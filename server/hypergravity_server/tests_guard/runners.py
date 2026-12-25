@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 
-from .types import Finding
+from .types import Check, Finding, Test
 
 
 _SCRIPT = re.compile(r"\.(?:sh|bash|zsh|bats|command|mk)$|^(?:gnumakefile|makefile|justfile|rakefile|test|tests)$")
@@ -32,6 +33,93 @@ _FILTER = re.compile(
 )
 _NON_TEST = re.compile(r"(?:^|[/\\])(?:__?fixtures?__?|fixtures?|node_modules|vendor|dist|build|\.venv|__pycache__)(?:[/\\]|$)")
 _TEST_PATH = re.compile(r"(?:^|[/.\\_*-])(?:tests?|spec|__tests__)(?:$|[/\\.*_-])", re.I)
+
+
+def _rows(source: str) -> Iterator[tuple[int, str]]:
+    """Skip here documents and join command continuations."""
+    stop = pending = ""
+    start = 1
+    for number, row in enumerate(source.splitlines(), 1):
+        if stop:
+            if row.strip() == stop:
+                stop = ""
+            continue
+        if not pending:
+            start = number
+        if row.endswith("\\"):
+            pending += row[:-1]
+            continue
+        row, pending = pending + row, ""
+        if match := re.search(r"""(?<!<)<<-?\s*['"]?(\w+)""", row):
+            if "<<" in _SHELL_WORD.sub("", row):
+                stop = match[1]
+        yield start, row
+
+
+_OPS = {"=": "eq", "==": "eq", "!=": "ne", **{f"-{op}": op for op in ("eq", "ne", "lt", "le", "gt", "ge")}}
+_HEADER = re.compile(r"""^(?:@test\s+(.+?)|(?:function\s+)?(test\w*)\s*(?:\(\s*\))?)\s*\{""")
+
+
+def _assertion(args: list[str], line: int) -> Check | None:
+    word, *values = args
+    text = " ".join(args)
+    if word in ("[", "[[", "test"):
+        if word != "test":
+            values = values[:-1]
+        if len(values) == 3 and values[1] in _OPS:
+            return Check(line, text, values[0], _OPS[values[1]], values[2])
+        if len(values) == 2 and values[0] in {"-n", "-z"}:
+            return Check(line, text, values[1], "true" if values[0] == "-n" else "false")
+        if values:
+            return Check(line, text, " ".join(values), "true")
+    if word in {"assertEquals", "assert_equal", "assert_eq"} and len(values) >= 2:
+        return Check(line, text, values[-1], "eq", values[-2])
+    if word in {"assert_output", "assert_success", "assert_failure"}:
+        return Check(line, text, "$output" if word == "assert_output" else "$status", "eq",
+                     " ".join(values) or ("0" if word == "assert_success" else "nonzero"))
+    if word == "assert" and values:
+        return Check(line, text, " ".join(values), "true")
+    return None
+
+
+def read_shell(path: str, source: str) -> list[Test]:
+    """Read Bats tests, shUnit functions and stand-alone shell test scripts."""
+    tests = []
+    file = Test(path.split("/")[-1], 1, source, [], {})
+    current = file
+    for number, row in _rows(source):
+        row = row.strip()
+        if match := _HEADER.match(row):
+            name = (match[1] or match[2]).strip("\"'")
+            current = Test(name, number, row, [], {})
+            tests.append(current)
+            row = row[match.end():]
+        elif current is not file:
+            current.body += "\n" + row
+        elif not _TEST_PATH.search(path):
+            continue
+        try:
+            lexer = shlex.shlex(row, posix=True, punctuation_chars=";&|")
+            lexer.whitespace_split = True
+            words = list(lexer)
+        except ValueError:
+            continue
+        args: list[str] = []
+        for word in [*words, ";"]:
+            if word == "}":
+                current = file
+            elif word not in {";", "||", "&&", "|"}:
+                args.append(word)
+            elif args:
+                if args[0] == "skip" or args in (["return"], ["return", "0"], ["exit", "0"]):
+                    if not current.checks or args[0] == "skip":
+                        current.flags["skip"] = number
+                elif check := _assertion(args, number):
+                    current.checks.append(check)
+                args = []
+    if file.checks or file.flags:
+        tests.append(file)
+    return tests
 
 
 @dataclass
@@ -153,7 +241,7 @@ def _read(name: str, text: str) -> _Rules:
                     number = next((i for i, row in enumerate(lines, 1) if f'"{key}"' in row), 1)
                     _shell(rules, script, number, True)
     elif shell or name.endswith((".yml", ".yaml")):
-        for number, row in enumerate(lines, 1):
+        for number, row in _rows(text):
             if shell:
                 _shell(rules, row, number, "test" in name)
             elif match := re.match(r"\s*(?:-\s*)?(?:(?:run|script):\s*)?(.+)", row):

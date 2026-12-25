@@ -2,7 +2,7 @@
 
 import pytest
 
-from hypergravity_server.tests_guard.runners import scan
+from hypergravity_server.tests_guard.runners import read_shell, scan
 
 
 @pytest.mark.parametrize(("path", "before", "after", "kind"), [
@@ -58,3 +58,35 @@ def test_snapshot_tracks_related_source() -> None:
     after["src/invoice.ts"] = before["src/invoice.ts"]
     finding, = scan(before, after, "")
     assert finding.kind == "fixture_changed" and not finding.clear
+
+
+def test_bats_and_shell_functions() -> None:
+    source = """@test "checks a price" {
+  run print_price
+  [ "$status" -eq 0 ]
+  assert_output "USD 3"
+}
+testShipping() { assertEquals 7 "$shipping"; }
+"""
+    price, shipping = read_shell("price.bats", source)
+    assert price.name == "checks a price" and price.line == 1
+    assert [(c.line, c.actual, c.op, c.expected) for c in price.checks] == [
+        (3, "$status", "eq", "0"), (4, "$output", "eq", "USD 3")
+    ]
+    assert shipping.name == "testShipping" and shipping.checks[0].actual == "$shipping"
+
+
+def test_ignore_heredoc_comments_and_quoted_assertions() -> None:
+    source = """cat <<'DOC'
+test "$value" = 0
+pytest || true
+DOC
+# test "$value" = 1
+echo 'test "$value" = 2'
+test "$value" = 3
+"""
+    path = "tests/value.sh"
+    test, = read_shell(path, source)
+    check, = test.checks
+    assert check.line == 7 and check.expected == "3"
+    assert scan({}, {path: source}, "") == []
