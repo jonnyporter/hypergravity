@@ -19,13 +19,14 @@ import subprocess
 import sys
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
 from typing import Any, Literal
 
-from .history import BY_HAND, UNKNOWN, Change, Commit, Entry, Index, Page, Reader, Trail, commits, git, head_of
+from .history import BY_HAND, TELLING, UNKNOWN, Commit, Entry, Index, Page, Reader, Trail, commits, git, head_of, runs
 from .journal import FOUND, HAND, STEP, Edit, Journal, Patch, blob_id
 from .lines import Content, again, closes, hunks, indent, key, lines, match, telling
 
@@ -63,6 +64,16 @@ class Origin:
     is_held_back: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class Block:
+    """Lines of a file that follow each other, and the edit that wrote them or took them away."""
+
+    start: int
+    text: list[bytes]
+    edit: int = 0
+    step: int = 0
+
+
 class Origins:
     def __init__(self, database: str | Path) -> None:
         self._path = str(database)
@@ -71,8 +82,9 @@ class Origins:
         self._index: Index | None = None
         # How files were after the last step that was seen, by path and session.
         self._last: OrderedDict[tuple[str, str], tuple[bytes, list[bytes]]] = OrderedDict()
-        # Blocks that a session took out of its files, with the edit and the line.
-        self._cut: dict[str, list[tuple[int, int, list[bytes]]]] = {}
+        # What each session took away and what it wrote, for finding lines that it moved.
+        self._cut: dict[str, list[Block]] = {}
+        self._put: dict[str, list[Block]] = {}
         self._heads: dict[str, tuple[float, str]] = {}
         self._pages: OrderedDict[tuple[str, str, bytes, str], tuple[Page, list[bytes]]] = OrderedDict()
         self._commits: dict[str, Commit] = {}
@@ -82,6 +94,7 @@ class Origins:
             self._forget_what_was_read()
             self._last.clear()
             self._cut.clear()
+            self._put.clear()
             self._journal.db.close()
 
     def __enter__(self) -> Origins:
@@ -121,16 +134,19 @@ class Origins:
             self._pages.clear()
 
     def _note_what_happened_between(self, step: int, session: str, path: str, state: bytes, text: list[bytes]) -> None:
-        """The file is not as the last step left it."""
-        same_path = [place for place in self._last if place[0] == path]
-        place = (path, session) if (path, session) in self._last else same_path[-1] if same_path else None
-        if place is not None:
-            before, old = self._last[place]
+        """The file is not as the last step of this session left it."""
+        if (path, session) in self._last:
+            before, old = self._last[path, session]
             self._edit(step, HAND, session, path, before, state, old, text)
-        elif self._journal.has_seen(session, path):
-            last = self._indexed().by_path[path][-1]
+        elif last := self._journal.last_state(session, path):
             patch = Patch(0, [], [key(line) for line in text], [])
-            self._add(Edit(self._journal.edit(step, FOUND, path, last.after, state, patch.pack()), FOUND, path, session, int(time.time()), last.after, state, None))  # fmt: skip
+            self._store(step, FOUND, session, path, last, state, patch)
+
+    def _store(self, step: int, kind: int, session: str, path: str, start: bytes, end: bytes, patch: Patch) -> int:
+        id = self._journal.edit(step, kind, path, start, end, patch.pack())
+        if self._index is not None:
+            self._index.add([Edit(id, kind, path, session, int(time.time()), start, end, None)])
+        return id
 
     def _edit(
         self, step: int, kind: int, session: str, path: str, start: bytes, end: bytes, old: list[bytes], new: list[bytes]
@@ -142,38 +158,30 @@ class Origins:
             for d, link in enumerate(some):
                 if link:
                     links[k + d] = 2 * (i + link[0] + 1) + (not link[1])
-                    kept.update([i + link[0]] if link[1] else [])
-        gone = [(i, went) for i, went, _, _ in found if went]
-        fresh = [(k, came) for _, _, k, came in found if came]
-        away: list[tuple[int, int, int, int]] = []
-        if fresh:
-            known = {n for n, link in links.items() if not link & 1}
-            weights = [(run[0], [key(new[n]) for n in run], [telling(new[n]) for n in run]) for k, came in fresh
-                       for run in _split(range(k, k + len(came)), known)]  # fmt: skip
-            inside = [([key(line) for line in went], []) for _, went in gone]
-            for f, i, size, places in again(inside, [run[1:] for run in weights], 2):
-                g, j = places[0]
-                for d in range(size):
-                    links[weights[f][0] + i + d] = 2 * (gone[g][0] + j + d + 1)
-                    known.add(weights[f][0] + i + d)
-            cut = self._cut.get(session, [])
-            left = [(run[0], [key(new[n]) for n in run], [telling(new[n]) for n in run]) for k, came in fresh
-                    for run in _split(range(k, k + len(came)), known)]  # fmt: skip
-            for f, i, size, places in again([([key(line) for line in text], []) for _, _, text in cut], [run[1:] for run in left], 2):
-                g, j = places[-1]
-                away.append((left[f][0] + i, size, cut[g][0], cut[g][1] + j))
-                for d in range(size):
-                    links.pop(left[f][0] + i + d, None)
+                    if link[1]:
+                        kept.add(i + link[0])
+        gone = [Block(i, went) for i, went, _, _ in found if went]
+        is_new = {n for _, _, k, came in found for n in range(k, k + len(came)) if n not in links or links[n] & 1}
+        for (n, size), _, (_, j) in _moved(gone, _blocks(new, is_new), 2):
+            links.update((n + d, 2 * (j + d + 1)) for d in range(size))
+            is_new.difference_update(range(n, n + size))
+        came = _blocks(new, is_new)
+        away = []
+        # Something can be put there before it is taken away here, or after.
+        for (n, size), _, (g, j) in _moved(self._cut.get(session, []), came, TELLING):
+            away.append((n, size, self._cut[session][g].edit, j))
+            for d in range(size):
+                links.pop(n + d, None)
         patch = Patch(len(old), [(i, len(went), [links.get(k + d, 0) for d in range(len(came))]) for i, went, k, came in found],
                       [key(line) for _, _, _, came in found for line in came], away)  # fmt: skip
-        id = self._journal.edit(step, kind, path, start, end, patch.pack())
-        self._add(Edit(id, kind, path, session, int(time.time()), start, end, None))
-        if gone:
-            self._cut[session] = [*self._cut.get(session, []), *((id, i, went) for i, went in gone)][-60:]
-
-    def _add(self, edit: Edit) -> None:
-        if self._index is not None:
-            self._index.add([edit])
+        id = self._store(step, kind, session, path, start, end, patch)
+        put = [block for block in self._put.get(session, []) if block.step == step]
+        for (n, size), f, (_, j) in _moved(gone, put, TELLING):
+            earlier = self._indexed().patch(self._indexed().by_id[put[f].edit])
+            earlier.away.append((n, size, id, j))
+            self._journal.correct(put[f].edit, earlier)
+        self._cut[session] = [*self._cut.get(session, []), *(replace(block, edit=id) for block in gone)][-60:]
+        self._put[session] = [*put, *(replace(block, edit=id, step=step) for block in came)][-60:]
 
     def landed(self, session: str, commit: str, checks: object = None) -> None:
         """The steps of the session that were in no commit yet are in this one. `checks` are a few small facts,
@@ -289,14 +297,19 @@ class Origins:
         return self._commits.get(oid)
 
 
-def _split(numbers: range, without: set[int]) -> list[list[int]]:
-    runs: list[list[int]] = [[]]
-    for n in numbers:
-        if n in without:
-            runs.append([])
-        else:
-            runs[-1].append(n)
-    return [run for run in runs if run]
+def _blocks(text: list[bytes], numbers: set[int]) -> list[Block]:
+    """The lines with these numbers, those together that follow each other."""
+    return [Block(run[0], [text[n] for n in run]) for run in runs(numbers)]
+
+
+def _moved(gone: list[Block], came: list[Block], least: int) -> Iterator[tuple[tuple[int, int], int, tuple[int, int]]]:
+    """What went and came again: the first line and how many, the block that came, the block that went and the line
+    that it was."""
+    old, new = ([([key(line) for line in block.text], [telling(line) for line in block.text]) for block in blocks] for blocks in (gone, came))
+    for f, i, size, weight, places in again(old, new):
+        if weight >= least and len(places) == 1:
+            g, j = places[0]
+            yield (came[f].start + i, size), f, (g, gone[g].start + j)
 
 
 def _reason_for(trails: list[Trail], text: list[bytes], n: int) -> tuple[Trail, bool]:

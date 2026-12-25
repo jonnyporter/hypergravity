@@ -100,7 +100,7 @@ def save(repo: Path, subject: str, *, tracked: bool = False) -> str:
 
 def test_git_before_work_and_after_a_rename(repo: Path) -> None:
     old = repo / "early.txt"
-    old.write_text("def early():\n    return 1969\n")
+    old.write_text("def early():\n    return epoch(1969, earliest)\n")
     first = save(repo, "Handle old records (#43)\n\nThe epoch is too late.")
     with Origins(":memory:") as notes:
         start = old.read_text()

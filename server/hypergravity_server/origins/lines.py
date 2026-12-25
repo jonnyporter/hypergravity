@@ -241,9 +241,9 @@ def _is_name(token: bytes) -> bool:
 type Run = tuple[list[int], list[int]]
 
 
-def again(gone: Sequence[Run], fresh: Sequence[Run], least: int) -> Iterator[tuple[int, int, int, list[tuple[int, int]]]]:
+def again(gone: Sequence[Run], fresh: Sequence[Run]) -> Iterator[tuple[int, int, int, int, list[tuple[int, int]]]]:
     """Blocks of the first that turn up in the second. Each run is the keys of its lines and how telling they
-    are. Gives the run, the line, the length, and all the places it can have come from."""
+    are. Gives the run, the line, the length, how telling it is, and all the places it can have come from."""
     places: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for g, (keys, _) in enumerate(gone):
         for j, value in enumerate(keys):
@@ -263,8 +263,8 @@ def again(gone: Sequence[Run], fresh: Sequence[Run], least: int) -> Iterator[tup
                 if weight == most:
                     best.append((g, j))
                     size = min(size, length)
-            if most >= least:
-                yield f, i, size, best
+            if most > 1:
+                yield f, i, size, most, best
                 i += size
             else:
                 i += 1

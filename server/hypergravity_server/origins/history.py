@@ -30,10 +30,11 @@ type Trail = tuple[Entry, ...]
 UNKNOWN: Trail = ()
 # Changed in the folder, by no step and in no commit yet.
 BY_HAND: Entry = (-1, "", True)
-_AWAY = -(1 << 40)
 _REVERTS = re.compile(r"This reverts commit ([0-9a-f]{40,64})")
 _PICKED = re.compile(r"\(cherry picked from commit ([0-9a-f]{7,64})\)")
 _CHAIN = 3000
+# A block with fewer words in it than this says too little to be found again in another file.
+TELLING = 4
 
 
 @dataclass(slots=True)
@@ -82,6 +83,10 @@ class Change:
     linked: dict[int, tuple[Trail, bool]] = field(default_factory=dict)
     doubtful: set[int] = field(default_factory=set)
     text: list[bytes] | None = None
+
+
+# The files that lost lines: how one was before, what is different, and how it is now.
+type Losses = list[tuple[Page, list[Hunk], Change | None]]
 
 
 # Git
@@ -213,9 +218,9 @@ class Index:
         return found[-1] if found else None
 
 
-# For a line in some state of a file: the edits that wrote it, the newest first. If it was there before them, a
-# negative number at the end says where, counted from -1.
-type Claim = tuple[int, ...]
+# What the journal says of a line: the edits that wrote it, the newest first, and why it was there before them.
+# `None` when that has to be asked in Git.
+type Claim = tuple[tuple[int, ...], Trail | None]
 
 
 class Reader:
@@ -227,6 +232,8 @@ class Reader:
         self._texts = texts
         self._wanted = {edit.before for edits in index.by_path.values() for edit in edits}
         self._versions: dict[tuple[str, bytes], Page] = {}
+        # Where the files are before the change that is looked at.
+        self._before: list[Tree] = []
         # In which file a line was last written, for finding copies. Without it, Git searches.
         self._where: dict[int, str] | None = None
         self._renamed: dict[str, str] = {}
@@ -302,14 +309,16 @@ class Reader:
 
     def ready(self, pages: Iterable[Page]) -> None:
         """Loads pages that are kept, and the text of their lines from Git."""
-        todo = [page for page in pages if not page.is_read or page.keys is None]
-        for page in todo:
-            if not page.is_read:
-                _read_into(page, self._journal.page(page.id))
+        todo = [page for page in pages if self._loaded(page).keys is None]
         for page, text in zip(todo, self.texts_of([page.oid for page in todo])):
             page.keys = [key(line) for line in text]
             if len(page.keys) != len(page.trails):
                 page.trails = [UNKNOWN] * len(page.keys)
+
+    def _loaded(self, page: Page) -> Page:
+        if not page.is_read:
+            _read_into(page, self._journal.page(page.id))
+        return page
 
     def texts_of(self, oids: list[str]) -> list[list[bytes]]:
         if not oids:
@@ -332,15 +341,12 @@ class Reader:
         others_by_path = [(parent, {file.path: file for file in told if file.path}) for parent, told in others]
         tree = dict(first)
         changes: list[Change] = []
-        went: list[tuple[str, Page, list[Hunk]]] = []
         for file in files:
             before = first.get(file.source) if file.source else None
             if file.source and file.source != file.path:
                 tree.pop(file.source, None)
                 if file.path:
                     self._renamed[file.source] = file.path
-                elif before and file.hunks:
-                    went.append((file.source, before, file.hunks))
             if not file.path:
                 continue
             tree.pop(file.path, None)
@@ -358,11 +364,15 @@ class Reader:
                 if other.hunks is not None:
                     change.sides.append((other.source or file.path, parent.get(other.source or "") or Page(), other.hunks))
             changes.append(change)
-        self.ready([page for change in changes for _, page, _ in change.sides] + [page for _, page, _ in went])
+        self.ready([page for change in changes for _, page, _ in change.sides])
         self._tip = commit.parents[0] if commit.parents else ""
         if commit.oid in self._removed:
             self._removed[commit.oid] = self._take_note_of_removed(files, first)
-        self.build(changes, went, first, commit, UNKNOWN if is_cut_off else ((0, commit.oid, True),))
+        self._before = [parent for parent, _ in sides]
+        by_path = {change.path: change for change in changes}
+        losses = [(parent[file.source], file.hunks, by_path.get(file.path or "")) for parent, told in sides for file in told
+                  if file.hunks and file.source in parent]  # fmt: skip
+        self.build(changes, losses, commit, UNKNOWN if is_cut_off else ((0, commit.oid, True),))
         for change in changes:
             tree[change.path] = page = Page(change.oid, change.trails, change.keys)
             if (state := short(change.oid)) in self._wanted:
@@ -382,9 +392,7 @@ class Reader:
 
     # One commit, or the open changes in a folder
 
-    def build(
-        self, changes: list[Change], went: list[tuple[str, Page, list[Hunk]]], tree: Tree, commit: Commit | None, mine: Trail
-    ) -> None:
+    def build(self, changes: list[Change], losses: Losses, commit: Commit | None, mine: Trail) -> None:
         """Finds the trail of each line. `mine` is for the ones that nobody else explains."""
         for change in changes:
             _lay_out(change)
@@ -394,18 +402,16 @@ class Reader:
             claims = self._claims(change, commit)
             born[number] = fresh = []
             for n in change.fresh:
-                trail, is_new = _explained(change.linked.get(n), claims.get(n), commit, mine)
+                trail, is_new = _explained(change.linked.get(n), claims.get(n), mine)
                 change.trails[n] = trail
                 if is_new:
                     fresh.append(n)
-        gone = self._gone(changes, went)
         if commit is not None:
             for oid in _REVERTS.findall(commit.text):
                 self._restore(changes, self._removed.get(oid, {}))
-        if len(changes[0].sides if changes else ()) < 2:
-            self._follow_moves(changes, gone)
-            for number, change in enumerate(changes):
-                self._follow_copies(change, born[number], tree)
+        self._follow_moves(changes, losses)
+        for number, change in enumerate(changes):
+            self._follow_copies(change, born[number], self._before[0])
         for number, change in enumerate(changes):
             for n in change.doubtful:
                 change.trails[n] = UNKNOWN
@@ -423,14 +429,6 @@ class Reader:
                 if known is None or (link[1] and not known[1]):
                     change.linked[k + d] = page.trails[i + link[0]], link[1]
 
-    def _gone(self, changes: list[Change], went: list[tuple[str, Page, list[Hunk]]]) -> list[tuple[list[bytes], list[Trail]]]:
-        found = []
-        for _, page, all_hunks in [*went, *(change.sides[0] for change in changes)]:
-            for i, removed, _, _ in all_hunks:
-                if removed and i + len(removed) <= len(page.trails):
-                    found.append((removed, page.trails[i : i + len(removed)]))
-        return found
-
     def _restore(self, changes: list[Change], removed: dict[str, list[tuple[int, Trail]]]) -> None:
         for change in changes:
             old = removed.get(change.path) or removed.get(change.sides[0][0]) or []
@@ -439,22 +437,27 @@ class Reader:
                 change.trails[fresh[k]] = _by_content(old[i][1])
                 change.linked[fresh[k]] = old[i][1], True
 
-    def _follow_moves(self, changes: list[Change], gone: list[tuple[list[bytes], list[Trail]]]) -> None:
+    def _follow_moves(self, changes: list[Change], losses: Losses) -> None:
         """Lines that went at one place and came at another."""
         fresh = [(change, run) for change in changes
-                 for run in _runs([n for n in change.fresh if not (n in change.linked and change.linked[n][1])])]  # fmt: skip
-        if not gone or not fresh:
+                 for run in runs([n for n in change.fresh if not (n in change.linked and change.linked[n][1])])]  # fmt: skip
+        if not losses or not fresh:
             return
-        old = [([key(line) for line in text], [telling(line) for line in text]) for text, _ in gone]
+        self.ready([page for page, _, _ in losses])
+        gone = [(went, page.trails[i : i + len(went)], change) for page, all_hunks, change in losses
+                for i, went, _, _ in all_hunks if went and i + len(went) <= len(page.trails)]  # fmt: skip
+        old = [([key(line) for line in text], [telling(line) for line in text]) for text, _, _ in gone]
         new = [([change.keys[n] for n in run], [telling(change.fresh[n]) for n in run]) for change, run in fresh]
         anchors: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
-        for f, i, size, places in again(old, new, 2):
+        for f, i, size, weight, places in again(old, new):
             change, run = fresh[f]
+            # A single short line that goes in one file and comes in another is more likely a coincidence.
+            is_moved = weight >= TELLING or all(gone[g][2] is change for g, _ in places)
             for d in range(size):
-                trails = {gone[g][1][j + d] for g, j in places}
+                trails = {gone[g][1][j + d] for g, j in places} if is_moved else set()
                 change.trails[run[i + d]] = _by_content(trails.pop()) if len(trails) == 1 else UNKNOWN
                 change.linked[run[i + d]] = change.trails[run[i + d]], True
-            if len(places) == 1:
+            if len(places) == 1 and is_moved:
                 anchors[f, places[0][0]].append((i, places[0][1], size))
         # What lies between lines that moved together was changed on the way.
         gaps = []
@@ -481,7 +484,7 @@ class Reader:
 
     def _follow_copies(self, change: Change, born: list[int], tree: Tree) -> None:
         """A block that stands somewhere else too, and has enough in it to be known again."""
-        for run in _runs([n for n in born if not (n in change.linked and change.linked[n][1])]):
+        for run in runs([n for n in born if not (n in change.linked and change.linked[n][1])]):
             keys, weights = [change.keys[n] for n in run], [telling(change.fresh[n]) for n in run]
             if sum(weights) < 8 or len(run) < 3:
                 continue
@@ -533,24 +536,23 @@ class Reader:
         # the other side too.
         self._is_alone = not head
         mine = UNKNOWN if merging or not (head or path in self._index.by_path) else (BY_HAND,)
-        self.build([change], [], self.stored(head) if head else {}, None, mine)
+        self._before = [self.stored(head) if head else {}]
+        self.build([change], [(page, change.sides[0][2], change)], None, mine)
         return Page(state, change.trails, change.keys)
 
     # The journal
 
-    def _claims(self, change: Change, commit: Commit | None) -> dict[int, tuple[Trail, Trail | None, bool]]:
-        """For each new line the entries of the journal that explain it, what was before them, and whether
-        it came from another file."""
+    def _claims(self, change: Change, commit: Commit | None) -> dict[int, tuple[Trail, Trail | None]]:
+        """For each new line the entries of the journal that explain it, and what was before them."""
         if not change.fresh or not self._index.by_id:
             return {}
         until = commit.at if commit else time.time()
         state = short(change.oid)
         names = {change.path, *(source for source, _, _ in change.sides)}
-        bases = {short(page.oid): page for _, page, _ in change.sides if page.oid}
         # What was written after the commit can't be the reason for it, unless it was said to be in it.
         exact = [edit for edit in self._index.by_after.get(state, ()) if edit.at <= until + 5 or self._lands(edit, commit)]
         exact = [edit for edit in exact if edit.path in names] or (exact if len(change.keys) > 3 else [])
-        found: dict[int, tuple[Trail, Trail | None, bool]] = {}
+        found: dict[int, tuple[Trail, Trail | None]] = {}
         if exact:
             candidates = [(exact[-1], True)]
         else:
@@ -561,20 +563,15 @@ class Reader:
                     last[edit.session] = is_told, edit
             candidates = [(edit, told) for told, edit in sorted(last.values(), key=lambda c: (-c[0], -c[1].id))[:6]]
         for edit, is_told in candidates:
-            claims, keys, base, touches = self._compose(edit, bases)
+            claims, keys, touches = self._compose(edit)
             pairs = [(n, n) for n in change.fresh] if exact else self._aligned(edit, keys, change)
             pairs = [(m, n) for m, n in pairs if n in change.fresh and n not in found and m < len(claims)]
-            is_near = is_told or touches
-            if not is_near and sum(telling(change.fresh[n]) for m, n in pairs if claims[m][0] >= 0) < 4:
+            if not (is_told or touches) and sum(telling(change.fresh[n]) for m, n in pairs if claims[m][0]) < TELLING:
                 continue
             for m, n in pairs:
-                claim = claims[m]
-                entries = tuple((id, commit.oid if commit else "", True) for id in claim if id >= 0)
-                older = None
-                if _AWAY < claim[-1] < 0:
-                    older = base.trails[-1 - claim[-1]] if base else UNKNOWN if self._is_alone else None
-                if entries or older is not None or claim[-1] == _AWAY:
-                    found[n] = entries, older, claim[-1] == _AWAY
+                ids, older = claims[m]
+                if ids or older is not None or self._is_alone:
+                    found[n] = tuple((id, commit.oid if commit else "", True) for id in ids), older
         return found
 
     def _aligned(self, edit: Edit, keys: list[int], change: Change) -> Iterable[tuple[int, int]]:
@@ -586,36 +583,38 @@ class Reader:
             change.text = self.texts_of([change.oid])[0]
         return _followed(old, change.text)
 
-    def _compose(self, edit: Edit, bases: dict[bytes, Page]) -> tuple[list[Claim], list[int], Page | None, bool]:
+    def _version(self, path: str, state: bytes) -> Page | None:
+        for tree in self._before if state else ():
+            if path in tree and short(self._loaded(tree[path]).oid) == state:
+                return tree[path]
+        return self._versions.get((path, state))
+
+    def _compose(self, edit: Edit) -> tuple[list[Claim], list[int], bool]:
         """Goes back to a version that Git has, and from there through all edits up to this one."""
-        chain = [edit]
-        while (state := chain[-1].before) not in bases and (chain[-1].path, state) not in self._versions and len(chain) < _CHAIN:
-            before = self._index.before(chain[-1])
+        steps = [edit]
+        while not (base := self._version(steps[-1].path, steps[-1].before)) and len(steps) < _CHAIN:
+            before = self._index.before(steps[-1])
             if before is None:
                 break
-            chain.append(before)
-        base = bases.get(state) or self._versions.get((chain[-1].path, state))
-        count = self._index.patch(chain[-1]).before
-        if base is not None:
+            steps.append(before)
+        count = self._index.patch(steps[-1]).before
+        claims: list[Claim] = [((), None)] * count
+        keys = [-1 - j for j in range(count)]
+        if base:
             self.ready([base])
-        keys = list(base.keys or ()) if base else []
-        if len(keys) != count:
-            base, keys = None, [-1 - j for j in range(count)]
-        claims: list[Claim] = [(-1 - j,) for j in range(count)]
-        for one in reversed(chain):
+            if base.keys is not None and len(base.keys) == count:
+                claims, keys = [((), trail) for trail in base.trails], base.keys
+        for one in reversed(steps):
             claims, keys = self._applied(one, claims, keys)
-        return claims, keys, base, state in bases or not state
+        return claims, keys, bool(base) or not steps[-1].before
 
     def _applied(self, edit: Edit, claims: list[Claim], keys: list[int]) -> tuple[list[Claim], list[int]]:
         patch = self._index.patch(edit)
         if edit.kind == FOUND:
             # Only the keys of a file that somebody changed while nobody looked.
-            new: list[Claim] = [(edit.id,)] * len(patch.keys)
+            new: list[Claim] = [((edit.id,), None)] * len(patch.keys)
             for i, k in _pairs(keys, patch.keys):
                 new[k] = claims[i]
-            for i, j, k, end in differences(keys, patch.keys):
-                if i < j:
-                    new[k:end] = [(_AWAY,)] * (end - k)
             return new, patch.keys
         after: list[Claim] = []
         after_keys: list[int] = []
@@ -624,8 +623,8 @@ class Reader:
             after += claims[at:start]
             after_keys += keys[at:start]
             for link in links:
-                old = claims[(link >> 1) - 1] if link > 1 else ()
-                after.append(old if link and not link & 1 else (edit.id, *old))
+                ids, older = claims[(link >> 1) - 1] if link > 1 else ((), None)
+                after.append((ids, older) if link and not link & 1 else ((edit.id, *ids), older))
             after_keys += patch.keys[taken : taken + len(links)]
             taken += len(links)
             at = start + went
@@ -634,27 +633,26 @@ class Reader:
         for line, size, taker, place in patch.away:
             source = self._index.by_id.get(taker)
             before = self._index.before(source) if source else None
-            known = self._compose(before, {})[0] if before else []
+            page = self._version(source.path, source.before) if source else None
+            if page:
+                self.ready([page])
+            known = [((), trail) for trail in page.trails] if page else self._compose(before)[0] if before and before.id != edit.id else []
             for d in range(size):
-                claim = known[place + d] if place + d < len(known) else (_AWAY,)
-                after[line + d] = claim if claim[-1] >= 0 else (*(id for id in claim if id >= 0), _AWAY)
+                ids, older = known[place + d] if place + d < len(known) else ((), None)
+                # It stood elsewhere before, so this edit is not the reason, also when nobody knows what is.
+                after[line + d] = ids, older if ids or older else UNKNOWN
         return after, after_keys
 
 
-def _explained(
-    link: tuple[Trail, bool] | None, claim: tuple[Trail, Trail | None, bool] | None, commit: Commit | None, mine: Trail
-) -> tuple[Trail, bool]:
+def _explained(link: tuple[Trail, bool] | None, claim: tuple[Trail, Trail | None] | None, mine: Trail) -> tuple[Trail, bool]:
     """The trail of a new line, and whether nothing before it is known."""
     if link and link[1]:
         return _by_content(link[0]), False
     if claim:
-        entries, older, is_from_elsewhere = claim
-        if older is not None:
-            return entries + (older if entries else _by_content(older)), False
-        if entries:
-            return entries + (link[0] if link else ()), link is None and not is_from_elsewhere
-        if is_from_elsewhere:
-            return UNKNOWN, True
+        entries, older = claim
+        if not entries:
+            return _by_content(older or UNKNOWN), False
+        return entries + (older if older is not None else link[0] if link else ()), older is None and link is None
     if link:
         return mine and mine + link[0], False
     return mine, True
@@ -750,7 +748,7 @@ def _followed(old: list[bytes], new: list[bytes]) -> Iterator[tuple[int, int]]:
         yield from ((start + link[0], start_b + d) for d, link in enumerate(links) if link and link[1])
 
 
-def _runs(numbers: Iterable[int]) -> Iterator[list[int]]:
+def runs(numbers: Iterable[int]) -> Iterator[list[int]]:
     """Numbers that follow each other."""
     run: list[int] = []
     for n in sorted(numbers):

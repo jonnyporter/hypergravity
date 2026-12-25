@@ -87,7 +87,7 @@ class Patch:
     before: int
     hunks: list[tuple[int, int, list[int]]]
     keys: list[int]
-    # A block that came out of another file: line, length, the edit that took it away, and the line there.
+    # A block that stood elsewhere before: line, length, the edit that took it away there, and its line there.
     away: list[tuple[int, int, int, int]]
 
     def pack(self) -> bytes:
@@ -233,13 +233,19 @@ class Journal:
     def patch(self, edit: int) -> Patch:
         return Patch.unpack(self.db.execute("SELECT patch FROM edits WHERE id=?", (edit,)).fetchone()[0])
 
+    def correct(self, edit: int, patch: Patch) -> None:
+        with self.db:
+            self.db.execute("UPDATE edits SET patch=? WHERE id=?", (patch.pack(), edit))
+
     def knows(self, path: str, state: bytes) -> bool:
         return self.db.execute("SELECT 1 FROM edits WHERE path=? AND after=? LIMIT 1", (path, state)).fetchone() is not None
 
-    def has_seen(self, session: str, path: str) -> bool:
-        return self.db.execute(
-            "SELECT 1 FROM edits JOIN steps ON steps.id=step JOIN requests ON requests.id=request WHERE path=? AND session=? LIMIT 1",
-            (path, session)).fetchone() is not None  # fmt: skip
+    def last_state(self, session: str, path: str) -> bytes | None:
+        row = self.db.execute("""
+            SELECT after FROM edits JOIN steps ON steps.id = step JOIN requests ON requests.id = request
+            WHERE path = ? AND session = ? ORDER BY edits.id DESC LIMIT 1
+        """, (path, session)).fetchone()  # fmt: skip
+        return row[0] if row else None
 
     def reason(self, edit: int) -> tuple[Any, ...]:
         """Kind, session, text, whether it is held back, step, worker, time, commit, checks."""
