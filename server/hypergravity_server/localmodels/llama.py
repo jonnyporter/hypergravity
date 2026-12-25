@@ -78,6 +78,8 @@ class LlamaEngine(Engine):
         helper: Helper | None = None,
     ) -> None:
         super().__init__(found, context_length, helper)
+        # The file may have been replaced by the time this engine saves a slot.
+        self._identity = f"{super().identity}\n{context_length}"
         self._program = program
         self._key = secrets.token_urlsafe(32)
         self._client: httpx.AsyncClient | None = None
@@ -101,6 +103,10 @@ class LlamaEngine(Engine):
                 "GGML_METAL_RESIDENCY_KEEP_ALIVE_S": "10000000",
             },
         )
+
+    @property
+    def identity(self) -> str:
+        return self._identity
 
     def _arguments(self, own: Path) -> list[str]:
         (own / "key").write_text(self._key + "\n", "utf-8")

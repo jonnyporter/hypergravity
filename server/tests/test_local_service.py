@@ -652,3 +652,21 @@ async def test_a_shorter_default_length_does_not_reload_forever(make: Make) -> N
         events = await ask(models, context_length=service.DEFAULT_CONTEXT)
     assert events[-1].kind == "done"
     assert 8192 <= models.context_in_use(0) < service.DEFAULT_CONTEXT
+
+
+async def test_kept_state_belongs_to_the_loaded_file_and_length(
+    make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = make()
+    monkeypatch.setattr(service, "WORTH_SECONDS", 0)
+    await ask(models, conversation="a", context_length=8192)
+    assert models._loaded
+    engine = models._loaded.engine
+    identity = engine.identity
+    await ask(models, conversation="a", context_length=16384)
+    assert [step["what"] for step in asked(tmp_path)] == ["chat", "save", "chat"]
+    assert models._loaded and models._loaded.engine.identity != identity
+    loaded = models._loaded.engine
+    before = loaded.identity
+    Path(loaded.found.files[0]).unlink()
+    assert loaded.identity == before
