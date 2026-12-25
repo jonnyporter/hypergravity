@@ -30,7 +30,8 @@ from .git_run import run as _run
 from .git_run import with_store
 
 # Names with values, one on each line, that programs read when they start. Examples are for everybody.
-_EXAMPLE = r"(?!([^/]*\.)?(example|sample|template|dist|defaults|schema)(\.|$))"
+EXAMPLE_WORDS = ("example", "sample", "template", "dist", "defaults", "schema")
+_EXAMPLE = rf"(?!([^/]*\.)?({'|'.join(EXAMPLE_WORDS)})(\.|$))"
 _LOOKS_LIKE_ENV = re.compile(rf"(^|/)(\.envrc|\.env(\.{_EXAMPLE}[^/]*)?|{_EXAMPLE}[^/]+\.env)$", re.IGNORECASE)
 # Files that are nobody's business, unless the person has committed them before.
 _LOOKS_SECRET = re.compile(
@@ -71,7 +72,7 @@ _BUILT_FROM = {
     "out": ("package.json",),
     "target": ("Cargo.toml", "pom.xml"),
 }
-_FILESTOOL_FOLDERS = re.compile(r"(\.DS_Store|\.coverage|\.eslintcache|.*\.(pyc|tsbuildinfo))")
+_FILES_MADE_AGAIN = re.compile(r"(\.DS_Store|\.coverage|\.eslintcache|.*\.(pyc|tsbuildinfo))")
 _NOT_KEPT = TOOL_FOLDERS | {".DS_Store", ".hypergravity"}
 # So much is compared with the project before a copy is taken away. With more in it, it goes to the Trash.
 _MOST_COMPARED_FILES, _MOST_COMPARED_BYTES = 2_000, 16 * 1024 * 1024
@@ -438,7 +439,7 @@ def _only_here(root: Path, project: Path, ignored: list[str]) -> tuple[str | Non
                     left += sorted(place.iterdir(), reverse=True)
                 else:
                     found = found or str(path)
-            elif found is None and not _FILESTOOL_FOLDERS.fullmatch(place.name):
+            elif found is None and not _FILES_MADE_AGAIN.fullmatch(place.name):
                 files, size = files - 1, size - place.lstat().st_size
                 if files < 0 or size < 0 or not _same_file(place, project / path):
                     found = str(path)

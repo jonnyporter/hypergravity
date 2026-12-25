@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -17,10 +18,12 @@ from .spots import Refused, Spot
 
 MOST_TO_CHANGE = 2 * 1024 * 1024
 _MOST_KEPT = 64 * 1024 * 1024
+_SALT = os.urandom(16)
 
 
-def version_of(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()[:32]
+def version_of(data: bytes, *, is_secret: bool = False) -> str:
+    """A sum of a file with keys could be used to try out what is in it. So that one says nothing outside of here."""
+    return hashlib.blake2b(data, key=_SALT if is_secret else b"", digest_size=16).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -55,19 +58,20 @@ class Saved:
     version: str = ""
     text: str = ""
     # What stood there before, and whether somebody else had written since.
+    before: str = ""
     theirs: str = ""
     was_changed: bool = False
     places: list[dict[str, list[int]]] = field(default_factory=list)
     stamp: disk.Stamp | None = None
 
 
-def bring_in(spot: Spot, mine: str, common: str | None, based_on: str | None) -> Saved:
+def bring_in(spot: Spot, mine: str, common: str | None, based_on: str | None, *, is_secret: bool) -> Saved:
     found = disk.read(spot, MOST_TO_CHANGE)
     if found.data is None:
         raise Refused(413, words.FILE_TOO_LARGE)
     if not found.can_write:
         raise Refused(403, words.FILE_NOT_ALLOWED)
-    version = version_of(found.data)
+    version = before = version_of(found.data, is_secret=is_secret)
     try:
         theirs, shape = texts.read(found.data)
     except texts.NotText as exc:
@@ -78,14 +82,14 @@ def bring_in(spot: Spot, mine: str, common: str | None, based_on: str | None) ->
         common = theirs
     merged = merge(common.split("\n"), mine.split("\n"), theirs.split("\n"))
     if merged.clashes:
-        return Saved("clash", version, theirs, places=[clash.told() for clash in merged.clashes])
+        return Saved("clash", version, theirs, before, places=[clash.told() for clash in merged.clashes])
     text = "\n".join(merged.lines)
     stamp = found.stamp
     if text != theirs:
         data = in_bytes(text, shape, theirs)
         stamp = disk.replace(spot, data, found)
-        version = version_of(data)
-    return Saved("done", version, text, theirs, theirs != common, stamp=stamp)
+        version = version_of(data, is_secret=is_secret)
+    return Saved("done", version, text, before, theirs, theirs != common, stamp=stamp)
 
 
 def in_bytes(text: str, shape: texts.Shape, before: str) -> bytes:

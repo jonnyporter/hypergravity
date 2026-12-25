@@ -1134,6 +1134,7 @@ class AgentRunner:
 
         applied: list[ChatMessage] = []
         session = await self.db.get_session(session_id)
+        by_hand = self.keeper.take_by_hand(session_id) if self.keeper is not None else []
         for steer in pending:
             steer_msg = ChatMessage(
                 id=str(uuid.uuid4()),
@@ -1143,6 +1144,7 @@ class AgentRunner:
                 image_data_urls=list(steer.image_data_urls),
                 agent_mode=session.agent_mode if session else None,
                 created_at=utc_now(),
+                by_hand=by_hand if steer is pending[0] else [],
             )
             await self.db.add_message(steer_msg)
             await self.broadcaster.broadcast(
@@ -1270,6 +1272,7 @@ class AgentRunner:
                 created_at=utc_now(),
                 asked=asked,
                 instructions=await self._new_instructions(session),
+                by_hand=self.keeper.take_by_hand(session_id) if self.keeper is not None else [],
             )
             await self.db.add_message(user_msg)
 

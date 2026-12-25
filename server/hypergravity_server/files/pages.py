@@ -99,11 +99,14 @@ class _Watched:
 
 @dataclass
 class _Deleted:
+    place: Place
     spot: Spot
     # Still open, so its content is there whatever happens in the Trash. For a link: what it led to.
     file: int | None
     is_folder: bool = False
     led_to: str | None = None
+    version: str = ""
+    inside: list[str] = field(default_factory=list)
 
 
 class Files:
@@ -176,7 +179,7 @@ class Files:
                 why_not = "large"
         if why_not is None and not found.can_write:
             why_not = "read_only"
-        version = version_of(found.data if found.data is not None else repr(found.stamp).encode())
+        version = _version_of(found, is_secret=is_secret)
         if text is not None and why_not is None and not is_secret:
             self._versions.keep(spot.full, version, text, branch)
         self.opened.setdefault(spot.root, {})[spot.path] = time.time()
@@ -214,7 +217,7 @@ class Files:
         self, place: Place, spot: Spot, sent: str, based_on: str | None, base: str | None, *, is_secret: bool = False
     ) -> dict[str, Any]:
         mine = texts.as_sent(sent)
-        async with self._lock(spot.full):
+        async with self.lock(spot.full):
             git_dir = await git_dir_of(os.path.dirname(spot.full))
             given = self._versions.get(spot.full, based_on)
             common = texts.as_sent(base) if base is not None else given.text if given else None
@@ -227,7 +230,7 @@ class Files:
                         return {"state": "other_branch", "branch": branch.name or None}
                 runs = self._runs_in(spot.full)
                 try:
-                    saved = await asyncio.to_thread(bring_in, spot, mine, common, based_on)
+                    saved = await asyncio.to_thread(bring_in, spot, mine, common, based_on, is_secret=is_secret)
                     break
                 except disk.Changed:
                     continue
@@ -248,6 +251,8 @@ class Files:
                 await self._compare(spot.full, saved.theirs, branch, who, runs)
                 again = self._by_hand.typed(spot.full, saved.theirs, saved.text, branch.first if branch else None)
                 await self._tell_dropped(spot.full, None, again, runs)
+            if saved.version != saved.before:
+                await self._tell_session(place, [(spot.path, saved.before, saved.version)], [spot.path])
         answer = {"state": "saved", "version": saved.version, "marks": told}
         if pieces := changes(sent.split("\n"), saved.text.split("\n")):
             answer |= {"state": "merged", "changes": pieces, "who": who}
@@ -264,6 +269,8 @@ class Files:
             return spot
 
         spot = await asyncio.to_thread(make)
+        if not is_folder:
+            await self._tell_session(place, [(spot.path, None, _what_is_there(spot)[0])], [spot.path])
         if text and not is_folder and kind_of(spot.path) not in ("env", "secret"):
             git_dir = await git_dir_of(os.path.dirname(spot.full))
             branch = branch_of(git_dir).first if git_dir else None
@@ -271,18 +278,23 @@ class Files:
         return {"path": spot.path}
 
     async def rename(self, place: Place, path: str, to: str) -> dict[str, Any]:
-        def move() -> tuple[Spot, Spot]:
+        def move() -> tuple[Spot, Spot, str, list[str]]:
             spot = find(place.folder, path, follows=False)
             if not spot.path or not os.path.lexists(spot.full):
                 raise Refused(404, words.NO_SUCH_FILE)
             other = disk.room_for(place.folder, to)
             if other.full.startswith(spot.full + "/"):
                 raise Refused(400, words.NAME_DOES_NOT_WORK)
+            version, inside = _what_is_there(spot)
             disk.move(spot, other)
-            return spot, other
+            return spot, other, version, inside
 
-        before, now = await asyncio.to_thread(move)
+        before, now, version, inside = await asyncio.to_thread(move)
         self._by_hand.moved(before.full, now.full)
+        await self._tell_session(
+            place, [(before.path, version, None), (now.path, None, version)],
+            [*inside, *(now.path + path.removeprefix(before.path) for path in inside)],
+        )  # fmt: skip
         return {"path": now.path}
 
     async def delete(self, place: Place, path: str) -> dict[str, Any]:
@@ -292,12 +304,14 @@ class Files:
             spot = find(place.folder, path, follows=False)
             if not spot.path or not os.path.lexists(spot.full):
                 raise Refused(404, words.NO_SUCH_FILE)
+            version, inside = _what_is_there(spot)
             if os.path.islink(spot.full):
-                return _Deleted(spot, None, led_to=os.readlink(spot.full))
+                return _Deleted(place, spot, None, led_to=os.readlink(spot.full), version=version, inside=inside)
             is_folder = os.path.isdir(spot.full)
             how = os.O_EVTONLY if is_folder else os.O_RDONLY
             try:
-                return _Deleted(spot, os.open(spot.full, how | os.O_NONBLOCK | os.O_NOFOLLOW), is_folder)
+                file = os.open(spot.full, how | os.O_NONBLOCK | os.O_NOFOLLOW)
+                return _Deleted(place, spot, file, is_folder, version=version, inside=inside)
             except OSError as exc:
                 raise Refused(403, words.FILE_NOT_ALLOWED) from exc
 
@@ -306,6 +320,7 @@ class Files:
             self._forget(taken)
             raise Refused(403, words.FILE_NOT_ALLOWED)
         self._by_hand.forget(taken.spot.full)
+        await self._tell_session(place, [(taken.spot.path, taken.version, None)], taken.inside)
         name = uuid.uuid4().hex
         self._deleted[name] = taken
         while len(self._deleted) > _MOST_DELETED:
@@ -323,7 +338,24 @@ class Files:
         except Refused as exc:
             raise exc if exc.status == 400 else Refused(404, words.CANNOT_UNDO) from exc
         self._forget(self._deleted.pop(name))
+        await self._tell_session(taken.place, [(taken.spot.path, None, taken.version)], taken.inside)
         return {"path": taken.spot.path}
+
+    async def was_written(
+        self, place: Place, spot: Spot, before: str | None, now: str, stamp: disk.Stamp, *, is_here: bool
+    ) -> None:
+        """Somebody has changed names or values. In the copies it went to along with that nobody has worked."""
+        if file := self._watched.get(spot.full):
+            await self._tell_changed(file, now, stamp, None, "person", None)
+        if is_here:
+            await self._tell_session(place, [(spot.path, before, now)], [spot.path])
+
+    async def _tell_session(
+        self, place: Place, changes: list[tuple[str, str | None, str | None]], files: list[str]
+    ) -> None:
+        """What a person does on a page of a session belongs to its work. The agent hears it with the next message."""
+        if place.session is not None:
+            await self._keeper.changed_by_hand(place.session, changes, files)
 
     def _forget(self, taken: _Deleted) -> None:
         if taken.file is not None:
@@ -352,7 +384,7 @@ class Files:
                 await self._out.broadcast(page, {"type": "gone", **place.told, "path": path, "to": None})
                 continue
             kept.add(spot.full)
-            async with self._lock(spot.full):
+            async with self.lock(spot.full):
                 file = self._watched.get(spot.full)
                 is_new = file is None or page not in file.pages
                 asked = _Page(place, path, spot.root)
@@ -361,7 +393,8 @@ class Files:
                     file.pages[page] = asked
                     await self._begin(file)
                 file.pages[page] = asked
-                if is_new and version != file.version:
+                # An app says from time to time what it has. One that has no version learns of the next change.
+                if version != file.version and (is_new or version is not None):
                     await self._catch_up(file, page, version)
         for full, file in self._watched.items():
             if full not in kept:
@@ -399,9 +432,9 @@ class Files:
 
     def _version(self, file: _Watched, found: disk.Found) -> str:
         """The text is kept, so that the next change can be told as one."""
+        version = _version_of(found, is_secret=file.is_secret)
         if found.data is None or file.is_secret:
-            return version_of(found.data if found.data is not None else repr(found.stamp).encode())
-        version = version_of(found.data)
+            return version
         if self._versions.get(file.spot.full, version) is None:
             try:
                 self._versions.keep(file.spot.full, version, texts.read(found.data)[0], file.branch)
@@ -448,7 +481,7 @@ class Files:
 
     async def _look(self, file: _Watched) -> None:
         full = file.spot.full
-        async with self._lock(full):
+        async with self.lock(full):
             if self._watched.get(full) is not file:
                 return
             try:
@@ -631,7 +664,7 @@ class Files:
 
     async def _look_at_typed(self, folder: str, who: str | None, runs: set[str]) -> None:
         for full in self._by_hand.files_in(folder):
-            async with self._lock(full):
+            async with self.lock(full):
                 git_dir = await git_dir_of(os.path.dirname(full))
                 if git_dir:
                     await until_git_is_done(git_dir)
@@ -664,7 +697,7 @@ class Files:
 
     # Who, and against what
 
-    def _lock(self, full: str) -> asyncio.Lock:
+    def lock(self, full: str) -> asyncio.Lock:
         lock = self._locks.get(full)
         if lock is None:
             lock = self._locks[full] = asyncio.Lock()
@@ -708,3 +741,24 @@ class Files:
 
 
 __all__ = ["Files", "Place", "kind_of", "true_folder", "version_of"]
+
+
+def _version_of(found: disk.Found, *, is_secret: bool) -> str:
+    return version_of(found.data if found.data is not None else repr(found.stamp).encode(), is_secret=is_secret)
+
+
+def _what_is_there(spot: Spot) -> tuple[str, list[str]]:
+    """Its version, and what of it counts as a file that was changed when it goes away."""
+    if os.path.isdir(spot.full) and not os.path.islink(spot.full):
+        inside: list[str] = []
+        for folder, folders, names in os.walk(spot.full):
+            folders[:] = [name for name in folders if name.lower() != ".git"]
+            inside += [os.path.relpath(os.path.join(folder, name), spot.root) for name in names]
+            if len(inside) >= _MOST_TOUCHED:
+                break
+        return "folder", inside[:_MOST_TOUCHED]
+    try:
+        version = _version_of(disk.read(spot, MOST_TO_CHANGE), is_secret=kind_of(spot.path) in ("env", "secret"))
+    except Refused:
+        version = "unknown"
+    return version, [spot.path]

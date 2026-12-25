@@ -92,6 +92,11 @@ class Live:
     checking: Checking | None = None
     checks_were_stopped: bool = False
     checks_follow: bool = False
+    # A run is under way, and how the folder was before it is noted.
+    has_begun: bool = False
+    # When a person changed a file by hand the last time. Such changes are noted one after the other.
+    typed_at: float = float("-inf")
+    noting: asyncio.Lock = field(default_factory=asyncio.Lock)
     landing: WorkLanding | None = None
     saving: asyncio.Lock = field(default_factory=asyncio.Lock)
     told: Work | None = None
@@ -325,29 +330,32 @@ class WorkKeeper:
         if record is None or record.folder != session.workspace_path:
             await self.created(session)
             record = self._records[session.id]
-        if begins_run:
-            if self.files is not None:
-                await self.files.run_begins(session.id)
-            live.run.clear()
-            self.checker.drop(session.id)
-            # Whoever writes has read what was there.
-            record.seen, record.run_files, record.limit, record.not_landed = True, 0, None, None
-            record.landing_pending = False
-            if live.is_stale and record.facts is not None:
-                await self._look_now(session.id, limit=_MOST_WAIT)
-        elif live.steps:
-            return  # What the step under way changes is still to be told from what was before it.
-        found = await self._touched(live)
+        if begins_run and self.files is not None:
+            await self.files.run_begins(session.id)
+        async with live.noting:
+            if begins_run:
+                live.has_begun = True
+                live.run.clear()
+                self.checker.drop(session.id)
+                # Whoever writes has read what was there.
+                record.seen, record.run_files, record.limit, record.not_landed = True, 0, None, None
+                record.landing_pending = False
+                if live.is_stale and record.facts is not None:
+                    await self._look_now(session.id, limit=_MOST_WAIT)
+            elif live.steps:
+                return  # What the step under way changes is still to be told from what was before it.
+            self._note_folder(record, await self._touched(live), is_new=begins_run)
+            await self.save(session.id)
+
+    def _note_folder(self, record: WorkRecord, found: dict[str, Any] | None, *, is_new: bool) -> None:
         if found is None or not found["is_repo"]:
             record.root = os.path.realpath(record.folder)
-        else:
-            record.root = found["root"]
-            has_work = record.facts is not None and record.facts.files > 0 and not record.is_in_main
-            if begins_run and not has_work and (record.facts is not None or not record.touched):
-                # The work before this is settled. What comes now is a new piece, and starts here.
-                record.start, record.touched, record.facts = found.get("tip") or "", [], None
-                record.others, record.sorted_out, record.request = [], [], None
-        await self.save(session.id)
+            return
+        record.root = found["root"]
+        if is_new and not _has_open_files(record) and (record.facts is not None or not record.touched):
+            # The work before this is settled. What comes now is a new piece, and starts here.
+            record.start, record.touched, record.facts = found.get("tip") or "", [], None
+            record.others, record.sorted_out, record.request = [], [], None
 
     async def noted(self, session_id: str, can_go_back: bool) -> None:
         """Whether the files can be put back to how they were before the last message."""
@@ -355,6 +363,56 @@ class WorkKeeper:
         if record is not None and record.can_go_back != can_go_back:
             record.can_go_back = can_go_back
             await self.save(session_id)
+
+    # What a person changes by hand
+
+    async def changed_by_hand(
+        self, session: SessionSummary, changes: list[tuple[str, str | None, str | None]], files: list[str]
+    ) -> None:
+        """It counts like a change of the agent. Each one is a path, as seen from the folder of the session, with its
+        version before and after. `files` are all that are other ones now, also those in a folder."""
+        record = self._records.get(session.id)
+        if record is None or record.folder != session.workspace_path:
+            await self.created(session)
+            record = self._records[session.id]
+        live = self.live(session.id)
+        live.typed_at = time.monotonic()
+        for path, before, now in changes:
+            first = record.by_hand.pop(path, before)
+            if first != now:  # Otherwise the person has taken it back.
+                record.by_hand[path] = first
+        if record.facts is not None:
+            # What the checks have said was about another content.
+            record.facts = record.facts.model_copy(update={"results": []})
+        self.in_background(self._note_by_hand(session.id, record, files))
+
+    async def _note_by_hand(self, session_id: str, record: WorkRecord, files: list[str]) -> None:
+        live = self.live(session_id)
+        async with live.noting:
+            if self._records.get(session_id) is not record:
+                return
+            # It can be the first change of a new piece of work, like a message. Also when that message comes now.
+            if not live.has_begun and not (record.root and _has_open_files(record)):
+                if live.is_stale and record.facts is not None:
+                    await self._look_now(session_id, limit=_MOST_WAIT)
+                self._note_folder(record, await self._touched(live), is_new=True)
+            if self._records.get(session_id) is not record:
+                return
+            live.is_stale = True
+            self._own(session_id, files, by_hand=True)
+            await self.save(session_id)
+        self.checker.after_typing(session_id, record.project)
+        self.tell(session_id)
+
+    def take_by_hand(self, session_id: str) -> list[str]:
+        """For the next message."""
+        record = self._records.get(session_id)
+        if record is None or not record.by_hand:
+            return []
+        paths, record.by_hand = list(record.by_hand), {}
+        self.in_background(self.save(session_id))
+        self.tell(session_id)
+        return paths
 
     # What happens in a session
 
@@ -416,21 +474,22 @@ class WorkKeeper:
         live.commands.add(task)
         task.add_done_callback(live.commands.discard)
 
-    def _own(self, session_id: str, paths: list[str]) -> None:
-        """Files that it changed by name, as its tools wrote them."""
+    def _own(self, session_id: str, paths: list[str], *, by_hand: bool = False) -> None:
+        """Files that it changed by name, as its tools wrote them, or a person on a page of it."""
         record = self._records.get(session_id)
         if record is None or record.root is None:
             return
         found = [path for path in (_below(record.root, record.folder, path) for path in paths) if path]
         for path in found:
             self._claims[(record.root, path)] = (session_id, time.time())
-        self._add(session_id, found)
+        self._add(session_id, found, by_hand=by_hand)
 
-    def _add(self, session_id: str, paths: list[str]) -> None:
+    def _add(self, session_id: str, paths: list[str], *, by_hand: bool = False) -> None:
         record, live = self._records[session_id], self.live(session_id)
         new = [path for path in paths if path not in record.touched]
         record.touched += new
-        live.run.update(paths)
+        if not by_hand:
+            live.run.update(paths)
         live.unseen.update(new)
         if paths:
             if new:
@@ -480,6 +539,7 @@ class WorkKeeper:
                 task.add_done_callback(live.commands.discard)
         live.steps.clear()
         live.asking.clear()
+        live.has_begun = False
         if self.files is not None:
             self.files.run_ended(session_id)
         if record is None or told is None:
@@ -567,6 +627,8 @@ class WorkKeeper:
                     facts.takes_requests = await takes_pull_requests(record.folder)
                 if left := await with_marks(record.root or record.folder, record.sorted_out):
                     facts.clash = sorted({*left, *(facts.clash or [])})
+                if live.typed_at > began:
+                    facts.results = []
             except EngineProblem as exc:
                 logger.info("The folder of %s was not looked at: %s", session_id, exc)
                 answer, facts, live.is_stale = {}, None, True
@@ -724,6 +786,10 @@ class WorkKeeper:
 
 def _has_work(record: WorkRecord) -> bool:
     return record.is_copy or bool(record.touched)
+
+
+def _has_open_files(record: WorkRecord) -> bool:
+    return record.facts is not None and record.facts.files > 0 and not record.is_in_main
 
 
 def _is_open_work(record: WorkRecord) -> bool:

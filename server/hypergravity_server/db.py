@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS messages (
     seq INTEGER NOT NULL,
     asked_json TEXT,
     instructions_json TEXT,
+    by_hand_json TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -176,6 +177,7 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("agent_mode", "TEXT"),
     ("asked_json", "TEXT"),
     ("instructions_json", "TEXT"),
+    ("by_hand_json", "TEXT"),
 )
 
 
@@ -647,8 +649,8 @@ class Database:
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
                             thinking_seconds, image_data_urls_json, tool_calls_json,
-                            agent_mode, created_at, seq, asked_json, instructions_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            agent_mode, created_at, seq, asked_json, instructions_json, by_hand_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -664,6 +666,7 @@ class Database:
                             next_seq,
                             msg.asked.model_dump_json() if msg.asked else None,
                             json.dumps(dict(msg.instructions)) if msg.instructions else None,
+                            json.dumps(msg.by_hand) if msg.by_hand else None,
                         ),
                     )
                     await conn.execute(
@@ -722,6 +725,7 @@ class Database:
             created_at=row["created_at"],
             asked=Asked.model_validate_json(row["asked_json"]) if row["asked_json"] else None,
             instructions=_instructions(row["instructions_json"]),
+            by_hand=json.loads(row["by_hand_json"] or "[]"),
         )
 
     async def last_instructions(self, session_id: str) -> Instructions | None:

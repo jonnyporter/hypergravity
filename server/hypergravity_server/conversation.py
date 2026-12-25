@@ -12,7 +12,11 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from .git_work import looks_secret
 from .models import ChatMessage, Instructions, SessionSummary
+
+# So many names of files that a person changed by hand are told. The rest is a number.
+_MOST_NAMES = 30
 
 Group = list[dict[str, Any]]
 
@@ -82,6 +86,33 @@ def as_told(instructions: Instructions) -> str:
     return f"{INSTRUCTIONS_BEGIN}\n{instructions.text or _NO_INSTRUCTIONS}\n{INSTRUCTIONS_END}"
 
 
+def quoted(name: str) -> str:
+    """A name that somebody else gave, for a model. Line breaks and signs that nobody sees stay a part of it."""
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in json.dumps(name, ensure_ascii=False))
+
+
+def told_by_hand(msg: ChatMessage) -> str:
+    """Names of files, for every kind of agent. Nobody is asked to read one with keys."""
+    files = [path for path in msg.by_hand if not looks_secret(path)]
+    said = []
+    if files:
+        said.append(
+            f"The person has changed files by hand since your last turn: {_some(files)}. Read them again before you "
+            "change them, and keep what the person wrote."
+        )
+    if keys := [path for path in msg.by_hand if looks_secret(path)]:
+        said.append(
+            f"The person has changed keys or settings by hand in {_some(keys)}. A program that runs already does not "
+            "know them until it is started again."
+        )
+    return f"[{' '.join(said)}]" if said else ""
+
+
+def _some(paths: list[str]) -> str:
+    more = f" and {left} more" if (left := len(paths) - _MOST_NAMES) > 0 else ""
+    return ", ".join(quoted(path) for path in paths[:_MOST_NAMES]) + more
+
+
 def _apart(text: str) -> tuple[str, str]:
     """What the project asks for at the beginning of a message, and the words after it."""
     end = text.find(INSTRUCTIONS_END) if text.startswith(INSTRUCTIONS_BEGIN) else -1
@@ -110,6 +141,7 @@ def _said(msg: ChatMessage, is_vision: bool) -> str | list[dict[str, Any]]:
     text = msg.content
     if msg.role == "steer":
         text = f"[User steering update]: {text}" if text else "[User steering update]"
+    text = _below_each_other(told_by_hand(msg), text)
     if msg.instructions is not None:
         text = _below_each_other(as_told(msg.instructions), text)
     if not msg.image_data_urls:

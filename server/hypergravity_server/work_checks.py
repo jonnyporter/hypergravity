@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
@@ -28,6 +29,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _MOST_OUTPUT = 8000
+# So long nobody has changed a file by hand when checks begin.
+_QUIET = 10.0
 
 
 class CheckProblem(RuntimeError):
@@ -85,6 +88,8 @@ class WorkChecker:
         self._projects = projects
         self._keeper = keeper
         self._rounds: dict[str, asyncio.Task[None]] = {}
+        # Sessions whose checks begin once a person has stopped typing.
+        self._waiting: set[str] = set()
 
     # What there is, and what of it counts
 
@@ -185,8 +190,41 @@ class WorkChecker:
         is_wanted, live.checks_follow = live.checks_follow or chosen.checks_by_itself, False
         return Checking(checks=chosen.checks) if is_wanted and chosen.checks and self._engine.is_there else None
 
+    def after_typing(self, session_id: str, project: str | None) -> None:
+        """What runs is about files that are other ones now. It runs again once the person has stopped."""
+        live, chosen = self._keeper.live(session_id), self._projects.of(project or "")
+        if self._agent.is_running(session_id) or live.landing is not None:
+            return  # The end of the run or of the landing has checks of its own.
+        was_running = live.checking.checks if live.checking is not None else []
+        checks = chosen.checks if chosen.checks_by_itself else was_running
+        self.drop(session_id)
+        if checks and self._engine.is_there and session_id not in self._waiting:
+            self._waiting.add(session_id)
+            self._keeper.in_background(self._after_quiet(session_id, checks))
+
+    async def _after_quiet(self, session_id: str, checks: list[ChosenCheck]) -> None:
+        await self._quiet(session_id)
+        # From here on a change needs a wait of its own, also one that we hear about late.
+        self._waiting.discard(session_id)
+        live = self._keeper.live(session_id)
+        if self._agent.is_running(session_id) or live.checking is not None or live.landing is not None:
+            return
+        live.checking = checking = Checking(checks=checks)
+        await self._keeper.look(session_id)
+        await self.go_on(session_id, checking)
+
+    async def _quiet(self, session_id: str) -> bool:
+        """Until the person has stopped typing for a while. Whether that took any time."""
+        live, has_waited = self._keeper.live(session_id), False
+        while (left := live.typed_at + _QUIET - time.monotonic()) > 0:
+            has_waited = True
+            await asyncio.sleep(left)
+        return has_waited
+
     async def go_on(self, session_id: str, checking: Checking) -> None:
         """The agent has ended and its folder was looked at. Runs what has no result for this content."""
+        if await self._quiet(session_id):
+            await self._keeper.look(session_id)
         live, facts = self._keeper.live(session_id), self._keeper.facts_of(session_id)
         session = await self._agent.db.get_session(session_id)
         if live.checking is not checking:
