@@ -185,6 +185,10 @@ class WorkLander:
         for _ in range(_TRIES):
             facts = await self._look(id)
             branch = facts.target or branch
+            if facts.clash:
+                # Also a merge that is under way here. Committing it now would take both sides for decided.
+                self._keeper.is_news(id)
+                return
             if not facts.open_files:
                 await git_work.check_repositories(root, None if record.is_copy else record.touched)
             if facts.open_files:
@@ -259,8 +263,10 @@ def _reason(problem: Exception) -> str:
     match problem:
         case git_merge.InTheWay():
             return words.open_changes_in(problem.files)
-        case git_merge.Busy():
+        case git_merge.Busy() | git_work.BothSides():
             return words.IN_THE_MIDDLE
+        case git_merge.SameName():
+            return words.differ_in_capitals(problem.files)
         case git_work.LooksSecret():
             return words.may_hold_secrets(problem.path)
     return str(problem).split("\n")[0]

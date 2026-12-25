@@ -33,8 +33,11 @@ def _large(branch: str) -> str:
     return branch.capitalize() if branch in ("main", "master") else branch
 
 
-def _files(paths: list[str]) -> str:
+def files_named(paths: list[str]) -> str:
     first = Path(paths[0]).name
+    # Only the whole path tells two files with the same name apart.
+    if any(Path(path).name == first for path in paths[1:]):
+        first = paths[0]
     return first if len(paths) == 1 else f"{first} and {len(paths) - 1} more"
 
 
@@ -199,7 +202,7 @@ def lines_lost(lines: int, branch: str) -> Line:
 # Main has changed the same lines as this work since it began, so the two cannot be merged without a
 # decision. `files` are the files with such lines, one at least.
 def main_changed_same_lines(branch: str, files: list[str]) -> Line:
-    return f"{_large(branch)} changed the same lines in {_files(files)}"
+    return f"{_large(branch)} changed the same lines in {files_named(files)}"
 
 
 # Checks failed. The numbers count single tests where a tool says how many there were. The buttons
@@ -292,7 +295,7 @@ def not_landed(branch: str, reason: str) -> Line:
 # Someone has changes in the folder of main that are not committed, in the same files. All of the
 # following go into `not_landed`, and have 40 characters at most.
 def open_changes_in(files: list[str]) -> Part:
-    return f"commit {_files(files)} first"
+    return f"commit {files_named(files)} first"
 
 
 # Others merged into main each time it was about to be merged, three times in a row.
@@ -302,6 +305,14 @@ def kept_moving(branch: str) -> Part:
 
 # Someone is in the middle of a merge or a rebase in the folder of main.
 IN_THE_MIDDLE: Part = "merge already in progress"
+
+
+# Both sides have a new file with the same name, one with capitals and one without, such as README.md
+# and Readme.md. Git keeps both, a Mac has room for one, so one of them would be gone after the merge.
+# The agent has to give one of them another name.
+# words: draft
+def differ_in_capitals(files: list[str]) -> Part:
+    return f"rename {files_named(files)}, names clash"
 
 
 # A new file looks as if it held keys or passwords, so nothing was committed.

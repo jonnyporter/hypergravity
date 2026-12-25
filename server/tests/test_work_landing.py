@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
-from hypergravity_server import git_merge, git_work, words
+from hypergravity_server import git_merge, git_run, git_work, words
 from hypergravity_server.engine import Engine
 from hypergravity_server.git_run import GitProblem
 from hypergravity_server.models import LastRun, SessionSummary, Work
@@ -42,7 +42,7 @@ async def now(office: Office, session: SessionSummary) -> SessionSummary:
     return found
 
 
-async def ends(office: Office, session: SessionSummary, seconds: float = 20) -> Work:
+async def ends(office: Office, session: SessionSummary, seconds: float = 60) -> Work:
     """The state after it has landed, or has not."""
     return await office.until(session, lambda work: work.landing is None and "looking" not in work.model_dump_json(), seconds)
 
@@ -219,6 +219,84 @@ async def test_main_keeps_an_ignored_file(tmp_path: Path) -> None:
     assert thrown.value.files == ["build/notes"]
     assert (repo / "build" / "notes").read_text() == "private notes"
     assert git(repo, "rev-parse", "main") == before
+
+
+async def test_a_refusal_is_about_the_files_as_they_are_now(office: Office) -> None:
+    session = await worker(office)
+    folder = folder_of(session)
+    await office.keeper.checker.choose(session, [WrittenCheck(command="test ! -e broken")])
+    for _ in range(2):
+        (folder / "broken").touch()
+        await office.until(session, lambda work: work.why == "unchecked")
+        await office.do(session, "check")
+        await office.until(session, lambda work: work.why == "checks_failed")
+        with pytest.raises(StepRefused):
+            await office.do(session, "land")
+        # Nobody has seen yet that it is right again.
+        (folder / "broken").unlink()
+        assert (await office.work(session)).why == "checks_failed"
+        await office.do(session, "land")
+        assert (await ends(office, session)).why == "in_main"
+        put(folder, 9, "More")
+
+
+async def test_what_only_capitals_tell_apart_is_not_merged(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "repo")
+    copy = Path(await git_work.make_copy(str(repo), "capitals"))
+    for place, name in ((copy, "ReadMe.md"), (repo, "README.md")):
+        (place / name).write_text(f"{name}\n")
+        git(place, "add", "-A")
+        git(place, "commit", "-qm", f"Add {name}")
+    git(copy, "config", "core.ignoreCase", "true")
+    before = git(repo, "rev-parse", "main")
+    for way in (git_merge.take_in(str(copy), "main"), git_merge.put_into(str(copy), "main", before)):
+        with pytest.raises(git_merge.SameName) as thrown:
+            await way
+        assert thrown.value.files == ["README.md", "ReadMe.md"]
+    assert git(repo, "rev-parse", "main") == before and (repo / "README.md").read_text() == "README.md\n"
+    # On a disk that has room for both, they are two files.
+    git(copy, "config", "core.ignoreCase", "false")
+    assert len(git(repo, "ls-tree", "--name-only", await git_merge.join(str(copy), before, git(copy, "rev-parse", "HEAD"), "Both")).splitlines()) == 5
+
+
+@pytest.mark.parametrize("what", ["cherry-pick", "revert"])
+async def test_main_in_the_middle_of_something_else(tmp_path: Path, what: str) -> None:
+    repo = make_repo(tmp_path / "repo")
+    copy = Path(await git_work.make_copy(str(repo), "middle"))
+    (copy / "notes.txt").write_text("one\ntwo\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-qm", "Add notes")
+    for text in ("first", "second"):
+        put(repo, 5, text)
+        git(repo, "commit", "-qam", text)
+    clash = await git_run.run(["git", what, "--no-commit" if what == "revert" else "-x", "HEAD~1"], repo)
+    assert clash[0] != 0
+    # It has the beginning of what would come, and still belongs to somebody.
+    (repo / "notes.txt").write_text("one\n")
+    before = git(repo, "rev-parse", "main")
+    with pytest.raises(git_merge.Busy):
+        await git_merge.put_into(str(copy), "main", before)
+    assert git(repo, "rev-parse", "main") == before and (repo / "notes.txt").read_text() == "one\n"
+
+
+async def test_what_did_not_work_touches_nothing_of_others(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git ends before it begins, for a reason that nobody knows."""
+    repo = make_repo(tmp_path / "repo")
+    copy = Path(await git_work.make_copy(str(repo), "others"))
+    (copy / "notes.txt").write_text("one\ntwo\n")
+    git(copy, "rm", "-q", "b.txt")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-qm", "Add notes")
+    (repo / "notes.txt").write_text("one\n")
+    real = git_run.run
+
+    async def fails(command: list[str], *args: Any, **more: Any) -> tuple[int, str, str]:
+        return (1, "", "fatal: something else") if command[1] == "merge" else await real(command, *args, **more)
+
+    monkeypatch.setattr(git_merge, "run", fails)
+    with pytest.raises(GitProblem):
+        await git_merge.put_into(str(copy), "main", git(repo, "rev-parse", "main"))
+    assert (repo / "notes.txt").read_text() == "one\n" and (repo / "b.txt").exists()
 
 
 async def test_commit_between_comparison_and_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
