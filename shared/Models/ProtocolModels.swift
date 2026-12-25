@@ -1623,6 +1623,8 @@ struct DeleteSessionResponse: Codable, Sendable {
     let deleted: Bool
     /// Why its own copy of the folder is still there.
     var kept: String? = nil
+    /// What became of it, where that is worth knowing: it can be in the Trash.
+    var note: String? = nil
 }
 
 struct SessionDetail: Codable, Equatable, Sendable {

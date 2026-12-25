@@ -202,10 +202,11 @@ struct ConversationView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let connection { connection }
             if session.worker.isLocal { ModelNotice() }
-            if let notice = app.problem.map({ SessionSocket.Notice(text: $0) }) ?? socket.notice {
+            let news = app.news.map { SessionSocket.Notice(text: $0, isProblem: false) }
+            if let notice = app.problem.map({ SessionSocket.Notice(text: $0) }) ?? socket.notice ?? news {
                 ProblemLine(text: notice.text, isProblem: notice.isProblem) {
                     socket.putAwayNotice()
-                    app.problem = nil
+                    (app.problem, app.news) = (nil, nil)
                 }
             }
             NextStep(now: now, conversation: conversation, steps: conversation.steps, onLook: look)

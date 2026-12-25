@@ -80,6 +80,7 @@ struct MainWords: Equatable, Sendable {
             if let checks = work.checks, checks.state == .passed {
                 facts.append(Fact(title: Copy.Main.checked, value: Copy.Main.checkedValue(checks.passed)))
             }
+            if let changed = main?.changed, changed > 0 { facts.append(Fact(title: Copy.Main.changedLater, value: CountWords.lines(changed))) }
             if isOwnCopy {
                 facts.append(Fact(title: Copy.Main.leftOver, value: work.offers(.cleanUp) == nil ? Copy.Main.nothingLeft : Copy.Main.copyLeft))
             }
@@ -93,8 +94,11 @@ struct MainWords: Equatable, Sendable {
             title = Copy.Main.looking(branch)
         case .open?, nil:
             title = Copy.Main.open(branch)
-            if work.reason == .notLanded {
+            // Something stands in the way. With a clash or a failed check, that comes first, and merging
+            // only after it.
+            if [.notLanded, .clash, .checksFailed].contains(work.reason) {
                 notes = [Self.reason(work.line, after: title), Copy.Main.unchangedNote(branch)].filter { !$0.isEmpty }
+                guard work.reason == .notLanded else { return }
             } else {
                 let changes = work.changes
                 notes = [Copy.Main.openNote(commits: changes?.commits ?? main?.ahead ?? 0, files: changes?.openFiles ?? 0, branch)]

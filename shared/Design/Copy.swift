@@ -385,6 +385,9 @@ enum Copy {
         static let merged = "Merged"
         static let checked = "Checked"
         static let leftOver = "Left over"
+        /// When: someone has changed some of its lines in main since then, on purpose. The value is
+        /// "3 lines".
+        static let changedLater = "Changed later"
         /// The value of `checked`.
         static func checkedValue(_ passed: Int) -> String { passed > 0 ? "\(passed) passed" : "passed" }
         /// The value of `leftOver`. The work had a folder of its own, a copy of the project. It is
@@ -405,6 +408,15 @@ enum Copy {
             let by = [author.map { "by \($0)" }, time].compactMap { $0 }.joined(separator: ", ")
             return "Taken out with “\(title)”\(by.isEmpty ? "" : " \(by)")"
         }
+        /// The other way round: this work had deleted the lines, and they are there again.
+        static func broughtBack(_ title: String, author: String?, time: String?) -> String {
+            let by = [author.map { "by \($0)" }, time].compactMap { $0 }.joined(separator: ", ")
+            return "Brought back with “\(title)”\(by.isEmpty ? "" : " \(by)")"
+        }
+        /// The same, when nobody knows with which commit. Longest: 60.
+        static let isBack = "This work took them out, and they are there again."
+        /// Where: below the lines. When: there are more at this place than can be shown. Longest: 24.
+        static func more(_ count: Int) -> String { "and \(count) more \(count == 1 ? "line" : "lines")" }
         /// Where: in place of the lines. When: the Mac could not say which ones. Longest: 80.
         static let linesUnknown = "Which lines these are could not be found out."
     }
