@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,14 @@ _SUGGEST = 4
 _RATHER = "mlx"
 # A file in the folder of a model that is larger than this may be something else that matters.
 _SMALL_BESIDE = 50 * 10**6
-_WEIGHTS = (".gguf", ".safetensors", ".bin", ".pt", ".pth", ".npz", ".part")
+# What makers put beside the weights. Everything else may belong to the person.
+_BESIDE_RE = re.compile(
+    r"(?:readme|licen[cs]e|notice|usage_policy|config|generation_config|tokenizer|special_tokens_map"
+    r"|added_tokens|chat_template|(?:pre|video_pre)?processor_config|preprocessor_config|merges|vocab"
+    r"|params|imatrix)[\w.-]*|[\w.-]+\.safetensors\.index\.json|\.gitattributes",
+    re.IGNORECASE,
+)
+_PARTS_OF_MLX = (".safetensors", ".json", ".jinja", ".model", ".tiktoken")
 
 
 class Asks(Exception):
@@ -303,14 +311,14 @@ def what_goes(
     """The files of a model and its helper, and nothing else. The whole folder, when nothing else is
     in it, so that it can be put back in one piece."""
     path = Path(found.path)
-    if helper is not None and not _is_in(helper.path, path.parent):
+    if helper is not None and (found.form == "mlx" or not _is_in(helper.path, path.parent)):
         return what_goes(found, others, places) + what_goes(helper, others, places)
     used = {f for other in others for f in (other.path, other.eyes, *other.files) if f}
     cache = next((p for p in (path, *path.parents) if p.name.startswith("models--")), None)
     if cache is not None and not any(_is_in(f, cache) for f in used):
         return [cache]
     if found.form == "mlx" and cache is None:
-        return [path]
+        return _of_mlx(path, others, places)
     files = [Path(f) for f in found.files or [found.path]] + ([Path(helper.path)] if helper else [])
     if found.eyes and found.eyes not in used:
         files.append(Path(found.eyes))
@@ -326,6 +334,18 @@ def what_goes(
     return [f for f in (*files, *pointed) if f.exists() or f.is_symlink()]
 
 
+def _of_mlx(path: Path, others: list[Found], places: list[Path]) -> list[Path]:
+    """The folder of an MLX model, or only the files of the model when there is more in it."""
+    used = {file for other in others for file in (*other.files, other.path)}
+    try:
+        there = [inside for inside in path.iterdir() if inside.is_file() and str(inside) not in used]
+    except OSError:
+        return [path]
+    if path not in places and _is_alone(path, [f for f in there if f.suffix in _PARTS_OF_MLX], used):
+        return [path]
+    return [f for f in there if f.suffix == ".safetensors" or _BESIDE_RE.fullmatch(f.name)]
+
+
 def _is_alone(folder: Path, files: list[Path], used: set[str]) -> bool:
     """Whether a folder holds only these files, and small ones that describe them."""
     if any(_is_in(f, folder) for f in used):
@@ -337,7 +357,9 @@ def _is_alone(folder: Path, files: list[Path], used: set[str]) -> bool:
                 continue
             if any(inside in f.parents for f in files) and _is_alone(inside, files, used):
                 continue
-            if inside.is_dir() or inside.suffix.lower() in _WEIGHTS or inside.stat().st_size > _SMALL_BESIDE:
+            if inside.is_dir() or not _BESIDE_RE.fullmatch(inside.name):
+                return False
+            if inside.stat().st_size > _SMALL_BESIDE:
                 return False
     except OSError:
         return False

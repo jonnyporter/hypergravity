@@ -76,9 +76,9 @@ say "Licenses"
 "$RUN" -I -B tools/licenses.py "$HELPER" ../shared/Fonts/LICENSES.txt licenses/python-parts.txt $engines > "$STAGE/Acknowledgements.txt"
 
 # Compiled now, since the app must not change after it is signed. The compiled files do not
-# depend on dates, which copying would change.
+# depend on dates, which copying would change. They do not name the folder of this build either.
 say "Compiling"
-"$RUN" -I -B -m compileall -q -j 0 --invalidation-mode unchecked-hash "$HELPER" >/dev/null
+"$RUN" -I -B -m compileall -q -j 0 -s "$HELPER" -p /helper --invalidation-mode unchecked-hash "$HELPER" >/dev/null
 
 say "The app"
 xcodegen generate --quiet

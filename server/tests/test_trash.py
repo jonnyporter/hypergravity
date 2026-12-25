@@ -91,3 +91,31 @@ async def test_a_person_is_asked_first(tmp_path: Path, monkeypatch: pytest.Monke
     two.found.owners = ["Ollama"]
     with pytest.raises(PermissionError, match="belongs to Ollama"):
         await here.trash(two, confirmed=True)
+
+
+def test_a_folder_with_files_of_the_person_stays(tmp_path: Path) -> None:
+    folder = tmp_path / "Papers"
+    model = make_gguf(folder / "one.gguf", "qwen3")
+    one = Found(path=str(model), form="gguf", files=[str(model)])
+    (folder / "README.md").write_text("About this model", "utf-8")
+    assert what_goes(one, [], []) == [folder]
+    (folder / "taxes.pdf").write_bytes(b"%PDF")
+    assert what_goes(one, [], []) == [model]
+
+
+def test_an_mlx_model_goes_without_what_else_is_in_its_folder(tmp_path: Path) -> None:
+    models = []
+    for name in ("maker/one", "maker/one-assistant"):
+        folder = tmp_path / name
+        folder.mkdir(parents=True)
+        for file in ("model.safetensors", "config.json", "packed_quant_config.json"):
+            (folder / file).write_text("{}", "utf-8")
+        models.append(Found(path=str(folder), form="mlx", files=[str(folder / "model.safetensors")]))
+    one, helper = models
+    folder = Path(one.path)
+    own = {folder / "model.safetensors", folder / "config.json"}
+    # Both folders, although they lie beside each other.
+    assert what_goes(one, [], [], helper) == [folder, Path(helper.path)]
+    assert set(what_goes(one, [], [folder])) == own
+    (folder / "notes.txt").write_text("mine", "utf-8")
+    assert set(what_goes(one, [], [])) == own
