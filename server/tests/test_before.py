@@ -67,7 +67,7 @@ async def test_an_old_app_at_home(tmp_path: Path) -> None:
             answer = await old.request(method, path, headers=BEARER)
             assert (answer.status_code, answer.json()) == (426, {"detail": WORDS})
             assert answer.headers["upgrade"] == "HG3"
-        assert (await old.post("/api/sessions", content=bytes(500_000), headers=BEARER)).status_code == 426
+        assert (await old.post("/api/sessions", content=bytes(5_000_000), headers=BEARER)).status_code == 426
         upgrade = b"GET /ws/sessions/1 HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
         assert (await _ask(port, upgrade)).startswith(b"HTTP/1.1 426 ")
         # The app on this Mac may show the code now.

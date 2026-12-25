@@ -121,10 +121,9 @@ class Door:
             f"Content-Length: {len(body)}\r\n\r\n"
         ).encode() + body)
         with suppress(TimeoutError):
-            # Taking what is still on its way, a little of it, lets the answer arrive.
+            # The answer only arrives when what is still on its way, such as a large body, is taken.
             async with asyncio.timeout(_POLITE_SECONDS):
                 await writer.drain()
                 writer.write_eof()
-                for _ in range(16):
-                    if not await reader.read(65536):
-                        break
+                while await reader.read(65536):
+                    pass

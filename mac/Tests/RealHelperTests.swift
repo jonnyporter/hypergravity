@@ -7,6 +7,7 @@ final class RealHelperTests: XCTestCase {
     private var folder: URL!
     private var files: HelperFiles!
     private var port = 0
+    private var host = "127.0.0.1"
     private var supervisors: [HelperSupervisor] = []
 
     private nonisolated static let server = URL(fileURLWithPath: #filePath)
@@ -37,6 +38,7 @@ final class RealHelperTests: XCTestCase {
     private func launcher() -> BundledHelper {
         let folder = folder!
         let files = files!
+        let host = host
         return BundledHelper(
             executable: Self.server.appending(path: ".venv/bin/python"),
             arguments: ["-B", "-m", "hypergravity_server.cli"],
@@ -48,7 +50,7 @@ final class RealHelperTests: XCTestCase {
                     "PYTHONPATH": Self.server.path,
                     "HYPERGRAVITY_CONFIG": files.settings.path,
                     "HYPERGRAVITY_DB": files.database.path,
-                    "HYPERGRAVITY_HOST": "127.0.0.1",
+                    "HYPERGRAVITY_HOST": host,
                     "HYPERGRAVITY_LMS_BIN": "none",
                     "HYPERGRAVITY_LM_STUDIO_URL": "http://127.0.0.1:9",
                     "HYPERGRAVITY_DISABLE_WORMHOLE": "1",
@@ -113,6 +115,50 @@ final class RealHelperTests: XCTestCase {
         XCTAssertFalse(HelperProbe.isListening(port))
         let log = try String(contentsOf: files.log, encoding: .utf8)
         XCTAssertFalse(log.contains(settings.token))
+    }
+
+    /// The whole way with the real parts. The phone had the one key for everything, its Mac was updated,
+    /// it reads a code once, and later it is taken back.
+    func testAPhoneFromBeforeComesOverAndIsTakenBack() async throws {
+        // This Mac itself in other words, so the helper lets phones in and nobody else finds it.
+        host = "0:0:0:0:0:0:0:1"
+        let here = "http://[::1]:\(port)", key = String(repeating: "k", count: 43)
+        try JSONSerialization.data(withJSONObject: ["token": key, "server_id": "mac-1", "port": port]).write(to: files.settings)
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "running") { supervisor.running != nil }
+        let mac = APIClient(config: try XCTUnwrap(supervisor.readSettings()).connection(port: port))
+        var there = try await mac.fetchPhones()
+        XCTAssertEqual(there, PairedPhones(phones: [], hadPhonesBefore: true, isOldPhoneHere: false))
+
+        // It calls, so the Mac knows that somebody stands there with it.
+        let version = await MacBefore(name: "Mac", address: here, token: key).call()
+        XCTAssertEqual(version, .today)
+        there = try await mac.fetchPhones()
+        XCTAssertTrue(there.isOldPhoneHere)
+
+        let link = try await mac.makePairingCode().link
+        var config = try XCTUnwrap(ConnectionConfig.parsePairingURI(link))
+        config.lanURL = here
+        let phone = APIClient(config: config)
+        let (route, health) = try await phone.probeFastestRoute()
+        XCTAssertEqual(route, .lan)
+        XCTAssertEqual(health.serverID, "mac-1")
+        let sessions = try await phone.fetchSessions()
+        XCTAssertTrue(sessions.isEmpty)
+        there = try await mac.fetchPhones()
+        XCTAssertFalse(there.hadPhonesBefore)
+        let paired = try XCTUnwrap(there.phones.first)
+        XCTAssertTrue(paired.connected)
+        XCTAssertEqual(paired.route, "lan")
+
+        try await mac.removePhone(id: paired.id)
+        do {
+            _ = try await phone.fetchSessions()
+            XCTFail("It was taken back")
+        } catch APIError.unauthorized {}
+        there = try await mac.fetchPhones()
+        XCTAssertTrue(there.phones.isEmpty)
     }
 
     func testAChoiceShowsAtOnceIsSavedAndComesBackWhenRefused() async throws {
