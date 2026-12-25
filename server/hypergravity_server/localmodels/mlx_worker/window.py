@@ -13,6 +13,28 @@ BACK = 256
 _ROOM = 768
 
 
+_attention = mx.fast.scaled_dot_product_attention
+
+
+class _Band:
+    """The mask made last, and the window it stands for. All layers of a pass share one."""
+
+    mask: mx.array | None = None
+    window = 0
+
+
+def _with_window(*of: Any, mask: Any = None, **more: Any) -> mx.array:
+    if mask is not None and mask is _Band.mask:
+        return _attention(*of, mask="causal", window_size=_Band.window, **more)
+    return _attention(*of, mask=mask, **more)
+
+
+def teach_attention() -> None:
+    """The families hand a window to MLX as an array of yes and no, and that takes the long way.
+    MLX has a quick one when it is only told how long the window is."""
+    mx.fast.scaled_dot_product_attention = _with_window
+
+
 class Window(RotatingKVCache):
     """The last tokens in order, and some more before them.
 
@@ -50,7 +72,8 @@ class Window(RotatingKVCache):
         if seen <= window and not return_array:
             return None if N == 1 else "causal"
         rows, columns = mx.arange(seen - N, seen)[:, None], mx.arange(seen)[None]
-        return (columns <= rows) & (columns > rows - window)
+        _Band.mask, _Band.window = (columns <= rows) & (columns > rows - window), window
+        return _Band.mask
 
     def is_trimmable(self) -> bool:
         return True

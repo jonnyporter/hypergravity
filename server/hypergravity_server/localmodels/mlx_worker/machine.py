@@ -14,6 +14,7 @@ import mlx.core as mx
 
 from .helper import Helper
 from .state import State
+from .window import teach_attention
 from .writing import Writer
 
 if TYPE_CHECKING:
@@ -161,6 +162,7 @@ def _open_library() -> None:
 
 def _load(folder: Path, progress: Callable[[float], None]) -> Any:
     _open_library()
+    teach_attention()
     from mlx_vlm.utils import load_model
 
     said = 0.0
