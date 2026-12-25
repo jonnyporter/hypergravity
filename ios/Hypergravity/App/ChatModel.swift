@@ -23,6 +23,8 @@ final class ChatModel: ObservableObject, Hashable {
     /// A model that was asked for here and is not in memory yet.
     @Published private(set) var wantedModel: (id: String, context: Int)?
     @Published private(set) var loadProblem: String?
+    /// Set to put the cursor into the message field.
+    @Published var wantsTyping = false
 
     let socket: SessionSocket
     let client: APIClient
@@ -31,6 +33,8 @@ final class ChatModel: ObservableObject, Hashable {
     private unowned let tipJar: TipJarManager
     private var watchers: Set<AnyCancellable> = []
     private var stepStarts: [String: Date] = [:]
+    /// Steps that were under way when the session was opened. When they began is not known.
+    private var lateSteps: Set<String> = []
     private var isOpen = false
     private var isTipDue = false
     private var tipMessageID: String?
@@ -148,14 +152,18 @@ final class ChatModel: ObservableObject, Hashable {
             }
         )
         timeSteps(next)
-        if next != items { items = next }
+        let timed = next.map(withOwnClock)
+        if timed != items { items = timed }
     }
 
     /// What to say while it is busy and no step says so. Waiting has a place of its own.
     private var liveWords: String? {
         switch socket.agentState {
         case .idle, .waitingApproval, .waitingAnswer: return nil
-        case .loadingModel: return "Loading \(appState.displayName(for: wantedModel?.id ?? session.modelID))"
+        case .loadingModel:
+            let name = appState.displayName(for: wantedModel?.id ?? session.modelID)
+            let progress = ModelLoad.real(socket.modelLoadProgress?.progress)
+            return "Loading \(name)" + (progress.map { ", \(Int($0 * 100)) percent" } ?? "")
         case .thinking: return "Thinking"
         // The words themselves are on screen as they arrive.
         case .streaming: return socket.messages.last?.content.isEmpty == false ? nil : "Writing"
@@ -163,12 +171,14 @@ final class ChatModel: ObservableObject, Hashable {
         }
     }
 
-    private func timeSteps(_ items: [TranscriptItem]) {
+    private func timeSteps(_ next: [TranscriptItem]) {
         let now = Date()
-        for case let .activity(activity) in items {
+        let isFirstLook = items.isEmpty
+        for case let .activity(activity) in next {
             for step in activity.steps where step.id != "LIVE" {
                 if step.isRunning {
-                    if stepStarts[step.id] == nil { stepStarts[step.id] = now }
+                    if isFirstLook { lateSteps.insert(step.id) }
+                    if stepStarts[step.id] == nil, !lateSteps.contains(step.id) { stepStarts[step.id] = now }
                 } else if let start = stepStarts.removeValue(forKey: step.id) {
                     stepSeconds[step.id] = now.timeIntervalSince(start)
                 }
@@ -177,9 +187,39 @@ final class ChatModel: ObservableObject, Hashable {
     }
 
     /// Steps know only when the whole run began. A step seen from its start has its own clock.
-    func clockStart(_ step: TranscriptStep) -> Date? { stepStarts[step.id] ?? step.startedAt }
+    private func withOwnClock(_ item: TranscriptItem) -> TranscriptItem {
+        guard case var .activity(activity) = item else { return item }
+        for index in activity.steps.indices {
+            if let start = stepStarts[activity.steps[index].id] { activity.steps[index].startedAt = start }
+        }
+        return .activity(activity)
+    }
 
     var isWorking: Bool { socket.agentState.isActive }
+
+    /// Off once the Mac has stopped answering, not while the connection is being opened.
+    var isInReach: Bool {
+        switch socket.connectionState {
+        case .connected: return true
+        case .connecting: return socket.connectionError == nil
+        case .reconnecting: return false
+        case .disconnected: return !isOpen
+        }
+    }
+
+    func isSending(_ need: WaitingCard.Need) -> Bool {
+        if case let .approval(approval) = need { return socket.submittingApprovalIDs.contains(approval.id) }
+        return false
+    }
+
+    var choicesSummary: String {
+        var parts = [
+            session.sandboxPolicy.summary, "\(session.reasoningEffort.word.lowercased()) effort",
+            ContextLengthOption.nearest(to: session.contextLength).label,
+        ]
+        if session.autoApprove { parts.append("approves everything") }
+        return parts.joined(separator: ", ")
+    }
 
     var plan: PlanProgress? {
         let steps = socket.planSteps.isEmpty ? session.planSteps : socket.planSteps
@@ -204,6 +244,12 @@ final class ChatModel: ObservableObject, Hashable {
     var canSend: Bool {
         let hasWords = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return (hasWords || !pictures.isEmpty) && !isAddingPictures
+    }
+
+    func start(with words: String) {
+        guard !isWorking else { return }
+        draft = words
+        send()
     }
 
     /// Sends what was typed, and puts it back if it did not arrive.

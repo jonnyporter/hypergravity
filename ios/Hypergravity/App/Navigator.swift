@@ -23,12 +23,14 @@ enum Route: Hashable {
     case chatChoices(ChatModel)
     case chatModels(ChatModel)
     case chatLoading(ChatModel)
+    case chatFolder(ChatModel)
 
     /// The open conversation this screen belongs to.
     var chat: ChatModel? {
         switch self {
         case let .chat(chat), let .chatApproval(chat, _), let .chatQuestion(chat, _), let .chatChanges(chat),
-             let .chatFile(chat, _), let .chatChoices(chat), let .chatModels(chat), let .chatLoading(chat):
+             let .chatFile(chat, _), let .chatChoices(chat), let .chatModels(chat), let .chatLoading(chat),
+             let .chatFolder(chat):
             return chat
         default:
             return nil
