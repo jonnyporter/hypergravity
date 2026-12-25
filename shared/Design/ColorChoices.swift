@@ -20,8 +20,8 @@ struct ColorPreview: View {
             HStack(spacing: 20) {
                 MemoryHole(share: Self.share, size: 92, gap: 3)
                 ButtonPair(spacing: 20) {
-                    Button("Approve") {}.buttonStyle(.pill(height: 44))
-                    Button("Reject") {}.buttonStyle(.pill(.outlined, height: 44))
+                    Button("Allow") {}.buttonStyle(.pill(height: 44))
+                    Button("Deny") {}.buttonStyle(.pill(.outlined, height: 44))
                 }
             }
             .padding(.horizontal, side)
@@ -33,7 +33,7 @@ struct ColorPreview: View {
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Preview of the colors")
+        .accessibilityLabel("Color preview")
     }
 }
 
@@ -69,7 +69,7 @@ struct ColorChoices: View {
             .padding(.horizontal, -7)
             .frame(maxWidth: 420, alignment: .leading)
             if store.settings.accent == .own {
-                OwnColorRow(title: "Your accent", color: $store.settings.ownAccent)
+                OwnColorRow(title: "Custom accent", color: $store.settings.ownAccent)
             }
         }
     }
@@ -160,8 +160,8 @@ struct ColorChoices: View {
         case .blueAndOrange: return "Blue and orange"
         case .app:
             let accent = store.settings.accent
-            return "\(accent == .own ? "Your accent" : accent.name) and \(store.palette.badName)"
-        case .own: return "Your own"
+            return "\(accent == .own ? "Custom accent" : accent.name) and \(store.palette.badName)"
+        case .own: return "Custom"
         }
     }
 }
@@ -171,7 +171,7 @@ struct OriginalColorsButton: View {
     @Bindable var store = ColorStore.shared
 
     var body: some View {
-        Button("Back to the original colors") { store.reset() }
+        Button("Reset colors") { store.reset() }
             .buttonStyle(.quiet())
             .disabled(store.settings == .original)
     }
@@ -332,7 +332,7 @@ private struct WarmthSlider: View {
         }
         .frame(height: 44)
         .accessibilityRepresentation {
-            Slider(value: $value, in: 0...1, step: 0.1) { Text("Black hole, from warm to blue") }
+            Slider(value: $value, in: 0...1, step: 0.1) { Text("Black hole color") }
                 .accessibilityValue(spoken)
         }
     }

@@ -34,6 +34,8 @@ final class AppModel {
 
     /// Something that went wrong with what was asked for last.
     var problem: String?
+    /// Something to know about it that is no problem.
+    var news: String?
 
     /// Set by the app. Called for everything worth a notification.
     @ObservationIgnored var onNews: ([SessionNews]) -> Void = { _ in }
@@ -429,7 +431,7 @@ final class AppModel {
             return nil
         }
         guard let worker = new.worker ?? suggestedWorker else {
-            problem = "There is no model to work with yet."
+            problem = "No model is available yet."
             return nil
         }
         do {
@@ -497,14 +499,15 @@ final class AppModel {
     func delete(_ id: String) async {
         deleting.insert(id)
         showSessions()
-        var kept: String?
+        var answer: DeleteSessionResponse?
         await attempt { client in
-            kept = try await client.deleteSession(id: id).kept
+            answer = try await client.deleteSession(id: id)
             self.savedCount += 1
             self.confirmed.removeAll { $0.id == id }
             self.drop(id)
         }
-        if let kept { problem = kept }
+        if let kept = answer?.kept { problem = kept }
+        news = answer?.note
         deleting.remove(id)
         showSessions()
     }
@@ -548,18 +551,20 @@ final class AppModel {
     // MARK: - Models
 
     @ObservationIgnored private var isLoadingHere = false
+    @ObservationIgnored private var hasCancelledLoading = false
 
     func load(_ model: String, contextLength: Int) async {
         guard let client, loading == nil else { return }
         problem = nil
         isLoadingHere = true
+        hasCancelledLoading = false
         loading = ModelLoading(modelID: model, progress: 0)
         refresh()
         do {
             _ = try await client.loadModel(modelID: model, contextLength: contextLength)
         } catch {
             // Stopping it is an answer, not a mistake.
-            if !error.localizedDescription.contains("Loading was stopped") { say(error) }
+            if !hasCancelledLoading { say(error) }
         }
         isLoadingHere = false
         loading = nil
@@ -567,6 +572,7 @@ final class AppModel {
     }
 
     func cancelLoading() async {
+        hasCancelledLoading = true
         await attempt { try await $0.cancelLoading() }
     }
 

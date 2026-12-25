@@ -29,7 +29,7 @@ from .words import (
 )
 
 AGENTS = {"claude": "claude", "claude-code": "claude", "codex": "codex", "antigravity": "antigravity", "agy": "antigravity", "mac": "local", "local": "local"}
-GO_ON = "Go on with what is still open."
+GO_ON = "Continue with the remaining work."
 _MOST_PIPED = 400_000
 
 
@@ -43,7 +43,7 @@ class Desk:
     def folder(self) -> Path:
         folder = Path(getattr(self.args, "folder", None) or Path.cwd()).expanduser().resolve()
         if not folder.is_dir():
-            raise HygProblem(f"There is no folder {folder}.")
+            raise HygProblem(f"Folder not found: {folder}.")
         return folder
 
     async def sessions(self) -> list[dict[str, Any]]:
@@ -59,19 +59,19 @@ class Desk:
             return find_session(sessions, named)
         here = in_folder(sessions, self.folder)
         if not here:
-            raise HygProblem("There is no session in this folder yet. All of them: hyg ls")
+            raise HygProblem("No sessions in this folder yet. List all with hyg ls.")
         return here[0]
 
     async def ask_line(self, words: str, usual: str) -> str:
         """A line from the person, or what is usual where nobody can be asked."""
         if self.keyboard is None:
             return usual
-        self.screen.say(f"{self.screen.bold(words)} {self.screen.dim(f'Only return for: {usual}')}")
+        self.screen.say(f"{self.screen.bold(words)} {self.screen.dim(f'Press Return for: {usual}')}")
         return await self.keyboard.line(or_empty=True) or usual
 
     async def confirm(self, words: str) -> bool:
         if self.keyboard is None:
-            raise HygProblem("This needs a yes in a terminal.")
+            raise HygProblem("Needs confirmation in a terminal.")
         screen = self.screen
         screen.say(f"{screen.bold(words)}  {screen.accent('y')} {screen.dim('yes')}  {screen.accent('n')} {screen.dim('no')}")
         return await self.keyboard.key("yn") == "y"
@@ -87,7 +87,7 @@ def in_own_copy(session: dict[str, Any]) -> bool:
 
 
 def place_of(session: dict[str, Any]) -> str:
-    return folder_of(session) + (", in a copy of its own" if in_own_copy(session) else "")
+    return folder_of(session) + (", in its own copy" if in_own_copy(session) else "")
 
 
 def in_folder(sessions: list[dict[str, Any]], folder: Path) -> list[dict[str, Any]]:
@@ -108,10 +108,10 @@ def find_session(sessions: list[dict[str, Any]], named: str) -> dict[str, Any]:
     found = found or [s for s in sessions if s["title"].lower() == wanted]
     found = found or [s for s in sessions if wanted in s["title"].lower()]
     if not found:
-        raise HygProblem(f"No session is called {named!r}. All of them: hyg ls")
+        raise HygProblem(f"No session matches {named!r}. List all with hyg ls.")
     if len(found) > 1:
         names = "\n".join(f"  {short_id(s)}  {one_line(s['title'], 60)}" for s in found[:8])
-        raise HygProblem(f"{count(len(found), 'session')} could be meant. Name one by its first letters:\n{names}")
+        raise HygProblem(f"{count(len(found), 'session')} match. Specify one by its ID:\n{names}")
     return found[0]
 
 
@@ -121,7 +121,7 @@ def find_model(models: list[dict[str, Any]], named: str, key: str = "name") -> d
     found = exact or [m for m in models if wanted in m["id"].lower() or wanted in str(m.get(key, "")).lower()]
     if len(found) > 1:
         names = ", ".join(str(m.get(key) or m["id"]) for m in found[:6])
-        raise HygProblem(f"{named!r} could be any of these: {names}.")
+        raise HygProblem(f"{named!r} matches multiple models: {names}.")
     return found[0] if found else None
 
 
@@ -142,12 +142,12 @@ async def all_agents(mac: Mac) -> list[dict[str, Any]]:
 def why_not(agent: dict[str, Any]) -> str:
     """What is in the way, for somebody in a terminal. In the apps a button helps with some of it."""
     if agent["state"] == "signed_out" and agent["sign_in_on"]:
-        return f"{agent['name']} is not signed in. To do that: hyg agents sign-in {agent['id']}"
+        return f"{agent['name']} isn’t signed in. Run hyg agents sign-in {agent['id']}."
     if agent["state"] == "missing":
-        return f"{agent['detail']} To get it: {agent['install']['command']}"
+        return f"{agent['detail']} Install: {agent['install']['command']}"
     if agent["install"]:
-        return f"{agent['detail']} It is here: {agent['install']['page']}"
-    return agent["detail"] or f"{agent['name']} does not answer."
+        return f"{agent['detail']} Download: {agent['install']['page']}"
+    return agent["detail"] or f"{agent['name']} isn’t responding."
 
 
 async def choose_worker(
@@ -176,22 +176,22 @@ async def choose_worker(
         if found := find_model(models, model, "display_name"):
             return "local", found["id"]
         if agent == "local":
-            raise HygProblem(f"No model on this Mac is called {model!r}. All of them: hyg models")
+            raise HygProblem(f"No model on this Mac matches {model!r}. List models with hyg models.")
 
     agents = await all_agents(mac)
     if agent is None:
         assert model is not None
         hits = [(a, m) for a in agents if a["state"] == "ready" and (m := find_model(a["models"], model))]
         if not hits:
-            raise HygProblem(f"No model is called {model!r}. All of them: hyg models")
+            raise HygProblem(f"No model matches {model!r}. List models with hyg models.")
         if len(hits) > 1:
             names = " or ".join(f"-a {a['id']}" for a, _ in hits)
-            raise HygProblem(f"More than one agent has {model!r}. Say which: {names}")
+            raise HygProblem(f"Multiple agents offer {model!r}. Choose one: {names}")
         return hits[0][0]["id"], hits[0][1]["id"]
 
     known = next((a for a in agents if a["id"] == agent), None)
     if known is None or known["state"] != "ready":
-        raise HygProblem(why_not(known) if known else f"{agent} cannot work here.")
+        raise HygProblem(why_not(known) if known else f"{agent} isn’t available here.")
     if model is None:
         return agent, None
     found = find_model(known["models"], model)
@@ -224,7 +224,7 @@ def piped_in() -> str:
         return ""
     text = sys.stdin.buffer.read(_MOST_PIPED + 1).decode("utf-8", "replace")
     if len(text) > _MOST_PIPED:
-        raise HygProblem("Too much was piped in. Name the file instead, then it can read the parts it needs.")
+        raise HygProblem("Piped input is too large. Name the file instead so the agent can read what it needs.")
     return text.strip("\n")
 
 
@@ -289,11 +289,11 @@ async def leave_working(desk: Desk, session: dict[str, Any], words: str) -> int:
             async for raw in live:
                 event = json.loads(raw)
                 if event.get("type") == "error":
-                    raise HygProblem(event.get("message") or "It did not start.")
+                    raise HygProblem(event.get("message") or "Couldn’t start.")
                 if event.get("type") == "message_created":
                     break
     desk.screen.tell(session["id"] if desk.args.json else short_id(session))
-    desk.screen.say(desk.screen.dim(f"It works on its own now. To look at it: hyg watch {short_id(session)}"))
+    desk.screen.say(desk.screen.dim(f"Running in the background. Watch with hyg watch {short_id(session)}."))
     return DONE
 
 
@@ -349,15 +349,15 @@ async def stop(desk: Desk) -> int:
     if not desk.args.session:
         working = [s for s in in_folder(await desk.sessions(), desk.folder) if s["is_active"]]
         if not working:
-            raise HygProblem("Nothing works in this folder. All sessions: hyg ls")
+            raise HygProblem("No sessions working in this folder. List all with hyg ls.")
         if len(working) > 1:
             names = "\n".join(f"  hyg stop {short_id(s)}  {one_line(s['title'], 60)}" for s in working)
-            raise HygProblem(f"{count(len(working), 'session')} work here. Say which:\n{names}")
+            raise HygProblem(f"{count(len(working), 'session')} are working here. Specify one:\n{names}")
         desk.args.session = [working[0]["id"]]
     session = await desk.session()
     title = one_line(session["title"], 60)
     if not session["is_active"]:
-        raise HygProblem(f"{title!r} is not working.")
+        raise HygProblem(f"{title!r} isn’t running.")
     async with desk.mac.live(session["id"]) as live:
         await live.send(json.dumps({"type": "stop_generation"}))
         for _ in range(100):
@@ -365,7 +365,7 @@ async def stop(desk: Desk) -> int:
             if not (await desk.mac.get(f"/api/sessions/{session['id']}"))["is_active"]:
                 desk.screen.tell(f"Stopped {title}.")
                 return DONE
-    raise HygProblem("It has not stopped yet. Look at the app.")
+    raise HygProblem("Session hasn’t stopped yet. Check the app.")
 
 
 async def ls(desk: Desk) -> int:
@@ -378,7 +378,7 @@ async def ls(desk: Desk) -> int:
         desk.screen.tell(json.dumps(sessions, ensure_ascii=False))
         return DONE
     if not sessions:
-        desk.screen.tell("No sessions yet. The first one: hyg \"what should be done\"")
+        desk.screen.tell("No sessions yet. Start one with: hyg \"what should be done\"")
         return DONE
     screen = desk.screen
     # What needs somebody comes first, as in the apps.
@@ -417,10 +417,10 @@ async def diff(desk: Desk) -> int:
     found = await desk.mac.get(f"/api/sessions/{session['id']}/changes", limit=60)
     screen = desk.screen
     if not found["is_git_repo"]:
-        raise HygProblem(f"{folder_of(session)} is not under Git, so there is nothing to compare with.")
+        raise HygProblem(f"{folder_of(session)} doesn’t use Git, so there are no changes to compare.")
     files = found["files"]
     if not files:
-        screen.tell(f"Nothing has changed in {folder_of(session)}. Everything is committed.")
+        screen.tell(f"No uncommitted changes in {folder_of(session)}.")
         return DONE
     lines: list[str] = []
     for file in files:
@@ -437,7 +437,7 @@ async def _place(desk: Desk) -> tuple[dict[str, Any], dict[str, Any]]:
     session = await desk.session()
     state = await desk.mac.get(f"/api/sessions/{session['id']}/git")
     if not state["is_repo"]:
-        raise HygProblem(f"{folder_of(session)} is not under Git.")
+        raise HygProblem(f"{folder_of(session)} doesn’t use Git.")
     branch = f", on {state['branch']}" if state["branch"] else ""
     place = f"{one_line(session['title'], 60)}, {folder_of(session)}{branch}"
     desk.screen.say(desk.screen.dim(place))
@@ -449,9 +449,9 @@ async def commit(desk: Desk) -> int:
     path = f"/api/sessions/{session['id']}"
     files = (await desk.mac.get(f"{path}/changes", limit=60))["files"]
     if not files:
-        raise HygProblem("There is nothing to commit.")
+        raise HygProblem("Nothing to commit.")
     desk.screen.say("\n".join(desk.screen.file_line(f["path"], f["diff"]) for f in files))
-    message = desk.args.message or await desk.ask_line("What has changed?", session["title"].rstrip(". "))
+    message = desk.args.message or await desk.ask_line("Commit message?", session["title"].rstrip(". "))
     desk.screen.status("Committing")
     made = await desk.mac.post(f"{path}/git/commit", {"message": message, "push": desk.args.push}, limit=900)
     desk.screen.status(None)
@@ -462,7 +462,7 @@ async def commit(desk: Desk) -> int:
 async def push(desk: Desk) -> int:
     session, state = await _place(desk)
     if not state["remote"]:
-        raise HygProblem("This repository has no server to push to.")
+        raise HygProblem("This project has no remote to push to.")
     desk.screen.status("Pushing")
     await desk.mac.post(f"/api/sessions/{session['id']}/git/push", limit=320)
     desk.screen.status(None)
@@ -473,7 +473,7 @@ async def push(desk: Desk) -> int:
 async def merge(desk: Desk) -> int:
     session, state = await _place(desk)
     if not in_own_copy(session):
-        raise HygProblem("This session works in the folder itself, so there is nothing to bring back.")
+        raise HygProblem("This session works directly in the project folder, so there is nothing to merge.")
     desk.screen.status("Merging")
     made = await desk.mac.post(f"/api/sessions/{session['id']}/git/bring-back", limit=620)
     desk.screen.status(None)
@@ -487,9 +487,9 @@ async def pr(desk: Desk) -> int:
         desk.screen.tell(state["pull_request"]["url"])
         return DONE
     if not state["can_open_pull_request"]:
-        raise HygProblem("A pull request needs a branch of its own, a commit on it, and GitHub's tool gh, signed in.")
-    title = desk.args.title or await desk.ask_line("Title of the pull request?", state["last_commit"] or session["title"])
-    desk.screen.status("Opening the pull request")
+        raise HygProblem("A pull request needs its own branch, a commit on it, and GitHub CLI (gh) signed in.")
+    title = desk.args.title or await desk.ask_line("Pull request title?", state["last_commit"] or session["title"])
+    desk.screen.status("Opening pull request")
     body = {"title": title, "body": desk.args.body or "", "draft": desk.args.draft}
     made = await desk.mac.post(f"/api/sessions/{session['id']}/git/pull-request", body, limit=400)
     desk.screen.status(None)
@@ -503,31 +503,31 @@ async def back(desk: Desk) -> int:
     path, screen = f"/api/sessions/{session['id']}", desk.screen
     if desk.args.undo:
         await desk.mac.post(f"{path}/restore", {"message_id": "undo"}, limit=120)
-        screen.tell("Undone. The files are as they were a moment ago.")
+        screen.tell("Undone. Files returned to their previous state.")
         return DONE
     if desk.keyboard is None:
-        raise HygProblem("This needs a yes in a terminal.")
+        raise HygProblem("Needs confirmation in a terminal.")
     messages = (await desk.mac.get(path))["messages"]
     said = [m for m in messages if m["role"] in ("user", "steer")][::-1][:9]
     if not said:
-        raise HygProblem("Nothing was said in this session yet.")
-    lines = [screen.bold("Back to before which message?")]
+        raise HygProblem("No messages in this session yet.")
+    lines = [screen.bold("Restore to before which message?")]
     lines += [f"{screen.accent(str(n))} {one_line(m['content'], 70)}  {screen.dim(when(m['created_at']))}" for n, m in enumerate(said, 1)]
     screen.say("\n".join(lines), "asked")
     chosen = said[int(await desk.keyboard.key("123456789"[: len(said)])) - 1]
     files = (await desk.mac.get(f"{path}/restore", params={"message_id": chosen["id"]}, limit=40))["files"]
     if not files:
-        screen.tell("The files are as they were then. There is nothing to put back.")
+        screen.tell("Files already match that point. Nothing to restore.")
         return DONE
     lines = []
     for file in files:
-        fate = screen.bad("goes away") if file["change"] == "removed" else screen.dim("as before")
+        fate = screen.bad("removed") if file["change"] == "removed" else screen.dim("restored")
         lines.append(f"  {plain(file['path'], strict=True)}  {fate}")
     screen.say("\n".join(lines), "asked")
-    if not await desk.confirm("Put them back? Commits and the conversation stay as they are."):
+    if not await desk.confirm("Restore these files? Commits and conversation stay unchanged."):
         return FAILED
     await desk.mac.post(f"{path}/restore", {"message_id": chosen["id"]}, limit=120)
-    screen.tell("The files are back. To undo it: hyg back --undo")
+    screen.tell("Files restored. Undo with hyg back --undo.")
     return DONE
 
 
@@ -543,26 +543,26 @@ async def status(desk: Desk) -> int:
     state = await mac.get("/api/status")
     names = {m["id"]: m["display_name"] for m in (await mac.get("/api/models"))["models"]}
     if not state["lm_studio_online"]:
-        tell("LM Studio does not answer, so no model on this Mac can work.")
+        tell("LM Studio isn’t responding. Models on this Mac can’t run.")
     elif not state["loaded_models"]:
-        tell("No model is loaded.")
+        tell("No model loaded.")
     for model in state["loaded_models"]:
-        words = f"{names.get(model, model)} is loaded"
+        words = f"{names.get(model, model)} loaded"
         if used := state.get("model_memory_gb"):
             words += f", {gigabytes(used)} in memory"
         if moved := state.get("model_moved_out_gb"):
-            words += f", {gigabytes(moved)} moved to the disk"
+            words += f", {gigabytes(moved)} moved to disk"
         tell(words + ".")
-    tell(f"{state['memory_available_gb']:.0f} of {gigabytes(state['memory_total_gb'])} are free.")
+    tell(f"{state['memory_available_gb']:.0f} of {gigabytes(state['memory_total_gb'])} memory free.")
     if state["wormhole_url"]:
-        tell("The relay is connected." if state["wormhole_connected"] else "The relay does not answer right now.")
+        tell("Relay connected." if state["wormhole_connected"] else "Relay isn’t responding.")
     else:
-        tell("The relay is off. A phone reaches this Mac on the same network only.")
+        tell("Relay is off. Your iPhone can reach this Mac on the same network only.")
     busy = [s for s in await desk.sessions() if s["is_active"] or s["work"]["state"] == "working"]
     for session in busy:
         tell(f"{short_id(session)}  {one_line(session['title'], 60)}, {plain(session['work']['line'])}.")
     if not busy:
-        tell("No session is working.")
+        tell("No sessions working.")
     return DONE
 
 
@@ -570,9 +570,9 @@ async def agents(desk: Desk) -> int:
     screen, what = desk.screen, desk.args.what
     if what:
         if len(what) != 2 or what[0] != "sign-in":
-            raise HygProblem("That is not clear. To sign in, for example: hyg agents sign-in codex")
+            raise HygProblem("Invalid arguments. To sign in, run: hyg agents sign-in codex")
         return await _sign_in(desk, what[1])
-    screen.status("Looking at the agents")
+    screen.status("Checking agents")
     found = await all_agents(desk.mac)
     screen.status(None)
     for agent in found:
@@ -581,11 +581,11 @@ async def agents(desk: Desk) -> int:
             continue
         words = ["ready", f"{agent['plan']} plan" if agent["plan"] else ""]
         words.append(f"from the {agent['found_in']} app" if agent["found_in"] else "")
-        words += [f"{round(u['used'] * 100)} percent of {u['name'].lower()} used" for u in agent["usage"]]
+        words += [f"{round(u['used'] * 100)}% of {u['name'].lower()} used" for u in agent["usage"]]
         screen.tell(f"{screen.bold(agent['name'])}  {', '.join(w for w in words if w)}")
         if agent["models"]:
             names = ", ".join(m["name"] for m in agent["models"])
-            screen.tell(f"  {screen.dim(f'hyg -a {agent["id"]} -m … with {names}')}")
+            screen.tell(f"  {screen.dim(f'hyg -a {agent["id"]} -m …: {names}')}")
         for note in agent["notes"]:
             screen.tell(f"  {screen.dim(note)}")
     return DONE
@@ -595,10 +595,10 @@ async def _sign_in(desk: Desk, named: str) -> int:
     """Starts the maker's own way to sign in, and stays until it is done."""
     screen, id = desk.screen, AGENTS.get(named.lower(), "local")
     if id == "local":
-        raise HygProblem(f"There is no agent {named!r}. It is one of these: codex, antigravity, claude")
+        raise HygProblem(f"Unknown agent {named!r}. Choose codex, antigravity, or claude.")
     # From another computer nobody sees a page that opens here.
     on = "phone" if desk.args.code or "SSH_CONNECTION" in os.environ else "mac"
-    screen.status("Asking for the page")
+    screen.status("Requesting sign-in")
     ticking = asyncio.create_task(_ticks(screen))
     try:
         agent = await desk.mac.post(f"/api/agents/{id}/sign-in", {"on": on}, limit=60)
@@ -612,7 +612,7 @@ async def _sign_in(desk: Desk, named: str) -> int:
             if now and now["state"] == "waiting" and now != shown:
                 shown = now
                 screen.say("\n".join(plain(part) for part in (now["line"], now["link"], now["code"]) if part))
-                screen.status("Waiting, Ctrl-C to stop")
+                screen.status("Waiting, Ctrl-C to cancel")
             await asyncio.sleep(1)
             found = (await desk.mac.get("/api/agents?in_view=true"))["agents"]
             agent = next(a for a in found if a["id"] == id)
@@ -631,7 +631,7 @@ async def models(desk: Desk) -> int:
     found = (await desk.mac.get("/api/models"))["models"]
     screen = desk.screen
     if not found:
-        raise HygProblem("There are no models on this Mac yet. Those that suit it: hyg get")
+        raise HygProblem("No models on this Mac. Browse models that fit with hyg get.")
     room = max(len(m["display_name"]) for m in found)
     for model in sorted(found, key=lambda m: (not m["loaded"], not _can_load(m), m["display_name"].lower())):
         mark = screen.good("●") if model["loaded"] else screen.dim("○")
@@ -655,16 +655,16 @@ async def _named(desk: Desk) -> dict[str, Any]:
     named = " ".join(desk.args.name)
     model = find_model((await desk.mac.get("/api/models"))["models"], named, "display_name")
     if model is None:
-        raise HygProblem(f"No model on this Mac is called {named!r}. All of them: hyg models")
+        raise HygProblem(f"No model on this Mac matches {named!r}. List models with hyg models.")
     return model
 
 
 async def load(desk: Desk) -> int:
     model = await _named(desk)
     if not _can_load(model):
-        raise HygProblem(f"{model['display_name']} can't be loaded. {model['line']}.")
+        raise HygProblem(f"{model['display_name']} can’t be loaded. {model['line']}.")
     if not model["fits_in_memory"] and not await desk.confirm(
-        f"{model['display_name']} is larger than the memory of this Mac and may bring it to a halt. Load it anyway?"
+        f"{model['display_name']} exceeds this Mac’s memory. Loading may slow down your Mac or fail. Load anyway?"
     ):
         return FAILED
     await _spare_the_work(desk)
@@ -676,8 +676,8 @@ async def load(desk: Desk) -> int:
     finally:
         ticking.cancel()
         desk.screen.status(None)
-    room = f" There is room for {made['context_length'] // 1024}K tokens." if made.get("context_length") else ""
-    desk.screen.tell(f"{model['display_name']} is loaded.{room}")
+    room = f" Conversation length: {made['context_length'] // 1024}K." if made.get("context_length") else ""
+    desk.screen.tell(f"{model['display_name']} loaded.{room}")
     return DONE
 
 
@@ -690,8 +690,8 @@ async def _ticks(screen: Screen) -> None:
 async def _spare_the_work(desk: Desk) -> None:
     """A model that goes ends the work that uses it."""
     busy = [s for s in await desk.sessions() if s["is_active"] and s["agent_id"] == "local"]
-    if busy and not await desk.confirm(f"{one_line(busy[0]['title'], 60)} is still working with the model that is loaded. Go on?"):
-        raise HygProblem("Nothing was changed.")
+    if busy and not await desk.confirm(f"{one_line(busy[0]['title'], 60)} is using the loaded model and will stop. Continue?"):
+        raise HygProblem("Nothing changed.")
 
 
 async def get(desk: Desk) -> int:
@@ -702,7 +702,7 @@ async def get(desk: Desk) -> int:
         row = await desk.mac.post("/api/models/helper", {"model_id": model["id"]}, limit=120)
         return await _follow(desk, row["id"])
     if "/" not in wanted:
-        screen.status("Looking on huggingface.co" if wanted else None)
+        screen.status("Searching huggingface.co" if wanted else None)
         try:
             answer = await desk.mac.get("/api/models/search", params={"q": wanted}, limit=60)
         finally:
@@ -712,7 +712,7 @@ async def get(desk: Desk) -> int:
         for model in answer["models"]:
             says = [gigabytes(model["size_bytes"] / 1024**3), model["note"], model["room_line"]]
             says += [model.get("helper_line")]
-            says += ["already here"] if model["have"] == "yes" else []
+            says += ["on this Mac"] if model["have"] == "yes" else []
             screen.tell(f"{model['display_name']}  {screen.dim(', '.join(s.rstrip('.') for s in says if s))}")
             screen.tell(screen.dim(f"  hyg get {model['repo']}"))
         return DONE
@@ -729,10 +729,10 @@ async def _follow(desk: Desk, id: str) -> int:
             rows = (await desk.mac.get("/api/models/downloads"))["downloads"]
             row = next((r for r in rows if r["id"] == id), None)
             if row is None or row["state"] in ("failed", "paused"):
-                raise HygProblem(row["line"] if row else "The download was cancelled.")
+                raise HygProblem(row["line"] if row else "Download canceled.")
             if row["state"] == "done":
                 screen.status(None)
-                screen.tell(f"{row['display_name']} is on this Mac.")
+                screen.tell(f"{row['display_name']} downloaded.")
                 return DONE
             screen.status(", ".join(s for s in (row["line"], row["left_line"]) if s))
             await asyncio.sleep(0.5)
@@ -748,14 +748,14 @@ async def downloads(desk: Desk) -> int:
         for row in rows:
             desk.screen.tell(f"{row['display_name']}  {desk.screen.dim(row['line'])}")
         if not rows:
-            desk.screen.tell("Nothing is being downloaded.")
+            desk.screen.tell("No downloads in progress.")
         return DONE
     if do not in ("pause", "resume", "cancel"):
-        raise HygProblem("It is hyg downloads pause, resume or cancel, and the name of the model.")
+        raise HygProblem("Use hyg downloads pause, resume, or cancel followed by a model name.")
     rows = [r for r in rows if r["state"] != "done"]
     row = find_model(rows, " ".join(name), "display_name") if name else rows[0] if len(rows) == 1 else None
     if row is None:
-        raise HygProblem("No download has this name. All of them: hyg downloads")
+        raise HygProblem("No matching download. List all with hyg downloads.")
     row = await desk.mac.post(f"/api/models/downloads/{row['id']}", {"do": do}, limit=60)
     desk.screen.tell(f"{row['display_name']}  {desk.screen.dim(row['line'])}")
     return DONE
@@ -769,27 +769,27 @@ async def trash(desk: Desk) -> int:
         if not await desk.confirm(str(asked)):
             return FAILED
         await desk.mac.post("/api/models/trash", {"model_id": model["id"], "confirmed": True}, limit=60)
-    desk.screen.tell(f"{model['display_name']} is in the Trash.")
+    desk.screen.tell(f"Moved {model['display_name']} to the Trash.")
     return DONE
 
 
 async def unload(desk: Desk) -> int:
     await _spare_the_work(desk)
     await desk.mac.post("/api/models/unload", limit=120)
-    desk.screen.tell("No model is loaded any more.")
+    desk.screen.tell("Model unloaded.")
     return DONE
 
 
 async def pair(desk: Desk) -> int:
     # The code is the key to this Mac, so it never goes into a file or to another program.
     if not desk.screen.answers_live:
-        raise HygProblem("The code is only shown in a terminal.")
+        raise HygProblem("Pairing code is only shown in a terminal.")
     from ..pairing import render_terminal_qr
 
     info = await desk.mac.post("/api/pairing")
     assert info["pairing_uri"]
     desk.screen.tell(render_terminal_qr(info["pairing_uri"]))
-    desk.screen.tell("Point the camera in the Hypergravity app on your phone at it. Whoever has this code can use this Mac.")
+    desk.screen.tell("Scan this with the Hypergravity app on your iPhone. Anyone with this code can use this Mac.")
     return DONE
 
 

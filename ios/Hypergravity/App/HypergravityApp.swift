@@ -58,7 +58,7 @@ private struct RootView: View {
             Button("Pair", role: .destructive) { appState.confirmPendingPairing() }
             Button("Cancel", role: .cancel) { appState.cancelPendingPairing() }
         } message: { proposal in
-            Text("This phone is paired with \(appState.connectionConfig?.macName ?? "another Mac"). The new one is at \(proposal.preferredBaseURL ?? "an unknown address").")
+            Text("Already paired with \(appState.connectionConfig?.macName ?? "another Mac"). The new Mac is at \(proposal.preferredBaseURL ?? "an unknown address").")
         }
     }
 }

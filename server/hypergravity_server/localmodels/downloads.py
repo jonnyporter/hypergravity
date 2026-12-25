@@ -19,7 +19,7 @@ import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, NamedTuple
 
@@ -219,6 +219,8 @@ class Downloads:
             return there
         variant = await self.hub.with_files(variant)
         files: list[Wanted] = []
+        if helper is not None and helper.repo == variant.repo:
+            variant, helper = replace(variant, files=[*variant.files, *helper.files]), None
         for one in (variant, helper):
             if one is not None:
                 place = await asyncio.to_thread(_place_for, one, folder)

@@ -293,6 +293,6 @@ struct ProblemText: View {
             .type(.small)
             .foregroundStyle(HG.bad)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("Problem: \(text)")
+            .accessibilityLabel("Error: \(text)")
     }
 }

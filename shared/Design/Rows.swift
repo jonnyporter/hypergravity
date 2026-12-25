@@ -281,7 +281,7 @@ struct ReachPicker: View {
         }
         .frame(height: 42 + labelHeight)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("How far it may go alone")
+        .accessibilityLabel("Agent mode")
         .accessibilityValue(mode.label)
         .accessibilityAdjustableAction { direction in
             step(direction == .increment ? 1 : -1)
@@ -402,6 +402,8 @@ struct SessionReason: View {
                 ViewThatFits(in: .horizontal) {
                     whole.lineLimit(1)
                     reason.lineLimit(1)
+                    // The folder can go, but not the end of the reason.
+                    reason.lineLimit(2)
                 }
             } else {
                 whole.lineLimit(lines)

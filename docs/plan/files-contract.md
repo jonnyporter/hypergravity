@@ -1,0 +1,71 @@
+# Files and `.env`: what the helper offers to the apps
+
+The contract between `server/hypergravity_server/files/` and `shared/Files/`. What it is for stands in [files.md](files.md). Whoever has to change it tells the other side, and changes this page in the same commit.
+
+All routes need the key, like every other one. Each takes the place as `session=<id>` or `project=<folder>` in the query, one of the two. Paths are relative to the folder of that place and written with `/`. Lines count from 1. `Change` is `{"line": 12, "count": 2, "lines": ["…"]}`: from line 12 on, two lines go and these come. A list of them is sorted from top to bottom, does not overlap, and all numbers are those of the text before.
+
+Errors have a `detail` in words: 403 leads out of the place, into `.git`, or the folder belongs to no known project. 404 is not there. 409 is used by nobody. 413 too large. 507 no room on the disk. After an error nothing was written.
+
+## One file
+
+`GET /api/files/open?path=`
+
+| Field | |
+| --- | --- |
+| `path` | where the file really lies, when the asked one was a link inside of the place |
+| `kind` | `text`, `env`, `picture`, `binary`, `large` |
+| `text` | only for `text`, and for `env` with `as_text=true` |
+| `version` | a sum of the bytes on the disk |
+| `can_write`, `why_not` | `large`, `binary`, `encoding`, `read_only`, `alone` |
+| `size`, `line_end` | `lf`, `crlf`, `cr`, `mixed` |
+| `is_in_copy`, `is_ignored`, `is_in_git`, `branch` | |
+| `marks` | `[{"line", "count", "kind": "new" or "changed"}, {"line", "count": 0, "kind": "gone", "lines": 2}]`, against what the session began with, or the last commit |
+| `unseen` | `[{"line", "column", "code": "202E"}]`, characters that turn text around or are not seen |
+
+`PUT /api/files/save` with `{"path", "text", "based_on": version, "base": text or null}`. The answer has a `state`:
+
+| `state` | |
+| --- | --- |
+| `saved` | `version`, `marks` |
+| `merged` | somebody else had changed other lines. `changes` turn the text that was sent into the one on the disk. `version`, `marks`, `who` |
+| `clash` | both changed the same or touching lines. Nothing was written. `theirs` is the text on the disk, `version` its version, `places` are `[{"mine": [line, count], "theirs": [line, count], "base": [line, count]}]`. Deciding means saving again, based on that `version` |
+| `base_needed` | the helper does not have that version any more. The same again, with `base` |
+| `other_branch` | the branch was changed since. Nothing was written. `branch` is the new one |
+
+The helper compares, brings together, writes beside it and swaps. One save at a time for each file.
+
+`POST /api/files/new` `{"path", "text", "is_folder"}`, `POST /api/files/rename` `{"path", "to"}`, `POST /api/files/delete` `{"path"}` (into the Trash, the answer has an `undo`), `POST /api/files/undo` `{"undo"}`.
+
+## While files are open
+
+`/ws/files`. The app sends `{"watch": [{"session" or "project", "path", "version"}]}` each time its list changes. It hears:
+
+- `{"type": "changed", "session" or "project", "path", "from": version, "version", "changes", "marks", "by": "agent", "person" or "else", "who": "Codex" or null}`. `changes` is null when it has to open the file again.
+- `{"type": "gone", …, "to": new path or null}`
+- `{"type": "branch", …, "branch"}`
+- `{"type": "dropped", …, "id", "lines": ["…"], "who"}`: lines that the person typed are not in the file any more, and it was not the person who took them out. `POST /api/files/dropped/{id}/back` puts them back (answers like a save), `DELETE /api/files/dropped/{id}` lets them go. `GET /api/files/dropped` has all of a session.
+
+## Finding
+
+- `GET /api/files/names?query=&limit=`: `{"files": [{"path", "at": [2, 3, 9], "is_changed", "kind"}], "more"}`. `at` are the letters that matched. Without words: the ones that were opened or changed last. Answers within 50 ms in a project of 50,000 files.
+- `GET /api/files/words?query=&case=&regex=&whole=&limit=`: `{"places": [{"path", "line", "text", "at": [from, count]}], "more"}`. Never looks into files with keys.
+- `GET /api/files/folder?path=`: `{"entries": [{"name", "path", "is_folder", "is_ignored", "state": "new", "changed" or null}]}`
+
+## `.env`
+
+`GET /api/env`
+
+- `files`: `[{"path", "is_ignored", "is_in_git", "names": [Name], "odd_lines": [7]}]`
+- `Name`: `{"name", "value" (null when it is hidden), "is_empty", "line", "note" (the comment above it), "is_risky", "is_twice", "differs_in" (sessions whose copy has another value)}`
+- `missing`: `[{"name", "into", "why": "example" or "code", "path", "line", "note"}]`
+- `example`: its path or null. `can_make`: there is an example and no `.env`
+
+`POST /api/env/show` `{"path", "name"}` answers `{"value"}` for one name. From the iPhone only over a connection that is encrypted from end to end, otherwise 403.
+
+`POST /api/env/save` `{"path", "set": {"NAME": "value"}, "remove": ["NAME"], "only_new": false}` and `POST /api/env/paste` `{"path", "text", "replaces": ["NAME"]}` answer `{"saved": ["A"], "would_change": ["B"], "env": …}`. Pasted lines that would change a value are only named, until they stand in `replaces`.
+
+`POST /api/env/make` copies the example. `GET /api/env/kept` has `[{"id", "at", "session", "who", "names", "is_gone"}]`: what changed there during a run. `POST /api/env/kept/{id}/back` `{"names": null for all}` puts it back.
+
+## A key that an agent asks for
+
+The session hears `{"type": "secret_required", "secret": {"id", "name", "why" (in the words of the agent), "who", "path", "seen_in": {"path", "line"} or null}}`. In its `work` it stands as `needs_you` with the reason `secret`. `POST /api/secrets/{id}` with `{"value"}`, or `{"refused": true}`. The agent hears "It is in .env now" or "The person said no", never the value.

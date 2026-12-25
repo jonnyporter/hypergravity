@@ -21,7 +21,7 @@ import httpx
 from . import families, fit, words
 from .find import CHAT, Found, describe_folder, describe_keys
 from .gguf import NotGguf, read_beginning
-from .helpers import Known
+from .helpers import Known, is_for
 from .library import Engines, tidy
 
 SITE = "https://huggingface.co"
@@ -69,6 +69,8 @@ class Variant:
     name: str
     found: Found
     files: list[RemoteFile] = field(default_factory=list)
+    # What guesses ahead for it, when its maker has put that into the same place.
+    helper: Variant | None = None
 
 
 @dataclass
@@ -96,7 +98,7 @@ def best_of(variants: Iterable[Variant], room: fit.Room) -> Variant | None:
         bits = found.bits or 16
         is_small = found.size * 8 / bits <= room.limit * 0.2
         wished = 8 if is_small else 4
-        way = next((i for i, end in enumerate(_ORDER) if found.quant.upper().endswith(f"_{end}")), 0)
+        way = next((i for i, end in enumerate(_ORDER) if found.quant.upper().endswith(f"_{end}")), len(_ORDER))
         does_fit = {"yes": 0, "tight": 1, "no": 2}[fit.fits(found, fit.USEFUL, room)]
         return does_fit, 0 if bits >= 4 else 1, int(abs(bits - wished)), way
 
@@ -283,13 +285,17 @@ class Hub:
     async def _gguf_variants(self, info: dict[str, Any]) -> list[Variant]:
         repo, revision = str(info["id"]), str(info["sha"])
         files = await self.files(repo, revision)
-        wholes, eyes = _sizes_of(files)
+        wholes, eyes, ahead = _sizes_of(files)
         if not wholes:
             return []
         # What is in the file of one size is true for all.
         shortest = min(wholes.values(), key=lambda shards: sum(f.size for f in shards))
         try:
-            keys = read_beginning(await self._beginning(repo, revision, shortest[0].path, _BEGINNING))
+            data, helper = await asyncio.gather(
+                self._beginning(repo, revision, shortest[0].path, _BEGINNING),
+                self._helper_beside(repo, revision, ahead),
+            )
+            keys = read_beginning(data)
         except NotGguf:
             return []
         known = _dict(info.get("gguf"))
@@ -305,8 +311,27 @@ class Hub:
                 return []
             found.sees_pictures = eyes is not None
             found.params = families.params_of(repo) or found.params
-            variants.append(Variant(repo, revision, name, found, [*shards, *([eyes] if eyes else [])]))
+            its = helper if helper and not found.shape.get("guesses") and is_for(helper.found, found) else None
+            files = [*shards, *([eyes] if eyes else [])]
+            variants.append(Variant(repo, revision, name, found, files, its))
         return variants
+
+    async def _helper_beside(self, repo: str, revision: str, files: list[RemoteFile]) -> Variant | None:
+        """The best of these files that guess ahead. The model is of use without it, too."""
+        there = []
+        for file in files:
+            name = PurePosixPath(file.path)
+            quant = families.quant_of(name.stem, None)
+            there.append((0 < families.bits_of(quant) < 4, "flash" not in name.name.lower(), file.size, file))
+        if not there:
+            return None
+        file = min(there)[-1]
+        try:
+            keys = read_beginning(await self._beginning(repo, revision, file.path, _BEGINNING))
+        except (NotGguf, HubError):
+            return None
+        path = PurePosixPath(file.path)
+        return Variant(repo, revision, path.stem, describe_keys(keys, Path(path.name), file.size), [file])
 
     async def _mlx_variants(self, group: list[dict[str, Any]]) -> list[Variant]:
         first = await self._mlx_folder(group[0])
@@ -366,7 +391,6 @@ class Hub:
         size = sum(f.size for f in files if f.path.endswith(".safetensors"))
         return replace(variant, files=files, found=replace(variant.found, size=size))
 
-
     async def helper(self, known: Known) -> Variant:
         """A helper model with its files, exactly as we have measured it."""
         files = [
@@ -375,7 +399,7 @@ class Hub:
         ]
         if not files:
             raise HubError(words.WHY_GONE, status=404)
-        return Variant(known.repo, known.revision, known.name, known.as_found(), files)
+        return Variant(known.repo, known.revision, known.name, known.found, files)
 
 
 def refused(status: int) -> HubError:
@@ -385,11 +409,14 @@ def refused(status: int) -> HubError:
     return HubError(words.SITE_TROUBLE, is_offline=status == 429 or status >= 500, status=status)
 
 
-def _sizes_of(files: list[RemoteFile]) -> tuple[dict[str, list[RemoteFile]], RemoteFile | None]:
-    """The whole models among the files, by name, and the part that sees."""
+def _sizes_of(
+    files: list[RemoteFile],
+) -> tuple[dict[str, list[RemoteFile]], RemoteFile | None, list[RemoteFile]]:
+    """The whole models among the files, by name, the part that sees, and what guesses ahead."""
     wholes: dict[str, list[RemoteFile]] = {}
     counts: dict[str, int] = {}
     eyes: list[RemoteFile] = []
+    ahead: list[RemoteFile] = []
     for file in sorted(files):
         stem = file.path.removesuffix(".gguf")
         if stem == file.path:
@@ -397,6 +424,8 @@ def _sizes_of(files: list[RemoteFile]) -> tuple[dict[str, list[RemoteFile]], Rem
         name = PurePosixPath(stem).name.lower()
         if "mmproj" in name:
             eyes.append(file)
+        elif families.AHEAD_RE.match(name):
+            ahead.append(file)
         elif "imatrix" not in name and not families.other_job(re.split(r"[-_.]", name)[0]):
             if shard := _SHARD_RE.search(stem):
                 stem = stem[: shard.start()]
@@ -409,7 +438,7 @@ def _sizes_of(files: list[RemoteFile]) -> tuple[dict[str, list[RemoteFile]], Rem
         # Half of the usual precision is what it was trained with. Four bits see worse.
         return next((i for i, w in enumerate(("bf16", "f16", "q8", "f32")) if w in name), 4)
 
-    return whole, min(eyes, key=rank, default=None)
+    return whole, min(eyes, key=rank, default=None), ahead
 
 
 def _weights_of(info: dict[str, Any]) -> int:

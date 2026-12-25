@@ -31,6 +31,13 @@ hyg ask "why is the build slow?"  # an answer, nothing is changed
 hyg go "now the docs too"         # go on with the last session here
 hyg -a claude --copy "add tests"  # Claude Code, in a copy of its own
 git diff | hyg "review this"      # what is piped in goes along
+hyg check                         # its tests and other checks
+hyg clash                         # where somebody else changed the same lines
+hyg fix                           # give what failed, or a clash, back to the agent
+hyg land                          # into main, and look for every line there
+hyg clean-up                      # remove its copy after that
+hyg project                       # everything on its way to main, and what got lost
+hyg running                       # servers and other programs in your projects
 hyg help                          # all of it
 ```
 It talks to the same sessions as the Mac and the phone. Without the app: `cd server && uv run python -m hypergravity_server.hyg help`.
@@ -53,6 +60,7 @@ Starts LM Studio if needed, sets up Python, shows the code for the phone and lis
 | --- | --- |
 | `server/` | The helper: Python, one database, all of the work. Everything else asks it. |
 | `server/hypergravity_server/hyg/` | The command for the terminal. |
+| `engine/` | The program that the helper asks about folders: what changed, what clashes, whether every line is in main, checks, running programs. Swift, on the core that Deckel has as well. |
 | `shared/` | Swift for both apps: the connection, the models, the words, colors and type. |
 | `mac/`, `ios/` | The two apps. |
 | `relay/` | The relay for the road. It passes on what it cannot read. |

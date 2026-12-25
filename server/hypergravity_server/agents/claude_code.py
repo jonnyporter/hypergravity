@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
 import tempfile
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,8 @@ _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed":
 _HIDDEN = {"ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
            "EnterPlanMode", "ExitPlanMode", "AskUserQuestion"}
 _LOOK_ONLY = "This session may only look at things. Say what you would do instead."
+# So many seconds a question waits for the words before it.
+_PATIENCE = 2.0
 
 
 class ClaudeCode:
@@ -45,6 +49,8 @@ class ClaudeCode:
         self._todo: dict[str, PlanStep] = {}
         self._streamed: set[str] = set()
         self._drafts: dict[int, list[str]] = {}
+        # The steps that its output has told of. The question about one comes over another line.
+        self._told: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
 
     async def open(self) -> None:
         await self._bridge.start()
@@ -140,7 +146,7 @@ class ClaudeCode:
         detail = process.last_error()
         if self.ref and "No conversation found" in detail:
             raise SessionGone
-        raise AgentProblem("Claude Code ended unexpectedly" + (f": {detail}" if detail else "."))
+        raise AgentProblem("Claude Code stopped unexpectedly" + (f": {detail}" if detail else "."))
 
     # What it says
 
@@ -148,6 +154,7 @@ class ClaudeCode:
         kind = message.get("type")
         # What its helpers say to each other stays between them. Their steps show as one.
         if kind != "result" and message.get("parent_tool_use_id"):
+            self._has_told(message.get("message") or {})
             return None
         if kind == "system":
             await self._take_system(message)
@@ -155,6 +162,7 @@ class ClaudeCode:
             await self._take_piece(message.get("event") or {})
         elif kind == "assistant":
             await self._take_message(message.get("message") or {})
+            self._has_told(message.get("message") or {})
         elif kind == "user":
             await self._take_results(message)
         elif kind == "rate_limit_event":
@@ -170,14 +178,14 @@ class ClaudeCode:
             await self._turn.status("thinking", "Thinking")
         elif subtype == "api_retry":
             await self._turn.status(
-                "thinking", f"Trying again, number {message.get('attempt') or 1}"
+                "thinking", f"Retrying, attempt {message.get('attempt') or 1}"
             )
         elif subtype == "status" and message.get("status") == "compacting":
-            await self._turn.status("thinking", "Shortening what was said so far")
+            await self._turn.status("thinking", "Shortening the conversation")
         elif subtype == "thinking_tokens":
             count = int(message.get("estimated_tokens") or 0)
             if count >= 1000:
-                await self._turn.status("thinking", f"Thinking, {count / 1000:.0f}K tokens so far")
+                await self._turn.status("thinking", f"Thinking, {count / 1000:.0f}K tokens")
 
     async def _take_piece(self, event: dict[str, Any]) -> None:
         kind, index = event.get("type"), int(event.get("index") or 0)
@@ -214,6 +222,12 @@ class ClaudeCode:
             elif kind == "tool_use":
                 await self._note_step(block["id"], block["name"], block.get("input") or {})
 
+    def _has_told(self, message: dict[str, Any]) -> None:
+        content = message.get("content")
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") == "tool_use":
+                self._told[str(block.get("id"))].set()
+
     async def _take_results(self, message: dict[str, Any]) -> None:
         content = (message.get("message") or {}).get("content")
         detail = message.get("tool_use_result")
@@ -238,7 +252,7 @@ class ClaudeCode:
         if subtype == "error_max_turns":
             return Ending("turn_limit", str(message.get("num_turns") or ""))
         errors = "; ".join(str(e) for e in message.get("errors") or [])
-        detail = words or errors or "Claude Code reported an error without a description."
+        detail = words or errors or "Claude Code reported an error without details."
         if "/login" in detail or "authentication" in detail.lower():
             detail = sign_in_first("Claude Code")
         return Ending("error", detail[:500])
@@ -331,6 +345,9 @@ class ClaudeCode:
 
         if name == f"mcp__{SERVER_NAME}__{TOOL_NAME}":
             return no("This is not for direct use.")
+        # Else a step could stand above the words that announce it, when this Mac is busy.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._told[id].wait(), _PATIENCE)
         allowed = {"behavior": "allow", "updatedInput": given}
         if name == "AskUserQuestion":
             answers: dict[str, str] = {}
@@ -364,7 +381,7 @@ def _as_text(content: Any) -> str:
     parts = []
     for block in content if isinstance(content, list) else []:
         if isinstance(block, dict):
-            parts.append(block.get("text") or f"[{block.get('type') or 'something else'}]")
+            parts.append(block.get("text") or f"[{block.get('type') or 'other'}]")
     return "\n".join(str(p) for p in parts)
 
 

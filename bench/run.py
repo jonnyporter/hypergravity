@@ -56,8 +56,9 @@ async def measure(choice: argparse.Namespace) -> None:
         for turn in range(choice.first, choice.first + choice.turns):
             for wanted in choice.tests.split(","):
                 clock.begin()
+                heat = mac.heat()
                 async for name, answer, more in all_tests()[wanted](engine, f"{run}{turn}", turn):
-                    figures = {"when": time.strftime("%Y-%m-%d %H:%M"), "turn": turn, "gpu": clock.end()}
+                    figures = {"when": time.strftime("%Y-%m-%d %H:%M"), "turn": turn, "gpu": clock.end(), "heat": [heat, heat := mac.heat()]}
                     figures |= answer.figures() | more
                     numbers["tests"].setdefault(name, []).append(figures)
                     choice.out.write_text(json.dumps(numbers, indent=1), "utf-8")

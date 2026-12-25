@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
 from hypergravity_server import words
-from hypergravity_server.models import SessionSummary, Work
+from hypergravity_server.models import Asked, SessionSummary, Work
 from hypergravity_server.work_checks import CheckProblem, WrittenCheck
 from hypergravity_server.work_steps import StepRefused
 
@@ -76,6 +76,10 @@ async def test_a_failed_check_never_looks_ready(office: Office) -> None:
     assert await office.desk.done(session) == "completed"
     said = [message for message in await office.desk.runner.db.list_messages(session.id) if message.role == "user"][-1]
     assert "test_plums" in said.content and failing in said.content and "`true`" not in said.content
+    # The apps show such a message as what it is, not as something that the person has written.
+    assert said.asked == Asked(do="fix_checks")
+    created = [event["message"] for event in office.desk.seen.events if event["type"] == "message_created"]
+    assert [message["asked"] for message in created if message["role"] == "user"] == [{"do": "fix_checks", "branch": None}]
     # Nothing was changed, so the old result still holds and nothing runs.
     assert (await office.settled(session)).why == "checks_failed"
 

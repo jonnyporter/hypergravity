@@ -129,6 +129,15 @@ class Asked(BaseModel):
     branch: str | None = None
 
 
+class Instructions(BaseModel):
+    """What the project asks of everybody who works on it, as a model on this Mac was told."""
+
+    # Where it stands. Empty when the project has none any more.
+    files: list[str] = Field(default_factory=list)
+    # Can be long, and only the model needs it. The apps get the names.
+    text: str = Field(default="", exclude=True)
+
+
 class ChatMessage(BaseModel):
     id: str
     session_id: str
@@ -143,6 +152,8 @@ class ChatMessage(BaseModel):
     created_at: str
     # `None` for what somebody typed.
     asked: Asked | None = None
+    # What the model was told along with it. `None` when it knew that already.
+    instructions: Instructions | None = None
 
 
 class ApprovalRequest(BaseModel):

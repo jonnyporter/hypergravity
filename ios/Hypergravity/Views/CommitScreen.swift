@@ -35,7 +35,7 @@ struct CommitScreen: View {
                     } else {
                         HStack(spacing: 12) {
                             StatusMark(kind: .working)
-                            Text("Asking Git").type(.small).foregroundStyle(HG.muted)
+                            Text("Checking Git").type(.small).foregroundStyle(HG.muted)
                         }
                         .padding(.top, 20)
                     }
@@ -83,20 +83,20 @@ struct CommitScreen: View {
 
         switch next(state) {
         case .branch:
-            WordField(label: "Name of the new branch", text: $branch)
+            WordField(label: "New branch name", text: $branch)
         case .commit:
             if let files { CommittedFiles(files: files).padding(.bottom, 20) }
-            WordField(label: "What has changed", text: $git.message, lines: 2...8)
+            WordField(label: "Commit message", text: $git.message, lines: 2...8)
             if let remote = state.remote {
-                Toggle(isOn: $pushes) { RowText(title: "Push it as well", note: remote) }
+                Toggle(isOn: $pushes) { RowText(title: "Push after commit", note: remote) }
                     .toggleStyle(SwitchStyle())
                     .padding(.top, 18)
             }
             newBranch.padding(.top, 18)
         case .pullRequest:
-            WordField(label: "Title of the pull request", text: $heading)
-            WordField(label: "What others should know", text: $words, lines: 3...10).padding(.top, 18)
-            Toggle(isOn: $isDraft) { RowText(title: "Still a draft", note: "Others can look, but it cannot be merged yet.") }
+            WordField(label: "Pull request title", text: $heading)
+            WordField(label: "Description", text: $words, lines: 3...10).padding(.top, 18)
+            Toggle(isOn: $isDraft) { RowText(title: "Open as draft", note: "Others can view it, but it can’t be merged yet.") }
                 .toggleStyle(SwitchStyle())
                 .padding(.top, 18)
                 .onAppear {
@@ -121,20 +121,20 @@ struct CommitScreen: View {
         let pushes = step == .pullRequest && state.unpushedWords != nil
         if branch != nil || pushes {
             VStack(alignment: .leading, spacing: 8) {
-                if step == .pullRequest { SectionLabel("Or instead") }
+                if step == .pullRequest { SectionLabel("Other options") }
                 VStack(spacing: 0) {
                     if let branch {
                         Button { Task { await git.bringBack() } } label: {
                             LinkRowLabel(
                                 title: git.step == .bringBack ? "Merging" : "Merge into \(branch)",
-                                note: "Into the folder this copy was made from", titleColor: HG.accentText, hasArrow: false
+                                note: "Into the original project folder", titleColor: HG.accentText, hasArrow: false
                             )
                         }
                     }
                     if pushes {
                         Button { Task { await git.push() } } label: {
                             LinkRowLabel(
-                                title: git.step == .push ? "Pushing" : "Only push", note: state.unpushedWords,
+                                title: git.step == .push ? "Pushing" : "Push only", note: state.unpushedWords,
                                 titleColor: HG.accentText, hasArrow: false
                             )
                         }
@@ -151,15 +151,15 @@ struct CommitScreen: View {
     private var newBranch: some View {
         if isNaming {
             VStack(alignment: .leading, spacing: 14) {
-                WordField(label: "Name of the new branch", text: $branch)
-                Button(git.step == .branch ? "Making it" : "Make the branch") {
+                WordField(label: "New branch name", text: $branch)
+                Button(git.step == .branch ? "Creating" : "Create branch") {
                     Task { if await git.makeBranch(branch) { isNaming = false } }
                 }
                 .buttonStyle(.pill(.outlined, height: 48))
                 .disabled(branch.isEmpty || git.isBusy)
             }
         } else {
-            Button { isNaming = true } label: { LinkRowLabel(title: "Put it on a new branch") }
+            Button { isNaming = true } label: { LinkRowLabel(title: "Create a new branch") }
                 .buttonStyle(.row)
         }
     }
@@ -168,7 +168,7 @@ struct CommitScreen: View {
     private func button(_ state: GitState) -> some View {
         switch next(state) {
         case .branch:
-            Button(git.step == .branch ? "Making it" : "Make the branch") { Task { await git.makeBranch(branch) } }
+            Button(git.step == .branch ? "Creating" : "Create branch") { Task { await git.makeBranch(branch) } }
                 .buttonStyle(.pill())
                 .disabled(branch.isEmpty || git.isBusy)
         case .commit:
@@ -186,13 +186,13 @@ struct CommitScreen: View {
                 .buttonStyle(.pill())
                 .disabled(git.isBusy)
         case .pullRequest:
-            Button(git.step == .pullRequest ? "Opening it" : state.unpushedWords == nil ? "Open the pull request" : "Push and open it") {
+            Button(git.step == .pullRequest ? "Opening" : state.unpushedWords == nil ? "Open pull request" : "Push and open") {
                 Task { await git.openPullRequest(title: heading, body: words, isDraft: isDraft) }
             }
             .buttonStyle(.pill())
             .disabled(git.isBusy || heading.isEmpty)
         case .bringBack:
-            Button(git.step == .bringBack ? "Merging" : "Merge into \(state.bringsBackInto ?? "it")") { Task { await git.bringBack() } }
+            Button(git.step == .bringBack ? "Merging" : "Merge into \(state.bringsBackInto ?? "branch")") { Task { await git.bringBack() } }
                 .buttonStyle(.pill())
                 .disabled(git.isBusy)
         case .nothing:
@@ -202,12 +202,12 @@ struct CommitScreen: View {
 
     private func title(_ state: GitState) -> String {
         switch next(state) {
-        case .branch: return "Open a pull request"
-        case .commit: return files.map { "Commit \(CountWords.files($0.count))" } ?? "Commit the changes"
-        case .push: return "Push the commits"
-        case .pullRequest: return "Open a pull request"
-        case .bringBack: return "Bring it back"
-        case .nothing: return "Everything is in"
+        case .branch: return "Open pull request"
+        case .commit: return files.map { "Commit \(CountWords.files($0.count))" } ?? "Commit changes"
+        case .push: return "Push commits"
+        case .pullRequest: return "Open pull request"
+        case .bringBack: return "Merge commits"
+        case .nothing: return "Up to date"
         }
     }
 
@@ -216,9 +216,9 @@ struct CommitScreen: View {
         let rest: String?
         switch next(state) {
         case .branch: rest = nil
-        case .commit: rest = files == nil ? nil : "Every change in this folder goes in."
+        case .commit: rest = files == nil ? nil : "All changes in this folder are included."
         case .push, .pullRequest: rest = state.unpushedWords
-        case .bringBack: rest = "What was committed goes into the folder this copy was made from."
+        case .bringBack: rest = "Committed changes merge into the original project folder."
         case .nothing: rest = nil
         }
         return [git.news, need(state)?.words ?? place, rest].compactMap { $0 }.joined(separator: " ")
@@ -301,12 +301,12 @@ struct RestoreScreen: View {
     var body: some View {
         let messages = RestoreWork.messages(socket.messages)
         VStack(spacing: 0) {
-            ScreenHead(title: "Put the files back")
+            ScreenHead(title: "Restore files")
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(messages.isEmpty
-                        ? "Nothing has been said here yet, so there is nothing to go back to."
-                        : "Choose a message, and see what putting the files back to before it would change. The latest is on top.")
+                        ? "No messages yet, so there is nothing to restore."
+                        : "Choose a message to preview restoring files to how they were before it. Newest first.")
                         .type(.small)
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -315,7 +315,7 @@ struct RestoreScreen: View {
                     ForEach(messages) { message in
                         Button { asked = message } label: {
                             LinkRowLabel(
-                                title: message.content.isEmpty ? "A picture" : message.content,
+                                title: message.content.isEmpty ? "Image" : message.content,
                                 note: TimestampFormatter.short(message.createdAt)
                             )
                             .lineLimit(2)
@@ -348,14 +348,14 @@ struct RestoreSheet: View {
     var body: some View {
         BottomSheet(title: title) {
             switch work.phase {
-            case .looking: SheetText("Looking at what has changed since then.")
+            case .looking: SheetText("Checking changes since that message.")
             case let .ready(restore): ready(restore)
             case .working: SheetText("This takes a moment.")
             case .done:
-                SheetText("They are as they were before that message.")
+                SheetText("Back to how they were before that message.")
                 buttons("Done") { Button("Undo") { change { await work.undo() } }.buttonStyle(.pill(.outlined)) }
             case .undone:
-                SheetText("The files are as they were a moment ago.")
+                SheetText("Files returned to their previous state.")
                 buttons("Done") { EmptyView() }
             case let .failed(problem):
                 SheetText(problem)
@@ -367,18 +367,18 @@ struct RestoreSheet: View {
 
     private var title: String {
         switch work.phase {
-        case .looking, .ready: return "Put the files back?"
-        case .working: return "Putting them back"
-        case .done: return "The files are back"
+        case .looking, .ready: return "Restore files?"
+        case .working: return "Restoring files"
+        case .done: return "Files restored"
         case .undone: return "Undone"
-        case .failed: return "The files stay as they are"
+        case .failed: return "Files unchanged"
         }
     }
 
     @ViewBuilder
     private func ready(_ restore: Restore) -> some View {
-        SheetText("To how they were before this message:")
-        Text(message.content.isEmpty ? "A picture" : message.content)
+        SheetText("Restore to before this message:")
+        Text(message.content.isEmpty ? "Image" : message.content)
             .type(.body)
             .foregroundStyle(HG.ink)
             .lineLimit(3)
@@ -389,7 +389,7 @@ struct RestoreSheet: View {
                 HStack(spacing: 12) {
                     Text(verbatim: file.path).type(.monoSmall).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head)
                     Spacer(minLength: 0)
-                    Text(file.isRemoved ? "Goes away" : "As before").type(.label).foregroundStyle(file.isRemoved ? HG.bad : HG.muted)
+                    Text(file.isRemoved ? "Will be removed" : "Will be restored").type(.label).foregroundStyle(file.isRemoved ? HG.bad : HG.muted)
                 }
             }
             if restore.files.count > 6 {
@@ -398,7 +398,7 @@ struct RestoreSheet: View {
         }
         .padding(.top, 12)
         if !restore.files.isEmpty {
-            SheetText("Commits and the conversation stay as they are. You can undo it right afterwards, here.")
+            SheetText("Commits and conversation stay unchanged. You can undo this right afterward.")
         }
         buttons("Cancel") {
             if !restore.files.isEmpty {

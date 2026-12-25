@@ -116,9 +116,9 @@ enum StepWords {
             switch tool.status {
             case .running: text = StepText(words: "Running", code: command)
             case .rejected where wasCut:
-                let words = tool.output?.hasPrefix("Skipped") == true || tool.output?.hasPrefix("Blocked") == true ? "Did not run" : "Did not finish"
+                let words = tool.output?.hasPrefix("Skipped") == true || tool.output?.hasPrefix("Blocked") == true ? "Didn’t run" : "Didn’t finish"
                 return StepText(words: command == nil ? words + " a command" : words, code: command, rest: ending(tool))
-            case .rejected: return StepText(words: command == nil ? "You said no to a command" : "You said no to", code: command)
+            case .rejected: return StepText(words: command == nil ? "Denied a command" : "Denied", code: command)
             default: text = StepText(words: "Ran", code: command)
             }
             if command == nil { text.words += " a command" }
@@ -126,14 +126,14 @@ enum StepWords {
             let diff = tool.diffPreview.map(FileDiff.cached)
             let isNew = tool.name == "write_file" && (diff?.isNewFile ?? true)
             if wasCut {
-                let words = isNew ? "Did not write" : "Did not change"
+                let words = isNew ? "Didn’t write" : "Didn’t change"
                 return StepText(words: file == nil ? words + " a file" : words, code: file, rest: ending(tool))
             }
             if tool.status == .rejected {
-                return StepText(words: file == nil ? "You said no to a change" : "You said no to a change in", code: file)
+                return StepText(words: file == nil ? "Denied change" : "Denied change to", code: file)
             }
             if tool.status == .error {
-                let words = isNew ? "Could not write" : "Could not change"
+                let words = isNew ? "Couldn’t write" : "Couldn’t change"
                 return StepText(words: file == nil ? words + " a file" : words, code: file, rest: ending(tool), isBad: true)
             }
             let verb = isNew ? (isRunning ? "Writing" : "Wrote") : (isRunning ? "Changing" : "Changed")
@@ -155,19 +155,19 @@ enum StepWords {
             if text.code == nil { text.words += " files" }
         case "search_files":
             text = StepText(words: isRunning ? "Searching for" : "Searched for", code: value("query"))
-            if text.code == nil { text.words = isRunning ? "Searching the files" : "Searched the files" }
+            if text.code == nil { text.words = isRunning ? "Searching files" : "Searched files" }
         case "git_status":
-            text = StepText(words: isRunning ? "Checking what changed" : "Checked what changed")
+            text = StepText(words: isRunning ? "Checking changes" : "Checked changes")
         case "git_diff":
-            text = StepText(words: isRunning ? "Looking at the changes" : "Looked at the changes")
+            text = StepText(words: isRunning ? "Viewing changes" : "Viewed changes")
             if let file { text.words += " in"; text.code = file }
         case "update_plan":
-            text = StepText(words: isRunning ? "Updating the plan" : "Updated the plan")
+            text = StepText(words: isRunning ? "Updating plan" : "Updated plan")
         case "update_focus":
-            text = StepText(words: isRunning ? "Moving on in the plan" : "Moved on in the plan")
+            text = StepText(words: isRunning ? "Moving to next step" : "Moved to next step")
         case "ask_user":
-            text = StepText(words: tool.status == .completed ? "You answered its question" : "Asked you a question")
-            if tool.status == .rejected, !wasCut { return StepText(words: "You did not answer its question") }
+            text = StepText(words: tool.status == .completed ? "Question answered" : "Asked a question")
+            if tool.status == .rejected, !wasCut { return StepText(words: "Question unanswered") }
         case "web_search":
             text = StepText(words: isRunning ? "Searching the web for" : "Searched the web for", code: value("query"))
             if text.code == nil { text.words = isRunning ? "Searching the web" : "Searched the web" }
@@ -175,8 +175,8 @@ enum StepWords {
             text = StepText(words: isRunning ? "Reading" : "Read", code: value("url").map(webPlace))
             if text.code == nil { text.words += " a web page" }
         case "helper":
-            text = StepText(words: isRunning ? "A helper works on" : "A helper worked on", code: value("task").map(shortCommand))
-            if text.code == nil { text.words = isRunning ? "A helper is working" : "A helper did a part" }
+            text = StepText(words: isRunning ? "Using another agent for" : "Used another agent for", code: value("task").map(shortCommand))
+            if text.code == nil { text.words = isRunning ? "Using another agent" : "Used another agent" }
         default:
             let name = value("tool") ?? tool.name.replacingOccurrences(of: "_", with: " ")
             text = StepText(words: isRunning ? "Using" : "Used", code: name)
@@ -185,7 +185,7 @@ enum StepWords {
             text.rest = ending(tool)
             text.isBad = true
         } else if tool.status == .rejected {
-            text.rest = wasCut ? ending(tool) : ", you said no"
+            text.rest = wasCut ? ending(tool) : ", denied"
         }
         return text
     }
@@ -202,13 +202,13 @@ enum StepWords {
         let output = tool.output ?? ""
         if output.hasPrefix("Interrupted") || output.hasPrefix("Cancelled") { return ", stopped" }
         if output.hasPrefix("Skipped") { return ", skipped" }
-        if output.hasPrefix("Blocked") { return ", held back" }
-        if output.hasPrefix("Command timed out") { return ", took too long" }
+        if output.hasPrefix("Blocked") { return ", not allowed" }
+        if output.hasPrefix("Command timed out") { return ", timed out" }
         if tool.name == "run_command",
            let match = output.matches(of: #/\b(\d{1,6}) (failed|failures?|errors?)\b/#).first(where: { Int($0.1) != 0 }) {
             return ", \(match.1) failed"
         }
-        return tool.name == "run_command" ? ", failed" : ", did not work"
+        return tool.name == "run_command" ? ", failed" : ", failed"
     }
 
     /// The server and the page, without what a program needs in between.
@@ -232,7 +232,7 @@ enum StepWords {
 
     private static func thinking(_ thoughts: [Thought]) -> StepText {
         if thoughts.contains(where: \.isRunning) { return StepText(words: "Thinking") }
-        var text = StepText(words: "Thought about it")
+        var text = StepText(words: "Thought")
         let seconds = thoughts.compactMap(\.seconds).reduce(0, +)
         if seconds >= 1 { text.trailing = .duration(seconds) }
         return text
@@ -248,14 +248,14 @@ enum StepWords {
         if folders > 0 { parts.append(folders == 1 ? "looked in 1 folder" : "looked in \(folders) folders") }
         let searches = count("search_files") + count("find_files")
         let pages = count("web_search") + count("web_fetch")
-        if pages > 0 { parts.append("looked on the web") }
+        if pages > 0 { parts.append("checked the web") }
         if searches > 0 { parts.append(searches == 1 ? "searched once" : "searched \(searches) times") }
-        if count("git_status") + count("git_diff") > 0 { parts.append("checked what changed") }
-        if count("update_plan") + count("update_focus") > 0 { parts.append("updated the plan") }
+        if count("git_status") + count("git_diff") > 0 { parts.append("checked changes") }
+        if count("update_plan") + count("update_focus") > 0 { parts.append("updated plan") }
         var words = parts.joined(separator: ", ")
         words = words.prefix(1).uppercased() + words.dropFirst()
         let failed = tools.filter { $0.status == .error }.count
-        return StepText(words: words, rest: failed > 0 ? ", \(failed) did not work" : "", isBad: false)
+        return StepText(words: words, rest: failed > 0 ? ", \(failed) failed" : "", isBad: false)
     }
 
     /// Tools that only look. Several in a row share one line.
@@ -274,7 +274,7 @@ enum StepWords {
         guard tool.name == "run_command" else { return output }
         output = output.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .filter { $0 != "exit_code: 0" && $0 != "stdout:" && $0 != "stderr:" }
-            .map { $0.hasPrefix("exit_code: ") ? "Ended with code \($0.dropFirst(11))" : String($0) }
+            .map { $0.hasPrefix("exit_code: ") ? "Exited with code \($0.dropFirst(11))" : String($0) }
             .joined(separator: "\n")
             .trimmingCharacters(in: .newlines)
         return output.isEmpty ? nil : output
@@ -380,7 +380,7 @@ struct StepRow: View {
             .buttonStyle(.row)
             .disabled(!step.hasDetails)
             .accessibilityElement(children: .combine)
-            .accessibilityHint(step.hasDetails ? (isOpen ? "Closes the details" : "Opens the details") : "")
+            .accessibilityHint(step.hasDetails ? (isOpen ? "Hides details" : "Shows details") : "")
 
             if !isOpen, let thought = step.thoughts.last {
                 Button(action: onToggle) {
@@ -389,7 +389,7 @@ struct StepRow: View {
                 .buttonStyle(.row)
                 .padding(.leading, markWidth + 12)
                 .padding(.bottom, 8)
-                .accessibilityHint("Opens the whole thought")
+                .accessibilityHint("Shows full thought")
             }
 
             if isOpen {
@@ -514,7 +514,7 @@ struct StepDetails: View {
             ForEach(step.thoughts) { thought in
                 VStack(alignment: .leading, spacing: 4) {
                     if !step.tools.isEmpty {
-                        Text(thought.seconds.map { "Thought for \(DurationFormatter.short(seconds: $0))" } ?? "Thought about it")
+                        Text(thought.seconds.map { "Thought for \(DurationFormatter.short(seconds: $0))" } ?? "Thought")
                             .type(.label)
                             .foregroundStyle(HG.dim)
                     }

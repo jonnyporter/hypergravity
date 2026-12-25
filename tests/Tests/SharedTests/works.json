@@ -65,7 +65,7 @@
  "approval_run": {
   "state": "needs_you",
   "why": "approval",
-  "line": "Wants to run `git push --set-upstream origin importer-dates`",
+  "line": "Waiting to run `git push --set-upstream origin importer-dates`",
   "next": {
    "do": "allow",
    "title": "Allow",
@@ -128,7 +128,7 @@
  "approval_edit": {
   "state": "needs_you",
   "why": "approval",
-  "line": "Wants to change importer.py",
+  "line": "Waiting to change importer.py",
   "next": {
    "do": "allow",
    "title": "Allow",
@@ -213,10 +213,10 @@
  "lost": {
   "state": "needs_you",
   "why": "lost",
-  "line": "12 lines did not arrive in main",
+  "line": "12 lines missing from main",
   "next": {
    "do": "show_lost",
-   "title": "Show them",
+   "title": "Show missing lines",
    "note": null,
    "quiet": false,
    "agent": null
@@ -264,7 +264,7 @@
  "not_landed": {
   "state": "needs_you",
   "why": "not_landed",
-  "line": "Not in main yet: open changes in router.ts",
+  "line": "Not merged into main, uncommitted changes in router.ts",
   "next": {
    "do": "land",
    "title": "Try again",
@@ -315,7 +315,7 @@
  "limit": {
   "state": "needs_you",
   "why": "limit",
-  "line": "Claude Code starts again at 4:00 PM. Codex has 71% left",
+  "line": "Claude Code limit resets at 4:00 PM, Codex has 71% left",
   "next": {
    "do": "switch",
    "title": "Use Codex",
@@ -376,7 +376,7 @@
  "limit_longest": {
   "state": "needs_you",
   "why": "limit",
-  "line": "Codex starts again at 4:00 PM. Claude Code has 62% left",
+  "line": "Codex limit resets at 4:00 PM, Claude Code has 62% left",
   "next": {
    "do": "switch",
    "title": "Use Claude Code",
@@ -437,7 +437,7 @@
  "limit_alone": {
   "state": "needs_you",
   "why": "limit",
-  "line": "Claude Code starts again tomorrow at 9:00 AM",
+  "line": "Claude Code limit resets tomorrow at 9:00 AM",
   "next": {
    "do": "wait",
    "title": "Go on tomorrow at 9:00 AM",
@@ -493,7 +493,7 @@
  "limit_over": {
   "state": "needs_you",
   "why": "limit",
-  "line": "Claude Code can go on again",
+  "line": "Claude Code can resume",
   "next": {
    "do": "go_on",
    "title": "Go on",
@@ -549,10 +549,10 @@
  "clash": {
   "state": "needs_you",
   "why": "clash",
-  "line": "Main changed the same lines, in dates.py",
+  "line": "Main changed the same lines in dates.py",
   "next": {
    "do": "fix_clash",
-   "title": "Sort it out",
+   "title": "Resolve clash",
    "note": null,
    "quiet": false,
    "agent": null
@@ -560,7 +560,7 @@
   "also": [
    {
     "do": "show_clash",
-    "title": "Show both"
+    "title": "Show clash"
    }
   ],
   "order": 10000,
@@ -618,7 +618,7 @@
   "line": "2 of 34 checks failed",
   "next": {
    "do": "fix_checks",
-   "title": "Fix them",
+   "title": "Fix checks",
    "note": null,
    "quiet": false,
    "agent": null
@@ -626,7 +626,7 @@
   "also": [
    {
     "do": "show_checks",
-    "title": "Show them"
+    "title": "Show missing lines"
    }
   ],
   "order": 11000,
@@ -694,7 +694,7 @@
  "failed_go_on": {
   "state": "needs_you",
   "why": "failed",
-  "line": "Its answer got too long and was cut off",
+  "line": "Answer cut off, too long",
   "next": {
    "do": "go_on",
    "title": "Go on",
@@ -745,7 +745,7 @@
  "stopped": {
   "state": "needs_you",
   "why": "stopped",
-  "line": "You stopped it at step 3 of 5, 2 files changed",
+  "line": "Stopped by you at step 3 of 5, 2 files changed",
   "next": {
    "do": "go_on",
    "title": "Go on",
@@ -801,7 +801,7 @@
  "landing": {
   "state": "working",
   "why": "landing",
-  "line": "Looks for every line in main",
+  "line": "Verifying lines in main",
   "next": {
    "do": "stop",
    "title": "Stop",
@@ -849,7 +849,7 @@
   "limit": null,
   "landing": {
    "step": "prove",
-   "line": "Looks for every line in main",
+   "line": "Verifying lines in main",
    "place": 1,
    "at": "2026-12-25T17:40:02Z"
   }
@@ -857,7 +857,7 @@
  "landing_waits": {
   "state": "working",
   "why": "landing",
-  "line": "Waits for Date formats",
+  "line": "Waiting for Date formats",
   "next": {
    "do": "stop",
    "title": "Stop",
@@ -905,7 +905,7 @@
   "limit": null,
   "landing": {
    "step": "commit",
-   "line": "Waits for Date formats",
+   "line": "Waiting for Date formats",
    "place": 2,
    "at": "2026-12-25T17:40:02Z"
   }
@@ -913,7 +913,7 @@
  "writing": {
   "state": "working",
   "why": "writing",
-  "line": "Writes importer.py, step 3 of 5",
+  "line": "Writing importer.py, step 3 of 5",
   "next": {
    "do": "stop",
    "title": "Stop",
@@ -964,7 +964,7 @@
  "checking": {
   "state": "working",
   "why": "checking",
-  "line": "Runs pytest",
+  "line": "Running pytest",
   "next": {
    "do": "stop",
    "title": "Stop",
@@ -1015,7 +1015,7 @@
  "checks_wait": {
   "state": "working",
   "why": "waiting",
-  "line": "Waits for other checks",
+  "line": "Waiting for other checks",
   "next": {
    "do": "stop",
    "title": "Stop",
@@ -1066,7 +1066,7 @@
  "limit_waits": {
   "state": "working",
   "why": "waiting",
-  "line": "Goes on at 4:00 PM",
+  "line": "Resuming at 4:00 PM",
   "next": {
    "do": "stop",
    "title": "Stop",
@@ -1122,10 +1122,10 @@
  "request_waits": {
   "state": "working",
   "why": "request_open",
-  "line": "Pull request 214 waits for a review",
+  "line": "Waiting for review on pull request 214",
   "next": {
    "do": "open_request",
-   "title": "Open it",
+   "title": "Open on GitHub",
    "note": null,
    "quiet": true,
    "agent": null
@@ -1179,10 +1179,10 @@
  "request_ready": {
   "state": "ready",
   "why": "request_open",
-  "line": "Pull request 214 can be merged",
+  "line": "Pull request 214 ready to merge",
   "next": {
    "do": "open_request",
-   "title": "Open it",
+   "title": "Open on GitHub",
    "note": null,
    "quiet": false,
    "agent": null
@@ -1236,7 +1236,7 @@
  "unchecked": {
   "state": "ready",
   "why": "unchecked",
-  "line": "4 files changed, not checked yet",
+  "line": "4 files changed, checks not run",
   "next": {
    "do": "check",
    "title": "Run checks",
@@ -1303,7 +1303,7 @@
   "also": [
    {
     "do": "pull_request",
-    "title": "Pull request"
+    "title": "Open pull request"
    }
   ],
   "order": 24000,
@@ -1352,14 +1352,14 @@
   "next": {
    "do": "land",
    "title": "Merge into main",
-   "note": "Takes in 2 new commits from main first",
+   "note": "Merges 2 new commits from main first",
    "quiet": false,
    "agent": null
   },
   "also": [
    {
     "do": "pull_request",
-    "title": "Pull request"
+    "title": "Open pull request"
    }
   ],
   "order": 25000,
@@ -1404,18 +1404,18 @@
  "checked_other": {
   "state": "ready",
   "why": "checked",
-  "line": "34 checks passed, clash with other work",
+  "line": "34 checks passed, clashes with Rate limits",
   "next": {
    "do": "land",
    "title": "Merge into main",
-   "note": "Rate limits then has to take it in",
+   "note": "Leaves a clash for the other session",
    "quiet": false,
    "agent": null
   },
   "also": [
    {
     "do": "pull_request",
-    "title": "Pull request"
+    "title": "Open pull request"
    }
   ],
   "order": 26000,
@@ -1536,7 +1536,7 @@
    },
    {
     "do": "pull_request",
-    "title": "Pull request"
+    "title": "Open pull request"
    }
   ],
   "order": 28000,
@@ -1640,7 +1640,7 @@
   "line": "4 files changed",
   "next": {
    "do": "show_changes",
-   "title": "Look at them",
+   "title": "Show changes",
    "note": null,
    "quiet": false,
    "agent": null
@@ -1742,7 +1742,7 @@
   "line": "2 files changed in my-site",
   "next": {
    "do": "show_changes",
-   "title": "Look at them",
+   "title": "Show changes",
    "note": null,
    "quiet": false,
    "agent": null
@@ -1774,7 +1774,7 @@
  "unread": {
   "state": "ready",
   "why": "answered",
-  "line": "Answered, not read yet",
+  "line": "Answered, unread",
   "next": null,
   "also": [],
   "order": 33000,
@@ -1791,10 +1791,10 @@
  "in_main": {
   "state": "done",
   "why": "in_main",
-  "line": "All 55 lines are in main",
+  "line": "All 55 lines in main",
   "next": {
    "do": "clean_up",
-   "title": "Remove its copy",
+   "title": "Remove copy",
    "note": null,
    "quiet": true,
    "agent": null
@@ -1847,7 +1847,7 @@
  "in_main_plain": {
   "state": "done",
   "why": "in_main",
-  "line": "All 55 lines are in main",
+  "line": "All 55 lines in main",
   "next": null,
   "also": [],
   "order": 35000,
@@ -1892,7 +1892,7 @@
  "in_main_unclear": {
   "state": "done",
   "why": "in_main",
-  "line": "Merged into main, but not every line was found",
+  "line": "Merged into main, couldn’t verify all lines",
   "next": null,
   "also": [],
   "order": 36000,
@@ -1940,7 +1940,7 @@
   "line": "2 files changed in my-site",
   "next": {
    "do": "show_changes",
-   "title": "Look at them",
+   "title": "Show changes",
    "note": null,
    "quiet": true,
    "agent": null
@@ -1989,7 +1989,7 @@
  "stopped_early": {
   "state": "done",
   "why": "stopped",
-  "line": "You stopped it, nothing was changed",
+  "line": "Stopped by you, no files changed",
   "next": {
    "do": "go_on",
    "title": "Go on",

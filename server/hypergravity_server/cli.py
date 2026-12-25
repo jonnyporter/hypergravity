@@ -39,6 +39,7 @@ from .localmodels.service import installed
 from .main import create_app
 from .pairing import new_pairing_code, pairing_places, render_terminal_qr
 
+
 def _ensure_local_lm_studio_started(lm_studio_url: str) -> None:
     """Start LM Studio's server if it runs on this Mac, and say how that went."""
     if installed().any:
@@ -46,11 +47,11 @@ def _ensure_local_lm_studio_started(lm_studio_url: str) -> None:
         return
     outcome = start_local_server(lm_studio_url)
     messages = {
-        "remote": f"Using remote LM Studio backend: {lm_studio_url} (skipping local lms auto-start).",
-        "running": f"LM Studio server is already running on {lm_studio_url}.",
-        "started": "Started the LM Studio local server.",
-        "missing": "Warning: LM Studio CLI (lms) not found on PATH or ~/.lmstudio/bin/lms.",
-        "failed": "Warning: could not auto-start LM Studio server; start it manually if needed.",
+        "remote": f"Using remote LM Studio at {lm_studio_url}. Skipping local startup.",
+        "running": f"LM Studio is already running at {lm_studio_url}.",
+        "started": "Started LM Studio on this Mac.",
+        "missing": "LM Studio CLI (lms) not found on PATH or at ~/.lmstudio/bin/lms.",
+        "failed": "Couldn’t start LM Studio automatically. Start it manually if needed.",
     }
     print(messages[outcome], flush=True)
 
@@ -66,7 +67,7 @@ def resolve_effective_config(
         cfg.host = host.strip()
     if port is not None:
         if not (1 <= port <= 65535):
-            raise ValueError(f"Port must be between 1 and 65535, got {port}")
+            raise ValueError(f"Port must be between 1 and 65535, got {port}.")
         cfg.port = port
     return cfg
 
@@ -74,38 +75,38 @@ def resolve_effective_config(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="hypergravity-server",
-        description="Start the Hypergravity Mac agent daemon.",
+        description="Start Hypergravity on this Mac.",
     )
     parser.add_argument(
         "--host",
         default=None,
-        help="Bind host (overrides config and HYPERGRAVITY_HOST).",
+        help="Host to listen on (overrides settings and HYPERGRAVITY_HOST).",
     )
     parser.add_argument(
         "--port",
         type=int,
         default=None,
-        help="Bind port (overrides config and HYPERGRAVITY_PORT).",
+        help="Port to listen on (overrides settings and HYPERGRAVITY_PORT).",
     )
     parser.add_argument(
         "--no-qr",
         action="store_true",
-        help="Do not render the terminal QR code on startup.",
+        help="Skip showing the pairing QR code on startup.",
     )
     parser.add_argument(
         "--no-lms-autostart",
         action="store_true",
-        help="Skip auto-starting local LM Studio server.",
+        help="Skip starting LM Studio automatically.",
     )
     parser.add_argument(
         "--save-port",
         action="store_true",
-        help="Keep the port given with --port in the settings file.",
+        help="Save the port from --port to the settings file.",
     )
     parser.add_argument(
         "--app-owned",
         action="store_true",
-        help="Started by the Mac app: no banner, and stop when standard input closes.",
+        help="For the Mac app: hide the banner and stop when standard input closes.",
     )
     args = parser.parse_args(argv)
 
@@ -170,7 +171,7 @@ def _serve(
     commands.use_file_for(db_path)
     ended = commands.end_leftovers()
     if ended:
-        print(f"Ended {ended} command(s) left over from a crash.", flush=True)
+        print(f"Stopped {ended} command(s) left over from a crash.", flush=True)
 
     allow_many_connections()
     app = create_app(config=cfg, network=network)
@@ -211,7 +212,7 @@ def _serve(
         if not args.no_qr:
             _show_pairing_code(app, cfg)
 
-    print(f"Starting Hypergravity daemon on {cfg.host}:{cfg.port}...", flush=True)
+    print(f"Starting Hypergravity on {cfg.host}:{cfg.port}", flush=True)
     server.run(sockets=[local])
     return 0 if server.started else 1
 

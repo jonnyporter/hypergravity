@@ -21,7 +21,7 @@ struct MainTests {
         func words(open: Int) throws -> MainWords {
             MainWords(try Made.work("working", "landing", "", [
                 "changes": ["files": 2, "open_files": open], "main": ["state": "open", "branch": "main"],
-                "landing": ["step": "compare", "line": "Compares it with main", "place": 1],
+                "landing": ["step": "compare", "line": "Comparing with main", "place": 1],
             ]))
         }
         #expect(marks(try words(open: 2))[.commit] == .working)
@@ -49,7 +49,7 @@ struct MainTests {
 
     @Test func whyItStoppedStandsOnce() {
         let words = MainWords(Made.work("not_landed"))
-        #expect(words.notes == ["Open changes in router.ts.", Copy.Main.unchangedNote("main")])
+        #expect(words.notes == ["Uncommitted changes in router.ts.", Copy.Main.unchangedNote("main")])
         #expect(MainWords.reason("Git said: no", after: Copy.Main.open("main")) == "Git said: no")
         #expect(MainWords.reason("\(Copy.Main.open("main")): a rule of `main` forbids it…", after: Copy.Main.open("main")) == "A rule of `main` forbids it…")
     }
@@ -70,6 +70,30 @@ struct MainTests {
         #expect(MainWords(Made.work("lost"), piece: WorkPiece(lost: [.init(path: "dates.py", lines: ["a"])])).notes == [Copy.Main.lostNoteWithLines])
         #expect(MainWords(Made.work("in_main_unclear")).title == Copy.Main.unclear(4, "main"))
         #expect(MainWords(Made.work("looking")).title == Copy.Main.looking("main"))
+    }
+
+    @Test func whatStandsInTheWay() {
+        // It says why and offers what helps, also in the moment after a merge has met a clash.
+        for (name, action) in [("clash", Work.Action.fixClash), ("checks_failed", .fixChecks)] {
+            let words = MainWords(Made.work(name))
+            #expect(words.title == Copy.Main.open("main"))
+            #expect(words.notes == [MainWords.reason(Made.work(name).line, after: words.title), Copy.Main.unchangedNote("main")], "\(name)")
+            #expect(words.steps.isEmpty)
+            #expect(Made.work(name).offers(action) != nil)
+        }
+        #expect(!MainWords(Made.work("not_landed")).steps.isEmpty)
+    }
+
+    @Test func laterChangesAreAFact() throws {
+        let work = try Made.decode(Work.self, ["state": "done", "why": "in_main", "line": "x", "main": ["state": "in_main", "branch": "main", "lines": 17, "changed": 3]])
+        let words = MainWords(work)
+        #expect(words.title == Copy.Main.isIn(17, "main"))
+        #expect(words.facts == [.init(title: Copy.Main.changedLater, value: CountWords.lines(3))])
+    }
+
+    @Test func linesThatCameBack() throws {
+        let piece = try Made.decode(WorkPiece.self, ["lost": [["path": "a.py", "lines": ["x"], "more_lines": 12, "is_back": true]]])
+        #expect(piece.lost == [.init(path: "a.py", lines: ["x"], more: 12, isBack: true)])
     }
 
     @Test func aPieceIsReadKindly() throws {

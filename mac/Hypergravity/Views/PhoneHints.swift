@@ -26,7 +26,7 @@ struct LoginTrouble: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if let text = app.login.state == .needsApproval ? "macOS wants a yes from you first, under Login Items." : app.login.problem {
+        if let text = app.login.state == .needsApproval ? "macOS requires approval under Login Items." : app.login.problem {
             HStack(spacing: 12) {
                 Text(text)
                     .type(.macNote)
@@ -49,7 +49,7 @@ struct ReachHint: View {
         if !app.login.isOn, !app.preferences.hidesReachHint {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 16) {
-                    Text("Your phone reaches this Mac only while Hypergravity is open here.")
+                    Text("Your phone can reach this Mac only while Hypergravity is open.")
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -58,7 +58,7 @@ struct ReachHint: View {
                         Button(MacWords.opensAtStart) { app.login.set(true) }
                             .buttonStyle(.macPill(isFilled: false))
                     }
-                    CloseButton(label: "Put away") { app.preferences.hidesReachHint = true }
+                    CloseButton(label: "Dismiss") { app.preferences.hidesReachHint = true }
                 }
                 LoginTrouble().padding(.top, 6)
             }

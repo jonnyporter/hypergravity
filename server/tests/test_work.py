@@ -266,7 +266,7 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
     ("clash comes before failed checks", session(), record(facts=facts(clash=["a.py"], results=FAILED)), CHOSEN,
      ("needs_you", "clash", words.main_changed_same_lines("main", ["a.py"]), "fix_clash", ["show_clash"])),
     # One of two is not known for these files, so nobody can say that it is fine.
-    ("not checked yet", session(), record(facts=facts(results=PASSED[:1])), CHOSEN,
+    ("not checked", session(), record(facts=facts(results=PASSED[:1])), CHOSEN,
      ("ready", "unchecked", words.changed_not_checked(4), "check", ["land", "pull_request"])),
     ("not checked yet, on main", session(), record(facts=facts("nothing", branch="main")), CHOSEN,
      ("ready", "unchecked", words.changed_not_checked(4), "check", ["commit"])),
@@ -312,7 +312,7 @@ GIVEN: dict[str, list[Any]] = {
     "failures": [[words.failed_check("npm test", "", 2, 34, "1 is not 2")]], "others": [0, 2],
     "passed": [words.checks_passed(34), words.check_passed("npm run typecheck")], "program": ["npm"],
     "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)], "branch": ["main", "develop"],
-    "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinks"],
+    "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinking"],
     "file": ["importer.py", None], "files": [1, 1234], "folder": ["website", None], "is_more": [False],
     "left": [71], "lines": [0, 1, 12_345], "name": ["Claude Code", "Antigravity"], "number": [3], "of": [12], "one": ["dist"],
     "other": ["Codex"], "page": ["example.com/plums", None], "paths": [["router.ts"], ["router.ts", "b", "c"]],

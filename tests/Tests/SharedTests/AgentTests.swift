@@ -71,7 +71,7 @@ struct AgentInfoTests {
         let data = Data(#"{"id":"x","name":"X","state":"asleep"}"#.utf8)
         let agent = try JSONDecoder().decode(AgentInfo.self, from: data)
         #expect(agent.state == .problem)
-        #expect(agent.problem == "X does not answer.")
+        #expect(agent.problem == "X isn’t responding.")
         #expect(agent.models.isEmpty)
     }
 
@@ -82,7 +82,7 @@ struct AgentInfoTests {
         #expect(AgentInfo.Usage(name: "Week", used: 0.836, resetsAt: nil).words(now: now) == "84 percent of the week used")
         #expect(AgentInfo.Usage(name: "Week", used: 0.5, resetsAt: 1).words(now: now) == "50 percent of the week used")
         let later = AgentInfo.Usage(name: "5 hours", used: 0.1, resetsAt: now.timeIntervalSince1970 + 3 * 86_400).words(now: now, calendar: calendar)
-        #expect(later.hasPrefix("10 percent of 5 hours used, starts over on "))
+        #expect(later.hasPrefix("10 percent of 5 hours used, resets on "))
     }
 
     @Test func itsDefaultIsTheSameAsTheModelBehindIt() {
@@ -110,18 +110,18 @@ struct GitWordsTests {
 
     @Test @MainActor func namesThePlace() throws {
         #expect(GitWork.place(try git([:])) == "On work")
-        #expect(GitWork.place(try git(["is_own_copy": true])) == "On work, in a copy of its own")
-        #expect(GitWork.place(try git(["branch": NSNull()])) == "On no branch")
+        #expect(GitWork.place(try git(["is_own_copy": true])) == "On work, in a separate copy")
+        #expect(GitWork.place(try git(["branch": NSNull()])) == "No branch")
     }
 
     @Test func saysWhatPuttingBackDoes() {
         func words(_ back: Int, _ removed: Int) -> String {
             Restore(files: (0..<back).map { .init(path: "b\($0)", change: "back") } + (0..<removed).map { .init(path: "r\($0)", change: "removed") }).words
         }
-        #expect(words(0, 0) == "The files are as they were then. There is nothing to put back.")
-        #expect(words(1, 0) == "Puts 1 file back.")
-        #expect(words(0, 2) == "Removes 2 files that were not there yet.")
-        #expect(words(3, 1) == "Puts 3 files back and removes 1 that was not there yet.")
+        #expect(words(0, 0) == "Files already match that point. Nothing to restore.")
+        #expect(words(1, 0) == "Restores 1 file.")
+        #expect(words(0, 2) == "Removes 2 files that were created later.")
+        #expect(words(3, 1) == "Restores 3 files and removes 1 that was created later.")
     }
 }
 

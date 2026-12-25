@@ -77,6 +77,8 @@ def reading(kept: int, done: int, total: int, seconds: float) -> StreamEvent:
 class LlamaEngine(Engine):
     kind = "llama"
     version = "1.2.0-1"
+    # What the helper knows is a part of its own in the file. It works without, too.
+    keeps_helper = False
 
     def __init__(
         self, program: Path, found: Found, context_length: int, *, base: Path, spare: int = 0,
@@ -155,8 +157,8 @@ class LlamaEngine(Engine):
         if await self._came_up(progress):
             return
         assert self.child
-        if self.helper is not None and not self.child.ran_out_of_memory():
-            # The model works without its helper too, only slower.
+        if self.helper is not None:
+            # The model works without its helper too, only slower, and needs less memory.
             logger.warning("A model does not start with its helper: %s", list(self.child.complaints)[-3:])
             await self.child.end()
             self.helper = None

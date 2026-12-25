@@ -80,6 +80,7 @@ struct MainWords: Equatable, Sendable {
             if let checks = work.checks, checks.state == .passed {
                 facts.append(Fact(title: Copy.Main.checked, value: Copy.Main.checkedValue(checks.passed)))
             }
+            if let changed = main?.changed, changed > 0 { facts.append(Fact(title: Copy.Main.changedLater, value: CountWords.lines(changed))) }
             if isOwnCopy {
                 facts.append(Fact(title: Copy.Main.leftOver, value: work.offers(.cleanUp) == nil ? Copy.Main.nothingLeft : Copy.Main.copyLeft))
             }
@@ -93,8 +94,11 @@ struct MainWords: Equatable, Sendable {
             title = Copy.Main.looking(branch)
         case .open?, nil:
             title = Copy.Main.open(branch)
-            if work.reason == .notLanded {
+            // Something stands in the way. With a clash or a failed check, that comes first, and merging
+            // only after it.
+            if [.notLanded, .clash, .checksFailed].contains(work.reason) {
                 notes = [Self.reason(work.line, after: title), Copy.Main.unchangedNote(branch)].filter { !$0.isEmpty }
+                guard work.reason == .notLanded else { return }
             } else {
                 let changes = work.changes
                 notes = [Copy.Main.openNote(commits: changes?.commits ?? main?.ahead ?? 0, files: changes?.openFiles ?? 0, branch)]
@@ -141,11 +145,15 @@ struct MainWords: Equatable, Sendable {
         }
     }
 
-    /// The Mac says "Not in main yet: open changes in router.ts" in one line. Below a title
+    /// The Mac says "Not merged into main, uncommitted changes in router.ts" in one line. Below a title
     /// that says the first half already, only the second is worth reading.
     static func reason(_ line: String, after title: String) -> String {
-        guard let colon = line.range(of: ": "), line[..<colon.lowerBound].withoutMarks.caseInsensitiveCompare(title) == .orderedSame else { return line }
-        let rest = line[colon.upperBound...]
+        // Older Macs put a colon there.
+        let cut = [", ", ": "].compactMap { line.range(of: $0) }.first {
+            line[..<$0.lowerBound].withoutMarks.caseInsensitiveCompare(title) == .orderedSame
+        }
+        guard let cut else { return line }
+        let rest = line[cut.upperBound...]
         return rest.prefix(1).uppercased() + rest.dropFirst() + (rest.hasSuffix(".") || rest.hasSuffix("…") ? "" : ".")
     }
 }

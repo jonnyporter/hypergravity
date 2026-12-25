@@ -93,7 +93,7 @@ struct TipScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
 
-            Text("Hypergravity is free, and so is the relay. A tip helps to keep both running. You pay once, and the app never asks again.")
+            Text("Hypergravity and the relay are free. A one-time tip helps keep them running, and the app won’t ask again.")
                 .type(.body)
                 .foregroundStyle(HG.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -181,7 +181,7 @@ struct TipScreen: View {
             statusLines
 
             if isStoreUnavailable {
-                Text("Tips can be given once the app is in the App Store.")
+                Text("Tips aren’t available from the App Store right now.")
                     .type(.small)
                     .foregroundStyle(HG.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -226,8 +226,8 @@ struct TipScreen: View {
 
             Text(
                 tipJar.justDonated
-                    ? "Your tip helps keep Hypergravity and the relay running. The app will not ask again."
-                    : "You have already supported Hypergravity. The app will not ask again."
+                    ? "Your tip helps keep Hypergravity and the relay running. The app won’t ask again."
+                    : "You’ve already supported Hypergravity. The app won’t ask again."
             )
             .type(.body)
             .foregroundStyle(HG.muted)

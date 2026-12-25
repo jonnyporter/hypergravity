@@ -52,7 +52,7 @@ final class PairingModel: ObservableObject {
     func use(link: String, appState: AppState) {
         guard !isLooking else { return }
         guard let config = ConnectionConfig.parsePairingURI(link) else {
-            phase = .problem("That is not a code from Hypergravity. Choose Pair a phone on your Mac and use the one it shows.")
+            phase = .problem("Not a Hypergravity pairing code or link. Open Hypergravity on your Mac and choose Pair a phone.")
             return
         }
         fill(from: config)
@@ -66,13 +66,13 @@ final class PairingModel: ObservableObject {
         let (address, key, awayKey, relay, room) = (clean(address), clean(key), clean(awayKey), clean(relay), clean(room))
 
         guard !key.isEmpty else {
-            phase = .problem("The key is missing.")
+            phase = .problem("Enter the key.")
             return
         }
         var lan = ""
         if !address.isEmpty {
             guard let valid = ConnectionConfig.validatedBaseURL(address) else {
-                phase = .problem("That address does not work. It looks like 192.168.1.24:8765.")
+                phase = .problem("Invalid address. Use a format like 192.168.1.24:8765.")
                 return
             }
             lan = valid
@@ -80,21 +80,21 @@ final class PairingModel: ObservableObject {
         var away: (relay: String, room: String, key: String)?
         if !awayKey.isEmpty || !relay.isEmpty || !room.isEmpty {
             guard let validRelay = ConnectionConfig.validatedWormholeRelayURL(relay) else {
-                phase = .problem("The address of the relay does not work. It starts with https.")
+                phase = .problem("Invalid relay address. It must start with https.")
                 return
             }
             guard ConnectionConfig.isValidWormholeRoomID(room) else {
-                phase = .problem("The room does not look right. It has 16 to 64 letters and digits.")
+                phase = .problem("Invalid relay room. It has 16 to 64 letters and digits.")
                 return
             }
             guard ConnectionConfig.isValidWormholeKey(awayKey) else {
-                phase = .problem("The key for when you are away does not look right. Copy all of it.")
+                phase = .problem("Invalid relay key. Copy the full key and try again.")
                 return
             }
             away = (validRelay, room, awayKey)
         }
         guard !lan.isEmpty || away != nil else {
-            phase = .problem("Enter the address on your Wi-Fi, or the three lines for when you are away.")
+            phase = .problem("Enter a Wi-Fi address, or the 3 relay fields.")
             return
         }
 
