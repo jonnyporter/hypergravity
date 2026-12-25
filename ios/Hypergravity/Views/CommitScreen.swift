@@ -93,7 +93,7 @@ struct CommitScreen: View {
         }
         if next(state) != .commit, next(state) != .bringBack, let branch = state.bringsBackInto {
             Button { Task { await git.bringBack() } } label: {
-                LinkRowLabel(title: git.step == .bringBack ? "Merging" : "Merge into \(branch)", note: "Into the folder this copy was made from")
+                LinkRowLabel(title: git.step == .bringBack ? "Merging" : "Merge into \(branch)", note: "Into the folder this copy was made from", titleColor: HG.accentText, hasArrow: false)
             }
             .buttonStyle(.row)
             .disabled(git.isBusy)
@@ -220,11 +220,17 @@ struct WordField: View {
 
 /// Which message to go back to.
 struct RestoreScreen: View {
-    @ObservedObject var chat: ChatModel
+    let chat: ChatModel
+    @ObservedObject private var socket: SessionSocket
     @State private var asked: ChatMessage?
 
+    init(chat: ChatModel) {
+        self.chat = chat
+        socket = chat.socket
+    }
+
     var body: some View {
-        let messages = RestoreWork.messages(chat.socket.messages)
+        let messages = RestoreWork.messages(socket.messages)
         VStack(spacing: 0) {
             ScreenHead(title: "Put the files back")
             ScreenPage {

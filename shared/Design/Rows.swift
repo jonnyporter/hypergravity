@@ -129,9 +129,7 @@ struct SegmentRow<Value: Hashable>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 4))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(SegmentLayout())
         layout {
             ForEach(options, id: \.self) { option in
                 let isOn = option == selection
@@ -157,6 +155,50 @@ struct SegmentRow<Value: Hashable>: View {
         .background { RoundedRectangle(cornerRadius: 13).fill(HG.raised) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+    }
+}
+
+/// Side by side at the same width. A longer word takes room from the others before any word
+/// has to get smaller.
+struct SegmentLayout: Layout {
+    var spacing: CGFloat = 4
+
+    /// What each gets of `room`, given what its words need.
+    static func widths(_ needs: [CGFloat], in room: CGFloat) -> [CGFloat] {
+        guard !needs.isEmpty else { return [] }
+        let total = needs.reduce(0, +)
+        guard total < room else { return needs.map { total > 0 ? $0 / total * room : room / CGFloat(needs.count) } }
+        var widths = needs
+        var open = Set(needs.indices)
+        var left = room
+        // Whoever needs more than an equal share gets what it needs, the rest share what is left.
+        while let index = open.first(where: { needs[$0] > left / CGFloat(open.count) }) {
+            left -= needs[index]
+            open.remove(index)
+        }
+        for index in open { widths[index] = left / CGFloat(open.count) }
+        return widths
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let needs = subviews.map { $0.sizeThatFits(.unspecified) }
+        let gaps = spacing * CGFloat(max(0, subviews.count - 1))
+        let ideal = (needs.map(\.width).max() ?? 0) * CGFloat(subviews.count) + gaps
+        let width = proposal.width.map { $0.isFinite ? $0 : ideal } ?? ideal
+        let heights = zip(subviews, Self.widths(needs.map(\.width), in: max(0, width - gaps))).map {
+            $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height
+        }
+        return CGSize(width: width, height: heights.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let gaps = spacing * CGFloat(max(0, subviews.count - 1))
+        let widths = Self.widths(subviews.map { $0.sizeThatFits(.unspecified).width }, in: max(0, bounds.width - gaps))
+        var x = bounds.minX
+        for (view, width) in zip(subviews, widths) {
+            view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + spacing
+        }
     }
 }
 
