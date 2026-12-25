@@ -671,7 +671,8 @@ actor APIClient {
         }
     }
 
-    private func send<Response: Decodable>(
+    // Open to extensions: the Mac app has a few calls of its own.
+    func send<Response: Decodable>(
         method: String,
         path: String,
         queryItems: [URLQueryItem] = [],
@@ -680,7 +681,7 @@ actor APIClient {
         try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: nil, timeout: timeout)
     }
 
-    private func send<Body: Encodable, Response: Decodable>(
+    func send<Body: Encodable, Response: Decodable>(
         method: String,
         path: String,
         queryItems: [URLQueryItem] = [],
