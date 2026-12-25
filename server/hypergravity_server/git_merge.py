@@ -48,7 +48,8 @@ async def begin_merge(root: str, branch: str) -> list[Disputed]:
     open with both sides in the files. All that was changed before has to be committed."""
     if not await is_merging(root):
         code, out, err = await run(
-            ["git", "-c", "merge.conflictStyle=zdiff3", "merge", "--no-ff", "--no-commit", "--no-autostash", "--quiet", branch],
+            ["git", "-c", "merge.conflictStyle=zdiff3", "merge", "--no-ff", "--no-commit", "--no-autostash",
+             "--no-overwrite-ignore", "--quiet", branch],
             root, limit=600,
         )  # fmt: skip
         if not await is_merging(root):
@@ -226,7 +227,8 @@ async def put_into(root: str, branch: str, tip: str, checked: str | None = None)
 
 async def _move_to(folder: str, commit: str) -> None:
     """To a commit that has all there is, with its files. Once begun, it goes to its end."""
-    moving = asyncio.ensure_future(run(["git", "merge", "--ff-only", "--no-autostash", "--quiet", commit], folder, limit=600))
+    command = ["git", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", commit]
+    moving = asyncio.ensure_future(run(command, folder, limit=600))
     try:
         code, out, err = await asyncio.shield(moving)
     except asyncio.CancelledError:
@@ -240,7 +242,9 @@ async def _move_to(folder: str, commit: str) -> None:
 
 async def _open_among(folder: str, commit: str) -> list[str]:
     """Files that are open here and different in that commit."""
-    _, status, _ = await run(["git", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], folder)
+    _, status, _ = await run(
+        ["git", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored"], folder
+    )
     root = await do(folder, "rev-parse", "--show-toplevel")
     different = await do(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", commit)
     return sorted({entry[3:] for entry in status.split("\0") if entry[3:]} & set(different.split("\0")))

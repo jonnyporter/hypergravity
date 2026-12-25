@@ -169,6 +169,22 @@ async def test_main_in_the_middle_of_a_merge(office: Office) -> None:
     assert git(office.repo, "status", "--porcelain") == "" and "Rate limits" not in (office.repo / "a.txt").read_text()
 
 
+async def test_main_keeps_an_ignored_file(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "repo")
+    copy = Path(await git_work.make_copy(str(repo), "ignore"))
+    for place, line in [(repo, "private notes"), (copy, "new default")]:
+        (place / "build").mkdir()
+        (place / "build" / "notes").write_text(line)
+    git(copy, "add", "-f", "build/notes")
+    git(copy, "commit", "-qm", "Add defaults")
+    before = git(repo, "rev-parse", "main")
+    with pytest.raises(git_merge.InTheWay) as thrown:
+        await git_merge.put_into(str(copy), "main", before)
+    assert thrown.value.files == ["build/notes"]
+    assert (repo / "build" / "notes").read_text() == "private notes"
+    assert git(repo, "rev-parse", "main") == before
+
+
 async def test_commit_between_comparison_and_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = make_repo(tmp_path / "repo")
     copy = Path(await git_work.make_copy(str(repo), "change"))

@@ -413,7 +413,7 @@ async def bring_back(folder: str, original: str) -> str:
     if await _ask(original, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
         raise GitProblem(f"There is a merge under way in {Path(original).name}. Finish that first.")
     code, out, err = await _run(
-        ["git", "merge", "--no-edit", state.branch], original, limit=600
+        ["git", "merge", "--no-edit", "--no-overwrite-ignore", state.branch], original, limit=600
     )
     if code == 0:
         return state.original_branch
