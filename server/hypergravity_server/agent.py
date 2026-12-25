@@ -1428,10 +1428,9 @@ class AgentRunner:
 
     async def _tell_before_words(self, session: SessionSummary, event: StreamEvent) -> None:
         """Everything between a message and the first word of the answer."""
-        if event.kind == "waiting":
-            await self._set_status_and_broadcast(
-                session.id, "thinking", model_words.WAITING_FOR_TURN
-            )
+        lines = {"waiting": model_words.WAITING_FOR_TURN, "remembering": model_words.REMEMBERING}
+        if event.kind in lines:
+            await self._set_status_and_broadcast(session.id, "thinking", lines[event.kind])
             return
         share = event.figures["progress"]
         if event.kind == "loading":
@@ -1444,6 +1443,9 @@ class AgentRunner:
         if event.figures["total"] >= LONG_PROMPT_TOKENS or (event.figures["seconds_left"] or 0) > 3:
             detail = model_words.reading(share) if share < 1 else "Thinking"
             await self._set_status_and_broadcast(session.id, "thinking", detail)
+        elif self._rt(session.id).active_detail != "Thinking":
+            # What it said before is over: the model is loaded, or the other session is done.
+            await self._set_status_and_broadcast(session.id, "thinking", "Thinking")
 
     async def _events_of(
         self, session: SessionSummary, write_out: Callable[[], list[dict[str, Any]]]
@@ -1592,7 +1594,7 @@ class AgentRunner:
         teller = asyncio.create_task(tell_what_it_writes())
         try:
             async for event in self._events_of(session, write_out):
-                if event.kind in ("waiting", "loading", "reading"):
+                if event.kind in ("waiting", "loading", "remembering", "reading"):
                     await self._tell_before_words(session, event)
                 elif event.kind == "speed":
                     await self.broadcaster.broadcast(

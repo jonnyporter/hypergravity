@@ -319,6 +319,27 @@ async def test_a_conversation_is_there_after_a_pause(
     assert models.kept.size() == 0
 
 
+async def test_the_status_says_what_happens_before_the_first_word(
+    make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "WORTH_SECONDS", 0.0)
+    models = make()
+    desk = Desk(tmp_path, models)
+    await desk.open(reasoning_effort="low")
+    await desk.say("Hello")
+    for a_moment in (0, 1e9):
+        monkeypatch.setattr(service, "A_MOMENT", a_moment)
+        await models.unload_all()
+        desk.heard.events.clear()
+        assert await desk.say("Again") == "completed"
+        details = [s["detail"] for s in desk.heard.of("status")]
+        loaded = details.index(words.loading_into_memory(1.0))
+        # What is over does not stay until the first word.
+        coming = [words.REMEMBERING, "Thinking"] if a_moment == 0 else ["Thinking"]
+        assert details[loaded + 1:][:len(coming)] == coming
+    await desk.runner.shutdown()
+
+
 async def test_nothing_is_written_when_enough_was_written_today(
     make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

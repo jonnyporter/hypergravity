@@ -37,7 +37,7 @@ The helper starts one process for the model that is loaded and ends it when the 
 | `context_max` | The longest conversation it was made for, in tokens |
 | `context_auto` | What it gets by itself on this Mac |
 | `context_length` | What it has now, while loaded. Otherwise null |
-| `memory_bytes` | What it needs in memory with `context_auto`, or what it uses while loaded |
+| `memory_bytes` | What it needs in memory with `context_auto`, or what it uses while loaded: the program's own memory, and what of the model's files is in memory. The Activity Monitor leaves out the files |
 | `fit` | `yes`, `tight` (only when other apps give memory back) or `no` |
 | `folder` | Where it is |
 | `owners` | Which apps keep it there: `["LM Studio"]`, empty for a folder of the person or our own |

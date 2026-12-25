@@ -58,7 +58,7 @@ class StreamEvent:
     kind: Literal[
         "reasoning_delta", "content_delta", "tool_draft", "tool_calls", "done",
         # Only from our own engines: what happens before the first word, and how fast it went.
-        "waiting", "loading", "reading", "speed",
+        "waiting", "loading", "remembering", "reading", "speed",
     ]
     # For a `tool_draft`, its arguments as far as they are written.
     text: str = ""

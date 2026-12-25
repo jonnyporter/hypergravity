@@ -44,7 +44,7 @@ from ..models import ModelInfo
 from . import families, fit, words
 from .getting import Getting
 from .keep import Kept
-from .find import Found, read_json
+from .find import Found, file_size, read_json
 from .finish import finish
 from .library import Engines, Entry, Library
 from .listing import describe
@@ -68,6 +68,8 @@ PATIENCE_WHEN_DEAR = 45.0
 WORTH_SECONDS = 12.0
 # The same for the beginning that all sessions share, which is needed much more often.
 WORTH_SECONDS_FOR_ALL = 3.0
+# A file of so many bytes takes about a second to come back.
+A_MOMENT = 1e9
 # Seconds that LM Studio gets to give memory back.
 GIVING_BACK = 6.0
 # What only our engines lack. LM Studio may be able to run such a model.
@@ -808,6 +810,8 @@ class LocalModels(LMStudioClient):
         if engine.holds(conversation):
             return
         if file := await asyncio.to_thread(self.kept.find, engine.identity, conversation):
+            if file_size(file) > A_MOMENT:
+                yield StreamEvent(kind="remembering")
             if await engine.restore(conversation, file):
                 loaded.read[conversation] = Read()
                 return
