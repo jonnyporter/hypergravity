@@ -125,7 +125,7 @@ def _changes(folder: str | Path, pairs: list[tuple[str, str | None]]) -> Iterato
         given.write("".join(f"{commit} {parent}\n{mark}" if parent else f"{commit}\n{mark}" for commit, parent in pairs).encode())
         given.seek(0)
         process = subprocess.Popen(
-            ["git", "--no-replace-objects", "diff-tree", "--stdin", "--root", "--always", "-r", "-z", "--raw", "-p", "-U0", "-b",
+            ["git", "--no-replace-objects", "diff-tree", "--stdin", "--root", "--always", "-r", "-z", "--raw", "-p", "-U0",
              "-M", "--no-abbrev", "--full-index", "--inter-hunk-context=0", "--no-ext-diff", "--no-textconv", "--no-color"],
             cwd=folder, stdin=given, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )  # fmt: skip
@@ -188,7 +188,8 @@ def _patches(told: bytes) -> dict[tuple[bytes, bytes], list[Hunk] | None]:
             came = [line[1:] for line in text[at : at + size]]
             at += size + (at + size < len(text) and text[at + size].startswith(b"\\"))
             i, k = i - bool(count), k - bool(size)
-            # Git also counts lines as different that only got spaces where there were none.
+            # Git counts lines as different that only have other spaces. When it is told not to, it leaves out whole
+            # files, also from the list of what has another content.
             parts = differences([key(line) for line in went], [key(line) for line in came]) if went and came else [(0, count, 0, size)]
             current += [(i + a, went[a:b], k + c, came[c:d]) for a, b, c, d in parts]
     return found

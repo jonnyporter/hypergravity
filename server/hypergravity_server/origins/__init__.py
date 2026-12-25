@@ -172,9 +172,11 @@ class Origins:
         for (n, size), _, (_, j), _ in _moved(gone, _blocks(new, is_new), least=1):
             links.update((n + d, 2 * (j + d + 1)) for d in range(size))
             is_new.difference_update(range(n, n + size))
-        # A line that went and came is not a new one, also when nobody can say which of them it is.
+        # A line that went and came is not a new one, also when nobody can say which of them it is. And in the middle of
+        # a merge it was Git that put lines there, not somebody's hand.
         lost = {key(line) for block in gone for line in block.text}
-        unclear = [n for n in is_new if telling(new[n]) and key(new[n]) in lost]
+        is_merging = kind == HAND and any(line.startswith(b"<<<<<<< ") for line in new)
+        unclear = [n for n in is_new if is_merging or (telling(new[n]) and key(new[n]) in lost)]
         for n in unclear:
             links.pop(n, None)
         is_new.difference_update(unclear)
