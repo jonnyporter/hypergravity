@@ -103,7 +103,7 @@ async def main() -> None:
         while not relay.connected:
             await asyncio.sleep(0.01)
 
-        def answer(word: str) -> Any:
+        async def answer(word: str) -> Any:
             if word == "code":
                 places = pairing_places(
                     config, lan_url=f"http://127.0.0.1:{port}", tailscale_url=None, relay_url=fake.url
@@ -117,6 +117,13 @@ async def main() -> None:
                 return told
             if word.startswith("remove "):
                 return devices.remove(word.split()[1])
+            if word == "away":
+                return await relay.stop()
+            if word == "back":
+                return relay.start()
+            if word in ("full", "free"):
+                fake.is_full = word == "full"
+                return None
             raise ValueError(word)
 
         lines = asyncio.StreamReader()
@@ -124,7 +131,7 @@ async def main() -> None:
         print("ready", flush=True)
         # Ends with the tests, whichever way they end.
         while line := await lines.readline():
-            print(json.dumps(answer(line.decode().strip())), flush=True)
+            print(json.dumps(await answer(line.decode().strip())), flush=True)
         door.close()
         await relay.stop()
         await devices.close(0.2)

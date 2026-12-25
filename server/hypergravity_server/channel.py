@@ -30,6 +30,9 @@ MAX_STREAMS = 128
 MAX_WAITING_TEXTS = 256
 MAX_INTRODUCTION = 1024
 MAX_REASON = 123  # As a WebSocket has it.
+# Much more than all streams of a phone may have on their way. Whoever lets so much pile up only
+# writes and never reads.
+MAX_UNREAD = 64 * 1024 * 1024
 
 GREETING_SECONDS = 5.0
 QUIET_SECONDS = 75.0
@@ -44,6 +47,10 @@ class Line(Protocol):
     address: str
 
     def write(self, packet: bytes) -> None: ...
+
+    @property
+    def unread(self) -> int:
+        """Bytes that were written and are still here."""
 
     async def room(self) -> None:
         """Returns once most of what was written is on its way."""
@@ -371,6 +378,8 @@ class Phone:
         """Sealed and written in one go, so the packets go out in the order they are counted."""
         if not self.has_ended and self._channel is not None:
             self.line.write(self._channel.seal(kind + number.to_bytes(4) + data))
+            if self.line.unread > MAX_UNREAD:
+                self.end()
 
     def end(self, *, politely: bool = False) -> None:
         if self.has_ended:

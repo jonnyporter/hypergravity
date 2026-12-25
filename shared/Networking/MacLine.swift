@@ -232,12 +232,26 @@ final class RelayLine: MacLine, @unchecked Sendable {
         let online: Bool?
     }
 
+    /// Why the relay did not let the phone in, when it said so.
+    private var refusal: MacChannelError? {
+        switch (task.response as? HTTPURLResponse)?.statusCode {
+        case 401, 403: .relay(.keyRefused)
+        case 429: .relay(.tooManyDevices)
+        case 503: .relay(.macNotThere)
+        default: nil
+        }
+    }
+
     func read() async throws -> Data {
         while true {
-            guard case let .string(text) = try await task.receive() else { throw LineEnded() }
+            let message: URLSessionWebSocketTask.Message
+            do { message = try await task.receive() } catch { throw refusal ?? error }
+            guard case let .string(text) = message else { throw LineEnded() }
             if text.utf8.first == UInt8(ascii: "{") {
                 // From the relay itself, since base64 has no such sign: whether the Mac is there.
-                if (try? JSONDecoder().decode(Word.self, from: Data(text.utf8)))?.online == false { throw LineEnded() }
+                if (try? JSONDecoder().decode(Word.self, from: Data(text.utf8)))?.online == false {
+                    throw MacChannelError.relay(.macNotThere)
+                }
                 continue
             }
             // Nothing at all says that the Mac has ended this line, which the relay cannot do for it.

@@ -23,6 +23,8 @@ class FakeRelay:
         self.proofs: tuple[str, str] | None = None
         self.port = 0
         self.arrivals = 0
+        # As what stands before the Worker answers when there is too much for it.
+        self.is_full = False
         # Everything it was given, in both directions.
         self.seen: list[tuple[str, str]] = []
         # What to pass on instead of (to whom, which phone, text).
@@ -51,6 +53,8 @@ class FakeRelay:
             if self.proofs not in (None, proofs):
                 return Response(403, "Forbidden", Headers())
             self.proofs = proofs
+        elif self.is_full:
+            return Response(429, "Too Many Requests", Headers())
         elif self.proofs is None:
             return Response(503, "Service Unavailable", Headers())
         elif headers.get("X-Wormhole-Auth") != self.proofs[1]:

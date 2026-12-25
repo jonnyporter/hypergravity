@@ -41,6 +41,10 @@ class _Socket:
     def write(self, packet: bytes) -> None:
         self._writer.write(len(packet).to_bytes(2) + packet)
 
+    @property
+    def unread(self) -> int:
+        return self._writer.transport.get_write_buffer_size()
+
     async def room(self) -> None:
         await self._writer.drain()
 

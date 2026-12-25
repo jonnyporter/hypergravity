@@ -9,6 +9,8 @@ enum APIError: LocalizedError, Sendable {
     case serverError(statusCode: Int, message: String)
     /// A step the session no longer offers. Where it stands instead comes along.
     case refused(String, Work)
+    /// The words of `networkError` and `untrustedServer` stay away from the screen, these don't.
+    case relay(RelayProblem)
     case networkError(String)
     case decodingError(String)
 
@@ -57,6 +59,14 @@ enum APIError: LocalizedError, Sendable {
             return message.isEmpty ? Copy.Row.changedMeanwhile : message
         case .networkError:
             return "Your Mac isn’t responding."
+        case .relay(.macNotThere):
+            return "Your Mac isn’t connected to the relay."
+        case .relay(.tooManyDevices):
+            return "Too many devices are connected to the relay."
+        case .relay(.keyRefused):
+            return "The relay rejected this pairing key. Scan the pairing code on your Mac again."
+        case .relay(.replyTooLarge):
+            return "The reply from your Mac is too large for the relay."
         case .decodingError:
             return "Your Mac sent a reply this app doesn’t recognize. Update Hypergravity on both."
         }
@@ -71,6 +81,8 @@ extension APIError {
         case .notKnown, .closed(4401, _): return APIError.unauthorized
         case let .closed(4403, reason): return APIError.forbidden(reason)
         case let .closed(4404, reason): return APIError.serverError(statusCode: 404, message: reason)
+        case let .relay(problem): return APIError.relay(problem)
+        case .tooLarge: return APIError.serverError(statusCode: 413, message: "")
         case let problem?: return APIError.networkError("\(problem)")
         case nil: return error
         }
@@ -224,7 +236,9 @@ actor APIClient {
         if let existing = channels[route] { return existing }
         if config.isThisMac { return nil }
         guard let keys = config.keys else { throw APIError.notConfigured }
-        let made = MacChannel(keys: keys, about: Self.about) { [config] in config.line(route) }
+        // Nobody wants more than this at once over mobile data, and through somebody else's relay.
+        let maxReply = route == .wormhole ? 64 * 1024 * 1024 : Int.max
+        let made = MacChannel(keys: keys, about: Self.about, maxReply: maxReply) { [config] in config.line(route) }
         channels[route] = made
         return made
     }
@@ -482,7 +496,7 @@ actor APIClient {
                 return result
             } catch let error as APIError {
                 switch error {
-                case .networkError, .untrustedServer: failures.append(error)
+                case .networkError, .untrustedServer, .relay: failures.append(error)
                 // An answer of the Mac itself, such as "not found", is the same on every way.
                 default: throw error
                 }
@@ -493,10 +507,12 @@ actor APIClient {
 
     /// Of several ways that did not work, what a person can do something about comes first: that the
     /// Mac does not know this phone. One way alone could pretend that, so all of them were tried.
-    /// Then that nobody answered, before that somebody else did, as on another Wi-Fi.
-    private static func worst(_ failures: [Error]) -> Error {
+    /// Then what the relay knows, then that nobody answered, before that somebody else did, as on
+    /// another Wi-Fi.
+    static func worst(_ failures: [Error]) -> Error {
         func first(_ isIt: (APIError) -> Bool) -> Error? { failures.first { ($0 as? APIError).map(isIt) ?? false } }
         return first { if case .unauthorized = $0 { true } else { false } }
+            ?? first { if case .relay = $0 { true } else { false } }
             ?? first { if case .networkError = $0 { true } else { false } }
             ?? failures.last ?? APIError.notConfigured
     }

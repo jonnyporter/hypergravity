@@ -128,10 +128,10 @@ final class ChannelTests: XCTestCase {
     }
 
     func testTooMuchForOnePiece() async throws {
-        let phone = mac.phone()
-        await fails(.tooLarge, within: 20) {
-            _ = try await phone.request("GET", "/large?\(MacChannel.maxWhole + 1)", timeout: 20)
-        }
+        let phone = mac.phone(.relay, maxReply: 3_000_000)
+        let answer = try await phone.request("GET", "/large?3000000", timeout: 5)
+        XCTAssertEqual(answer.body.count, 3_000_000)
+        await fails(.relay(.replyTooLarge)) { _ = try await phone.request("GET", "/large?3000001", timeout: 5) }
         try await works(phone)
     }
 
@@ -296,11 +296,36 @@ final class ChannelTests: XCTestCase {
             let phone = mac.phone(way, code: code)
             await fails(.ended, within: 1) { try await phone.connect(timeout: 3) }
         }
+        // The relay went with the Mac here. What it says when it stays has a test of its own.
         // An address where nobody answers at all.
         let nowhere = MacChannel(keys: PhoneKeys.forCode(mac: codes[0]["mac"]!, invite: codes[0]["invite"]!)!, about: [:]) {
             HomeLine(base: "http://192.0.2.1:9")
         }
         await fails(.ended, within: 1) { try await nowhere.connect(timeout: 0.5) }
+    }
+
+    func testWhatTheRelayKnows() async throws {
+        let code = mac.code()
+        var other = code
+        other["proof"] = Base64URL.encodeNoPad(Data(repeating: 1, count: 32))
+        let refused = mac.phone(.relay, code: other)
+        await fails(.relay(.keyRefused)) { try await refused.connect(timeout: 3) }
+
+        _ = mac.ask("full")
+        let phone = mac.phone(.relay, code: code)
+        await fails(.relay(.tooManyDevices)) { try await phone.connect(timeout: 3) }
+        _ = mac.ask("free")
+        try await works(phone)
+
+        // The Mac leaves in the middle, and is not there for the next one.
+        let task = Task { _ = try await phone.request("GET", "/never", timeout: 60) }
+        await until { self.mac.seen.contains("GET /never") }
+        _ = mac.ask("away")
+        await fails(.relay(.macNotThere)) { try await task.value }
+        await fails(.relay(.macNotThere)) { try await phone.connect(timeout: 3) }
+        _ = mac.ask("back")
+        await until { (try? await phone.connect(timeout: 3)) != nil }
+        try await works(phone)
     }
 
     func testTheMacCrashes() async throws {

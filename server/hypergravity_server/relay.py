@@ -19,7 +19,7 @@ import websockets
 import websockets.asyncio.client
 from starlette.types import ASGIApp
 
-from .channel import Phone
+from .channel import MAX_UNREAD, Phone
 from .clients import RELAY_HOST
 from .config import ServerConfig, decode_key, derive_key, encode_key
 from .devices import Devices
@@ -61,6 +61,10 @@ class _Peer:
     def write(self, packet: bytes) -> None:
         self._relay.tell(self._name, base64.b64encode(packet).decode("ascii"))
 
+    @property
+    def unread(self) -> int:
+        return 0  # Counted for all phones together, in `Relay.tell`.
+
     async def room(self) -> None:
         await self._relay.room()
 
@@ -88,6 +92,7 @@ class Relay:
         self._waiting_bytes = 0
         self._news, self._has_room = asyncio.Event(), asyncio.Event()
         self._task: asyncio.Task[None] | None = None
+        self._socket: Any = None
 
     def start(self) -> None:
         self._task = asyncio.get_running_loop().create_task(self._stay(), name="hg-relay")
@@ -104,6 +109,8 @@ class Relay:
             self._outgoing.append(json.dumps({"type": "wormhole_frame", "peer_id": peer, "envelope": text}))
             self._waiting_bytes += len(text)
             self._news.set()
+            if self._waiting_bytes > MAX_UNREAD:
+                self._socket.transport.abort()  # The relay only writes and never reads.
 
     async def room(self) -> None:
         while self.connected and self._waiting_bytes > MAX_WAITING_BYTES:
@@ -181,6 +188,7 @@ class Relay:
     async def _serve(self, socket: Any) -> None:
         self._outgoing.clear()
         self._waiting_bytes = 0
+        self._socket = socket
         self.connected = True
         helpers = [asyncio.create_task(self._write(socket)), asyncio.create_task(self._ping())]
         try:

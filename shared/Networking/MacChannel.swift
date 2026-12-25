@@ -9,8 +9,20 @@ enum MacChannelError: Error, Equatable {
     case notKnown
     /// The Mac gave up on this one request or session. Codes as for a WebSocket.
     case closed(code: Int, reason: String)
-    /// An answer that was asked for in one piece and is too large for that.
+    /// More than the Mac takes at once.
     case tooLarge
+    case relay(RelayProblem)
+}
+
+/// What the relay knows better than "no connection". Each is something a person can act on.
+enum RelayProblem: Equatable, Sendable {
+    /// The relay works, but the Mac is not there: it sleeps, has no network, or Hypergravity is closed.
+    case macNotThere
+    case tooManyDevices
+    /// The room of the Mac has another key than this phone.
+    case keyRefused
+    /// An answer in one piece that is larger than what this app takes on this way.
+    case replyTooLarge
 }
 
 /// One connection to the Mac for everything the app asks for at the same time: requests, answers
@@ -21,8 +33,6 @@ actor MacChannel {
     /// What may be on its way in one stream before the other side has taken it.
     static let window = 1024 * 1024
     static let maxText = 16 * 1024 * 1024
-    /// For an answer in one piece. Larger ones are taken with `start`.
-    static let maxWhole = 64 * 1024 * 1024
     /// The Mac allows a few more.
     static let maxStreams = 100
 
@@ -61,6 +71,8 @@ actor MacChannel {
     private let keys: PhoneKeys
     private let about: [String: String]
     private let patience: Patience
+    /// For an answer in one piece, on the way through the relay. Larger ones are taken with `start`.
+    private let maxReply: Int
 
     private var line: (any MacLine)?
     private var noise: NoiseChannel?
@@ -74,10 +86,10 @@ actor MacChannel {
 
     /// `about` is what the list of phones on the Mac shows: "name", "model" and "app".
     init(
-        keys: PhoneKeys, about: [String: String], patience: Patience = Patience(),
+        keys: PhoneKeys, about: [String: String], patience: Patience = Patience(), maxReply: Int = .max,
         line: @escaping @Sendable () -> (any MacLine)?
     ) {
-        (self.keys, self.about, self.patience, makeLine) = (keys, about, patience, line)
+        (self.keys, self.about, self.patience, self.maxReply, makeLine) = (keys, about, patience, maxReply, line)
     }
 
     deinit {
@@ -125,10 +137,11 @@ actor MacChannel {
         (heard, asked, last) = (.now, nil, 0)
         put("N", 0, (try? JSONEncoder().encode(about)) ?? Data("{}".utf8))
         Task { [weak self] in
-            while let packet = try? await line.read() {
-                guard let self, await self.came(packet, on: line) else { return }
+            do {
+                while let self, await self.came(try await line.read(), on: line) {}
+            } catch {
+                await self?.lost(line, error as? MacChannelError ?? .ended)
             }
-            await self?.lost(line)
         }
         Task { [weak self] in
             while let rest = await self?.rest(on: line) { try? await Task.sleep(for: rest) }
@@ -417,7 +430,7 @@ actor MacChannel {
         let answer = try await start(method, path, headers: headers, body: body.map(Body.data), timeout: timeout)
         var whole = Data()
         for try await piece in answer {
-            guard whole.count + piece.count <= Self.maxWhole else { throw MacChannelError.tooLarge }
+            guard whole.count + piece.count <= maxReply else { throw MacChannelError.relay(.replyTooLarge) }
             whole.append(piece)
         }
         return (answer.status, answer.headers, whole)

@@ -7,6 +7,8 @@ struct PairView: View {
     @State private var link: String?
     @State private var asksForNew = false
     @State private var didCopy = false
+    /// A link was taken along and may be opened on the phone after this window has closed.
+    @State private var isElsewhere = false
 
     var body: some View {
         HStack(spacing: 56) {
@@ -29,8 +31,9 @@ struct PairView: View {
         .windowLife()
         .macLook()
         // A phone that was just paired has used up the code.
-        .task(id: [app.isConnected.description] + app.phones.map(\.id)) { await keepFresh() }
-        .onDisappear { Task { await app.forgetPairingCodes() } }
+        .task(id: [app.isConnected.description] + app.phones.map(\.id).sorted()) { await keepFresh() }
+        // Nobody can use a picture of the code then.
+        .onDisappear { if !isElsewhere { Task { await app.forgetPairingCodes() } } }
         .task {
             while !Task.isCancelled {
                 await app.lookForPhones()
@@ -137,6 +140,7 @@ struct PairView: View {
         board.setString(link, forType: .string)
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         didCopy = true
+        isElsewhere = true
         Task {
             try? await Task.sleep(for: .seconds(2))
             didCopy = false

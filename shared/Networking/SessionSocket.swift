@@ -792,7 +792,7 @@ final class SessionSocket: ObservableObject {
             return
         }
 
-        var lastRouteError: Error?
+        var failures: [Error] = []
 
         for route in routes {
             guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
@@ -811,7 +811,7 @@ final class SessionSocket: ObservableObject {
                 return
             } catch {
                 // Unauthenticated /health probe failure on one candidate must never halt failover.
-                lastRouteError = error
+                failures.append(error)
                 continue
             }
 
@@ -866,7 +866,7 @@ final class SessionSocket: ObservableObject {
                         stopOnTerminalError(terminalError(for: task, fallback: error))
                         return
                     }
-                    lastRouteError = error
+                    failures.append(error)
                     continue
                 }
 
@@ -883,18 +883,15 @@ final class SessionSocket: ObservableObject {
                     stopOnTerminalError(error)
                     return
                 case let .transientError(error):
-                    lastRouteError = error
+                    failures.append(error)
                     continue
                 }
             }
         }
 
         guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
-        if let lastRouteError, !lastRouteError.isCancellation {
-            connectionError = lastRouteError
-        } else {
-            connectionError = APIError.networkError("Couldn’t connect to your Mac.")
-        }
+        failures.removeAll(where: \.isCancellation)
+        connectionError = failures.isEmpty ? APIError.networkError("Couldn’t connect to your Mac.") : APIClient.worst(failures)
         scheduleReconnect(generation: generation)
     }
 
@@ -941,8 +938,11 @@ final class SessionSocket: ObservableObject {
         } catch {
             await client.closeChannel(channelID: channelID)
             guard generation == connectionGeneration, !error.isCancellation else { return .cancelled }
+            // Somebody on this one way could pretend that the Mac does not know this phone.
+            let mayBeFalse = error as? MacChannelError == .notKnown
             let error = APIError.from(error)
-            return (error as? APIError)?.isTerminalAuthOrNotFound == true ? .terminalError(error) : .transientError(error)
+            let isTerminal = (error as? APIError)?.isTerminalAuthOrNotFound == true && !mayBeFalse
+            return isTerminal ? .terminalError(error) : .transientError(error)
         }
     }
 

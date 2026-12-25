@@ -79,13 +79,13 @@ enum Way: String, CaseIterable, Sendable {
 
 extension RealMac {
     func phone(
-        _ way: Way = .home, code: [String: String]? = nil, patience: MacChannel.Patience = .init(),
+        _ way: Way = .home, code: [String: String]? = nil, patience: MacChannel.Patience = .init(), maxReply: Int = .max,
         through: @escaping @Sendable (any MacLine) -> any MacLine = { $0 }
     ) -> MacChannel {
         let code = code ?? self.code()
         return MacChannel(
             keys: PhoneKeys.forCode(mac: code["mac"]!, invite: code["invite"]!)!,
-            about: ["name": "Phone of a test", "model": "iPhone17,1", "app": "3.0"], patience: patience
+            about: ["name": "Phone of a test", "model": "iPhone17,1", "app": "3.0"], patience: patience, maxReply: maxReply
         ) { way.line(code).map(through) }
     }
 }

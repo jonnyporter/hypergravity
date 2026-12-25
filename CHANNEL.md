@@ -75,7 +75,8 @@ A packet is at most 65535 bytes and holds one frame: kind (1 byte), stream (4 by
   more with `G` as it takes them. So one slow reader holds up nobody else, and nothing piles up in memory.
 - An answer may end before its request was sent. The phone stops sending then.
 - The phone asks `P` after 20 quiet seconds and gives the Mac 5 to answer. The Mac ends a line after 75
-  quiet seconds. At most 128 streams are open at once, more are refused with `X` 1013.
+  quiet seconds, or when 64 MB wait for a phone that never reads. At most 128 streams are open at once, more
+  are refused with `X` 1013.
 
 ## What it protects
 
