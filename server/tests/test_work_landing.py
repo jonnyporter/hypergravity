@@ -11,9 +11,12 @@ from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
 from hypergravity_server import git_merge, git_work, words
+from hypergravity_server.engine import Engine
 from hypergravity_server.git_run import GitProblem
-from hypergravity_server.models import SessionSummary, Work
+from hypergravity_server.models import LastRun, SessionSummary, Work
+from hypergravity_server.work import Facts
 from hypergravity_server.work_checks import WrittenCheck
+from hypergravity_server.work_keeper import WorkKeeper
 from hypergravity_server.work_steps import StepRefused
 
 
@@ -169,15 +172,72 @@ async def test_main_in_the_middle_of_a_merge(office: Office) -> None:
     assert git(office.repo, "status", "--porcelain") == "" and "Rate limits" not in (office.repo / "a.txt").read_text()
 
 
+async def test_restart_reports_queued_work(office: Office) -> None:
+    session = await office.copy()
+    session.last_run = LastRun(outcome="completed", ended_at=session.updated_at)
+    record = office.keeper.record_of(session.id)
+    assert record is not None
+    record.facts = Facts(files=1, target="main", branch="feature", open_files=1)
+    await office.keeper.save(session.id)
+    # Nothing can run yet. Read exactly what a new helper would see.
+    await office.keeper.lander.start(session, None)
+    await office.keeper.close()
+    office.keeper = WorkKeeper(office.desk.runner, Engine(), office.projects)
+    await office.keeper.start()
+    work = office.keeper.work_for(session)
+    assert work.why == "not_landed" and "interrupted" in work.line and not work.seen
+    assert work.next and work.next.do == "land"
+    await office.keeper.lander.start(session, None)
+    await office.keeper.lander.stop(session.id)
+    assert office.keeper.work_for(session).why == "no_checks"
+
+
+async def test_main_keeps_an_ignored_file(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "repo")
+    copy = Path(await git_work.make_copy(str(repo), "ignore"))
+    for place, line in [(repo, "private notes"), (copy, "new default")]:
+        (place / "build").mkdir()
+        (place / "build" / "notes").write_text(line)
+    git(copy, "add", "-f", "build/notes")
+    git(copy, "commit", "-qm", "Add defaults")
+    before = git(repo, "rev-parse", "main")
+    with pytest.raises(git_merge.InTheWay) as thrown:
+        await git_merge.put_into(str(copy), "main", before)
+    assert thrown.value.files == ["build/notes"]
+    assert (repo / "build" / "notes").read_text() == "private notes"
+    assert git(repo, "rev-parse", "main") == before
+
+
+async def test_commit_between_comparison_and_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path / "repo")
+    copy = Path(await git_work.make_copy(str(repo), "change"))
+    before = git(repo, "rev-parse", "main")
+    put(copy, 3, "checked")
+    git(copy, "commit", "-qam", "Ready")
+    checked = git(copy, "rev-parse", "HEAD")
+    join = git_merge.join
+
+    async def commit_first(folder: str, ours: str, theirs: str, message: str) -> str:
+        put(copy, 5, "unchecked")
+        git(copy, "commit", "-qam", "Later")
+        return await join(folder, ours, theirs, message)
+
+    monkeypatch.setattr(git_merge, "join", commit_first)
+    await git_merge.put_into(str(copy), "main", before)
+    assert git(repo, "rev-parse", "HEAD^2") == checked
+    assert "unchecked" not in (repo / "a.txt").read_text()
+    assert "unchecked" in (copy / "a.txt").read_text()
+
+
 async def test_main_keeps_moving(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
     session = await worker(office)
     real, moves = git_merge.put_into, [2]
 
-    async def someone_is_quicker(root: str, branch: str, tip: str) -> None:
+    async def someone_is_quicker(root: str, branch: str, tip: str, checked: str) -> None:
         if moves[0]:
             moves[0] -= 1
             git(office.repo, "commit", "-q", "--allow-empty", "-m", "Quicker")
-        await real(root, branch, tip)
+        await real(root, branch, tip, checked)
 
     monkeypatch.setattr(git_merge, "put_into", someone_is_quicker)
     assert (await lands(office, session)).why == "in_main"

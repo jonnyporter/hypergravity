@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -227,6 +228,7 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
         raise GitProblem("Write a line about what has changed.")
     if await _ask(folder, "symbolic-ref", "--quiet", "HEAD") is None:
         raise GitProblem("This folder is on no branch, so the commit would get lost. Make a branch first.")
+    await check_repositories(folder, only)
     if only is not None:
         return await _commit_only(folder, message, only)
     new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
@@ -248,6 +250,22 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
 def refuse_secrets(new: list[str]) -> None:
     if secret := [path for path in new if _LOOKS_SECRET.search(path)]:
         raise LooksSecret(secret[0])
+
+
+async def check_repositories(folder: str, only: list[str] | None = None) -> None:
+    """Git adds just a commit number for another repository, even if files there are open."""
+    told = await _do(
+        folder, "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"
+    )
+    for entry in told.split("\0"):
+        if entry.startswith("? ") and entry.endswith("/"):
+            path = entry[2:-1]
+        elif entry.startswith("1 ") and entry.split(" ", 3)[2].startswith("S"):
+            path = entry.split(" ", 8)[-1]
+        else:
+            continue
+        if only is None or any(file == path or file.startswith(path + "/") for file in only):
+            raise GitProblem(f"{path} is a repository of its own. Save its changes there first.")
 
 
 async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
@@ -338,22 +356,35 @@ def copies_folder() -> Path:
     return get_db_path().parent / "worktrees"
 
 
-def is_somebodys(path: str) -> bool:
-    """A file with keys or settings of a person, by its name."""
-    return bool(_LOOKS_SECRET.search(path)) or ".local" in Path(path).name
+def _same_file(here: Path, there: Path) -> bool:
+    """Never follow a link into the copy we are about to remove."""
+    if there.parent.resolve() != there.parent or here.parent.resolve() != here.parent:
+        return False
+    left, right = here.lstat(), there.lstat()
+    if left.st_mode != right.st_mode or left.st_size != right.st_size:
+        return False
+    if stat.S_ISLNK(left.st_mode):
+        return os.readlink(here) == os.readlink(there)
+    if not stat.S_ISREG(left.st_mode):
+        return False
+    with here.open("rb") as a, there.open("rb") as b:
+        while chunk := a.read(1024 * 1024):
+            if chunk != b.read(len(chunk)):
+                return False
+        return not b.read(1)
 
 
 async def only_in_copy(folder: str, project: str) -> str | None:
-    """The first file with keys or settings that Git ignores, and that would be gone with the copy."""
+    """The first ignored file that would be gone with the copy."""
     root = await _do(folder, "rev-parse", "--show-toplevel")
-    told = await _do(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+    code, told, err = await _run(["git", "ls-files", "--others", "--ignored", "--exclude-standard", "-z"], root)
+    if code or err:
+        raise GitProblem(in_words(err))
 
     def look() -> str | None:
-        for path in told.split("\0"):
-            if not path or path.endswith("/") or not is_somebodys(path):
-                continue
+        for path in filter(None, told.split("\0")):
             try:
-                if (Path(root) / path).read_bytes() != (Path(project) / path).read_bytes():
+                if not _same_file(Path(root) / path, Path(project) / path):
                     return path
             except OSError:
                 return path
@@ -394,7 +425,7 @@ async def bring_back(folder: str, original: str) -> str:
     if await _ask(original, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
         raise GitProblem(f"There is a merge under way in {Path(original).name}. Finish that first.")
     code, out, err = await _run(
-        ["git", "merge", "--no-edit", state.branch], original, limit=600
+        ["git", "merge", "--no-edit", "--no-overwrite-ignore", state.branch], original, limit=600
     )
     if code == 0:
         return state.original_branch
@@ -451,6 +482,15 @@ async def remove_copy(folder: str, *, has_landed: bool = False) -> bool:
     root = await _do(folder, "rev-parse", "--show-toplevel")
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    # Even a clean repository can hold local branches and ignored files.
+    entries = await _do(root, "ls-files", "--stage", "-z")
+    for entry in entries.split("\0"):
+        if entry.startswith("160000 "):
+            place = Path(root) / entry.split("\t", 1)[1]
+            if place.is_symlink() or (place.is_dir() and any(place.iterdir())):
+                return False
+    if await only_in_copy(root, str(Path(common).parent)):
+        return False
     # Without force, so git itself refuses if something was written in the meantime.
     if await _ask(common, "worktree", "remove", root) is None:
         return False
