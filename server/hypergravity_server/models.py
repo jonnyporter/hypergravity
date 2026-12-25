@@ -21,7 +21,7 @@ ToolCallStatus = Literal[
     "rejected",
     "error",
 ]
-ApprovalDecision = Literal["approve", "reject", "approve_session"]
+ApprovalDecision = Literal["approve", "reject", "approve_session", "approve_always"]
 MessageRole = Literal["user", "assistant", "tool", "steer"]
 RunOutcome = Literal[
     "completed", "empty", "cut_off", "stopped", "error", "turn_limit", "interrupted"

@@ -184,6 +184,17 @@ async def current_branch(folder: str | Path) -> str | None:
     return await _ask(folder, "symbolic-ref", "--short", "HEAD")
 
 
+async def project_of(folder: str) -> str:
+    """The main folder of the repository, which all of its copies share. Without Git the folder itself."""
+    found = await _ask(folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel")
+    if found is None:
+        return os.path.realpath(folder)
+    own, common, root = found.split("\n")
+    if own == common:
+        return os.path.realpath(root)
+    return os.path.realpath(Path(common).parent if Path(common).name == ".git" else common)
+
+
 async def tip_of(folder: str | Path, branch: str) -> str | None:
     return await _ask(folder, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}")
 
@@ -251,23 +262,22 @@ async def _pull_request(folder: str) -> PullRequest | None:
 # Committing and sending
 
 
-async def commit(folder: str, message: str) -> str:
-    """Commits everything that has changed in the folder, and gives back the short name of it."""
+async def commit(folder: str, message: str, *, only: list[str] | None = None) -> str:
+    """Commits everything that has changed in the folder, and gives back the short name of it.
+    With `only`, just these files, as seen from the root. Everything else stays as it is."""
     message = message.strip()
     if not message:
         raise GitProblem("Write a line about what has changed.")
     if await _ask(folder, "symbolic-ref", "--quiet", "HEAD") is None:
         raise GitProblem("This folder is on no branch, so the commit would get lost. Make a branch first.")
+    if only is not None:
+        return await _commit_only(folder, message, only)
     new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
     # Added by hand before, but in no commit yet.
     new += await _ask(
         folder, "diff", "--cached", "--name-only", "--diff-filter=A", "--relative", "-z", "--", "."
     ) or ""
-    if secret := [path for path in new.split("\0") if _LOOKS_SECRET.search(path)]:
-        raise GitProblem(
-            f"Nothing was committed, because {secret[0]} looks as if it holds secrets. "
-            "Add it to .gitignore, or commit it yourself in Terminal."
-        )
+    _refuse_secrets(new.split("\0"))
     await _do(folder, "add", "--all", "--", ".")
     if await _ask(folder, "diff", "--cached", "--quiet", "--", ".") is not None:
         raise GitProblem("There is nothing to commit.")
@@ -276,6 +286,39 @@ async def commit(folder: str, message: str) -> str:
     # Hooks may run tests and formatters.
     await _do(folder, "commit", "--file=-", *only, given=message, limit=600)
     return await _do(folder, "rev-parse", "--short", "HEAD")
+
+
+def _refuse_secrets(new: list[str]) -> None:
+    if secret := [path for path in new if _LOOKS_SECRET.search(path)]:
+        raise GitProblem(
+            f"Nothing was committed, because {secret[0]} looks as if it holds secrets. "
+            "Add it to .gitignore, or commit it yourself in Terminal."
+        )
+
+
+async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
+    root = await _do(folder, "rev-parse", "--show-toplevel")
+    changed: list[str] = []
+    new: list[str] = []
+    for at in range(0, len(paths), 500):
+        told = await _do(
+            root, "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames",
+            "--", *paths[at : at + 500],
+        )  # fmt: skip
+        for entry in filter(None, told.split("\0")):
+            # A kind, then what Git knows about the file, and the path at the end.
+            path = entry[2:] if entry[0] == "?" else entry.split(" ", 10 if entry[0] == "u" else 8)[-1]
+            changed.append(path)
+            if entry[0] == "?" or entry[2] == "A":
+                new.append(path)
+    if not changed:
+        raise GitProblem("There is nothing to commit.")
+    _refuse_secrets(new)
+    listed = "\0".join(f":(literal){path}" for path in changed)
+    from_list = ("--pathspec-from-file=-", "--pathspec-file-nul")
+    await _do(root, "add", "--all", *from_list, given=listed)
+    await _do(root, "commit", "--only", f"--message={message}", *from_list, given=listed, limit=600)
+    return await _do(root, "rev-parse", "--short", "HEAD")
 
 
 async def push(folder: str) -> str:

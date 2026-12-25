@@ -329,8 +329,9 @@ def _limit(limit: Limit, now: Now, facts: dict[str, Any]) -> Work:
 
 
 def _waiting_for_limit(limit: Limit, facts: dict[str, Any]) -> Work:
+    line = words.still_used_up if limit.is_again else words.goes_on_at
     return Work(
-        state="working", why="waiting", line=words.goes_on_at(clock(limit.until) or ""), next=_STOP,
+        state="working", why="waiting", line=line(clock(limit.until) or ""), next=_STOP,
         limit=WorkLimit(agent=limit.agent, name=limit.name, until=limit.until, goes_on=True), **facts,
     )  # fmt: skip
 

@@ -18,11 +18,12 @@ from typing import TYPE_CHECKING, Any
 
 from .agents.catalog import AGENT_NAMES
 from .engine import Engine, EngineProblem
-from .git_work import current_branch, tip_of
+from .git_work import current_branch, project_of, tip_of
 from .hyg.words import given
 from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks
+from .projects import Projects
 from .work import Facts, Landed, Now, WorkRecord, work_of
-from .work_details import limit_of, question_of, stake_of
+from .work_details import Limit, limit_of, question_of, stake_of
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -70,15 +71,18 @@ class _Live:
     looked_at: float = float("-inf")
     look_took: float = 0.0
     later: asyncio.Task[None] | None = None
+    # It goes on by itself after a limit. If that is still used up, it waits once more.
+    waits_again: bool = False
     told: Work | None = None
     is_telling: bool = False
 
 
 class WorkKeeper:
-    def __init__(self, agent: AgentRunner, engine: Engine) -> None:
+    def __init__(self, agent: AgentRunner, engine: Engine, projects: Projects) -> None:
         self._agent = agent
         self._db = agent.db
         self._engine = engine
+        self._chosen = projects
         self._records: dict[str, WorkRecord] = {}
         self._lives: dict[str, _Live] = {}
         # Files that a session named itself, so that nobody else's command gets them.
@@ -125,12 +129,71 @@ class WorkKeeper:
             return None
         return _below(record.root, session.workspace_path, path) in record.touched
 
+    def own_files(self, session_id: str) -> list[str]:
+        """The files it changed itself, as seen from the root of the repository."""
+        record = self._records.get(session_id)
+        return list(record.touched) if record is not None else []
+
+    def project_of(self, session: SessionSummary) -> str:
+        """The main folder of its repository, or its own folder where there is no Git."""
+        record = self._records.get(session.id)
+        return (record.project if record else None) or os.path.realpath(session.copy_of or session.workspace_path)
+
+    # What a person says about it
+
     async def seen(self, session_id: str) -> None:
         record = self._records.get(session_id)
         if record is not None and not record.seen:
             record.seen = True
             await self._save(session_id)
             self._tell(session_id)
+
+    async def look(self, session_id: str) -> None:
+        """Right now, for someone who has just done something with the folder."""
+        record = self._records.get(session_id)
+        if record is not None and self._engine.is_there and _has_work(record):
+            await self._look_now(session_id)
+
+    def is_always_allowed(self, session: SessionSummary, command: str) -> bool:
+        return command in self._chosen.of(self.project_of(session)).always_allowed
+
+    async def always_allow(self, session_id: str, command: str) -> None:
+        """Exactly this command, in every session of the project. Those that ask about it now hear it too."""
+        session = await self._db.get_session(session_id)
+        if session is None:
+            return
+        project = self.project_of(session)
+        allowed = self._chosen.of(project).always_allowed
+        if command not in allowed:
+            await self._chosen.change(project, always_allowed=[*allowed, command])
+        for approval_id, other_id in await self._db.approvals_for_command(command):
+            other = await self._db.get_session(other_id)
+            if other is not None and self.project_of(other) == project:
+                await self._agent.resolve_approval(approval_id, "approve", expected_session_id=other_id)
+
+    async def wait_for_limit(self, session_id: str, waits: bool) -> None:
+        record = self._records.get(session_id)
+        if record is None or record.limit is None or (waits and record.limit.until is None):
+            return
+        record.limit = record.limit.model_copy(update={"goes_on": waits, "is_again": False})
+        await self._save(session_id)
+        self._tell(session_id)
+
+    def waiting_for_limits(self) -> list[tuple[str, str]]:
+        """The sessions that go on by themselves, with the time."""
+        found = []
+        for id, record in self._records.items():
+            if record.limit is not None and record.limit.goes_on and record.limit.until:
+                found.append((id, record.limit.until))
+        return found
+
+    async def goes_on_by_itself(self, session_id: str) -> None:
+        """The time has come. Whatever happens next, it is not tried twice for the same time."""
+        record = self._records[session_id]
+        assert record.limit is not None
+        self._live(session_id).waits_again = not record.limit.is_again
+        record.limit = record.limit.model_copy(update={"goes_on": False})
+        await self._save(session_id)
 
     def _is_open(self, asks: WorkAsks) -> bool:
         waiters = self._agent.approvals if asks.kind == "approval" else self._agent.questions
@@ -164,7 +227,8 @@ class WorkKeeper:
 
     async def created(self, session: SessionSummary) -> None:
         """A copy belongs to the branch that it was made from."""
-        record = WorkRecord(folder=session.workspace_path, is_copy=session.copy_of is not None)
+        project = await project_of(session.copy_of or session.workspace_path)
+        record = WorkRecord(folder=session.workspace_path, is_copy=session.copy_of is not None, project=project)
         if session.copy_of:
             record.target = await current_branch(session.copy_of)
         self._records[session.id] = record
@@ -339,13 +403,16 @@ class WorkKeeper:
         if live.commands:
             await asyncio.wait(live.commands, timeout=10)
         record.run_files = len(live.run)
+        waits_again, live.waits_again = live.waits_again, False
         if run.outcome == "error" and (session := await self._db.get_session(session_id)):
             record.limit = self._limit(session, run)
+            if record.limit is not None and record.limit.until and waits_again:
+                record.limit = record.limit.model_copy(update={"goes_on": True, "is_again": True})
         await self._save(session_id)
         self._look(session_id)
         self._tell(session_id)
 
-    def _limit(self, session: SessionSummary, run: LastRun) -> Any:
+    def _limit(self, session: SessionSummary, run: LastRun) -> Limit | None:
         info = next((info for info in self._agent.agents.infos() if info.id == session.agent_id), None)
         if info is None:
             return None

@@ -254,6 +254,8 @@ class AgentTurn:
             session.auto_approve or session.agent_mode == "auto"
         ):
             return True
+        if tool.name == "run_command" and self._runner.is_always_allowed(session, command):
+            return True
 
         approval = ApprovalRequest(
             id=str(uuid.uuid4()),
@@ -289,7 +291,7 @@ class AgentTurn:
             raise
         finally:
             runner.approvals.cleanup(approval.id)
-        if decision in ("approve", "approve_session"):
+        if decision in ("approve", "approve_session", "approve_always"):
             tool.status = "running"
             await self._changed(message, tool)
             await self.status("running_tool", tool.name)

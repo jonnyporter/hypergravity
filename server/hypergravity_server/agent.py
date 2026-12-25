@@ -793,12 +793,16 @@ class AgentRunner:
         *,
         expected_session_id: str | None = None,
     ) -> ResolveOutcome:
-        if decision not in ("approve", "reject", "approve_session"):
+        if decision not in ("approve", "reject", "approve_session", "approve_always"):
             return ResolveOutcome("invalid", f"Invalid approval decision: {decision}")
 
         record = await self.db.get_approval(approval_id)
         if record is None:
             return ResolveOutcome("not_found", f"Approval not found: {approval_id}")
+        # It is only ever offered for commands.
+        always = record["command"] if record["tool_name"] == "run_command" else None
+        if decision == "approve_always" and (not always or self.keeper is None):
+            return ResolveOutcome("invalid", "Only a command can be allowed for good.")
 
         session_id = str(record["session_id"])
         if expected_session_id is not None and session_id != expected_session_id:
@@ -838,7 +842,13 @@ class AgentRunner:
             if decision == "approve_session" and record["tool_name"] in ("edit_file", "write_file"):
                 await self.db.update_session(session_id, auto_approve=True)
 
+        if decision == "approve_always" and self.keeper is not None:
+            await self.keeper.always_allow(session_id, str(always))
         return ResolveOutcome("ok")
+
+    def is_always_allowed(self, session: SessionSummary, command: str | None) -> bool:
+        """Whether a person said once that this project may run exactly this command."""
+        return bool(command) and self.keeper is not None and self.keeper.is_always_allowed(session, str(command))
 
     async def resolve_question(
         self,
@@ -2194,7 +2204,7 @@ class AgentRunner:
             if session.agent_mode == "auto":
                 requires_approval = is_touchy
             elif tc.name == "run_command":
-                requires_approval = True
+                requires_approval = not self.is_always_allowed(session, preview.command)
             else:
                 requires_approval = is_touchy or not session.auto_approve
 

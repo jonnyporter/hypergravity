@@ -66,6 +66,7 @@ from .models import (
     UpdateSessionRequest,
 )
 from .pairing import pairing_info_from_config, render_qr_png
+from .projects import Projects
 from .tools import (
     BinaryFileError,
     FileTooLargeError,
@@ -73,7 +74,9 @@ from .tools import (
     get_workspace_git_changes,
     read_workspace_file_raw,
 )
+from .work_api import register_work_routes
 from .work_keeper import WorkKeeper
+from .work_steps import WorkSteps
 from .wormhole import WormholeHostBridge
 
 
@@ -175,7 +178,7 @@ async def dispatch_ws_client_event(
     elif msg_type == "approval_decision":
         approval_id = str(payload.get("approval_id") or "")
         decision = str(payload.get("decision") or "")
-        if decision not in ("approve", "reject", "approve_session"):
+        if decision not in ("approve", "reject", "approve_session", "approve_always"):
             await send_json(
                 {
                     "type": "error",
@@ -315,8 +318,12 @@ def create_app(
         )
         # Reconcile stale pending approvals/questions from any prior crashed process (H03).
         await agent.reconcile_startup()
-        work = WorkKeeper(agent, Engine())
+        projects = Projects(database)
+        await projects.start()
+        work = WorkKeeper(agent, Engine(), projects)
         await work.start()
+        steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, cfg))
+        await steps.start()
 
         app.state.config = cfg
         app.state.db = database
@@ -325,7 +332,9 @@ def create_app(
         app.state.approvals = approvals
         app.state.questions = questions
         app.state.agent = agent
+        app.state.projects = projects
         app.state.work = work
+        app.state.steps = steps
         app.state.wormhole = None
         app.state.clients = ClientTracker()
         app.state.live_sockets = set()
@@ -361,6 +370,7 @@ def create_app(
             yield
         finally:
             await relay.stop()
+            await steps.close()
             await agent.shutdown()
             await work.close()
             await app.state.model_memory.close()
@@ -400,6 +410,7 @@ def create_app(
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
     register_git_routes(app, require_auth)
+    register_work_routes(app, require_auth)
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, str]:
@@ -776,15 +787,6 @@ def create_app(
             # `None` when nobody took notes, as in a session from before there were any.
             file["is_own"] = request.app.state.work.is_own(session, file["path"])
         return changes
-
-    @app.post("/api/sessions/{session_id}/seen", dependencies=[Depends(require_auth)])
-    async def mark_seen(session_id: str, request: Request) -> SessionSummary:
-        """A person has looked at the newest state, on any device."""
-        session = await request.app.state.db.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
-        await request.app.state.work.seen(session_id)
-        return _as_it_is_now(session, request)
 
     @app.get("/api/sessions/{session_id}/file", dependencies=[Depends(require_auth)])
     async def get_session_file(

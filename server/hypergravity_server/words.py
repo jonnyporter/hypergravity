@@ -163,6 +163,11 @@ def goes_on_at(at: str) -> Line:
     return f"Goes on {at}"
 
 
+# It went on by itself at that time, and the limit was still used up. It waits once more.
+def still_used_up(at: str) -> Line:
+    return f"Still used up, goes on {at}"
+
+
 # How a time is said. Goes into the lines and buttons about limits. `time` looks like 4:00 PM.
 # `day` is None for today, "tomorrow", a weekday (Monday), or a date (Jan 4).
 def at_a_time(time: str, day: str | None) -> Part:
@@ -456,6 +461,24 @@ def takes_in_first(commits: int, branch: str) -> Note:
 # one can be merged now. The other one (`title`) then has to deal with it.
 def other_takes_it_in(title: str) -> Note:
     return f"{title} then has to take it in"
+
+
+# --------------------------------------------------- what is sent to the agent
+
+# These stand in the conversation as if the person had written them.
+
+# The person pressed "Go on", "Try again" or "Use Codex", or the time to go on by itself has come.
+GO_ON_MESSAGE: Sentence = "Go on with what is still open."
+
+
+# ------------------------------------------------- when a step cannot be done
+
+# An app or `hyg` showed a button that is no longer there, because something has happened since.
+# Nothing was done. The new state is shown together with this.
+NOT_OFFERED: Sentence = "Something has changed since. Look at it again."
+
+# Someone tried a step in the terminal that has to be looked at in the app.
+NEEDS_THE_APP: Sentence = "This has to be looked at in the app."
 
 
 # ------------------------------------------------------------- when Git fails us

@@ -150,6 +150,8 @@ class Limit(BaseModel):
     until: str | None = None
     # Goes on by itself at that time.
     goes_on: bool = False
+    # It did that once already, and the limit was still used up.
+    is_again: bool = False
 
 
 _IS_LIMIT = re.compile(

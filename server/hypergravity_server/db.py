@@ -121,6 +121,12 @@ CREATE TABLE IF NOT EXISTS session_work (
     record_json TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
+
+-- What a person has chosen for a project. See `Project`.
+CREATE TABLE IF NOT EXISTS projects (
+    path TEXT PRIMARY KEY,
+    project_json TEXT NOT NULL
+);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -548,20 +554,36 @@ class Database:
         return await self._run_write(_op)
 
     async def load_work(self) -> dict[str, str]:
-        async with self._connect() as conn:
-            await self._configure_conn(conn)
-            async with conn.execute("SELECT session_id, record_json FROM session_work") as cur:
-                return {str(row[0]): str(row[1]) for row in await cur.fetchall()}
+        return await self._load_pairs("SELECT session_id, record_json FROM session_work")
 
     async def save_work(self, session_id: str, record_json: str) -> None:
+        await self._save_pair(
+            "INSERT INTO session_work (session_id, record_json) VALUES (?, ?) "
+            "ON CONFLICT (session_id) DO UPDATE SET record_json = excluded.record_json",
+            (session_id, record_json),
+        )
+
+    async def load_projects(self) -> dict[str, str]:
+        return await self._load_pairs("SELECT path, project_json FROM projects")
+
+    async def save_project(self, path: str, project_json: str) -> None:
+        await self._save_pair(
+            "INSERT INTO projects (path, project_json) VALUES (?, ?) "
+            "ON CONFLICT (path) DO UPDATE SET project_json = excluded.project_json",
+            (path, project_json),
+        )
+
+    async def _load_pairs(self, question: str) -> dict[str, str]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(question) as cur:
+                return {str(row[0]): str(row[1]) for row in await cur.fetchall()}
+
+    async def _save_pair(self, statement: str, values: tuple[str, str]) -> None:
         async def _op() -> None:
             async with self._connect() as conn:
                 await self._configure_conn(conn)
-                await conn.execute(
-                    "INSERT INTO session_work (session_id, record_json) VALUES (?, ?) "
-                    "ON CONFLICT (session_id) DO UPDATE SET record_json = excluded.record_json",
-                    (session_id, record_json),
-                )
+                await conn.execute(statement, values)
                 await conn.commit()
 
         await self._run_write(_op)
@@ -783,6 +805,16 @@ class Database:
                 return cur.rowcount == 1
 
         return await self._run_write(_op)
+
+    async def approvals_for_command(self, command: str) -> list[tuple[str, str]]:
+        """Open questions about exactly this command, each with its session."""
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT id, session_id FROM approvals WHERE status = 'pending' AND tool_name = 'run_command' AND command = ?",
+                (command,),
+            ) as cur:
+                return [(str(row[0]), str(row[1])) for row in await cur.fetchall()]
 
     async def cancel_pending_approvals(self, session_id: str) -> list[str]:
         now = utc_now()
