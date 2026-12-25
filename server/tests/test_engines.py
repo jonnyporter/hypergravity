@@ -383,3 +383,15 @@ async def test_an_engine_cannot_hold_work_forever(
             else:
                 await ask(engine, "forever" if stage == "forever" else "hi")
     assert not engine.alive
+
+
+async def test_rubbish_is_never_a_finished_answer(run: Any) -> None:
+    engine = run(bad_restore=True)
+    await engine.start(nothing)
+    for text in ("rubbish", "bad count", "bad speed", "empty stream"):
+        with pytest.raises(EngineError, match=words.model_refused("")):
+            await ask(engine, text)
+        assert (await ask(engine, "next"))[-1].kind == "done"
+    file = await engine.save("one")
+    assert file and not await engine.restore("two", file)
+    assert not engine.holds("two")

@@ -74,6 +74,8 @@ class Answers(BaseHTTPRequestHandler):
             read.pop(number, None)
         elif action == "save":
             file.write_text("read:" + read.get(number, ""))
+        elif acts.get("bad_restore"):
+            return self.whole(200, {"n_restored": "?"})
         elif not file.read_text().startswith("read:"):
             read.pop(number, None)
             return self.whole(400, {"error": {"message": "not mine"}})
@@ -92,6 +94,8 @@ class Answers(BaseHTTPRequestHandler):
             }})
         text = messages[-1]["content"]
         text = text.rpartition("</session>\n\n")[2] if isinstance(text, str) else ""
+        if text == "bad count":
+            return self.whole(400, {"error": {"type": "exceed_context_size_error", "n_prompt_tokens": "?"}})
         if text == "what did you get":
             return self.whole(400, {"error": {"message": json.dumps(asked["chat_template_kwargs"])}})
         if text == "odd":
@@ -108,6 +112,15 @@ class Answers(BaseHTTPRequestHandler):
             return self.whole(200, {"choices": [{"message": {"content": ""}}], "timings": speed})
         self.send_response(200)
         self.end_headers()
+        if text == "rubbish":
+            self.wfile.write(b"data: {broken\n\n")
+            return None
+        if text == "bad speed":
+            self.piece(timings={"predicted_n": ["twenty"]})
+            return None
+        if text == "empty stream":
+            self.wfile.write(b"data: [DONE]\n\n")
+            return None
         half = kept + (total - kept) // 2
         for done in (kept, half):
             self.piece(prompt_progress={

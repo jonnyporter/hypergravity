@@ -188,13 +188,22 @@ class LlamaEngine(Engine):
         }
         loop = asyncio.get_running_loop()
         end = loop.time() + LONGEST_ANSWER
+        saw_words = False
         # Stop the timer while the caller handles a word.
         async with aclosing(self._reply(conversation, body)) as events:
             while True:
                 async with self._within(min(SILENCE, end - loop.time())):
-                    event = await anext(events, None)
+                    try:
+                        event = await anext(events, None)
+                    except EngineError:
+                        raise
+                    except (RuntimeError, ValueError, TypeError, KeyError, OverflowError) as exc:
+                        raise EngineError(words.model_refused("")) from exc
                 if event is None:
                     return
+                if event.kind == "done" and not event.finish_reason and not saw_words:
+                    raise EngineError(words.model_refused(""))
+                saw_words = saw_words or bool(event.text or event.tool_calls)
                 yield event
 
     async def _reply(self, conversation: str, body: dict[str, Any]) -> AsyncIterator[StreamEvent]:
@@ -367,10 +376,11 @@ class LlamaEngine(Engine):
             there = None
         finally:
             here.unlink(missing_ok=True)
-        if there is None:
-            del self._held[conversation]
+        count = there.get("n_restored") if there else None
+        if type(count) is not int or not 0 < count <= self.context_length:
+            self._held.pop(conversation, None)
             return False
-        self._count(conversation, int(there.get("n_restored") or 0))
+        self._count(conversation, count)
         return True
 
     async def _slot(self, place: int, action: str, file: Path | None = None) -> dict[str, Any] | None:
