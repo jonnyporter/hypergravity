@@ -167,6 +167,13 @@ final class FilesCalls: FilesService, EnvService {
         let _: Anything = try await api.send(method: "POST", path: "/api/env/kept/\(part)/back", queryItems: [place.query], body: Names(names: names))
     }
 
+    private struct Given: Encodable { let value: String?, refused: Bool? }
+
+    func answer(_ secret: SecretRequest, _ value: String?) async throws {
+        let part = secret.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? secret.id
+        let _: Anything = try await api.send(method: "POST", path: "/api/secrets/\(part)", body: Given(value: value, refused: value == nil ? true : nil))
+    }
+
     // MARK: While files are open
 
     func watch(_ files: [FileKey: String]) async { await socket.watch(files) }

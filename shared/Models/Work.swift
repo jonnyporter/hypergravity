@@ -12,7 +12,7 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     }
 
     enum Reason: String, Sendable {
-        case approval, question
+        case approval, question, secret
         case landing, writing, checking, waiting
         case lost, limit, clash, failed, stopped
         case notLanded = "not_landed"
@@ -48,7 +48,7 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     var reason: Reason? { Reason(rawValue: why) }
 
     /// It tells what the worker does right now. The live connection knows that earlier.
-    var isAboutTheRun: Bool { reason == .writing || reason == .approval || reason == .question }
+    var isAboutTheRun: Bool { reason == .writing || reason == .approval || reason == .question || reason == .secret }
 
     /// The offered steps this version can carry out.
     var steps: [Step] { ([next].compactMap { $0 } + also).filter { $0.action != nil } }

@@ -114,6 +114,22 @@ struct EnvChange: Equatable, Sendable {
     var isOnlyNew = false
 }
 
+/// An agent asks for a value. It never hears what it is, only that it is there.
+struct SecretRequest: Decodable, Equatable, Identifiable, Sendable {
+    struct Seen: Decodable, Equatable, Sendable { let path: String, line: Int? }
+
+    let id: String
+    let name: String
+    /// In the words of the agent.
+    var why: String?
+    var who: String?
+    /// The file it goes into.
+    var path: String?
+    var seenIn: Seen?
+
+    enum CodingKeys: String, CodingKey { case id, name, why, who, path, seenIn = "seen_in" }
+}
+
 protocol EnvService: AnyObject, Sendable {
     func env(in place: FilePlace) async throws -> EnvPlace
     /// One value, because a person asked for it. Nothing keeps the answer.
@@ -126,6 +142,8 @@ protocol EnvService: AnyObject, Sendable {
     func keptEnv(in place: FilePlace) async throws -> [KeptEnv]
     /// - Parameter names: `nil` for all of them.
     func putBackEnv(_ id: String, _ names: [String]?, in place: FilePlace) async throws
+    /// - Parameter value: `nil` when the person does not want to give one.
+    func answer(_ secret: SecretRequest, _ value: String?) async throws
 }
 
 // MARK: - How the helper writes it

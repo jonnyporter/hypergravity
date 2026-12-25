@@ -2,6 +2,7 @@
 import AppKit
 #endif
 import Foundation
+import SwiftUI
 import Testing
 @testable import Shared
 
@@ -179,14 +180,94 @@ import Testing
         #expect(answer == EnvAnswer(saved: ["A"], wouldChange: ["B"], alsoIn: ["s2"]))
     }
 
+    /// What the code reads is found later, and nobody waits for that.
+    @Test func aSearchHoldsNothingUp() async throws {
+        let helper = MadeUpEnv([".env": "KEY=old\n"], missing: [MissingName(name: "LATE", into: ".env", why: .code)])
+        await helper.search(3, each: .milliseconds(150))
+        let env = await open(helper)
+        #expect(env.env?.missing.isEmpty == true)
+        let start = ContinuousClock.now
+        try env.save(row(env, "KEY"), "new")
+        await env.settled()
+        #expect(ContinuousClock.now - start < .milliseconds(120))
+        #expect(await helper.texts[".env"] == "KEY=new\n")
+        for _ in 0..<100 where env.env?.missing.isEmpty == true { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(env.env?.missing.map(\.name) == ["LATE"])
+        #expect(await helper.mostAtOnce == 1)
+    }
+
+    @Test func theEndOfARunSaysWhatChanged() async throws {
+        let helper = MadeUpEnv([".env": "PORT=1\n"])
+        let env = await open(helper)
+        env.lookForNews()
+        await env.settled()
+        #expect(env.news.isEmpty)
+        await helper.keep(KeptEnv(id: "k", who: "Codex", names: ["PORT"]), ["PORT": "2"])
+        env.lookForNews()
+        await env.settled()
+        #expect(env.news.map(\.id) == ["k"])
+        env.putBack(env.news[0])
+        await env.settled()
+        #expect(env.news.isEmpty)
+        #expect(await helper.texts[".env"] == "PORT=2\n")
+    }
+
     // MARK: A key in a message
+
+    private static let key = "sk_" + "live_4eC39HqLyjWDarjtT1zdp7dc"
+
+    @Test func aKeyLeavesTheMessageOnlyWhenItIsInTheFile() async throws {
+        let helper = MadeUpEnv([".env": "PORT=1\n"])
+        let env = await open(helper), keys = KeyWatch()
+        var draft = "Use \(Self.key) for the tests"
+        let text = Binding(get: { draft }, set: { draft = $0 })
+        #expect(!keys.maySend(draft))
+        #expect(keys.hasStopped)
+        await helper.set(failures: [.serverError(statusCode: 507, message: "The disk is full.")])
+        await keys.move(text, into: env)
+        #expect(draft.contains(Self.key))
+        #expect(keys.problem != nil)
+        await keys.move(text, into: env)
+        #expect(draft == "Use STRIPE_SECRET_KEY for the tests")
+        #expect(await helper.texts[".env"] == "PORT=1\nSTRIPE_SECRET_KEY=\(Self.key)\n")
+        #expect(keys.maySend(draft))
+        // Another one: the old value stays until somebody says so.
+        draft = "Now \(Self.key)9"
+        keys.read(draft)
+        await keys.move(text, into: env)
+        #expect(keys.isTaken)
+        #expect(draft == "Now \(Self.key)9")
+        await keys.move(text, into: env, as: env.freeName("STRIPE_SECRET_KEY"))
+        #expect(draft == "Now STRIPE_SECRET_KEY_2")
+        #expect(await helper.texts[".env"] == "PORT=1\nSTRIPE_SECRET_KEY=\(Self.key)\nSTRIPE_SECRET_KEY_2=\(Self.key)9\n")
+    }
+
+    @Test func aPersonCanSendAKey() {
+        let keys = KeyWatch(), text = "Use \(Self.key)"
+        #expect(!keys.maySend(text))
+        keys.leave(text)
+        #expect(keys.maySend(text))
+        // Only this once.
+        #expect(!keys.maySend(text))
+    }
+
+    @Test func anAgentAsksForOne() async throws {
+        let json = #"{"type": "secret_required", "secret": {"id": "x", "name": "KEY", "why": "For the tests.", "who": "Codex", "path": ".env", "seen_in": {"path": "a.ts", "line": 4}}}"#
+        guard case let .secretRequired(secret) = try JSONDecoder().decode(ServerEvent.self, from: Data(json.utf8)) else { Issue.record("Not a card."); return }
+        #expect(secret.seenIn == .init(path: "a.ts", line: 4))
+        let helper = MadeUpEnv([:]), env = await open(helper)
+        #expect(await env.answer(secret, "made-up") == nil)
+        #expect(await helper.texts[".env"] == "KEY=made-up\n")
+    }
 
     /// Keys are put together here, so that nobody who looks for keys in this project finds one.
     private nonisolated static let messages: [[String]] = [
         ["use sk_live_#4eC39HqLyjWDarjtT1zdp7dc please", "STRIPE_SECRET_KEY", "use STRIPE_SECRET_KEY please"],
         ["STRIPE_KEY=sk_live_#4eC39HqLyjWDarjtT1zdp7dc\nand run it", "STRIPE_KEY", "STRIPE_KEY\nand run it"],
         ["my token is ghp_#abcdefghijABCDEFGHIJ0123456789abcdef.", "GITHUB_TOKEN", "my token is GITHUB_TOKEN."],
-        ["aws: AKIA#IOSFODNN7EXAMPLE", "AWS", "AWS"],
+        ["aws: AKIA#IOSFODNN7EXAMPLE", "AWS_ACCESS_KEY_ID", "aws: AWS_ACCESS_KEY_ID"],
+        ["Here is it: sk_live_#4eC39HqLyjWDarjtT1zdp7dc", "STRIPE_SECRET_KEY", "Here is it: STRIPE_SECRET_KEY"],
+        ["pay=sk_live_#4eC39HqLyjWDarjtT1zdp7dc", "PAY", "PAY"],
         ["it is AKIA#IOSFODNN7EXAMPLE", "AWS_ACCESS_KEY_ID", "it is AWS_ACCESS_KEY_ID"],
         ["the api key is 8f3kQ92jfLs0Zx7PqMn4vB1t, thanks", "API_KEY", "the api key is API_KEY, thanks"],
         ["connect to postgres://sam:hunter22@db.example.com/orders now", "DATABASE_URL", "connect to DATABASE_URL now"],

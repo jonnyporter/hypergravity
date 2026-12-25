@@ -148,13 +148,14 @@ extension WindowModel {
     /// Sends what is in this window's message box, or starts the session it describes.
     func send(now: Bool, _ app: AppModel) {
         switch place {
-        case .start: start(app)
+        // A key belongs into a file and not into a conversation, so a message with one waits.
+        case .start: if keys.maySend(new.text) { start(app) }
         case .mac: break
         case let .session(id):
             guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft else { return }
             if SlashCommand.run(conversation.draft, session: session, window: self, app: app) {
                 conversation.draft = ""
-            } else {
+            } else if keys.maySend(conversation.draft) {
                 Task { await conversation.send(now: now) }
             }
         }

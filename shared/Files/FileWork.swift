@@ -623,6 +623,14 @@ final class OpenFiles {
 
     @ObservationIgnored private var envs: [FilePlace: EnvWork] = [:]
 
+    /// At the end of a run the page says what it did to the lines and values of a person. A new
+    /// message means that one has seen it.
+    func runChanged(in place: FilePlace, isWorking: Bool) {
+        if isWorking { env(place).forgetNews() } else { env(place).lookForNews() }
+        if isWorking, env(place).env == nil { env(place).load() }
+        if !isWorking { Task { await lookForDropped(in: place) } }
+    }
+
     /// The names with values of a place. What was typed there stays until it is in the file.
     func env(_ place: FilePlace) -> EnvWork {
         if let env = envs[place] { return env }

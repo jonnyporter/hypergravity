@@ -33,6 +33,9 @@ struct StartView: View {
                     } else if let news = app.news {
                         ProblemLine(text: news, isProblem: false) { app.news = nil }
                     }
+                    if let folder, let files = app.files {
+                        KeyNotice(text: $window.new.text, keys: window.keys, env: files.env(.project(folder))) { window.send(now: false, app) }
+                    }
                     MessageBox(
                         prompt: "What should the agent do?",
                         text: $window.new.text,
@@ -54,6 +57,7 @@ struct StartView: View {
                     }
                 }
             }
+            .looksForKeys(in: window.new.text, window.keys)
             .frame(maxWidth: 720)
             .padding(.horizontal, 24)
             .padding(.bottom, 24)

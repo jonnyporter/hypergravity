@@ -6,12 +6,13 @@ import Foundation
 actor MadeUpEnv: EnvService {
     private(set) var texts: [String: String]
     private(set) var kept: [KeptEnv]
-    private let old: [String: [String: String]]
+    private var old: [String: [String: String]]
     private let missing: [MissingName]
     private let example: (path: String, text: String)?
     private(set) var asked: [String] = []
     private var failures: [APIError] = []
     private var delay: Duration = .zero
+    private var env: Bool?
 
     init(_ texts: [String: String] = [:], example: String? = nil, missing: [MissingName] = [], kept: [(KeptEnv, [String: String])] = []) {
         (self.texts, self.missing) = (texts, missing)
@@ -22,8 +23,18 @@ actor MadeUpEnv: EnvService {
 
     func set(failures: [APIError]) { self.failures = failures }
     func set(delay: Duration) { self.delay = delay }
+    /// The next answers come without the names that the code reads, and take this long.
+    func search(_ count: Int, each: Duration) { (searches, wait) = (count, each) }
+    private var searches = 0
+    private var wait: Duration = .zero
+    private var atOnce = 0
+    private(set) var mostAtOnce = 0
+
     /// Somebody else writes the file.
     func write(_ path: String, _ text: String?) { texts[path] = text }
+
+    /// An agent has changed values, and the old ones are kept.
+    func keep(_ change: KeptEnv, _ values: [String: String]) { kept.append(change); old[change.id] = values }
 
     private func turn() async throws {
         if delay > .zero { try? await Task.sleep(for: delay) }
@@ -77,8 +88,19 @@ actor MadeUpEnv: EnvService {
     }
 
     func env(in place: FilePlace) async throws -> EnvPlace {
+        atOnce += 1
+        mostAtOnce = max(mostAtOnce, atOnce)
+        defer { atOnce -= 1 }
         try await turn()
-        return now
+        guard searches > 0 else { return now }
+        let isFirst = env == nil
+        env = true
+        searches -= 1
+        // The first answer comes at once.
+        if !isFirst { try? await Task.sleep(for: wait) }
+        var place = now
+        (place.missing, place.isSearching) = (place.missing.filter { $0.why != .code }, true)
+        return place
     }
 
     func value(of name: String, in file: FileKey) async throws -> String {
@@ -140,6 +162,11 @@ actor MadeUpEnv: EnvService {
     }
 
     func keptEnv(in place: FilePlace) async throws -> [KeptEnv] { kept }
+
+    func answer(_ secret: SecretRequest, _ value: String?) async throws {
+        try await turn()
+        if let value { put([(secret.name, value)], secret.path ?? ".env") }
+    }
 
     func putBackEnv(_ id: String, _ names: [String]?, in place: FilePlace) async throws {
         try await turn()

@@ -39,6 +39,8 @@ final class EnvWork {
     /// Something that was asked for did not work.
     private(set) var note: String?
     private(set) var kept: [KeptEnv] = []
+    /// What changed in the last run, until somebody has decided or gone on.
+    private(set) var news: [KeptEnv] = []
     /// Values that somebody wanted to see, by row.
     private(set) var seen: [String: String] = [:]
     private(set) var changes: [String: Change] = [:]
@@ -50,11 +52,14 @@ final class EnvWork {
     private(set) var copied: String?
 
     /// Asked before a hidden value comes to this device. On the iPhone it looks at the face.
-    @ObservationIgnored var mayShow: () async -> Bool = { true }
+    @ObservationIgnored var mayShow: () async throws -> Bool = { true }
     /// The old value is read before it is typed over. Not where a face has to be seen for it.
     @ObservationIgnored var keepsOld = true
-    /// So often it was asked again while the code is still being read.
-    @ObservationIgnored private var searches = 0
+    /// Asks again until all code has been read. It runs beside everything else, so that nobody who
+    /// types has to wait for it.
+    @ObservationIgnored private var search: Task<Void, Never>?
+    /// Goes up with each answer to a change. An answer from before is out of date then.
+    @ObservationIgnored private var turn = 0
 
     @ObservationIgnored private let service: any EnvService
     @ObservationIgnored private var last: Task<Void, Never>?
@@ -89,13 +94,7 @@ final class EnvWork {
         do {
             let new = try await service.env(in: place)
             problem = nil
-            searches = new.isSearching ? searches + 1 : 0
-            if new.isSearching, searches < 40 {
-                Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(500))
-                    self?.load()
-                }
-            }
+            if new.isSearching { searchOn() }
             guard new != env else { return await loadKept() }
             env = new
             await seeAgain()
@@ -105,6 +104,33 @@ final class EnvWork {
         }
         await loadKept()
     }
+
+    private func searchOn() {
+        guard search == nil else { return }
+        search = Task { [weak self, service, place] in
+            // The helper takes its time for these answers, so there is no need to wait in between.
+            for _ in 0..<60 {
+                let before = self?.turn
+                guard let new = try? await service.env(in: place), let self else { break }
+                if before == turn, changes.isEmpty, new != env { env = new }
+                if before == turn, !new.isSearching { break }
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            self?.search = nil
+        }
+    }
+
+    /// A run has ended: what did it do to the values? Those from before are known.
+    func lookForNews() {
+        then { [weak self] in
+            guard let self else { return }
+            let old = Set(kept.map(\.id)), knew = env != nil
+            await loadKept()
+            if knew { news = kept.filter { !old.contains($0.id) } }
+        }
+    }
+
+    func forgetNews() { news = [] }
 
     private func loadKept() async {
         if let new = try? await service.keptEnv(in: place), new != kept { kept = new }
@@ -138,7 +164,7 @@ final class EnvWork {
 
     private func read(_ row: EnvFile.Row) async throws -> String? {
         if let value = visible(row) { return value }
-        guard await mayShow() else { return nil }
+        guard try await mayShow() else { return nil }
         return try await service.value(of: row.name.name, in: key(row.file))
     }
 
@@ -210,6 +236,7 @@ final class EnvWork {
     func useEverywhere(_ name: String, in file: String) { attempt { [self] in take(try await service.change(key(file), EnvChange(everywhere: [name]))) } }
 
     private func take(_ answer: EnvAnswer) {
+        turn += 1
         alsoIn = answer.alsoIn.count
         if let new = answer.env { env = new } else { load() }
     }
@@ -263,6 +290,38 @@ final class EnvWork {
         }
     }
 
+    enum Put: Equatable, Sendable { case saved, taken, failed(String) }
+
+    /// The file for a name: the one that has it, otherwise `.env`, otherwise the first one there is.
+    func home(of name: String) -> String {
+        let files = env?.files ?? []
+        return files.first { $0.names.contains { $0.name == name } }?.path ?? files.first { $0.path == ".env" }?.path ?? files.first?.path ?? ".env"
+    }
+
+    /// For a second value beside the one that is there, such as "STRIPE_KEY_2".
+    func freeName(_ name: String) -> String {
+        let there = Set((env?.files ?? []).flatMap(\.names).map(\.name))
+        return (2...).lazy.map { "\(name)_\($0)" }.first { !there.contains($0) }!
+    }
+
+    /// A value from a message. The answer comes when it is in the file, or can't be.
+    func put(_ name: String, _ value: String, replaces: Bool) async -> Put {
+        if env == nil { load() }
+        await settled()
+        do {
+            let answer = try await service.change(key(home(of: name)), EnvChange(set: [name: value], isOnlyNew: !replaces))
+            take(answer)
+            return answer.wouldChange.contains(name) ? .taken : .saved
+        } catch { return .failed(error.localizedDescription) }
+    }
+
+    /// - Returns: why it did not work.
+    func answer(_ secret: SecretRequest, _ value: String?) async -> String? {
+        do { try await service.answer(secret, value) } catch { return error.localizedDescription }
+        load()
+        return nil
+    }
+
     func make() {
         attempt { [self] in
             try await service.makeEnv(in: place)
@@ -274,6 +333,7 @@ final class EnvWork {
         attempt { [self] in
             try await service.putBackEnv(old.id, nil, in: place)
             kept.removeAll { $0.id == old.id }
+            news.removeAll { $0.id == old.id }
             await loadNow()
         }
     }

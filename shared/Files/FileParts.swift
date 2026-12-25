@@ -290,3 +290,43 @@ final class FolderTree {
         if new != rows { rows = new }
     }
 }
+
+/// What an agent did to the lines and values of a person. It stands above the message box at the
+/// end of a run.
+struct RunNotices: View {
+    let files: OpenFiles
+    let place: FilePlace
+    let onOpen: (String) -> Void
+
+    var body: some View {
+        let env = files.env(place), dropped = (files.dropped[place] ?? []).filter { $0.path != nil }
+        if !dropped.isEmpty || !env.news.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(dropped) { lines in
+                    let path = lines.path ?? ""
+                    line(Copy.Files.dropped(lines.lines.count, lines.who, in: (path as NSString).lastPathComponent)) {
+                        Button(Copy.Files.putBack) {
+                            files.work(FileKey(place: place, path: path)).putBack(lines)
+                            onOpen(path)
+                        }
+                        Button(Copy.Files.look) { onOpen(path) }
+                    }
+                }
+                ForEach(env.news) { old in
+                    line(Copy.Env.changed(old.names, old.who, isGone: old.isGone)) {
+                        Button(Copy.Env.restore) { env.putBack(old) }
+                        Button(Copy.Files.letGo) { env.forgetNews() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func line(_ text: String, @ViewBuilder buttons: () -> some View) -> some View {
+        Flow(spacing: 16) {
+            Text(text).type(Sized.row).foregroundStyle(HG.ink).frame(minHeight: Sized.rowHeight)
+            HStack(spacing: 16) { buttons() }.plainButton(HG.accentText, isStrong: true)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}

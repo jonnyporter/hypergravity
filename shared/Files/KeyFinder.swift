@@ -38,7 +38,7 @@ enum KeyFinder {
     ]
 
     /// "STRIPE_KEY=...", also with quotes and with a colon.
-    private static let named = Kind("", #"\b([A-Za-z][A-Za-z0-9_]*)[ \t]*[=:][ \t]*(["']?)([^\s"'`,;]{8,})\2"#)
+    private static let named = Kind("", #"\b([A-Za-z][A-Za-z0-9_]*)[ \t]*([=:])[ \t]*(["']?)([^\s"'`,;]{8,})\3"#)
     /// "the api key is ...", "token ...": a word that says so, and at most a few letters between.
     private static let told = Kind("", #"(?i)\b(api[ _-]?key|key|token|secret|password|passwort|kennwort)\b[^\n\w]{0,3}(?:(?:is|ist|for \w+|it)[^\n\w]{1,3})?["'`]?([A-Za-z0-9_+/=.-]{16,})"#)
     private static let secretName = Kind("", "(?i)KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|_PASS$|_PWD$|^PASS$")
@@ -51,9 +51,11 @@ enum KeyFinder {
             if !found.contains(where: { NSIntersectionRange($0.range, key.range).length > 0 }) { found.append(key) }
         }
         for match in named.pattern.matches(in: text, range: all) {
-            let name = letters.substring(with: match.range(at: 1)), value = letters.substring(with: match.range(at: 3))
+            let name = letters.substring(with: match.range(at: 1)), value = letters.substring(with: match.range(at: 4))
             let says = secretName.pattern.firstMatch(in: name, range: NSRange(location: 0, length: (name as NSString).length)) != nil
-            guard says && isRandom(value) || kinds.contains(where: { whole($0.pattern, value) }) else { continue }
+            // "it: sk_live_..." has a colon too, and "it" is no name.
+            let isName = says || name.contains("_") || letters.substring(with: match.range(at: 2)) == "="
+            guard says && isRandom(value) || isName && kinds.contains(where: { whole($0.pattern, value) }) else { continue }
             add(FoundKey(name: name.uppercased(), value: value, range: match.range, isNamed: true))
         }
         for kind in kinds {

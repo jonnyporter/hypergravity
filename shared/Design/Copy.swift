@@ -848,16 +848,24 @@ enum Copy {
         // words: draft
         /// Where: the button beside that. When: a click writes the value into .env and leaves only its
         /// name in the message. Longest: 18.
-        static let moveToEnv = "Move to .env"
+        static func moveTo(_ file: String) -> String { "Move to \(file)" }
         // words: draft
         /// Where: the other button beside it. When: it is no key, or one wants to send it. Longest: 14.
         static let leaveIt = "Leave it"
+        // words: draft
+        /// Where: in place of that. When: Return was pressed, and the message waits because of the key. Longest: 14.
+        static let sendAnyway = "Send anyway"
+        // words: draft
+        /// Where: a button beside "Replace". When: the name has another value already. It keeps both. Longest: 30.
+        static func addAs(_ name: String) -> String { "Add as \(name)" }
 
         // MARK: An agent asks for one
 
         // words: draft
         /// Where: the title of a card. When: an agent needs a value that is not there. Longest: 60.
         static func needs(_ who: String, _ name: String) -> String { "\(who) needs \(name)" }
+        /// When: we don’t know which one it is.
+        static let someAgent = "The agent"
         // words: draft
         /// Where: below the field of that card. True: the value goes into the file, and the agent only hears
         /// that it is there. Longest: 90.

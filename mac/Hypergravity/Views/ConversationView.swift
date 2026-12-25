@@ -212,7 +212,15 @@ struct ConversationView: View {
             NextStep(now: now, conversation: conversation, steps: conversation.steps, onLook: look)
                 .padding(.horizontal, 4)
                 .padding(.bottom, -4)
+            if let files = app.files {
+                let env = files.env(.session(session.id))
+                RunNotices(files: files, place: .session(session.id)) { path in window.openFile(path) }.padding(.horizontal, 4)
+                if let secret = socket.secret { SecretCard(secret: secret, env: env) { socket.secret = nil }.id(secret.id) }
+                KeyNotice(text: Bindable(conversation).draft, keys: window.keys, env: env) { send(now: false) }.padding(.horizontal, 4)
+            }
             box(now)
+                .looksForKeys(in: conversation.draft, window.keys)
+                .task(id: isWorking) { app.files?.runChanged(in: .session(session.id), isWorking: isWorking) }
             if isSteering {
                 Text("Return queues this. Steer now interrupts the agent.")
                     .type(.macNote)

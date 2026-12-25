@@ -174,6 +174,9 @@ final class WindowModel {
 
     // MARK: - Files
 
+    /// Looks for keys in the message that is being written.
+    let keys = KeyWatch()
+
     /// What is looked for over the window: a file by its name, or words in all files.
     enum Finding: Sendable { case files, words }
     var finding: Finding?
