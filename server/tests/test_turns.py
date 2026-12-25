@@ -81,3 +81,13 @@ async def test_a_crash_gives_the_turn_back() -> None:
             raise ZeroDivisionError
     assert not office.turns.is_taken
     await asyncio.wait_for(office.step("b", more=False), 1)
+
+
+async def test_patience_ends_at_the_five_minute_limit() -> None:
+    turns = Turns(lambda *_: 45)
+    async with turns.take("a", "one") as turn:
+        turn.comes_back = True
+        turns._since -= 299.98
+    async with asyncio.timeout(1):
+        async with turns.take("b", "two"):
+            assert turns.is_taken

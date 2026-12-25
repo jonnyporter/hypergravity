@@ -106,7 +106,8 @@ class Turns:
         last = self._last
         if last is None or last.who == turn.who or not self._may_stay():
             return 0.0
-        return max(0.0, self._left_at + self._patience(last, turn) - time.monotonic())
+        until = min(self._since + self.longest, self._left_at + self._patience(last, turn))
+        return max(0.0, until - time.monotonic())
 
     def _call_next(self) -> None:
         if self._timer is not None:
@@ -116,7 +117,7 @@ class Turns:
             next_one = min(self._waiting, key=lambda w: self._kept_from(w.turn))
             if (wait := self._kept_from(next_one.turn)) > 0:
                 loop = asyncio.get_running_loop()
-                self._timer = loop.call_later(wait + 0.01, self._call_next)
+                self._timer = loop.call_later(wait, self._call_next)
                 return
             self._waiting.remove(next_one)
             if not next_one.called.done():
