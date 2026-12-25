@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .git_api import Session
+from .git_run import GitProblem
 from .models import SessionSummary, Work
 from .work_checks import CheckList, CheckProblem, WrittenCheck
+from .work_clashes import ClashPlaces
 from .work_keeper import WorkKeeper
 from .work_steps import StepRefused, StepRequest, WorkSteps
 
@@ -86,6 +88,16 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     async def stop_checks(session: Session, request: Request) -> CheckAnswer:
         await request.app.state.work.checker.stop(session.id)
         return await _checks(session, request)
+
+    @app.get("/api/sessions/{session_id}/clash", dependencies=guards)
+    async def get_clash(
+        session: Session, request: Request, other: Annotated[str | None, Query(alias="with", max_length=100)] = None
+    ) -> ClashPlaces:
+        """Both sides of every place, with another session, or with main."""
+        try:
+            return await request.app.state.work.clashes.places(session, other)
+        except GitProblem as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/api/sessions/{session_id}/fix", dependencies=guards)
     async def fix(session: Session, body: FixRequest, request: Request) -> Any:

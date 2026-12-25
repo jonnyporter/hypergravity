@@ -106,6 +106,8 @@ class WorkSteps:
                 await self._keeper.checker.start(session)
             case "fix_checks":
                 await self._keeper.checker.fix(session)
+            case "fix_clash":
+                await self._keeper.clashes.fix(session)
             case "commit":
                 await self._commit(session, wanted.message)
             case "push":

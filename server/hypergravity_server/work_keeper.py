@@ -12,18 +12,21 @@ import os
 import sqlite3
 import time
 import unicodedata
-from collections.abc import Coroutine
+from collections.abc import AsyncIterator, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .agents.catalog import AGENT_NAMES
 from .engine import Engine, EngineProblem
+from .git_merge import with_marks
 from .git_work import current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
 from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks
 from .projects import Projects
 from .work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
 from .work_checks import WorkChecker
+from .work_clashes import WorkClashes
 from .work_details import Limit, limit_of, question_of, stake_of
 
 if TYPE_CHECKING:
@@ -54,6 +57,7 @@ class Live:
     """What is only true while the helper runs."""
 
     folder: str = ""
+    title: str = ""
     detail: str | None = None
     # Steps that run, with the time they began.
     steps: dict[str, tuple[ToolCallItem, float]] = field(default_factory=dict)
@@ -99,6 +103,7 @@ class WorkKeeper:
         self._comparing: set[str] = set()
         self._watch_later: asyncio.Task[None] | None = None
         self.checker = WorkChecker(agent, engine, projects, self)
+        self.clashes = WorkClashes(agent, engine, self)
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -108,7 +113,8 @@ class WorkKeeper:
     def work_for(self, session: SessionSummary) -> Work:
         """From what is known already, so it is quick for any number of sessions."""
         record = self._records.get(session.id)
-        live = self._lives.get(session.id) or Live()
+        live = self.live(session.id)
+        live.title = session.title
         asks, line, may_always = next(
             (entry for entry in live.asking.values() if self._is_open(entry[0])), (None, "", False)
         )
@@ -118,6 +124,7 @@ class WorkKeeper:
             asks=asks, asks_line=line, may_always=may_always and session.agent_mode not in ("ask", "plan"),
             checks=self._chosen.of(record.project).checks if record is not None and record.project else [],
             checking=live.checking, checks_were_stopped=live.checks_were_stopped,
+            others=self.clashes.others_of(record) if record is not None else [],
             helpers=self._helpers(session) if record is not None and record.limit is not None else [],
         )  # fmt: skip
         return work_of(session, record, now)
@@ -142,9 +149,15 @@ class WorkKeeper:
         record = self._records.get(session_id)
         return list(record.touched) if record is not None else []
 
+    def record_of(self, session_id: str) -> WorkRecord | None:
+        return self._records.get(session_id)
+
     def facts_of(self, session_id: str) -> Facts | None:
         record = self._records.get(session_id)
         return record.facts if record is not None else None
+
+    def records_in(self, project: str) -> dict[str, WorkRecord]:
+        return {id: record for id, record in self._records.items() if record.project == project}
 
     def project_of(self, session: SessionSummary) -> str:
         """The main folder of its repository, or its own folder where there is no Git."""
@@ -157,7 +170,7 @@ class WorkKeeper:
         record = self._records.get(session_id)
         if record is not None and not record.seen:
             record.seen = True
-            await self._save(session_id)
+            await self.save(session_id)
             self.tell(session_id)
 
     async def look(self, session_id: str) -> None:
@@ -188,7 +201,7 @@ class WorkKeeper:
         if record is None or record.limit is None or (waits and record.limit.until is None):
             return
         record.limit = record.limit.model_copy(update={"goes_on": waits, "is_again": False})
-        await self._save(session_id)
+        await self.save(session_id)
         self.tell(session_id)
 
     def waiting_for_limits(self) -> list[tuple[str, str]]:
@@ -205,7 +218,7 @@ class WorkKeeper:
         assert record.limit is not None
         self.live(session_id).waits_again = not record.limit.is_again
         record.limit = record.limit.model_copy(update={"goes_on": False})
-        await self._save(session_id)
+        await self.save(session_id)
 
     def _is_open(self, asks: WorkAsks) -> bool:
         waiters = self._agent.approvals if asks.kind == "approval" else self._agent.questions
@@ -224,6 +237,8 @@ class WorkKeeper:
 
     async def start(self) -> None:
         self._records = {id: WorkRecord.model_validate_json(data) for id, data in (await self._db.load_work()).items()}
+        for session in await self._db.list_sessions():
+            self.live(session.id).title = session.title
         for id, record in self._records.items():
             live = self.live(id)
             live.folder = record.folder
@@ -244,14 +259,17 @@ class WorkKeeper:
         if session.copy_of:
             record.target = await current_branch(session.copy_of)
         self._records[session.id] = record
-        self.live(session.id).folder = record.folder
-        await self._save(session.id)
+        live = self.live(session.id)
+        live.folder, live.title = record.folder, session.title
+        await self.save(session.id)
 
     def forget(self, session_id: str) -> None:
         self.checker.drop(session_id)
-        self._records.pop(session_id, None)
+        record = self._records.pop(session_id, None)
         self._lives.pop(session_id, None)
         self._watch()
+        if record is not None and record.project:
+            self.clashes.compare_later(record.project)
 
     async def before_message(self, session: SessionSummary, *, begins_run: bool) -> None:
         """Before an agent hears a message. Notes how the folder is, so that what it changes can be
@@ -279,7 +297,8 @@ class WorkKeeper:
             if begins_run and not has_work and (record.facts is not None or not record.touched):
                 # The work before this is settled. What comes now is a new piece, and starts here.
                 record.start, record.touched, record.facts = found.get("tip") or "", [], None
-        await self._save(session.id)
+                record.others, record.sorted_out = [], []
+        await self.save(session.id)
 
     # What happens in a session
 
@@ -358,7 +377,7 @@ class WorkKeeper:
         live.run.update(paths)
         if paths:
             if new:
-                self.in_background(self._save(session_id))
+                self.in_background(self.save(session_id))
                 self._watch()
             self._look_later(session_id)
             self.tell(session_id)
@@ -421,12 +440,14 @@ class WorkKeeper:
         if live.commands:
             await asyncio.wait(live.commands, timeout=10)
         record.run_files = len(live.run)
+        if run.outcome == "completed":
+            await self.clashes.conclude(session_id)
         waits_again, live.waits_again = live.waits_again, False
         if run.outcome == "error" and (session := await self._db.get_session(session_id)):
             record.limit = self._limit(session, run)
             if record.limit is not None and record.limit.until and waits_again:
                 record.limit = record.limit.model_copy(update={"goes_on": True, "is_again": True})
-        await self._save(session_id)
+        await self.save(session_id)
         if (checking := live.checking) is None:
             self._look(session_id)
         else:
@@ -472,9 +493,7 @@ class WorkKeeper:
 
     async def _look_now(self, session_id: str, limit: float = 60) -> None:
         live, record = self.live(session_id), self._records[session_id]
-        # One question at a time for each project, so that a large one never keeps the Mac busy.
-        project = self._projects.setdefault(record.project or record.folder, asyncio.Lock())
-        async with project, self._looks:
+        async with self.turn(record.project or record.folder):
             began = time.monotonic()
             live.is_stale = False
             asked: dict[str, Any] = {"path": record.folder, "target": record.target, "from": record.start}
@@ -485,6 +504,8 @@ class WorkKeeper:
                 facts = _facts_in(answer)
                 if facts.is_repo and not facts.is_on_target:
                     facts.takes_requests = await takes_pull_requests(record.folder)
+                if left := await with_marks(record.root or record.folder, record.sorted_out):
+                    facts.clash = sorted({*left, *(facts.clash or [])})
             except EngineProblem as exc:
                 logger.info("The folder of %s was not looked at: %s", session_id, exc)
                 answer, facts, live.is_stale = {}, None, True
@@ -498,9 +519,17 @@ class WorkKeeper:
             if _needs_a_person(facts) and not _needs_a_person(before):
                 self.is_news(session_id)
             if facts != before:
-                await self._save(session_id)
+                await self.save(session_id)
                 self._watch()
+                if record.project:
+                    self.clashes.compare_later(record.project)
         self.tell(session_id)
+
+    @asynccontextmanager
+    async def turn(self, project: str) -> AsyncIterator[None]:
+        """One question at a time for each project, so that a large one never keeps the Mac busy."""
+        async with self._projects.setdefault(project, asyncio.Lock()), self._looks:
+            yield
 
     def _changed(self, folder: str) -> None:
         """The engine says that files or branches in a folder changed."""
@@ -589,7 +618,7 @@ class WorkKeeper:
         if record := self._records.get(session_id):
             record.seen = False
 
-    async def _save(self, session_id: str) -> None:
+    async def save(self, session_id: str) -> None:
         if record := self._records.get(session_id):
             try:
                 await self._db.save_work(session_id, record.model_dump_json(exclude_defaults=True))
@@ -609,6 +638,8 @@ class WorkKeeper:
         task = asyncio.create_task(safely())
         self._work.add(task)
         task.add_done_callback(self._work.discard)
+        # One that is stopped before it began would never be ended.
+        task.add_done_callback(lambda _: work.close())
         return task
 
 
