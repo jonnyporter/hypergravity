@@ -5,7 +5,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Sequence
-from functools import cache, cached_property
+from functools import cache, cached_property, lru_cache
 import html
 import json
 import re
@@ -59,6 +59,7 @@ def _lit(word: str | bytes, end: _State) -> _State:
     return _State(lambda: {data[0]: _lit(data[1:], end)})
 
 
+@lru_cache(maxsize=1024)
 def _either(*options: _State) -> _State:
     """Delay a choice while several spellings share a prefix."""
     def build() -> dict[int, _State]:
@@ -140,16 +141,16 @@ class _Index:
         self.sorted = [self.data[i] for i in order]
         self.flat = b"".join(self.sorted)
         self.ends = np.cumsum(list(map(len, self.sorted)))
-        self.extras: dict[_State, np.ndarray] = {}
+        self.extras: dict[bytes, np.ndarray] = {}
         self.masks: OrderedDict[_State, np.ndarray | None] = OrderedDict()
 
     def _exceptions(self, base: _State) -> np.ndarray:
         # Most tokens never leave the loop in file contents or a JSON string.
-        if base not in self.extras:
-            table = bytes(base.edges.get(c) is not base for c in _BYTES)
+        table = bytes(base.edges.get(c) is not base for c in _BYTES)
+        if table not in self.extras:
             pos = np.flatnonzero(np.frombuffer(self.flat.translate(table), dtype=np.bool_))
-            self.extras[base] = np.unique(self.ends.searchsorted(pos, side="right"))
-        return self.extras[base]
+            self.extras[table] = np.unique(self.ends.searchsorted(pos, side="right"))
+        return self.extras[table]
 
     def mask(self, state: _State) -> np.ndarray | None:
         if state in self.masks:
@@ -501,32 +502,137 @@ _XML = {"muse": speech._MUSE_SPEC, "qwen": speech._QWEN_SPEC, "glm": speech._GLM
         "minimax": speech._MINIMAX_SPEC, "deepseek": speech._DEEPSEEK_SPEC}
 
 
+def _embedded(inner: _State, done: _State, end: _State) -> _State:
+    """Decode a quoted arguments object one byte at a time."""
+    escaped = {ord(k): ord(v) for k, v in zip('"\\/bfnrt', '"\\/\b\f\n\r\t', strict=True)}
+
+    @cache
+    def at(node: _State) -> _State:
+        def unicode(prefix: bytes) -> _State:
+            def build() -> dict[int, _State]:
+                out = {}
+                for c in _HEX:
+                    digits = prefix + bytes([c])
+                    if len(digits) < 4:
+                        out[c] = unicode(digits)
+                    else:
+                        point = chr(int(digits, 16))
+                        dest = node.read(point.encode("utf-8", "surrogatepass"))
+                        if dest:
+                            out[c] = at(dest)
+                return out
+            return _State(build)
+
+        def build() -> dict[int, _State]:
+            edges = {c: at(dest) for c, dest in node.edges.items() if c >= 32 and c not in (34, 92)}
+            if node is done:
+                edges[34] = end
+            slash = {c: at(node.edges[v]) for c, v in escaped.items() if v in node.edges}
+            edges[92] = _State(lambda: slash | {117: unicode(b"")})
+            return edges
+        return _State(build)
+    return _lit('"', at(inner))
+
+
+def _envelope(tools: dict[str, dict], key: str, end: _State) -> _State:
+    """If arguments come first, keep all tools whose schemas still fit."""
+    done = _space(_lit("}", end))
+
+    def pair(name: str, value: _State) -> _State:
+        return _quoted({name: _space(_lit(":", _space(value)))})
+
+    def args(schema: dict, tail: _State) -> _State:
+        stop = _space(_State(dict))
+        embedded = _space(_lit("{", _object(schema, stop)))
+        return _either(_lit("{", _object(schema, tail)), _embedded(embedded, stop, tail))
+
+    def after_name(schema: dict) -> _State:
+        more = _lit(",", _space(pair(key, args(schema, done))))
+        return _space(more if schema.get("required") else _either(more, done))
+
+    def before_name(name: str, schema: dict) -> _State:
+        tail = _space(_lit(",", _space(pair("name", _quoted({name: done})))))
+        return args(schema, tail)
+
+    names = _quoted({name: after_name(schema) for name, schema in tools.items()})
+    arguments = _either(*(before_name(name, schema) for name, schema in tools.items()))
+    return _lit("{", _space(_either(pair("name", names), pair(key, arguments))))
+
+
+def _inkling(tools: dict[str, dict], opened: str) -> _State:
+    model, invoke = b"<|message_model|>", b"<|content_invoke_tool_json|>"
+    end, stop = b"<|end_message|>", b"<|content_model_end_sampling|>"
+    back = _State(lambda: idle.edges)
+    call = _space(_envelope(tools, "args", _space(_lit(end, back))))
+    frames = {model: _State(lambda: header.edges), end: back, stop: back}
+    text = _scan(frames)
+    marks = {invoke: call, b"<|content_text|>": text, b"<|content_thinking|>": text, end: back, stop: back}
+    header = _scan(marks)
+    idle = _space(_overrides(text, list(marks.items())))
+    if model.decode() in opened:
+        return header.read(opened.rsplit(model.decode(), 1)[1].encode()) or idle
+    return idle
+
+
+def _framed(style: str, tools: dict[str, dict], opened: str) -> _State:
+    start, msg = b"<|start|>", b"<|message|>"
+    muse = style == "muse"
+    ends = (b"<|eom|>", b"<|eot|>") if muse else (b"<|end|>", b"<|return|>", b"<|call|>")
+    back = _State(lambda: idle.edges)
+    header = _State(lambda: head.edges)
+    frames = {start: header, **dict.fromkeys(ends, back)}
+    if muse:
+        call = _xml(speech._MUSE_SPEC, tools, _State(lambda: text.edges))
+        text = _scan({**frames, b"<atem:function_calls>": call})
+        thought = _scan(frames)
+        idle = text
+        recipient = _overrides(_scan({msg: text, b"\n": text}), [
+            (b"self" + msg, thought), (b"self ", _scan({msg: thought, b"\n": text})),
+        ])
+    else:
+        text = _scan(frames)
+        idle = _space(_overrides(text, [(b"<|channel|>", header)]))
+        finish = _either(_lit("<|call|>", back), _lit("<|end|>", back))
+
+        def target(schema: dict) -> _State:
+            body = _lit("{", _object(schema, _space(finish)))
+            if not schema.get("required"):
+                body = _either(body, finish)
+            rest = _scan({msg: _space(body)})
+            return _State(lambda: {c: rest.edges[c] for c in b" \t\r<|"})
+
+        names = _either(*(_lit(name, target(schema)) for name, schema in tools.items()))
+        recipient = _either(names, _lit("functions.", names))
+    head = _scan({msg: text, b"to=": recipient, b"\n": text})
+    if start.decode() in opened:
+        return header.read(opened.rsplit(start.decode(), 1)[1].encode()) or idle
+    return idle
+
+
+
 def _language(style: str, tools: dict[str, dict], opened: str) -> _State:
     if not tools or style == "plain":
         return _free()
+    if style in ("muse", "harmony"):
+        return _framed(style, tools, opened)
+    if style == "inkling":
+        return _inkling(tools, opened)
     spec = _XML.get(style)
+    back = _State(lambda: text.edges)
     if spec:
         mark = spec.block_start.encode()
-        call = _xml(spec, tools, _State(lambda: text.edges))
+        call = _xml(spec, tools, back)
+    elif style == "json":
+        mark = b"<tool_call>"
+        call = _space(_envelope(tools, "arguments", _space(_lit("</tool_call>", back))))
     elif style == "gemma":
         mark = b"<|tool_call>"
-        after = _space(_lit("<tool_call|>", _State(lambda: text.edges)))
+        after = _space(_lit("<tool_call|>", back))
         call = _space(_lit("call:", _either(*(
             _lit(name + "{", _object(schema, after, True)) for name, schema in tools.items()
         ))))
     else:
         return _free()
-    if style == "muse":
-        start, msg = b"<|start|>", b"<|message|>"
-        header = _State(lambda: hdr.edges)
-        frames = {start: header, b"<|eom|>": _State(lambda: text.edges), b"<|eot|>": _State(lambda: text.edges)}
-        text = _scan({**frames, mark: call})
-        thought = _scan(frames)
-        hdr = _scan({msg: text, b"to=self": _scan({msg: thought, b"\n": text}), b"\n": text})
-        if start.decode() in opened:
-            return header.read(opened.rsplit(start.decode(), 1)[1].encode()) or text
-        return text
-
     text = _scan({mark: call})
     if style == "gemma":
         return text

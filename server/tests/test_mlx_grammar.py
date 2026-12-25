@@ -153,3 +153,38 @@ def test_thought_and_plain() -> None:
     _check("muse", " to=self<|message|><atem:function_calls>no<|eom|>", opened="<|start|>assistant")
     _reject("qwen", "<tool_call>bogus")
 
+
+@pytest.mark.parametrize(("style", "opened", "text"), [
+    ("json", "", r'<tool_call>{"arguments" : {"\u0078":"a","n":-3}, "name":"do"}</tool_call>'),
+    ("json", "", '<tool_call>{"name":"do","arguments":"{\\"x\\":\\"a\\",\\"n\\":-3}"}</tool_call>'),
+    ("inkling", "<|message_model|>", 'do<|content_invoke_tool_json|>{"name":"do","args":{"n":-3,"x":"a"}}<|end_message|>'),
+    ("inkling", "<|message_model|>do<|content_invoke_tool_json|>", '{"args":{"x":"a","n":-3},"name":"do"}<|end_message|>'),
+    ("harmony", "<|start|>assistant", '<|channel|>commentary to=functions.do <|constrain|>json<|message|>{"x":"a","n":-3}<|call|>'),
+    ("harmony", "", '<|start|>assistant to=do<|channel|>commentary<|message|>{"n":-3,"x":"a"}<|call|>'),
+])
+def test_envelopes(style: str, opened: str, text: str) -> None:
+    assert _calls(style, TOOLS, text, opened) == [("do", {"x": "a", "n": -3})]
+    _check(style, text, opened=opened)
+
+
+@pytest.mark.parametrize("body", [
+    '{"name":"unknown"}', '{"name":"do"}', '{"name":"do","arguments":{}}',
+    '{"arguments":{"x":"a"},"name":"done"}', '{"name":"do","arguments":{"x":6}}',
+    '{"name":"do","arguments":{"x":"a","extra":true}}',
+    '{"name":"do","arguments":"{\\"x\\":4}"}', '{"name":"do","arguments":{"x":"\\q"}}',
+    '{"name":"do","arguments":{"x":"a","n":1.2}}',
+    '{"name":"do","arguments":{"x":"a","b":0}}',
+    '{"name":"do","arguments":{"x":"a","a":[1,]}}',
+])
+def test_bad_envelopes(body: str) -> None:
+    _reject("json", f"<tool_call>{body}</tool_call>")
+
+
+def test_frames() -> None:
+    _reject("harmony", " to=functions.bad", opened="<|start|>assistant")
+    _reject("harmony", " to=functions.do<|message|><|call|>", opened="<|start|>assistant")
+    _reject("inkling", '<|message_model|>do<|content_invoke_tool_json|>{"name":"do"}')
+    _check("inkling", "<|message_model|><|content_text|>example <|content_invoke_tool_json|>no<|end_message|>")
+    _check("harmony", "<|channel|>analysis<|message|> to=functions.invalid<|end|>"
+           "<|start|>assistant to=functions.done<|message|><|call|>")
+
