@@ -20,6 +20,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 DEFAULT_CONFIG_DIR = Path.home() / ".hypergravity"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
@@ -37,7 +40,7 @@ _WORMHOLE_DISABLE_VALUES = {"", "off", "false", "0", "none", "disabled"}
 TAILSCALE_CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
 GIB = 1024 ** 3
 
-_CONFIG_WRITE_LOCK = threading.Lock()
+_CONFIG_WRITE_LOCK = threading.RLock()
 _NET_CACHE_LOCK = threading.Lock()
 _NET_CACHE_TTL_SECONDS = 15.0
 _lan_ip_cache: tuple[float, str] | None = None
@@ -190,7 +193,8 @@ def _is_valid_wormhole_key_b64(value: object) -> bool:
 
 @dataclass
 class ServerConfig:
-    token: str
+    token: str = field(repr=False)
+    devices: dict[str, dict[str, str]] = field(default_factory=dict, repr=False, kw_only=True)
     port: int = DEFAULT_PORT
     lm_studio_url: str = DEFAULT_LM_STUDIO_URL
     default_model: str = DEFAULT_MODEL
@@ -199,8 +203,8 @@ class ServerConfig:
     host: str = DEFAULT_HOST
     wormhole_url: str | None = DEFAULT_WORMHOLE_URL
     wormhole_room_id: str = field(default_factory=generate_wormhole_room_id)
-    wormhole_key_b64: str = field(default_factory=generate_wormhole_key_b64)
-    wormhole_host_secret: str = field(default_factory=generate_wormhole_host_secret)
+    wormhole_key_b64: str = field(default_factory=generate_wormhole_key_b64, repr=False)
+    wormhole_host_secret: str = field(default_factory=generate_wormhole_host_secret, repr=False)
 
     def lan_url(self) -> str:
         ip = get_lan_ip()
@@ -241,6 +245,44 @@ def _ensure_config_parent_dir(parent: Path) -> None:
             pass
 
 
+# The bundled app supplies a Keychain key through the inherited pipe before startup.
+_owner: AESGCM | None = None
+_PRIVATE = ("token", "wormhole_key_b64", "wormhole_host_secret", "devices")
+
+
+def set_owner_key(key: bytes) -> None:
+    global _owner
+    if len(key) != 32:
+        raise ConfigError("Missing helper key.")
+    _owner = AESGCM(key)
+
+
+def _unlock(data: dict[str, object]) -> None:
+    if "sealed" not in data:
+        return
+    if _owner is None:
+        raise ConfigError("Open the Mac app to use these settings.")
+    try:
+        sealed = base64.b64decode(str(data.pop("sealed")), validate=True)
+        payload = _owner.decrypt(sealed[:12], sealed[12:], str(data["server_id"]).encode())
+        contents = json.loads(payload)
+        if set(contents) != set(_PRIVATE):
+            raise ValueError
+        data.update(contents)
+    except (KeyError, TypeError, ValueError, InvalidTag) as exc:
+        raise ConfigError("Cannot open the saved helper keys.") from exc
+
+
+def _save_values(path: Path, data: dict[str, object]) -> None:
+    if _owner is not None:
+        private = {name: data.pop(name) for name in _PRIVATE}
+        nonce = secrets.token_bytes(12)
+        payload = json.dumps(private).encode()
+        box = _owner.encrypt(nonce, payload, str(data["server_id"]).encode())
+        data["sealed"] = base64.b64encode(nonce + box).decode("ascii")
+    _write_private_file(path, json.dumps(data, indent=2) + "\n")
+
+
 def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     path = config_path or get_config_path()
     _ensure_config_parent_dir(path.parent)
@@ -261,6 +303,11 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
                 f"Invalid config file at {path}: top-level JSON value must be an object."
             )
         data = parsed
+        if _owner is not None and "sealed" not in data:
+            # Retire the bearer that older phones could have sent over Wi-Fi.
+            data["token"] = secrets.token_urlsafe(32)
+            dirty = True
+        _unlock(data)
     else:
         dirty = True
 
@@ -362,7 +409,11 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         wormhole_host_secret = generate_wormhole_host_secret()
         dirty = True
 
+    devices = data.get("devices", {})
+    if not isinstance(devices, dict):
+        raise ConfigError("Invalid device list.")
     cfg = ServerConfig(
+        devices=devices,
         token=token,
         server_id=server_id,
         host=host,
@@ -379,6 +430,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     if dirty or not path.exists():
         # Persist stable disk values (never bake transient env overrides into disk).
         persisted = ServerConfig(
+            devices=devices,
             token=token,
             server_id=server_id,
             host=str(data.get("host") or DEFAULT_HOST),
@@ -409,7 +461,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
 
 def save_config(cfg: ServerConfig, config_path: Path | None = None) -> None:
     path = config_path or get_config_path()
-    _write_private_file(path, json.dumps(asdict(cfg), indent=2) + "\n")
+    _save_values(path, asdict(cfg))
 
 
 def _write_private_file(path: Path, payload: str) -> None:
@@ -450,14 +502,16 @@ def update_saved_config(
 ) -> None:
     """Change single values in the settings file and leave everything else as it is."""
     path = config_path or get_config_path()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ConfigError(f"Could not read the settings file at {path}: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ConfigError(f"The settings file at {path} is not a JSON object.")
-    data.update(changes)
-    _write_private_file(path, json.dumps(data, indent=2) + "\n")
+    with _CONFIG_WRITE_LOCK:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ConfigError(f"Could not read the settings file at {path}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ConfigError(f"The settings file at {path} is not a JSON object.")
+        _unlock(data)
+        data.update(changes)
+        _save_values(path, data)
 
 
 def rotate_pairing_secrets(cfg: ServerConfig, config_path: Path | None = None) -> None:
@@ -472,7 +526,8 @@ def rotate_pairing_secrets(cfg: ServerConfig, config_path: Path | None = None) -
         "wormhole_key_b64": generate_wormhole_key_b64(),
         "wormhole_host_secret": generate_wormhole_host_secret(),
     }
-    update_saved_config(dict(fresh), config_path)
+    update_saved_config({**fresh, "devices": {}}, config_path)
+    cfg.devices.clear()
     cfg.token = fresh["token"]
     cfg.wormhole_room_id = fresh["wormhole_room_id"]
     cfg.wormhole_key_b64 = fresh["wormhole_key_b64"]
