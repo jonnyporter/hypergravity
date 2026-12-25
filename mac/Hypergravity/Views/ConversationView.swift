@@ -178,8 +178,14 @@ struct ConversationView: View {
             }
         }
         .overlay {
-            if items.isEmpty, !socket.hasHistory { OpeningSession() }
+            if isBlank { BlankSession(session: session) } else if items.isEmpty, !socket.hasHistory { OpeningSession() }
         }
+    }
+
+    /// Nothing was said in it yet. Before the Mac has answered, only its count of messages tells.
+    private var isBlank: Bool {
+        guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, !isWorking else { return false }
+        return socket.hasHistory || session.messageCount == 0
     }
 
     private func inSight(_ id: String) -> Binding<Bool> {
@@ -337,6 +343,39 @@ private struct NextStep: View {
         guard now.question == nil, let side = now.work?.opens.map(WindowModel.Side.init) else { return nil }
         // It only opens here. What closes it stands at the top of the panel.
         return window.side == side && window.openApproval == nil ? nil : { window.open(side) }
+    }
+}
+
+/// A session in which nothing was said yet, such as one that was begun on the iPhone or in the
+/// terminal.
+private struct BlankSession: View {
+    let session: SessionSummary
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 14) {
+                BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple)
+                words
+            }
+            words
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var words: some View {
+        VStack(spacing: 6) {
+            Text("What’s the task?")
+                .type(.macTitle)
+                .foregroundStyle(HG.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(session.agentMode.explanation(asksForFiles: !session.autoApprove))
+                .type(.macBody)
+                .foregroundStyle(HG.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: 420)
     }
 }
 
