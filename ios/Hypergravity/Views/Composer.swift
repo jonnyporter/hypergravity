@@ -233,7 +233,7 @@ struct ComposerBar: View {
     private var field: some View {
         TextField(
             "", text: $chat.draft,
-            prompt: Text(chat.isWorking ? "Queue or steer while working" : "Message the agent").foregroundStyle(HG.dim),
+            prompt: Text(ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil)).foregroundStyle(HG.dim),
             axis: .vertical
         )
         .type(isCommand ? .mono : .body)

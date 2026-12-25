@@ -94,10 +94,8 @@ struct ConversationView: View {
             // Once the panel shows one of them, it has the same names at its own top.
             if window.side == nil || window.openApproval != nil {
                 HStack(spacing: 18) {
-                    // Otherwise the facts lead there.
-                    if facts.isEmpty {
-                        Button { window.toggle(.changes) } label: { ChangesName(totals: conversation.changeTotals) }
-                    }
+                    // The facts have the numbers already.
+                    Button { window.toggle(.changes) } label: { ChangesName(totals: facts.isEmpty ? conversation.changeTotals : nil) }
                     Button(WindowModel.Side.files.title()) { window.toggle(.files) }
                 }
                 .buttonStyle(.macQuiet())
@@ -144,7 +142,6 @@ struct ConversationView: View {
                 if let question = now.question {
                     QuestionForm(question: question, draft: conversation.answer, focusRequest: window.answerRequest)
                         .disabled(now.sending != nil)
-                        .frame(maxWidth: 520, alignment: .leading)
                         .padding(.top, 8)
                 }
                 ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
@@ -215,7 +212,7 @@ struct ConversationView: View {
                     (app.problem, app.news) = (nil, nil)
                 }
             }
-            NextStep(now: now, conversation: conversation, steps: conversation.steps, onLook: look)
+            NextStep(now: now, conversation: conversation, steps: conversation.steps, answer: conversation.answer, onLook: look)
                 .padding(.horizontal, 4)
                 .padding(.bottom, -4)
             box(now)
@@ -255,7 +252,7 @@ struct ConversationView: View {
         // There is one filled button on the page, and the next step comes first.
         let isFilled = now.row?.filled == nil
         return MessageBox(
-            prompt: isWorking ? "Queue or steer while working" : "Message the agent",
+            prompt: ChoiceWords.prompt(isWorking: isWorking, isWaiting: now.approval != nil || now.question != nil),
             text: $conversation.draft,
             pictures: $conversation.pictures,
             folder: session.workspacePath,
@@ -316,6 +313,7 @@ private struct NextStep: View {
     let now: Standing
     let conversation: Conversation
     @ObservedObject var steps: WorkSteps
+    @ObservedObject var answer: AnswerDraft
     let onLook: (ApprovalRequest) -> Void
 
     var body: some View {
@@ -325,6 +323,7 @@ private struct NextStep: View {
                 running: steps.running ?? now.sending,
                 isInReach: now.isInReach,
                 subject: now.approval?.id ?? now.question?.id,
+                isReady: isReady,
                 onOpen: more.map { more in { more() } }
             ) { choice in
                 switch choice {
@@ -333,6 +332,12 @@ private struct NextStep: View {
                 }
             }
         }
+    }
+
+    /// Something has to be chosen or typed before it can be sent.
+    private func isReady(_ choice: WorkRow.Choice) -> Bool {
+        guard choice.action == .answer, let question = now.question else { return true }
+        return answer.answer(to: question) != nil
     }
 
     /// What a click on the sentence shows, where there is more to see than the sentence.

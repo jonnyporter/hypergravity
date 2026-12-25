@@ -159,7 +159,13 @@ struct WorkRowView: View {
     @ViewBuilder
     private var plainButtons: some View {
         ForEach(row.also.reversed()) { choice in
-            button(choice).plainButton(choice.action == .stop ? HG.bad : HG.muted, isStrong: true)
+            if choice.action == .alwaysAllow {
+                button(choice).plainButton(isStrong: true)
+                    .help(Copy.Row.alwaysNote)
+                    .accessibilityHint(Copy.Row.alwaysNote)
+            } else {
+                button(choice).plainButton(choice.action == .stop ? HG.bad : HG.muted, isStrong: true)
+            }
         }
         if let next = row.next, row.filled == nil {
             button(next).plainButton(next.action == .stop ? HG.bad : HG.accentText, isStrong: true)

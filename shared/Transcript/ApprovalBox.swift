@@ -151,6 +151,12 @@ struct ApprovalFoot: View {
             }
             if let always = known?.offers(.alwaysAllow) {
                 Button(always.title) { if isArmed { onStep(.alwaysAllow) } }.plainButton()
+                Text(Copy.Row.alwaysNote)
+                    .type(Sized.note)
+                    .foregroundStyle(HG.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, -6)
             }
             // The Mac confirms commands one at a time outside Auto, so this is only for files.
             if approval.isFileChange {
