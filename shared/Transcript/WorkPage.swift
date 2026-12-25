@@ -20,7 +20,8 @@ struct WorkPage<Content: View, Foot: View>: View {
             } else {
                 page.frame(maxHeight: .infinity, alignment: .top)
             }
-            FootSpace(bottom: max(bottomSpace, 12)) {
+            // Without buttons a page that does not scroll keeps its distance to the edge.
+            FootSpace(bottom: max(bottomSpace, 12), empty: scrolls ? 0 : max(bottomSpace, Sized.side)) {
                 foot
                     .padding(.horizontal, Sized.side)
                     .frame(maxWidth: Sized.column)
@@ -61,10 +62,11 @@ extension View {
 private struct FootSpace: Layout {
     let top: CGFloat = 12
     let bottom: CGFloat
+    let empty: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)).height }.max() ?? 0
-        return CGSize(width: proposal.replacingUnspecifiedDimensions().width, height: height > 0 ? top + height + bottom : 0)
+        return CGSize(width: proposal.replacingUnspecifiedDimensions().width, height: height > 0 ? top + height + bottom : empty)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

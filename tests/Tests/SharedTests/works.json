@@ -802,13 +802,7 @@
   "state": "working",
   "why": "landing",
   "line": "Verifying lines in main",
-  "next": {
-   "do": "stop",
-   "title": "Stop",
-   "note": null,
-   "quiet": false,
-   "agent": null
-  },
+  "next": null,
   "also": [],
   "order": 15000,
   "seen": true,

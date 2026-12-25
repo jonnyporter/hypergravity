@@ -60,7 +60,7 @@ struct WorkRowTests {
     @Test func whatRunsShowsSinceWhen() {
         #expect(row(Made.work("checking"))?.since == TimestampFormatter.parse("2026-12-25T17:40:02Z"))
         #expect(row(Made.work("landing"))?.since != nil)
-        #expect(actions(row(Made.work("landing"))) == [.stop])
+        #expect(actions(row(Made.work("landing_waits"))) == [.stop])
     }
 
     @Test func aStepNobodyKnowsLeavesTheSentence() throws {
@@ -218,10 +218,10 @@ struct WorkRowTests {
         #expect(offered("checks_failed", .main) == [.fixChecks, .showChecks])
         #expect(offered("clash", .clash) == [.fixClash])
         #expect(offered("in_main", .main) == [.cleanUp, .push])
-        #expect(offered("landing", .main) == [.stop])
+        #expect(offered("landing_waits", .main) == [.stop])
         #expect(offered("checked", .changes).isEmpty)
         // Beside the row nothing of that is left, except what only leads to another page.
-        for (name, place) in [("checks_failed", WorkPlace.checks), ("clash", .clash), ("in_main", .main), ("landing", .main), ("checked", .main)] {
+        for (name, place) in [("checks_failed", WorkPlace.checks), ("clash", .clash), ("in_main", .main), ("landing_waits", .main), ("checked", .main)] {
             let row = try #require(row(Made.work(name)))
             #expect(offered(name, place, besides: row.actions).isEmpty, "\(name)")
         }
@@ -229,9 +229,9 @@ struct WorkRowTests {
 
     @Test func whatCannotBeStoppedAnyMoreHasNoButton() throws {
         // While it merges and looks for the lines in main the Mac offers nothing.
-        let work = try Made.work("working", "landing", "Merging into main", ["landing": ["step": "merge", "line": "Merging into main", "at": "2026-12-25T17:40:02Z"]])
+        let work = Made.work("landing")
         let row = try #require(row(work))
-        #expect(row.isWorking && row.line == "Merging into main" && row.since != nil)
+        #expect(row.isWorking && row.line == work.line && row.since != nil)
         #expect(row.next == nil && row.also.isEmpty)
         #expect(work.steps(on: .main).isEmpty)
     }
