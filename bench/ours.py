@@ -1,0 +1,132 @@
+"""Our own engine as the tests see it, used the way the app uses it: what was read is brought back
+from the disk, and a new session looks for its beginning there first."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from hypergravity_server.localmodels import find
+from hypergravity_server.localmodels.mlx import MlxEngine
+from hypergravity_server.localmodels.process import Helper
+
+import mac
+from answer import Answer
+
+
+class Ours:
+    """Options: `packages=<folder>`, `helper=<folder>` and `alone`, which turns guessing off."""
+
+    name = "Hypergravity"
+
+    def __init__(self, model: Path, family: str, context: int, options: list[str]) -> None:
+        found = find.describe_folder(model)
+        assert found
+        given = dict(option.partition("=")[::2] for option in options)
+        self.family, self.context, self.options = family, context, given
+        self._found = found
+        self._packages = Path(given.get("packages") or os.environ.get("HYPERGRAVITY_ENGINES", "") + "/mlx")
+        self._helper = Path(given["helper"]) if "helper" in given else None
+        self._kept = Path(tempfile.mkdtemp(prefix="hypergravity-bench-"))
+        self.engine: MlxEngine | None = None
+
+    def about(self) -> dict[str, Any]:
+        here = Path(__file__).parent
+        found = {folder.name.split("-")[0]: folder.name.split("-")[1].removesuffix(".dist") for folder in self._packages.glob("mlx*.dist-info")}
+        return {
+            "version": mac.said("git", "-C", str(here), "rev-parse", "--short", "HEAD"), "engine": found,
+            "context": self.context, "helper": self._helper.name if self._helper else "", "guesses": "alone" not in self.options,
+        }
+
+    def pids(self) -> list[int]:
+        pid = self.engine.child.pid if self.engine and self.engine.child else None
+        return [pid] if pid else []
+
+    def give_way(self) -> None:
+        """`model.sh` ends us when the person loads a model."""
+
+    async def start(self) -> float:
+        began = time.monotonic()
+        await self.wake()
+        return time.monotonic() - began
+
+    async def wake(self) -> None:
+        async def progress(share: float) -> None:
+            return
+
+        helper = Helper(str(self._helper), "dflash2", 0) if self._helper else None
+        self.engine = MlxEngine(
+            self._packages, self._found, self.context, base=Path(tempfile.gettempdir()) / "hg", spare=6 * 2**30, helper=helper,
+        )
+        self.engine.guesses = "alone" not in self.options
+        try:
+            await self.engine.start(progress)
+        except Exception as why:
+            raise RuntimeError(f"{why}\n" + "\n".join(self.engine.child.complaints if self.engine.child else [])) from why
+
+    async def pause(self) -> None:
+        assert self.engine
+        for name in list(self.engine._held):
+            await self._keep(name)
+        await self.engine.stop()
+
+    async def stop(self) -> None:
+        if self.engine:
+            await self.engine.stop()
+        shutil.rmtree(self._kept, ignore_errors=True)
+
+    async def _keep(self, name: str) -> None:
+        assert self.engine
+        if file := await self.engine.save(name):
+            os.replace(file, self._kept / name)
+
+    async def _turn_to(self, name: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> None:
+        """What the app does before each answer, see `_turn_to` in `service.py`."""
+        engine = self.engine
+        assert engine
+        for going in engine.gives_up_for(name):
+            await self._keep(going)
+            await engine.let_go(going)
+        if engine.holds(name) or (self._kept / name).exists() and await engine.restore(name, self._kept / name):
+            return
+        beginning = [messages[0], {"role": "user", "content": "."}]
+        shared = "beginning-" + hashlib.sha256(json.dumps([beginning, tools]).encode()).hexdigest()[:16]
+        if (self._kept / shared).exists():
+            await engine.restore(shared, self._kept / shared)
+        elif not engine.holds(shared):
+            await engine.read_ahead(beginning, tools, shared)
+            await self._keep(shared)
+
+    async def ask(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, longest: int, name: str) -> Answer:
+        engine = self.engine
+        assert engine
+        engine.longest_answer = longest
+        answer, began = Answer(), time.monotonic()
+        await self._turn_to(name, messages, tools)
+        try:
+            async for event in engine.answer(messages, tools, 0.0, name):
+                if event.kind in ("reasoning_delta", "content_delta", "tool_draft") and not answer.first:
+                    answer.first = time.monotonic() - began
+                if event.kind == "reasoning_delta":
+                    answer.thinking += event.text
+                elif event.kind == "content_delta":
+                    answer.text += event.text
+                elif event.kind == "tool_calls":
+                    answer.calls = [{"id": c.id, "name": c.name, "arguments": c.arguments_json} for c in event.tool_calls]
+                elif event.kind == "speed":
+                    seen = event.figures
+                    answer.prompt, answer.kept = seen["kept"] + seen["read"], seen["kept"]
+                    answer.written, answer.guessed = seen["written"], seen["guessed"]
+        except RuntimeError as why:
+            # An answer that was cut in the middle of a call. The engine itself is fine.
+            if not engine.alive or "Incomplete" not in str(why):
+                raise RuntimeError(f"{why}\n" + "\n".join(engine.child.complaints if engine.child else [])) from why
+        answer.seconds = time.monotonic() - began
+        answer.first = answer.first or answer.seconds
+        return answer
