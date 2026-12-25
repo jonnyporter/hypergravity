@@ -129,6 +129,8 @@ class Terminal:
     def __init__(self, argv: list[str], env: dict[str, str], folder: Path) -> None:
         self.pid, self._handle = pty.fork()
         if self.pid == 0:
+            # Tests that run in the background of a script are told to ignore Ctrl-C.
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.chdir(folder)
             os.execve(argv[0], argv, env)
         self.raw = ""
@@ -180,6 +182,7 @@ class Terminal:
                 return os.waitstatus_to_exitcode(code)
             time.sleep(0.05)
         os.kill(self.pid, signal.SIGKILL)
+        os.close(self._handle)  # Its end waits until what it wrote is read, or cannot be any more.
         os.waitpid(self.pid, 0)
         raise AssertionError(f"Still running:\n{self.text}")
 
