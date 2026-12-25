@@ -1,0 +1,227 @@
+import Foundation
+import Observation
+
+/// Keeps exactly one helper running for as long as the app runs.
+///
+/// A helper that is already there, for example one started in Terminal, is used and left alone.
+/// Otherwise the app starts its own, starts it again when it crashes, and stops it at the end.
+@MainActor
+@Observable
+final class HelperSupervisor {
+    struct Running: Equatable, Sendable {
+        enum Owner: Equatable, Sendable {
+            case app
+            /// Started by someone else: in Terminal, or by another copy of the app.
+            case other
+        }
+
+        let port: Int
+        let serverID: String
+        let version: String
+        let owner: Owner
+    }
+
+    enum State: Equatable, Sendable {
+        case starting
+        case running(Running)
+        /// It ended without being asked to. `count` times in a row without a longer good run.
+        case restarting(count: Int)
+        /// Another program uses the port.
+        case portTaken(port: Int, free: Int?)
+        case damagedSettings
+        case failed(String)
+        case stopped
+    }
+
+    /// Times in seconds, short in tests.
+    struct Timing: Sendable {
+        var pauses: [Double] = [1, 2, 4, 8, 16, 30]
+        /// After this long a crash counts as the first one again.
+        var goodRun: Double = 60
+        var startLimit: Double = 40
+        var poll: Double = 0.1
+        var watch: Double = 3
+    }
+
+    private(set) var state: State = .starting
+
+    var running: Running? {
+        if case let .running(running) = state { return running }
+        return nil
+    }
+
+    let files: HelperFiles
+    @ObservationIgnored private let launcher: any HelperLaunching
+    @ObservationIgnored private let probe: any PortAsking
+    @ObservationIgnored private let timing: Timing
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var own: (any RunningHelper)?
+    @ObservationIgnored private var isStopping = false
+
+    init(
+        files: HelperFiles = .current(),
+        launcher: (any HelperLaunching)? = nil,
+        probe: any PortAsking = HelperProbe(),
+        timing: Timing = Timing()
+    ) {
+        self.files = files
+        self.launcher = launcher ?? BundledHelper.inside(.main, files: files)
+        self.probe = probe
+        self.timing = timing
+    }
+
+    /// Starts, or tries again. A port given here is kept in the settings file.
+    func start(newPort: Int? = nil) {
+        guard !isStopping, own == nil else { return }
+        loop?.cancel()
+        state = .starting
+        loop = Task { [weak self] in await self?.run(newPort: newPort) }
+    }
+
+    /// Stops the helper the app started. One started by someone else goes on.
+    func stop() async {
+        isStopping = true
+        loop?.cancel()
+        await own?.stop()
+        own = nil
+        state = .stopped
+    }
+
+    func readSettings() -> SavedSettings? {
+        try? SavedSettings.read(from: files.settings)
+    }
+
+    // MARK: - The loop
+
+    private func run(newPort: Int?) async {
+        var newPort = newPort
+        var crashes = 0
+
+        while !Task.isCancelled, !isStopping {
+            let settings: SavedSettings?
+            do {
+                settings = try SavedSettings.read(from: files.settings)
+            } catch {
+                state = .damagedSettings
+                return
+            }
+
+            if let found = await findRunning(settings) {
+                guard !Task.isCancelled else { return }
+                state = .running(found)
+                await watch(found)
+                if !Task.isCancelled { state = .starting }
+                continue
+            }
+
+            let port = newPort ?? settings?.port ?? SavedSettings.defaultPort
+            guard await probe.ask(port: port) == .nobody else {
+                await reportTaken(port)
+                return
+            }
+            guard !Task.isCancelled, !isStopping else { return }
+
+            let helper: any RunningHelper
+            do {
+                helper = try await launcher.launch(port: port, savePort: newPort != nil)
+            } catch {
+                state = .failed(error.localizedDescription)
+                return
+            }
+            // The app may have been asked to quit, or to try again, while this one was starting.
+            if isStopping || Task.isCancelled {
+                await helper.stop()
+                return
+            }
+            own = helper
+
+            let startedAt = ContinuousClock.now
+            if let running = await waitUntilReady(helper, port: port) {
+                newPort = nil
+                if !isStopping { state = .running(running) }
+            }
+            let code = await helper.waitForExit()
+            own = nil
+            guard !Task.isCancelled, !isStopping else { return }
+
+            switch code {
+            case HelperExit.portInUse:
+                await reportTaken(port)
+                return
+            case HelperExit.damagedSettings:
+                state = .damagedSettings
+                return
+            default:
+                break
+            }
+            if ContinuousClock.now - startedAt > .seconds(timing.goodRun) { crashes = 0 }
+            crashes += 1
+            state = .restarting(count: crashes)
+            let pause = timing.pauses[min(crashes, timing.pauses.count) - 1]
+            try? await Task.sleep(for: .seconds(pause))
+        }
+    }
+
+    private func reportTaken(_ port: Int) async {
+        let free = await probe.freePort(after: port)
+        guard !Task.isCancelled else { return }
+        state = .portTaken(port: port, free: free)
+    }
+
+    /// A helper that works on the same settings, wherever it listens.
+    private func findRunning(_ settings: SavedSettings?) async -> Running? {
+        guard let settings, !settings.serverID.isEmpty else { return nil }
+        var ports = [settings.port]
+        if let lock = HelperLock.read(from: files.lock), lock.port != settings.port { ports.insert(lock.port, at: 0) }
+        for port in ports {
+            if case let .helper(serverID, version) = await probe.ask(port: port), serverID == settings.serverID {
+                return Running(port: port, serverID: serverID, version: version, owner: .other)
+            }
+        }
+        return nil
+    }
+
+    /// Returns when the helper of someone else is gone.
+    private func watch(_ running: Running) async {
+        var missed = 0
+        while !Task.isCancelled, !isStopping, missed < 2 {
+            try? await Task.sleep(for: .seconds(timing.watch))
+            if case let .helper(serverID, _) = await probe.ask(port: running.port), serverID == running.serverID {
+                missed = 0
+            } else {
+                missed += 1
+            }
+        }
+    }
+
+    /// `nil` when it ended, or did not answer in time and was ended.
+    private func waitUntilReady(_ helper: any RunningHelper, port: Int) async -> Running? {
+        let exit = Task { await helper.waitForExit() }
+        let hasEnded = Flag()
+        let note = Task {
+            _ = await exit.value
+            hasEnded.set()
+        }
+        defer { note.cancel() }
+        let limit = ContinuousClock.now + .seconds(timing.startLimit)
+        while !hasEnded.isSet, !isStopping {
+            if case let .helper(serverID, version) = await probe.ask(port: port) {
+                return Running(port: port, serverID: serverID, version: version, owner: .app)
+            }
+            if ContinuousClock.now > limit {
+                await helper.stop()
+                return nil
+            }
+            try? await Task.sleep(for: .seconds(timing.poll))
+        }
+        return nil
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
+}

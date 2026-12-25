@@ -1,0 +1,285 @@
+import XCTest
+
+/// The supervisor against made-up helpers and ports, so that waiting takes no time.
+@MainActor
+final class HelperSupervisorTests: XCTestCase {
+    private var folder: URL!
+    private var files: HelperFiles!
+    private let ports = FakePorts()
+    private let launcher = FakeLauncher()
+
+    private let quick = HelperSupervisor.Timing(
+        pauses: [0.01, 0.02, 0.03], goodRun: 60, startLimit: 0.4, poll: 0.005, watch: 0.01
+    )
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appending(path: "hg-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        files = HelperFiles(
+            settings: folder.appending(path: "config.json"),
+            database: folder.appending(path: "helper.db"),
+            log: folder.appending(path: "helper.log")
+        )
+        launcher.ports = ports
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func save(port: Int = 9100, serverID: String = "this-mac") throws {
+        let values: [String: Any] = ["token": "a-token", "port": port, "server_id": serverID]
+        try JSONSerialization.data(withJSONObject: values).write(to: files.settings)
+    }
+
+    private func make() -> HelperSupervisor {
+        HelperSupervisor(files: files, launcher: launcher, probe: ports, timing: quick)
+    }
+
+    private func wait(for what: String, _ check: @escaping @MainActor () -> Bool) async throws {
+        for _ in 0..<600 {
+            if check() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("Did not happen: \(what)")
+    }
+
+    func testStartsItsOwnHelperOnTheSavedPort() async throws {
+        try save(port: 9105)
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "running") { supervisor.running != nil }
+        XCTAssertEqual(supervisor.running?.port, 9105)
+        XCTAssertEqual(supervisor.running?.owner, .app)
+        XCTAssertEqual(launcher.launches, [.init(port: 9105, savePort: false)])
+        await supervisor.stop()
+        XCTAssertEqual(supervisor.state, .stopped)
+        XCTAssertEqual(launcher.stopped, 1)
+    }
+
+    func testStartsOnAMacThatNeverRanIt() async throws {
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "running") { supervisor.running != nil }
+        XCTAssertEqual(launcher.launches.first?.port, SavedSettings.defaultPort)
+        await supervisor.stop()
+    }
+
+    func testUsesAHelperThatIsAlreadyThereAndNeverStopsIt() async throws {
+        try save(port: 9100)
+        ports.set(9100, .helper(serverID: "this-mac", version: "2.0.0"))
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "running") { supervisor.running != nil }
+        XCTAssertEqual(supervisor.running?.owner, .other)
+        await supervisor.stop()
+        XCTAssertTrue(launcher.launches.isEmpty)
+        XCTAssertEqual(launcher.stopped, 0)
+    }
+
+    func testFindsAHelperOnAnotherPortThroughItsLock() async throws {
+        try save(port: 9100)
+        ports.set(9222, .helper(serverID: "this-mac", version: "2.0.0"))
+        let lock: [String: Any] = ["pid": getpid(), "port": 9222, "server_id": "this-mac", "started_by": "terminal"]
+        try JSONSerialization.data(withJSONObject: lock).write(to: files.lock)
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "running") { supervisor.running != nil }
+        XCTAssertEqual(supervisor.running?.port, 9222)
+        XCTAssertTrue(launcher.launches.isEmpty)
+        await supervisor.stop()
+    }
+
+    func testStartsItsOwnWhenTheOtherOneIsGone() async throws {
+        try save()
+        ports.set(9100, .helper(serverID: "this-mac", version: "2.0.0"))
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "attached") { supervisor.running?.owner == .other }
+        ports.set(9100, .nobody)
+        try await wait(for: "own helper") { supervisor.running?.owner == .app }
+        XCTAssertEqual(launcher.launches.count, 1)
+        await supervisor.stop()
+    }
+
+    func testStartsAgainAfterACrash() async throws {
+        try save()
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "running") { supervisor.running != nil }
+        launcher.last?.end(9)
+        try await wait(for: "second start") { self.launcher.launches.count == 2 && supervisor.running != nil }
+        await supervisor.stop()
+    }
+
+    func testCountsCrashesThatFollowEachOther() async throws {
+        try save()
+        launcher.endsAtOnce = 1
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "several tries") {
+            if case let .restarting(count) = supervisor.state { return count >= 4 }
+            return false
+        }
+        launcher.endsAtOnce = nil
+        try await wait(for: "running in the end") { supervisor.running != nil }
+        await supervisor.stop()
+    }
+
+    func testStopsAHelperThatNeverAnswers() async throws {
+        try save()
+        launcher.answers = false
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "given up") { self.launcher.stopped >= 1 }
+        await supervisor.stop()
+    }
+
+    func testSaysWhenThePortIsTakenAndTakesAnother() async throws {
+        try save(port: 9100)
+        ports.set(9100, .somethingElse)
+        ports.set(9101, .somethingElse)
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "port taken") { supervisor.state == .portTaken(port: 9100, free: 9102) }
+        XCTAssertTrue(launcher.launches.isEmpty)
+        supervisor.start(newPort: 9102)
+        try await wait(for: "running") { supervisor.running?.port == 9102 }
+        XCTAssertEqual(launcher.launches, [.init(port: 9102, savePort: true)])
+        await supervisor.stop()
+    }
+
+    func testAnotherMacsHelperIsSomethingElse() async throws {
+        try save(port: 9100, serverID: "this-mac")
+        ports.set(9100, .helper(serverID: "another-mac", version: "2.0.0"))
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "port taken") { supervisor.state == .portTaken(port: 9100, free: 9101) }
+        await supervisor.stop()
+    }
+
+    func testDamagedSettingsAreLeftAlone() async throws {
+        try Data("{ broken".utf8).write(to: files.settings)
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "damaged") { supervisor.state == .damagedSettings }
+        XCTAssertTrue(launcher.launches.isEmpty)
+        XCTAssertEqual(try String(contentsOf: files.settings, encoding: .utf8), "{ broken")
+        await supervisor.stop()
+    }
+
+    func testRefusalsFromTheHelperItself() async throws {
+        try save()
+        launcher.endsAtOnce = HelperExit.portInUse
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "port taken") { supervisor.state == .portTaken(port: 9100, free: 9101) }
+        launcher.endsAtOnce = HelperExit.damagedSettings
+        supervisor.start()
+        try await wait(for: "damaged") { supervisor.state == .damagedSettings }
+        await supervisor.stop()
+    }
+
+    func testSettingsForTheConnection() throws {
+        try save(port: 9100)
+        let saved = try XCTUnwrap(SavedSettings.read(from: files.settings, environment: [:]))
+        XCTAssertEqual(saved.connection(port: 9100).normalizedLANURL, "http://127.0.0.1:9100")
+        XCTAssertEqual(saved.connection(port: 9100).serverID, "this-mac")
+        XCTAssertTrue(saved.connection(port: 9100).isConfigured)
+        XCTAssertEqual(try SavedSettings.read(from: files.settings, environment: ["HYPERGRAVITY_PORT": "9300"])?.port, 9300)
+        XCTAssertNil(try SavedSettings.read(from: folder.appending(path: "none.json"), environment: [:]))
+    }
+
+    func testTheLockOfADeadProcessCountsForNothing() throws {
+        let ended = Process()
+        ended.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try ended.run()
+        ended.waitUntilExit()
+        let lock: [String: Any] = ["pid": ended.processIdentifier, "port": 9222]
+        try JSONSerialization.data(withJSONObject: lock).write(to: files.lock)
+        XCTAssertNil(HelperLock.read(from: files.lock))
+    }
+
+    func testEnvironmentLeavesOutWhatWouldMisleadPython() async throws {
+        let clean = HelperEnvironment.clean([
+            "PATH": "/usr/bin", "HOME": "/there", "PYTHONPATH": "/x", "PYTHONHOME": "/y",
+            "DYLD_INSERT_LIBRARIES": "/z", "VIRTUAL_ENV": "/v", "HYPERGRAVITY_DB": "/db",
+        ])
+        XCTAssertEqual(clean, ["PATH": "/usr/bin", "HOME": "/there", "HYPERGRAVITY_DB": "/db"])
+    }
+
+    func testPathComesFromTheLoginShell() async throws {
+        let base = ["HOME": folder.path, "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin"]
+        try Data("export PATH=\"$HOME/my tools:$PATH\"\necho hello\n".utf8).write(to: folder.appending(path: ".zshrc"))
+        let path = await HelperEnvironment.loginPath(base)
+        XCTAssertTrue(path?.hasPrefix("\(folder.path)/my tools:") == true, path ?? "none")
+    }
+
+    func testAShellThatHangsIsNotWaitedFor() async throws {
+        try Data("sleep 30\n".utf8).write(to: folder.appending(path: ".zshrc"))
+        let start = ContinuousClock.now
+        let path = await HelperEnvironment.loginPath(
+            ["HOME": folder.path, "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin"], timeout: .milliseconds(400)
+        )
+        XCTAssertNil(path)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+    }
+}
+
+// MARK: - Stand-ins
+
+private final class FakePorts: PortAsking, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [Int: PortAnswer] = [:]
+
+    func set(_ port: Int, _ answer: PortAnswer) { lock.withLock { answers[port] = answer } }
+    private func answer(_ port: Int) -> PortAnswer { lock.withLock { answers[port] ?? .nobody } }
+
+    func ask(port: Int) async -> PortAnswer { answer(port) }
+    func freePort(after port: Int) async -> Int? { ((port + 1)...(port + 50)).first { answer($0) == .nobody } }
+}
+
+private final class FakeLauncher: HelperLaunching, @unchecked Sendable {
+    struct Launch: Equatable { let port: Int; let savePort: Bool }
+
+    var ports: FakePorts!
+    var launches: [Launch] = []
+    var last: FakeHelper?
+    var stopped = 0
+    var answers = true
+    var endsAtOnce: Int32?
+
+    @MainActor
+    func launch(port: Int, savePort: Bool) async throws -> any RunningHelper {
+        launches.append(Launch(port: port, savePort: savePort))
+        let helper = FakeHelper()
+        helper.onEnd = { [ports] in ports?.set(port, .nobody) }
+        helper.onStop = { [weak self] in self?.stopped += 1 }
+        last = helper
+        if let endsAtOnce {
+            helper.end(endsAtOnce)
+        } else if answers {
+            ports.set(port, .helper(serverID: "this-mac", version: "2.0.0"))
+        }
+        return helper
+    }
+}
+
+private final class FakeHelper: RunningHelper, @unchecked Sendable {
+    let pid: pid_t = 0
+    var onEnd: () -> Void = {}
+    var onStop: () -> Void = {}
+    private let exit = ExitCode()
+
+    func end(_ code: Int32) {
+        onEnd()
+        exit.set(code)
+    }
+
+    func waitForExit() async -> Int32 { await exit.value() }
+
+    func stop() async {
+        onStop()
+        end(0)
+    }
+}
