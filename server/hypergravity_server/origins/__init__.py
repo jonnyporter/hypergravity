@@ -186,7 +186,10 @@ class Origins:
             earlier.away.append((n, size, id, j if is_sure else _NOWHERE))
             self._journal.correct(put[f].edit, earlier)
         self._cut[session] = [*self._cut.get(session, []), *(replace(block, edit=id, step=step) for block in gone)][-60:]
-        self._put[session] = [*put, *(replace(block, edit=id, step=step) for block in came)][-60:]
+        # What was changed by hand was there before the step that found it, so the step did not put it there.
+        if kind == STEP:
+            put += (replace(block, edit=id, step=step) for block in came)
+        self._put[session] = put[-60:]
 
     def landed(self, session: str, commit: str, checks: object = None) -> None:
         """The steps of the session that were in no commit yet are in this one. `checks` are a few small facts,
@@ -330,7 +333,8 @@ def _reason_for(trails: list[Trail], text: list[bytes], n: int) -> tuple[Trail, 
             above = (i for i in range(n - 1, -1, -1) if text[i].strip() and indent(text[i]) <= indent(text[n]))
             friends = [i for i in [next(above, None)] if i is not None]
         else:
-            friends = [i for i in full if i < n][-1:] + [i for i in full if i > n][:1]
+            friends = []
+        friends = friends or [i for i in full if i < n][-1:] + [i for i in full if i > n][:1]
         if not friends or any(not trails[i] or trails[i][-1][:2] == trails[n][-1][:2] for i in friends):
             return trails[n], False
     near = sorted((i for i in full if i != n and trails[i]), key=lambda i: abs(i - n))

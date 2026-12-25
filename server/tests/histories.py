@@ -426,7 +426,8 @@ class World:
         if not path:
             return None
         names = Counter(name for row in tree[path].rows for name in set(re.findall(r"[A-Za-z_]\w{2,}", row.text)))
-        defined = {name for row in tree[path].rows for name in re.findall(r"^\s*(?:def |class |for )?(\w+)(?: =|\(| in )", row.text)}
+        defined = {name for row in tree[path].rows for some in re.findall(r"^\s*(?:(?:def|class) (\w+)|for (\w+) in |(\w+) = )", row.text)
+                   for name in some}  # fmt: skip
         fits = sorted(name for name, count in names.items() if 2 <= count <= 25 and name in defined and name not in _KEYWORDS)
         if not fits:
             return None

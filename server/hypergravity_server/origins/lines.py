@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from difflib import SequenceMatcher
 from hashlib import blake2b
 from itertools import accumulate, chain
@@ -56,7 +56,11 @@ def telling(line: bytes) -> int:
     """How much there is in it by which it can be known again: the words that not every program has, and one more
     if it is a longer line."""
     words = list(filter(_is_word, _TOKEN.findall(line[:_LONGEST])))
-    return sum(len(word) > 2 for word in set(words) - _COMMON) + (len(words) > 3)
+    return len(_rare(words)) + (len(words) > 3)
+
+
+def _rare(words: Iterable[bytes]) -> set[bytes]:
+    return {word for word in words if len(word) > 2} - _COMMON
 
 
 def closes(line: bytes) -> bool:
@@ -273,7 +277,7 @@ def match(changes: Sequence[tuple[object, Hunk]], whole: Callable[[object], tupl
         best: dict[int, tuple[int, int]] = {}
         for (i, k), count in shared.items():
             size = sum(map(_is_word, old[i])) + sum(map(_is_word, new[k]))
-            if links[k] is None and 4 * count >= size and count > best.get(k, (0, 0))[0]:
+            if links[k] is None and 4 * count >= size and count > best.get(k, (0, 0))[0] and _rare(old[i]) & _rare(new[k]):
                 best[k] = count, i
         for k, (_, i) in best.items():
             links[k] = i, False
