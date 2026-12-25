@@ -161,7 +161,9 @@ enum StepWords {
     static func shortCommand(_ command: String) -> String {
         let lines = command.split(whereSeparator: \.isNewline).map(String.init)
         var line = (lines.first ?? command).trimmingCharacters(in: .whitespaces)
-        if line.hasPrefix("cd "), let range = line.range(of: "&& ") {
+        // Only a plain change of folder goes. Anything else in front of the && stays in sight.
+        if line.hasPrefix("cd "), let range = line.range(of: "&& "),
+           !line[..<range.lowerBound].contains(where: { ";|&`$()<>".contains($0) }) {
             line = String(line[range.upperBound...])
         }
         return lines.count > 1 ? line + " …" : line
