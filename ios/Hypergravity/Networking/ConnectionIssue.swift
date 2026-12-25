@@ -86,9 +86,9 @@ enum ConnectionIssue: Equatable, Sendable {
         case let .macUnreachable(_, hasRemoteRoute, hasWormhole, onLocalNetwork):
             if !onLocalNetwork {
                 if hasWormhole {
-                    return "Check that your Mac is awake and running Hypergravity so its Wormhole tunnel stays online."
+                    return "Check that your Mac is awake and running Hypergravity so its Wormhole E2EE tunnel stays online."
                 }
-                return "Check that Tailscale is connected on this device and that your Mac is awake."
+                return "You’re on cellular. Join the same Wi-Fi as your Mac, or scan a Wormhole E2EE QR code from your Mac."
             }
             if hasRemoteRoute {
                 return "Check that your Mac is awake and that Hypergravity is running on it."
@@ -131,7 +131,7 @@ enum ConnectionIssue: Equatable, Sendable {
     }
 
     var pairingActionTitle: String {
-        if case .needsLocalNetwork = self { return "Add Tailscale" }
+        if case .needsLocalNetwork = self { return "Scan Wormhole QR" }
         return "Pair Again"
     }
 }

@@ -9,7 +9,6 @@ struct PairingView: View {
 
     @State private var macName: String = ""
     @State private var lanURL: String = ""
-    @State private var tailscaleURL: String = ""
     @State private var wormholeURL: String = ""
     @State private var wormholeRoomID: String = ""
     @State private var wormholeKey: String = ""
@@ -101,7 +100,6 @@ struct PairingView: View {
                 if let cfg = appState.connectionConfig {
                     macName = cfg.macName
                     lanURL = cfg.lanURL
-                    tailscaleURL = cfg.tailscaleURL ?? ""
                     wormholeURL = cfg.wormholeURL ?? ""
                     wormholeRoomID = cfg.wormholeRoomID ?? ""
                     wormholeKey = cfg.wormholeKey ?? ""
@@ -242,7 +240,7 @@ struct PairingView: View {
         .cosmicGlassCard(cornerRadius: 20, elevated: true)
     }
 
-    // MARK: - Collapsible Manual LAN / Tailscale Card
+    // MARK: - Collapsible Manual LAN / Wormhole Card
 
     private var manualConfigDisclosureCard: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -262,7 +260,7 @@ struct PairingView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Manual LAN / Tailscale / Wormhole")
+                        Text("Manual LAN / Wormhole")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(HGTheme.textPrimary)
                         Text("Inspect or edit endpoints, Wormhole E2EE, and token")
@@ -289,12 +287,6 @@ struct PairingView: View {
                         label: "LAN URL",
                         placeholder: "http://192.168.1.24:8765",
                         text: $lanURL,
-                        keyboard: .URL
-                    )
-                    fieldGroup(
-                        label: "Tailscale URL (Optional)",
-                        placeholder: "http://100.x.y.z:8765",
-                        text: $tailscaleURL,
                         keyboard: .URL
                     )
 
@@ -471,7 +463,6 @@ struct PairingView: View {
 
     private var canConnect: Bool {
         let hasURL = !lanURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            !tailscaleURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
             !wormholeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasToken = !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return hasURL && hasToken
@@ -481,7 +472,6 @@ struct PairingView: View {
         if let parsed = ConnectionConfig.parsePairingURI(payload) {
             macName = parsed.macName
             lanURL = parsed.lanURL
-            tailscaleURL = parsed.tailscaleURL ?? ""
             wormholeURL = parsed.wormholeURL ?? ""
             wormholeRoomID = parsed.wormholeRoomID ?? ""
             wormholeKey = parsed.wormholeKey ?? ""
@@ -500,7 +490,6 @@ struct PairingView: View {
         statusMessage = nil
 
         let trimmedLAN = lanURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedTS = tailscaleURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedWH = wormholeURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedRoom = wormholeRoomID.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedKey = wormholeKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -514,17 +503,6 @@ struct PairingView: View {
             cleanedLAN = validLAN
         } else {
             cleanedLAN = ""
-        }
-
-        let cleanedTS: String?
-        if !trimmedTS.isEmpty {
-            guard let validTS = ConnectionConfig.validatedBaseURL(trimmedTS) else {
-                errorMessage = "Invalid Tailscale URL. Use http(s)://host:port (bracket IPv6 like [fd00::1]:8765)."
-                return
-            }
-            cleanedTS = validTS
-        } else {
-            cleanedTS = nil
         }
 
         let cleanedWH: String?
@@ -553,8 +531,8 @@ struct PairingView: View {
             cleanedKey = nil
         }
 
-        guard !cleanedLAN.isEmpty || cleanedTS != nil || cleanedWH != nil else {
-            errorMessage = "Enter a valid LAN, Tailscale, or Wormhole E2EE endpoint."
+        guard !cleanedLAN.isEmpty || cleanedWH != nil else {
+            errorMessage = "Enter a valid LAN or Wormhole E2EE endpoint."
             return
         }
 
@@ -566,7 +544,6 @@ struct PairingView: View {
         let effectiveServerID: String?
         if let existing = appState.connectionConfig,
            existing.normalizedLANURL == cleanedLAN,
-           existing.normalizedTailscaleURL == cleanedTS,
            existing.normalizedWormholeURL == cleanedWH,
            existing.wormholeRoomID == cleanedRoom {
             effectiveServerID = serverID ?? existing.serverID
@@ -574,19 +551,12 @@ struct PairingView: View {
             effectiveServerID = serverID
         }
 
-        let initialRoute: ActiveRoute
-        if !cleanedLAN.isEmpty {
-            initialRoute = .lan
-        } else if cleanedTS != nil {
-            initialRoute = .tailscale
-        } else {
-            initialRoute = .wormhole
-        }
+        let initialRoute: ActiveRoute = !cleanedLAN.isEmpty ? .lan : .wormhole
 
         let config = ConnectionConfig(
             macName: macName.isEmpty ? "My Mac" : macName,
             lanURL: cleanedLAN,
-            tailscaleURL: cleanedTS,
+            tailscaleURL: nil,
             wormholeURL: cleanedWH,
             wormholeRoomID: cleanedRoom,
             wormholeKey: cleanedKey,

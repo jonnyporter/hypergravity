@@ -3,6 +3,7 @@ import SwiftUI
 struct SessionListView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var tipJar: TipJarManager
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var navPath: [SessionSummary] = []
     @State private var showWorkspacePicker: Bool = false
@@ -214,6 +215,11 @@ struct SessionListView: View {
                 navPath.removeAll()
                 showWorkspacePicker = false
                 showSettingsSheet = false
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active, appState.isPaired {
+                    Task { await appState.refreshAll() }
+                }
             }
         }
     }

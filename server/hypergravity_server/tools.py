@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import stat
 import sys
 import tempfile
@@ -1441,11 +1442,46 @@ def write_file(workspace_path: str | Path, path: str, content: str) -> str:
     return commit_file_mutation(preview.mutation_plan)
 
 
+_sandbox_probe_cache: bool | None = None
+
+
+def _probe_sandbox_exec() -> bool:
+    """Actually try sandbox-exec: mere presence is not enough.
+
+    On some hosts (e.g. inside an agent/CI sandbox, or with SIP
+    restrictions) the binary exists but `sandbox_apply` fails with
+    'Operation not permitted' (exit 71), which would make every
+    run_command fail instantly. Probe once and cache the result.
+    """
+    global _sandbox_probe_cache
+    if _sandbox_probe_cache is not None:
+        return _sandbox_probe_cache
+    try:
+        result = subprocess.run(
+            [
+                "/usr/bin/sandbox-exec",
+                "-p",
+                "(version 1) (allow default)",
+                "/bin/true",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        _sandbox_probe_cache = result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        _sandbox_probe_cache = False
+    return _sandbox_probe_cache
+
+
 def is_shell_sandbox_enabled() -> bool:
+    if os.environ.get("HYPERGRAVITY_DISABLE_SANDBOX", "") == "1":
+        return False
     return (
         sys.platform == "darwin"
         and Path("/usr/bin/sandbox-exec").is_file()
-        and os.environ.get("HYPERGRAVITY_DISABLE_SANDBOX", "") != "1"
+        and _probe_sandbox_exec()
     )
 
 

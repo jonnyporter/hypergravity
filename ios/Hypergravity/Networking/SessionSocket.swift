@@ -70,6 +70,9 @@ final class SessionSocket: ObservableObject {
     private var connectionGeneration = 0
     private var eventClock: UInt64 = 0
     private var awaitingPongSince: Date?
+    private var lastEventReceivedAt: Date = Date()
+    private var backgroundedAt: Date?
+    private var activeHistoryFetchCount: Int = 0
     private var activeLoadModelID: String?
     private var approvalMessageIDs: [String: String] = [:]
     private var questionMessageIDs: [String: String] = [:]
@@ -164,14 +167,66 @@ final class SessionSocket: ObservableObject {
 
     // MARK: - Lifecycle (M02)
 
+    private func tearDownActiveTransport() {
+        connectTask?.cancel()
+        connectTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        receiveTask?.cancel()
+        receiveTask = nil
+        webSocketTask?.cancel(with: .goingAway, reason: nil)
+        webSocketTask = nil
+        closeActiveWormholeChannel()
+        awaitingPongSince = nil
+    }
+
+    func handleBackground() {
+        backgroundedAt = Date()
+    }
+
+    func handleForegroundResume() async {
+        guard isAttached, !needsManualRetry else { return }
+        let elapsed = backgroundedAt.map { Date().timeIntervalSince($0) } ?? 0
+        backgroundedAt = nil
+
+        if elapsed > 3.0 || !connectionState.isConnected || !hasActiveTransport {
+            // Tear down possibly-frozen iOS background socket/channel cleanly and reconnect
+            // immediately without waiting for the heartbeat ping timeout.
+            tearDownActiveTransport()
+            reconnectAttempt = 0
+            shouldStayConnected = true
+            connectionState = .connecting
+            connectionGeneration += 1
+            let generation = connectionGeneration
+            let task = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    if self.connectionGeneration == generation {
+                        self.connectTask = nil
+                    }
+                }
+                await self.openSocket(generation: generation)
+                guard !Task.isCancelled,
+                      self.connectionGeneration == generation,
+                      self.shouldStayConnected else {
+                    return
+                }
+                await self.loadHistory(generation: generation)
+            }
+            connectTask = task
+            await task.value
+        } else {
+            await refreshHistoryNow()
+        }
+    }
+
     /// Drops whatever state the connection is in and connects again now, for when the network
     /// has changed, the app has returned to the foreground, or someone tapped Retry.
     func reconnectNow() {
         guard isAttached else { return }
-        reconnectTask?.cancel()
-        reconnectTask = nil
-        connectTask?.cancel()
-        connectTask = nil
+        tearDownActiveTransport()
         reconnectAttempt = 0
         connectionState = .connecting
         start()
@@ -207,6 +262,9 @@ final class SessionSocket: ObservableObject {
     func disconnect() {
         isAttached = false
         shouldStayConnected = false
+        backgroundedAt = nil
+        activeHistoryFetchCount = 0
+        isLoadingHistory = false
         connectionGeneration += 1
         connectTask?.cancel()
         connectTask = nil
@@ -239,15 +297,42 @@ final class SessionSocket: ObservableObject {
         await loadHistory(generation: generation)
     }
 
+    func refreshHistoryNow() async {
+        guard isAttached else { return }
+        let generation = connectionGeneration
+        let clockBeforeFetch = eventClock
+        beginHistoryFetch()
+        defer { endHistoryFetch() }
+
+        do {
+            let detail = try await apiClient.fetchSessionDetail(id: sessionID)
+            guard !Task.isCancelled, isAttached else { return }
+            applySessionDetail(detail, clockBeforeFetch: clockBeforeFetch)
+        } catch {
+            guard !error.isCancellation, isAttached else { return }
+            if let apiError = error as? APIError, apiError.isTerminalAuthOrNotFound {
+                stopOnTerminalError(apiError)
+            } else if generation == connectionGeneration {
+                connectionError = error
+            }
+        }
+    }
+
+    private func beginHistoryFetch() {
+        activeHistoryFetchCount += 1
+        isLoadingHistory = true
+    }
+
+    private func endHistoryFetch() {
+        activeHistoryFetchCount = max(0, activeHistoryFetchCount - 1)
+        isLoadingHistory = activeHistoryFetchCount > 0
+    }
+
     private func loadHistory(generation: Int) async {
         guard generation == connectionGeneration, shouldStayConnected else { return }
         let clockBeforeFetch = eventClock
-        isLoadingHistory = true
-        defer {
-            if self.connectionGeneration == generation {
-                self.isLoadingHistory = false
-            }
-        }
+        beginHistoryFetch()
+        defer { endHistoryFetch() }
 
         do {
             let detail = try await apiClient.fetchSessionDetail(id: sessionID)
@@ -257,55 +342,7 @@ final class SessionSocket: ObservableObject {
                 return
             }
 
-            if eventClock == clockBeforeFetch {
-                // No live socket events arrived during the fetch: install authoritative snapshot cleanly.
-                messages = detail.messages
-                pendingApprovals = detail.pendingApprovals
-                pendingQuestions = detail.pendingQuestions
-                queuedSteers = detail.queuedSteers
-                cancellingSteerIDs = cancellingSteerIDs.filter { id in
-                    detail.queuedSteers.contains(where: { $0.id == id })
-                }
-                rebuildOwnershipMaps(from: detail.messages)
-                planSteps = detail.session.planSteps
-                if let focus = detail.session.currentFocus,
-                   !focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    currentFocus = focus
-                } else {
-                    currentFocus = nil
-                }
-
-                // Derive authoritative agentState from SessionDetail.activeState & isActive (H15).
-                if detail.activeState.isActive {
-                    agentState = detail.activeState
-                } else if !pendingApprovals.isEmpty {
-                    agentState = .waitingApproval
-                } else if !pendingQuestions.isEmpty {
-                    agentState = .waitingAnswer
-                } else if detail.isActive {
-                    agentState = .thinking
-                } else {
-                    agentState = .idle
-                    statusDetail = nil
-                }
-            } else {
-                // Newer live events arrived while REST snapshot was in flight:
-                // merge missing historical messages without clobbering live state (H15).
-                mergeHistoricalMessages(detail.messages)
-                if planSteps.isEmpty && !detail.session.planSteps.isEmpty {
-                    planSteps = detail.session.planSteps
-                }
-                if currentFocus == nil,
-                   let focus = detail.session.currentFocus,
-                   !focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    currentFocus = focus
-                }
-            }
-
-            onSessionUpdated?(detail.session)
-            onPendingApprovalsChanged?(!pendingApprovals.isEmpty)
-            onPendingQuestionsChanged?(!pendingQuestions.isEmpty)
-            connectionError = nil
+            applySessionDetail(detail, clockBeforeFetch: clockBeforeFetch)
         } catch {
             guard !error.isCancellation, generation == connectionGeneration else { return }
             if let apiError = error as? APIError, apiError.isTerminalAuthOrNotFound {
@@ -316,14 +353,174 @@ final class SessionSocket: ObservableObject {
         }
     }
 
+    private func applySessionDetail(_ detail: SessionDetail, clockBeforeFetch: UInt64) {
+        mergeHistoricalMessages(detail.messages)
+
+        if eventClock == clockBeforeFetch {
+            // No live socket events arrived during the fetch: install authoritative snapshot state.
+            pendingApprovals = detail.pendingApprovals
+            pendingQuestions = detail.pendingQuestions
+            queuedSteers = detail.queuedSteers
+            cancellingSteerIDs = cancellingSteerIDs.filter { id in
+                detail.queuedSteers.contains(where: { $0.id == id })
+            }
+            planSteps = detail.session.planSteps
+            if let focus = detail.session.currentFocus,
+               !focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                currentFocus = focus
+            } else {
+                currentFocus = nil
+            }
+
+            // Derive authoritative agentState from SessionDetail.activeState & isActive (H15).
+            if detail.activeState.isActive {
+                agentState = detail.activeState
+            } else if !pendingApprovals.isEmpty {
+                agentState = .waitingApproval
+            } else if !pendingQuestions.isEmpty {
+                agentState = .waitingAnswer
+            } else if detail.isActive {
+                agentState = .thinking
+            } else {
+                agentState = .idle
+                statusDetail = nil
+            }
+            if agentState != .loadingModel && modelLoadProgress != nil {
+                modelLoadProgress = nil
+                activeLoadModelID = nil
+            }
+        } else {
+            // Newer live events arrived while REST snapshot was in flight:
+            // preserve live state while backfilling plan/focus if still empty (H15).
+            if planSteps.isEmpty && !detail.session.planSteps.isEmpty {
+                planSteps = detail.session.planSteps
+            }
+            if currentFocus == nil,
+               let focus = detail.session.currentFocus,
+               !focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                currentFocus = focus
+            }
+        }
+
+        rebuildOwnershipMaps(from: messages)
+        onSessionUpdated?(detail.session)
+        onPendingApprovalsChanged?(!pendingApprovals.isEmpty)
+        onPendingQuestionsChanged?(!pendingQuestions.isEmpty)
+        connectionError = nil
+    }
+
     private func mergeHistoricalMessages(_ fetched: [ChatMessage]) {
         guard !fetched.isEmpty else { return }
-        let existingIDs = Set(messages.map(\.id))
-        let missing = fetched.filter { !existingIDs.contains($0.id) }
-        guard !missing.isEmpty else { return }
-        // Historical messages precede live-streamed messages.
-        messages = missing + messages
-        rebuildOwnershipMaps(from: messages)
+
+        let localByID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        let fetchedIDs = Set(fetched.map(\.id))
+
+        var merged: [ChatMessage] = []
+        merged.reserveCapacity(max(fetched.count, messages.count))
+
+        // Authoritative server order (SQLite seq ASC) is always the base order.
+        for serverMsg in fetched {
+            if let localMsg = localByID[serverMsg.id] {
+                merged.append(mergeMessage(server: serverMsg, local: localMsg))
+            } else {
+                merged.append(serverMsg)
+            }
+        }
+
+        // Append (never prepend) any brand-new live messages not yet in the REST snapshot.
+        for localMsg in messages where !fetchedIDs.contains(localMsg.id) {
+            merged.append(localMsg)
+        }
+
+        if merged != messages {
+            messages = merged
+            rebuildOwnershipMaps(from: messages)
+            streamRevision += 1
+        } else {
+            rebuildOwnershipMaps(from: messages)
+        }
+    }
+
+    private func mergeMessage(server: ChatMessage, local: ChatMessage) -> ChatMessage {
+        var result = server
+
+        if local.content.count > result.content.count {
+            result.content = local.content
+        }
+        let localReasoningCount = local.reasoningContent?.count ?? 0
+        let serverReasoningCount = result.reasoningContent?.count ?? 0
+        if localReasoningCount > serverReasoningCount {
+            result.reasoningContent = local.reasoningContent
+        }
+        if local.imageDataURLs.count > result.imageDataURLs.count {
+            result.imageDataURLs = local.imageDataURLs
+        }
+
+        if !local.toolCalls.isEmpty {
+            let localToolsByID = Dictionary(local.toolCalls.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            let serverToolIDs = Set(result.toolCalls.map(\.id))
+
+            var mergedTools: [ToolCallItem] = []
+            mergedTools.reserveCapacity(max(result.toolCalls.count, local.toolCalls.count))
+
+            for serverTool in result.toolCalls {
+                if let localTool = localToolsByID[serverTool.id] {
+                    mergedTools.append(mergeToolCall(server: serverTool, local: localTool))
+                } else {
+                    mergedTools.append(serverTool)
+                }
+            }
+
+            for localTool in local.toolCalls where !serverToolIDs.contains(localTool.id) {
+                mergedTools.append(localTool)
+            }
+
+            result.toolCalls = mergedTools
+        }
+
+        return result
+    }
+
+    private func mergeToolCall(server: ToolCallItem, local: ToolCallItem) -> ToolCallItem {
+        let serverRank = toolStatusRank(server.status)
+        let localRank = toolStatusRank(local.status)
+
+        var result: ToolCallItem
+        if localRank > serverRank {
+            result = local
+            if result.diffPreview == nil { result.diffPreview = server.diffPreview }
+            if result.approvalID == nil { result.approvalID = server.approvalID }
+            if result.questionID == nil { result.questionID = server.questionID }
+            if (server.output?.count ?? 0) > (result.output?.count ?? 0) {
+                result.output = server.output
+            }
+            if server.argumentsJSON.count > result.argumentsJSON.count {
+                result.argumentsJSON = server.argumentsJSON
+            }
+        } else {
+            result = server
+            if result.diffPreview == nil { result.diffPreview = local.diffPreview }
+            if result.approvalID == nil { result.approvalID = local.approvalID }
+            if result.questionID == nil { result.questionID = local.questionID }
+            if localRank == serverRank && (local.output?.count ?? 0) > (result.output?.count ?? 0) {
+                result.output = local.output
+            }
+            if local.argumentsJSON.count > result.argumentsJSON.count {
+                result.argumentsJSON = local.argumentsJSON
+            }
+        }
+        return result
+    }
+
+    private func toolStatusRank(_ status: ToolCallStatus) -> Int {
+        switch status {
+        case .pendingApproval, .waitingAnswer:
+            return 0
+        case .running:
+            return 1
+        case .completed, .rejected, .error:
+            return 2
+        }
     }
 
     private func rebuildOwnershipMaps(from msgs: [ChatMessage]) {
@@ -476,7 +673,9 @@ final class SessionSocket: ObservableObject {
                     }
                     connectionState = .connected
                     reconnectAttempt = 0
-                    awaitingPongSince = Date()
+                    let now = Date()
+                    awaitingPongSince = now
+                    lastEventReceivedAt = now
                     connectionError = nil
                     startReceiveLoop(for: task, generation: generation)
                     startHeartbeat(generation: generation)
@@ -586,7 +785,9 @@ final class SessionSocket: ObservableObject {
             wormholeChannelID = channelID
             connectionState = .connected
             reconnectAttempt = 0
-            awaitingPongSince = Date()
+            let now = Date()
+            awaitingPongSince = now
+            lastEventReceivedAt = now
             connectionError = nil
             startHeartbeat(generation: generation)
             return .connected
@@ -632,6 +833,7 @@ final class SessionSocket: ObservableObject {
             return
         }
         awaitingPongSince = nil
+        lastEventReceivedAt = Date()
         handleIncomingData(data)
     }
 
@@ -679,6 +881,7 @@ final class SessionSocket: ObservableObject {
                         break
                     }
                     self.awaitingPongSince = nil
+                    self.lastEventReceivedAt = Date()
                     switch message {
                     case let .string(text):
                         if let data = text.data(using: .utf8) {
@@ -724,6 +927,13 @@ final class SessionSocket: ObservableObject {
                         task: self.webSocketTask
                     )
                     break
+                }
+
+                // Staleness safety net: pull latest history when active and quiet for >10s.
+                if self.agentState.isActive && Date().timeIntervalSince(self.lastEventReceivedAt) > 10 {
+                    Task { [weak self] in
+                        await self?.refreshHistoryNow()
+                    }
                 }
 
                 self.awaitingPongSince = Date()
@@ -1069,6 +1279,7 @@ final class SessionSocket: ObservableObject {
     // MARK: - Event Handling
 
     private func handleIncomingData(_ data: Data) {
+        lastEventReceivedAt = Date()
         guard let event = try? decoder.decode(ServerEvent.self, from: data) else {
             return
         }

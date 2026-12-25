@@ -193,7 +193,7 @@ final class AppState: ObservableObject {
                 return "You’re offline. Connect to the same network as your Mac and try again."
             }
             if network?.hasLocalLink == false {
-                return "No answer from that address. On cellular, use a Wormhole E2EE QR code or a Tailscale address."
+                return "No answer from your Mac. On cellular, scan a Wormhole E2EE QR code from your Mac."
             }
             return "No answer from that address. Check that Hypergravity is running on your Mac, that both devices share a network, and that Local Network access is on in Settings."
         case .unauthorized:

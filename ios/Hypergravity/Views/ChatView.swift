@@ -4,6 +4,7 @@ import PhotosUI
 struct ChatView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var tipJar: TipJarManager
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var socket: SessionSocket
 
     let apiClient: APIClient
@@ -29,6 +30,7 @@ struct ChatView: View {
     @State private var pendingModelSwitch: (modelID: String, contextLength: Int)? = nil
     @State private var expandedReasoningIDs: Set<String> = []
     @State private var shockwaveTrigger: Int = 0
+    @State private var activityStartedAt: Date? = nil
     @FocusState private var isComposerFocused: Bool
 
     init(session: SessionSummary, apiClient: APIClient) {
@@ -122,6 +124,12 @@ struct ChatView: View {
                                 }
                             }
 
+                            if shouldShowLiveActivityCard {
+                                liveActivityCard
+                                    .id("LIVE_ACTIVITY_CARD")
+                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            }
+
                             Color.clear
                                 .frame(height: 1)
                                 .id("BOTTOM_ANCHOR")
@@ -129,6 +137,9 @@ struct ChatView: View {
                         .padding(.horizontal, 14)
                         .padding(.top, 12)
                         .padding(.bottom, 18)
+                    }
+                    .refreshable {
+                        await socket.refreshHistoryNow()
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .onChange(of: socket.streamRevision) { _, _ in
@@ -139,6 +150,20 @@ struct ChatView: View {
                     .onChange(of: socket.messages.count) { _, _ in
                         withAnimation(.easeOut(duration: 0.18)) {
                             proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                        }
+                    }
+                    .onChange(of: shouldShowLiveActivityCard) { _, isVisible in
+                        if isVisible {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                            }
+                        }
+                    }
+                    .onChange(of: socket.agentState) { _, newState in
+                        if newState.isActive {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                            }
                         }
                     }
                     .onChange(of: scrollToToolAnchorID) { _, targetID in
@@ -268,8 +293,21 @@ struct ChatView: View {
         .onChange(of: appState.networkGeneration) { _, _ in
             socket.reconnectNow()
         }
-        .onChange(of: socket.agentState) { _, newState in
-            if newState == .idle {
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .background:
+                socket.handleBackground()
+            case .active:
+                Task { await socket.handleForegroundResume() }
+            default:
+                break
+            }
+        }
+        .onChange(of: socket.agentState) { oldState, newState in
+            if newState.isActive && (!oldState.isActive || activityStartedAt == nil) {
+                activityStartedAt = Date()
+            } else if newState == .idle {
+                activityStartedAt = nil
                 evaluateTipPromptIfIdle()
             }
         }
@@ -748,6 +786,121 @@ struct ChatView: View {
             cornerRadius: 13,
             highlightColor: isStreamingReasoning ? HGTheme.violet.opacity(0.65) : nil
         )
+    }
+
+    // MARK: - Live Activity Indicator
+
+    private var shouldShowLiveActivityCard: Bool {
+        socket.agentState.isActive || (socket.isLoadingHistory && !socket.messages.isEmpty)
+    }
+
+    private var liveActivityHeadline: String {
+        if socket.agentState.isActive {
+            if let detail = socket.statusDetail?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !detail.isEmpty {
+                return detail
+            }
+            switch socket.agentState {
+            case .loadingModel:
+                return "Loading model on Mac..."
+            case .thinking:
+                return "Thinking on your Mac..."
+            case .streaming:
+                return "Streaming response..."
+            case .runningTool:
+                return "Running tool on Mac..."
+            case .waitingApproval:
+                return "Waiting for your approval"
+            case .waitingAnswer:
+                return "Waiting for your answer"
+            case .idle:
+                return "Working on your Mac..."
+            }
+        }
+        return "Syncing latest messages..."
+    }
+
+    private var liveActivityTint: Color {
+        guard socket.agentState.isActive else { return HGTheme.cyan }
+        switch socket.agentState {
+        case .thinking:
+            return HGTheme.violet
+        case .loadingModel, .streaming, .runningTool:
+            return HGTheme.cyan
+        case .waitingApproval, .waitingAnswer:
+            return HGTheme.amberGold
+        case .idle:
+            return HGTheme.accent
+        }
+    }
+
+    private var liveActivityCard: some View {
+        let focusSubtitle: String? = {
+            guard let focus = socket.currentFocus?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !focus.isEmpty,
+                  focus != liveActivityHeadline else {
+                return nil
+            }
+            return focus
+        }()
+
+        return HStack(alignment: .center, spacing: 10) {
+            BlackHoleView(
+                mode: socket.agentState.isActive ? currentBlackHoleMode : .thinking,
+                size: 22,
+                isOccluded: isSheetOccluding
+            )
+            .clipShape(Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(liveActivityHeadline)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(HGTheme.textPrimary)
+                    .lineLimit(2)
+
+                if let focusSubtitle {
+                    Text(focusSubtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(HGTheme.textSecondary)
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            if socket.agentState.isActive, let startedAt = activityStartedAt {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(formattedElapsedTime(since: startedAt, now: context.date))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(liveActivityTint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(liveActivityTint.opacity(0.14), in: Capsule())
+                        .overlay(
+                            Capsule().stroke(liveActivityTint.opacity(0.32), lineWidth: 0.75)
+                        )
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .cosmicGlassCard(
+            cornerRadius: 15,
+            elevated: true,
+            highlightColor: liveActivityTint.opacity(0.6)
+        )
+        .animation(.easeInOut(duration: 0.2), value: socket.agentState)
+    }
+
+    private func formattedElapsedTime(since start: Date, now: Date) -> String {
+        let totalSeconds = max(0, Int(now.timeIntervalSince(start)))
+        let minutes = totalSeconds / 60
+        let seconds = totalSeconds % 60
+        if minutes > 0 {
+            return String(format: "%dm %02ds", minutes, seconds)
+        }
+        return "\(seconds)s"
     }
 
     // MARK: - Sticky Pending Question & Approval Banners
@@ -1302,6 +1455,7 @@ struct ChatView: View {
         attachedImageDataURLs = []
         isComposerFocused = false
         shockwaveTrigger += 1
+        activityStartedAt = Date()
 
         Task {
             let sent = await socket.sendMessage(content: text, images: images)
