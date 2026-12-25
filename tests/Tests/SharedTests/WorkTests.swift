@@ -174,6 +174,9 @@ struct WorkFactTests {
         #expect(bad("clash") == ["clash"])
         #expect(bad("lost") == ["main"])
         #expect(bad("checked") == [])
+        // Nobody has to do anything yet about work that is not in main either.
+        #expect(bad("checked_other") == [])
+        #expect(WorkFact.all(Made.work("checked_other")).first { $0.id == "clash" }?.tone == .strong)
     }
 
     @Test func aFolderWithoutGitOnlyCountsFiles() {

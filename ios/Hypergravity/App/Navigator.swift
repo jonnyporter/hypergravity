@@ -78,6 +78,13 @@ final class Navigator: ObservableObject {
         path = Array(path[...index])
     }
 
+    /// Leads to the message box, with the start of a message in it if it is empty.
+    func ask(_ start: String, in chat: ChatModel) {
+        if chat.draft.isEmpty { chat.draft = start }
+        chat.wantsTyping = true
+        back(to: { $0 == .chat(chat) })
+    }
+
     /// Carries out a step of a session, or leads to where someone has to look first.
     func take(_ step: Work.Step, in chat: ChatModel) {
         switch WorkSteps.place(of: step, in: chat.work) {

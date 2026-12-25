@@ -54,11 +54,7 @@ struct ChangesScreen: View {
                 if let answer, answer.isGitRepo {
                     if !answer.files.isEmpty {
                         HStack(spacing: 12) {
-                            Button("Ask agent") {
-                                if chat.draft.isEmpty { chat.draft = "About these changes: " }
-                                chat.wantsTyping = true
-                                navigator.back(to: { $0 == .chat(chat) })
-                            }
+                            Button(ChoiceWords.askAgent) { navigator.ask(ChoiceWords.aboutChanges, in: chat) }
                             .buttonStyle(.pill(.outlined))
                             Button("Commit") { navigator.open(.chatCommit(chat)) }.buttonStyle(.pill())
                         }

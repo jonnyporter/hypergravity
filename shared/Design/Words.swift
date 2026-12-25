@@ -44,6 +44,17 @@ extension ModelInfo {
 enum ChoiceWords {
     static let ownCopy = "Work in a separate copy"
     static let ownCopyNote = "Uses a separate folder and Git branch. Your files stay untouched until you merge."
+
+    static let askAgent = "Ask agent"
+    static let aboutChanges = "About these changes: "
+    // words: draft
+    static func aboutLost(_ branch: String) -> String { "About the lines missing from \(branch): " }
+
+    /// In the empty message box. While the agent waits for a yes or an answer, that is given above
+    /// the box, so the box does not speak of its work then.
+    static func prompt(isWorking: Bool, isWaiting: Bool) -> String {
+        isWorking && !isWaiting ? "Queue or steer while working" : "Message the agent"
+    }
 }
 
 /// Choices for a session that the Mac has not confirmed yet.

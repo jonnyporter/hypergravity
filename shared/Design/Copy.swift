@@ -25,6 +25,13 @@ enum Copy {
         /// agent goes on without it. Longest: 10.
         static let refuse = "Deny"
 
+        // words: draft
+        /// Where: on the Mac the tip of the button "Always here" beside `allow`, on the page with
+        /// the whole command one quiet line below it, and VoiceOver on both. When: the agent asks
+        /// to run a command. From then on exactly this command runs in this project without
+        /// asking, and nothing else does. Longest: 70.
+        static let alwaysNote = "Always here allows exactly this command in this project from now on."
+
         /// Where: a button. When: the agent asked a question and waits. On the iPhone it opens
         /// the page with the question, on the Mac it sends what was chosen or typed. Longest: 14.
         static let answer = "Answer"
@@ -483,8 +490,8 @@ enum Copy {
         /// Where: the same. When: its name is not known. Longest: 30.
         static let someone = "Other changes"
 
-        /// Where: one quiet sentence at the end. When: the clash is with the main branch, and the
-        /// button "Sort it out" stands below. Says what that button does: the agent of this
+        /// Where: the sentence below the title. When: the clash is with the main branch, and the
+        /// button "Resolve clash" stands on the screen. Says what that button does: the agent of this
         /// session gets both versions and what each of them wanted, takes in what is new in the
         /// branch, and changes the lines so that both work. Longest: 180.
         static func fixNote(_ branch: String) -> String {

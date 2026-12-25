@@ -17,6 +17,20 @@ extension Work {
         default: return nil
         }
     }
+
+    /// What the page about a place offers. `others` stand on the screen already, in the row above
+    /// the message box, and nothing stands there twice.
+    func steps(on place: WorkPlace, besides others: Set<Action> = []) -> [Step] {
+        let own: Set<Action>
+        switch place {
+        case .changes: own = []
+        case .checks: own = [.fixChecks]
+        case .clash: own = [.fixClash]
+        // What stands in the way belongs here as well, so that nobody has to look for the next step.
+        case .main: own = [.land, .stop, .pullRequest, .openRequest, .push, .cleanUp, .fixClash, .showClash, .fixChecks, .showChecks]
+        }
+        return steps.filter { step in step.action.map { own.contains($0) && !others.contains($0) } ?? false }
+    }
 }
 
 /// One of the four facts about the work of a session.
@@ -86,7 +100,8 @@ struct WorkFact: Equatable, Identifiable, Sendable {
         switch clash.state {
         case .none: return WorkFact(id: "clash", words: .text(Copy.Fact.noClash))
         case .looking: return WorkFact(id: "clash", words: .text(Copy.Fact.looksForClashes), isOpen: true)
-        case .lines: return fact(.bad, Copy.Fact.clash, orElse: Copy.Fact.someClash)
+        // With other work nobody has to do anything yet. Whoever is merged second takes it in.
+        case .lines: return fact(clash.first(.lines)?.isMain == false ? .strong : .bad, Copy.Fact.clash, orElse: Copy.Fact.someClash)
         case .sameFile: return fact(.quiet, Copy.Fact.sameFile, orElse: Copy.Fact.someFile)
         }
     }

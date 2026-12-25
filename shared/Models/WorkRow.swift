@@ -56,6 +56,9 @@ struct WorkRow: Equatable, Sendable {
     /// It is at something, so the row keeps to one line and its height.
     var isWorking: Bool { mark == .working }
 
+    /// What it offers right now.
+    var actions: Set<Work.Action> { Set(([next].compactMap { $0 } + also).compactMap(\.action)) }
+
     /// Leaves out what only leads to a page that is open already.
     mutating func leaveOut(_ place: WorkPlace, of work: Work?) {
         func leads(_ choice: Choice) -> Bool {

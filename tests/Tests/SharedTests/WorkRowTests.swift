@@ -210,6 +210,23 @@ struct WorkRowTests {
         #expect(changed.also.map(\.action) == [.goBack])
     }
 
+    @Test func nothingStandsTwiceOnTheScreen() throws {
+        func offered(_ name: String, _ place: WorkPlace, besides others: Set<Work.Action> = []) -> [Work.Action?] {
+            Made.work(name).steps(on: place, besides: others).map(\.action)
+        }
+        #expect(offered("checks_failed", .checks) == [.fixChecks])
+        #expect(offered("checks_failed", .main) == [.fixChecks, .showChecks])
+        #expect(offered("clash", .clash) == [.fixClash])
+        #expect(offered("in_main", .main) == [.cleanUp, .push])
+        #expect(offered("landing", .main) == [.stop])
+        #expect(offered("checked", .changes).isEmpty)
+        // Beside the row nothing of that is left, except what only leads to another page.
+        for (name, place) in [("checks_failed", WorkPlace.checks), ("clash", .clash), ("in_main", .main), ("landing", .main), ("checked", .main)] {
+            let row = try #require(row(Made.work(name)))
+            #expect(offered(name, place, besides: row.actions).isEmpty, "\(name)")
+        }
+    }
+
     @Test func theSentenceLeadsToWhereMoreIsSaid() {
         #expect(Made.work("checks_failed").opens == .checks)
         #expect(Made.work("landing").opens == .main)

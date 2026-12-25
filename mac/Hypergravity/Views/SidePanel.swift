@@ -62,6 +62,7 @@ struct SidePanel: View {
         // The window has one filled button. Where the panel covers the conversation, nobody sees
         // the one above the message box.
         let isQuiet = !covers && now.row?.filled != nil
+        let elsewhere = covers ? [] : now.row?.actions ?? []
         let take: (Work.Step) -> Void = { window.take($0, now, in: conversation, app) }
         switch window.side ?? .changes {
         case .changes:
@@ -72,18 +73,18 @@ struct SidePanel: View {
         case .checks:
             ChecksView(
                 checks: conversation.checks, work: now.work, project: session.workspaceName, path: session.copyOf ?? session.workspacePath,
-                isQuiet: isQuiet, running: steps.running, onStep: take
+                isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
             )
         case .clash:
             ClashView(
                 clash: conversation.clash, work: now.work, ourName: "\(session.title), \(app.name(session.worker))",
-                isQuiet: isQuiet, running: steps.running, onStep: take
+                isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
             )
         case .main:
             if let work = now.work {
                 MainView(
                     main: conversation.main, work: work, path: session.copyOf ?? session.workspacePath, isOwnCopy: session.isInCopy,
-                    isQuiet: isQuiet, running: steps.running, onStep: take
+                    isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
                 )
             }
         case .plan: PlanPage(steps: Standing.plan(session, socket), isWorking: socket.agentState.isActive)

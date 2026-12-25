@@ -50,8 +50,8 @@ struct WorkScreen: View {
         case .main:
             if let work = chat.work {
                 MainView(
-                    main: chat.main, work: work, path: path, isOwnCopy: session.isInCopy,
-                    running: chat.steps.running, onStep: take
+                    main: chat.main, work: work, path: path, isOwnCopy: session.isInCopy, running: chat.steps.running,
+                    onAsk: { navigator.ask(ChoiceWords.aboutLost(work.main?.branch ?? "main"), in: chat) }, onStep: take
                 )
             } else {
                 Spacer(minLength: 0)

@@ -10,7 +10,12 @@ struct MainView: View {
     var isOwnCopy = false
     /// The filled button of the screen stands somewhere else.
     var isQuiet = false
+    /// What stands on the screen already.
+    var elsewhere: Set<Work.Action> = []
     var running: Work.Action?
+    /// Leads to the message box with the start of a message about the missing lines. `nil` where
+    /// the box stands beside this page.
+    var onAsk: (() -> Void)?
     let onStep: (Work.Step) -> Void
 
     var body: some View {
@@ -122,9 +127,7 @@ struct MainView: View {
     /// Everything the session offers right now that has to do with the way into main.
     @ViewBuilder
     private var buttons: some View {
-        // What stands in the way belongs here as well, so that nobody has to look for the next step.
-        let mine: [Work.Action] = [.land, .stop, .pullRequest, .openRequest, .push, .cleanUp, .fixClash, .showClash, .fixChecks, .showChecks]
-        let steps = work.steps.filter { step in step.action.map(mine.contains) ?? false }
+        let steps = work.steps(on: .main, besides: elsewhere)
         let main = steps.first { [.land, .stop, .fixClash, .fixChecks].contains($0.action) }
         let others = steps.filter { $0 != main }
         if !steps.isEmpty {
@@ -134,6 +137,8 @@ struct MainView: View {
                 if let main { button(main).mainButton(isFilled: main.action != .stop && !main.isQuiet && !isQuiet) }
             }
             .disabled(running != nil)
+        } else if work.main?.state == .lost, let onAsk {
+            WorkButtons {} main: { Button(ChoiceWords.askAgent, action: onAsk).mainButton(isFilled: false) }
         }
     }
 

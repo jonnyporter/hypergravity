@@ -9,6 +9,8 @@ struct ClashView: View {
     let ourName: String
     /// The filled button of the screen stands somewhere else.
     var isQuiet = false
+    /// What stands on the screen already.
+    var elsewhere: Set<Work.Action> = []
     var running: Work.Action?
     let onStep: (Work.Step) -> Void
 
@@ -21,20 +23,12 @@ struct ClashView: View {
                 if others.count > 1 { sides(others, other, branch) }
                 if let other, let detail = clash.detail {
                     let words = ClashWords(detail, with: other, branch: branch)
-                    WorkHead(title: words.title, note: other.kind == .lines ? nil : words.note)
+                    WorkHead(title: words.title, note: words.note)
                     ForEach(words.files.filter { !$0.places.isEmpty }) { file in
                         ClashFile(file: file, ourName: ourName, otherName: other.label(branch)).padding(.top, 20)
                     }
                     let whole = words.files.filter(\.places.isEmpty)
                     if !whole.isEmpty { list(whole, note: other.kind == .lines ? Copy.Clash.wholeNote : nil) }
-                    if other.kind == .lines, let note = words.note {
-                        Text(note)
-                            .type(Sized.row)
-                            .foregroundStyle(HG.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, Sized.side)
-                            .padding(.top, 20)
-                    }
                 } else {
                     WorkHead(title: other == nil ? Copy.Clash.gone : Copy.Clash.looking)
                 }
@@ -42,7 +36,7 @@ struct ClashView: View {
         } foot: {
             VStack(alignment: .leading, spacing: 12) {
                 if let problem = clash.problem { WorkProblem(text: problem) }
-                if other?.isMain == true, let fix = work?.offers(.fixClash) {
+                if other?.isMain == true, let fix = work?.steps(on: .clash, besides: elsewhere).first {
                     WorkButtons {} main: {
                         Button(fix.title) { onStep(fix) }.mainButton(isFilled: !isQuiet).disabled(running != nil)
                     }
@@ -128,7 +122,7 @@ private struct ClashPlace: View {
     @State private var width: CGFloat = 0
 
     var body: some View {
-        ScrollView(.horizontal) {
+        Sideways {
             VStack(alignment: .leading, spacing: 12) {
                 if !place.above.isEmpty { lines(place.above) }
                 part(Copy.Clash.before, place.base, place.base.isEmpty ? Copy.Clash.bothAdded : nil)
@@ -139,7 +133,6 @@ private struct ClashPlace: View {
             .padding(.top, 4)
             .padding(.bottom, 14)
         }
-        .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             GeometryReader { proxy in

@@ -10,6 +10,8 @@ struct ChecksView: View {
     let path: String
     /// The filled button of the screen stands somewhere else.
     var isQuiet = false
+    /// What stands on the screen already.
+    var elsewhere: Set<Work.Action> = []
     /// The step that is being carried out.
     var running: Work.Action?
     let onStep: (Work.Step) -> Void
@@ -245,15 +247,20 @@ struct ChecksView: View {
                     WorkButtons {} main: { again.mainButton(isFilled: false) }
                 }
             case .waiting, .running:
-                WorkButtons {} main: {
-                    Button(Copy.Checks.stop) { Task { await checks.stop() } }.mainButton(isFilled: false).disabled(checks.isSending)
+                // The same word above the message box can also stop the agent.
+                if work?.reason != .checking || !elsewhere.contains(.stop) {
+                    WorkButtons {} main: {
+                        Button(Copy.Checks.stop) { Task { await checks.stop() } }.mainButton(isFilled: false).disabled(checks.isSending)
+                    }
                 }
             case .notRun, .old:
-                WorkButtons {} main: {
-                    Button(Copy.Checks.run) { Task { await checks.run() } }.mainButton(isFilled: !isQuiet).disabled(checks.isSending)
+                if !elsewhere.contains(.check) {
+                    WorkButtons {} main: {
+                        Button(Copy.Checks.run) { Task { await checks.run() } }.mainButton(isFilled: !isQuiet).disabled(checks.isSending)
+                    }
                 }
             case .stopped, .passed, .failed:
-                if words.stage == .failed, let fix = work?.offers(.fixChecks) {
+                if words.stage == .failed, let fix = work?.steps(on: .checks, besides: elsewhere).first {
                     WorkButtons { again } main: {
                         Button(fix.title) { onStep(fix) }.mainButton(isFilled: !isQuiet).disabled(running != nil)
                     }
