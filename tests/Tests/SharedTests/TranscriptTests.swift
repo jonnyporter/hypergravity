@@ -339,6 +339,46 @@ struct TranscriptTests {
 
         #expect(Transcript.reason(for: approval, in: messages) == "Updating the parser to handle empty input.")
     }
+
+    @Test func reasonDoesNotComeFromAnEarlierChange() {
+        let approval = makeApproval(toolCallID: "tc2", toolName: "run_command")
+        let messages = [
+            makeMessage(
+                id: "a1",
+                role: .assistant,
+                content: "The parser needs a check for empty input.",
+                toolCalls: [makeTool(id: "tc1", name: "edit_file", status: .completed)]
+            ),
+            makeMessage(id: "t1", role: .tool, content: "ok"),
+            makeMessage(
+                id: "a2",
+                role: .assistant,
+                toolCalls: [makeTool(id: "tc2", name: "run_command", status: .pendingApproval)]
+            ),
+        ]
+
+        #expect(Transcript.reason(for: approval, in: messages) == nil)
+    }
+
+    @Test func reasonIsFoundBeforeALook() {
+        let approval = makeApproval(toolCallID: "tc2", toolName: "edit_file")
+        let messages = [
+            makeMessage(
+                id: "a1",
+                role: .assistant,
+                content: "The parser needs a check for empty input.",
+                toolCalls: [makeTool(id: "tc1", name: "read_file", status: .completed)]
+            ),
+            makeMessage(id: "t1", role: .tool, content: "let x = 1"),
+            makeMessage(
+                id: "a2",
+                role: .assistant,
+                toolCalls: [makeTool(id: "tc2", name: "edit_file", status: .pendingApproval)]
+            ),
+        ]
+
+        #expect(Transcript.reason(for: approval, in: messages) == "The parser needs a check for empty input.")
+    }
 }
 
 struct PlanProgressTests {
