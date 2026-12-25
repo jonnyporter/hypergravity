@@ -10,10 +10,13 @@ struct FilesPage: View {
     var body: some View {
         if let files = app.files {
             if let path = window.file {
-                FilePage(work: files.work(FileKey(place: .session(session.id), path: path)), files: files, folder: session.workspacePath) {
-                    window.file = nil
+                FilePage(work: files.work(FileKey(place: .session(session.id), path: path), asText: window.isAsText), files: files, folder: session.workspacePath) {
+                    // From the text of a file with keys back to its names, from there to the list.
+                    if window.isAsText { window.isAsText = false } else { window.file = nil }
+                } onText: { line in
+                    window.openFile(path, FileTarget(line: line), isAsText: true)
                 }
-                .id(path)
+                .id(window.isAsText ? path + "\n" : path)
             } else {
                 FileList(files: files, place: .session(session.id), folder: session.workspacePath)
             }
@@ -31,6 +34,8 @@ struct FilePage: View {
     let folder: String
     /// Leads to the list. A window of its own has none.
     var onBack: (() -> Void)?
+    /// Shows a file with keys as it is.
+    var onText: (Int?) -> Void = { _ in }
 
     /// So many letters of a line are in sight where the window has the room.
     private static let columns = 100
@@ -40,7 +45,7 @@ struct FilePage: View {
             FileHead(work: work, folder: folder, onBack: onBack)
             if work.asksForLine, let text = work.text { LineField(work: work, count: text.lines.count) }
             FileNotices(work: work, onClose: onBack)
-            FileText.Page(work: work, folder: folder, palette: ColorStore.shared.palette)
+            FileText.Page(work: work, files: files, folder: folder, palette: ColorStore.shared.palette, onText: onText)
         }
         .onAppear {
             files.show(work)
@@ -76,9 +81,14 @@ struct FileWindow: View {
 
     private final class Holder { weak var window: NSWindow? }
     @State private var holder = Holder()
+    @State private var isAsText = false
 
     var body: some View {
-        FilePage(work: work, files: files, folder: folder)
+        FilePage(work: isAsText ? files.work(work.key, asText: true) : work, files: files, folder: folder, onBack: isAsText ? { isAsText = false } : nil) { line in
+            files.work(work.key, asText: true).target = FileTarget(line: line)
+            isAsText = true
+        }
+            .id(isAsText)
             .frame(minWidth: 420, maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
             .ignoresSafeArea()
             .windowLife { [holder] in holder.window = $0 }
@@ -223,9 +233,12 @@ extension FileText {
     /// The text itself, or why there is none.
     struct Page: View {
         let work: FileWork
+        let files: OpenFiles
         let folder: String
         /// Given from outside, so that other colours are seen at once.
         let palette: Palette
+        /// Shows a file with keys as it is.
+        let onText: (Int?) -> Void
 
         var body: some View {
             switch work.phase {
@@ -240,6 +253,10 @@ extension FileText {
                         file: text, look: CodeLook.of(work.key.path, palette), isEditable: work.canType, label: Copy.Files.textOf(work.key.name),
                         place: work.place, target: work.target
                     ) { work.save() } onClose: { work.place = $0 }
+                } else if work.file?.kind == .env {
+                    EnvPage(env: files.env(work.key.place), files: files, only: work.key.path) { _, line in onText(line) }
+                } else if work.file?.kind == .secret {
+                    Words(text: Copy.Env.secretFile) { Button(Copy.Env.showText) { onText(nil) } }
                 } else if work.file?.kind == .picture {
                     Picture(path: (folder as NSString).appendingPathComponent(work.key.path))
                 } else {

@@ -17,6 +17,11 @@ extension Image {
 
 enum Clipboard {
     static func copy(_ text: String) { UIPasteboard.general.string = text }
+
+    /// A key: it stays on this device and is gone after a minute.
+    static func copySecret(_ text: String) {
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 60)])
+    }
 }
 #else
 import AppKit
@@ -37,6 +42,31 @@ enum Clipboard {
     static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Where a key of ours is, and how often that clipboard had changed then.
+    @MainActor private static var secret: (board: NSPasteboard, count: Int)?
+
+    /// A key: apps that keep what was copied leave it out, it does not go to other devices, and it
+    /// is taken back after a minute.
+    @MainActor static func copySecret(_ text: String, to board: NSPasteboard = .general) {
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] { item.setString("", forType: .init(mark)) }
+        board.prepareForNewContents(with: .currentHostOnly)
+        board.writeObjects([item])
+        let count = board.changeCount
+        secret = (board, count)
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            if secret?.count == count { takeBack() }
+        }
+    }
+
+    /// Also when the app quits before the minute is over.
+    @MainActor static func takeBack() {
+        if let secret, secret.count == secret.board.changeCount { secret.board.clearContents() }
+        secret = nil
     }
 }
 #endif

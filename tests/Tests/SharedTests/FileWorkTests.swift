@@ -16,7 +16,7 @@ final class OpenPage {
     init(_ text: String, drafts: FileDrafts? = nil, helper: MadeUpFiles? = nil, _ change: (inout MadeUpFiles.File) -> Void = { _ in }) async {
         Editor.prepare
         self.helper = helper ?? MadeUpFiles([Self.key: MadeUpFiles.file(text, change)])
-        files = OpenFiles(self.helper, drafts: drafts, pause: .milliseconds(4)) { _ in Editor.look(false) }
+        files = OpenFiles(self.helper, MadeUpEnv(), drafts: drafts, pause: .milliseconds(4)) { _ in Editor.look(false) }
         work = files.work(Self.key)
         await show()
     }

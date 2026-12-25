@@ -14,7 +14,7 @@ final class WindowModel {
     }
 
     enum Side: String, CaseIterable, Sendable {
-        case changes, checks, files, plan
+        case changes, checks, files, env, plan
         /// These two have a tab only while they are open. Something else leads there.
         case clash, main
 
@@ -33,7 +33,7 @@ final class WindowModel {
             case .checks: return .checks
             case .clash: return .clash
             case .main: return .main
-            case .files, .plan: return nil
+            case .files, .env, .plan: return nil
             }
         }
 
@@ -43,6 +43,7 @@ final class WindowModel {
             case .changes: return "Changes"
             case .checks: return Copy.Checks.name
             case .files: return "Files"
+            case .env: return Copy.Env.title
             case .plan: return "Plan"
             case .clash: return Copy.Clash.name
             case .main: return Copy.Main.name(branch ?? "main")
@@ -53,7 +54,7 @@ final class WindowModel {
         static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool) -> [Side] {
             allCases.filter { side in
                 switch side {
-                case .changes, .files: return true
+                case .changes, .files, .env: return true
                 case .checks: return hasChecks || open == side
                 case .plan: return hasPlan || open == side
                 case .clash, .main: return open == side
@@ -178,6 +179,8 @@ final class WindowModel {
     var finding: Finding?
     /// Kept, so that one can go on with the next place that was found.
     var words = WordSearch()
+    /// The open file has keys, and they are shown.
+    var isAsText = false
     /// As wide as the lines of the open file need, until somebody chooses a width.
     var wantedWidth: CGFloat?
     private(set) var hasChosenWidth = false
@@ -188,10 +191,13 @@ final class WindowModel {
     }
 
     /// A file by its name, from somewhere in the window.
-    func openFile(_ path: String, _ target: FileTarget? = nil, isAlone: Bool = false) {
+    ///
+    /// - Parameter isAsText: a file with keys as it is, and not only its names.
+    func openFile(_ path: String, _ target: FileTarget? = nil, isAlone: Bool = false, isAsText: Bool = false) {
         finding = nil
         if isAlone, let sessionID { return Desk.shared.openFile(FileKey(place: .session(sessionID), path: path), target) }
         file = path
+        self.isAsText = isAsText
         self.target = target ?? FileTarget()
         open(.files)
     }

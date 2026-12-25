@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isQuitting else { return .terminateLater }
         guard mayQuit() else { return .terminateCancel }
         isQuitting = true
+        Clipboard.takeBack()
         statusItem.close()
         Task {
             await desk.app.stop()

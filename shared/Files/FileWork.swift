@@ -612,8 +612,23 @@ final class OpenFiles {
 
     @ObservationIgnored private let pause: Duration
 
-    init(_ service: any FilesService, drafts: FileDrafts? = nil, pause: Duration = FileWork.pause, look: @escaping (FileKey) -> CodeLook) {
-        (self.service, self.drafts, self.pause, self.look) = (service, drafts, pause, look)
+    @ObservationIgnored private let values: any EnvService
+
+    init(
+        _ service: any FilesService, _ values: any EnvService, drafts: FileDrafts? = nil, pause: Duration = FileWork.pause,
+        look: @escaping (FileKey) -> CodeLook
+    ) {
+        (self.service, self.values, self.drafts, self.pause, self.look) = (service, values, drafts, pause, look)
+    }
+
+    @ObservationIgnored private var envs: [FilePlace: EnvWork] = [:]
+
+    /// The names with values of a place. What was typed there stays until it is in the file.
+    func env(_ place: FilePlace) -> EnvWork {
+        if let env = envs[place] { return env }
+        let env = EnvWork(place, values)
+        envs[place] = env
+        return env
     }
 
     func work(_ key: FileKey, asText: Bool = false) -> FileWork {
@@ -622,7 +637,8 @@ final class OpenFiles {
             works.append(work)
             return work
         }
-        let work = FileWork(key, asText: asText, service: service, drafts: drafts, pause: pause) { [look] in look(key) }
+        // Keys are never written to a second place, also not to be safe.
+        let work = FileWork(key, asText: asText, service: service, drafts: asText ? nil : drafts, pause: pause) { [look] in look(key) }
         work.onVersion = { [weak self] in self?.tellWatched() }
         work.onDropped = { [weak self] in self?.lookForDropped(in: key.place) }
         works.append(work)
@@ -692,6 +708,7 @@ final class OpenFiles {
         for place in Set(works.filter { shown[$0.id] != nil }.map(\.key.place)).union(dropped.keys) { lookForDropped(in: place) }
         for work in works where shown[work.id] != nil { work.open() }
         for work in works where work.hasUnsaved { work.retry() }
+        for env in envs.values { env.retry() }
     }
 
     // MARK: Lists

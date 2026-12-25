@@ -20,7 +20,7 @@ extension Desk {
         case .nextWaiting: return !app.groups.waiting.isEmpty
         case .sidebar: return current?.isSingle == false
         case .ownWindow: return session != nil && current?.isSingle == false
-        case .rename, .delete, .showInFinder, .openTerminal, .changes, .files: return session != nil
+        case .rename, .delete, .showInFinder, .openTerminal, .changes, .files, .env: return session != nil
         case .checks: return standing?.work?.checks != nil
         case .plan: return session != nil
         case .copyDiff: return conversation?.changes?.files.isEmpty == false
@@ -41,6 +41,7 @@ extension Desk {
         case .checks: return toggle(isOpen(.checks))
         case .plan: return toggle(isOpen(.plan))
         case .files: return toggle(isOpen(.files))
+        case .env: return toggle(isOpen(.env))
         default: return command.title
         }
     }
@@ -64,6 +65,7 @@ extension Desk {
         case .checks: current?.toggle(.checks)
         case .plan: current?.toggle(.plan)
         case .files: current?.toggle(.files)
+        case .env: current?.toggle(.env)
         case .rename: if let session { current?.ask = .rename(session.id) }
         case .delete: if let session { current?.ask = .delete(session.id) }
         case .showInFinder: if let session { Outside.showInFinder(session.workspacePath) }

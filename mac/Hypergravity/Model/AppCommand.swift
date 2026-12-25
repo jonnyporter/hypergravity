@@ -8,7 +8,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
     case rename, delete, copyDiff, showInFinder, openTerminal
     case findFile, findWords, goToLine, save
     case search, nextWaiting, thisMac
-    case sidebar, changes, checks, files, plan
+    case sidebar, changes, checks, files, env, plan
     case pair, keyboard
 
     var id: String { rawValue }
@@ -27,7 +27,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
             case .sessions: return [.newSession, .openFolder, .ownWindow, .search, .nextWaiting, .rename, .delete]
             case .message: return [.send, .steerNow, .stop, .approve, .reject]
             case .files: return [.findFile, .findWords, .goToLine, .save]
-            case .window: return [.sidebar, .changes, .checks, .files, .plan, .copyDiff]
+            case .window: return [.sidebar, .changes, .checks, .files, .env, .plan, .copyDiff]
             case .more: return [.showInFinder, .openTerminal, .thisMac, .pair, .keyboard]
             }
         }
@@ -60,6 +60,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .checks: return Copy.Checks.name
         case .plan: return "Plan"
         case .files: return "Files"
+        case .env: return Copy.Env.title
         case .pair: return "Pair a phone…"
         case .keyboard: return "Keyboard shortcuts"
         }
@@ -93,6 +94,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .checks: return Copy.Checks.key
         case .plan: return "Show or hide plan"
         case .files: return "Show or hide files"
+        case .env: return Copy.Env.command
         case .pair: return "Pair a phone"
         case .keyboard: return "This page"
         }
@@ -124,6 +126,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .changes: return .init("1", modifiers: [.command, .option])
         case .plan: return .init("2", modifiers: [.command, .option])
         case .files: return .init("3", modifiers: [.command, .option])
+        case .env: return .init("5", modifiers: [.command, .option])
         case .checks: return .init("4", modifiers: [.command, .option])
         case .pair: return .init("p", modifiers: [.command, .shift])
         case .keyboard: return .init("/")

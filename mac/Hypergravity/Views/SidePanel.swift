@@ -88,6 +88,7 @@ struct SidePanel: View {
             }
         case .plan: PlanPage(steps: Standing.plan(session, socket), isWorking: socket.agentState.isActive)
         case .files: FilesPage(session: session)
+        case .env: EnvSide(session: session)
         }
     }
 

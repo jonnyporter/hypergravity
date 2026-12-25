@@ -1,0 +1,543 @@
+import SwiftUI
+
+/// The names with values of a place, one file below the other. A narrow page sets each value
+/// below its name.
+struct EnvSections: View {
+    let env: EnvWork
+    /// The only file to show, where it was opened by its name.
+    var only: String?
+    var width: CGFloat = 0
+    let onText: (String, Int?) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let place = env.env {
+                if place.canMake, only == nil, let example = place.example { MakeEnv(example: example) { env.make() } }
+                ForEach(sections(place)) { file in
+                    EnvSection(env: env, file: file, missing: place.missing.filter { $0.into == file.path }, hasTitle: only == nil, width: width, onText: onText)
+                }
+                if !env.kept.isEmpty { KeptValues(env: env) }
+                Text(Copy.Env.programs)
+                    .type(Sized.note)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Sized.side)
+                    .padding(.vertical, 20)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Also files that only miss names. And one is always there to write the first name into.
+    private func sections(_ place: EnvPlace) -> [EnvFile] {
+        var files = place.files.filter { only == nil || $0.path == only }
+        for missing in place.missing where (only == nil || missing.into == only) && !files.contains(where: { $0.path == missing.into }) {
+            files.append(EnvFile(path: missing.into))
+        }
+        if files.isEmpty, !place.canMake { files = [EnvFile(path: only ?? ".env")] }
+        return files
+    }
+}
+
+/// What was asked for and is not decided yet, or did not work. It stands above the rows, so that
+/// it is in sight wherever one has scrolled to.
+struct EnvNotices: View {
+    let env: EnvWork
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if env.env == nil, let problem = env.problem {
+                FileNotice(text: problem, isBad: true) { Button(Copy.Files.tryAgain) { env.load() } }
+            }
+            if case .stopped(let why) = env.saving {
+                FileNotice(text: why, isBad: true) { Button(Copy.Files.tryAgain) { env.retry() } }
+            }
+            if let note = env.note { FileNotice(text: note, isBad: true) { Button(Copy.Files.letGo) { env.forgetNote() } } }
+            if let new = env.replacement {
+                FileNotice(text: Copy.Env.replace(new.names.filter { !new.risky.contains($0) }, risky: new.risky)) {
+                    let isNew = new.risky.count == new.names.count
+                    Button(isNew ? Copy.Env.addButton : Copy.Env.replaceButton) { env.replace(true) }
+                    Button(isNew ? Copy.Env.leaveOut : Copy.Env.keepOld(new.names.count)) { env.replace(false) }
+                }
+            }
+        }
+    }
+}
+
+private struct MakeEnv: View {
+    let example: String
+    let onMake: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Copy.Env.none).type(Sized.strong).foregroundStyle(HG.ink)
+                Text(Copy.Env.fromExample(example)).type(Sized.note).foregroundStyle(HG.muted)
+            }
+            Button(Copy.Env.make, action: onMake).mainButton(isFilled: false)
+        }
+        .padding(Sized.side)
+    }
+}
+
+// MARK: - One file
+
+private struct EnvSection: View {
+    let env: EnvWork
+    let file: EnvFile
+    let missing: [MissingName]
+    let hasTitle: Bool
+    let width: CGFloat
+    let onText: (String, Int?) -> Void
+
+    /// As wide as the longest name, up to half the page. `nil` below a width where nobody could
+    /// read the values beside them.
+    private var nameWidth: CGFloat? {
+        guard width >= 340 else { return nil }
+        let longest = (file.names.map(\.name) + missing.map(\.name)).map(\.count).max() ?? 0
+        return min(max(CGFloat(longest) * 7.6 + 4, 110), (width - Sized.side * 2) * 0.5)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                if hasTitle {
+                    Text(verbatim: file.path).type(Sized.mono).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head).accessibilityAddTraits(.isHeader)
+                }
+                SavingWord(saving: env.saving, alsoIn: env.alsoIn)
+                if let before = env.before, before.file == file.path {
+                    Button(Copy.Files.undo) { env.undo() }.plainButton().accessibilityLabel(Copy.Env.undo(before.name))
+                }
+                Spacer(minLength: 0)
+                if !missing.isEmpty { Text(Copy.Env.missing(missing.count)).type(Sized.note).foregroundStyle(HG.accentText).fixedSize() }
+                Button(Copy.Env.asText) { onText(file.path, nil) }.plainButton()
+            }
+            .padding(.horizontal, Sized.side)
+            .frame(minHeight: Sized.rowHeight + 10)
+            if let problem = file.problem { warning(problem) }
+            if file.isInGit { warning(Copy.Env.inGit) } else if !file.isIgnored { warning(Copy.Env.goesToGit) }
+            if case .stopped(let why) = env.saving {
+                FileNotice(text: why, isBad: true) { Button(Copy.Files.tryAgain) { env.retry() } }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(file.rows) { EnvRow(env: env, row: $0, nameWidth: nameWidth) }
+                // A name that was filled in comes to the end of the file, which is right above. So
+                // nothing moves while somebody goes from one to the next.
+                ForEach(missing) { MissingRow(env: env, missing: $0, nameWidth: nameWidth) }
+                if file.problem == nil { NewNameRow(env: env, file: file.path, nameWidth: nameWidth) }
+            }
+            .disabled(!file.canWrite)
+            .padding(.horizontal, Sized.side)
+            ForEach(file.oddLines, id: \.self) { line in
+                HStack(spacing: 14) {
+                    Text(Copy.Env.oddLine(line)).type(Sized.note).foregroundStyle(HG.muted)
+                    Button(Copy.Files.look) { onText(file.path, line) }.plainButton()
+                }
+                .padding(.horizontal, Sized.side)
+            }
+        }
+        .padding(.bottom, 10)
+        .overlay(alignment: .bottom) { Rule() }
+    }
+
+    private func warning(_ text: String) -> some View {
+        Text(text).type(Sized.note).foregroundStyle(HG.bad).fixedSize(horizontal: false, vertical: true).padding(.horizontal, Sized.side).padding(.bottom, 8)
+    }
+}
+
+/// One quiet word: how it stands.
+struct SavingWord: View {
+    let saving: FileWork.Saving
+    var alsoIn = 0
+
+    var body: some View {
+        switch saving {
+        case .saved: word(alsoIn > 0 ? Copy.Env.savedToo(alsoIn) : Copy.Files.saved, HG.dim)
+        case .underWay: word(Copy.Files.saving, HG.dim)
+        case .stopped: word(Copy.Files.notSaved, HG.bad)
+        }
+    }
+
+    private func word(_ text: String, _ color: Color) -> some View { Text(text).type(Sized.note).foregroundStyle(color).fixedSize() }
+}
+
+/// A name, its value, and signs at the right.
+private struct EnvColumns<Name: View, Value: View, Signs: View>: View {
+    let nameWidth: CGFloat?
+    @ViewBuilder let name: Name
+    @ViewBuilder let value: Value
+    @ViewBuilder let signs: Signs
+
+    private var signWidth: CGFloat { Sized.sign * 2 }
+
+    var body: some View {
+        if let nameWidth {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                name.frame(width: nameWidth, alignment: .leading)
+                value.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 0) { signs }.frame(width: signWidth, alignment: .trailing)
+            }
+            .frame(minHeight: Sized.rowHeight)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                name
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    value.frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 0) { signs }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+    }
+}
+
+private struct EnvRow: View {
+    let env: EnvWork
+    let row: EnvFile.Row
+    let nameWidth: CGFloat?
+
+    var body: some View {
+        let name = row.name, visible = env.visible(row), isSecret = name.value == nil && !name.isEmpty
+        VStack(alignment: .leading, spacing: 0) {
+            if let note = name.note {
+                Text(verbatim: note).type(Sized.note).foregroundStyle(HG.dim).lineLimit(2).padding(.top, 10)
+            }
+            EnvColumns(nameWidth: nameWidth) {
+                NameText(name: name.name)
+            } value: {
+                EnvField(
+                    label: Copy.Env.value(of: name.name), visible: visible, prompt: visible == nil ? EnvField.dots : Copy.Env.empty,
+                    onPaste: { env.paste($0, into: row.file) }
+                ) { env.save(row, $0) }
+            } signs: {
+                if isSecret {
+                    SignButton(name: env.seen[row.id] == nil ? Copy.Env.show(name.name) : Copy.Env.hide(name.name)) { env.look(row) } sign: { EyeSign(isCrossed: env.seen[row.id] != nil) }
+                }
+                if visible != "" {
+                    SignButton(name: Copy.Env.copy(name.name)) { env.copy(row) } sign: {
+                        if env.copied == row.id { DoneSign() } else { CopySign() }
+                    }
+                }
+            }
+            if name.isPublic { note(Copy.Env.isPublic, HG.bad) }
+            if name.isRisky { note(Copy.Env.risky) }
+            if name.hasUnseen { note(Copy.Env.unseen, HG.bad) }
+            if name.isTwice { note(Copy.Env.twice) }
+            if !name.differsIn.isEmpty { Differs(env: env, row: row) }
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button(Copy.Env.copyName) { Clipboard.copy(name.name) }
+            Button(Copy.Env.remove) { env.remove(row) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: Copy.Env.remove) { env.remove(row) }
+    }
+
+    private func note(_ text: String, _ color: Color = HG.muted) -> some View {
+        Text(text).type(Sized.note).foregroundStyle(color).fixedSize(horizontal: false, vertical: true).padding(.bottom, 6)
+    }
+}
+
+/// Another place has another value, and which one is right only a person knows.
+private struct Differs: View {
+    let env: EnvWork
+    let row: EnvFile.Row
+
+    private static let project = "project"
+
+    var body: some View {
+        let isCopy = row.name.differsIn == [Self.project]
+        Flow(spacing: 14) {
+            Text(isCopy ? Copy.Env.projectDiffers : Copy.Env.differs(row.name.differsIn.count)).type(Sized.note).foregroundStyle(HG.muted).frame(minHeight: Sized.rowHeight)
+            HStack(spacing: 14) {
+                if isCopy { Button(Copy.Env.takeIt) { env.take(row.name.name, from: Self.project, into: row.file) } }
+                Button(Copy.Env.everywhere) { env.useEverywhere(row.name.name, in: row.file) }
+            }
+            .plainButton()
+        }
+    }
+}
+
+private struct NameText: View {
+    let name: String
+
+    var body: some View {
+        Text(verbatim: name)
+            .type(Sized.mono)
+            .foregroundStyle(HG.ink)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            #if os(macOS)
+            .help(name)
+            #endif
+    }
+}
+
+/// A value to change: a click puts the cursor into it, and leaving it saves. A hidden one stays
+/// dots until something new is typed.
+struct EnvField: View {
+    static let dots = "••••••••••••"
+
+    let label: String
+    /// `nil` is a hidden value.
+    let visible: String?
+    var prompt = ""
+    /// Many lines with names, which are no value.
+    var onPaste: ((String) -> Void)?
+    let onSave: (String) -> Void
+
+    @State private var text: String
+    @State private var isOver = false
+    @FocusState private var isTyping: Bool
+
+    init(label: String, visible: String?, prompt: String = "", onPaste: ((String) -> Void)? = nil, onSave: @escaping (String) -> Void) {
+        (self.label, self.visible, self.prompt, self.onPaste, self.onSave) = (label, visible, prompt, onPaste, onSave)
+        _text = State(initialValue: visible ?? "")
+    }
+
+    var body: some View {
+        TextField("", text: $text, prompt: Text(isTyping && visible == nil ? Copy.Env.newValue : prompt).foregroundStyle(HG.dim), axis: .vertical)
+            .textFieldStyle(.plain)
+            .lineLimit(1...8)
+            .type(Sized.mono)
+            .foregroundStyle(HG.ink)
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            .keyboardType(.asciiCapable)
+            .submitLabel(.done)
+            .onChange(of: text) { old, new in
+                // Return ends it here too. A break inside of a value can only be pasted.
+                guard new.count == old.count + 1, new.filter({ $0 != "\n" }) == old.filter({ $0 != "\n" }) else { return }
+                text = old
+                isTyping = false
+            }
+            #endif
+            .privacySensitive()
+            .focused($isTyping)
+            .onSubmit { isTyping = false }
+            #if os(macOS)
+            .onExitCommand {
+                text = visible ?? ""
+                isTyping = false
+            }
+            #endif
+            .onChange(of: isTyping) { _, isOn in if !isOn { leave() } }
+            .onChange(of: visible) { _, new in if !isTyping { text = new ?? "" } }
+            .onDisappear(perform: leave)
+            .padding(.horizontal, 8)
+            .padding(.vertical, Sized.fieldPadding)
+            .background { RoundedRectangle(cornerRadius: 7).fill(isTyping ? HG.raised : .clear) }
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(isTyping ? HG.accent : isOver ? HG.rule : .clear, lineWidth: 1) }
+            .onHover { isOver = $0 }
+            .accessibilityLabel(label)
+            .accessibilityValue(visible == nil && text.isEmpty ? Copy.Env.hidden : text)
+    }
+
+    private func leave() {
+        guard text != visible ?? "" else { return }
+        if let onPaste, EnvLines.count(text) > 1 {
+            onPaste(text)
+            text = visible ?? ""
+        } else {
+            onSave(text)
+        }
+    }
+}
+
+/// A name that something needs and nobody has set here.
+private struct MissingRow: View {
+    let env: EnvWork
+    let missing: MissingName
+    let nameWidth: CGFloat?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            EnvColumns(nameWidth: nameWidth) {
+                NameText(name: missing.name)
+            } value: {
+                EnvField(label: Copy.Env.value(of: missing.name), visible: env.changes[missing.id]?.value ?? "", prompt: Copy.Env.missing, onPaste: { env.paste($0, into: missing.into) }) { env.fill(missing, $0) }
+            } signs: {}
+            if missing.path != nil || missing.from != nil {
+                Flow(spacing: 14) {
+                    if let path = missing.path {
+                        FileLink(spot: FileSpot(path: path, line: missing.line, word: missing.name)) {
+                            Text(Copy.Env.reason((path as NSString).lastPathComponent, missing.why)).type(Sized.note).foregroundStyle(HG.accentText)
+                        }
+                        .frame(minHeight: Sized.rowHeight - 8)
+                    }
+                    if let from = missing.from {
+                        Button(from == "project" ? Copy.Env.takeFromProject : Copy.Env.takeFromCopy) { env.take(missing.name, from: from, into: missing.into) }.plainButton()
+                    }
+                }
+                .padding(.bottom, 4)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The last line: a new name, or many that were copied somewhere.
+private struct NewNameRow: View {
+    let env: EnvWork
+    let file: String
+    let nameWidth: CGFloat?
+
+    private enum Field { case name, value }
+
+    @State private var name = ""
+    @State private var value = ""
+    @FocusState private var focus: Field?
+
+    private var isWrong: Bool { !name.isEmpty && !EnvLines.isName(name) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            EnvColumns(nameWidth: nameWidth) {
+                field(Copy.Env.newName, $name, .name)
+            } value: {
+                if name.isEmpty {
+                    Text(Copy.Env.orLines).type(Sized.mono).foregroundStyle(HG.dim).padding(.horizontal, 8)
+                } else {
+                    field(Copy.Env.newValue, $value, .value).padding(.horizontal, 8)
+                }
+            } signs: {}
+            if isWrong { Text(Copy.Env.wrongName).type(Sized.note).foregroundStyle(HG.bad).padding(.bottom, 6) }
+        }
+        .onChange(of: name) { _, new in
+            // One line or many: names with their values were copied somewhere else.
+            guard let line = EnvLines.split(new) else { return }
+            if EnvLines.count(new) == 1, line.value.isEmpty {
+                // Typed by hand: after the sign comes the value.
+                name = line.name
+                focus = .value
+            } else {
+                env.paste(new, into: file)
+                name = ""
+            }
+        }
+        .onChange(of: focus) { _, new in if new == nil { finish() } }
+        .onDisappear(perform: finish)
+    }
+
+    private func field(_ title: String, _ text: Binding<String>, _ field: Field) -> some View {
+        // Both keep the breaks of what is pasted, so that many lines stay many.
+        TextField("", text: text, prompt: Text(title).foregroundStyle(HG.dim), axis: .vertical)
+            .textFieldStyle(.plain)
+            .lineLimit(1...8)
+            .type(Sized.mono)
+            .foregroundStyle(HG.ink)
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(field == .name ? .characters : .never)
+            .keyboardType(.asciiCapable)
+            #endif
+            .focused($focus, equals: field)
+            .onSubmit { focus = field == .name && !name.isEmpty && value.isEmpty ? .value : nil }
+            .padding(.vertical, Sized.fieldPadding)
+            .accessibilityLabel(title)
+    }
+
+    /// Both are there, so it is a new line of the file.
+    private func finish() {
+        guard EnvLines.isName(name), !value.isEmpty else { return }
+        env.add(name, value, to: file)
+        (name, value) = ("", "")
+    }
+}
+
+/// What agents changed there, with the way back.
+private struct KeptValues: View {
+    let env: EnvWork
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(env.kept) { old in
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(Copy.Env.changed(old.names, old.who, isGone: old.isGone)).type(Sized.row).foregroundStyle(HG.ink).fixedSize(horizontal: false, vertical: true)
+                        if let at = old.at.flatMap(TimestampFormatter.parse) {
+                            Text(at, format: .dateTime.month(.abbreviated).day().hour().minute()).type(Sized.note).foregroundStyle(HG.muted)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button(Copy.Env.restore) { env.putBack(old) }.plainButton(HG.accentText, isStrong: true)
+                }
+                .padding(.vertical, 8)
+            }
+        }
+        .padding(.horizontal, Sized.side)
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) { Rule() }
+    }
+}
+
+// MARK: - Signs
+
+private struct SignButton<Sign: View>: View {
+    let name: String
+    let action: () -> Void
+    @ViewBuilder let sign: Sign
+
+    var body: some View {
+        Button(action: action) { sign.frame(width: Sized.sign, height: Sized.rowHeight).contentShape(Rectangle()) }
+            .buttonStyle(.row)
+            .foregroundStyle(HG.muted)
+            .accessibilityLabel(name)
+            #if os(macOS)
+            .help(name)
+            #endif
+    }
+}
+
+/// Drawn like all signs of the app.
+private struct EyeSign: View {
+    let isCrossed: Bool
+
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: 5.5))
+            path.addQuadCurve(to: CGPoint(x: 16, y: 5.5), control: CGPoint(x: 8, y: -4.5))
+            path.addQuadCurve(to: CGPoint(x: 0, y: 5.5), control: CGPoint(x: 8, y: 15.5))
+            path.addEllipse(in: CGRect(x: 5.7, y: 3.2, width: 4.6, height: 4.6))
+            if isCrossed {
+                path.move(to: CGPoint(x: 2.5, y: 12))
+                path.addLine(to: CGPoint(x: 13.5, y: -1))
+            }
+        }
+        .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+        .frame(width: 16, height: 11)
+        .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+    }
+}
+
+private struct CopySign: View {
+    var body: some View {
+        Path { path in
+            path.addRoundedRect(in: CGRect(x: 4, y: 0, width: 9, height: 9), cornerSize: CGSize(width: 2, height: 2))
+            path.move(to: CGPoint(x: 2, y: 4))
+            path.addQuadCurve(to: CGPoint(x: 0, y: 6), control: CGPoint(x: 0, y: 4))
+            path.addLine(to: CGPoint(x: 0, y: 11))
+            path.addQuadCurve(to: CGPoint(x: 2, y: 13), control: CGPoint(x: 0, y: 13))
+            path.addLine(to: CGPoint(x: 7, y: 13))
+            path.addQuadCurve(to: CGPoint(x: 9, y: 11), control: CGPoint(x: 9, y: 13))
+        }
+        .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+        .frame(width: 13, height: 13)
+        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+    }
+}
+
+private struct DoneSign: View {
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: 5))
+            path.addLine(to: CGPoint(x: 4, y: 9))
+            path.addLine(to: CGPoint(x: 12, y: 0))
+        }
+        .stroke(HG.added, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        .frame(width: 12, height: 9)
+        .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+    }
+}

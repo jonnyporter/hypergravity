@@ -8,6 +8,8 @@ struct FileState: View {
 
     var body: some View {
         switch work.saving {
+        // A picture, or a file that shows only its names.
+        case _ where work.text == nil: EmptyView()
         // The question stands below, so this can stay quiet.
         case _ where work.question != nil: word(Copy.Files.notSaved, HG.muted)
         case .saved: word(Copy.Files.saved, HG.dim)

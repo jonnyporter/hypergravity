@@ -8,9 +8,10 @@ extension OpenFiles {
         let look: (FileKey) -> CodeLook = { CodeLook.of($0.path, ColorStore.shared.palette) }
         #if HG_TESTING
         if ProcessInfo.processInfo.environment["HYPERGRAVITY_MADE_UP_FILES"] != nil {
-            return OpenFiles(MadeUpFiles.example, drafts: drafts, look: look)
+            return OpenFiles(MadeUpFiles.example, MadeUpEnv.example, drafts: drafts, look: look)
         }
         #endif
-        return OpenFiles(MadeUpFiles(), drafts: drafts, look: look)
+        let calls = FilesCalls(client)
+        return OpenFiles(calls, calls, drafts: drafts, look: look)
     }
 }
