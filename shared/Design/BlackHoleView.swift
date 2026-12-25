@@ -1,0 +1,435 @@
+import simd
+import SwiftUI
+
+// MARK: - State
+
+/// What the Mac is doing. The black hole always looks the same; only its speed and a little of
+/// its brightness follow the state.
+enum BlackHoleState: Equatable, Sendable {
+    case idle
+    /// The first screen.
+    case opening
+    case loading
+    case thinking
+    case streaming
+    case running
+    case waiting
+
+    init(_ state: AgentState) {
+        switch state {
+        case .idle: self = .idle
+        case .loadingModel: self = .loading
+        case .thinking: self = .thinking
+        case .streaming: self = .streaming
+        case .runningTool: self = .running
+        case .waitingApproval, .waitingAnswer: self = .waiting
+        }
+    }
+
+    /// Advection units per second. At 3, the innermost orbit takes about 15 seconds.
+    fileprivate var speed: Double {
+        switch self {
+        case .idle: return 1.9
+        case .opening: return 2.9
+        case .waiting: return 2.4
+        case .loading: return 5.0
+        case .thinking, .running: return 6.5
+        case .streaming: return 8.5
+        }
+    }
+
+    fileprivate var brightness: Double {
+        switch self {
+        case .idle, .waiting: return 0.96
+        case .opening, .loading: return 1.0
+        case .thinking, .running: return 1.05
+        case .streaming: return 1.1
+        }
+    }
+}
+
+/// How the hole sits in its view.
+enum BlackHoleFraming: Sendable {
+    /// Free standing, dissolving toward the edge of the view.
+    case open
+    /// Cut to a circle, with a ring around it.
+    case ring
+
+    /// Half of the view's shorter side, in Schwarzschild radii.
+    fileprivate var extent: Double { self == .open ? 10.5 : 7.7 }
+    /// Where the picture starts to fade; above 1 it does not.
+    fileprivate var fadeStart: Double { self == .open ? 0.70 : 2 }
+}
+
+/// What a finger, or the pointer, does to it.
+enum BlackHoleTouch: Equatable, Sendable {
+    case none
+    /// Dragging looks around it. A tap does only what `onTap` says.
+    case turn
+    /// Dragging looks around it, a tap sends a ripple through it.
+    case turnAndRipple
+}
+
+/// The one look, the same for every black hole in the app.
+private enum BlackHoleLook {
+    static let exposure = 2.1
+    /// How strongly the disk breaks up into filaments, 0...1.
+    static let turbulence = 0.9
+    /// Camera height above the disk plane, in radians.
+    static let elevation = 0.08
+    static let roll = -0.16
+}
+
+// MARK: - Render Quality
+
+/// Cost is roughly pixels x steps x octaves, so small ones integrate far fewer steps.
+private struct BlackHoleQuality {
+    let maxSteps: Double
+    let stepScale: Double
+    let octaves: Double
+    let frameInterval: Double
+
+    init(size: CGFloat, state: BlackHoleState, isHot: Bool) {
+        switch size {
+        case ..<72:
+            maxSteps = isHot ? 30 : 44
+            stepScale = isHot ? 0.24 : 0.18
+            octaves = isHot ? 1 : 2
+            frameInterval = state == .idle ? 1.0 / 20.0 : 1.0 / 30.0
+        case ..<180:
+            maxSteps = isHot ? 44 : 72
+            stepScale = isHot ? 0.19 : 0.135
+            octaves = isHot ? 2 : 3
+            frameInterval = isHot ? 1.0 / 30.0 : 1.0 / 60.0
+        default:
+            maxSteps = isHot ? 60 : 110
+            stepScale = isHot ? 0.16 : 0.10
+            octaves = isHot ? 2 : 4
+            frameInterval = isHot ? 1.0 / 30.0 : 1.0 / 60.0
+        }
+    }
+}
+
+// MARK: - Dynamics
+
+/// Integrates everything that moves. This is deliberately not observable: `TimelineView`
+/// already produces one body evaluation per frame, and publishing from here would add more.
+@MainActor
+private final class BlackHoleDynamics {
+    struct Frame {
+        var camera: SIMD4<Float>
+        var plasma: SIMD4<Float>
+        var effects: SIMD4<Float>
+    }
+
+    /// Must match `kAdvectionCycle` in BlackHoleShader.metal.
+    private static let advectionCycle = 60.0
+    /// The shader reseeds its noise over 64 cycles, so phase can wrap here without a jump.
+    private static let phasePeriod = advectionCycle * 64
+    /// Fixed plasma phase used for still frames.
+    private static let stillPhase = 412.0
+
+    static let shockwaveDuration = 1.6
+
+    private var speed: Double?
+    private var brightness = 1.0
+    private var kelvin = Palette.warmest
+    private var phase = Double.random(in: 0..<phasePeriod)
+    private var clock = 0.0
+    private var orbit = SIMD2<Double>.zero
+    private var orbitVelocity = SIMD2<Double>.zero
+    private var lastDate: Date?
+
+    func still(state: BlackHoleState, kelvin: Double, orbit: SIMD2<Double>, framing: BlackHoleFraming) -> Frame {
+        speed = state.speed
+        brightness = state.brightness
+        self.kelvin = kelvin
+        self.orbit = orbit
+        orbitVelocity = .zero
+        lastDate = nil
+        return frame(phase: Self.stillPhase, time: 0, shockAge: -1, framing: framing)
+    }
+
+    func advance(
+        to date: Date,
+        state: BlackHoleState,
+        kelvin targetKelvin: Double,
+        orbitTarget: SIMD2<Double>,
+        isDragging: Bool,
+        shockStart: Date?,
+        framing: BlackHoleFraming
+    ) -> Frame {
+        // Clamped so that returning from a pause resumes smoothly instead of leaping ahead.
+        let dt = min(max(lastDate.map { date.timeIntervalSince($0) } ?? 0, 0), 0.1)
+
+        if lastDate == nil, speed == nil {
+            speed = state.speed
+            brightness = state.brightness
+            kelvin = targetKelvin
+        }
+        lastDate = date
+        let ease = 1 - exp(-3.2 * dt)
+        let current = (speed ?? state.speed) + (state.speed - (speed ?? state.speed)) * ease
+        speed = current
+        brightness += (state.brightness - brightness) * ease
+        kelvin += (targetKelvin - kelvin) * (1 - exp(-9 * dt))
+
+        phase = (phase + dt * current).truncatingRemainder(dividingBy: Self.phasePeriod)
+        clock = (clock + dt).truncatingRemainder(dividingBy: 3600)
+        stepOrbit(toward: orbitTarget, isDragging: isDragging, dt: dt)
+
+        var shockAge = -1.0
+        if let shockStart {
+            let age = date.timeIntervalSince(shockStart)
+            if age >= 0, age < Self.shockwaveDuration { shockAge = age }
+        }
+        return frame(phase: phase, time: clock, shockAge: shockAge, framing: framing)
+    }
+
+    /// Tight and critically damped under the finger, loose and slightly bouncy on release.
+    private func stepOrbit(toward target: SIMD2<Double>, isDragging: Bool, dt: Double) {
+        let frequency = isDragging ? 22.0 : 8.5
+        let damping = isDragging ? 1.0 : 0.52
+        var remaining = dt
+        while remaining > 1e-5 {
+            let h = min(remaining, 1.0 / 240.0)
+            let acceleration = (target - orbit) * (frequency * frequency)
+                - orbitVelocity * (2 * damping * frequency)
+            orbitVelocity += acceleration * h
+            orbit += orbitVelocity * h
+            remaining -= h
+        }
+    }
+
+    private func frame(phase: Double, time: Double, shockAge: Double, framing: BlackHoleFraming) -> Frame {
+        // A very slow drift keeps the view from feeling pinned in place.
+        let sway = time == 0 ? 0 : 0.012 * sin(time * 2 * .pi / 24)
+        return Frame(
+            camera: SIMD4(
+                Float(BlackHoleLook.elevation + orbit.y + sway),
+                Float(orbit.x),
+                Float(BlackHoleLook.roll + orbit.x * 0.10),
+                Float(framing.extent)
+            ),
+            plasma: SIMD4(
+                Float(phase),
+                Float(kelvin),
+                Float(BlackHoleLook.exposure * brightness),
+                Float(BlackHoleLook.turbulence)
+            ),
+            effects: SIMD4(Float(time), Float(shockAge), 0, Float(framing.fadeStart))
+        )
+    }
+}
+
+// MARK: - The view
+
+/// A Schwarzschild black hole, ray traced on the GPU by `hypergravityBlackHole`.
+struct BlackHoleView: View {
+    var state: BlackHoleState = .idle
+    var size: CGFloat = 180
+    var framing: BlackHoleFraming = .open
+    var touch: BlackHoleTouch = .none
+    /// Stops the ray tracing while a sheet lies over it.
+    var isCovered = false
+    /// For a hole that also leads somewhere.
+    var onTap: (() -> Void)?
+
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+
+    @State private var dynamics = BlackHoleDynamics()
+    @State private var isVisible = false
+    @State private var shockStart: Date?
+    @State private var tapCount = 0
+    @State private var drag: CGSize?
+    @State private var thermalState = ProcessInfo.processInfo.thermalState
+
+    private var isHot: Bool {
+        thermalState == .serious || thermalState == .critical
+    }
+
+    private var isPaused: Bool {
+        scenePhase != .active || reduceMotion || !isVisible || isCovered
+    }
+
+    /// 60 Hz while it is touched, 30 Hz under Low Power Mode or when the device is hot.
+    private func frameInterval(for quality: BlackHoleQuality) -> Double {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled || isHot {
+            return max(quality.frameInterval, 1.0 / 30.0)
+        }
+        if drag != nil || shockStart != nil {
+            return 1.0 / 60.0
+        }
+        return quality.frameInterval
+    }
+
+    /// Azimuth and elevation offsets, saturating so the camera never flips over the pole.
+    private var orbitTarget: SIMD2<Double> {
+        guard let drag else { return .zero }
+        return SIMD2(-1.1 * tanh(Double(drag.width) / 150), 0.85 * tanh(Double(drag.height) / 150))
+    }
+
+    var body: some View {
+        let quality = BlackHoleQuality(size: size, state: state, isHot: isHot)
+        let kelvin = HG.holeKelvin
+        TimelineView(.animation(minimumInterval: frameInterval(for: quality), paused: isPaused)) { timeline in
+            Rectangle()
+                .fill(.black)
+                .colorEffect(shader(for: frame(at: timeline.date, kelvin: kelvin), quality: quality))
+        }
+        .frame(width: size, height: size)
+        .clipShape(framing == .ring ? AnyShape(Circle()) : AnyShape(Rectangle()))
+        .overlay {
+            if touch != .none {
+                BlackHoleTouchArea(
+                    onDrag: { drag = $0 },
+                    onTap: touch == .turnAndRipple || onTap != nil ? { tapped() } : nil
+                )
+            }
+        }
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.65), trigger: tapCount)
+        .onAppear {
+            isVisible = true
+            thermalState = ProcessInfo.processInfo.thermalState
+        }
+        .onDisappear {
+            isVisible = false
+            drag = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification).receive(on: RunLoop.main)) { _ in
+            thermalState = ProcessInfo.processInfo.thermalState
+        }
+        .task(id: shockStart) {
+            guard shockStart != nil else { return }
+            try? await Task.sleep(for: .seconds(BlackHoleDynamics.shockwaveDuration))
+            guard !Task.isCancelled else { return }
+            shockStart = nil
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func tapped() {
+        onTap?()
+        guard touch == .turnAndRipple else { return }
+        tapCount += 1
+        guard !reduceMotion else { return }
+        shockStart = Date()
+    }
+
+    private func frame(at date: Date, kelvin: Double) -> BlackHoleDynamics.Frame {
+        if reduceMotion {
+            return dynamics.still(state: state, kelvin: kelvin, orbit: orbitTarget, framing: framing)
+        }
+        return dynamics.advance(
+            to: date,
+            state: state,
+            kelvin: kelvin,
+            orbitTarget: orbitTarget,
+            isDragging: drag != nil,
+            shockStart: shockStart,
+            framing: framing
+        )
+    }
+
+    private func shader(for frame: BlackHoleDynamics.Frame, quality: BlackHoleQuality) -> Shader {
+        ShaderLibrary.hypergravityBlackHole(
+            .boundingRect,
+            .vector(frame.camera),
+            .vector(frame.plasma),
+            .vector(frame.effects),
+            .float4(quality.maxSteps, quality.stepScale, quality.octaves, displayScale)
+        )
+    }
+}
+
+private extension Shader.Argument {
+    static func vector(_ v: SIMD4<Float>) -> Shader.Argument {
+        .float4(v.x, v.y, v.z, v.w)
+    }
+}
+
+// MARK: - Touch
+
+#if canImport(UIKit)
+import UIKit
+
+/// Follows a finger without taking the touch away from a list the hole stands in: both the
+/// list and the hole move. SwiftUI's own drag gesture would hold the list still.
+private struct BlackHoleTouchArea: UIViewRepresentable {
+    let onDrag: (CGSize?) -> Void
+    let onTap: (() -> Void)?
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> TouchView {
+        let view = TouchView()
+        view.backgroundColor = .clear
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan))
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = false
+        pan.delegate = context.coordinator
+        view.addGestureRecognizer(pan)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap))
+        tap.delegate = context.coordinator
+        view.addGestureRecognizer(tap)
+        context.coordinator.tapRecognizer = tap
+        return view
+    }
+
+    func updateUIView(_ view: TouchView, context: Context) {
+        context.coordinator.onDrag = onDrag
+        context.coordinator.onTap = onTap
+        context.coordinator.tapRecognizer?.isEnabled = onTap != nil
+    }
+
+    final class TouchView: UIView {
+        /// Round, like the hole.
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            let radius = min(bounds.width, bounds.height) / 2
+            return hypot(point.x - bounds.midX, point.y - bounds.midY) <= radius
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onDrag: ((CGSize?) -> Void)?
+        var onTap: (() -> Void)?
+        weak var tapRecognizer: UITapGestureRecognizer?
+
+        @objc func pan(_ recognizer: UIPanGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed:
+                // Measured in the window, since a list may move the view under the finger.
+                let translation = recognizer.translation(in: nil)
+                onDrag?(CGSize(width: translation.x, height: translation.y))
+            default:
+                onDrag?(nil)
+            }
+        }
+
+        @objc func tap() { onTap?() }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
+    }
+}
+#else
+private struct BlackHoleTouchArea: View {
+    let onDrag: (CGSize?) -> Void
+    let onTap: (() -> Void)?
+
+    var body: some View {
+        Color.clear
+            .contentShape(Circle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 4)
+                    .onChanged { onDrag($0.translation) }
+                    .onEnded { _ in onDrag(nil) }
+            )
+            .simultaneousGesture(TapGesture().onEnded { onTap?() }, including: onTap == nil ? .subviews : .all)
+    }
+}
+#endif

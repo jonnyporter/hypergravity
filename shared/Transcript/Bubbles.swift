@@ -1,0 +1,84 @@
+import SwiftUI
+
+private let bubbleShape = UnevenRoundedRectangle(
+    topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 4, topTrailingRadius: 16
+)
+
+/// Something you wrote, at the right.
+struct OwnMessage: View {
+    let text: String
+    var pictures: [String] = []
+    /// A quieter line below, for a message that was sent while it worked.
+    var note: String?
+    var maxWidth: CGFloat = 300
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if !pictures.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(pictures.enumerated()), id: \.offset) { _, picture in
+                        AttachedPicture(dataURL: picture, width: 92, height: 72)
+                    }
+                }
+            }
+            if !text.isEmpty {
+                Text(text)
+                    .type(.body)
+                    .foregroundStyle(HG.ink)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 11)
+                    .background { bubbleShape.fill(HG.accentSoft) }
+            }
+            if let note {
+                Text(note).type(.label).foregroundStyle(HG.dim)
+            }
+        }
+        .frame(maxWidth: maxWidth, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 40)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A message that waits its turn. It has a broken outline until it is on its way.
+struct QueuedMessage: View {
+    let text: String
+    var pictureCount = 0
+    /// "Next in line", or its place further back.
+    let place: String
+    var isBusy = false
+    let onSendNow: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
+                if !text.isEmpty {
+                    Text(text).type(.body).foregroundStyle(HG.ink)
+                }
+                if pictureCount > 0 {
+                    Text(pictureCount == 1 ? "1 picture" : "\(pictureCount) pictures")
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                }
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
+            .overlay {
+                bubbleShape
+                    .inset(by: 0.75)
+                    .stroke(HG.dim, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            }
+            HStack(spacing: 12) {
+                Text(place).type(.label).foregroundStyle(HG.dim)
+                Button("Send now", action: onSendNow).buttonStyle(.quiet(HG.muted, .label))
+                Button("Remove", action: onRemove).buttonStyle(.quiet(HG.muted, .label))
+            }
+            .disabled(isBusy)
+        }
+        .frame(maxWidth: 290, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 40)
+    }
+}

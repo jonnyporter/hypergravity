@@ -1,0 +1,155 @@
+import SwiftUI
+
+/// The rounded button. One filled button per screen, for the thing to do; the rest are
+/// outlined.
+struct PillButtonStyle: ButtonStyle {
+    enum Kind: Sendable { case filled, outlined }
+
+    var kind: Kind = .filled
+    /// 52 at the bottom of a screen, 48 in a row, 44 in a card.
+    var height: CGFloat = 52
+    /// Off where the button should be only as wide as its words.
+    var fillsWidth = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        PillBody(style: self, configuration: configuration)
+    }
+
+    private struct PillBody: View {
+        let style: PillButtonStyle
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: style.height / 2, style: .circular)
+            configuration.label
+                .type(style.height <= 44 && !style.fillsWidth ? .smallStrong : .button)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(style.kind == .filled ? HG.onAccent : HG.ink)
+                .padding(.horizontal, style.fillsWidth ? 12 : 16)
+                .padding(.vertical, 6)
+                .frame(maxWidth: style.fillsWidth ? .infinity : nil, minHeight: style.height)
+                .background {
+                    if style.kind == .filled {
+                        shape.fill(HG.accent)
+                    } else {
+                        shape.strokeBorder(HG.dim, lineWidth: 1)
+                    }
+                }
+                .contentShape(shape)
+                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+        }
+    }
+}
+
+/// Words that can be tapped, without a shape of their own. At least 44 points high.
+struct QuietButtonStyle: ButtonStyle {
+    var color: Color
+    var style: TypeStyle = .small
+    var alignment: Alignment = .center
+
+    func makeBody(configuration: Configuration) -> some View {
+        QuietBody(style: self, configuration: configuration)
+    }
+
+    private struct QuietBody: View {
+        let style: QuietButtonStyle
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .type(style.style)
+                .foregroundStyle(style.color)
+                .frame(minWidth: 44, minHeight: 44, alignment: style.alignment)
+                .contentShape(Rectangle())
+                .opacity(isEnabled ? (configuration.isPressed ? 0.5 : 1) : 0.4)
+        }
+    }
+}
+
+/// A whole row that can be tapped.
+struct RowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+extension ButtonStyle where Self == PillButtonStyle {
+    static func pill(_ kind: PillButtonStyle.Kind = .filled, height: CGFloat = 52, fillsWidth: Bool = true) -> PillButtonStyle {
+        PillButtonStyle(kind: kind, height: height, fillsWidth: fillsWidth)
+    }
+}
+
+extension ButtonStyle where Self == QuietButtonStyle {
+    static func quiet(_ color: Color = HG.muted, _ style: TypeStyle = .small, alignment: Alignment = .center) -> QuietButtonStyle {
+        QuietButtonStyle(color: color, style: style, alignment: alignment)
+    }
+}
+
+extension ButtonStyle where Self == RowButtonStyle {
+    static var row: RowButtonStyle { RowButtonStyle() }
+}
+
+/// Drawn, not a font symbol, so that every arrow in the app has the same line.
+struct Chevron: View {
+    enum Direction { case back, forward, down, up }
+
+    var direction: Direction = .forward
+    var width: CGFloat = 6
+    var lineWidth: CGFloat = 1.6
+
+    var body: some View {
+        let isUpright = direction == .down || direction == .up
+        let size = isUpright ? CGSize(width: width, height: width / 2) : CGSize(width: width, height: width * 2)
+        Path { path in
+            switch direction {
+            case .back:
+                path.move(to: CGPoint(x: size.width, y: 0))
+                path.addLine(to: CGPoint(x: 0, y: size.height / 2))
+                path.addLine(to: CGPoint(x: size.width, y: size.height))
+            case .forward:
+                path.move(to: .zero)
+                path.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+                path.addLine(to: CGPoint(x: 0, y: size.height))
+            case .down:
+                path.move(to: .zero)
+                path.addLine(to: CGPoint(x: size.width / 2, y: size.height))
+                path.addLine(to: CGPoint(x: size.width, y: 0))
+            case .up:
+                path.move(to: CGPoint(x: 0, y: size.height))
+                path.addLine(to: CGPoint(x: size.width / 2, y: 0))
+                path.addLine(to: CGPoint(x: size.width, y: size.height))
+            }
+        }
+        .stroke(style: StrokeStyle(lineWidth: lineWidth))
+        .frame(width: size.width, height: size.height)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The round button with a plus.
+struct PlusButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Path { path in
+                path.move(to: CGPoint(x: 7, y: 0))
+                path.addLine(to: CGPoint(x: 7, y: 14))
+                path.move(to: CGPoint(x: 0, y: 7))
+                path.addLine(to: CGPoint(x: 14, y: 7))
+            }
+            .stroke(HG.ink, lineWidth: 1.6)
+            .frame(width: 14, height: 14)
+            .frame(width: 44, height: 44)
+            .overlay { Circle().strokeBorder(HG.dim, lineWidth: 1) }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.row)
+        .accessibilityLabel(label)
+    }
+}

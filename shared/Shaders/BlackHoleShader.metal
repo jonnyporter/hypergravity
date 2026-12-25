@@ -206,8 +206,8 @@ static inline float3 geodesicAcceleration(float3 p, float h2) {
 ///
 ///  - camera:  elevation above the disk plane, azimuth, roll (radians), half-extent in r_s
 ///  - plasma:  advection phase, inner-edge temperature (K), exposure, turbulence 0...1
-///  - tint:    linear RGB, amount
-///  - effects: time (s), shockwave age (s, < 0 off), progress (< 0 off), star gain
+///  - effects: time (s), shockwave age (s, < 0 off), star gain, where the edge starts to fade
+///             (0...1 of the half width, above 1 for no fade)
 ///  - quality: max steps, step scale, noise octaves, pixels per point
 [[ stitchable ]] half4 hypergravityBlackHole(
     float2 position,
@@ -215,7 +215,6 @@ static inline float3 geodesicAcceleration(float3 p, float h2) {
     float4 bounds,
     float4 camera,
     float4 plasma,
-    float4 tint,
     float4 effects,
     float4 quality
 ) {
@@ -373,12 +372,10 @@ static inline float3 geodesicAcceleration(float3 p, float h2) {
     light += blackbody(plasma.y * 1.12 * (1.0 - 0.3 * side))
         * (ring * beaming * frontTransmittance);
 
-    // Mode tint. A luminance-preserving multiply keeps the hottest regions near white.
-    float3 tinted = light * tint.rgb / max(dot(tint.rgb, float3(0.2126, 0.7152, 0.0722)), 0.05);
-    light = mix(light, tinted, tint.w) * plasma.z;
+    light *= plasma.z;
 
     // Lensed stars: look up the sky in the direction the ray actually leaves.
-    float starGain = effects.w;
+    float starGain = effects.z;
     if (starGain > 0.0 && escaped && transmittance > 0.02) {
         // Bending picked up outside the integrated sphere, so nothing jumps at its boundary.
         float residual = 2.0 / impact;
@@ -400,36 +397,19 @@ static inline float3 geodesicAcceleration(float3 p, float h2) {
     // Filmic shoulder, then display encoding.
     float3 color = pow(1.0 - exp(-1.15 * max(light, float3(0.0))), float3(1.0 / 2.2));
 
-    // Dissolve toward the view's edge so there is never a visible rectangle.
+    // Dissolve toward the view's edge so there is never a visible rectangle. Inside a ring the
+    // ring is the edge, and the picture runs right up to it.
     float2 edge = abs(centered) / (0.5 * size);
     float aspect = max(size.x, size.y) / min(size.x, size.y);
     float power = aspect > 1.08 ? 4.0 : 2.2;
     float rim = pow(pow(edge.x, power) + pow(edge.y, power), 1.0 / power);
-    float fade = 1.0 - smoothstep(0.70, 1.0, rim);
+    float fade = effects.w > 1.0 ? 1.0 : 1.0 - smoothstep(effects.w, 1.0, rim);
 
     float alpha = max(max(color.r, max(color.g, color.b)), 1.0 - outside);
     float grain = (hash2(int2(position * quality.w)) - 0.5) / 255.0;
     color = clamp(color + grain * saturate(alpha * 8.0) * outside, float3(0.0), float3(alpha));
     color *= fade;
     alpha *= fade;
-
-    // Loading progress: a hairline orbit that fills clockwise from the top.
-    float progress = effects.z;
-    if (progress >= 0.0) {
-        float orbit = 0.86 * extent;
-        float width = max(0.9 * pixel, 0.010 * extent);
-        float band = 1.0 - smoothstep(width - pixel, width + pixel, abs(length(screen) - orbit));
-        // The angle is undefined at the exact centre, which is never on the orbit.
-        float turn = band > 0.0 ? fract(atan2(screen.x, screen.y) / kTau) : 0.0;
-        float soft = pixel / (kTau * orbit);
-        float filled = progress >= 1.0
-            ? 1.0
-            : 1.0 - smoothstep(progress - soft, progress + soft, turn);
-        float lit = band * mix(0.16, 0.95, filled);
-        float3 ink = pow(blackbody(plasma.y * 1.25), float3(1.0 / 2.2));
-        color = color * (1.0 - lit) + ink * lit;
-        alpha = alpha * (1.0 - lit) + lit;
-    }
 
     return half4(half3(color), half(alpha));
 }
