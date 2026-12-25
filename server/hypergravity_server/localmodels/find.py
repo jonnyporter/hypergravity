@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .families import HELPER, SEARCH, bits_of, other_job, params_of, quant_of
+from .families import AHEAD_RE, BY_DISTANCE, HELPER, SEARCH, bits_of, other_job, params_of, quant_of
 from .gguf import NotGguf, read_header
 
 _SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
@@ -72,6 +72,8 @@ class Found:
     owners: list[str] = field(default_factory=list)
     publisher: str = ""
     name: str = ""
+    # The model it was made from, where the file says so.
+    made_from: str = ""
     family: str = ""
     params: str = ""
     quant: str = ""
@@ -292,7 +294,20 @@ def _shape_of(layers: list[_Layer], width: int) -> dict[str, Any]:
 _STATE_BYTES = 4 * 1024 * 1024
 
 
-def _gguf_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
+def _helper_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
+    """The same for a model that guesses ahead, and for which kind of model it does that."""
+    # Some hold the last layers of the large model and still tell of all of them.
+    is_a_part = not other_job(family)
+    shape = _gguf_shape(keys, family, only_last=_number(keys.get(f"{family}.nextn_predict_layers")) if is_a_part else 0)
+    shape.pop("guesses", None)
+    # What it is given and gives back is as wide as in the large model.
+    shape["for_width"] = _number(keys.get(f"{family}.embedding_length_out")) or shape["width"]
+    if block := _number(keys.get(f"{family}.block_size")):
+        shape["ahead"] = block - 1
+    return shape
+
+
+def _gguf_shape(keys: dict[str, Any], family: str, only_last: int = 0) -> dict[str, Any]:
     def of(name: str) -> Any:
         return keys.get(f"{family}.{name}")
 
@@ -329,8 +344,18 @@ def _gguf_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
             window=window if sliding else 0,
             fixed=_STATE_BYTES if state else 0,
         ))
+    layers = layers[-only_last:]
     start, end, rounds = (_number(of(f"loop.{n}")) for n in ("start", "end", "count"))
-    return _shape_of(_with_loops(layers, start, end, rounds, shared), width)
+    shape = _shape_of(_with_loops(layers, start, end, rounds, shared), width)
+    if family in BY_DISTANCE:
+        shape["pairs"] = max((_number(at(heads, i)) for i in range(count)), default=0)
+    if ahead := _number(of("nextn_predict_layers")):
+        # It brings along what guesses ahead.
+        shape["guesses"] = ahead
+    if of("rope.scaling.type") == "longrope":
+        # It reads differently when the conversation can be longer.
+        shape["by_length"] = True
+    return shape
 
 
 def _with_loops(
@@ -351,10 +376,13 @@ def _reads_as_agent(template: str) -> tuple[bool, bool]:
 
 def describe_gguf(path: Path) -> Found | None:
     try:
-        keys = read_header(path)
-        size = path.stat().st_size
+        return describe_keys(read_header(path), path, path.stat().st_size)
     except (NotGguf, OSError):
         return None
+
+
+def describe_keys(keys: dict[str, Any], path: Path, size: int) -> Found:
+    """What the keys at the beginning of a GGUF file say about the model."""
     family = str(keys.get("general.architecture", ""))
     given = keys.get("general.name")
     stem = _SHARD_RE.sub("", path.name).removesuffix(".gguf")
@@ -362,6 +390,8 @@ def describe_gguf(path: Path) -> Found | None:
     found.name = given.strip() if isinstance(given, str) and given.strip() else stem
     found.quant = quant_of(stem, keys.get("general.file_type"))
     found.bits = bits_of(found.quant)
+    from_name = keys.get("general.base_model.0.name")
+    found.made_from = from_name.strip() if isinstance(from_name, str) else ""
     label = keys.get("general.size_label")
     found.params = params_of(stem) or params_of(found.name) or (label if isinstance(label, str) else "")
     found.context = _number(keys.get(f"{family}.context_length"))
@@ -371,7 +401,9 @@ def describe_gguf(path: Path) -> Found | None:
     template = keys.get("tokenizer.chat_template")
     template = template if isinstance(template, str) else ""
     found.uses_tools, found.thinks = _reads_as_agent(template)
-    if keys.get("general.type") in ("adapter", "mmproj", "imatrix"):
+    if AHEAD_RE.match(stem) or (family != "clip" and other_job(family) == HELPER):
+        found.job, found.shape = HELPER, _helper_shape(keys, family)
+    elif keys.get("general.type") in ("adapter", "mmproj", "imatrix"):
         found.job = HELPER
     elif job := other_job(family):
         found.job = job

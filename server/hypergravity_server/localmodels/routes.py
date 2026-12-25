@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..lmstudio import LMStudioClient
 from ..models import ContextLength, LoadModelRequest
 from . import words
+from .downloads import NoRoom
 from .find import DRIVE_MISSING, NO_ACCESS, Place, drive_of
+from .getting import Asks
+from .hub import HubError
 from .service import LocalModels
 
 Guard = Callable[..., Awaitable[None]]
@@ -30,6 +36,21 @@ class ModelSettings(BaseModel):
 
 class PlaceRequest(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
+
+
+class ModelRequest(BaseModel):
+    model_id: str = Field(min_length=1, max_length=4096)
+    confirmed: bool = False
+
+
+class DownloadRequest(BaseModel):
+    repo: str = Field(pattern=r"^[A-Za-z0-9_][\w.-]{0,95}/[A-Za-z0-9_][\w.-]{0,95}$")
+    # Nothing takes the one that suits this Mac best.
+    variant: str | None = Field(default=None, max_length=400)
+
+
+class DownloadChange(BaseModel):
+    do: Literal["pause", "resume", "cancel"]
 
 
 def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: Guard) -> None:
@@ -115,6 +136,85 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
             raise HTTPException(status_code=404, detail=words.PLACE_UNKNOWN)
         lm.look_in_the_background()
         return {"looking": True}
+
+    # --- Getting models and getting rid of them ---
+
+    @app.get("/api/models/suggested", dependencies=guards)
+    async def suggested_models(request: Request) -> dict[str, Any]:
+        return await ours(request).getting.suggested()
+
+    @app.get("/api/models/search", dependencies=guards)
+    async def search_models(request: Request, q: str = "") -> dict[str, Any]:
+        getting = ours(request).getting
+        return await getting.search(q) if q.strip() else await getting.suggested()
+
+    @app.get("/api/models/downloads", dependencies=guards)
+    async def get_downloads(request: Request) -> dict[str, Any]:
+        return {"downloads": ours(request).getting.downloads.rows()}
+
+    @app.post("/api/models/downloads", dependencies=guards)
+    async def start_download(body: DownloadRequest, request: Request) -> dict[str, Any]:
+        with _trouble_told():
+            return (await ours(request).getting.get(body.repo, body.variant)).row()
+
+    @app.post("/api/models/helper", dependencies=guards)
+    async def get_helper_model(body: ModelRequest, request: Request) -> dict[str, Any]:
+        lm = ours(request)
+        entry = lm.library.get(body.model_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail=words.not_found(body.model_id))
+        with _trouble_told():
+            return (await lm.getting.get_helper(entry)).row()
+
+    @app.post("/api/models/downloads/{id}", dependencies=guards)
+    async def change_download(id: str, body: DownloadChange, request: Request) -> dict[str, Any]:
+        downloads = ours(request).getting.downloads
+        download = downloads.get(id)
+        if download is None:
+            raise HTTPException(status_code=404, detail=words.DOWNLOAD_UNKNOWN)
+        try:
+            await {"pause": downloads.pause, "resume": downloads.resume, "cancel": downloads.cancel}[body.do](download)
+        except NoRoom as exc:
+            raise HTTPException(status_code=507, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=409, detail=words.download_failed(words.WHY_DRIVE)) from exc
+        return download.row()
+
+    @app.post("/api/models/trash", dependencies=guards)
+    async def move_model_to_trash(body: ModelRequest, request: Request) -> Any:
+        try:
+            await ours(request).trash(body.model_id, confirmed=body.confirmed)
+        except Asks as exc:
+            question = str(exc)
+            content = {"detail": question, "question": question, "apps": exc.apps}
+            return JSONResponse(status_code=409, content=content)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"status": "in_trash"}
+
+    @app.post("/api/models/reveal", dependencies=only_here)
+    async def show_in_finder(body: ModelRequest, request: Request) -> dict[str, str]:
+        entry = ours(request).library.get(body.model_id)
+        if entry is None or not Path(entry.found.path).exists():
+            raise HTTPException(status_code=404, detail=words.not_found(body.model_id))
+        shown = await asyncio.create_subprocess_exec("/usr/bin/open", "-R", entry.found.path)
+        await shown.wait()
+        return {"status": "shown"}
+
+
+@contextmanager
+def _trouble_told() -> Iterator[None]:
+    """Turns what stops a download from beginning into an answer."""
+    try:
+        yield
+    except NoRoom as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
+    except HubError as exc:
+        raise HTTPException(status_code=503 if exc.is_offline else 409, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=409, detail=words.download_failed(words.WHY_NOT_WRITABLE)) from exc
 
 
 def _settings(lm: LocalModels) -> dict[str, Any]:

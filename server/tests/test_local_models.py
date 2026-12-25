@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from hypergravity_server.config import GIB
 from hypergravity_server.localmodels import families, find, fit, gguf, library, words
 from hypergravity_server.localmodels.find import Found, Place
 
@@ -353,6 +354,20 @@ def test_the_length_of_a_conversation_follows_the_free_memory() -> None:
     assert 160_000 < fit.most_possible(model, some) < 180_000
     model.context = 4096
     assert fit.longest(model, much) == 4096
+
+
+def test_working_memory_for_pairs_of_words_is_counted(tmp_path: Path) -> None:
+    file = make_gguf(tmp_path / "a.gguf", "inkling2", inkling2__attention__head_count=[24, 24])
+    model = find.describe_gguf(file)
+    assert model and model.shape["pairs"] == 24
+    # The engine took 9.8 GB of working memory with 512 at once for 65,536 tokens, 2.5 GB with 128.
+    more = [fit.needed(model, 65536, many) - fit.needed(model, 0, many) for many in (512, 128)]
+    alone = fit.conversation_bytes(model, 65536) - fit.conversation_bytes(model, 0)
+    assert 9.7 * GIB < more[0] - alone < 10 * GIB and 2.3 * GIB < more[1] - alone < 2.5 * GIB
+    # It reads as much at once as there is room for.
+    assert [fit.at_once(model, 65536, spare * GB) for spare in (0, 3, 9)] == [128, 256, 512]
+    model.shape = {"per_token": 1000}
+    assert fit.at_once(model, 65536, 0) == 512
 
 
 def test_the_families_and_figures_in_names() -> None:

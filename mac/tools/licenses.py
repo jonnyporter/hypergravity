@@ -1,6 +1,6 @@
 """Writes one text with the licenses of everything inside the app.
 
-licenses.py <python folder> <fonts text> <text about Python's parts>
+licenses.py <python folder> <fonts text> <text about Python's parts> [<folder with texts> <folder with packages>]
 """
 
 import re
@@ -21,20 +21,9 @@ def section(title: str, body: str) -> str:
     return f"{'=' * 12} {title} {'=' * 12}\n\n{body}"
 
 
-def main() -> None:
-    root, fonts, parts = (Path(argument) for argument in sys.argv[1:4])
-    library = next((root / "lib").glob("python3.*"))
-    texts = [
-        section("Fonts", paragraphs(fonts.read_text(encoding="utf-8"))),
-        section(
-            f"Python {sys.version.split()[0]}",
-            paragraphs((library / "LICENSE.txt").read_text(encoding="utf-8")),
-        ),
-        parts.read_text(encoding="utf-8").strip(),
-    ]
-    missing = []
-    found = distributions(path=[str(library / "site-packages")])
-    for package in sorted(found, key=lambda item: item.metadata["Name"].lower()):
+def of_packages(folder: Path, missing: list[str]) -> list[str]:
+    texts = []
+    for package in sorted(distributions(path=[str(folder)]), key=lambda item: item.metadata["Name"].lower()):
         name = package.metadata["Name"]
         files = [
             file
@@ -47,6 +36,27 @@ def main() -> None:
             kind = package.metadata.get("License-Expression") or package.metadata.get("License") or "not stated"
             body = f"License: {kind.splitlines()[0]}"
         texts.append(section(f"{name} {package.version}", body))
+    return texts
+
+
+def main() -> None:
+    root, fonts, parts = (Path(argument) for argument in sys.argv[1:4])
+    library = next((root / "lib").glob("python3.*"))
+    texts = [
+        section("Fonts", paragraphs(fonts.read_text(encoding="utf-8"))),
+        section(
+            f"Python {sys.version.split()[0]}",
+            paragraphs((library / "LICENSE.txt").read_text(encoding="utf-8")),
+        ),
+        parts.read_text(encoding="utf-8").strip(),
+    ]
+    missing: list[str] = []
+    texts += of_packages(library / "site-packages", missing)
+    if len(sys.argv) > 4:
+        notes, engine = (Path(argument) for argument in sys.argv[4:6])
+        texts += [section(file.stem, paragraphs(file.read_text(encoding="utf-8"))) for file in sorted(notes.glob("*.txt"))]
+        known = set(texts)
+        texts += [text for text in of_packages(engine, missing) if text not in known]
     print("\n\n".join(texts))
     if missing:
         print(f"No license text inside: {', '.join(missing)}", file=sys.stderr)

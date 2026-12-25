@@ -107,8 +107,11 @@ def _memory_of(in_use: dict[str, Any] | None) -> dict[str, float | None]:
     return {"model_memory_gb": round(in_use["memory_bytes"] / GIB, 2), "model_moved_out_gb": None}
 
 
-def default_model_of(agent_id: str, config: ServerConfig) -> str:
-    return config.default_model if agent_id == LOCAL_AGENT else "default"
+async def default_model_of(agent_id: str, app: FastAPI) -> str:
+    if agent_id != LOCAL_AGENT:
+        return "default"
+    lm: LMStudioClient = app.state.lmstudio
+    return await lm.default_model(app.state.config.default_model)
 
 
 def _attach_runtime_status(
@@ -343,6 +346,7 @@ def create_app(
         app.state.clients = ClientTracker()
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
+        lm_client.tell_everyone(broadcaster.broadcast_all)
 
         should_mdns = (
             enable_mdns
@@ -615,7 +619,7 @@ def create_app(
             workspace_path=folder,
             copy_of=copy_of,
             agent_id=body.agent_id,
-            model_id=body.model_id or default_model_of(body.agent_id, cfg),
+            model_id=body.model_id or await default_model_of(body.agent_id, request.app),
             reasoning_effort=body.reasoning_effort,
             agent_mode=body.agent_mode,
             sandbox_policy=body.sandbox_policy,
@@ -670,7 +674,7 @@ def create_app(
             # The names of one agent's models mean nothing to another.
             updates.setdefault(
                 "model_id",
-                default_model_of(updates["agent_id"], request.app.state.config),
+                await default_model_of(updates["agent_id"], request.app),
             )
         workspace_changed = False
         if "workspace_path" in updates:

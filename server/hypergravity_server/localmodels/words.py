@@ -34,8 +34,9 @@ UNSUPPORTED = "This version can’t run this model"
 NO_TEMPLATE = "Not made for conversations"
 # Its weights are compressed in a way that only runs on other computers.
 FOREIGN = "Compressed for other computers"
-# An MLX model on macOS 14, which our engine for them does not support.
-NEEDS_NEWER_MACOS = "MLX models need macOS 15 or newer"
+# An MLX model on a macOS that is older than our engine for them needs. `version` is "26.2" or so.
+def needs_newer_macos(version: str) -> str:
+    return f"MLX models need macOS {version} or newer"
 # The engine for this kind of model is not part of this copy of the helper. For developers.
 ENGINE_MISSING = "The engine for this model is not installed"
 
@@ -149,8 +150,21 @@ def thousands(tokens: int) -> str:
     return f"{round(tokens / 1024)}K" if tokens >= 1024 else str(tokens)
 
 
+# A picture in the conversation can't be opened: it is damaged, or a kind of file that we don't
+# know. The model is well. The same message fails again until the picture is taken out or saved in
+# another form. 140 characters.
+PICTURE_UNREADABLE = "A picture could not be opened. Remove it, or save it as PNG or JPEG and add it again."
 # LM Studio works on something, and the memory it uses is needed.
 OTHER_APP_BUSY = "LM Studio is writing an answer and needs the memory. Try again when it is done."
+# Another model is to be loaded. LM Studio holds memory that it needs, and does not give it back,
+# or does not say whether somebody uses it. `held` in bytes. 160 characters.
+def other_app_holds(name: str, held: float) -> str:
+    return (
+        f"LM Studio holds {gb(held)} GB of memory that {name} needs. "
+        "Unload its model there, then try again."
+    )
+
+
 # The engine ended by itself while it was loading or answering.
 ENGINE_STOPPED = "The model stopped working. The next message loads it again."
 # The engine ended because macOS had no memory left.
@@ -184,18 +198,56 @@ def damaged(name: str) -> str:
 # --- Moving a model to the Trash ---------------------------------------------------------------
 
 
-# Asked before a model goes to the Trash that only Hypergravity knows.
-def ask_trash(name: str, size: float) -> str:
+# Asked before a model goes to the Trash that only Hypergravity knows. `helper` is the size of its
+# helper model, when that goes along because no other model uses it.
+def ask_trash(name: str, size: float, helper: float = 0) -> str:
+    if helper:
+        return f"Move {name} and its helper model to the Trash? They take {gb(size + helper)} GB."
     return f"Move {name} to the Trash? It takes {gb(size)} GB."
 
 
 # The same, when the files belong to another app. Astra.
-def ask_trash_shared(app: str) -> str:
-    return f"Move this model to the Trash? {app} also uses it and will lose access to it."
+def ask_trash_shared(app: str, helper: float = 0) -> str:
+    question = f"Move this model to the Trash? {app} also uses it and will lose access to it."
+    return f"{question} Its helper model goes too." if helper else question
 
 
 TRASH_IN_USE = "This model is loaded. Unload it first."
+# Ollama keeps a list of its models, and would miss the files.
+TRASH_IN_OLLAMA = "This model belongs to Ollama. Remove it there."
 TRASH_FAILED = "The model could not be moved to the Trash."
+
+
+# --- Helper models ----------------------------------------------------------------------------
+
+# A second, small model guesses the next words of a large one, which then only checks them. The
+# answers are the same as without it. They come up to two or three times as fast, most of all when
+# a file is changed. It is fetched with new models, and can be fetched for a model that is there.
+# All of these stand beside a model. 70 characters.
+
+# It is there and is used, or it is a part of the model itself.
+HELPER_USED = "Writes faster with a helper model"
+# It is there, but is left out because the memory is needed for the model itself.
+HELPER_NO_ROOM = "Too little free memory for its helper model"
+
+
+# What a download is called that fetches only the helper.
+def helper_title(name: str) -> str:
+    return f"Helper for {name}"
+
+
+# It is not there yet. Beside this is the button that fetches it.
+def helper_missing(size: float) -> str:
+    return f"A helper model of {gb(size)} GB makes it write faster"
+
+
+# Beside a model on offer: it is fetched along with it.
+def helper_along(size: float) -> str:
+    return f"Comes with a helper model of {gb(size)} GB that makes it write faster"
+
+
+# Somebody asked for a helper that is there already, or that does not exist.
+HELPER_NOTHING = "There is no helper model to get for this one"
 
 
 # --- Getting models ----------------------------------------------------------------------------
@@ -210,6 +262,22 @@ def nothing_found(words: str) -> str:
 def nothing_fits(words: str) -> str:
     return f"None of the models for “{words}” runs on this Mac"
 
+
+# This Mac has too little memory for any of the models we suggest.
+NOTHING_TO_SUGGEST = "This Mac has too little memory for the models we know well"
+# What a suggested model is good at, one short sentence, 70 characters.
+SUGGESTED = {
+    # The strongest at work on code that fits, but it takes its time.
+    "strong": "The most capable at work on code. Takes its time.",
+    # A mixture: only a small part of it works on each word, so it answers two to four times faster.
+    "fast": "Answers fast and works well on code.",
+    # Good at everything, also sees pictures.
+    "all_round": "Good at work and at conversation. Can read images.",
+    # Leaves most of the memory to other apps.
+    "small": "Takes little memory. For smaller tasks.",
+    # Runs on Macs with 8 GB.
+    "tiny": "Runs on any Mac. For questions and small changes.",
+}
 
 # huggingface.co can't be reached at all, or answers with an error.
 NO_INTERNET = "huggingface.co can’t be reached. Check the internet connection."
@@ -239,6 +307,8 @@ DOWNLOAD_PAUSED = "Download paused"  # Astra
 DOWNLOAD_OFFLINE = "Offline · Download will resume automatically"  # Astra
 DOWNLOAD_CHECKING = "Checking that the download is complete"  # Astra
 DOWNLOAD_DONE = "Download complete"  # Astra
+# Shows for a moment, until the row goes.
+DOWNLOAD_CANCELLED = "Download cancelled"
 
 
 def download_failed(reason: str) -> str:  # Astra
@@ -253,6 +323,9 @@ WHY_GATED = "The model asks for an account"
 WHY_DRIVE = "The drive is not connected"
 WHY_NOT_WRITABLE = "The folder can’t be written to"
 WHY_OTHER = "huggingface.co refused the download"
+
+# A download was asked for that is not there any more.
+DOWNLOAD_UNKNOWN = "This download is over."
 
 # The model asks for an account at huggingface.co and a yes to its terms. Astra.
 GATED = (

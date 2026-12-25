@@ -28,6 +28,10 @@ LLAMA_FAMILIES = frozenset(
     """.split()
 )
 
+# Families where the place of a word is told by how far it is from each other one. llama.cpp has no
+# short way for that on Apple's chips, so it needs working memory for each pair of words.
+BY_DISTANCE = frozenset({"inkling2", "inkling2_loop"})
+
 # Names for one family that the MLX libraries map to another one.
 _MLX_ALSO = {
     "mistral": "llama", "kimi_k2": "deepseek_v3", "minimax_m2": "minimax", "xverse": "llama",
@@ -50,6 +54,10 @@ _OTHER_JOBS = (
     (HELPER, r"^mmproj$|^clip$|assistant|dflash|eagle\d|dspark|_mtp$|drafter|speculator|lora"),
 )
 _OTHER_JOBS_RE = tuple((job, re.compile(words)) for job, words in _OTHER_JOBS)
+
+
+# How makers call the file that guesses ahead, when they put it beside the model it is for.
+AHEAD_RE = re.compile(r"^(mtp|dflash|dspark|eagle3)-", re.IGNORECASE)
 
 
 def other_job(family: str) -> str:

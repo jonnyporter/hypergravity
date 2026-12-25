@@ -26,6 +26,11 @@ for told in (given["--model"], given["--model"] + ".json"):
         pass
 read: dict[int, str] = {}
 READS, WRITES = acts.get("reads", 200), 20
+if acts.get("no_helper") and "--spec-draft-model" in given:
+    sys.exit("failed to load draft model")
+if control := acts.get("control"):
+    with (Path(control) / "pids").open("a") as pids:
+        print(os.getpid(), file=pids)
 
 
 def say(state: str, **payload: object) -> None:
@@ -35,6 +40,19 @@ def say(state: str, **payload: object) -> None:
 def note(what: str, asked: dict) -> None:
     with open(given["--model"] + ".asked", "a") as file:
         file.write(json.dumps({"what": what, **asked}) + "\n")
+
+
+def fault(stage: str) -> None:
+    how = acts.get("faults", {}).get(stage)
+    if control := acts.get("control"):
+        trigger = Path(control) / stage
+        if trigger.exists():
+            how = trigger.read_text()
+            trigger.unlink()
+    if how == "crash":
+        os._exit(3)
+    if how == "hang":
+        threading.Event().wait()
 
 
 class Answers(BaseHTTPRequestHandler):
@@ -54,12 +72,15 @@ class Answers(BaseHTTPRequestHandler):
 
     def place(self, number: int, action: str, asked: dict) -> None:
         note(action, {"id_slot": number})
+        fault(action)
         assert number < int(given["--parallel"])
         file = own / asked.get("filename", "")
         if action == "erase":
             read.pop(number, None)
         elif action == "save":
             file.write_text("read:" + read.get(number, ""))
+        elif acts.get("bad_restore"):
+            return self.whole(200, {"n_restored": "?"})
         elif not file.read_text().startswith("read:"):
             read.pop(number, None)
             return self.whole(400, {"error": {"message": "not mine"}})
@@ -78,6 +99,8 @@ class Answers(BaseHTTPRequestHandler):
             }})
         text = messages[-1]["content"]
         text = text.rpartition("</session>\n\n")[2] if isinstance(text, str) else ""
+        if text == "bad count":
+            return self.whole(400, {"error": {"type": "exceed_context_size_error", "n_prompt_tokens": "?"}})
         if text == "what did you get":
             return self.whole(400, {"error": {"message": json.dumps(asked["chat_template_kwargs"])}})
         if text == "odd":
@@ -89,15 +112,26 @@ class Answers(BaseHTTPRequestHandler):
             "predicted_n": 0, "predicted_ms": 0, "draft_n_accepted": 0,
         }
         if asked.get("max_tokens") == 0:
+            fault("ahead")
             time.sleep(acts.get("ahead", 0))
             return self.whole(200, {"choices": [{"message": {"content": ""}}], "timings": speed})
         self.send_response(200)
         self.end_headers()
+        if text == "rubbish":
+            self.wfile.write(b"data: {broken\n\n")
+            return None
+        if text == "bad speed":
+            self.piece(timings={"predicted_n": ["twenty"]})
+            return None
+        if text == "empty stream":
+            self.wfile.write(b"data: [DONE]\n\n")
+            return None
         half = kept + (total - kept) // 2
         for done in (kept, half):
             self.piece(prompt_progress={
                 "total": total, "cache": kept, "processed": done, "time_ms": (done - kept) * 1000 / READS,
             })
+        fault("read")
         if text == "break" or (text == "break once" and not (once := Path(given["--model"] + ".once")).exists()):
             if text == "break":
                 self.words("half a")
@@ -112,7 +146,10 @@ class Answers(BaseHTTPRequestHandler):
             except OSError:
                 (own / "stopped").write_text("")
                 return None
-        if text == "tool":
+        if text.startswith("echo "):
+            for part in (Path(given["--model"]).stem, given["--ctx-size"], text[5:]):
+                self.words(part)
+        elif text == "tool":
             self.piece(choices=[{"delta": {"reasoning_content": "A file."}}])
             for index, part in enumerate(['{"path": "a.py", ', '"content": "x = 1', '\\n"}']):
                 call: dict = {"index": 0, "function": {"arguments": part}}
@@ -122,6 +159,7 @@ class Answers(BaseHTTPRequestHandler):
                 self.piece(choices=[{"delta": {"tool_calls": [call]}}])
         else:
             self.words("Fine.")
+        fault("write")
         self.piece(choices=[{"delta": {}, "finish_reason": "tool_calls" if text == "tool" else "stop"}],
                    timings=speed | {"predicted_n": 20, "predicted_ms": 20_000 / WRITES, "draft_n_accepted": 3})
         self.wfile.write(b"data: [DONE]\n\n")
@@ -153,6 +191,8 @@ def listen_to_the_helper() -> None:
     os._exit(1)
 
 
+threading.Thread(target=listen_to_the_helper, daemon=True).start()
+fault("load")
 for value in (0.0, 0.5, 1.0):
     say("loading", stages=["text_model"], current="text_model", value=value)
     time.sleep(acts.get("each_step", 0))
@@ -163,6 +203,5 @@ if acts.get("memory"):
     print("ggml_metal: failed to allocate buffer", file=sys.stderr)
     sys.exit(1)
 server = Server(given["--host"], Answers)
-threading.Thread(target=listen_to_the_helper, daemon=True).start()
 say("ready")
 server.serve_forever()

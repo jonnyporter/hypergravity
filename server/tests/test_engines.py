@@ -166,7 +166,7 @@ async def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         file.chmod(0o755)
     monkeypatch.setattr(sandbox, "SANDBOX_EXEC", str(outside))
     engines: list[llama.LlamaEngine] = []
-    short = Path(tempfile.mkdtemp(prefix="hg-", dir="/tmp"))
+    short = Path(tempfile.mkdtemp(prefix="hg-", dir=os.environ.get("TMPDIR", "/tmp")))
 
     def make(**acts: Any) -> llama.LlamaEngine:
         model = tmp_path / "model.gguf"
@@ -361,3 +361,37 @@ async def test_the_engine_is_told_how_hard_to_think(run: Any) -> None:
 )
 def test_thinking_is_asked_for_in_the_words_of_the_family(template: str, effort: str, expected: dict) -> None:
     assert thinking.settings_for(template, effort) == expected
+
+
+@pytest.mark.parametrize("stage", ["read", "write", "ahead", "save", "restore", "forever"])
+async def test_an_engine_cannot_hold_work_forever(
+    run: Any, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    engine = run(faults={stage: "hang"})
+    await engine.start(nothing)
+    monkeypatch.setattr(llama, "SILENCE", 0.15)
+    monkeypatch.setattr(llama, "LONGEST_ANSWER", 0.3)
+    async with asyncio.timeout(2):
+        with pytest.raises(EngineError, match=words.ENGINE_SILENT):
+            if stage == "ahead":
+                await engine.read_ahead([{"role": "user", "content": "hi"}], None, "one")
+            elif stage in ("save", "restore"):
+                await ask(engine, "hi")
+                file = await engine.save("one")
+                assert file
+                await engine.restore("two", file)
+            else:
+                await ask(engine, "forever" if stage == "forever" else "hi")
+    assert not engine.alive
+
+
+async def test_rubbish_is_never_a_finished_answer(run: Any) -> None:
+    engine = run(bad_restore=True)
+    await engine.start(nothing)
+    for text in ("rubbish", "bad count", "bad speed", "empty stream"):
+        with pytest.raises(EngineError, match=words.model_refused("")):
+            await ask(engine, text)
+        assert (await ask(engine, "next"))[-1].kind == "done"
+    file = await engine.save("one")
+    assert file and not await engine.restore("two", file)
+    assert not engine.holds("two")

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import json
 import os
 import secrets
 import shutil
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..conversation import estimate
 from ..lmstudio import StreamEvent
 from . import sandbox, words
 from .find import Found
@@ -60,7 +62,32 @@ def private_folder(base: Path) -> Path:
             return folder
     except OSError:
         pass
-    return Path(os.path.realpath(tempfile.mkdtemp(prefix="hg-")))
+    return Path(os.path.realpath(tempfile.mkdtemp(prefix=f"hg-{os.getpid()}-")))
+
+
+def left_behind(base: Path) -> list[Path]:
+    """The folders of engines whose helper is gone, because it crashed or was killed."""
+    found = []
+    for folder, before in ((base, ""), (Path(tempfile.gettempdir()), "hg-")):
+        try:
+            names = [entry.name for entry in os.scandir(folder) if entry.name.startswith(before)]
+        except OSError:
+            continue
+        for name in names:
+            pid = name.removeprefix(before).partition("-")[0]
+            if not (pid.isdigit() and _is_running(int(pid))) and (pid.isdigit() or not before):
+                found.append(folder / name)
+    return found
+
+
+def _is_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 class Child:
@@ -187,11 +214,14 @@ class Child:
 class Helper:
     """A small model that guesses the next words of a large one, which then only checks them."""
 
-    # A file for llama.cpp, a folder for MLX.
+    # A file for llama.cpp, a folder for MLX. Empty when the large model brings it along.
     path: str
-    # How it guesses: `dflash2`, `dspark`, `mtp`, `eagle3` and so on.
+    # How it guesses, in the words of llama.cpp: `draft-dflash`, `draft-mtp` and so on.
     kind: str
     size: int
+    # The most words it guesses at once.
+    ahead: int = 0
+    found: Found | None = None
 
 
 class Engine:
@@ -206,6 +236,9 @@ class Engine:
         self.context_length = context_length
         self.helper = helper
         self.child: Child | None = None
+        # Everything that has to be the same for a file of `save` to be of use later. Noted now,
+        # since the file of the model may be another one by the time something is saved.
+        self.identity = self._describe()
 
     @property
     def alive(self) -> bool:
@@ -237,10 +270,10 @@ class Engine:
     ) -> None:
         """Reads a conversation without answering. Stops at once when real work comes."""
 
-    @property
-    def identity(self) -> str:
-        """Everything that has to be the same for a file of `save` to be of use later."""
+    def _describe(self) -> str:
         parts = [self.kind, self.version, self.helper.path if self.helper else ""]
+        if self.found.shape.get("by_length"):
+            parts.append(str(self.context_length))
         for path in self.found.files:
             try:
                 stat = os.stat(path)
@@ -265,6 +298,10 @@ class Engine:
     def let_go(self, conversation: str) -> None:
         """Nobody needs it any more. It stays until its room is needed, because another one that
         begins with the same words can go on from there."""
+
+    async def erase(self, conversation: str) -> None:
+        """Its session was deleted, so nothing of it may stay, not even for another one."""
+        self.let_go(conversation)
 
     def knows_beginning(self, coming: str) -> bool:
         """Whether a new conversation finds something that begins like it."""
@@ -294,6 +331,17 @@ class Engine:
     def why_ended(self) -> EngineError:
         out = self.child is not None and self.child.ran_out_of_memory()
         return EngineError(words.OUT_OF_MEMORY if out else words.ENGINE_STOPPED)
+
+
+def tokens_about(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
+    """How many tokens a conversation has, rather too many than too few."""
+    return (estimate(messages) + (len(json.dumps(tools)) // 4 if tools else 0)) * 5 // 4
+
+
+def copy_file(file: Path, here: Path) -> None:
+    """On the same volume macOS makes a copy in no time that takes no room."""
+    if ctypes.CDLL(None).clonefile(os.fsencode(file), os.fsencode(here), 0) != 0:
+        shutil.copyfile(file, here)
 
 
 class _Usage(ctypes.Structure):
