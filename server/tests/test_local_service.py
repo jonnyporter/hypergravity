@@ -18,7 +18,7 @@ from hypergravity_server.config import GIB, ServerConfig
 from hypergravity_server.conversation import BEGINNING
 from hypergravity_server.db import Database
 from hypergravity_server.drafts import DraftFollower
-from hypergravity_server.localmodels import fit, sandbox, service, words
+from hypergravity_server.localmodels import fit, llama, sandbox, service, words
 from hypergravity_server.localmodels.library import Library
 from hypergravity_server.localmodels.process import EngineError, LoadCancelled
 from hypergravity_server.localmodels.service import Installed, LocalModels
@@ -831,3 +831,23 @@ async def test_memory_is_not_counted_again_after_an_unload(
         resume.set()
         await asyncio.gather(reading, unloading)
     assert not engine.alive
+
+
+@pytest.mark.parametrize("how", ["crash", "hang"])
+async def test_a_failed_preparation_releases_the_dead_engine(
+    make: Make, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    models = make(one={"faults": {"ahead": how}})
+    monkeypatch.setattr(fit, "is_plugged_in", lambda: True)
+    await ask(models, conversation="a")
+    assert models._loaded and models._loaded.engine.child
+    child = models._loaded.engine.child
+    monkeypatch.setattr(llama, "SILENCE", 0.25)
+    models.prepare(
+        model_id="one", messages=[{"role": "user", "content": "."}],
+        conversation="a", tools=None, effort="",
+    )
+    assert models._reading_ahead
+    await asyncio.wait_for(models._reading_ahead, 4)
+    assert models.went and models.went["line"] in (words.ENGINE_STOPPED, words.ENGINE_SILENT)
+    assert models._loaded is None and not child.own.exists()

@@ -803,14 +803,23 @@ class LocalModels(LMStudioClient):
         ):
             return
 
+        async def read() -> None:
+            why = words.ENGINE_STOPPED
+            try:
+                await loaded.engine.read_ahead(messages, tools, conversation, effort)
+            except EngineError as exc:
+                why = str(exc)
+            if not loaded.engine.alive:
+                await _finish(loaded.engine.stop())
+                self._loaded = None
+                self._went = {"model_id": entry.id, "display_name": entry.title, "line": why}
+
         def end(task: asyncio.Task[None]) -> None:
             loaded.doing = loaded.session = None
             _log_trouble(task)
 
         loaded.doing, loaded.session = "preparing", conversation
-        self._reading_ahead = asyncio.create_task(
-            loaded.engine.read_ahead(messages, tools, conversation, effort)
-        )
+        self._reading_ahead = asyncio.create_task(read())
         self._reading_ahead.add_done_callback(end)
 
     async def _stop_reading_ahead(self) -> None:

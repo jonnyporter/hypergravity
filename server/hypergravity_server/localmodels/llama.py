@@ -267,7 +267,9 @@ class LlamaEngine(Engine):
             if answer.status_code == 200:
                 seen = answer.json()["timings"]
                 self._count(conversation, seen["cache_n"] + seen["prompt_n"])
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        except httpx.HTTPError:
+            await self._settle()
+        except (ValueError, KeyError, TypeError):
             # It was only meant to save time.
             return
 
