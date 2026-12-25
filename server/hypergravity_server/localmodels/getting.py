@@ -117,7 +117,7 @@ class Getting:
         here = next((e for e in self.library.entries() if _is_same(e.found, variant)), None)
         coming = self.downloads.of(variant.repo, variant.name)
         helper = self._missing_helper(variant, room)
-        size = found.size + (helper.size if helper else 0)
+        more = helper.found.size if helper else 0
         return {
             "repo": variant.repo, "display_name": offer.title, "publisher": variant.repo.split("/")[0],
             "architecture": found.family, "params_label": found.params,
@@ -133,9 +133,9 @@ class Getting:
             "have": "yes" if here and not here.why else "downloading" if coming else "no",
             "model_id": here.id if here and not here.why else None,
             "download_id": coming.id if coming else None,
-            "room_line": words.no_room(size, free) if not here and size > free else None,
-            "helper_bytes": helper.size if helper else None,
-            "helper_line": words.helper_along(helper.size) if helper else None,
+            "room_line": words.no_room(found.size + more, free)
+            if not here and found.size + more > free else None,
+            "helper_bytes": more or None, "helper_line": words.helper_along(more) if more else None,
             "note": note or None,
         }
 
@@ -160,20 +160,22 @@ class Getting:
     async def _helper_along(self, variant: Variant) -> Variant | None:
         """The model works without its helper too, so trouble with that one stops nothing."""
         room = await asyncio.to_thread(fit.room_usual)
-        if (known := self._missing_helper(variant, room)) is None:
-            return None
+        coming = self._missing_helper(variant, room)
+        if coming is None or isinstance(coming, Variant):
+            return coming
         try:
-            return await self.hub.helper(known)
+            return await self.hub.helper(coming)
         except HubError as exc:
             logger.info("A helper model can't be fetched: %s", exc)
             return None
 
-    def _missing_helper(self, variant: Variant, room: fit.Room) -> helpers.Known | None:
-        """The helper of a model on offer, when it is of use on this Mac and not there yet."""
-        known = helpers.known_for(variant.found, variant.repo)
-        if known is None or self.library.helper_for(variant.found, variant.repo):
+    def _missing_helper(self, variant: Variant, room: fit.Room) -> helpers.Known | Variant | None:
+        """The helper of a model on offer, when it is of use on this Mac and not there yet. First
+        the one that we have measured, then the one that its maker has put beside it."""
+        coming = helpers.known_for(variant.found, variant.repo) or variant.helper
+        if coming is None or self.library.helper_for(variant.found, variant.repo):
             return None
-        return known if fit.length_with_helper(variant.found, known.as_found(), 0, room) else None
+        return coming if fit.length_with_helper(variant.found, coming.found, 0, room) else None
 
     async def get_helper(self, entry: Entry) -> Download:
         """Fetches the helper of a model that is here already. Raises HubError and NoRoom."""
@@ -242,14 +244,11 @@ class Getting:
             )
             raise Asks(question, apps)
         places = [p.folder for p in self.library.places()]
-        going = await asyncio.to_thread(what_goes, found, others, places)
-        if helper is not None:
-            going += await asyncio.to_thread(what_goes, helper, others, places)
+        going = await asyncio.to_thread(what_goes, found, others, places, helper)
         gone = [await asyncio.to_thread(_to_trash, path) for path in going]
         await self._look()
         if not gone or not all(gone):
             raise OSError(words.TRASH_FAILED)
-
 
     def _helper_of_only(self, found: Found, others: list[Found]) -> Found | None:
         """Its helper, when no other model uses that one."""
@@ -298,17 +297,21 @@ def _to_trash(path: Path) -> bool:
         return False
 
 
-def what_goes(found: Found, others: list[Found], places: list[Path]) -> list[Path]:
-    """The files of a model and nothing else. Its whole folder, when nothing else is in it, so that
-    it can be put back in one piece."""
+def what_goes(
+    found: Found, others: list[Found], places: list[Path], helper: Found | None = None
+) -> list[Path]:
+    """The files of a model and its helper, and nothing else. The whole folder, when nothing else is
+    in it, so that it can be put back in one piece."""
     path = Path(found.path)
+    if helper is not None and not _is_in(helper.path, path.parent):
+        return what_goes(found, others, places) + what_goes(helper, others, places)
     used = {f for other in others for f in (other.path, other.eyes, *other.files) if f}
     cache = next((p for p in (path, *path.parents) if p.name.startswith("models--")), None)
     if cache is not None and not any(_is_in(f, cache) for f in used):
         return [cache]
     if found.form == "mlx" and cache is None:
         return [path]
-    files = [Path(f) for f in found.files or [found.path]]
+    files = [Path(f) for f in found.files or [found.path]] + ([Path(helper.path)] if helper else [])
     if found.eyes and found.eyes not in used:
         files.append(Path(found.eyes))
     folder = path if found.form == "mlx" else path.parent
@@ -331,6 +334,8 @@ def _is_alone(folder: Path, files: list[Path], used: set[str]) -> bool:
         for inside in folder.iterdir():
             # macOS leaves files of its own, on drives from other computers one beside each file.
             if inside in files or inside.name == ".DS_Store" or inside.name.startswith("._"):
+                continue
+            if any(inside in f.parents for f in files) and _is_alone(inside, files, used):
                 continue
             if inside.is_dir() or inside.suffix.lower() in _WEIGHTS or inside.stat().st_size > _SMALL_BESIDE:
                 return False

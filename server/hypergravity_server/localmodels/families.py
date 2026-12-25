@@ -56,6 +56,10 @@ _OTHER_JOBS = (
 _OTHER_JOBS_RE = tuple((job, re.compile(words)) for job, words in _OTHER_JOBS)
 
 
+# How makers call the file that guesses ahead, when they put it beside the model it is for.
+AHEAD_RE = re.compile(r"^(mtp|dflash|dspark|eagle3)-", re.IGNORECASE)
+
+
 def other_job(family: str) -> str:
     """What a family does where it is no chat model, otherwise nothing."""
     name = family.lower()

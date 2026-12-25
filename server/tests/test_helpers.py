@@ -9,13 +9,13 @@ import pytest
 
 from hypergravity_server.config import GIB
 from hypergravity_server.localmodels import fit, helpers, words
-from hypergravity_server.localmodels.find import Found
-from hypergravity_server.localmodels.getting import Asks
+from hypergravity_server.localmodels.find import Found, describe_gguf
+from hypergravity_server.localmodels.getting import Asks, what_goes
 from hypergravity_server.localmodels.helpers import Known
 from hypergravity_server.localmodels.hub import HubError
 from support.fake_hub import Site
 from test_downloads import Desk, desk, model, site, until  # noqa: F401
-from test_local_models import lm, make_gguf
+from test_local_models import lm, look, make_gguf
 from test_local_service import Make, ask, make  # noqa: F401
 
 NAME = "One-DFlash2-Q4_K_M"
@@ -53,6 +53,53 @@ def test_which_belongs_to_which(
     monkeypatch.setattr(helpers, "_known", lambda: (big,))
     found = Found(**{"path": f"/models/{path}", "form": "gguf"} | more)
     assert (helpers.known_for(found) == big) is fits
+
+
+def ahead(path: Path, family: str = "gemma4-assistant", width: int = 64, **more: Any) -> Path:
+    """What makers put beside a model."""
+    return make_gguf(path, family, chats="", **{f"{family}__embedding_length_out": width}, **more)
+
+
+@pytest.mark.parametrize(
+    ("name", "family", "width", "kind"),
+    [
+        ("mtp-big-12B-Q8_0.gguf", "gemma4-assistant", 64, "draft-mtp"),
+        ("MTP/mtp-big-12B.gguf", "gemma4-assistant", 64, "draft-mtp"),
+        ("mtp-Big-12B-Q4_0.gguf", "gemma4", 64, "draft-mtp"),
+        ("dflash-big-12B-Q8_0.gguf", "dflash", 64, "draft-dflash"),
+        # For another model that lies in the same folder, or of another kind.
+        ("mtp-big-31B.gguf", "gemma4-assistant", 64, ""),
+        ("mtp-big-12B.gguf", "gemma4-assistant", 96, ""),
+        ("mtp-big-12B.gguf", "qwen35", 64, ""),
+        ("other/below/mtp-big-12B.gguf", "gemma4-assistant", 64, ""),
+    ],
+)
+def test_one_that_its_maker_has_put_beside_the_model(
+    tmp_path: Path, name: str, family: str, width: int, kind: str
+) -> None:
+    folder = lm(tmp_path) / "maker/big-12B-GGUF"
+    make_gguf(folder / "big-12B-Q4_K_M.gguf", "gemma4")
+    file = ahead(folder / name, family, width)
+    library = look(tmp_path)
+    assert [e.title for e in library.entries()] == ["Big 12B"]
+    found = library.entries()[0].found
+    helper = library.helper_for(found)
+    assert (helper.kind if helper else "") == kind
+    if helper:
+        assert helper.path == str(file) and helper.ahead in (3, 7)
+        # Both go to the Trash together, with their folder.
+        assert what_goes(found, [], [], helper.found) == [folder]
+        make_gguf(file.parent / "another.gguf", "gemma4")
+        assert what_goes(found, [], [], helper.found) == [folder / "big-12B-Q4_K_M.gguf", file]
+
+
+def test_a_part_of_a_model_needs_memory_for_that_part_only(tmp_path: Path) -> None:
+    more = {"qwen35__nextn_predict_layers": 1, "qwen35__block_count": 9}
+    whole = describe_gguf(make_gguf(tmp_path / "x-12B.gguf", "qwen35", **more))
+    part = describe_gguf(make_gguf(tmp_path / "mtp-x-12B.gguf", "qwen35", **more))
+    assert whole and part and whole.job == "chat" and part.job == "helper"
+    assert whole.shape["per_token"] == 9 * part.shape["per_token"] > 0
+    assert part.shape["for_width"] == 64 and "guesses" not in part.shape
 
 
 def test_the_list_that_we_ship_is_whole() -> None:
@@ -144,6 +191,30 @@ async def test_it_is_fetched_with_its_model(site: Site, desk: Desk, tmp_path: Pa
     # Both go to the Trash together.
     with pytest.raises(Asks, match="helper model"):
         await here.trash(entry, confirmed=False)
+
+
+async def test_one_from_the_same_place_comes_along(site: Site, desk: Desk, tmp_path: Path) -> None:  # noqa: F811
+    big = make_gguf(tmp_path / "made/big.gguf", "gemma4").read_bytes()
+    small = ahead(tmp_path / "made/small.gguf").read_bytes()
+    site.add("maker/big-12B-GGUF", {
+        "big-12B-Q4_K_M.gguf": big + b"x" * 200_000, "MTP/mtp-big-12B-F16.gguf": small + b"x" * 9000,
+        "mtp-big-12B-Q8_0.gguf": small + b"x" * 5000, "MTP/mtp-big-12B-Q2_K.gguf": small,
+    })
+    site.add("maker/wrong-12B-GGUF", {
+        "wrong-12B-Q4_K_M.gguf": big + b"x" * 200_000,
+        "mtp-wrong-12B.gguf": ahead(tmp_path / "made/other.gguf", width=96).read_bytes(),
+    })
+    here = desk()
+    row, wrong = [(await here.search(name))["models"][0] for name in ("big-12b", "wrong-12b")]
+    assert row["helper_bytes"] == len(small) + 5000 and len(row["variants"]) == 1
+    assert wrong["helper_bytes"] is None
+    download = await here.get("maker/big-12B-GGUF")
+    await until(download, "done")
+    names = {Path(f.place).name for f in download.files}
+    assert names == {"big-12B-Q4_K_M.gguf", "mtp-big-12B-Q8_0.gguf"}
+    assert len({Path(f.place).parent for f in download.files}) == 1
+    entry = here.library.get(download.model_id)
+    assert entry and here.library.helper_for(entry.found)
 
 
 async def test_a_model_comes_without_it_when_the_helper_is_gone(site: Site, desk: Desk, tmp_path: Path) -> None:  # noqa: F811

@@ -337,7 +337,7 @@ class Day:
             return fit.Room(available.limit, 0) if there else available
 
         async def memory(url: str, wait: float) -> dict[str, float]:
-            return {"model_memory_gb": 17.0}
+            return {"model_memory_gb": 17.0 if there else 0.0}
 
         async def cli(args: list[str], timeout: float) -> tuple[int, str, str]:
             if mode == "silent":
@@ -355,13 +355,16 @@ class Day:
             patch.setattr(fit, "room_now", room)
             patch.setattr(models._lm_studio_memory, "read", memory)
             patch.setattr(service, "find_lms_binary", lambda: "/usr/bin/true")
+            patch.setattr(service, "GIVING_BACK", 0.2)
             patch.setattr(models, "_run_lms", cli)
             loading = models.load_model_streaming("one", 0, progress)
             if mode == "idle":
                 await loading
                 assert not there
             else:
-                with pytest.raises(EngineError, match=words.OTHER_APP_BUSY):
+                # Without a word from LM Studio nothing is taken away, and a person hears why.
+                why = "LM Studio holds" if mode == "silent" else words.OTHER_APP_BUSY
+                with pytest.raises(EngineError, match=why):
                     await loading
                 assert there
 

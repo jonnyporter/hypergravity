@@ -36,7 +36,7 @@ from .process import Helper
 
 _FILE = "models.json"
 # Raise it when `Found` changes, so that everything is read again.
-_FORM = 5
+_FORM = 6
 DEFAULTS: dict[str, Any] = {
     "context_length": 0,
     "idle_minutes": 15,
