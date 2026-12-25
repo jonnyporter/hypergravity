@@ -143,7 +143,7 @@ async def test_says_when_a_program_is_missing(desk: Desk, tmp_path: Path) -> Non
         assert info.state == "missing" and "installed on your Mac" in (info.detail or "")
     session = await desk.session("codex")
     assert await desk.says(session, "hello") == "error"
-    assert "Codex is not installed" in (desk.event("error") or {})["message"]
+    assert "Codex isn’t installed on your Mac" in (desk.event("error") or {})["message"]
 
 
 @pytest.mark.parametrize("agent", EVERYONE)
