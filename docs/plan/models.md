@@ -1,0 +1,195 @@
+# Models: how Hypergravity finds, runs and gets them
+
+This is the technical part of the plan for models that run on this Mac. The first half is the contract for the screens. The second half says how it is built.
+
+## What it does for a person
+
+- A person without any model installs Hypergravity, picks one that fits this Mac, and works.
+- A person with models from LM Studio, Hugging Face tools, Ollama or llama.cpp sees them at once. They are used where they are. Nothing is copied, moved or changed.
+- LM Studio is one possible source. It is never needed.
+
+## The parts
+
+```
+iPhone  --+                                  +-- llama-server, for GGUF files
+Mac app --+-- HTTP and WebSocket -- helper --+-- our MLX worker, for MLX folders
+hyg     --+                                  +-- LM Studio, only when a person wants that
+```
+
+The helper starts one process for the model that is loaded and ends it when the model is unloaded. So a model that is not loaded takes no memory at all, a crash of an engine does not hurt the helper, and the memory of a model is known exactly.
+
+## A model
+
+`GET /api/models` answers `{"models": [...], "places": [...], "engines": {...}, "looking": false}`. Older helpers send only `models` with the first ten fields.
+
+| Field | Means |
+| --- | --- |
+| `id` | Its name for all other calls and in sessions. Where LM Studio knows the model it is LM Studio's name, so old sessions keep working. It never changes while the files stay where they are |
+| `display_name` | Its name for people |
+| `architecture`, `params_label`, `quant_format`, `size_bytes` | Family, `30B`, `4-bit`, bytes on the disk |
+| `loaded`, `is_vision`, `is_abliterated`, `fits_in_memory` | As before. `fits_in_memory` is false only for `fit` = `no` |
+| `state` | One of the states below |
+| `line` | The state in words, ready to show |
+| `notes` | More short words for the second line, for example "Can read images", "From LM Studio" |
+| `progress` | 0 to 1 while `loading` or `downloading`, otherwise null |
+| `engine` | `mlx`, `llama`, `lmstudio`, or null where nothing here can run it |
+| `uses_tools`, `thinks` | Whether it can work as an agent, whether it thinks before it answers |
+| `context_max` | The longest conversation it was made for, in tokens |
+| `context_auto` | What it gets by itself on this Mac |
+| `context_length` | What it has now, while loaded. Otherwise null |
+| `memory_bytes` | What it needs in memory with `context_auto`, or what it uses while loaded |
+| `fit` | `yes`, `tight` (only when other apps give memory back) or `no` |
+| `folder` | Where it is |
+| `owners` | Which apps keep it there: `["LM Studio"]`, empty for a folder of the person or our own |
+| `publisher`, `licence` | Where known |
+
+### States
+
+| `state` | Means | What the row offers |
+| --- | --- | --- |
+| `loaded` | In memory, answers at once | Unload |
+| `loading` | Going into memory, `progress` | Cancel |
+| `ready` | On the disk, can be loaded | Load, or just write to it |
+| `too_large` | Does not fit into this Mac, not even with a short conversation | nothing |
+| `downloading` | Being fetched, see downloads | Pause, Cancel |
+| `incomplete` | Files are missing, a download was stopped | Download the rest, where the source is known |
+| `drive_missing` | It is on a drive that is not connected | nothing |
+| `no_access` | macOS does not let Hypergravity read the folder | Open the setting |
+| `unsupported` | No engine here can run it. `line` says why | nothing |
+
+There are two honest states for memory: a model is loaded and in memory, or it is not loaded. There is no model that is "loaded" but somewhere else.
+
+What is no chat model (speech, pictures, search, helper files) is not in the list. `places` says how many were left out.
+
+### Places
+
+`places` lists where models were looked for: `path`, `name` (`LM Studio`, `Hugging Face`, `Ollama`, a folder name), `kind` (`app`, `own`, `added`), `state` (`there`, `drive_missing`, `no_access`), `line`, `models`, `left_out`.
+
+### Engines
+
+`engines` is `{"llama": {"there": true, "version": "1.2.0", "line": null}, "mlx": {"there": false, "version": null, "line": "MLX models need macOS 15 or newer"}}`.
+
+## Routes
+
+| Route | Does |
+| --- | --- |
+| `GET /api/models` | The list. `?again=1` looks again. The first call answers from what was kept, and `looking` is true while it looks |
+| `POST /api/models/load` | `{"model_id": …, "context_length": 0}`. 0 or nothing means automatic. Answers when it is loaded |
+| `GET /api/models/loading`, `POST /api/models/load/cancel` | As before |
+| `POST /api/models/unload` | Ends the engine. What was read is kept |
+| `POST /api/models/trash` | `{"model_id": …, "confirmed": false}`. Without `confirmed` it answers 409 with `question` to ask and `apps` that use it too |
+| `POST /api/models/reveal` | Shows it in the Finder. Only from this Mac |
+| `GET /api/models/settings`, `PATCH` | See below. Changing them works only from this Mac |
+| `POST /api/models/places`, `DELETE` | `{"path": …}` adds or forgets a folder. Files are never touched. Only from this Mac |
+| `GET /api/models/suggested` | A few that fit this Mac well, best first |
+| `GET /api/models/search?q=` | Models on huggingface.co that this Mac can run |
+| `POST /api/models/downloads` | `{"repo": …, "variant": null}` starts one. Null takes the best variant |
+| `GET /api/models/downloads` | All that are not finished, and those finished since the helper started |
+| `POST /api/models/downloads/{id}` | `{"do": "pause"}`, `"resume"` or `"cancel"`. Cancel removes the part that was fetched |
+
+### Something on offer
+
+`suggested` and `search` answer `{"models": [...], "line": …}`. `line` is set when there is nothing to show, or no internet. Each entry:
+
+| Field | Means |
+| --- | --- |
+| `repo` | Its name on huggingface.co |
+| `display_name`, `publisher`, `architecture`, `params_label` | |
+| `engine`, `variant`, `quant_format`, `size_bytes` | Of the variant that was chosen for this Mac |
+| `variants` | All others: `variant`, `quant_format`, `size_bytes`, `fit` |
+| `fit`, `context_auto`, `is_vision`, `uses_tools`, `thinks` | |
+| `licence`, `licence_line` | |
+| `gated`, `gated_line`, `page` | It asks for an account and a yes to its terms there. The app opens `page` |
+| `have` | `no`, `yes` (`model_id` says which), or `downloading` |
+| `room_line` | Set when the disk has too little room |
+| `note` | Only for suggestions: one sentence on what it is good at |
+
+### A download
+
+`id`, `repo`, `variant`, `display_name`, `state`, `line`, `done_bytes`, `total_bytes`, `progress`, `bytes_per_second`, `seconds_left`, `left_line`, `folder`, `model_id` (when it is done), `why` (when it failed).
+
+`state` is `waiting` (another one goes first), `running`, `paused`, `offline` (goes on by itself), `checking`, `done` or `failed`.
+
+### Settings for models
+
+`context_length` (0 is automatic), `idle_minutes` (15; 0 is never), `folder` (where new models go), `keep_read_gb` (8; room on the disk for the beginnings of conversations), `run_with` (`own` or `lmstudio`).
+
+## What is going on
+
+`GET /api/status` gets one more field, `model`. It is null when no model is loaded.
+
+```json
+{
+  "model_id": "qwen3.5-27b", "display_name": "Qwen3.5 27B", "engine": "mlx",
+  "state": "loaded", "line": "Loaded",
+  "memory_bytes": 17850000000, "context_length": 65536, "context_used": 41200,
+  "doing": null, "session_id": null,
+  "read_per_second": 210.0, "write_per_second": 18.4,
+  "unloads_at": "2026-12-25T18:12:00Z"
+}
+```
+
+`doing` is `reading`, `writing` or null. `loaded_models` and `model_memory_gb` stay as they are, and `model_memory_gb` is now exact. `model_moved_out_gb` is always null for our own engines, since their memory is locked. `lm_studio_online` stays true as long as models can run, so that older apps don't warn.
+
+Events on the WebSocket of a session:
+
+| Event | When |
+| --- | --- |
+| `model_load_progress` | As before: `model_id`, `progress`, `detail` |
+| `model_reading` | While it reads the conversation: `progress` 0 to 1, `tokens`, `total`, `seconds_left`. The status text says the same |
+| `tool_draft` | While it writes a tool call: `tool_name`, `path`, `text` (the new part of the file or command). The file can be shown as it grows |
+| `download_updated` | A download changed: the whole download as above. At most twice a second. Goes to every open session |
+
+A screen without a session asks `GET /api/models/downloads` once a second while it is open.
+
+## Context
+
+`context_length` of a session may be 0, which means automatic. That is the default for new sessions. The model then gets as much as fits, in steps, up to 128K tokens or what it was made for. A number is a wish: the model gets exactly that, or the call says that it does not fit.
+
+---
+
+# How it is built
+
+Everything is in `server/hypergravity_server/localmodels/`.
+
+| File | Does |
+| --- | --- |
+| `gguf.py`, `find.py`, `families.py` | Read what files say about themselves, look for models, know which engine runs which family |
+| `library.py` | Keeps what was found, names, places and settings, in `models.json` beside the configuration |
+| `fit.py` | How much memory a model needs with a context, and how much there is |
+| `service.py` | `LocalModels`: the one class the rest of the helper uses. It has the methods of `LMStudioClient` |
+| `process.py`, `sandbox.py` | Start, watch and end an engine, and what it may touch |
+| `llama.py` | Talks to `llama-server` |
+| `mlx.py`, `mlx_worker/` | Talks to our own worker for MLX, and the worker |
+| `hub.py`, `downloads.py`, `suggested.json` | Search, choose and fetch from huggingface.co |
+| `words.py` | Every text a person can see |
+| `routes.py` | The routes above |
+
+## Finding
+
+1. Known folders: LM Studio (the folder chosen in its settings, `~/.lmstudio/models`, `~/.cache/lm-studio/models`), Hugging Face (`$HF_HUB_CACHE`, `$HF_HOME/hub`, `~/.cache/huggingface/hub`), Ollama (`$OLLAMA_MODELS`, `~/.ollama/models`), llama.cpp (`$LLAMA_CACHE`, `~/Library/Caches/llama.cpp`), Jan, GPT4All, Msty, our own, and folders the person adds.
+2. Spotlight for all other `.gguf` and `.safetensors` files. No disk is searched through.
+3. Of each file only the beginning is read. The result is kept by path, size and time of change.
+4. A model is listed as usable only when one of our engines can chat with it. Speech, pictures, search and helper models are left out. Unknown kinds and stopped downloads are listed with the reason.
+5. One file that is reached in two ways is one model.
+
+## Running
+
+- One process for each loaded model, one model at a time. The engine runs in a sandbox: no network, reading only the folder of its model and its own program, writing only its private folder. `trust_remote_code` is never on.
+- `llama-server` listens on a socket file in a folder that only this user can open, with a random key.
+- The MLX worker talks in JSON lines over its input and output.
+- When the helper ends, for whatever reason, the engine notices and ends too.
+- Several sessions can share the loaded model. They take turns, one answer each.
+
+## Memory
+
+- The weights are locked in memory while the model is loaded. macOS can't move them to the disk.
+- After `idle_minutes` without use the model is unloaded. What it had read is saved and read back with the next message.
+- Before loading: weights, room for the conversation and working space against the limit of the graphics chip and what is free now. `tight` is allowed and said. `no` is not tried.
+
+## Safety
+
+- Nothing from a file is executed. Headers with impossible sizes are refused.
+- Files are fetched only from huggingface.co and the addresses it sends to over HTTPS, and checked against the sum that the site gives.
+- Requests contain the search words and the name of a model, nothing about this Mac or the person.
+- Models go to the Trash. They are never deleted for good.
