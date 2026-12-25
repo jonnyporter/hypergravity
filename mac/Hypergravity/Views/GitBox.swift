@@ -33,8 +33,8 @@ struct GitBox: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(HG.background)
             .overlay(alignment: .top) { Rule() }
-            .onAppear { if git.message.isEmpty { git.message = title } }
-            .onChange(of: hasChanges) { _, has in if has, git.message.isEmpty { git.message = title } }
+            .onAppear { if git.message.isEmpty { git.message = GitWork.firstMessage(from: title) } }
+            .onChange(of: hasChanges) { _, has in if has, git.message.isEmpty { git.message = GitWork.firstMessage(from: title) } }
         }
     }
 
@@ -49,6 +49,7 @@ struct GitBox: View {
     private func commit(_ state: GitState) -> some View {
         if hasChanges {
             GitField(label: "What has changed", text: $git.message, lines: 1...5)
+            sentence(state)
             HStack(spacing: 10) {
                 Button(git.step == .commit ? "Committing" : "Commit") { Task { await commit(thenPush: false) } }
                     .buttonStyle(.macPill(isFilled: state.remote == nil))
@@ -64,10 +65,7 @@ struct GitBox: View {
             }
             .disabled(git.isBusy || git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        Text(line(state))
-            .type(.macNote)
-            .foregroundStyle(HG.muted)
-            .fixedSize(horizontal: false, vertical: true)
+        if !hasChanges { sentence(state) }
         let canOpen = !hasChanges && state.canOpenPullRequest && state.aheadOfMain > 0
         if state.pullRequest != nil || canOpen || (!hasChanges && (state.unpushedWords != nil || state.bringsBackInto != nil)) {
             HStack(spacing: 10) { steps(state, canOpen: canOpen) }.disabled(git.isBusy)
@@ -98,10 +96,13 @@ struct GitBox: View {
         }
     }
 
-    private func line(_ state: GitState) -> String {
-        [git.news, hasChanges ? "Every change in this folder goes in." : state.unpushedWords ?? "\(GitWork.place(state))."]
-            .compactMap { $0 }
-            .joined(separator: " ")
+    /// What the buttons below it are about.
+    private func sentence(_ state: GitState) -> some View {
+        let all = hasChanges ? "Every change in this folder goes in\(state.branch.map { ", to the branch \($0)" } ?? "")." : nil
+        return Text([git.news, all ?? state.unpushedWords ?? "\(GitWork.place(state))."].compactMap { $0 }.joined(separator: " "))
+            .type(.macNote)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func commit(thenPush push: Bool) async {
@@ -195,7 +196,7 @@ struct RestoreView: View {
     private func list(_ messages: [ChatMessage]) -> some View {
         AskText(title: "Put the files back", text: messages.isEmpty
             ? "Nothing has been said here yet, so there is nothing to go back to."
-            : "To how they were before which message? You see what that changes before anything happens.")
+            : "Choose a message, and see what putting the files back to before it would change. The latest is on top.")
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(messages) { message in
@@ -247,21 +248,22 @@ private struct RestoreSteps: View {
                 Text(restore.words).type(.macBody).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
                 RestoredFiles(files: restore.files)
                 if !restore.files.isEmpty {
-                    Text("Commits and the conversation stay as they are. You can undo it afterwards.")
+                    Text("Commits and the conversation stay as they are. You can undo it right afterwards, here.")
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 14)
                 }
                 buttons {
-                    Button("Put them back") {
-                        Task {
-                            await work.goBack()
-                            onChanged()
+                    if !restore.files.isEmpty {
+                        Button(restore.action) {
+                            Task {
+                                await work.goBack()
+                                onChanged()
+                            }
                         }
+                        .buttonStyle(.macPill(removes: restore.removesFiles))
                     }
-                    .buttonStyle(.macPill())
-                    .disabled(restore.files.isEmpty)
                 }
             case .working:
                 AskText(title: "Putting them back", text: "This takes a moment.")

@@ -94,6 +94,11 @@ final class GitWork: ObservableObject {
 
     // MARK: - Words
 
+    /// Where a message for a commit starts from. A title that was cut says so with dots, a commit should not.
+    static func firstMessage(from title: String) -> String {
+        title.trimmingCharacters(in: CharacterSet(charactersIn: ".\u{2026} "))
+    }
+
     /// "main, up to date" and the like: where a commit lands.
     static func place(_ state: GitState) -> String {
         guard let branch = state.branch else { return "On no branch" }

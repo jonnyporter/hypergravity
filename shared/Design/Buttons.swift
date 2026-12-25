@@ -3,7 +3,8 @@ import SwiftUI
 /// The rounded button. One filled button per screen, for the thing to do; the rest are
 /// outlined.
 struct PillButtonStyle: ButtonStyle {
-    enum Kind: Sendable { case filled, outlined }
+    /// `removing` is for what takes something away.
+    enum Kind: Sendable { case filled, outlined, removing }
 
     var kind: Kind = .filled
     /// 52 at the bottom of a screen, 48 in a row, 44 in a card.
@@ -29,20 +30,28 @@ struct PillButtonStyle: ButtonStyle {
                 // A short word must not break in the middle when the text is set large.
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 .minimumScaleFactor(0.7)
-                .foregroundStyle(style.kind == .outlined ? HG.ink : (isEnabled ? HG.onAccent : HG.muted))
+                .foregroundStyle(words)
                 .padding(.horizontal, style.fillsWidth ? 12 : 16)
                 .padding(.vertical, 6)
                 .frame(maxWidth: style.fillsWidth ? .infinity : nil, minHeight: style.height)
                 .background {
-                    if style.kind == .filled {
-                        shape.fill(isEnabled ? HG.accent : HG.accentSoft)
-                    } else {
-                        shape.strokeBorder(HG.dim, lineWidth: 1)
+                    switch style.kind {
+                    case .filled: shape.fill(isEnabled ? HG.accent : HG.accentSoft)
+                    case .removing: shape.fill(HG.bad)
+                    case .outlined: shape.strokeBorder(HG.dim, lineWidth: 1)
                     }
                 }
                 .contentShape(shape)
                 // A filled button that is off gets quiet colors instead, so its words stay readable.
                 .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : (style.kind == .filled ? 1 : 0.5))
+        }
+
+        private var words: Color {
+            switch style.kind {
+            case .filled: return isEnabled ? HG.onAccent : HG.muted
+            case .removing: return HG.background
+            case .outlined: return HG.ink
+            }
         }
     }
 }

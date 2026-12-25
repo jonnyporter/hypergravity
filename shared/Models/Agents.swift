@@ -273,6 +273,19 @@ struct Restore: Codable, Equatable, Sendable {
         default: return "Puts \(CountWords.files(back)) back and removes \(removed) that \(removed == 1 ? "was" : "were") not there yet."
         }
     }
+
+    var removesFiles: Bool { files.contains(where: \.isRemoved) }
+
+    /// What the button says, so that nobody removes a file with a harmless word.
+    var action: String {
+        let removed = files.filter(\.isRemoved).count
+        let back = files.count - removed
+        switch (back, removed) {
+        case (_, 0): return "Put \(CountWords.files(back)) back"
+        case (0, _): return "Remove \(CountWords.files(removed))"
+        default: return "Put \(back) back, remove \(removed)"
+        }
+    }
 }
 
 extension APIClient {

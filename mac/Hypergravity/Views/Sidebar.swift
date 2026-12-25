@@ -181,7 +181,7 @@ struct MacSentence {
     let note: String
 
     init(_ app: AppModel) {
-        let free = app.memory.map { "\(MemoryWords.number($0.free)) of \(MemoryWords.gigabytes($0.total)) free." }
+        let free = app.memory.map { "\(MemoryWords.number($0.free)) of \(MemoryWords.gigabytes($0.total)) memory free." }
         if let loading = app.loading {
             title = app.modelName(loading.modelID)
             note = "Loading, \(Int((loading.progress * 100).rounded())) percent."

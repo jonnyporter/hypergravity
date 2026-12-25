@@ -8,7 +8,8 @@ struct CommitScreen: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.openURL) private var openURL
 
-    @State private var hasChanges = true
+    /// The files that would go in, once they are known.
+    @State private var files: [ChangedFileItem]?
     @State private var pushes = true
     @State private var isNaming = false
     @State private var branch = ""
@@ -46,12 +47,14 @@ struct CommitScreen: View {
         }
         .screen()
         .task {
-            if git.message.isEmpty { git.message = chat.session.title }
+            if git.message.isEmpty { git.message = GitWork.firstMessage(from: chat.session.title) }
             await look()
         }
     }
 
     private enum Next { case commit, push, pullRequest, bringBack, nothing }
+
+    private var hasChanges: Bool { files?.isEmpty != true }
 
     private func next(_ state: GitState) -> Next {
         if hasChanges { return .commit }
@@ -72,6 +75,7 @@ struct CommitScreen: View {
 
         switch next(state) {
         case .commit:
+            if let files { CommittedFiles(files: files).padding(.bottom, 20) }
             WordField(label: "What has changed", text: $git.message, lines: 2...8)
             if let remote = state.remote {
                 Toggle(isOn: $pushes) { RowText(title: "Push it as well", note: remote) }
@@ -91,18 +95,45 @@ struct CommitScreen: View {
         case .push, .bringBack, .nothing:
             EmptyView()
         }
-        if next(state) != .commit, next(state) != .bringBack, let branch = state.bringsBackInto {
-            Button { Task { await git.bringBack() } } label: {
-                LinkRowLabel(title: git.step == .bringBack ? "Merging" : "Merge into \(branch)", note: "Into the folder this copy was made from", titleColor: HG.accentText, hasArrow: false)
-            }
-            .buttonStyle(.row)
-            .disabled(git.isBusy)
-            .padding(.top, 14)
-        }
+        otherWays(state)
         if let made = state.pullRequest, let page = URL(string: made.url) {
             Button { openURL(page) } label: { LinkRowLabel(title: "Pull request \(made.number)", note: made.title) }
                 .buttonStyle(.row)
                 .padding(.top, 14)
+        }
+    }
+
+    /// What else could be done with the commits, apart from the pull request above.
+    @ViewBuilder
+    private func otherWays(_ state: GitState) -> some View {
+        let step = next(state)
+        let branch = step == .commit || step == .bringBack ? nil : state.bringsBackInto
+        let pushes = step == .pullRequest && state.unpushedWords != nil
+        if branch != nil || pushes {
+            VStack(alignment: .leading, spacing: 8) {
+                if step == .pullRequest { SectionLabel("Or instead") }
+                VStack(spacing: 0) {
+                    if let branch {
+                        Button { Task { await git.bringBack() } } label: {
+                            LinkRowLabel(
+                                title: git.step == .bringBack ? "Merging" : "Merge into \(branch)",
+                                note: "Into the folder this copy was made from", titleColor: HG.accentText, hasArrow: false
+                            )
+                        }
+                    }
+                    if pushes {
+                        Button { Task { await git.push() } } label: {
+                            LinkRowLabel(
+                                title: git.step == .push ? "Pushing" : "Only push", note: state.unpushedWords,
+                                titleColor: HG.accentText, hasArrow: false
+                            )
+                        }
+                    }
+                }
+                .buttonStyle(.row)
+                .disabled(git.isBusy)
+            }
+            .padding(.top, 26)
         }
     }
 
@@ -141,17 +172,11 @@ struct CommitScreen: View {
                 .buttonStyle(.pill())
                 .disabled(git.isBusy)
         case .pullRequest:
-            VStack(spacing: 12) {
-                Button(git.step == .pullRequest ? "Opening it" : "Open the pull request") {
-                    Task { await git.openPullRequest(title: heading, body: words, isDraft: isDraft) }
-                }
-                .buttonStyle(.pill())
-                if state.unpushedWords != nil {
-                    Button(git.step == .push ? "Pushing" : "Only push") { Task { await git.push() } }
-                        .buttonStyle(.pill(.outlined))
-                }
+            Button(git.step == .pullRequest ? "Opening it" : state.unpushedWords == nil ? "Open the pull request" : "Push and open it") {
+                Task { await git.openPullRequest(title: heading, body: words, isDraft: isDraft) }
             }
-            .disabled(git.isBusy)
+            .buttonStyle(.pill())
+            .disabled(git.isBusy || heading.isEmpty)
         case .bringBack:
             Button(git.step == .bringBack ? "Merging" : "Merge into \(state.bringsBackInto ?? "it")") { Task { await git.bringBack() } }
                 .buttonStyle(.pill())
@@ -163,7 +188,7 @@ struct CommitScreen: View {
 
     private func title(_ state: GitState) -> String {
         switch next(state) {
-        case .commit: return "Commit the changes"
+        case .commit: return files.map { "Commit \(CountWords.files($0.count))" } ?? "Commit the changes"
         case .push: return "Push the commits"
         case .pullRequest: return "Open a pull request"
         case .bringBack: return "Bring it back"
@@ -175,7 +200,7 @@ struct CommitScreen: View {
         let place = GitWork.place(state) + "."
         let rest: String?
         switch next(state) {
-        case .commit: rest = "Every change in this folder goes in."
+        case .commit: rest = files == nil ? nil : "Every change in this folder goes in."
         case .push, .pullRequest: rest = state.unpushedWords
         case .bringBack: rest = "What was committed goes into the folder this copy was made from."
         case .nothing: rest = nil
@@ -184,9 +209,37 @@ struct CommitScreen: View {
     }
 
     private func look() async {
-        if let answer = try? await chat.client.fetchSessionChanges(sessionID: chat.session.id) { hasChanges = !answer.files.isEmpty }
+        if let answer = try? await chat.client.fetchSessionChanges(sessionID: chat.session.id) { files = answer.files }
         await git.look()
         await chat.refreshChanges()
+    }
+}
+
+/// What a commit takes in, before it does.
+private struct CommittedFiles: View {
+    let files: [ChangedFileItem]
+    private let most = 6
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            // One more than fits is shown rather than counted.
+            let shown = files.count == most + 1 ? files : Array(files.prefix(most))
+            ForEach(shown) { file in
+                let diff = FileDiff.cached(file.diff)
+                HStack(spacing: 14) {
+                    Text(verbatim: file.path).type(.monoSmall).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head)
+                    Spacer(minLength: 0)
+                    ChangeCounts(added: diff.added, removed: diff.removed)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if files.count > shown.count {
+                Text("and \(files.count - shown.count) more").type(.label).foregroundStyle(HG.muted)
+            }
+        }
+        .padding(.vertical, 16)
+        .overlay(alignment: .top) { Rule() }
+        .overlay(alignment: .bottom) { Rule() }
     }
 }
 
@@ -237,7 +290,7 @@ struct RestoreScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(messages.isEmpty
                         ? "Nothing has been said here yet, so there is nothing to go back to."
-                        : "To how they were before which message? You see what that changes before anything happens.")
+                        : "Choose a message, and see what putting the files back to before it would change. The latest is on top.")
                         .type(.small)
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -329,11 +382,12 @@ struct RestoreSheet: View {
         }
         .padding(.top, 12)
         if !restore.files.isEmpty {
-            SheetText("Commits and the conversation stay as they are. You can undo it afterwards.")
+            SheetText("Commits and the conversation stay as they are. You can undo it right afterwards, here.")
         }
         buttons("Cancel") {
             if !restore.files.isEmpty {
-                Button("Put them back") { change { await work.goBack() } }.buttonStyle(.pill())
+                Button(restore.action) { change { await work.goBack() } }
+                    .buttonStyle(.pill(restore.removesFiles ? .removing : .filled))
             }
         }
     }

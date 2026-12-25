@@ -332,19 +332,37 @@ class Follower:
         if self._keyboard is None:
             return self._note(_ELSEWHERE, "asked")
         while True:
-            keys = {"y": "yes", "n": "no"}
+            keys = {"y": "yes", "n": "no", "r": "no, and say why"}
             if wish.is_file:
                 keys["a"] = "yes to all file edits in this session"
             if rest:
                 keys["v"] = f"view {count(len(rest), 'more line')}"
             key = await self._key(keys)
-            if key != "v":
+            if key == "v":
+                self._note("\n".join(rest), "asked")
+                rest = []
+            elif key != "r" or (reason := await self._reason()):
                 break
-            self._note("\n".join(rest), "asked")
-            rest = []
         self._answered = True
+        if key == "r":
+            # A message in between takes the question back, and goes on from there.
+            return await self._say_instead(reason)
         decision = {"y": "approve", "n": "reject", "a": "approve_session"}[key]
         await self._reply(f"/api/approvals/{approval['id']}", {"decision": decision})
+
+    async def _reason(self) -> str:
+        assert self._keyboard is not None
+        self._screen.is_asking = True
+        self._note(self._screen.dim("What should it do instead? Return without a word goes back."), "asked")
+        try:
+            return await self._keyboard.line(or_empty=True)
+        finally:
+            self._screen.is_asking = False
+
+    async def _say_instead(self, words: str) -> None:
+        if self._live is None:
+            return self._note(_ELSEWHERE, "asked")
+        await self._live.send(json.dumps({"type": "steer", "content": words, "mode": "interrupt"}))
 
     async def _key(self, keys: dict[str, str]) -> str:
         assert self._keyboard is not None

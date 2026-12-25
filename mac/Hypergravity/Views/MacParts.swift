@@ -50,6 +50,8 @@ extension ButtonStyle where Self == MacQuietStyle {
 struct MacPillStyle: ButtonStyle {
     var isFilled = true
     var height: CGFloat = 32
+    /// It takes something away.
+    var removes = false
 
     func makeBody(configuration: Configuration) -> some View {
         Drawing(style: self, configuration: configuration)
@@ -64,11 +66,13 @@ struct MacPillStyle: ButtonStyle {
             configuration.label
                 .type(.macRowStrong)
                 .lineLimit(1)
-                .foregroundStyle(style.isFilled ? (isEnabled ? HG.onAccent : HG.muted) : HG.ink)
+                .foregroundStyle(style.removes ? HG.background : style.isFilled ? (isEnabled ? HG.onAccent : HG.muted) : HG.ink)
                 .padding(.horizontal, 16)
                 .frame(minHeight: style.height)
                 .background {
-                    if style.isFilled {
+                    if style.removes {
+                        Capsule(style: .circular).fill(HG.bad)
+                    } else if style.isFilled {
                         Capsule(style: .circular).fill(isEnabled ? HG.accent : HG.accentSoft)
                     } else {
                         Capsule(style: .circular).strokeBorder(HG.dim, lineWidth: 1)
@@ -81,8 +85,8 @@ struct MacPillStyle: ButtonStyle {
 }
 
 extension ButtonStyle where Self == MacPillStyle {
-    static func macPill(isFilled: Bool = true, height: CGFloat = 32) -> MacPillStyle {
-        MacPillStyle(isFilled: isFilled, height: height)
+    static func macPill(isFilled: Bool = true, height: CGFloat = 32, removes: Bool = false) -> MacPillStyle {
+        MacPillStyle(isFilled: isFilled, height: height, removes: removes)
     }
 }
 

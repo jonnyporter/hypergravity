@@ -38,14 +38,18 @@ struct SidePanel: View {
                 bar {
                     HStack(spacing: 18) {
                         ForEach(WindowModel.Side.allCases, id: \.self) { side in
-                            Button(side.title) { window.side = side }
+                            Button { window.side = side } label: { SideName(side: side, totals: conversation.changeTotals) }
                                 .buttonStyle(.macQuiet(window.side == side ? HG.ink : HG.muted, .macRow))
                                 .accessibilityAddTraits(window.side == side ? .isSelected : [])
                         }
                     }
                 }
                 switch window.side ?? .changes {
-                case .changes: ChangesPage(conversation: conversation, session: session, width: width, widest: widest, onWidth: onWidth)
+                case .changes:
+                    ChangesPage(
+                        conversation: conversation, git: conversation.git, session: session,
+                        width: width, widest: widest, onWidth: onWidth
+                    )
                 case .plan: PlanPage(steps: socket.planSteps.isEmpty ? session.planSteps : socket.planSteps, isWorking: socket.agentState.isActive)
                 case .files: FilesPage(conversation: conversation, session: session)
                 }
@@ -66,6 +70,19 @@ struct SidePanel: View {
     }
 }
 
+/// The name of a page. The changes say how many lines, here as in the head of the conversation.
+struct SideName: View {
+    let side: WindowModel.Side
+    let totals: (added: Int, removed: Int)?
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(side.title)
+            if side == .changes, let totals { ChangeCounts(added: totals.added, removed: totals.removed, style: .macMono) }
+        }
+    }
+}
+
 // MARK: - Changes
 
 /// What differs from the last commit, file by file.
@@ -74,6 +91,7 @@ struct ChangesPage: View {
     @Environment(WindowModel.self) private var window
 
     let conversation: Conversation
+    @ObservedObject var git: GitWork
     let session: SessionSummary
     let width: CGFloat
     /// How wide it could be, and how it asks for that.
@@ -111,16 +129,17 @@ struct ChangesPage: View {
                     Text("Looking at the folder").type(.macRow).foregroundStyle(HG.muted).padding(20)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 20)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            GitBox(git: conversation.git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false) {
+            GitBox(git: git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false) {
                 Task { await conversation.loadChanges() }
             }
         }
         .task { await conversation.loadChanges() }
         // Whatever changed the files may have committed them too.
-        .task(id: conversation.changes) { await conversation.git.look() }
+        .task(id: conversation.changes) { await git.look() }
         .onChange(of: conversation.changes, initial: true) { _, changes in
             if open == nil { open = window.file ?? changes?.files.first?.path }
         }
@@ -130,7 +149,7 @@ struct ChangesPage: View {
     private func head(_ changes: WorkspaceChangesResponse) -> some View {
         let count = changes.files.count
         VStack(alignment: .leading, spacing: 8) {
-            Text(!changes.isGitRepo ? "No changes to show" : count == 0 ? "Nothing has changed" : count == 1 ? "1 file changed" : "\(count) files changed")
+            Text(title(changes))
                 .type(.macTitle)
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
@@ -142,9 +161,10 @@ struct ChangesPage: View {
                 HStack(spacing: 18) {
                     if count > 0 {
                         Button("Ask about them") { ask() }
-                        Button("Copy all") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
+                        Button("Copy the changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
                     }
-                    Button("Put files back") { window.ask = .restore(session.id, before: nil) }
+                    Button("Go back") { window.ask = .restore(session.id, before: nil) }
+                        .help("Put the files back to how they were before a message")
                     if count > 0, widest >= Self.splitWidth {
                         let shows = isSplit && width >= Self.splitWidth
                         Button(shows ? "Below each other" : "Side by side") {
@@ -159,11 +179,28 @@ struct ChangesPage: View {
         }
     }
 
+    private func title(_ changes: WorkspaceChangesResponse) -> String {
+        guard changes.isGitRepo else { return "No changes to show" }
+        guard changes.files.isEmpty else { return "\(CountWords.files(changes.files.count)) changed" }
+        return ahead == nil ? "Nothing has changed" : "Everything is committed"
+    }
+
+    /// Commits that are here and nowhere further.
+    private var ahead: (count: Int, of: String)? {
+        guard let state = git.state else { return nil }
+        if let into = state.bringsBackInto, let count = state.aheadOfOriginal { return (count, into) }
+        guard !state.isOnMain, state.aheadOfMain > 0, let main = state.mainBranch else { return nil }
+        return (state.aheadOfMain, main)
+    }
+
     private func note(_ changes: WorkspaceChangesResponse) -> String {
         guard changes.isGitRepo else {
             return "This folder is not under git, so there is nothing to compare with. Every change is in the conversation."
         }
         let branch = changes.branch.map { " on the branch \($0)" } ?? ""
+        if changes.files.isEmpty, let ahead {
+            return "\(ahead.count == 1 ? "1 commit" : "\(ahead.count) commits")\(branch) \(ahead.count == 1 ? "is" : "are") not in \(ahead.of) yet."
+        }
         guard let totals = conversation.changeTotals else { return "Everything\(branch) is committed." }
         return "Nothing is committed yet\(branch). \(CountWords.changes(added: totals.added, removed: totals.removed))."
     }
@@ -187,6 +224,9 @@ private struct ChangedFile: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onToggle) {
                 HStack(spacing: 12) {
+                    Chevron(direction: isOpen ? .down : .forward, width: isOpen ? 9 : 4.5, lineWidth: 1.4)
+                        .foregroundStyle(HG.dim)
+                        .frame(width: 9)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: file.path).type(.monoSmall).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head)
                         Text(note(diff)).type(.macNote).foregroundStyle(HG.muted)
@@ -235,7 +275,7 @@ private struct ChangedFile: View {
             Button("Show in Finder") { Outside.showInFinder(path) }
             Button("Show the whole file", action: onWhole)
         }
-        if !diff.isEmpty { Button("Copy") { Clipboard.copy(file.diff) } }
+        if !diff.isEmpty { Button("Copy the change") { Clipboard.copy(file.diff) } }
     }
 
     private var isDeleted: Bool { file.status.contains("D") }
@@ -243,7 +283,7 @@ private struct ChangedFile: View {
     private func note(_ diff: FileDiff) -> String {
         if isDeleted { return "Deleted" }
         if diff.isNewFile { return "New" }
-        return diff.places.count == 1 ? "1 place" : "\(diff.places.count) places"
+        return diff.places.count > 1 ? "Changed in \(diff.places.count) places" : "Changed"
     }
 }
 

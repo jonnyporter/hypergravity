@@ -214,7 +214,7 @@ def test_approve_a_change_with_a_key(home: Home) -> None:
     there.sees("Read target file")
     there.sees("Change days.py?")
     there.sees('+    day = row.get("date")')
-    there.sees("y yes  n no  a yes to all file edits")
+    there.sees("y yes  n no  r no, and say why  a yes to all file edits")
     there.press("y")
     there.sees("Changed days.py +1 -1")
     there.sees("Updated days.py")
@@ -240,6 +240,24 @@ def test_say_no_to_a_command(home: Home) -> None:
     there.press("a")  # Not offered for commands.
     there.press("n")
     there.sees("Did not run touch made.txt, you said no")
+    assert there.ends() == 0
+    assert not (folder / "made.txt").exists()
+
+
+def test_say_no_and_why(home: Home) -> None:
+    folder = home.folder("reason")
+    there = home.terminal(folder, "[run touch made.txt]")
+    there.sees("Run this command?")
+    there.press("r")
+    there.sees("What should it do instead?")
+    there.type("\r")
+    there.sees("y yes  n no")
+    there.press("r")
+    there.sees("What should it do instead?")
+    there.type("[run echo better]\r")
+    there.sees("Run this command?")
+    there.sees("echo better")
+    there.press("y")
     assert there.ends() == 0
     assert not (folder / "made.txt").exists()
 
@@ -468,6 +486,14 @@ def test_words_that_begin_like_a_command() -> None:
     assert read(["stop", "the", "timer"])[1].session == ["the", "timer"]
     with pytest.raises(HygProblem, match="Unrecognized arguments"):
         read(["ls", "--what"])
+    assert read(["list"])[0] == "ls"
+    asked = read(["ask", "why", "is", "it", "slow?"])[1]
+    assert (asked.mode, asked.text) == ("ask", "why is it slow?")
+    assert read(["plan", "-m", "small", "the week"])[1].mode == "plan"
+    assert read(["hello"])[1].text == "hello"
+    with pytest.raises(HygProblem, match="Was it hyg status"):
+        read(["statsu"])
+    assert read(["run", "statsu"])[1].text == "statsu"
 
 
 def test_finds_sessions() -> None:

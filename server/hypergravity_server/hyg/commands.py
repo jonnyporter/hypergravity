@@ -427,7 +427,7 @@ async def commit(desk: Desk) -> int:
     if not files:
         raise HygProblem("There is nothing to commit.")
     desk.screen.say("\n".join(desk.screen.file_line(f["path"], f["diff"]) for f in files))
-    message = desk.args.message or await desk.ask_line("What has changed?", session["title"])
+    message = desk.args.message or await desk.ask_line("What has changed?", session["title"].rstrip(". "))
     desk.screen.status("Committing")
     made = await desk.mac.post(f"{path}/git/commit", {"message": message, "push": desk.args.push}, limit=900)
     desk.screen.status(None)

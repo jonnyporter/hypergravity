@@ -93,6 +93,7 @@ final class Driver {
         case "message": return desk.current?.sessionID.flatMap { desk.app.conversation($0)?.socket.messages.first { $0.role == .user }?.id } ?? "none"
         case "commit":
             guard let id = desk.current?.sessionID, let conversation = desk.app.conversation(id) else { return "no session" }
+            conversation.git.message = "A test"
             await conversation.git.commit(thenPush: rest == "push")
             await conversation.loadChanges()
             return conversation.git.problem ?? conversation.git.news ?? "nothing"

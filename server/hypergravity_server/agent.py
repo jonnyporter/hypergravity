@@ -22,6 +22,7 @@ from .git_work import GitProblem, name_copy, take_snapshot
 from .lmstudio import AccumulatedToolCall, LMStudioClient
 from .models import (
     UNNAMED_TITLES,
+    title_for,
     ApprovalRequest,
     ChatMessage,
     LoadModelRequest,
@@ -1162,10 +1163,7 @@ class AgentRunner:
             await self.db.add_message(user_msg)
 
             if session.title in UNNAMED_TITLES and content.strip():
-                first_line = content.strip().splitlines()[0]
-                new_title = first_line[:48].rstrip()
-                if len(first_line) > 48:
-                    new_title += "..."
+                new_title = title_for(content)
                 await self.db.update_session(session_id, title=new_title)
                 if session.copy_of:
                     try:

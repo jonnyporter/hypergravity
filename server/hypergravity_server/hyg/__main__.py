@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import difflib
 import shlex
 import sys
 
@@ -17,6 +18,8 @@ HELP = """\
 hyg, Hypergravity in the terminal
 
   hyg "fix the failing test"      a new session in this folder
+  hyg ask "why is it slow?"       an answer, nothing is changed
+  hyg plan "split the importer"   a plan first, nothing is changed yet
   hyg                             a conversation here
   hyg go "now the docs too"       go on with the last session of this folder
   git diff | hyg "review this"    what is piped in goes along
@@ -61,6 +64,11 @@ If your words begin like a command, write: hyg run "stop the timer when the page
 """
 
 
+# These take a message.
+_STARTS = ("run", "ask", "plan")
+_OTHER_NAMES = {"list": "ls", "sessions": "ls", "mac": "status"}
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
         raise HygProblem(f"{message[0].upper()}{message[1:]}. All commands: hyg help")
@@ -91,6 +99,10 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
         return parser
 
     _session_choices(add("run", c.run))
+    for mode in _STARTS[1:]:
+        parser = add(mode, c.run)
+        _session_choices(parser)
+        parser.set_defaults(mode=mode)
     go = add("go", c.go)
     _session_choices(go)
     go.add_argument("-s", "--session", nargs=1)
@@ -128,11 +140,17 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
 def read(argv: list[str]) -> tuple[str, argparse.Namespace, c.Command]:
     """The command, what was chosen, and what does it."""
     parsers = _parsers()
+    if argv:
+        argv = [_OTHER_NAMES.get(argv[0], argv[0]), *argv[1:]]
+    if len(argv) == 1 and argv[0].isalpha() and argv[0] not in parsers:
+        # One word alone is more likely a slip than a task.
+        if near := difflib.get_close_matches(argv[0], parsers, n=1, cutoff=0.7):
+            raise HygProblem(f"There is no command {argv[0]}. Was it hyg {near[0]}? To send the word: hyg run {argv[0]}")
     name = argv[0] if argv and argv[0] in parsers else "run"
     rest = argv[1:] if argv and argv[0] in parsers else argv
     parser, command = parsers[name]
     args = parser.parse_intermixed_args(rest)
-    if name in ("run", "go"):
+    if name in (*_STARTS, "go"):
         args.text = " ".join(args.words).strip()
     return name, args, command
 
@@ -218,7 +236,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         elif name == "new":
             session = None
             screen.say(screen.dim("The next message starts a new session."))
-        elif name in parsers and name not in ("run", "go"):
+        elif name in parsers and name not in (*_STARTS, "go"):
             try:
                 _, args, command = read([name, *shlex.split(rest[0] if rest else "")])
             except (HygProblem, ValueError) as exc:
@@ -243,9 +261,9 @@ def main(argv: list[str] | None = None) -> int:
         return c.DONE
     try:
         name, args, command = read(argv)
-        if name in ("run", "go"):
+        if name in (*_STARTS, "go"):
             piped = c.piped_in()
-            if name == "run" and not args.text and not piped:
+            if name in _STARTS and not args.text and not piped:
                 if not sys.stdin.isatty() or args.json or args.detach:
                     raise HygProblem('Say what should be done: hyg "fix the failing test"')
                 return talk(args, screen)

@@ -75,25 +75,17 @@ struct ConversationView: View {
             .contextMenu { SessionMenu(session: session) }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 12)
-            HStack(spacing: 18) {
-                Button { window.toggle(.changes) } label: {
-                    HStack(spacing: 7) {
-                        Text("Changes")
-                        if let totals = conversation.changeTotals {
-                            ChangeCounts(added: totals.added, removed: totals.removed, style: .macMono)
-                        }
+            // Once the panel shows one of them, it has the same names at its own top.
+            if window.side == nil || window.openApproval != nil {
+                HStack(spacing: 18) {
+                    ForEach([WindowModel.Side.changes, .files], id: \.self) { side in
+                        Button { window.toggle(side) } label: { SideName(side: side, totals: conversation.changeTotals) }
                     }
                 }
-                .buttonStyle(.macQuiet(color(.changes)))
-                Button("Files") { window.toggle(.files) }
-                    .buttonStyle(.macQuiet(color(.files)))
+                .buttonStyle(.macQuiet())
+                .fixedSize()
             }
-            .fixedSize()
         }
-    }
-
-    private func color(_ side: WindowModel.Side) -> Color {
-        window.side == side && window.openApproval == nil ? HG.ink : HG.muted
     }
 
     private var plan: PlanProgress? {

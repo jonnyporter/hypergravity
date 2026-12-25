@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -102,6 +103,19 @@ class ApprovalRequest(BaseModel):
 # The name until the first message gives a better one. Older helpers used the second.
 NEW_SESSION_TITLE = "New session"
 UNNAMED_TITLES = (NEW_SESSION_TITLE, "New Chat")
+_LONGEST_TITLE = 48
+
+
+def title_for(text: str) -> str:
+    """A name for what was asked: its first sentence, or as many whole words as fit."""
+    line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    sentence = re.split(r"(?<=[.!?])\s", line, maxsplit=1)[0]
+    if len(sentence) >= 12:
+        line = sentence
+    if len(line) > _LONGEST_TITLE:
+        start = line[: _LONGEST_TITLE + 1]
+        return (start.rsplit(None, 1)[0] if " " in start else start[:-1]).rstrip(" ,;:.-") + "..."
+    return line if line.endswith("..") else line.removesuffix(".")
 
 
 class LastRun(BaseModel):

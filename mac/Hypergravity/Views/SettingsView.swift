@@ -119,6 +119,8 @@ private struct GeneralPage: View {
                 .overlay(alignment: .top) { Rule() }
             }
 
+            if let tool = TerminalTool.ofThisApp { TerminalRow(tool: tool) }
+
             if let settings = app.settings {
                 MacLabel("Your phone").padding(.top, 24).padding(.bottom, 6)
                 HStack(spacing: 12) {
@@ -134,6 +136,55 @@ private struct GeneralPage: View {
                 .overlay(alignment: .top) { Rule() }
             }
         }
+    }
+}
+
+/// `hyg`, and where it is.
+private struct TerminalRow: View {
+    let tool: TerminalTool
+    @State private var state: TerminalTool.State = .missing
+    @State private var problem: String?
+
+    var body: some View {
+        MacLabel("Terminal").padding(.top, 24).padding(.bottom, 6)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                MacRowText(title: "Hypergravity in the terminal", note: note, noteLines: nil)
+                switch state {
+                case .missing:
+                    if tool.place != nil {
+                        Button("Install hyg") { change { try tool.install() } }.buttonStyle(.macPill(isFilled: false, height: 28))
+                    } else {
+                        Button("Copy the command") { Clipboard.copy(tool.command) }.buttonStyle(.macPill(isFilled: false, height: 28))
+                    }
+                case .installed:
+                    Button("Remove") { change { tool.remove() } }.buttonStyle(.macPill(isFilled: false, height: 28))
+                case .taken:
+                    EmptyView()
+                }
+            }
+            if let problem { Text(problem).type(.macNote).foregroundStyle(HG.bad).textSelection(.enabled) }
+        }
+        .padding(.vertical, 8)
+        .frame(minHeight: 50)
+        .overlay(alignment: .top) { Rule() }
+        .onAppear { state = tool.state }
+    }
+
+    private var note: String {
+        switch state {
+        case .missing:
+            let what = "The command hyg starts work, follows it and answers, from any folder."
+            return tool.place == nil ? "\(what) Installing it needs your password, so run the command yourself." : what
+        case let .installed(place): return "Type hyg in any folder. It is in \(PathWords.short(place))."
+        case let .taken(path): return "Another program has the name already: \(PathWords.short(path))"
+        }
+    }
+
+    private func change(_ action: () throws -> Void) {
+        problem = nil
+        do { try action() } catch { problem = error.localizedDescription }
+        state = tool.state
     }
 }
 

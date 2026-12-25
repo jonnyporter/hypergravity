@@ -381,7 +381,7 @@ struct MacSentence {
             return
         }
         let free = status.hasMemoryTelemetry
-            ? "\(MemoryWords.number(status.memoryAvailableGB)) of \(MemoryWords.gigabytes(status.memoryTotalGB)) still free."
+            ? "\(MemoryWords.number(status.memoryAvailableGB)) of \(MemoryWords.gigabytes(status.memoryTotalGB)) memory free."
             : ""
         if let load = appState.load, load.phase == .running {
             title = "Loading \(appState.displayName(for: load.modelID))"

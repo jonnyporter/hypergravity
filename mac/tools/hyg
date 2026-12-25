@@ -1,0 +1,18 @@
+#!/bin/sh
+# hyg, Hypergravity in the terminal. It runs with what is inside of the app and needs nothing else.
+me=$0
+while [ -L "$me" ]; do
+  next=$(readlink "$me")
+  case $next in
+    /*) me=$next ;;
+    *) me=$(dirname "$me")/$next ;;
+  esac
+done
+resources=$(cd "$(dirname "$me")/.." && pwd -P) || exit 1
+HYPERGRAVITY_APP=$(cd "$resources/../.." && pwd -P)
+export HYPERGRAVITY_APP
+if [ ! -x "$resources/helper/bin/hypergravity-helper" ]; then
+  echo "hyg: a part of Hypergravity is missing. Install the app again." >&2
+  exit 1
+fi
+exec "$resources/helper/bin/hypergravity-helper" -I -B -X utf8 -m hypergravity_server.hyg "$@"
