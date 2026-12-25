@@ -10,6 +10,9 @@ from __future__ import annotations
 from typing import Any
 
 import mlx.core as mx
+import mlx.nn as nn
+
+from .rows import MOST, several
 
 # Threads that share one token.
 _THREADS = 512
@@ -120,6 +123,17 @@ def _gated(found: mx.array, gate: mx.array) -> mx.array:
     return found * mx.sigmoid(gate)
 
 
+@mx.compile
+def _opened(gate: mx.array, up: mx.array) -> mx.array:
+    return nn.silu(gate) * up
+
+
+def _feed_forward(mlp: Any, x: mx.array) -> mx.array:
+    if x.shape[1] > MOST:
+        return mlp(x)
+    return mlp.down_proj(_opened(*several([mlp.gate_proj, mlp.up_proj], x)))
+
+
 class QuickMuse:
     """Stands in for the library's text model, with its weights."""
 
@@ -147,7 +161,7 @@ class QuickMuse:
                 hidden = hidden[:, -1:]
             hidden, x = add_and_norm(hidden, found, layer.post_attention_layernorm, layer.pre_feedforward_layernorm)
             following = self.layers[min(number + 1, len(self.layers) - 1)].input_layernorm
-            hidden, x = add_and_norm(hidden, layer.mlp(x), layer.post_feedforward_layernorm, following)
+            hidden, x = add_and_norm(hidden, _feed_forward(layer.mlp, x), layer.post_feedforward_layernorm, following)
             layer.watch.passed(number, hidden)
         return model.norm(hidden)
 
@@ -157,16 +171,18 @@ class QuickMuse:
         how, tokens = layer.self_attn, x.shape[1]
         turns = how.rope._frequencies if how.use_rope else None
         eps, position = how.qk_norm.eps, kept.offset
-        keys = heads(how.k_proj(x), how.n_kv_heads, eps=eps, turns=turns, position=position)
-        values = how.v_proj(x).reshape(1, tokens, how.n_kv_heads, -1).transpose(0, 2, 1, 3)
+        keys, values, *asked = several([how.k_proj, how.v_proj, *([] if last else [how.q_proj, how.gate_proj])], x)
+        keys = heads(keys, how.n_kv_heads, eps=eps, turns=turns, position=position)
+        values = values.reshape(1, tokens, how.n_kv_heads, -1).transpose(0, 2, 1, 3)
         keys, values = kept.update_and_fetch(keys, values)
         if last:
             x, mask, position, tokens = x[:, -1:], None, position + tokens - 1, 1
             if layer.is_sliding:
                 keys, values = (a[..., -self._model.sliding_window :, :] for a in (keys, values))
-        queries = heads(how.q_proj(x), how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
+            asked = several([how.q_proj, how.gate_proj], x)
+        queries = heads(asked[0], how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
         found = mx.fast.scaled_dot_product_attention(queries, keys, values, scale=how.scale, mask=mask)
-        gate = how.gate_proj(x).reshape(1, tokens, how.n_heads, -1)
+        gate = asked[1].reshape(1, tokens, how.n_heads, -1)
         return how.o_proj(_gated(found.transpose(0, 2, 1, 3), gate).reshape(1, tokens, -1))
 
 
