@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 import subprocess
@@ -469,3 +470,28 @@ async def test_scripts_from_the_state_file(
     messages.append({"role": "tool", "tool_call_id": "x", "content": "a.py"})
     second = await _collect_stream(client, messages)
     assert "".join(e.text for e in second if e.kind == "content_delta") == "Two words."
+
+
+async def test_loading_can_be_watched_and_stopped(
+    fake_lmstudio: tuple[FakeLMStudio, LMStudioClient, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, client, _, _ = fake_lmstudio
+    monkeypatch.setenv("FAKE_LMS_DELAY", "5")
+    assert client.loading is None
+    assert client.cancel_load() is False
+    load = asyncio.create_task(client.load_model("coder-small-8b", context_length=8192))
+    for _ in range(200):
+        await asyncio.sleep(0.02)
+        if client.loading and client.loading["progress"] == 0.2:
+            break
+    assert client.loading == {
+        "model_id": "coder-small-8b",
+        "context_length": 8192,
+        "progress": 0.2,
+    }
+    assert client.cancel_load() is True
+    with pytest.raises(RuntimeError, match="stopped"):
+        await load
+    assert client.loading is None
+    assert await client.get_loaded_models() == []

@@ -41,7 +41,7 @@ from .config import (
 )
 from .db import Database
 from .lmstudio import LMStudioClient
-from .local_api import register_local_routes, register_pending_route
+from .local_api import register_local_routes, register_overview_routes
 from .models import (
     ApprovalDecisionRequest,
     CreateSessionRequest,
@@ -380,7 +380,7 @@ def create_app(
         request.app.state.clients.note(request.client.host if request.client else None)
 
     register_local_routes(app, require_auth)
-    register_pending_route(app, require_auth)
+    register_overview_routes(app, require_auth)
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, str]:

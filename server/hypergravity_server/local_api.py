@@ -159,9 +159,17 @@ def register_local_routes(
         return {"status": await asyncio.to_thread(start_local_server, lm.base_url)}
 
 
-def register_pending_route(
+def register_overview_routes(
     app: FastAPI, require_auth: Callable[..., Awaitable[None]]
 ) -> None:
+    @app.get("/api/models/loading", dependencies=[Depends(require_auth)])
+    async def get_loading(request: Request) -> dict[str, Any]:
+        return {"loading": request.app.state.lmstudio.loading}
+
+    @app.post("/api/models/load/cancel", dependencies=[Depends(require_auth)])
+    async def cancel_load(request: Request) -> dict[str, bool]:
+        return {"stopped": request.app.state.lmstudio.cancel_load()}
+
     @app.get("/api/pending", dependencies=[Depends(require_auth)])
     async def get_pending(request: Request) -> dict[str, Any]:
         """Everything that waits for an answer, over all sessions, without their messages."""

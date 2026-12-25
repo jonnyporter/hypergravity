@@ -256,6 +256,18 @@ class LMStudioClient:
         self._active_inferences = 0
         self._pending_model_change = False
         self._tracked_contexts: dict[str, int] = {}
+        self._load_process: asyncio.subprocess.Process | None = None
+        self._load_cancelled = False
+        self.loading: dict[str, object] | None = None
+
+    def cancel_load(self) -> bool:
+        """Stop the model that is being loaded. Returns whether there was one to stop."""
+        process = self._load_process
+        if process is None or process.returncode is not None:
+            return False
+        self._load_cancelled = True
+        process.kill()
+        return True
 
     @asynccontextmanager
     async def inference_lease(self) -> AsyncIterator[None]:
@@ -565,97 +577,118 @@ class LMStudioClient:
         context_length: int = 32768,
         progress_cb: ProgressCallback | None = None,
     ) -> None:
+        async def report(progress: float, detail: str) -> None:
+            self.loading = {
+                "model_id": model_id,
+                "context_length": context_length,
+                "progress": progress,
+            }
+            await _invoke_progress(progress_cb, progress, detail)
+
         async with self._exclusive_model_op():
-            instances = await self.get_loaded_instances()
-            exact_match = (
-                len(instances) == 1
-                and _instance_matches_model(instances[0], model_id)
-                and instances[0].context_length == context_length
-            )
-            if exact_match:
-                await _invoke_progress(progress_cb, 1.0, f"{model_id} is ready")
+            try:
+                await self._load_unlocked(model_id, context_length, report)
+            finally:
+                self.loading = None
+                self._load_process = None
+
+    async def _load_unlocked(
+        self, model_id: str, context_length: int, progress_cb: ProgressCallback
+    ) -> None:
+        instances = await self.get_loaded_instances()
+        exact_match = (
+            len(instances) == 1
+            and _instance_matches_model(instances[0], model_id)
+            and instances[0].context_length == context_length
+        )
+        if exact_match:
+            await _invoke_progress(progress_cb, 1.0, f"{model_id} is ready")
+            return
+
+        if instances:
+            await _invoke_progress(progress_cb, 0.02, "Unloading previous model...")
+            # Do NOT swallow unload errors: abort instead of loading a second model.
+            await self._unload_all_unlocked()
+
+        lms_bin = self._require_local_cli()
+        await _invoke_progress(progress_cb, 0.05, f"Loading {model_id}...")
+
+        proc = await asyncio.create_subprocess_exec(
+            lms_bin,
+            "load",
+            model_id,
+            "--context-length",
+            str(context_length),
+            "-y",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        self._load_cancelled = False
+        self._load_process = proc
+
+        collected_lines: list[str] = []
+        last_progress = 0.05
+
+        async def _consume(stream: asyncio.StreamReader | None) -> None:
+            nonlocal last_progress
+            if stream is None:
                 return
-
-            if instances:
-                await _invoke_progress(progress_cb, 0.02, "Unloading previous model...")
-                # Do NOT swallow unload errors: abort instead of loading a second model.
-                await self._unload_all_unlocked()
-
-            lms_bin = self._require_local_cli()
-            await _invoke_progress(progress_cb, 0.05, f"Loading {model_id}...")
-
-            proc = await asyncio.create_subprocess_exec(
-                lms_bin,
-                "load",
-                model_id,
-                "--context-length",
-                str(context_length),
-                "-y",
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-
-            collected_lines: list[str] = []
-            last_progress = 0.05
-
-            async def _consume(stream: asyncio.StreamReader | None) -> None:
-                nonlocal last_progress
-                if stream is None:
-                    return
-                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-                buf = ""
-                while True:
-                    chunk = await stream.read(512)
-                    if not chunk:
-                        break
-                    buf += decoder.decode(chunk)
-                    while "\r" in buf or "\n" in buf:
-                        idx_r = buf.find("\r")
-                        idx_n = buf.find("\n")
-                        candidates = [i for i in (idx_r, idx_n) if i != -1]
-                        split_at = min(candidates)
-                        raw_line = buf[:split_at]
-                        buf = buf[split_at + 1 :]
-                        progress, clean = parse_load_progress_line(raw_line)
-                        if clean:
-                            collected_lines.append(clean)
-                        if progress is not None:
-                            last_progress = max(last_progress, progress)
-                            await _invoke_progress(progress_cb, last_progress, clean)
-                rem = buf + decoder.decode(b"", final=True)
-                if rem.strip():
-                    progress, clean = parse_load_progress_line(rem)
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            buf = ""
+            while True:
+                chunk = await stream.read(512)
+                if not chunk:
+                    break
+                buf += decoder.decode(chunk)
+                while "\r" in buf or "\n" in buf:
+                    idx_r = buf.find("\r")
+                    idx_n = buf.find("\n")
+                    candidates = [i for i in (idx_r, idx_n) if i != -1]
+                    split_at = min(candidates)
+                    raw_line = buf[:split_at]
+                    buf = buf[split_at + 1 :]
+                    progress, clean = parse_load_progress_line(raw_line)
                     if clean:
                         collected_lines.append(clean)
                     if progress is not None:
                         last_progress = max(last_progress, progress)
                         await _invoke_progress(progress_cb, last_progress, clean)
+            rem = buf + decoder.decode(b"", final=True)
+            if rem.strip():
+                progress, clean = parse_load_progress_line(rem)
+                if clean:
+                    collected_lines.append(clean)
+                if progress is not None:
+                    last_progress = max(last_progress, progress)
+                    await _invoke_progress(progress_cb, last_progress, clean)
 
-            try:
-                await asyncio.wait_for(
-                    asyncio.gather(
-                        _consume(proc.stdout),
-                        _consume(proc.stderr),
-                        proc.wait(),
-                    ),
-                    timeout=240.0,
-                )
-            except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
-                raise TimeoutError(f"Loading model '{model_id}' timed out after 240s")
-            except asyncio.CancelledError:
-                proc.kill()
-                await proc.wait()
-                raise
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(
+                    _consume(proc.stdout),
+                    _consume(proc.stderr),
+                    proc.wait(),
+                ),
+                timeout=240.0,
+            )
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise TimeoutError(f"Loading model '{model_id}' timed out after 240s")
+        except asyncio.CancelledError:
+            proc.kill()
+            await proc.wait()
+            raise
 
-            if (proc.returncode or 0) != 0:
-                detail = " ".join(collected_lines[-5:]).strip()
-                raise RuntimeError(f"Failed to load model '{model_id}': {detail}")
+        if self._load_cancelled:
+            raise RuntimeError("Loading was stopped.")
+        if (proc.returncode or 0) != 0:
+            detail = " ".join(collected_lines[-5:]).strip()
+            raise RuntimeError(f"Failed to load model '{model_id}': {detail}")
 
-            self._tracked_contexts = {model_id: int(context_length)}
-            await _invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")
+        self._tracked_contexts = {model_id: int(context_length)}
+        await _invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")
 
     async def load_model(self, model_id: str, context_length: int = 32768) -> None:
         await self.load_model_streaming(model_id, context_length=context_length)
