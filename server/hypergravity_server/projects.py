@@ -1,7 +1,8 @@
-"""What a person has chosen for a project: checks, commands that need no more asking, how work lands.
+"""What a person has chosen for a project, kept for each one.
 
-A project is the main folder of a repository, with all the copies that were made of it, or simply
-a folder where there is no Git."""
+A project is the main folder of a repository, or a folder without Git. All the sessions in it share
+these choices, also the ones that work in a copy of their own.
+"""
 
 from __future__ import annotations
 
@@ -12,10 +13,24 @@ from pydantic import BaseModel, Field
 from .db import Database
 
 
+class ChosenCheck(BaseModel):
+    """Runs by its id for as long as it is found in the project, and by its command after that. So
+    one whose script is gone fails instead of vanishing."""
+
+    id: str
+    name: str
+    command: str
+    # Below the root of the repository.
+    folder: str = ""
+
+
 class Project(BaseModel):
     # Commands that no session here asks about any more, exactly as they were written.
     always_allowed: list[str] = Field(default_factory=list)
     lands_by: Literal["merge", "pull_request"] = "merge"
+    checks: list[ChosenCheck] = Field(default_factory=list)
+    # They run when a run ends with changes.
+    checks_by_itself: bool = True
 
 
 class Projects:

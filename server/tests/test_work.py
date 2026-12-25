@@ -12,6 +12,7 @@ import pytest
 from hypergravity_server import words
 from hypergravity_server.models import (
     ApprovalRequest,
+    ClashWith,
     LastRun,
     PlanStep,
     SessionSummary,
@@ -19,7 +20,8 @@ from hypergravity_server.models import (
     Work,
     WorkAsks,
 )
-from hypergravity_server.work import Facts, Landed, Now, WorkRecord, work_of
+from hypergravity_server.projects import ChosenCheck
+from hypergravity_server.work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
 from hypergravity_server.work_details import (
     Limit,
     clock,
@@ -55,9 +57,14 @@ def facts(state: str = "open", **more: Any) -> Facts:
     return Facts(
         **{
             "branch": "hyg/rows", "is_own_folder": True, "target": "main", "files": 4, "added": 52, "removed": 3,
-            "open_files": 4, "landed": landed, "clash": [], **more,
+            "open_files": 4, "landed": landed, "clash": [], "takes_requests": True, **more,
         }
     )  # fmt: skip
+
+
+def result(check: ChosenCheck, state: str = "passed", **more: Any) -> CheckResult:
+    given = {"seconds": 2.5, "ended_at": "2026-12-25T10:00:00Z", "is_counted": "passed" in more or "failed" in more}
+    return CheckResult(**{"check": check.id, "name": check.name, "state": state, **given, **more})
 
 
 def told(work: Work) -> tuple[str, str, str, str, list[str]]:
@@ -77,6 +84,13 @@ WRITES = Now(step=ToolCallItem(id="t", name="write_file", arguments_json='{"path
 LIMIT = Limit(agent="claude", name="Claude Code", until=SOON)
 OTHERS = Now(helpers=[("codex", "Codex", 0.71)])
 AT = clock(SOON) or ""
+TESTS = ChosenCheck(id="t", name="pytest", command="pytest -q")
+BUILD = ChosenCheck(id="b", name="npm run build", command="npm run build")
+WEB = ChosenCheck(id="w", name="types (web)", command="npx tsc", folder="web")
+CHOSEN = Now(checks=[TESTS, BUILD])
+PASSED = [result(TESTS, passed=34), result(BUILD)]
+FAILED = [result(TESTS, "failed", passed=32, failed=2, first_failure="test_a"), result(BUILD)]
+RATES = ClashWith(id="s2", title="Rate limits", files=["router.ts"], kind="lines")
 
 CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, str, str, list[str]]]] = [
     ("nothing asked", session(None, message_count=0), WorkRecord(), Now(),
@@ -135,6 +149,70 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
      Now(), ("done", "in_main", words.all_in_main(40, "main"), "", ["push"])),
     ("merged and changed a lot since", session(), record(facts=facts("unclear", open_files=0)), Now(),
      ("done", "in_main", words.merged_but_unclear("main"), "", [])),
+    # What cannot be done is not offered.
+    ("not on GitHub", session(), record(facts=facts(takes_requests=False)), Now(),
+     ("ready", "no_checks", words.changed_without_checks(4), "land", ["choose_checks"])),
+    ("checks run", session(), record(facts=facts()), Now(checks=[TESTS, BUILD], checking=Checking([TESTS, BUILD])),
+     ("working", "checking", words.runs_checks("pytest", 1), "stop", [])),
+    ("one has ended", session(), record(facts=facts()),
+     Now(checks=[TESTS, BUILD], checking=Checking([TESTS, BUILD], ended={"t": PASSED[0]})),
+     ("working", "checking", words.runs_checks("npm run build", 0), "stop", [])),
+    ("one waits", session(), record(facts=facts()),
+     Now(checks=[TESTS, BUILD], checking=Checking([TESTS, BUILD], waiting={"t"})),
+     ("working", "checking", words.runs_checks("npm run build", 1), "stop", [])),
+    ("all wait", session(), record(facts=facts()), Now(checks=[TESTS], checking=Checking([TESTS], waiting={"t"})),
+     ("working", "waiting", words.WAITS_FOR_CHECKS, "stop", [])),
+    # It is under way, so a clash is only a fact.
+    ("checks run, with a clash", session(), record(facts=facts(clash=["a.py"])), Now(checks=[TESTS], checking=Checking([TESTS])),
+     ("working", "checking", words.runs_checks("pytest", 0), "stop", [])),
+    ("checks passed", session(), record(facts=facts(results=PASSED)), CHOSEN,
+     ("ready", "checked", words.and_no_clash(words.checks_passed(35)), "land", ["pull_request"])),
+    ("one that does not count passed", session(), record(facts=facts(results=PASSED[1:])), Now(checks=[BUILD]),
+     ("ready", "checked", words.and_no_clash(words.check_passed("npm run build")), "land", ["pull_request"])),
+    ("checks passed on main", session(), record(facts=facts("nothing", branch="main", results=PASSED)), CHOSEN,
+     ("ready", "checked", words.checks_passed(35), "commit", [])),
+    # Whoever goes first has no problem.
+    ("checks passed, clash with another", session(), record(facts=facts(results=PASSED)), Now(checks=[TESTS, BUILD], others=[RATES]),
+     ("ready", "checked", words.but_clashes(words.checks_passed(35), "Rate limits"), "land", ["pull_request"])),
+    ("checks failed", session(), record(facts=facts(results=FAILED)), CHOSEN,
+     ("needs_you", "checks_failed", words.checks_failed(2, 35), "fix_checks", ["show_checks"])),
+    ("the build failed", session(), record(facts=facts(results=[PASSED[0], result(BUILD, "failed")])), CHOSEN,
+     ("needs_you", "checks_failed", words.check_failed("npm run build", 0), "fix_checks", ["show_checks"])),
+    ("two failed", session(), record(facts=facts(results=[result(BUILD, "failed"), result(WEB, "failed")])), Now(checks=[BUILD, WEB]),
+     ("needs_you", "checks_failed", words.check_failed("npm run build", 1), "fix_checks", ["show_checks"])),
+    ("took too long", session(), record(facts=facts(results=[result(TESTS, "failed", reason="time")])), Now(checks=[TESTS]),
+     ("needs_you", "checks_failed", words.check_took_too_long("pytest"), "fix_checks", ["show_checks"])),
+    ("not installed", session(), record(facts=facts(results=[result(BUILD, "blocked", reason="no_program")])), Now(checks=[BUILD]),
+     ("needs_you", "checks_failed", words.not_installed("npm"), "fix_checks", ["show_checks"])),
+    ("its folder is gone", session(), record(facts=facts(results=[result(WEB, "blocked", reason="no_folder")])), Now(checks=[WEB]),
+     ("needs_you", "checks_failed", words.check_folder_is_gone("web"), "fix_checks", ["show_checks"])),
+    ("could not start", session(), record(facts=facts(results=[result(WEB, "blocked")])), Now(checks=[WEB]),
+     ("needs_you", "checks_failed", words.check_did_not_start("types (web)"), "fix_checks", ["show_checks"])),
+    ("failed, and an error after that", session("error", "No."), record(facts=facts(results=FAILED)), CHOSEN,
+     ("needs_you", "checks_failed", words.checks_failed(2, 35), "fix_checks", ["show_checks"])),
+    ("clash comes before failed checks", session(), record(facts=facts(clash=["a.py"], results=FAILED)), CHOSEN,
+     ("needs_you", "clash", words.main_changed_same_lines("main", ["a.py"]), "fix_clash", ["show_clash"])),
+    # One of two is not known for these files, so nobody can say that it is fine.
+    ("not checked yet", session(), record(facts=facts(results=PASSED[:1])), CHOSEN,
+     ("ready", "unchecked", words.changed_not_checked(4), "check", ["land", "pull_request"])),
+    ("not checked yet, on main", session(), record(facts=facts("nothing", branch="main")), CHOSEN,
+     ("ready", "unchecked", words.changed_not_checked(4), "check", ["commit"])),
+    ("someone stopped the checks", session(), record(facts=facts()), Now(checks=[TESTS], checks_were_stopped=True),
+     ("ready", "unchecked", words.changed_checks_stopped(4), "check", ["land", "pull_request"])),
+    # A result of one that is not chosen says nothing.
+    ("another one failed", session(), record(facts=facts(results=[*PASSED, result(WEB, "failed")])), CHOSEN,
+     ("ready", "checked", words.and_no_clash(words.checks_passed(35)), "land", ["pull_request"])),
+    ("looks after a run", session(), record(facts=facts(results=PASSED)), Now(checks=[TESTS], is_looking=True),
+     ("ready", "no_checks", words.changed(4), "land", ["choose_checks", "pull_request"])),
+    ("failed, only on this Mac", session(),
+     record(facts=facts("arrived", branch="main", open_files=0, unpushed=2, remote="origin/main", results=FAILED)), CHOSEN,
+     ("needs_you", "checks_failed", words.checks_failed(2, 35), "fix_checks", ["show_checks"])),
+    ("not checked, only on this Mac", session(),
+     record(facts=facts("arrived", branch="main", open_files=0, unpushed=2, remote="origin/main")), CHOSEN,
+     ("ready", "committed", words.only_on_this_mac(2), "push", ["check"])),
+    # It is where it was meant to go. Nothing is to be done about it here.
+    ("failed, but in main", session(), record(facts=facts("arrived", open_files=0, results=FAILED)), CHOSEN,
+     ("done", "in_main", words.all_in_main(40, "main"), "", [])),
     # Something new was changed after the merge.
     ("in main, and more", session(), record(facts=facts("arrived", open_files=1, files=1)), Now(),
      ("ready", "no_checks", words.changed_without_checks(1), "land", ["choose_checks", "pull_request"])),
@@ -156,6 +234,9 @@ def test_every_case(made: SessionSummary, known: WorkRecord | None, now: Now, ex
 
 # What the texts are given in the test below. Names in it are as long as they get.
 GIVEN: dict[str, list[Any]] = {
+    "check": ["npm run typecheck"], "checks": [1, 1234], "failed": [1, 12], "failure": ["1 is not 2", None],
+    "failures": [[words.failed_check("npm test", "", 2, 34, "1 is not 2")]], "others": [0, 2],
+    "passed": [words.checks_passed(34), words.check_passed("npm run typecheck")], "program": ["npm"],
     "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)], "branch": ["main", "develop"],
     "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinks"],
     "file": ["importer.py", None], "files": [1, 1234], "folder": ["website", None], "is_more": [False],
@@ -169,10 +250,14 @@ GIVEN: dict[str, list[Any]] = {
 
 def _texts() -> list[tuple[str, str, str]]:
     """Every text in words.py with its name and its kind."""
-    texts = [(name, kind, getattr(words, name)) for name, kind in words.__annotations__.items() if name != "DOES"]
+    texts = []
+    for name, kind in words.__annotations__.items():
+        found = getattr(words, name)
+        texts += [(name, "Sentence", text) for text in found.values()] if name == "ENGINE_SAYS" else [(name, kind, found)]
+    texts = [entry for entry in texts if entry[0] != "DOES"]
     for name, function in vars(words).items():
         kind = getattr(function, "__annotations__", {}).get("return")
-        if name.startswith("_") or kind not in ("Line", "Button", "Note", "Part", "Sentence"):
+        if name.startswith("_") or kind not in ("Line", "Button", "Note", "Part", "Sentence", "Message"):
             continue
         wanted = [key for key in function.__annotations__ if key != "return"]
         choices = [GIVEN["paths"] if (name, key) == ("main_changed_same_lines", "files") else GIVEN[key] for key in wanted]
@@ -182,7 +267,8 @@ def _texts() -> list[tuple[str, str, str]]:
 
 @pytest.mark.parametrize(("name", "kind", "text"), _texts())
 def test_every_text_fits(name: str, kind: str, text: str) -> None:
-    assert text == text.strip() and text and not set(text) & set("\u2014\u2013!\n"), "no long dashes, no exclamation marks"
+    assert text == text.strip() and text and not set(text) & set("\u2014\u2013!"), "no long dashes, no exclamation marks"
+    assert "\n" not in text or kind == "Message"
     if kind == "Button":
         assert len(text.split()) <= (3 if name != "go_on_at" else 6) and not text.endswith(".")
     elif name == "limit_and_who_is_left" and words.TOMORROW in text:
@@ -210,6 +296,30 @@ def test_the_order_puts_what_needs_a_person_first() -> None:
     ]
     assert [work.order for work in listed] == sorted(work.order for work in listed)
     assert len({work.order for work in listed}) == len(listed)
+
+
+def test_what_the_checks_say() -> None:
+    def checks(results: list[CheckResult], now: Now = CHOSEN) -> dict[str, Any]:
+        work = work_of(session(), record(facts=facts(results=results)), now)
+        assert work.checks is not None
+        return work.checks.model_dump(exclude_defaults=True)
+
+    ended = "2026-12-25T10:00:00Z"
+    assert checks(PASSED) == {"state": "passed", "passed": 35, "seconds": 5.0, "at": ended, "where": "copy"}
+    assert checks(FAILED) == {
+        "state": "failed", "name": "pytest", "passed": 33, "failed": 2, "seconds": 5.0, "at": ended,
+        "first_failure": "test_a", "where": "copy",
+    }  # fmt: skip
+    # One that ran in the folder itself says less than one that had a copy.
+    assert checks([PASSED[0], result(BUILD, where="folder")])["where"] == "folder"
+    # What is known already counts while the rest runs.
+    run = Checking([BUILD], at="2026-12-25T10:01:00Z")
+    assert checks(FAILED[:1], Now(checks=[TESTS, BUILD], checking=run)) == {
+        "state": "running", "name": "npm run build", "passed": 32, "failed": 2, "at": "2026-12-25T10:01:00Z",
+        "first_failure": "test_a", "where": "copy",
+    }  # fmt: skip
+    assert checks([]) == {"state": "old"}
+    assert checks(PASSED, Now()) == {}
 
 
 def test_the_four_facts() -> None:

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from . import git_work, words
 from .models import SessionSummary, Work
+from .work_checks import CheckProblem
 from .work_details import moment
 from .work_keeper import WorkKeeper
 
@@ -71,7 +72,7 @@ class WorkSteps:
                 raise StepRefused(words.NOT_OFFERED)
             try:
                 await self._do(session, wanted, work)
-            except git_work.GitProblem as exc:
+            except (git_work.GitProblem, CheckProblem) as exc:
                 raise StepRefused(str(exc)) from exc
 
     def _work(self, session: SessionSummary) -> Work:
@@ -101,6 +102,10 @@ class WorkSteps:
                 await self._go_on(session)
             case "wait":
                 await self._keeper.wait_for_limit(session.id, True)
+            case "check":
+                await self._keeper.checker.start(session)
+            case "fix_checks":
+                await self._keeper.checker.fix(session)
             case "commit":
                 await self._commit(session, wanted.message)
             case "push":
@@ -115,6 +120,8 @@ class WorkSteps:
     async def _stop(self, session: SessionSummary) -> None:
         if self._agent.is_running(session.id):
             await self._agent.stop(session.id)
+        else:
+            await self._keeper.checker.stop(session.id)
         await self._keeper.wait_for_limit(session.id, False)
 
     async def _commit(self, session: SessionSummary, message: str | None) -> None:

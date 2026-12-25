@@ -90,7 +90,12 @@ struct ResultAnswer: Encodable, Sendable {
 extension Engine {
     func checks(_ question: Question) async throws -> Answer {
         let path = try question.place()
-        let folder = try await core.git.folder(at: path)
+        let folder: FolderReading
+        do {
+            folder = try await core.git.folder(at: path)
+        } catch DeckelError.notAGitRepository {
+            return ChecksAnswer(checks: []) // A result belongs to a content, and only Git can say which one it is.
+        }
         let near = below(path, folder.worktree)
         async let tree = core.checkpoints.currentWorktreeTreeOID(worktree: folder.worktree, withoutHeaps: true)
         let found = await core.gates.suggestedGates(for: folder.worktree, near: near), ours = await core.gates.savedGateIDs(for: folder.worktree)

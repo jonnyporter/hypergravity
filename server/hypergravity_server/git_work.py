@@ -199,6 +199,16 @@ async def tip_of(folder: str | Path, branch: str) -> str | None:
     return await _ask(folder, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}")
 
 
+async def takes_pull_requests(folder: str | Path) -> bool:
+    """Whether the repository is on GitHub, and there is a program that can make one."""
+    server = await _remote_of(folder, await current_branch(folder))
+    return await _is_on_github(_plain_remote(await _ask(folder, "remote", "get-url", server or "origin")))
+
+
+async def _is_on_github(remote: str | None) -> bool:
+    return (remote or "").startswith("github.com/") and bool(find_program("gh", await search_path()))
+
+
 async def _count(folder: str | Path, commits: str) -> int:
     return int(await _ask(folder, "rev-list", "--count", commits) or 0)
 
@@ -241,8 +251,7 @@ async def state_of(
     if copy_of and (there := await _ask(copy_of, "rev-parse", "--verify", "HEAD")):
         state.original_branch = await _ask(copy_of, "symbolic-ref", "--short", "HEAD")
         state.ahead_of_original = await _count(folder, f"{there}..HEAD")
-    on_github = (state.remote or "").startswith("github.com/")
-    if on_github and find_program("gh", await search_path()):
+    if await _is_on_github(state.remote):
         state.can_open_pull_request = branch is not None and branch != main
         if with_pull_request and state.can_open_pull_request:
             state.pull_request = await _pull_request(folder)

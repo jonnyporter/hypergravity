@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -118,10 +119,10 @@ class Office:
         await tell(session.id, {"type": "tool_call_started", "tool_call": {**tool, "status": "running"}})
         does()
         await tell(session.id, {"type": "tool_call_updated", "tool_call": {**tool, "status": "completed"}})
-        await asyncio.gather(*self.keeper._live(session.id).commands)
+        await asyncio.gather(*self.keeper.live(session.id).commands)
 
     async def copy(self) -> SessionSummary:
-        id = f"{time.monotonic_ns():032x}"
+        id = uuid.uuid4().hex
         folder = await git_work.make_copy(str(self.repo), id)
         made = await self.desk.runner.db.create_session(
             session_id=id, title="New session", workspace_path=folder, copy_of=str(self.repo), agent_id="claude",

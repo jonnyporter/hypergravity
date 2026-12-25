@@ -18,11 +18,12 @@ from typing import TYPE_CHECKING, Any
 
 from .agents.catalog import AGENT_NAMES
 from .engine import Engine, EngineProblem
-from .git_work import current_branch, project_of, tip_of
+from .git_work import current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
 from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks
 from .projects import Projects
-from .work import Facts, Landed, Now, WorkRecord, work_of
+from .work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
+from .work_checks import WorkChecker
 from .work_details import Limit, limit_of, question_of, stake_of
 
 if TYPE_CHECKING:
@@ -49,7 +50,7 @@ _MOST_PATHS = 200
 
 
 @dataclass
-class _Live:
+class Live:
     """What is only true while the helper runs."""
 
     folder: str = ""
@@ -73,6 +74,10 @@ class _Live:
     later: asyncio.Task[None] | None = None
     # It goes on by itself after a limit. If that is still used up, it waits once more.
     waits_again: bool = False
+    # The checks that run, whether a person stopped the last ones, and whether they run after the next run in any case.
+    checking: Checking | None = None
+    checks_were_stopped: bool = False
+    checks_follow: bool = False
     told: Work | None = None
     is_telling: bool = False
 
@@ -84,7 +89,7 @@ class WorkKeeper:
         self._engine = engine
         self._chosen = projects
         self._records: dict[str, WorkRecord] = {}
-        self._lives: dict[str, _Live] = {}
+        self._lives: dict[str, Live] = {}
         # Files that a session named itself, so that nobody else's command gets them.
         self._claims: dict[tuple[str, str], tuple[str, float]] = {}
         self._projects: dict[str, asyncio.Lock] = {}
@@ -93,6 +98,7 @@ class WorkKeeper:
         self._watched: list[str] = []
         self._comparing: set[str] = set()
         self._watch_later: asyncio.Task[None] | None = None
+        self.checker = WorkChecker(agent, engine, projects, self)
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -102,7 +108,7 @@ class WorkKeeper:
     def work_for(self, session: SessionSummary) -> Work:
         """From what is known already, so it is quick for any number of sessions."""
         record = self._records.get(session.id)
-        live = self._lives.get(session.id) or _Live()
+        live = self._lives.get(session.id) or Live()
         asks, line, may_always = next(
             (entry for entry in live.asking.values() if self._is_open(entry[0])), (None, "", False)
         )
@@ -110,13 +116,15 @@ class WorkKeeper:
             has_engine=self._engine.is_there, is_looking=live.is_looking, detail=live.detail,
             step=next((step for step, _ in reversed(live.steps.values())), None),
             asks=asks, asks_line=line, may_always=may_always and session.agent_mode not in ("ask", "plan"),
+            checks=self._chosen.of(record.project).checks if record is not None and record.project else [],
+            checking=live.checking, checks_were_stopped=live.checks_were_stopped,
             helpers=self._helpers(session) if record is not None and record.limit is not None else [],
         )  # fmt: skip
         return work_of(session, record, now)
 
     def with_work(self, session: SessionSummary) -> SessionSummary:
         """For someone who looks at it now."""
-        if self._live(session.id).is_stale:
+        if self.live(session.id).is_stale:
             self._look_later(session.id)
         return session.model_copy(update={"work": self.work_for(session)})
 
@@ -134,6 +142,10 @@ class WorkKeeper:
         record = self._records.get(session_id)
         return list(record.touched) if record is not None else []
 
+    def facts_of(self, session_id: str) -> Facts | None:
+        record = self._records.get(session_id)
+        return record.facts if record is not None else None
+
     def project_of(self, session: SessionSummary) -> str:
         """The main folder of its repository, or its own folder where there is no Git."""
         record = self._records.get(session.id)
@@ -146,7 +158,7 @@ class WorkKeeper:
         if record is not None and not record.seen:
             record.seen = True
             await self._save(session_id)
-            self._tell(session_id)
+            self.tell(session_id)
 
     async def look(self, session_id: str) -> None:
         """Right now, for someone who has just done something with the folder."""
@@ -177,7 +189,7 @@ class WorkKeeper:
             return
         record.limit = record.limit.model_copy(update={"goes_on": waits, "is_again": False})
         await self._save(session_id)
-        self._tell(session_id)
+        self.tell(session_id)
 
     def waiting_for_limits(self) -> list[tuple[str, str]]:
         """The sessions that go on by themselves, with the time."""
@@ -191,7 +203,7 @@ class WorkKeeper:
         """The time has come. Whatever happens next, it is not tried twice for the same time."""
         record = self._records[session_id]
         assert record.limit is not None
-        self._live(session_id).waits_again = not record.limit.is_again
+        self.live(session_id).waits_again = not record.limit.is_again
         record.limit = record.limit.model_copy(update={"goes_on": False})
         await self._save(session_id)
 
@@ -213,7 +225,7 @@ class WorkKeeper:
     async def start(self) -> None:
         self._records = {id: WorkRecord.model_validate_json(data) for id, data in (await self._db.load_work()).items()}
         for id, record in self._records.items():
-            live = self._live(id)
+            live = self.live(id)
             live.folder = record.folder
             # Anything can have happened while the helper was not running.
             live.is_stale = _is_open_work(record)
@@ -232,10 +244,11 @@ class WorkKeeper:
         if session.copy_of:
             record.target = await current_branch(session.copy_of)
         self._records[session.id] = record
-        self._live(session.id).folder = record.folder
+        self.live(session.id).folder = record.folder
         await self._save(session.id)
 
     def forget(self, session_id: str) -> None:
+        self.checker.drop(session_id)
         self._records.pop(session_id, None)
         self._lives.pop(session_id, None)
         self._watch()
@@ -243,13 +256,14 @@ class WorkKeeper:
     async def before_message(self, session: SessionSummary, *, begins_run: bool) -> None:
         """Before an agent hears a message. Notes how the folder is, so that what it changes can be
         told from what others did before."""
-        live = self._live(session.id)
+        live = self.live(session.id)
         record = self._records.get(session.id)
         if record is None or record.folder != session.workspace_path:
             await self.created(session)
             record = self._records[session.id]
         if begins_run:
             live.run.clear()
+            self.checker.drop(session.id)
             # Whoever writes has read what was there.
             record.seen, record.run_files, record.limit = True, 0, None
             if live.is_stale and record.facts is not None:
@@ -273,7 +287,7 @@ class WorkKeeper:
         """Every event on its way to the apps. This has to be quick."""
         match event.get("type"):
             case "status":
-                live = self._live(session_id)
+                live = self.live(session_id)
                 live.detail = event.get("detail") or None
                 if event.get("state") == "idle":
                     live.detail = None
@@ -282,30 +296,30 @@ class WorkKeeper:
             case "tool_call_started" | "tool_call_updated":
                 self._note_step(session_id, event["tool_call"])
             case "approval_required":
-                self._in_background(self._note_approval(session_id, ApprovalRequest(**event["approval"])))
+                self.in_background(self._note_approval(session_id, ApprovalRequest(**event["approval"])))
             case "question_required":
                 question = event["question"]
                 asks = WorkAsks(kind="question", id=question["id"])
-                self._live(session_id).asking[asks.id] = (asks, question_of(question["question"]), False)
-                self._is_news(session_id)
+                self.live(session_id).asking[asks.id] = (asks, question_of(question["question"]), False)
+                self.is_news(session_id)
             case "approval_cancelled" | "question_cancelled":
-                self._live(session_id).asking.pop(event.get("approval_id") or event.get("question_id") or "", None)
+                self.live(session_id).asking.pop(event.get("approval_id") or event.get("question_id") or "", None)
             case "plan_updated" | "message_created":
                 pass
             case _:
                 return
-        self._tell(session_id)
+        self.tell(session_id)
 
     async def _note_approval(self, session_id: str, approval: ApprovalRequest) -> None:
-        live = self._live(session_id)
+        live = self.live(session_id)
         asks = WorkAsks(kind="approval", id=approval.id)
         line = await asyncio.to_thread(stake_of, approval, live.folder or "/")
         live.asking[asks.id] = (asks, line, approval.tool_name == "run_command" and bool(approval.command))
-        self._is_news(session_id)
-        self._tell(session_id)
+        self.is_news(session_id)
+        self.tell(session_id)
 
     def _note_step(self, session_id: str, told: dict[str, Any]) -> None:
-        live = self._live(session_id)
+        live = self.live(session_id)
         tool = ToolCallItem(**{key: told[key] for key in ("id", "name", "arguments_json", "status")})
         if tool.status == "running":
             # The time counts from when it really began, which is after a yes.
@@ -323,7 +337,7 @@ class WorkKeeper:
                 args = given(tool.arguments_json)
                 self._own(session_id, [str(path) for path in (args.get("path"), *(args.get("others") or [])) if path])
             return
-        task = self._in_background(self._after_command(session_id, ran[1], time.time()))
+        task = self.in_background(self._after_command(session_id, ran[1], time.time()))
         live.commands.add(task)
         task.add_done_callback(live.commands.discard)
 
@@ -338,20 +352,20 @@ class WorkKeeper:
         self._add(session_id, found)
 
     def _add(self, session_id: str, paths: list[str]) -> None:
-        record, live = self._records[session_id], self._live(session_id)
+        record, live = self._records[session_id], self.live(session_id)
         new = [path for path in paths if path not in record.touched]
         record.touched += new
         live.run.update(paths)
         if paths:
             if new:
-                self._in_background(self._save(session_id))
+                self.in_background(self._save(session_id))
                 self._watch()
             self._look_later(session_id)
-            self._tell(session_id)
+            self.tell(session_id)
 
     async def _after_command(self, session_id: str, began: float, ended: float) -> None:
         """A command does not say what it changed. So everything counts that changed while it ran."""
-        record, live = self._records.get(session_id), self._live(session_id)
+        record, live = self._records.get(session_id), self.live(session_id)
         if record is None or record.root is None:
             return
         found = await self._touched(live, since=began - _BEFORE, until=ended + _AFTER)
@@ -364,7 +378,7 @@ class WorkKeeper:
                 paths.append(path)
         self._add(session_id, paths)
 
-    async def _touched(self, live: _Live, **time: float) -> dict[str, Any] | None:
+    async def _touched(self, live: Live, **time: float) -> dict[str, Any] | None:
         """What changed in the folder, and how it is now for the next time. `None` when nobody can say."""
         if not self._engine.is_there or not live.folder:
             return None
@@ -380,12 +394,12 @@ class WorkKeeper:
         return found
 
     def _ended(self, session_id: str, told: dict[str, Any] | None) -> None:
-        live, record = self._live(session_id), self._records.get(session_id)
+        live, record = self.live(session_id), self._records.get(session_id)
         now = time.time()
         for tool, began in list(live.steps.values()):
             # Stopped in the middle, a command has still changed what it has changed.
             if tool.name not in _ONLY_LOOKS and tool.name not in _CHANGES:
-                task = self._in_background(self._after_command(session_id, began, now))
+                task = self.in_background(self._after_command(session_id, began, now))
                 live.commands.add(task)
                 task.add_done_callback(live.commands.discard)
         live.steps.clear()
@@ -394,12 +408,16 @@ class WorkKeeper:
             return
         live.is_looking = self._engine.is_there and (record.is_copy or bool(record.touched))
         record.run_files = len(live.run)
-        self._is_news(session_id)
-        self._in_background(self._settle(session_id, LastRun(**told)))
+        self.checker.drop(session_id)
+        if told["outcome"] == "completed" and (live.run or live.commands):
+            # Set at once, so that it does not look finished for a moment before they run.
+            live.checking = self.checker.after_run(session_id, record.project)
+        self.is_news(session_id)
+        self.in_background(self._settle(session_id, LastRun(**told)))
 
     async def _settle(self, session_id: str, run: LastRun) -> None:
         """After the end of a run, once it is known what its last commands did."""
-        live, record = self._live(session_id), self._records[session_id]
+        live, record = self.live(session_id), self._records[session_id]
         if live.commands:
             await asyncio.wait(live.commands, timeout=10)
         record.run_files = len(live.run)
@@ -409,8 +427,16 @@ class WorkKeeper:
             if record.limit is not None and record.limit.until and waits_again:
                 record.limit = record.limit.model_copy(update={"goes_on": True, "is_again": True})
         await self._save(session_id)
-        self._look(session_id)
-        self._tell(session_id)
+        if (checking := live.checking) is None:
+            self._look(session_id)
+        else:
+            if record.run_files:
+                await self._look_now(session_id)
+                await self.checker.go_on(session_id, checking)
+            elif live.checking is checking:
+                live.checking = None
+                self._look(session_id)
+        self.tell(session_id)
 
     def _limit(self, session: SessionSummary, run: LastRun) -> Limit | None:
         info = next((info for info in self._agent.agents.infos() if info.id == session.agent_id), None)
@@ -423,7 +449,7 @@ class WorkKeeper:
 
     def _look_later(self, session_id: str) -> None:
         """Soon, but not more often than makes sense."""
-        live = self._live(session_id)
+        live = self.live(session_id)
         if live.later is not None and not live.later.done():
             return
 
@@ -434,18 +460,18 @@ class WorkKeeper:
             live.later = None
             self._look(session_id)
 
-        live.later = self._in_background(later())
+        live.later = self.in_background(later())
 
     def _look(self, session_id: str) -> None:
-        record, live = self._records.get(session_id), self._live(session_id)
+        record, live = self._records.get(session_id), self.live(session_id)
         if record is None or not self._engine.is_there or not _has_work(record):
             live.is_looking = False
             return
         live.is_looking = live.is_looking or record.facts is None
-        self._in_background(self._look_now(session_id))
+        self.in_background(self._look_now(session_id))
 
     async def _look_now(self, session_id: str, limit: float = 60) -> None:
-        live, record = self._live(session_id), self._records[session_id]
+        live, record = self.live(session_id), self._records[session_id]
         # One question at a time for each project, so that a large one never keeps the Mac busy.
         project = self._projects.setdefault(record.project or record.folder, asyncio.Lock())
         async with project, self._looks:
@@ -456,23 +482,25 @@ class WorkKeeper:
                 asked["files"] = list(record.touched)
             try:
                 answer = await self._engine.ask("facts", limit=limit, **asked)
+                facts = _facts_in(answer)
+                if facts.is_repo and not facts.is_on_target:
+                    facts.takes_requests = await takes_pull_requests(record.folder)
             except EngineProblem as exc:
                 logger.info("The folder of %s was not looked at: %s", session_id, exc)
-                answer, live.is_stale = None, True
+                answer, facts, live.is_stale = {}, None, True
             live.looked_at, live.look_took = time.monotonic(), time.monotonic() - began
             live.is_looking = False
         if self._records.get(session_id) is not record:
             return  # It was deleted, or works elsewhere now.
-        if answer is not None:
-            before = record.facts
-            record.facts = _facts_in(answer)
+        if facts is not None:
+            before, record.facts = record.facts, facts
             record.project = answer.get("project") or record.project
-            if _needs_a_person(record.facts) and not _needs_a_person(before):
-                self._is_news(session_id)
-            if record.facts != before:
+            if _needs_a_person(facts) and not _needs_a_person(before):
+                self.is_news(session_id)
+            if facts != before:
                 await self._save(session_id)
                 self._watch()
-        self._tell(session_id)
+        self.tell(session_id)
 
     def _changed(self, folder: str) -> None:
         """The engine says that files or branches in a folder changed."""
@@ -486,10 +514,10 @@ class WorkKeeper:
                 others.append(id)
         if others and folder not in self._comparing:
             self._comparing.add(folder)
-            self._in_background(self._look_if_main_moved(folder, others))
+            self.in_background(self._look_if_main_moved(folder, others))
 
     def _is_stale(self, session_id: str) -> None:
-        self._live(session_id).is_stale = True
+        self.live(session_id).is_stale = True
         if self._agent.broadcaster.has_listeners(session_id):
             self._look_later(session_id)
 
@@ -509,7 +537,7 @@ class WorkKeeper:
 
     def _watch(self) -> None:
         if self._watch_later is None or self._watch_later.done():
-            self._watch_later = self._in_background(self._watch_now())
+            self._watch_later = self.in_background(self._watch_now())
 
     async def _watch_now(self) -> None:
         await asyncio.sleep(_PAUSE)
@@ -531,9 +559,9 @@ class WorkKeeper:
 
     # Telling and keeping
 
-    def _tell(self, session_id: str) -> None:
+    def tell(self, session_id: str) -> None:
         """Sends the new state to the apps that have the session open, if it is a new one."""
-        live = self._live(session_id)
+        live = self.live(session_id)
         if live.is_telling or not self._agent.broadcaster.has_listeners(session_id):
             return
         live.is_telling = True
@@ -549,9 +577,15 @@ class WorkKeeper:
                 live.told = work
                 await self._agent.broadcaster.broadcast(session_id, {"type": "work_updated", "work": work.model_dump()})
 
-        self._in_background(tell())
+        self.in_background(tell())
 
-    def _is_news(self, session_id: str) -> None:
+    def tell_project(self, project: str) -> None:
+        """Something was chosen that holds for all of its sessions."""
+        for id, record in self._records.items():
+            if record.project == project:
+                self.tell(id)
+
+    def is_news(self, session_id: str) -> None:
         if record := self._records.get(session_id):
             record.seen = False
 
@@ -562,10 +596,10 @@ class WorkKeeper:
             except sqlite3.IntegrityError:
                 pass  # It was deleted in the meantime.
 
-    def _live(self, session_id: str) -> _Live:
-        return self._lives.setdefault(session_id, _Live())
+    def live(self, session_id: str) -> Live:
+        return self._lives.setdefault(session_id, Live())
 
-    def _in_background(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    def in_background(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         async def safely() -> None:
             try:
                 await work
@@ -614,5 +648,6 @@ def _facts_in(answer: dict[str, Any]) -> Facts:
         files=len(files) + answer["more_files"],
         paths=[file["path"] for file in files[:_MOST_PATHS]],
         left_out=LeftOut(**answer["left_out"]) if answer.get("left_out") else None,
+        results=[CheckResult(**result) for result in answer.get("results") or ()],
         landed=Landed(**{key: landed[key] for key in ("state", "lines", "missing", "at", "is_complete") if key in landed}),
     )

@@ -23,6 +23,7 @@ from . import words
 from .agents.process import AgentProblem, AgentProcess
 from .agents.programs import search_path, surroundings
 from .config import get_db_path
+from .tools import without_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +141,8 @@ class Engine:
             if len(self._ends) == _MOST_ENDS and time.monotonic() - self._ends[0] < _PAUSE_SECONDS:
                 raise EngineGone(words.ENGINE_KEEPS_ENDING)
             await asyncio.to_thread(self._store.mkdir, mode=0o700, parents=True, exist_ok=True)
-            env = {**surroundings(await search_path()), "GIT_TERMINAL_PROMPT": "0"}
+            # It runs commands of the projects, and those get no keys of the person.
+            env = {**without_secrets(surroundings(await search_path())), "GIT_TERMINAL_PROMPT": "0"}
             try:
                 self._process = await AgentProcess.start(
                     [str(self._program), str(self._store)], cwd=str(self._store), env=env
@@ -185,7 +187,8 @@ class Engine:
             if "ok" in said:
                 waiting.answer.set_result(said["ok"])
             else:
-                waiting.answer.set_exception(EngineProblem(str(said.get("error") or words.UNKNOWN_PROBLEM)))
+                known = words.ENGINE_SAYS.get(str(said.get("why")))
+                waiting.answer.set_exception(EngineProblem(known or str(said.get("error") or words.UNKNOWN_PROBLEM)))
 
     def _in_background(self, work: Coroutine[Any, Any, None]) -> None:
         async def quietly() -> None:

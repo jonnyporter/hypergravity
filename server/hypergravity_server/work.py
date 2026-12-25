@@ -29,6 +29,7 @@ from .models import (
     WorkState,
     WorkStep,
 )
+from .projects import ChosenCheck
 from .work_details import LONGEST, Limit, clock, doing, failure, folder_name, line_of, moment, step_of_plan
 
 # What is kept about a session's work
@@ -40,6 +41,27 @@ class Landed(BaseModel):
     missing: int = 0
     at: str | None = None
     is_complete: bool = True
+
+
+class CheckResult(BaseModel):
+    """What a check said about exactly one content."""
+
+    check: str
+    name: str
+    # `blocked` could not start. `old` ran in the folder itself while files changed there.
+    state: Literal["passed", "failed", "stopped", "blocked", "old"]
+    reason: Literal["time", "no_folder", "no_program"] | None = None
+    # Whether the tool said how many tests there were. Without that the three numbers are 0.
+    is_counted: bool = False
+    passed: int = 0
+    failed: int = 0
+    skipped: int = 0
+    seconds: float = 0
+    started_at: str = ""
+    ended_at: str | None = None
+    first_failure: str | None = None
+    where: Literal["copy", "folder"] = "copy"
+    tree: str = ""
 
 
 class Facts(BaseModel):
@@ -69,10 +91,18 @@ class Facts(BaseModel):
     landed: Landed = Field(default_factory=Landed)
     # The first of the files, for the ones who want to know which.
     paths: list[str] = Field(default_factory=list)
+    # What checks said about exactly the content of `tree`.
+    results: list[CheckResult] = Field(default_factory=list)
+    # The repository is on GitHub, and there is a program that can make a pull request.
+    takes_requests: bool = False
 
     @property
     def is_on_target(self) -> bool:
         return self.target is not None and self.branch == self.target
+
+    @property
+    def is_in_main(self) -> bool:
+        return self.landed.state == "arrived" and not self.open_files
 
 
 class WorkRecord(BaseModel):
@@ -98,8 +128,32 @@ class WorkRecord(BaseModel):
 
     @property
     def is_in_main(self) -> bool:
-        facts = self.facts
-        return facts is not None and facts.landed.state == "arrived" and not facts.open_files
+        return self.facts is not None and self.facts.is_in_main
+
+
+@dataclass
+class Checking:
+    """Checks that are under way for a session, all of them asked for at the same time."""
+
+    checks: list[ChosenCheck]
+    # When they began. Empty while the folder is still looked at after a run.
+    at: str = ""
+    # Those that wait until others on this Mac are done.
+    waiting: set[str] = field(default_factory=set)
+    ended: dict[str, CheckResult] = field(default_factory=dict)
+    # What each of them has written so far.
+    output: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def open_ones(self) -> list[ChosenCheck]:
+        """Those that run first, then those that wait."""
+        left = [check for check in self.checks if check.id not in self.ended]
+        return sorted(left, key=lambda check: check.id in self.waiting)
+
+    @property
+    def is_waiting(self) -> bool:
+        left = self.open_ones
+        return bool(left) and left[0].id in self.waiting
 
 
 @dataclass
@@ -115,6 +169,10 @@ class Now:
     asks: WorkAsks | None = None
     asks_line: str = ""
     may_always: bool = False
+    # The checks a person has chosen for the project, those that run now, and whether a person stopped them.
+    checks: list[ChosenCheck] = field(default_factory=list)
+    checking: Checking | None = None
+    checks_were_stopped: bool = False
     # Other work in the same project that changes the same files.
     others: list[ClashWith] = field(default_factory=list)
     # Who could take over when a limit is used up: id, name, part that is left.
@@ -147,6 +205,10 @@ _RETRY = WorkStep(do="retry", title=words.TRY_AGAIN)
 _SHOW_CHANGES = WorkStep(do="show_changes", title=words.SHOW_CHANGES)
 _GO_BACK = OtherStep(do="go_back", title=words.UNDO_CHANGES)
 _CHOOSE_CHECKS = OtherStep(do="choose_checks", title=words.CHOOSE_CHECKS)
+_RUN_CHECKS = WorkStep(do="check", title=words.RUN_CHECKS)
+_FIX_CHECKS = WorkStep(do="fix_checks", title=words.FIX_CHECKS)
+_SHOW_CHECKS = OtherStep(do="show_checks", title=words.SHOW_CHECKS)
+_PULL_REQUEST = OtherStep(do="pull_request", title=words.PULL_REQUEST)
 
 
 def work_of(session: SessionSummary, record: WorkRecord | None, now: Now) -> Work:
@@ -171,6 +233,8 @@ def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_befo
             state="working", why="writing", line=doing(session.active_state, now.detail, now.step, plan),
             next=_STOP, **facts,
         )  # fmt: skip
+    if now.checking is not None:
+        return _checking(now.checking, facts)
     if session.last_run is None:
         # Older helpers did not write down how it ended.
         if session.message_count == 0:
@@ -184,7 +248,7 @@ def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_befo
         return work
     if record.limit is not None:
         return _limit(record.limit, now, facts)
-    if work := _clash_with_main(record, facts):
+    if work := _clash_with_main(record, facts) or _failed_checks(record, now, facts):
         return work
     if outcome in ("error", "cut_off", "turn_limit", "interrupted", "empty"):
         line, is_retry = failure(session.last_run)
@@ -263,7 +327,7 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
             files=facts.files, added=facts.added, removed=facts.removed, open_files=facts.open_files,
             commits=facts.commits, left_out=facts.left_out,
         ),
-        "checks": WorkChecks(),
+        "checks": _checks(facts, now),
         "clash": WorkClash(
             state="lines" if "lines" in kinds else "same_file" if kinds else "looking" if now.is_looking else "none",
             others=others,
@@ -283,6 +347,97 @@ def _piece(record: WorkRecord, facts: Facts) -> str | None:
     if record.start and facts.tip and record.start != facts.tip:
         return f"range:{record.start}..{facts.tip}"
     return f"branch:{facts.branch}" if facts.branch and not facts.is_on_target else None
+
+
+def _known_results(facts: Facts, now: Now) -> list[CheckResult]:
+    """What the chosen checks said about exactly these files, in the order they were chosen."""
+    found = {result.check: result for result in facts.results}
+    if now.checking is not None:
+        found |= now.checking.ended
+    return [found[check.id] for check in now.checks if check.id in found]
+
+
+def _checks(facts: Facts, now: Now) -> WorkChecks:
+    known = _known_results(facts, now)
+    bad = [result for result in known if result.state != "passed"]
+    seen = WorkChecks(
+        passed=sum(result.passed if result.is_counted else result.state == "passed" for result in known),
+        failed=sum(max(result.failed, 1) for result in bad),
+        first_failure=next((result.first_failure for result in bad if result.first_failure), None),
+        where=None if not known else "folder" if any(result.where == "folder" for result in known) else "copy",
+    )
+    if (run := now.checking) is not None:
+        seen.state, seen.at = "waiting" if run.is_waiting else "running", run.at or None
+        seen.name = (run.open_ones or run.checks)[0].name
+        return seen
+    if not now.checks:
+        return WorkChecks()
+    if now.is_looking:
+        return WorkChecks(state="looking")
+    seen.name = bad[0].name if bad else now.checks[0].name if len(now.checks) == 1 else None
+    seen.seconds = round(sum(result.seconds for result in known), 1) if known else None
+    seen.at = max((result.ended_at or "" for result in known), default="") or None
+    if bad:
+        seen.state = "failed"
+    elif len(known) == len(now.checks):
+        seen.state = "passed"
+    else:
+        seen.state = "stopped" if now.checks_were_stopped else "old"
+    return seen
+
+
+def _checking(run: Checking, facts: dict[str, Any]) -> Work:
+    if run.is_waiting:
+        return Work(state="working", why="waiting", line=words.WAITS_FOR_CHECKS, next=_STOP, **facts)
+    left = run.open_ones or run.checks[-1:]
+    line = words.runs_checks(left[0].name, len(left) - 1)
+    return Work(state="working", why="checking", line=line, next=_STOP, **facts)
+
+
+def said_by(check: ChosenCheck, result: CheckResult) -> str:
+    """One result in words."""
+    match result.state, result.reason:
+        case _, "time":
+            return words.check_took_too_long(check.name)
+        case _, "no_program":
+            return words.not_installed(check.command.split(maxsplit=1)[0] if check.command.strip() else check.name)
+        case _, "no_folder":
+            return words.check_folder_is_gone(check.folder)
+        case "blocked", _:
+            return words.check_did_not_start(check.name)
+        case "stopped", _:
+            return words.check_was_stopped(check.name)
+        case "old", _:
+            return words.changed_while_checking(check.name)
+    if result.state == "passed":
+        return words.checks_passed(result.passed) if result.is_counted else words.check_passed(check.name)
+    if result.is_counted:
+        failed = max(result.failed, 1)
+        return words.checks_failed(failed, result.passed + failed)
+    return words.check_failed(check.name, 0)
+
+
+def _failed_checks(record: WorkRecord, now: Now, facts: dict[str, Any]) -> Work | None:
+    checks: WorkChecks | None = facts.get("checks")
+    known = record.facts
+    if checks is None or checks.state != "failed" or known is None or _has_arrived(known):
+        return None
+    chosen = {check.id: check for check in now.checks}
+    bad = [result for result in _known_results(known, now) if result.state != "passed"]
+    if any(result.is_counted for result in bad):
+        line = words.checks_failed(checks.failed, checks.passed + checks.failed)
+    elif len(bad) == 1:
+        line = said_by(chosen[bad[0].check], bad[0])
+    else:
+        line = words.check_failed(chosen[bad[0].check].name, len(bad) - 1)
+    return Work(state="needs_you", why="checks_failed", line=line, next=_FIX_CHECKS, also=[_SHOW_CHECKS], **facts)
+
+
+def _has_arrived(facts: Facts) -> bool:
+    """It is where it was meant to go. What is right on main and not on the server yet is not."""
+    if facts.landed.state not in ("arrived", "unclear") or facts.open_files:
+        return False
+    return not (facts.is_on_target and facts.remote and facts.unpushed)
 
 
 def _lost(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
@@ -357,11 +512,13 @@ def _own_work(session: SessionSummary, record: WorkRecord, now: Now, given: dict
 
 def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, Any]) -> Work:
     branch = facts.target or facts.branch or "main"
+    checks: WorkChecks = given["checks"]
+    is_open = checks.state in ("old", "stopped")
     if facts.landed.state in ("arrived", "unclear") and not facts.open_files:
-        if facts.is_on_target and facts.remote and facts.unpushed:
+        if not _has_arrived(facts):
             return Work(
                 state="ready", why="committed", line=words.only_on_this_mac(facts.unpushed),
-                next=WorkStep(do="push", title=words.PUSH), **given,
+                next=WorkStep(do="push", title=words.PUSH), also=[_beside(_RUN_CHECKS)] if is_open else [], **given,
             )  # fmt: skip
         is_unclear = facts.landed.state == "unclear"
         push = OtherStep(do="push", title=words.push_branch(branch))
@@ -372,15 +529,35 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
             also=[push] if facts.remote and facts.unpushed else [], **given,
         )  # fmt: skip
 
+    others: list[OtherStep] = []
+    clash = None
     if facts.is_on_target or facts.target is None:
-        land, others = WorkStep(do="commit", title=words.COMMIT), [_CHOOSE_CHECKS]
+        land = WorkStep(do="commit", title=words.COMMIT)
     else:
         clash = next((other for other in now.others if other.kind == "lines"), None)
         note = words.other_takes_it_in(clash.title) if clash else None
         if note is None and facts.behind:
             note = words.takes_in_first(facts.behind, branch)
         land = WorkStep(do="land", title=words.merge_into(branch), note=note)
-        others = [_CHOOSE_CHECKS, OtherStep(do="pull_request", title=words.PULL_REQUEST)]
-    return Work(
-        state="ready", why="no_checks", line=words.changed_without_checks(facts.files), next=land, also=others, **given
-    )
+        if facts.takes_requests:
+            others = [_PULL_REQUEST]
+    if checks.state == "passed":
+        only = facts.results[0] if len(now.checks) == 1 and len(facts.results) == 1 else None
+        line = said_by(now.checks[0], only) if only else words.checks_passed(checks.passed)
+        if clash is not None:
+            line = words.but_clashes(line, clash.title)
+        elif land.do == "land" and not now.is_looking:
+            line = words.and_no_clash(line)
+        return Work(state="ready", why="checked", line=line, next=land, also=others, **given)
+    if is_open:
+        line = (words.changed_checks_stopped if checks.state == "stopped" else words.changed_not_checked)(facts.files)
+        return Work(
+            state="ready", why="unchecked", line=line, next=_RUN_CHECKS, also=[_beside(land), *others], **given
+        )
+    # None are chosen, or it is not known yet what they said.
+    line = words.changed_without_checks(facts.files) if checks.state == "none" else words.changed(facts.files)
+    return Work(state="ready", why="no_checks", line=line, next=land, also=[_CHOOSE_CHECKS, *others], **given)
+
+
+def _beside(step: WorkStep) -> OtherStep:
+    return OtherStep(do=step.do, title=step.title)

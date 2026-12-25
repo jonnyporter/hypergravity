@@ -96,7 +96,7 @@ async def test_a_command_owns_what_changed_while_it_ran(office: Office) -> None:
     git(office.repo, "commit", "-qm", "More", "more.txt")
     await office.desk.runner.broadcaster.broadcast(one.id, {"type": "tool_call_updated", "tool_call": {
         "id": "c", "name": "run_command", "arguments_json": "{}", "status": "completed"}})  # fmt: skip
-    await asyncio.gather(*office.keeper._live(one.id).commands)
+    await asyncio.gather(*office.keeper.live(one.id).commands)
     assert sorted(office.keeper._records[one.id].touched) == ["b.txt", "made.txt", "more.txt"]
     assert office.keeper._records[two.id].touched == ["two.txt"]
 
