@@ -10,7 +10,7 @@ _WORD = re.compile(r"[^\W\d]\w*")
 _VALUE = re.compile(r'"((?:\\.|[^"\\\n]){3,})"' + r"|'((?:\\.|[^'\\\n]){3,})'|(?<![\w.])(\d[\d_]*\.\d+|\d[\d_]+)\b")
 _CALL = re.compile(r"\b([^\W\d]\w*)\s*\(")
 _PLACED = re.compile(r"(\w+)\W{0,4}(?:" + _VALUE.pattern + ")")
-_NAMED = re.compile(
+NAMED = re.compile(
     r"\b(?:func|function\*?|def|fn|fun|class|struct|enum|protocol|interface|trait|actor|extension|impl|type|typealias|macro|void)"
     r"\s+`?([^\W\d]\w*)")
 _FIELD = re.compile(
@@ -47,7 +47,7 @@ def _lines(text: str, other: set[str]) -> Iterator[tuple[str, list[tuple[int, st
 
 def _names(line: str, above: list[tuple[int, str]]) -> list[str]:
     """What a line declares for others. The variables of a function are its own business."""
-    if match := _NAMED.search(line):
+    if match := NAMED.search(line):
         return [match[1]]
     inside = above[-1][1] if above else ""
     if match := _CASE.match(line):
@@ -125,7 +125,7 @@ class Code:
             name, words, depth = "", set[str](), 0
             for line in new.splitlines():
                 body = line.lstrip()
-                if match := _NAMED.search(line) or _METHOD.match(line):
+                if match := NAMED.search(line) or _METHOD.match(line):
                     if match[1] not in _FLOW and (len(line) - len(body) <= depth or not name):
                         name, words, depth = match[1], set(), len(line) - len(body)
                         users.append((name, words))

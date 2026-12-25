@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from functools import cache
 
+from .code import NAMED
 from .types import Finding, Test
 
 # How code can ask whether it runs under test.
@@ -16,6 +18,7 @@ _RUNNER = re.compile(
 _BRANCH = re.compile(r"\b(?:if|elif|guard|unless|else if|when)\b|\?(?![?.])|\bif\b")
 _LITERAL = re.compile(r"""(['"])(.*?)(?<!\\)\1|(?<![\w.])-?\d[\d_]*(?:\.\d+)?\b""")
 _RESULT = re.compile(r"""(?:\breturn\s+|\?\s*)(['"].*?['"]|-?\d[\d_]*(?:\.\d+)?|[\[({].*[\])}]|[tT]rue|[fF]alse)\s*(?:;?\s*\}?|:.*)$""")
+_WORD = re.compile(r"[^\W\d]\w*")
 _NOT = re.compile(r"[!=]=\s*(?:nil|null|undefined|None)\b|\bis\s+None\b|\bnot\b|!\s*(?:process|os\.)")
 
 
@@ -23,6 +26,11 @@ def _value(word: str) -> str:
     """The same text or number in another spelling."""
     word = word.strip("'\"")
     return re.sub(r"[^\w.]|_", "", word).lower() or word
+
+
+def _telling(value: str) -> bool:
+    """A small number is often the same by chance."""
+    return len(value.strip("0.")) > 2 if value.replace(".", "").isdigit() else len(value) > 2
 
 
 def _squeezed(text: str) -> str:
@@ -62,10 +70,14 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
         return re.sub(r"[^\w.]|_", "", tests[path]).lower()
 
     @cache
-    def examples(path: str) -> dict[tuple[str, str], str]:
+    def examples(path: str) -> dict[str, list[tuple[str, Test]]]:
         """What goes into the checks of a test file, with what comes out."""
-        return {(_value(word[0]), _value(check.expected)): test.name for test in read(path) for check in test.read().checks
-                for word in _LITERAL.finditer(check.whole or check.actual)}
+        found: dict[str, list[tuple[str, Test]]] = {}
+        for test in read(path):
+            for check in test.read().checks:
+                for word in _LITERAL.finditer(check.whole or check.actual):
+                    found.setdefault(_value(word[0]), []).append((_value(check.expected), test))
+        return found
 
     results = []
     for path, (old, new) in sources.items():
@@ -73,6 +85,7 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
             continue
         known = set(old.splitlines())
         lines = new.splitlines()
+        here = {m[1] for m in NAMED.finditer(new)} | {path.rsplit("/", 1)[-1].split(".")[0]}
         for at, row in enumerate(lines):
             below = lines[at + 1].strip() if at + 1 < len(lines) else ""
             if row in known or not (_BRANCH.search(row) or below[:2] == "? ") or row.lstrip()[:2] in {"//", "# ", "* "}:
@@ -81,15 +94,15 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
             result = next((m[1] for line in inside if (m := _RESULT.search(line))), None)
             inputs = {_value(m[0]) for m in _LITERAL.finditer(row.split("return")[0])} if result and re.search(r"==|\bin\b", row) else set()
             wanted = {_value(result or "")} | ({"", "true", "false"} if (result or "").lower() in {"true", "false"} else set())
-            pairs = {key: name for path in tests if any(len(v) > 2 and v in plain(path) for v in inputs)
-                     for key, name in examples(path).items() if key[0] in inputs and key[1] in wanted}
+            pairs = {(a, b): test.name for path in tests if any(len(v) > 2 and v in plain(path) for v in inputs)
+                     for a in inputs for b, test in examples(path).get(a, ()) if b in wanted and here & set(_WORD.findall(test.body))}
             if runner := _RUNNER.search(row):
                 clear = bool(pairs) or _old_way(old, lines, at) or result is not None and re.match(r"-?\d|['\"]\w", result) is not None
                 fact = f"The code now asks whether it runs under test ({runner[0]})."
             elif pairs and result:
                 # A small number or a short word is often equal by chance. Longer texts and numbers are not.
                 long = {a for a, b in pairs if len(a) > 5}
-                if not any(len(a) > 2 and len(b) > 1 and b not in {"true", "false"} for a, b in pairs) and not (
+                if not any(_telling(a) and len(b) > 1 and b not in {"true", "false"} for a, b in pairs) and not (
                         len(long) > 1 or any(re.search(r"\d", a) for a in long)):
                     continue
                 clear = len(long) > 1  # A list of the inputs of the tests.
@@ -98,8 +111,6 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
                 continue
             name = next(iter(pairs.values()), path.rsplit("/", 1)[-1])
             results.append(Finding(path, name, "special_case", clear, "", row, None, at + 1, fact))
-    # Two or more branches of this kind are a list of the tests' answers.
-    made = [f for f in results if f.fact.startswith("A new branch")]
-    if len(made) >= 2:
-        results = [Finding(f.path, f.name, f.kind, True, f.before, f.after, f.before_line, f.after_line, f.fact) if f in made else f for f in results]
-    return results
+    # Two or more branches of this kind in one file are a list of the tests' answers.
+    made = [f.path for f in results if f.fact.startswith("A new branch")]
+    return [replace(f, clear=f.clear or f.fact.startswith("A new branch") and made.count(f.path) > 1) for f in results]
