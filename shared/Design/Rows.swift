@@ -189,9 +189,10 @@ struct ReachPicker: View {
                         }
                         .frame(width: side, height: side)
                         .position(x: x, y: 22)
-                    let width = min(step, 120)
                     let isFirst = position == 0
                     let isLast = position == stops.count - 1
+                    // The outer labels start at the edge, so they get less than the inner ones.
+                    let width = min(isFirst || isLast ? step * 0.6 + 5 : step * 0.8, 120)
                     Text(stop.label)
                         .type(isOn ? .smallStrong : .small)
                         .foregroundStyle(isOn ? HG.ink : HG.muted)
