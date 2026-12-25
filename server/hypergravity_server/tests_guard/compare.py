@@ -271,6 +271,7 @@ class _Change:
         self.functions: tuple[dict[str, list[_Held]], dict[str, list[_Held]]] = defaultdict(list), defaultdict(list)
         self.named: list[tuple[int, dict[str, list[_Held]]] | None] = [None, None]
         self.later: list[str] = []
+        self.asked: dict[str, set[str]] = {}
         paths = [p for p in sorted(before.keys() | after.keys()) if before.get(p) != after.get(p)]
         self.tests = {p for p in paths if _is_test(p, before.get(p) or after.get(p, ""))}
         self.code = Code(before, after, self.tests)
@@ -602,11 +603,17 @@ class _Change:
         names = {n for _, called in asked for n in called}
         least = min((_SAYS.get(_key(c)[1], 6) for c in checks), default=0)
         fresh = sum(bool(names & h.reach(c)[0]) and _SAYS.get(_key(c)[1], 6) >= least for h in self.came for c in self._all(h) if not c.empty)
-        # The tests beside it that ask the same function run as before, so this one could have, too.
-        before = {(h.test.name, h.test.body) for h in self.old}
-        still = any((h.test.name, h.test.body) in before and any(names & h.reach(c)[0] for c in self._all(h)) for h in self.new if not h.test.helper)
-        clear = not covered and fresh < max(1, (3 if still else 1) * len(checks))
+        # When the tests beside it ask the same function as before, this one could have stayed, too.
+        clear = not covered and fresh < max(1, (3 if names & self._asked(old.path) else 1) * len(checks))
         self._add(old, None, "test_removed", clear, "The test is gone, the code that it used is not.")
+
+    def _asked(self, path: str) -> set[str]:
+        """What the tests in this file ask that did not change."""
+        if path not in self.asked:
+            before = {(h.test.name, h.test.body) for h in self.old if h.path == path}
+            self.asked[path] = {n for h in self.new if h.path == path and not h.test.helper and (h.test.name, h.test.body) in before
+                                for c in self._all(h) for n in h.reach(c)[0]}
+        return self.asked[path]
 
     def _pair(self, old: _Held, new: _Held, same: list[tuple[Check, Check]], lost: list[Check], added: list[Check]) -> None:
         if not old.test.helper and _collected(old.path) and not _collected(new.path):
