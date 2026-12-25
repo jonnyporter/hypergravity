@@ -576,3 +576,40 @@ def test_a_draft_waits_a_little_so_that_there_are_not_too_many() -> None:
     told = [e for n in range(1, 5000) for e in follower.feed("write_file", '{"content": "' + letters[:n])]
     assert len(told) < 100
     assert sum(len(e["text"]) for e in told + follower.rest()) == 4999
+
+
+async def test_cancelling_an_unload_still_reaps_the_engine(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    models = make()
+    await ask(models, conversation="a")
+    assert models._loaded
+    engine = models._loaded.engine
+    assert engine.child
+    saving, stopping = asyncio.Event(), asyncio.Event()
+    stop = engine.stop
+
+    async def save(who: str) -> Path | None:
+        saving.set()
+        await asyncio.Future()
+
+    async def slow_stop() -> None:
+        stopping.set()
+        await asyncio.sleep(0.01)
+        await stop()
+
+    monkeypatch.setattr(service, "WORTH_SECONDS", 0)
+    monkeypatch.setattr(engine, "save", save)
+    monkeypatch.setattr(engine, "stop", slow_stop)
+    task = asyncio.create_task(models.unload_all())
+    try:
+        async with asyncio.timeout(2):
+            await saving.wait()
+            task.cancel()
+            await stopping.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert engine.child.exit_code is not None and not engine.child.own.exists()
+        assert not models._pending_model_change
+        await models.load_model("two")
+    finally:
+        await stop()

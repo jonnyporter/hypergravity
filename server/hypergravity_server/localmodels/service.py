@@ -19,8 +19,8 @@ import shutil
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
-from contextlib import aclosing
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -127,6 +127,18 @@ class Read:
 
     tokens: int = 0
     kept: int = 0
+
+
+async def _finish[T](work: Awaitable[T]) -> T:
+    """Keep the lock until cleanup ends, even if the caller cancels twice."""
+    task = asyncio.ensure_future(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(task)
+        raise
 
 
 @dataclass
@@ -475,7 +487,7 @@ class LocalModels(LMStudioClient):
                 await engine.start(progress)
         except BaseException as exc:
             engine.cancel()
-            await engine.stop()
+            await _finish(engine.stop())
             if self._load_cancelled:
                 raise LoadCancelled(words.LOAD_CANCELLED) from None
             if isinstance(exc, TimeoutError):
@@ -535,10 +547,12 @@ class LocalModels(LMStudioClient):
         loaded, self._loaded = self._loaded, None
         if loaded is None:
             return
-        for conversation in list(loaded.read):
-            await self._keep(loaded, conversation)
         self._went = {"model_id": loaded.entry.id, "display_name": loaded.entry.title, "line": why}
-        await loaded.engine.stop()
+        try:
+            for conversation in list(loaded.read):
+                await self._keep(loaded, conversation)
+        finally:
+            await _finish(loaded.engine.stop())
 
     def _rest_of(self, loaded: Loaded) -> float | None:
         """Seconds until it is unloaded, when nobody uses it. `None` for never, or not now."""
