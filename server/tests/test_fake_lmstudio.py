@@ -140,7 +140,7 @@ async def test_load_model_with_new_context_length_and_missing_model_error(
     assert await client.is_model_loaded("coder-small-8b", context_length=65536) is True
     assert await client.get_loaded_models() == ["coder-small-8b"]
 
-    with pytest.raises(RuntimeError, match="Failed to load model"):
+    with pytest.raises(RuntimeError, match="Failed to load"):
         await client.load_model_streaming("does-not-exist", context_length=32768)
 
 

@@ -7,6 +7,8 @@ enum APIError: LocalizedError, Sendable {
     case forbidden(String)
     case untrustedServer(String)
     case serverError(statusCode: Int, message: String)
+    /// A step the session no longer offers. Where it stands instead comes along.
+    case refused(String, Work)
     case networkError(String)
     case decodingError(String)
 
@@ -18,6 +20,8 @@ enum APIError: LocalizedError, Sendable {
             return 403
         case let .serverError(statusCode, _):
             return statusCode
+        case .refused:
+            return 409
         default:
             return nil
         }
@@ -37,22 +41,24 @@ enum APIError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return "This device is not paired with a Mac yet."
+            return "This device isn’t paired with a Mac yet."
         case let .invalidURL(raw):
-            return "This address does not work: \(raw)"
+            return "This address isn’t valid: \(raw)."
         case .unauthorized:
-            return "Your Mac does not accept the key any more. Scan the code on it to pair again."
+            return "Your Mac doesn’t accept this key anymore. Scan the code on your Mac to pair again."
         case let .forbidden(message):
-            return message.isEmpty ? "Your Mac did not allow that." : message
+            return message.isEmpty ? "Your Mac didn’t allow that." : message
         // The words inside some of these are for a developer, not for the screen.
         case .untrustedServer:
-            return "Something else answered in place of your Mac."
+            return "Something else responded instead of your Mac."
         case let .serverError(statusCode, message):
-            return message.isEmpty ? "Your Mac could not do that (\(statusCode))." : message
+            return message.isEmpty ? "Your Mac couldn’t do that (\(statusCode))." : message
+        case let .refused(message, _):
+            return message.isEmpty ? Copy.Row.changedMeanwhile : message
         case .networkError:
-            return "Your Mac did not answer."
+            return "Your Mac isn’t responding."
         case .decodingError:
-            return "Your Mac sent something this app does not know. Update Hypergravity on both."
+            return "Your Mac sent a reply this app doesn’t recognize. Update Hypergravity on both."
         }
     }
 }
@@ -61,6 +67,19 @@ private struct FastAPIErrorBody: Decodable {
     let detail: String?
     let error: String?
     let message: String?
+    /// Where the session stands, when a step was refused.
+    let work: Work?
+
+    enum CodingKeys: CodingKey { case detail, error, message, work }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let inner = try? c.nestedContainer(keyedBy: CodingKeys.self, forKey: .detail)
+        detail = (try? c.decode(String.self, forKey: .detail)) ?? (try? inner?.decode(String.self, forKey: .message))
+        error = try? c.decode(String.self, forKey: .error)
+        message = try? c.decode(String.self, forKey: .message)
+        work = (try? c.decode(Work.self, forKey: .work)) ?? (try? inner?.decode(Work.self, forKey: .work))
+    }
 }
 
 /// Blocks cross-host, cross-port, or cross-scheme HTTP redirects so bearer tokens
@@ -297,7 +316,7 @@ actor APIClient {
         }
         throw transportFailure
             ?? failures.last
-            ?? APIError.networkError("No verified Hypergravity server endpoints responded.")
+            ?? APIError.networkError("Your Mac isn’t responding.")
     }
 
     /// Probes `/health` over the E2EE Wormhole tunnel without sending Bearer credentials
@@ -334,7 +353,7 @@ actor APIClient {
             guard let actualID = health.serverID, actualID == expectedID else {
                 verifiedBaseURLs.remove(normalized)
                 throw APIError.untrustedServer(
-                    "Host at \(normalized) does not match the paired Mac's server identity."
+                    "The device at \(normalized) isn’t your paired Mac."
                 )
             }
         }
@@ -356,10 +375,10 @@ actor APIClient {
 
         let (data, response) = try await performData(request)
         guard let http = response as? HTTPURLResponse else {
-            throw APIError.networkError("Invalid HTTP response.")
+            throw APIError.networkError("Received an invalid response.")
         }
         if (300...399).contains(http.statusCode) {
-            throw APIError.untrustedServer("Host at \(normalized) attempted a redirect during health check.")
+            throw APIError.untrustedServer("The device at \(normalized) tried to redirect the connection.")
         }
         guard (200...299).contains(http.statusCode) else {
             throw APIError.serverError(statusCode: http.statusCode, message: extractErrorMessage(from: data))
@@ -367,7 +386,7 @@ actor APIClient {
         do {
             return try decoder.decode(HealthResponse.self, from: data)
         } catch {
-            throw APIError.untrustedServer("Host at \(normalized) is not a valid Hypergravity server.")
+            throw APIError.untrustedServer("The device at \(normalized) isn’t running Hypergravity.")
         }
     }
 
@@ -596,7 +615,7 @@ actor APIClient {
         case let .directWebSocket(request):
             return request
         case .wormhole:
-            throw APIError.networkError("Active route uses Wormhole E2EE tunnel.")
+            throw APIError.networkError("Active route uses the relay.")
         }
     }
 
@@ -860,7 +879,7 @@ actor APIClient {
 
         if (300...399).contains(result.statusCode) {
             await client.invalidateVerification()
-            throw APIError.untrustedServer("Server attempted a redirect (\(result.statusCode)), which was blocked.")
+            throw APIError.untrustedServer("Blocked an unexpected redirect (\(result.statusCode)).")
         }
 
         if result.statusCode == 401 {
@@ -872,10 +891,7 @@ actor APIClient {
         }
 
         guard (200...299).contains(result.statusCode) else {
-            throw APIError.serverError(
-                statusCode: result.statusCode,
-                message: extractErrorMessage(from: result.body)
-            )
+            throw failure(result.statusCode, result.body)
         }
 
         do {
@@ -919,12 +935,12 @@ actor APIClient {
 
         let (data, response) = try await performData(request)
         guard let http = response as? HTTPURLResponse else {
-            throw APIError.networkError("Invalid response from server.")
+            throw APIError.networkError("Received an invalid response from your Mac.")
         }
 
         if (300...399).contains(http.statusCode) {
             verifiedBaseURLs.remove(baseURL)
-            throw APIError.untrustedServer("Server attempted a redirect (\(http.statusCode)), which was blocked.")
+            throw APIError.untrustedServer("Blocked an unexpected redirect (\(http.statusCode)).")
         }
 
         if http.statusCode == 401 {
@@ -936,10 +952,7 @@ actor APIClient {
         }
 
         guard (200...299).contains(http.statusCode) else {
-            throw APIError.serverError(
-                statusCode: http.statusCode,
-                message: extractErrorMessage(from: data)
-            )
+            throw failure(http.statusCode, data)
         }
 
         do {
@@ -964,6 +977,14 @@ actor APIClient {
         } catch {
             throw APIError.networkError(error.localizedDescription)
         }
+    }
+
+    private func failure(_ statusCode: Int, _ data: Data) -> APIError {
+        let message = extractErrorMessage(from: data)
+        if statusCode == 409, let work = (try? decoder.decode(FastAPIErrorBody.self, from: data))?.work {
+            return .refused(message, work)
+        }
+        return .serverError(statusCode: statusCode, message: message)
     }
 
     private func extractErrorMessage(from data: Data) -> String {

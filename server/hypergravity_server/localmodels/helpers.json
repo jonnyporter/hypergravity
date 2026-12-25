@@ -1,0 +1,8 @@
+{
+ "helpers": [
+  {"of": "Qwen3.8-27B", "form": "gguf", "repo": "z-lab/Qwen3.8-27B-DFlash2-GGUF", "revision": "2d9571f8ce46e151f61c6499c99dee6079e1d610", "name": "Qwen3.8-27B-DFlash2-Q4_K_M", "size": 1143006816, "ahead": 7, "shape": {"windows": {"2048": 20480}}},
+  {"of": "Inkling-2-Mini", "form": "gguf", "repo": "gufo-org/Inkling-2-Mini-DFlash2-GGUF", "revision": "96e03104870e60b3ac1220ed24150bba9c4eb5a6", "name": "Inkling-2-Mini-DFlash2-Q4_K_M", "size": 300207584, "ahead": 7, "shape": {"windows": {"2048": 20480}}},
+  {"of": "Muse-Glimmer-1.5-30B", "form": "mlx", "repo": "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant", "revision": "1966a87abdb368b106ae19d1382667ecf6d0b928", "name": "Muse-Glimmer-1.5-30B-INT4-assistant", "size": 1750416504, "ahead": 15, "shape": {"windows": {"2048": 20480}}},
+  {"of": "gemma-4-31B-it", "form": "gguf", "repo": "magnitudedev/gemma-4-31B-it-qat-MTP-GGUF", "revision": "c9bc80a3f8893739dd1453a98c69ffb696afb2c1", "name": "gemma-4-31B-it-qat-MTP-Q4_0", "size": 279955968, "ahead": 3, "shape": {"per_token": 8192, "windows": {"1024": 49152}}}
+ ]
+}

@@ -18,54 +18,58 @@ from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
 
 HELP = """\
-hyg, Hypergravity in the terminal
+hyg, Hypergravity in Terminal
 
-  hyg "fix the failing test"      a new session in this folder
-  hyg ask "why is it slow?"       an answer, nothing is changed
-  hyg plan "split the importer"   a plan first, nothing is changed yet
-  hyg                             a conversation here
-  hyg go "now the docs too"       go on with the last session of this folder
-  git diff | hyg "review this"    what is piped in goes along
+  hyg "fix the failing test"      start a new session in this folder
+  hyg ask "why is it slow?"       ask a question without changing files
+  hyg plan "split the importer"   make a plan without changing files
+  hyg                             start an interactive session
+  hyg go "now the docs too"       continue the last session in this folder
+  git diff | hyg "review this"    include piped input with your message
 
-Choices for a session
-  -a, --agent NAME     claude, codex, antigravity, or mac for a model on this Mac
-  -m, --model NAME     one of its models, part of the name is enough
-      --mode MODE      ask, plan, agent (asks before each change) or auto (never asks)
-      --copy           work in a copy of its own, on a new Git branch
-      --edits          change files without asking, still ask before commands
-      --effort LEVEL   how long it thinks: low, medium, high, xhigh
-  -C, --folder PATH    another folder
-  -d, --detach         leave it working and come back at once
-      --thoughts       show what it thinks
-      --json           one event per line, for scripts
+Session options
+  -a, --agent NAME     claude, codex, antigravity, or mac (model on this Mac)
+  -m, --model NAME     choose a model, part of the name is enough
+      --mode MODE      ask, plan, agent (asks first), or auto (never asks)
+      --copy           work in a separate copy on a new Git branch
+      --edits          edit files without asking, still ask before commands
+      --effort LEVEL   how long to think: low, medium, high, xhigh
+  -C, --folder PATH    run in another folder
+  -d, --detach         start in the background and return immediately
+      --thoughts       show thinking
+      --json           print one event per line, for scripts
 
 Sessions
-  hyg ls               all sessions, --here for this folder
-  hyg watch            look on while it works
-  hyg stop             end the work
+  hyg ls               list sessions, --here for this folder
+  hyg watch            follow a running session
+  hyg stop             stop the current run
 
-What it changed
-  hyg diff             every change that is not committed, --names for the files
+Changes
+  hyg diff             show uncommitted changes, --names for file names
   hyg commit           -m "message", --push
   hyg push
-  hyg merge            bring the work of a copy into the folder it came from
+  hyg merge            merge a copy back into its project
   hyg pr               open a pull request, --title, --body, --draft
-  hyg back             put the files back to before a message, --undo
+  hyg back             restore files to before a message, --undo
 
 {finished}
 
 This Mac
-  hyg status           model, memory, relay and what works right now
-  hyg agents           who can work here
-  hyg models           models on this Mac
-  hyg load NAME        --context 64 for 64K tokens
+  hyg status           model, memory, relay, and running sessions
+  hyg agents           list available agents, sign-in NAME to sign in
+  hyg models           list models on this Mac
+  hyg load NAME        --context 64 sets 64K conversation length
   hyg unload
-  hyg pair             the code for your phone
-  hyg open [FOLDER]    the app
+  hyg get [WORDS]      find models on huggingface.co, or download one by name
+                       --helper NAME to speed up an installed model
+  hyg downloads        show downloads, or pause, resume, or cancel
+  hyg trash NAME       move a model to the Trash
+  hyg pair             pairing code for your phone
+  hyg open [FOLDER]    open Hypergravity
 
-These take the last session of this folder, or the one you name after the command by its
-title or the letters in front of it in hyg ls. Ctrl-C ends the work, once more leaves.
-If your words begin like a command, write: hyg run "stop the timer when the page closes"
+Session commands use the last session here, or one named by title or ID from
+hyg ls. Press Ctrl-C to stop a run, or twice to exit. If your message starts
+like a command, run: hyg run "stop the timer when the page closes".
 """.replace("{finished}", texts.HELP_WITH_FINISHED_WORK)
 
 
@@ -79,7 +83,7 @@ _IS_ID = re.compile(r"[0-9a-f]{4,32}")
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
-        raise HygProblem(f"{message[0].upper()}{message[1:]}. All commands: hyg help")
+        raise HygProblem(f"{message[0].upper()}{message[1:]}. All commands: hyg help.")
 
 
 def _session_choices(parser: argparse.ArgumentParser) -> None:
@@ -152,12 +156,22 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
     for name in ("check", "clash", "fix", "land", "clean-up", "project", "running"):
         made[name][0].add_argument("--json", action="store_true")
     add("status", c.status)
-    add("agents", c.agents)
+    agents = add("agents", c.agents)
+    agents.add_argument("what", nargs="*")
+    agents.add_argument("--code", action="store_true")
     add("models", c.models)
     load = add("load", c.load)
     load.add_argument("name", nargs="+")
-    load.add_argument("--context", type=int, default=32)
+    # 0 is as much as there is room for.
+    load.add_argument("--context", type=int, default=0)
     add("unload", c.unload)
+    # A name on huggingface.co, words to look for, or nothing for a few that suit this Mac.
+    get = add("get", c.get)
+    get.add_argument("name", nargs="*")
+    # The helper model for one that is here already.
+    get.add_argument("--helper", action="store_true")
+    add("downloads", c.downloads).add_argument("do", nargs="*")
+    add("trash", c.trash).add_argument("name", nargs="+")
     add("pair", c.pair)
     add("open", c.open_here).add_argument("where", nargs="*")
     return made
@@ -171,7 +185,7 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, c.Command]:
     if len(argv) == 1 and argv[0].isalpha() and argv[0] not in parsers:
         # One word alone is more likely a slip than a task.
         if near := difflib.get_close_matches(argv[0], parsers, n=1, cutoff=0.7):
-            raise HygProblem(f"There is no command {argv[0]}. Was it hyg {near[0]}? To send the word: hyg run {argv[0]}")
+            raise HygProblem(f"Unknown command {argv[0]}. Did you mean hyg {near[0]}? To send it as a message: hyg run {argv[0]}.")
     is_command = bool(argv) and argv[0] in parsers
     if is_command and argv[0] in _ALSO_TASKS and len(argv) > 1 and not (argv[1].startswith("-") or _IS_ID.fullmatch(argv[1])):
         is_command = False
@@ -235,7 +249,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
     with contextlib.suppress(ImportError):
         import readline  # noqa: F401  (arrow keys and earlier lines)
 
-    screen.say(screen.dim("What should be done? /help for the commands, /new for a new session, Ctrl-D leaves."))
+    screen.say(screen.dim("Type a message. /help for commands, /new for a new session, Ctrl-D to exit."))
     session: str | None = None
     parsers = _parsers()
 
@@ -294,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
             piped = c.piped_in()
             if name in _STARTS and not args.text and not piped:
                 if not sys.stdin.isatty() or args.json or args.detach:
-                    raise HygProblem('Say what should be done: hyg "fix the failing test"')
+                    raise HygProblem('Include a message: hyg "fix the failing test".')
                 return talk(args, screen)
             args.text = c.with_piped(args.text, piped)
     except HygProblem as exc:

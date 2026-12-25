@@ -7,7 +7,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
     case send, steerNow, stop, approve, reject
     case rename, delete, copyDiff, showInFinder, openTerminal
     case search, nextWaiting, thisMac
-    case sidebar, changes, plan, files
+    case sidebar, changes, checks, files, plan
     case pair, keyboard
 
     var id: String { rawValue }
@@ -24,7 +24,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
             switch self {
             case .sessions: return [.newSession, .openFolder, .ownWindow, .search, .nextWaiting, .rename, .delete]
             case .message: return [.send, .steerNow, .stop, .approve, .reject]
-            case .window: return [.sidebar, .changes, .plan, .files, .copyDiff]
+            case .window: return [.sidebar, .changes, .checks, .files, .plan, .copyDiff]
             case .more: return [.showInFinder, .openTerminal, .thisMac, .pair, .keyboard]
             }
         }
@@ -32,28 +32,29 @@ enum AppCommand: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .newSession: return "New Session"
-        case .openFolder: return "New Session in Folder…"
-        case .ownWindow: return "Open in Its Own Window"
+        case .newSession: return "New session"
+        case .openFolder: return "New session in folder…"
+        case .ownWindow: return "Open in separate window"
         case .send: return "Send"
-        case .steerNow: return "Steer Now"
+        case .steerNow: return "Steer now"
         case .stop: return "Stop"
-        case .approve: return "Approve"
-        case .reject: return "Reject"
+        case .approve: return "Allow"
+        case .reject: return "Deny"
         case .rename: return "Rename…"
         case .delete: return "Delete…"
-        case .copyDiff: return "Copy All Changes"
-        case .showInFinder: return "Show Folder in Finder"
-        case .openTerminal: return "Open Terminal in Folder"
-        case .search: return "Go to Session…"
-        case .nextWaiting: return "Next Waiting Session"
-        case .thisMac: return "Models and Memory"
-        case .sidebar: return "Sessions List"
+        case .copyDiff: return "Copy all changes"
+        case .showInFinder: return "Show folder in Finder"
+        case .openTerminal: return "Open Terminal in folder"
+        case .search: return "Go to session…"
+        case .nextWaiting: return "Next waiting session"
+        case .thisMac: return "Models and memory"
+        case .sidebar: return "Sessions list"
         case .changes: return "Changes"
+        case .checks: return Copy.Checks.name
         case .plan: return "Plan"
         case .files: return "Files"
-        case .pair: return "Pair a Phone…"
-        case .keyboard: return "Keyboard Shortcuts"
+        case .pair: return "Pair a phone…"
+        case .keyboard: return "Keyboard shortcuts"
         }
     }
 
@@ -61,25 +62,26 @@ enum AppCommand: String, CaseIterable, Identifiable {
     var explanation: String {
         switch self {
         case .newSession: return "New session"
-        case .openFolder: return "New session in a folder you choose"
-        case .ownWindow: return "Open the session in its own window"
-        case .send: return "Send the message"
-        case .steerNow: return "Steer now, while it works"
+        case .openFolder: return "New session in a chosen folder"
+        case .ownWindow: return "Open session in a separate window"
+        case .send: return "Send message"
+        case .steerNow: return "Steer agent while working"
         case .stop: return "Stop"
-        case .approve: return "Approve"
-        case .reject: return "Reject"
-        case .rename: return "Rename the session"
-        case .delete: return "Delete the session"
+        case .approve: return "Allow"
+        case .reject: return "Deny"
+        case .rename: return "Rename session"
+        case .delete: return "Delete session"
         case .copyDiff: return "Copy all changes"
-        case .showInFinder: return "Show the folder in Finder"
-        case .openTerminal: return "Open Terminal in the folder"
-        case .search: return "Search and go to a session"
-        case .nextWaiting: return "Next session that waits for you"
+        case .showInFinder: return "Show folder in Finder"
+        case .openTerminal: return "Open Terminal in folder"
+        case .search: return "Search and open a session"
+        case .nextWaiting: return "Next session waiting for you"
         case .thisMac: return "Models and memory"
-        case .sidebar: return "Show or hide the list"
-        case .changes: return "Show or hide the changes"
-        case .plan: return "Show or hide the plan"
-        case .files: return "Show or hide the files"
+        case .sidebar: return "Show or hide sessions"
+        case .changes: return "Show or hide changes"
+        case .checks: return Copy.Checks.key
+        case .plan: return "Show or hide plan"
+        case .files: return "Show or hide files"
         case .pair: return "Pair a phone"
         case .keyboard: return "This page"
         }
@@ -107,6 +109,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .changes: return .init("1", modifiers: [.command, .option])
         case .plan: return .init("2", modifiers: [.command, .option])
         case .files: return .init("3", modifiers: [.command, .option])
+        case .checks: return .init("4", modifiers: [.command, .option])
         case .pair: return .init("p", modifiers: [.command, .shift])
         case .keyboard: return .init("/")
         }

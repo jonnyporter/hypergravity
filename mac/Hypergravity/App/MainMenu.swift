@@ -28,7 +28,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             .separator(),
             NSMenuItem(title: "Hide Hypergravity", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),
             hideOthers,
-            NSMenuItem(title: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""),
+            NSMenuItem(title: "Show all", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""),
             .separator(),
             NSMenuItem(title: "Quit Hypergravity", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
         ])
@@ -37,7 +37,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             .separator(),
             command(.showInFinder), command(.openTerminal),
             .separator(),
-            NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
+            NSMenuItem(title: "Close window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
         ])
         add(to: bar, "Edit", [
             NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"),
@@ -46,7 +46,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
             NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
             NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
-            NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
+            NSMenuItem(title: "Select all", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
             .separator(),
             command(.copyDiff),
         ])
@@ -60,7 +60,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(to: bar, "View", [
             command(.sidebar),
             .separator(),
-            command(.changes), command(.plan), command(.files),
+            command(.changes), command(.checks), command(.files), command(.plan),
             .separator(),
             fullScreen,
         ])
@@ -72,12 +72,12 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"),
             NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""),
             .separator(),
-            item("Main Window", #selector(mainWindow), "0", [.command, .option]),
+            item("Main window", #selector(mainWindow), "0", [.command, .option]),
             .separator(),
-            NSMenuItem(title: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""),
+            NSMenuItem(title: "Bring all to front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""),
         ] { windows.addItem(item) }
         bar.addItem(submenu(windows))
-        help.addItem(item("Using It with Your Phone", #selector(welcome)))
+        help.addItem(item("Use with your phone", #selector(welcome)))
         help.addItem(command(.keyboard))
         bar.addItem(submenu(help))
 
@@ -90,13 +90,13 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     // MARK: - Items
 
     private var hideOthers: NSMenuItem {
-        let item = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        let item = NSMenuItem(title: "Hide others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         item.keyEquivalentModifierMask = [.command, .option]
         return item
     }
 
     private var fullScreen: NSMenuItem {
-        let item = NSMenuItem(title: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        let item = NSMenuItem(title: "Enter full screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         item.keyEquivalentModifierMask = [.command, .control]
         return item
     }

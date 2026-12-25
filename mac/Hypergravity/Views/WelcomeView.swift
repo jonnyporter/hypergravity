@@ -4,7 +4,6 @@ import SwiftUI
 /// the two find each other. Nothing here is taken before one of the buttons is clicked.
 struct WelcomeView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.holesRest) private var rests
     let onDone: (_ pairs: Bool) -> Void
 
     /// On from the beginning, as it is what most people need. It takes effect with the button.
@@ -16,12 +15,12 @@ struct WelcomeView: View {
         HStack(spacing: 52) {
             PhoneInOrbit().frame(width: 330, height: 330)
             VStack(alignment: .leading, spacing: 0) {
-                Text("Made to be used with your phone")
+                Text("Work from your phone")
                     .type(TypeStyle(face: .serif, size: 42, lineHeight: 1.08, tracking: -0.84))
                     .foregroundStyle(HG.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text("This Mac does the work. From your phone you tell it what to do, follow it and approve what it wants to change. Your phone finds it only while Hypergravity is open here.")
+                Text("This Mac runs the sessions. From your phone, start work, follow progress, and approve changes. Your phone can connect only while Hypergravity is open on this Mac.")
                     .type(.macBody)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -40,7 +39,7 @@ struct WelcomeView: View {
                     }
                 }
                 .padding(.top, 20)
-                Text("Both switches are in the settings too.")
+                Text("You can change both in Settings.")
                     .type(.macNote)
                     .foregroundStyle(HG.dim)
                     .padding(.top, 12)
@@ -53,7 +52,7 @@ struct WelcomeView: View {
         .padding(.bottom, 44)
         .frame(width: 920)
         .background(alignment: .leading) {
-            WelcomeHole(rests: rests)
+            WelcomeHole()
         }
         .clipped()
         .ignoresSafeArea()
@@ -74,12 +73,12 @@ struct WelcomeView: View {
 private struct PhoneInOrbit: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
-    @Environment(\.holesRest) private var rests
+    @Environment(\.isInFront) private var isInFront
 
     var body: some View {
         GeometryReader { proxy in
             let radius = min(proxy.size.width, proxy.size.height) / 2 - 22
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || phase != .active || rests)) { context in
+            TimelineView(.animation(minimumInterval: isInFront ? 1 / 30 : 1 / 15, paused: reduceMotion || phase != .active)) { context in
                 // It stands at the upper right at first, and goes round once in 40 seconds.
                 let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 40) / 40
                 let angle = (turn * 360 - 42) * .pi / 180
@@ -108,10 +107,8 @@ private struct PhoneMark: View {
 
 /// The black hole behind the welcome. Its light ends before the words begin.
 struct WelcomeHole: View {
-    var rests = false
-
     var body: some View {
-        BlackHoleView(state: .opening, size: 520, framing: .open, touch: .turnAndRipple, isCovered: rests)
+        BlackHoleView(state: .opening, size: 520, framing: .open, touch: .turnAndRipple)
             .offset(x: -39)
             .mask(alignment: .leading) {
                 LinearGradient(stops: [.init(color: .black, location: 0.66), .init(color: .clear, location: 0.97)], startPoint: .leading, endPoint: .trailing)

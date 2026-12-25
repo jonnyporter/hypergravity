@@ -42,7 +42,7 @@ class UpdateSettingsRequest(BaseModel):
 
 async def require_this_mac(request: Request) -> None:
     if not is_this_mac(request.client.host if request.client else None):
-        raise HTTPException(status_code=403, detail="Only the Mac itself can do this.")
+        raise HTTPException(status_code=403, detail="This can only be done on your Mac.")
 
 
 def _checked_model_server_url(raw: str) -> str:
@@ -55,7 +55,7 @@ def _checked_model_server_url(raw: str) -> str:
         valid = False
     if not valid:
         raise HTTPException(
-            status_code=400, detail="That is not an address. Example: http://127.0.0.1:1234"
+            status_code=400, detail="Invalid address. Example: http://127.0.0.1:1234."
         )
     return url
 
@@ -96,7 +96,7 @@ def register_local_routes(
         if body.default_workspace is not None:
             folder = Path(body.default_workspace).expanduser()
             if not folder.is_dir():
-                raise HTTPException(status_code=400, detail="That folder does not exist.")
+                raise HTTPException(status_code=400, detail="That folder doesn’t exist.")
             saved["default_workspace"] = str(folder.resolve())
         if body.default_model is not None and body.default_model.strip():
             saved["default_model"] = body.default_model.strip()
@@ -106,7 +106,7 @@ def register_local_routes(
             if body.relay_enabled and is_wormhole_disabled_by_env():
                 raise HTTPException(
                     status_code=409,
-                    detail="The relay is switched off by HYPERGRAVITY_DISABLE_WORMHOLE.",
+                    detail="The relay is turned off by HYPERGRAVITY_DISABLE_WORMHOLE.",
                 )
             saved["wormhole_url"] = (
                 (cfg.wormhole_url or DEFAULT_WORMHOLE_URL) if body.relay_enabled else None

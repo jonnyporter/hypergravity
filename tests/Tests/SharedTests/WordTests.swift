@@ -49,11 +49,11 @@ struct ModelInfoWordsTests {
         let unknownVision = ModelInfo(id: "m6", displayName: "F", isVision: true, fitsInMemory: false)
 
         #expect(fits.fitText == "Fits")
-        #expect(fitsVision.fitText == "Fits, can see pictures")
+        #expect(fitsVision.fitText == "Fits, supports images")
         #expect(tooLarge.fitText == "Too large for this Mac")
         #expect(tooLargeVision.fitText == "Too large for this Mac")
         #expect(unknown.fitText == "Size unknown")
-        #expect(unknownVision.fitText == "Size unknown, can see pictures")
+        #expect(unknownVision.fitText == "Size unknown, supports images")
     }
 }
 

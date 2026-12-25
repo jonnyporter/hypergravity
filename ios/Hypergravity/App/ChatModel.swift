@@ -26,11 +26,22 @@ final class ChatModel: ObservableObject, Hashable {
     @Published private(set) var loadProblem: String?
     /// Set to put the cursor into the message field.
     @Published var wantsTyping = false
+    /// The approval whose box in the conversation is in sight, all of it.
+    @Published private(set) var boxInSight: String?
+    /// Counts how often the end of the conversation was asked for.
+    @Published private(set) var endRequests = 0
+    /// Told by the conversation. Nothing is drawn with it.
+    var isAtEnd = true
 
     let socket: SessionSocket
     let client: APIClient
     /// Commits and pull requests. It stays when the screen for them is closed.
     private(set) lazy var git = GitWork(sessionID: session.id, client: client)
+    /// Carries out what the row above the message field offers.
+    private(set) lazy var steps = WorkSteps(socket: socket, git: git, client: client)
+    private(set) lazy var checks = ChecksWork(socket: socket, client: client)
+    private(set) lazy var clash = ClashWork(sessionID: session.id, client: client)
+    private(set) lazy var main = MainWork(client: client)
 
     private unowned let appState: AppState
     private unowned let tipJar: TipJarManager
@@ -115,11 +126,18 @@ final class ChatModel: ObservableObject, Hashable {
             appState.setPendingQuestionFlag(sessionID: session.id, hasPending: hasPending)
             tellHome()
         }
+        socket.onWorkUpdated = { [weak self] work in
+            guard let self else { return }
+            let hadChanges = confirmed.work?.changes
+            change { $0.work = work }
+            appState.upsertLocalSession(confirmed)
+            if work.changes != hadChanges { Task { await self.refreshChanges() } }
+        }
         socket.onModelLoaded = { [weak self] id in self?.modelLoaded(id) }
         socket.onModelLoadFailed = { [weak self] id in
             guard let self, wantedModel?.id == id else { return }
             wantedModel = nil
-            loadProblem = socket.lastError ?? "The model did not load."
+            loadProblem = socket.lastError ?? "Model failed to load."
             socket.lastError = nil
         }
 
@@ -130,6 +148,10 @@ final class ChatModel: ObservableObject, Hashable {
             // The change is announced before it happens.
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.connectionChanged() }
+            .store(in: &watchers)
+        steps.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &watchers)
         socket.$agentState
             .removeDuplicates()
@@ -151,8 +173,10 @@ final class ChatModel: ObservableObject, Hashable {
         let submitting: Set<String>
         let plan: [PlanStep]
         let load: ModelLoadProgress?
-        let error: String?
+        let notice: SessionSocket.Notice?
         let hasHistory: Bool
+        let work: Work?
+        let isSettling: Bool
     }
 
     private func connectionChanged() {
@@ -161,8 +185,8 @@ final class ChatModel: ObservableObject, Hashable {
                 state: socket.agentState, connection: socket.connectionState,
                 approvals: socket.pendingApprovals, questions: socket.pendingQuestions,
                 submitting: socket.submittingApprovalIDs.union(socket.submittingQuestionIDs),
-                plan: socket.planSteps, load: socket.modelLoadProgress, error: socket.lastError,
-                hasHistory: socket.hasHistory
+                plan: socket.planSteps, load: socket.modelLoadProgress, notice: socket.notice,
+                hasHistory: socket.hasHistory, work: socket.work, isSettling: socket.isSettling
             )
             guard now != lastSeen else { return }
             lastSeen = now
@@ -188,11 +212,7 @@ final class ChatModel: ObservableObject, Hashable {
         take(confirmed)
     }
 
-    private func tellHome() {
-        let need = socket.pendingApprovals.first.map(SessionNeed.approval)
-            ?? socket.pendingQuestions.first.map(SessionNeed.question)
-        appState.setNeed(need, sessionID: session.id)
-    }
+    private func tellHome() { appState.setNeed(need, sessionID: session.id) }
 
     // MARK: - The conversation
 
@@ -222,11 +242,11 @@ final class ChatModel: ObservableObject, Hashable {
         if socket.agentState == .loadingModel {
             let progress = ModelLoad.real(socket.modelLoadProgress?.progress)
             words = "Loading \(appState.displayName(for: wantedModel?.id ?? session.modelID))"
-                + (progress.map { ", \(Int($0 * 100)) percent" } ?? "")
+                + (progress.map { ", \(Int($0 * 100))%" } ?? "")
         }
         return RunState(
             state: socket.agentState, startedAt: socket.activityStartedAt, workWords: words,
-            run: socket.lastRun, steps: steps, messages: socket.messages, updatedAt: session.updatedAt
+            run: socket.lastRun, steps: planSteps, messages: socket.messages, updatedAt: session.updatedAt
         )
     }
 
@@ -236,8 +256,6 @@ final class ChatModel: ObservableObject, Hashable {
         guard socket.messages.isEmpty, !isWorking else { return false }
         return socket.hasHistory || session.messageCount == 0
     }
-
-    func goOn() { start(with: RunEnding.goOn) }
 
     private func timeSteps(_ next: [TranscriptItem]) {
         let now = Date()
@@ -275,32 +293,56 @@ final class ChatModel: ObservableObject, Hashable {
         }
     }
 
-    func isSending(_ need: WaitingCard.Need) -> Bool {
-        if case let .approval(approval) = need { return socket.submittingApprovalIDs.contains(approval.id) }
-        return false
-    }
-
-    var choicesSummary: String {
-        var parts = [
-            session.sandboxPolicy.summary, "\(session.reasoningEffort.word.lowercased()) effort",
-        ]
-        if session.worker.isLocal { parts.append(ContextLengthOption.nearest(to: session.contextLength).label) }
-        if session.autoApprove { parts.append("approves edits") }
-        return parts.joined(separator: ", ")
-    }
-
-    private var steps: [PlanStep] { socket.planSteps.isEmpty ? session.planSteps : socket.planSteps }
+    private var planSteps: [PlanStep] { socket.planSteps.isEmpty ? session.planSteps : socket.planSteps }
 
     var plan: PlanProgress? {
         // A focus without steps is about work under way. Nothing is under way once it stopped.
         let focus = isWorking ? socket.currentFocus ?? session.currentFocus : nil
-        return PlanProgress(steps: steps, focus: focus, isWorking: isWorking && isInReach)
+        return PlanProgress(steps: planSteps, focus: focus, isWorking: isWorking && isInReach)
     }
 
-    var need: WaitingCard.Need? {
-        if let approval = socket.pendingApprovals.first { return .approval(approval) }
-        if let question = socket.pendingQuestions.first { return .question(question) }
-        return nil
+    // MARK: - How it stands
+
+    /// What the Mac says about the work: the open connection knows it first.
+    var work: Work? { socket.work ?? session.work }
+
+    /// The approval or question it waits with.
+    var need: SessionNeed? {
+        socket.pendingApprovals.first.map(SessionNeed.approval) ?? socket.pendingQuestions.first.map(SessionNeed.question)
+    }
+
+    /// The row above the message field.
+    var row: WorkRow? {
+        let approval = need?.approval
+        return WorkRow(work, now: WorkRow.Now(
+            run: runState, approval: approval, question: need?.question, steps: planSteps, isInReach: isInReach,
+            isInSight: approval.map { ApprovalText($0).canAllow($0, isInSight: boxInSight == $0.id) } ?? false,
+            isSettling: socket.isBetweenRuns(work)
+        ))
+    }
+
+    /// The step under way. An answer counts from the moment it is on its way to the Mac.
+    var running: Work.Action? {
+        if let step = steps.running { return step }
+        switch need {
+        case let .approval(approval): return socket.submittingApprovalIDs.contains(approval.id) ? .allow : nil
+        case let .question(question): return socket.submittingQuestionIDs.contains(question.id) ? .answer : nil
+        case nil: return nil
+        }
+    }
+
+    /// The box of an approval came fully into sight, or no longer is.
+    func box(of id: String, isInSight: Bool) {
+        if isInSight { boxInSight = id } else if boxInSight == id { boxInSight = nil }
+    }
+
+    func goToEnd() { endRequests += 1 }
+
+    /// Carries out a step for what is on screen right now.
+    func run(_ step: Work.Step) {
+        guard let action = step.action else { return }
+        let (work, approval) = (work, need?.approval)
+        Task { await steps.run(action, work: work, approval: approval) }
     }
 
     func refreshChanges() async {
@@ -362,9 +404,7 @@ final class ChatModel: ObservableObject, Hashable {
         }
     }
 
-    func stop() {
-        Task { await socket.stopGeneration() }
-    }
+    func stop() { run(Work.Step(.stop, Copy.Row.stop)) }
 
     func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision) async -> Bool {
         await socket.sendApproval(approvalID: approval.id, decision: decision)

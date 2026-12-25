@@ -1,0 +1,12 @@
+# What our program for MLX models needs, before the list of exact files in mlx-packages.txt, which is made from this:
+#   MACOSX_DEPLOYMENT_TARGET=26.0 uv pip compile --no-deps --python-version 3.13 --python-platform aarch64-apple-darwin --generate-hashes mlx-packages.in -o mlx-packages.txt
+mlx==0.33.0
+mlx-metal==0.33.0
+mlx-vlm==0.8.6
+tokenizers==0.23.3
+jinja2==3.1.6
+markupsafe==3.0.4
+numpy==2.5.5
+pillow==13.0.0
+safetensors==0.8.0
+tqdm==4.70.2

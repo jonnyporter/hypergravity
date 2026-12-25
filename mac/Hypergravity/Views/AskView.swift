@@ -58,7 +58,7 @@ struct AskView: View {
     @ViewBuilder
     private func rename(_ id: String) -> some View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        title("Rename the session")
+        title("Rename session")
         TextField("", text: $name)
             .textFieldStyle(.plain)
             .type(.macBody)
@@ -67,7 +67,7 @@ struct AskView: View {
             .padding(.horizontal, 12)
             .frame(height: 38)
             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(isTyping ? HG.accent : HG.dim, lineWidth: 1) }
-            .accessibilityLabel("Name")
+            .accessibilityLabel("Session name")
             .padding(.top, 16)
             .onAppear {
                 name = app.session(id)?.title ?? ""
@@ -81,17 +81,17 @@ struct AskView: View {
     @ViewBuilder
     private func delete(_ id: String) -> some View {
         let session = app.session(id)
-        title("Delete \"\(session?.title ?? "this session")\"?")
+        title("Delete “\(session?.title ?? "this session")”?")
         text(session?.isActive == true
-            ? "It is still working and will stop. The conversation is gone afterwards. \(files(session))"
-            : "The conversation is gone afterwards, on your phone too. \(files(session))")
+            ? "This stops the running session and deletes its conversation. \(files(session))"
+            : "This deletes the conversation on your Mac and phone. \(files(session))")
         buttons("Delete") { Task { await app.delete(id) } }
     }
 
     private func files(_ session: SessionSummary?) -> String {
-        session?.copyOf == nil
-            ? "Files it changed stay as they are."
-            : "Its own copy of the folder goes too, unless there is work in it that is nowhere else."
+        session?.isInCopy == true
+            ? "The session’s copy of the folder is removed too, unless it has work that isn’t anywhere else."
+            : "Changed files stay as they are."
     }
 
     @ViewBuilder
@@ -99,7 +99,7 @@ struct AskView: View {
         let session = id.flatMap(app.session)
         let policy = session?.sandboxPolicy ?? window?.new.sandbox ?? .workspace
         let folder = session?.workspacePath ?? window?.new.folder ?? app.suggestedFolder
-        title("Let it work alone?")
+        title("Turn on Auto?")
         text(policy.autoNotice)
         if let folder {
             Text(verbatim: PathWords.short(folder)).type(.mono).foregroundStyle(HG.ink).padding(.top, 10)

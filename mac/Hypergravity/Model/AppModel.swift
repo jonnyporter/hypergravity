@@ -34,6 +34,8 @@ final class AppModel {
 
     /// Something that went wrong with what was asked for last.
     var problem: String?
+    /// Something to know about it that is no problem.
+    var news: String?
 
     /// Set by the app. Called for everything worth a notification.
     @ObservationIgnored var onNews: ([SessionNews]) -> Void = { _ in }
@@ -47,6 +49,8 @@ final class AppModel {
     @ObservationIgnored private var connected: HelperSupervisor.Running?
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
     @ObservationIgnored private var holders: [String: Int] = [:]
+    /// How a session stood when it was opened. It keeps its place in the list while it is read.
+    @ObservationIgnored private var kept: [String: Work] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var pause: Task<Void, Never>?
     @ObservationIgnored private var overviewAt: ContinuousClock.Instant?
@@ -207,8 +211,40 @@ final class AppModel {
             .filter { !deleting.contains($0.id) }
             .map { changes[$0.id]?.applied(to: $0) ?? $0 }
         if sessions != shown { sessions = shown }
-        let sorted = SessionGroups(shown)
+        keepPlaces(shown)
+        let sorted = SessionGroups(shown, kept: kept)
         if groups != sorted { groups = sorted }
+    }
+
+    private func keepPlaces(_ shown: [SessionSummary]) {
+        for id in Set(kept.keys).union(holders.keys) {
+            let work = shown.first { $0.id == id }?.work
+            guard holders[id, default: 0] > 0, let work else { kept[id] = nil; continue }
+            switch work.state {
+            case .ready: kept[id] = work
+            case .done: break
+            case .needsYou, .working: kept[id] = nil
+            }
+        }
+    }
+
+    /// What an open session says about its work, a moment before the list does.
+    private func take(_ work: Work, for id: String) {
+        guard let index = confirmed.firstIndex(where: { $0.id == id }), confirmed[index].work != work else { return }
+        confirmed[index].work = work
+        savedCount += 1
+        showSessions()
+    }
+
+    /// Its copy was taken away or made anew, so it stands in another folder. Everything else comes
+    /// with the list, which also finds out what is news.
+    private func follow(_ session: SessionSummary) {
+        guard let index = confirmed.firstIndex(where: { $0.id == session.id }),
+              confirmed[index].workspacePath != session.workspacePath || confirmed[index].copyOf != session.copyOf else { return }
+        confirmed[index].workspacePath = session.workspacePath
+        confirmed[index].copyOf = session.copyOf
+        savedCount += 1
+        showSessions()
     }
 
     func updateKeepAwake() {
@@ -245,6 +281,34 @@ final class AppModel {
         if new != agents { agents = new }
         // The helper is still asking them, which takes a few seconds.
         if new.contains(where: { $0.state == .checking }) { overviewAt = nil }
+    }
+
+    /// For as long as a list of them can be seen, so that it shows at once when someone has signed in
+    /// or installed one.
+    func watchAgents() async {
+        while !Task.isCancelled {
+            if let new = try? await client?.fetchAgents(inView: true) {
+                take(new)
+                guard new.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    /// Says what went wrong, if something did.
+    func signIn(to agent: String) async -> String? { await change { try await $0.signIn(agent: agent) } }
+
+    func stopSigningIn(to agent: String) async -> String? { await change { try await $0.stopSigningIn(agent: agent) } }
+
+    private func change(_ call: (APIClient) async throws -> AgentInfo) async -> String? {
+        guard let client else { return nil }
+        do {
+            let changed = try await call(client)
+            agents = agents.map { $0.id == changed.id ? changed : $0 }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     /// After someone has installed one or signed in to it.
@@ -321,15 +385,19 @@ final class AppModel {
         let socket = conversation.socket
         // Disconnecting takes these away, so they are set again each time.
         socket.onTurnCompleted = { [weak self] _, _ in self?.refresh() }
+        socket.onSessionUpdated = { [weak self] in self?.follow($0) }
         socket.onPendingApprovalsChanged = { [weak self] _ in self?.refresh() }
         socket.onPendingQuestionsChanged = { [weak self] _ in self?.refresh() }
         socket.onModelLoaded = { [weak self] _ in self?.refresh(all: true) }
+        let id = conversation.id
+        socket.onWorkUpdated = { [weak self] in self?.take($0, for: id) }
         socket.start()
     }
 
     /// No longer. The connection goes a little later, since people switch back and forth.
     func letGo(_ conversation: Conversation) {
         holders[conversation.id, default: 1] -= 1
+        showSessions()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
             guard let self, self.holders[conversation.id, default: 0] <= 0,
@@ -363,7 +431,7 @@ final class AppModel {
             return nil
         }
         guard let worker = new.worker ?? suggestedWorker else {
-            problem = "There is no model to work with yet."
+            problem = "No model is available yet."
             return nil
         }
         do {
@@ -431,14 +499,15 @@ final class AppModel {
     func delete(_ id: String) async {
         deleting.insert(id)
         showSessions()
-        var kept: String?
+        var answer: DeleteSessionResponse?
         await attempt { client in
-            kept = try await client.deleteSession(id: id).kept
+            answer = try await client.deleteSession(id: id)
             self.savedCount += 1
             self.confirmed.removeAll { $0.id == id }
             self.drop(id)
         }
-        if let kept { problem = kept }
+        if let kept = answer?.kept { problem = kept }
+        news = answer?.note
         deleting.remove(id)
         showSessions()
     }
@@ -482,18 +551,20 @@ final class AppModel {
     // MARK: - Models
 
     @ObservationIgnored private var isLoadingHere = false
+    @ObservationIgnored private var hasCancelledLoading = false
 
     func load(_ model: String, contextLength: Int) async {
         guard let client, loading == nil else { return }
         problem = nil
         isLoadingHere = true
+        hasCancelledLoading = false
         loading = ModelLoading(modelID: model, progress: 0)
         refresh()
         do {
             _ = try await client.loadModel(modelID: model, contextLength: contextLength)
         } catch {
             // Stopping it is an answer, not a mistake.
-            if !error.localizedDescription.contains("Loading was stopped") { say(error) }
+            if !hasCancelledLoading { say(error) }
         }
         isLoadingHere = false
         loading = nil
@@ -501,6 +572,7 @@ final class AppModel {
     }
 
     func cancelLoading() async {
+        hasCancelledLoading = true
         await attempt { try await $0.cancelLoading() }
     }
 

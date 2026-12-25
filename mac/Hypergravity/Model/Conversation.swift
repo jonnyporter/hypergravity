@@ -1,14 +1,22 @@
 import Foundation
 import Observation
 
-/// One session as it is open in the app: the live connection, what is being typed, and its
-/// changes. It is shared, so two windows on the same session show the same.
+/// One session as it is open in the app: the live connection, what is being typed, its changes
+/// and what the pages about its work show. It is shared, so two windows on the same session
+/// show the same.
 @MainActor
 @Observable
 final class Conversation: Identifiable {
     let id: String
     @ObservationIgnored let socket: SessionSocket
     @ObservationIgnored let git: GitWork
+    /// Carries out what the row above the message box offers.
+    @ObservationIgnored let steps: WorkSteps
+    @ObservationIgnored let checks: ChecksWork
+    @ObservationIgnored let clash: ClashWork
+    @ObservationIgnored let main: MainWork
+    /// What is chosen or typed for an open question. The button for it stands in the row.
+    @ObservationIgnored let answer = AnswerDraft()
     @ObservationIgnored private let client: APIClient
 
     /// What is in the message box. It stays when another session is chosen.
@@ -28,6 +36,10 @@ final class Conversation: Identifiable {
         self.client = client
         git = GitWork(sessionID: id, client: client)
         socket = SessionSocket(sessionID: id, apiClient: client, initialActivityStartedAt: startedAt)
+        steps = WorkSteps(socket: socket, git: git, client: client)
+        checks = ChecksWork(socket: socket, client: client)
+        clash = ClashWork(sessionID: id, client: client)
+        main = MainWork(client: client)
     }
 
     var hasDraft: Bool {
@@ -52,9 +64,6 @@ final class Conversation: Identifiable {
         if draft.isEmpty { draft = text }
         if pictures.isEmpty { pictures = images }
     }
-
-    /// Asks it to finish what is still open.
-    func goOn() async { _ = await socket.sendMessage(content: RunEnding.goOn, images: []) }
 
     /// Moves a message that waits in line to the front.
     func sendNow(_ steer: QueuedSteer) async {

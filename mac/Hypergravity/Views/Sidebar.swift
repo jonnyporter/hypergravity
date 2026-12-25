@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// The name, the black hole with the memory around it, and all sessions in the order they
-/// need you.
+/// The name, this Mac with its black hole, and all sessions by how they stand.
 struct Sidebar: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+
+    /// Of what is done, only the newest few are shown at first.
+    @State private var showsAllDone = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -42,9 +44,8 @@ struct Sidebar: View {
 
     private var mac: some View {
         Button { window.showMac() } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HoleOfThisMac(size: 128)
-                    .frame(maxWidth: .infinity)
+            HStack(spacing: 13) {
+                HoleOfThisMac(size: 62)
                 MacLines()
             }
         }
@@ -56,14 +57,25 @@ struct Sidebar: View {
 
     // MARK: - Sessions
 
-    @ViewBuilder
     private var lists: some View {
-        let groups = app.groups
         VStack(alignment: .leading, spacing: 18) {
-            group("Waiting for you", groups.waiting)
-            group("Working", groups.working)
-            group("Earlier", groups.earlier)
-            if app.hasSessions, groups.all.isEmpty {
+            ForEach(app.groups.groups) { group in
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    MacLabel(group.title).padding(.horizontal, 20).padding(.bottom, 4)
+                    ForEach(shown(group)) { session in
+                        SessionRow(session: session, isOpen: window.sessionID == session.id, lines: group.state == .done ? 1 : 3) {
+                            window.show(session.id)
+                        }
+                        .padding(.horizontal, 10)
+                    }
+                    if group.hidesSome {
+                        Button(showsAllDone ? Copy.List.fewer : Copy.List.all(group.sessions.count)) { showsAllDone.toggle() }
+                            .buttonStyle(.macQuiet())
+                            .padding(.leading, 46)
+                    }
+                }
+            }
+            if app.hasSessions, app.groups.groups.isEmpty {
                 Text("Your sessions will be listed here.")
                     .type(.macNote)
                     .foregroundStyle(HG.muted)
@@ -72,23 +84,15 @@ struct Sidebar: View {
         }
     }
 
-    @ViewBuilder
-    private func group(_ title: String, _ sessions: [SessionSummary]) -> some View {
-        if !sessions.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                MacLabel(title).padding(.horizontal, 20).padding(.bottom, 4)
-                ForEach(sessions) { session in
-                    SessionRow(session: session, isOpen: window.sessionID == session.id) { window.show(session.id) }
-                        .padding(.horizontal, 10)
-                }
-            }
-        }
+    /// The one that is open always has its place, however old it is.
+    private func shown(_ group: SessionGroups.Group) -> [SessionSummary] {
+        showsAllDone ? group.sessions : group.few(with: window.sessionID)
     }
 
     private var foot: some View {
         HStack {
             Button("Search") { window.isSearching = true }
-                .help("Search and go to a session (\(AppCommand.search.keys))")
+                .help("Search and open a session (\(AppCommand.search.keys))")
             Spacer(minLength: 8)
             PhoneButton()
         }
@@ -137,7 +141,6 @@ private struct PhoneButton: View {
 /// The black hole with the ring of this Mac's memory, or what stands in for it.
 struct HoleOfThisMac: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.holesRest) private var rests
 
     let size: CGFloat
     var touch: BlackHoleTouch = .none
@@ -145,9 +148,9 @@ struct HoleOfThisMac: View {
     var body: some View {
         if app.isConnected || app.status != nil {
             if let loading = app.loading {
-                LoadingHole(progress: loading.progress, size: size, touch: touch, isCovered: rests)
+                LoadingHole(progress: loading.progress, size: size, touch: touch)
             } else {
-                MemoryHole(share: app.memory, state: state, size: size, lineWidth: size > 200 ? 5 : 3, touch: touch, isCovered: rests)
+                MemoryHole(share: app.memory, state: state, size: size, lineWidth: size > 200 ? 5 : 3, touch: touch)
             }
         } else {
             QuietHole(size: size)
@@ -155,20 +158,26 @@ struct HoleOfThisMac: View {
     }
 
     private var state: BlackHoleState {
-        if !app.groups.working.isEmpty { return .running }
+        if !app.groups[.working].isEmpty { return .running }
         return app.groups.waiting.isEmpty ? .idle : .waiting
     }
 }
 
-/// The model and the memory in two lines.
+/// This Mac, its model and its memory in a few short lines.
 struct MacLines: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
         let words = MacSentence(app)
         VStack(alignment: .leading, spacing: 2) {
-            Text(words.title).type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
-            Text(words.note).type(.macNote).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true)
+            Text(Copy.List.thisMac).type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
+            Group {
+                Text(words.title).lineLimit(2)
+                if !words.short.isEmpty { Text(words.short) }
+            }
+            .type(.macNote)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -179,43 +188,35 @@ struct MacLines: View {
 struct MacSentence {
     let title: String
     let note: String
+    /// The same without what the title says already, where there is little room.
+    let short: String
 
     init(_ app: AppModel) {
+        let words = Self.read(app)
+        (title, note) = (words.title, words.note)
+        short = words.short ?? words.note
+    }
+
+    private static func read(_ app: AppModel) -> (title: String, note: String, short: String?) {
         let free = app.memory.map { "\(MemoryWords.number($0.free)) of \(MemoryWords.gigabytes($0.total)) memory free." }
         if let loading = app.loading {
-            title = app.modelName(loading.modelID)
-            note = "Loading, \(Int((loading.progress * 100).rounded())) percent."
-            return
+            return (app.modelName(loading.modelID), "Loading, \(Int((loading.progress * 100).rounded()))%", nil)
         }
-        if let notice = HelperNotice(app.supervisor.state) {
-            title = "Not running"
-            note = notice.title + "."
-            return
-        }
+        if let notice = HelperNotice(app.supervisor.state) { return ("Not running", notice.title + ".", nil) }
         switch app.modelServer {
-        case .unknown:
-            title = app.isConnected ? "Looking for models" : "Starting"
-            note = ""
-        case .notInstalled:
-            title = "LM Studio is missing"
-            note = "It runs the models on this Mac."
-        case .closed:
-            title = "LM Studio is closed"
-            note = "It runs the models on this Mac."
-        case let .farAway(host):
-            title = "No models"
-            note = "LM Studio on \(host) does not answer."
-        case .noModels:
-            title = "No models yet"
-            note = free ?? ""
-        case .noneLoaded:
-            title = "No model loaded"
-            note = free ?? "One is loaded when you send a message."
+        case .unknown: return (app.isConnected ? "Checking for models" : "Starting", "", nil)
+        case .notInstalled: return ("LM Studio not installed", "Needed for models on this Mac.", nil)
+        case .closed: return ("LM Studio isn’t open", "Open it to run models on this Mac.", nil)
+        case let .farAway(host): return ("No models", "LM Studio on \(host) isn’t responding.", nil)
+        case .noModels: return ("No models", free ?? "", nil)
+        case .noneLoaded: return ("No model loaded", free ?? "A model loads when you send a message.", nil)
         case .ready:
-            title = app.loadedModel?.displayName ?? app.status?.loadedModels.first.map(app.modelName) ?? "Ready"
+            let name = app.loadedModel?.displayName ?? app.status?.loadedModels.first.map(app.modelName) ?? "Ready"
             // In a line this short only the fact. The page says how much and why.
-            let loaded = app.memory?.isModelMostlyOnDisk == true ? "Loaded, mostly on the disk now." : "Loaded."
-            note = [loaded, free].compactMap { $0 }.joined(separator: " ")
+            let isOnDisk = app.memory?.isModelMostlyOnDisk == true
+            let loaded = isOnDisk ? "Loaded, mostly moved to disk." : "Loaded."
+            let note = [loaded, free].compactMap { $0 }.joined(separator: " ")
+            return (name, note, isOnDisk ? note : free ?? loaded)
         }
     }
 }
@@ -227,26 +228,27 @@ struct SessionRow: View {
 
     let session: SessionSummary
     let isOpen: Bool
+    /// The reason is whole as long as someone may have to do something.
+    var lines = 1
     let onOpen: () -> Void
 
     @State private var isOver = false
 
     var body: some View {
+        let line = SessionLine(session, approval: app.approval(for: session.id), question: app.question(for: session.id))
         Button(action: onOpen) {
-            HStack(spacing: 11) {
-                StatusMark(kind: session.mark, size: 15)
+            HStack(alignment: .firstTextBaseline, spacing: 11) {
+                StatusMark(kind: session.mark, size: 13)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         SessionTime(session: session)
                     }
-                    // How it stands is never cut short.
-                    Text(SessionWords.line(session, approval: app.approval(for: session.id), question: app.question(for: session.id)))
+                    SessionReason(line: line, code: .macMonoSmall, lines: lines)
                         .type(.macNote)
-                        .foregroundStyle(HG.muted)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -258,7 +260,10 @@ struct SessionRow: View {
         .buttonStyle(.row)
         .onHover { isOver = $0 }
         .contextMenu { SessionMenu(session: session) }
-        .accessibilityElement(children: .combine)
+        .help(line.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(session.title), \(session.mark.spoken)")
+        .accessibilityValue(line.plain)
         .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -298,10 +303,10 @@ struct SessionMenu: View {
     let session: SessionSummary
 
     var body: some View {
-        Button("Open in Its Own Window") { Desk.shared.openAlone(session.id) }
+        Button("Open in separate window") { Desk.shared.openAlone(session.id) }
         Divider()
-        Button("Show Folder in Finder") { Outside.showInFinder(session.workspacePath) }
-        Button("Open Terminal in Folder") { Outside.openTerminal(in: session.workspacePath) }
+        Button("Show folder in Finder") { Outside.showInFinder(session.workspacePath) }
+        Button("Open Terminal in folder") { Outside.openTerminal(in: session.workspacePath) }
         Divider()
         Button("Rename…") { window.ask = .rename(session.id) }
         Button("Delete…") { window.ask = .delete(session.id) }

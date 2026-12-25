@@ -9,6 +9,18 @@ enum SessionNeed: Equatable {
         if case let .approval(approval) = self { return approval }
         return nil
     }
+
+    var question: UserQuestion? {
+        if case let .question(question) = self { return question }
+        return nil
+    }
+
+    var id: String {
+        switch self {
+        case let .approval(approval): return approval.id
+        case let .question(question): return question.id
+        }
+    }
 }
 
 /// A model on its way into the Mac's memory.

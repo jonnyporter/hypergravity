@@ -5,6 +5,8 @@ import SwiftUI
 struct ApprovalScreen: View {
     let title: String
     let approval: ApprovalRequest?
+    /// What the Mac offers for it.
+    var work: Work?
     var reason: String?
     var folder: String?
     var isStillOpen = true
@@ -12,6 +14,8 @@ struct ApprovalScreen: View {
     var problem: String?
     /// The way to the conversation, from the home screen.
     var onOpenSession: (() -> Void)?
+    /// Ends the whole run, where there is a connection to it.
+    var onStop: (() -> Void)?
     let onDecide: (ApprovalRequest, ApprovalDecision) -> Void
 
     @EnvironmentObject private var navigator: Navigator
@@ -22,7 +26,7 @@ struct ApprovalScreen: View {
                 if let onOpenSession {
                     Button("Open", action: onOpenSession)
                         .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-                        .accessibilityLabel("Open the session")
+                        .accessibilityLabel("Open session")
                 }
             }
             if let approval {
@@ -33,7 +37,12 @@ struct ApprovalScreen: View {
                     VStack(spacing: 12) {
                         if let problem { ProblemText(problem) }
                         if isStillOpen {
-                            ApprovalButtons(approval: approval, isSending: isSending, onDecide: onDecide)
+                            ApprovalFoot(
+                                approval: approval, work: work, isSending: isSending,
+                                onStep: { step in if let decision = step.decision { onDecide(approval, decision) } },
+                                onAllChanges: { onDecide(approval, .approveSession) },
+                                onStop: onStop
+                            )
                         } else {
                             answered
                         }
@@ -41,7 +50,7 @@ struct ApprovalScreen: View {
                 }
             } else {
                 ScreenPage {
-                    Text("This was already answered.")
+                    Text("Already answered")
                         .type(.headline)
                         .foregroundStyle(HG.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,7 +66,7 @@ struct ApprovalScreen: View {
 
     private var answered: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("This was already answered. Nothing is left to approve here.")
+            Text("Already answered. Nothing left to approve.")
                 .type(.small)
                 .foregroundStyle(HG.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -92,6 +101,7 @@ struct HomeApprovalScreen: View {
         ApprovalScreen(
             title: session?.title ?? "Approval",
             approval: approval,
+            work: session?.work,
             reason: reason,
             folder: session?.workspacePath,
             isStillOpen: isStillOpen,
@@ -140,23 +150,32 @@ struct ChatApprovalScreen: View {
         ApprovalScreen(
             title: chat.session.title,
             approval: current ?? shown,
+            work: chat.work,
             reason: (current ?? shown).flatMap { Transcript.reason(for: $0, in: chat.socket.messages) },
             folder: chat.session.workspacePath,
             isStillOpen: current != nil,
             isSending: chat.socket.submittingApprovalIDs.contains(approvalID),
-            problem: problem
+            problem: problem,
+            onStop: {
+                chat.stop()
+                leave()
+            }
         ) { approval, decision in
             Task {
                 problem = nil
                 if await chat.decide(approval, decision) {
-                    if navigator.path.last == .chatApproval(chat, approvalID: approvalID) { navigator.back() }
+                    leave()
                 } else {
-                    problem = chat.socket.lastError ?? "The answer did not arrive. Try again."
+                    problem = chat.socket.lastError ?? "Couldn’t send your decision. Try again."
                     chat.socket.lastError = nil
                 }
             }
         }
         .onAppear { shown = current }
+    }
+
+    private func leave() {
+        if navigator.path.last == .chatApproval(chat, approvalID: approvalID) { navigator.back() }
     }
 }
 
@@ -200,7 +219,7 @@ struct QuestionScreen: View {
                 }
             } else {
                 ScreenPage {
-                    Text(hasWaited || shown != nil ? "This was already answered." : "Getting the question")
+                    Text(hasWaited || shown != nil ? "Already answered" : "Loading question")
                         .type(.headline)
                         .foregroundStyle(HG.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -208,7 +227,7 @@ struct QuestionScreen: View {
                         .padding(.top, 12)
                 } bottom: {
                     if hasWaited || shown != nil {
-                        Button("Go to the session", action: leave).buttonStyle(.pill(.outlined))
+                        Button("Back", action: leave).buttonStyle(.pill(.outlined))
                     }
                 }
             }

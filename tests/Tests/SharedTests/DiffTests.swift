@@ -197,9 +197,9 @@ struct DiffTests {
         #expect(lines.map(\.kind) == [.removed, .note, .added, .note])
         #expect(lines.map(\.text) == [
             "old",
-            "No line break at the end of the file",
+            "No line break at end of file",
             "new",
-            "No line break at the end of the file",
+            "No line break at end of file",
         ])
         #expect(lines.map(\.number) == [1, nil, 1, nil])
     }

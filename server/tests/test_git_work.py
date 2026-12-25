@@ -179,14 +179,14 @@ async def test_commits_everything_and_pushes(repo: Path) -> None:
     assert (await git_work.state_of(str(repo))).unpushed == 1
     await git_work.push(str(repo))
     assert (await git_work.state_of(str(repo))).unpushed == 0
-    with pytest.raises(GitProblem, match="nothing to commit"):
+    with pytest.raises(GitProblem, match="Nothing to commit"):
         await git_work.commit(str(repo), "Again")
 
 
 @pytest.mark.parametrize("name", [".env", "src/.env.local", "id_ed25519", "server.pem"])
 async def test_does_not_commit_secrets(repo: Path, name: str) -> None:
     (repo / name).write_text("TOKEN=1\n")
-    with pytest.raises(GitProblem, match="holds secrets"):
+    with pytest.raises(GitProblem, match="may contain secrets"):
         await git_work.commit(str(repo), "All of it")
     assert git(repo, "log", "--oneline").count("\n") == 0
     assert git(repo, "diff", "--cached", "--name-only") == ""
@@ -201,12 +201,12 @@ async def test_never_pushes_over_others(repo: Path, tmp_path: Path) -> None:
     git(other, "push", "-q")
     (repo / "a.txt").write_text("mine\n")
     await git_work.commit(str(repo), "Mine")
-    with pytest.raises(GitProblem, match="Someone else has pushed"):
+    with pytest.raises(GitProblem, match="The remote branch has newer commits"):
         await git_work.push(str(repo))
 
 
 async def test_pull_requests_need_a_branch_and_github(repo: Path) -> None:
-    with pytest.raises(GitProblem, match="Make a branch first"):
+    with pytest.raises(GitProblem, match="Create a branch first"):
         await git_work.open_pull_request(str(repo), "Title", "", draft=False)
     assert await git_work.new_branch(str(repo), "Fix the plums!") == "fix-the-plums"
     with pytest.raises(GitProblem, match="GitHub"):
@@ -298,10 +298,10 @@ async def test_a_copy_of_its_own(repo: Path) -> None:
 
 async def test_brings_the_work_back(repo: Path) -> None:
     copy = await git_work.make_copy(str(repo), "abcdef-123")
-    with pytest.raises(GitProblem, match="has everything"):
+    with pytest.raises(GitProblem, match="is already up to date"):
         await git_work.bring_back(copy, str(repo))
     (Path(copy) / "a.txt").write_text("from the copy\n")
-    with pytest.raises(GitProblem, match="Commit the changes"):
+    with pytest.raises(GitProblem, match="Commit the changes first"):
         await git_work.bring_back(copy, str(repo))
     await git_work.commit(copy, "In the copy")
     state = await git_work.state_of(copy, copy_of=str(repo))
@@ -309,13 +309,13 @@ async def test_brings_the_work_back(repo: Path) -> None:
 
     # Work that is not committed is never written over.
     (repo / "a.txt").write_text("not committed\n")
-    with pytest.raises(GitProblem, match="uncommitted changes"):
+    with pytest.raises(GitProblem, match="Uncommitted changes"):
         await git_work.bring_back(copy, str(repo))
     assert (repo / "a.txt").read_text() == "not committed\n"
 
     # Neither is anything merged by halves.
     await git_work.commit(str(repo), "Another way")
-    with pytest.raises(GitProblem, match="same lines in a.txt"):
+    with pytest.raises(GitProblem, match="Clash in a.txt"):
         await git_work.bring_back(copy, str(repo))
     assert (repo / "a.txt").read_text() == "not committed\n"
     assert git(repo, "status", "--porcelain") == ""
@@ -367,7 +367,7 @@ async def test_puts_the_files_back(repo: Path) -> None:
     assert (repo / "deep" / "er" / "ü [new].txt").exists() and not (repo / "mine.txt").exists()
 
     await git_work.forget_snapshots(str(repo), "s1")
-    with pytest.raises(GitProblem, match="not known"):
+    with pytest.raises(GitProblem, match="no longer available"):
         await git_work.look_back(str(repo), "s1", "m1")
 
 
@@ -413,7 +413,7 @@ async def test_a_folder_without_git(tmp_path: Path) -> None:
     # The states of other sessions stay, and the store goes with the last one.
     await git_work.take_snapshot(str(folder), "s2", "m1")
     await git_work.forget_snapshots(str(folder), "s1")
-    with pytest.raises(GitProblem, match="not known any more"):
+    with pytest.raises(GitProblem, match="no longer available"):
         await git_work.look_back(str(folder), "s1", "m1")
     assert store.is_dir() and (await git_work.look_back(str(folder), "s2", "m1")).files == []
     await git_work.forget_snapshots(str(folder), "s2")
@@ -463,13 +463,13 @@ def test_over_the_api(client: TestClient, repo: Path) -> None:
     answer = client.post(f"{base}/git/commit", json={"message": "Two", "push": True}).json()
     assert answer["commit"] and answer["pushed"].endswith("hyg/" + made["id"].replace("-", "")[:6])
     again = client.post(f"{base}/git/commit", json={"message": "Two"})
-    assert again.status_code == 409 and "nothing to commit" in again.json()["detail"]
+    assert again.status_code == 409 and "Nothing to commit" in again.json()["detail"]
     assert client.get(f"{base}/restore", params={"message_id": "x"}).status_code == 409
     assert client.get(f"{base}/restore", params={"message_id": "../x"}).status_code == 422
 
     (copy / "a.txt").write_text("three\n")
     gone = client.delete(base).json()
-    assert gone["deleted"] and "not committed" in gone["kept"] and copy.exists()
+    assert gone["deleted"] and "uncommitted" in gone["kept"] and copy.exists()
 
     made = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
     assert client.delete(f"/api/sessions/{made['id']}").json() == {"deleted": True}
@@ -480,7 +480,7 @@ def test_a_copy_needs_git(client: TestClient, tmp_path: Path) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
     answer = client.post("/api/sessions", json={"workspace_path": str(plain), "own_copy": True})
-    assert answer.status_code == 409 and "under git" in answer.json()["detail"]
+    assert answer.status_code == 409 and "requires a Git project" in answer.json()["detail"]
 
 
 def test_git_needs_the_key(client: TestClient) -> None:
@@ -579,7 +579,7 @@ async def test_does_not_commit_secrets_added_by_hand(repo: Path) -> None:
 async def test_no_commit_without_a_branch(repo: Path) -> None:
     git(repo, "checkout", "-q", "--detach")
     (repo / "a.txt").write_text("two\n")
-    with pytest.raises(GitProblem, match="on no branch"):
+    with pytest.raises(GitProblem, match="isn’t on a branch"):
         await git_work.commit(str(repo), "Lost")
     await git_work.new_branch(str(repo), "found")
     await git_work.commit(str(repo), "Kept")
@@ -607,7 +607,7 @@ async def test_merging_leaves_what_is_staged_alone(repo: Path) -> None:
     (repo / "b.txt").write_text("mine\n")
     git(repo, "commit", "--allow-empty", "-qm", "Both went on")
     git(repo, "add", "b.txt")
-    with pytest.raises(GitProblem, match="uncommitted changes"):
+    with pytest.raises(GitProblem, match="Uncommitted changes"):
         await git_work.bring_back(copy, str(repo))
     assert git(repo, "diff", "--cached", "--name-only") == "b.txt"
     assert git(repo, "log", "-1", "--format=%s") == "Both went on"
@@ -672,6 +672,6 @@ async def test_keeps_a_copy_with_commits_whatever_the_branches_are_called(repo: 
     assert await git_work.why_keep_copy(copy) is None
     (Path(copy) / "c.txt").write_text("c\n")
     await git_work.commit(copy, "In the copy")
-    assert await git_work.why_keep_copy(copy) == "it has commits that are nowhere else"
+    assert await git_work.why_keep_copy(copy) == "it has commits that aren’t anywhere else"
     await git_work.bring_back(copy, str(repo))
     assert await git_work.remove_copy(copy)

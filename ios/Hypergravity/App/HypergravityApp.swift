@@ -39,7 +39,9 @@ private struct RootView: View {
                 if appState.isPaired { HomeScreen() } else { PairScreen() }
             }
             .background(SwipeBack().frame(width: 0, height: 0).accessibilityHidden(true))
-            .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
+            // A screen that takes the place of another of its kind starts anew. Without this it
+            // would keep what the other had, and a session would never be opened.
+            .navigationDestination(for: Route.self) { RouteScreen(route: $0).id($0) }
         }
         .preferredColorScheme(.dark)
         .tint(HG.accent)
@@ -56,7 +58,7 @@ private struct RootView: View {
             Button("Pair", role: .destructive) { appState.confirmPendingPairing() }
             Button("Cancel", role: .cancel) { appState.cancelPendingPairing() }
         } message: { proposal in
-            Text("This phone is paired with \(appState.connectionConfig?.macName ?? "another Mac"). The new one is at \(proposal.preferredBaseURL ?? "an unknown address").")
+            Text("Already paired with \(appState.connectionConfig?.macName ?? "another Mac"). The new Mac is at \(proposal.preferredBaseURL ?? "an unknown address").")
         }
     }
 }
@@ -77,7 +79,6 @@ struct RouteScreen: View {
         case .colors: ColorsScreen()
         case .tip: TipScreen()
         case let .newSession(draft): NewSessionScreen(draft: draft)
-        case let .moreChoices(draft): MoreChoicesScreen(draft: draft)
         case let .folder(draft):
             FolderScreen(start: draft.folder) { folder in
                 draft.folder = folder
@@ -90,10 +91,10 @@ struct RouteScreen: View {
         case let .chatQuestion(chat, questionID): QuestionScreen(chat: chat, questionID: questionID)
         case let .chatChanges(chat): ChangesScreen(chat: chat)
         case let .chatFile(chat, path): FileScreen(chat: chat, path: path)
-        case let .chatChoices(chat): ChatChoicesScreen(chat: chat)
+        case let .chatWork(chat, place): WorkScreen(chat: chat, place: place)
         case let .chatModels(chat): ChatModelsScreen(chat: chat)
         case let .chatLoading(chat): ChatLoadingScreen(chat: chat)
-        case let .chatCommit(chat): CommitScreen(chat: chat)
+        case let .chatCommit(chat, forRequest): CommitScreen(chat: chat, isForRequest: forRequest)
         case let .chatRestore(chat): RestoreScreen(chat: chat)
         case let .chatFolder(chat):
             FolderScreen(start: chat.session.workspacePath) { folder in

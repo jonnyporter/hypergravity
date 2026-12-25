@@ -137,7 +137,7 @@ struct StepWordsTests {
 
         let text = StepWords.describe(TranscriptStep(id: "s1", tools: tools))
 
-        #expect(text.words == "Read 2 files, looked in 1 folder, searched 2 times, checked what changed")
+        #expect(text.words == "Read 2 files, looked in 1 folder, searched 2 times, checked changes")
         #expect(text.rest.isEmpty)
     }
 
@@ -153,12 +153,12 @@ struct StepWordsTests {
     }
 
     @Test(arguments: [
-        ("run_command", #"{"command":"pytest"}"#, "Cancelled by user.", "Did not finish pytest, stopped"),
-        ("run_command", #"{"command":"pytest"}"#, "Skipped due to user steering update.", "Did not run pytest, skipped"),
-        ("run_command", #"{"command":"pytest"}"#, "Blocked: session is in 'plan' (read-only) mode.", "Did not run pytest, held back"),
-        ("edit_file", #"{"path":"App.swift"}"#, "Interrupted by user steering.", "Did not change App.swift, stopped"),
+        ("run_command", #"{"command":"pytest"}"#, "Cancelled by user.", "Didn’t finish pytest, stopped"),
+        ("run_command", #"{"command":"pytest"}"#, "Skipped due to user steering update.", "Didn’t run pytest, skipped"),
+        ("run_command", #"{"command":"pytest"}"#, "Blocked: session is in 'plan' (read-only) mode.", "Didn’t run pytest, not allowed"),
+        ("edit_file", #"{"path":"App.swift"}"#, "Interrupted by user steering.", "Didn’t change App.swift, stopped"),
         ("read_file", #"{"path":"App.swift"}"#, "Cancelled by user.", "Read App.swift, stopped"),
-        ("run_command", #"{"command":"pytest"}"#, "Rejected by user.", "You said no to pytest"),
+        ("run_command", #"{"command":"pytest"}"#, "Rejected by user.", "Denied pytest"),
     ])
     func onlyWhatYouRefusedSaysYouSaidNo(name: String, arguments: String, output: String, words: String) {
         let tool = makeTool(name: name, argumentsJSON: arguments, status: .rejected, output: output)
@@ -182,17 +182,17 @@ struct StepWordsTests {
             status: .rejected
         )
 
-        #expect(StepWords.describe(command).plain == "You said no to rm -rf build")
-        #expect(StepWords.describe(edit).plain == "You said no to a change in App.swift")
-        #expect(StepWords.describe(read).plain == "Read App.swift, you said no")
+        #expect(StepWords.describe(command).plain == "Denied rm -rf build")
+        #expect(StepWords.describe(edit).plain == "Denied change to App.swift")
+        #expect(StepWords.describe(read).plain == "Read App.swift, denied")
     }
 
     @Test func stepsWithoutArgumentsStillReadAsSentences() {
         let noCommand = makeTool(name: "run_command", status: .rejected)
         let noPath = makeTool(name: "edit_file", status: .rejected)
 
-        #expect(StepWords.describe(noCommand).plain == "You said no to a command")
-        #expect(StepWords.describe(noPath).plain == "You said no to a change")
+        #expect(StepWords.describe(noCommand).plain == "Denied a command")
+        #expect(StepWords.describe(noPath).plain == "Denied change")
     }
 
     @Test func aZeroInFrontDoesNotHideTheRealNumber() {

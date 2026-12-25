@@ -24,7 +24,7 @@ struct PlanProgress: Equatable, Sendable {
             title = (isWorking ? "Next: " : "Not started: ") + steps[index].title
             position = index + 1
         } else {
-            title = steps.contains { $0.status == .failed } ? "The plan is over, not everything worked" : "The plan is done"
+            title = steps.contains { $0.status == .failed } ? "Plan failed to complete" : "Plan done"
             position = steps.count
         }
     }
@@ -55,7 +55,7 @@ struct PlanStrip: View {
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         // Open, the list below names the step itself.
-                        Text(isOpen ? "The plan" : progress.title)
+                        Text(isOpen ? "Plan" : progress.title)
                             .foregroundStyle(isOpen ? HG.muted : HG.ink)
                             .lineLimit(1)
                             .multilineTextAlignment(.leading)
@@ -71,7 +71,7 @@ struct PlanStrip: View {
             .buttonStyle(.row)
             .disabled(progress.steps.isEmpty)
             .accessibilityElement(children: .combine)
-            .accessibilityHint(isOpen ? "Closes the plan" : "Opens the plan")
+            .accessibilityHint(isOpen ? "Hides the plan" : "Shows the plan")
 
             if isOpen {
                 // The conversation keeps most of the screen, however long the plan is.
@@ -119,7 +119,7 @@ struct PlanRow: View {
             switch step.status {
             case .done: ChoiceMark(isOn: true, size: 14)
             case .inProgress:
-                if isWorking { OrbitRing(size: 14, dotSize: 5) } else { StatusMark(kind: .unfinished, size: 14) }
+                StatusMark(kind: isWorking ? .working : .unfinished, size: 14)
             case .failed: Circle().strokeBorder(HG.bad, lineWidth: 1.5).frame(width: 14, height: 14)
             case .pending, .skipped: ChoiceMark(isOn: false, size: 14)
             }
@@ -142,7 +142,7 @@ struct PlanRow: View {
 
     private var word: String? {
         switch step.status {
-        case .failed: return "Did not work"
+        case .failed: return "Failed"
         case .skipped: return "Skipped"
         case .inProgress: return isWorking ? nil : "Not finished"
         case .done, .pending: return nil
@@ -152,9 +152,9 @@ struct PlanRow: View {
     private var spoken: String {
         switch step.status {
         case .done: return "Done"
-        case .inProgress: return isWorking ? "Under way" : "Not finished"
+        case .inProgress: return isWorking ? "Working" : "Not finished"
         case .pending: return "To do"
-        case .failed: return "Did not work"
+        case .failed: return "Failed"
         case .skipped: return "Skipped"
         }
     }

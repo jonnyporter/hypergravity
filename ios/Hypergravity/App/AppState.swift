@@ -27,6 +27,8 @@ final class AppState: ObservableObject {
     /// sockets know to reconnect at once instead of sitting out their backoff.
     @Published private(set) var networkGeneration: Int = 0
     @Published var lastError: String?
+    /// Something to know about what was asked for last that is no problem.
+    @Published var news: String?
     @Published var deepLinkBanner: String?
     @Published var pendingPairingProposal: ConnectionConfig?
     @Published private(set) var pairingGeneration: Int = 0
@@ -182,6 +184,37 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// For as long as a list of them can be seen, so that it shows at once when someone has signed in.
+    func watchAgents() async {
+        let expectedGeneration = pairingGeneration
+        while !Task.isCancelled, pairingGeneration == expectedGeneration {
+            if let client = apiClient, let found = try? await client.fetchAgents(inView: true),
+               pairingGeneration == expectedGeneration, apiClient === client {
+                if agents != found { agents = found }
+                guard found.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    /// Says what went wrong, if something did.
+    func signIn(to agent: String) async -> String? { await change { try await $0.signIn(agent: agent) } }
+
+    func stopSigningIn(to agent: String) async -> String? { await change { try await $0.stopSigningIn(agent: agent) } }
+
+    private func change(_ call: (APIClient) async throws -> AgentInfo) async -> String? {
+        guard let client = apiClient else { return nil }
+        let expectedGeneration = pairingGeneration
+        do {
+            let changed = try await call(client)
+            guard pairingGeneration == expectedGeneration else { return nil }
+            agents = agents.map { $0.id == changed.id ? changed : $0 }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func displayName(for modelID: String) -> String {
         if let found = models.first(where: { $0.id == modelID }) {
             return found.displayName
@@ -197,7 +230,7 @@ final class AppState: ObservableObject {
             return
         }
         guard let parsed = ConnectionConfig.parsePairingURI(url.absoluteString) else {
-            lastError = "That link does not pair a Mac. Copy it again from Hypergravity on your Mac."
+            lastError = "This isn’t a pairing link. Copy it again from Hypergravity on your Mac."
             return
         }
 
@@ -241,14 +274,14 @@ final class AppState: ObservableObject {
         switch apiError {
         case .networkError:
             if network?.isOnline == false {
-                return "This phone is offline. Connect it to the same Wi-Fi as your Mac and try again."
+                return "Offline. Connect to the same Wi-Fi as your Mac and try again."
             }
             if network?.hasLocalLink == false {
-                return "Your Mac did not answer. Away from its Wi-Fi you need the code that also carries the relay. Scan the one Hypergravity shows on your Mac."
+                return "Your Mac didn’t respond. Away from its Wi-Fi, you need a pairing code that includes the relay. Scan the code in Hypergravity on your Mac."
             }
-            return "Nothing answered there. Check that Hypergravity is open on your Mac, that both are on the same Wi-Fi, and that Hypergravity may use the local network in Settings."
+            return "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is enabled in Settings."
         case .unauthorized:
-            return "Your Mac answered but did not accept the key. Scan a new code."
+            return "Your Mac rejected the key. Scan a new code."
         default:
             return apiError.localizedDescription
         }
@@ -277,7 +310,7 @@ final class AppState: ObservableObject {
             }
             if let verifiedServerID = health.serverID {
                 if let expectedID = updated.serverID, expectedID != verifiedServerID {
-                    throw APIError.untrustedServer("Server identity mismatch during pairing.")
+                    throw APIError.untrustedServer("Couldn’t verify your Mac, so your key wasn’t sent. Scan a new pairing code.")
                 }
                 updated.serverID = verifiedServerID
             }
@@ -294,7 +327,7 @@ final class AppState: ObservableObject {
 
             if let statusServerID = fetchedStatus.serverID {
                 if let expectedID = updated.serverID, expectedID != statusServerID {
-                    throw APIError.untrustedServer("Status response server identity does not match health check.")
+                    throw APIError.untrustedServer("Couldn’t verify your Mac during pairing, so nothing was saved. Scan a new pairing code.")
                 }
                 updated.serverID = statusServerID
             }
@@ -448,7 +481,7 @@ final class AppState: ObservableObject {
                 if let expectedID = self.connectionConfig?.serverID,
                    let statusID = status.serverID,
                    expectedID != statusID {
-                    throw APIError.untrustedServer("Connected Mac identity changed unexpectedly.")
+                    throw APIError.untrustedServer("Your Mac’s identity changed unexpectedly.")
                 }
 
                 self.serverStatus = status
@@ -698,9 +731,9 @@ final class AppState: ObservableObject {
             _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
         } catch let error as APIError where error.statusCode == 409 {
             await settle(approval)
-            return "That was already answered. Nothing was sent."
+            return "Already answered. Nothing changed."
         } catch {
-            return message(for: error) ?? "Your answer did not reach your Mac."
+            return message(for: error) ?? "Couldn’t send your decision. Try again."
         }
         await settle(approval)
         return nil
@@ -733,7 +766,7 @@ final class AppState: ObservableObject {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 // A load that is stopped ends with an error as well.
-                self.finishLoading(self.isStoppingLoad ? .stopped : .failed(self.message(for: error) ?? "The model did not load."))
+                self.finishLoading(self.isStoppingLoad ? .stopped : .failed(self.message(for: error) ?? "Model failed to load."))
                 // Whatever was loaded before is gone now.
                 await self.refreshModelsAndStatus()
             }
@@ -872,10 +905,11 @@ final class AppState: ObservableObject {
         let before = sessions
         sessions.removeAll { $0.id == id }
         do {
-            let kept = try await client.deleteSession(id: id).kept
+            let answer = try await client.deleteSession(id: id)
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
             sessions.removeAll { $0.id == id }
-            if let kept { lastError = kept }
+            if let kept = answer.kept { lastError = kept }
+            news = answer.note
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
             if let kept = before.first(where: { $0.id == id }), !sessions.contains(where: { $0.id == id }) { sessions.append(kept) }

@@ -1,0 +1,182 @@
+import SwiftUI
+
+/// What became of the work in the main branch: what merging will do, how far it is, and
+/// afterwards whether every line arrived.
+struct MainView: View {
+    @ObservedObject var main: MainWork
+    let work: Work
+    /// The project's folder, and whether the work has a copy of its own.
+    let path: String
+    var isOwnCopy = false
+    /// The filled button of the screen stands somewhere else.
+    var isQuiet = false
+    var running: Work.Action?
+    let onStep: (Work.Step) -> Void
+
+    var body: some View {
+        let words = MainWords(work, piece: main.piece, isOwnCopy: isOwnCopy)
+        WorkPage {
+            VStack(alignment: .leading, spacing: 0) {
+                WorkHead(title: words.title, note: words.notes.joined(separator: " "), since: words.since)
+                if !words.steps.isEmpty { steps(words) }
+                if !words.facts.isEmpty { facts(words.facts) }
+                if work.main?.state == .lost { lost }
+                if let commits = main.piece?.commits, !commits.isEmpty { list(commits) }
+            }
+        } foot: {
+            VStack(alignment: .leading, spacing: 12) {
+                if let problem = main.problem { WorkProblem(text: problem) }
+                buttons
+            }
+        }
+        .task(id: work.main) { await main.look(work.main, project: path) }
+    }
+
+    // MARK: - Parts
+
+    private func steps(_ words: MainWords) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if words.since == nil, words.steps.allSatisfy({ $0.mark == nil }) {
+                heading(Copy.Main.stepsAhead).padding(.bottom, 8)
+            }
+            ForEach(words.steps) { step in
+                WorkLine(mark: step.mark, title: step.title)
+            }
+            Rule()
+        }
+        .padding(.horizontal, Sized.side)
+        .padding(.top, 24)
+    }
+
+    private func facts(_ facts: [MainWords.Fact]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(facts) { fact in
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    Text(fact.title).foregroundStyle(HG.muted).fixedSize()
+                    Text(fact.value)
+                        .foregroundStyle(HG.ink)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .type(Sized.row)
+                .padding(.vertical, 8)
+                .frame(minHeight: Sized.lineHeight)
+                .overlay(alignment: .top) { Rule() }
+                .accessibilityElement(children: .combine)
+            }
+            Rule()
+        }
+        .padding(.horizontal, Sized.side)
+        .padding(.top, 24)
+    }
+
+    @ViewBuilder
+    private var lost: some View {
+        if let lost = main.piece?.lost, !lost.isEmpty {
+            VStack(alignment: .leading, spacing: 20) {
+                ForEach(lost) { LostLines(lost: $0) }
+            }
+            .padding(.top, 24)
+        } else if main.piece != nil {
+            Text(Copy.Main.linesUnknown)
+                .type(Sized.row)
+                .foregroundStyle(HG.muted)
+                .padding(.horizontal, Sized.side)
+                .padding(.top, 24)
+        }
+    }
+
+    private func list(_ commits: [WorkPiece.Commit]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            heading(Copy.Main.commits).padding(.bottom, 8)
+            ForEach(commits) { commit in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: commit.title).type(Sized.row).foregroundStyle(HG.ink)
+                        Text(verbatim: [String(commit.id.prefix(7)), commit.at.map { TimestampFormatter.short($0) }].compactMap { $0 }.joined(separator: ", "))
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if commit.added > 0 || commit.removed > 0 { ChangeCounts(added: commit.added, removed: commit.removed, style: Sized.fact) }
+                }
+                .padding(.vertical, 8)
+                .frame(minHeight: Sized.lineHeight)
+                .overlay(alignment: .top) { Rule() }
+                .accessibilityElement(children: .combine)
+            }
+            Rule()
+        }
+        .padding(.horizontal, Sized.side)
+        .padding(.top, 28)
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text).type(Sized.note).foregroundStyle(HG.muted).accessibilityAddTraits(.isHeader)
+    }
+
+    // MARK: - What can be done
+
+    /// Everything the session offers right now that has to do with the way into main.
+    @ViewBuilder
+    private var buttons: some View {
+        // What stands in the way belongs here as well, so that nobody has to look for the next step.
+        let mine: [Work.Action] = [.land, .stop, .pullRequest, .openRequest, .push, .cleanUp, .fixClash, .showClash, .fixChecks, .showChecks]
+        let steps = work.steps.filter { step in step.action.map(mine.contains) ?? false }
+        let main = steps.first { [.land, .stop, .fixClash, .fixChecks].contains($0.action) }
+        let others = steps.filter { $0 != main }
+        if !steps.isEmpty {
+            WorkButtons {
+                ForEach(others) { button($0) }
+            } main: {
+                if let main { button(main).mainButton(isFilled: main.action != .stop && !main.isQuiet && !isQuiet) }
+            }
+            .disabled(running != nil)
+        }
+    }
+
+    private func button(_ step: Work.Step) -> some View {
+        Button(step.title) { onStep(step) }
+    }
+}
+
+/// Lines of one file that did not arrive, and what took them out.
+private struct LostLines: View {
+    let lost: WorkPiece.Lost
+
+    var body: some View {
+        let lines = lost.lines.enumerated().map { index, text in
+            DiffLine(id: index, kind: lost.isBack ? .added : .removed, text: text, number: lost.line.map { $0 + index })
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: Copy.Main.place(lost.path, line: lost.line))
+                .type(.monoSmall)
+                .foregroundStyle(HG.muted)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .padding(.horizontal, Sized.side)
+                .padding(.bottom, 8)
+            DiffLines(places: [DiffPlace(id: 0, lines: lines)])
+                .padding(.vertical, 8)
+                .background(HG.code)
+                .overlay(alignment: .top) { Rule() }
+                .overlay(alignment: .bottom) { Rule() }
+            VStack(alignment: .leading, spacing: 4) {
+                if lost.more > 0 { Text(Copy.Main.more(lost.more)) }
+                if let by = lost.by {
+                    let time = by.at.map { TimestampFormatter.short($0) }
+                    Text(verbatim: lost.isBack ? Copy.Main.broughtBack(by.title, author: by.author, time: time) : Copy.Main.takenOut(by.title, author: by.author, time: time))
+                } else if lost.isBack {
+                    Text(Copy.Main.isBack)
+                }
+            }
+            .type(Sized.note)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Sized.side)
+            .padding(.top, 8)
+        }
+    }
+}

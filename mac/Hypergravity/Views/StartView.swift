@@ -4,7 +4,6 @@ import SwiftUI
 struct StartView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
-    @Environment(\.holesRest) private var rests
 
     var body: some View {
         @Bindable var window = window
@@ -16,7 +15,7 @@ struct StartView: View {
                 let size = min(620, max(160, min(proxy.size.height, proxy.size.width)))
                 Group {
                     if app.isConnected || app.status != nil {
-                        BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple, isCovered: rests)
+                        BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple)
                     } else {
                         QuietHole(size: size * 0.6)
                     }
@@ -29,9 +28,13 @@ struct StartView: View {
                 } else {
                     ReachHint()
                     if worker?.isLocal ?? true { ModelNotice() }
-                    if let problem = app.problem { ProblemLine(text: problem) { app.problem = nil } }
+                    if let problem = app.problem {
+                        ProblemLine(text: problem) { app.problem = nil }
+                    } else if let news = app.news {
+                        ProblemLine(text: news, isProblem: false) { app.news = nil }
+                    }
                     MessageBox(
-                        prompt: "What should it work on?",
+                        prompt: "What should the agent do?",
                         text: $window.new.text,
                         pictures: $window.new.pictures,
                         folder: folder,
@@ -39,18 +42,11 @@ struct StartView: View {
                         focusRequest: window.focusRequest,
                         onSend: { window.send(now: false, app) }
                     ) {
-                        ModeChoice(mode: window.new.mode) { mode in
+                        ModeChoice(mode: window.new.mode, approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
                             if mode == .auto { window.ask = .auto(nil) } else { window.new.mode = mode }
                         }
-                        WorkerChoice(worker: worker) { window.new.worker = $0 }
+                        WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) { window.new.worker = $0 }
                         FolderChoice(folder: folder, ownCopy: $window.new.ownCopy) { window.new.folder = $0 }
-                        MoreChoices(
-                            worker: worker,
-                            sandbox: $window.new.sandbox,
-                            effort: $window.new.effort,
-                            context: $window.new.contextLength,
-                            approvesAll: $window.new.approvesAll
-                        )
                     } actions: {
                         Button(window.isStarting ? "Starting" : "Start") { window.send(now: false, app) }
                             .buttonStyle(.macPill())
@@ -81,8 +77,8 @@ struct HelperNotice: Equatable {
             switch self {
             case .tryAgain: return "Try again"
             case let .usePort(port): return "Use port \(port)"
-            case .showSettings: return "Show it in Finder"
-            case .showLog: return "Show the log"
+            case .showSettings: return "Show in Finder"
+            case .showLog: return "Show log"
             }
         }
     }
@@ -100,20 +96,20 @@ struct HelperNotice: Equatable {
             // One stumble is over before anyone has read about it.
             guard count > 1 else { return nil }
             title = "Hypergravity keeps stopping"
-            text = "The part that works in the background ended \(count) times. It is started again each time. The log says why."
+            text = "The background service stopped \(count) times and restarts each time. Check the log for details."
             actions = [.showLog]
         case let .portTaken(port, free):
-            title = "Port \(port) is taken"
+            title = "Port \(port) is in use"
             text = free == nil
-                ? "Another program uses it. Close that program and try again."
-                : "Another program uses it. With another port everything works on this Mac at once. Phones that are paired need a new code."
+                ? "Another process is using this port. Stop it and try again."
+                : "Another process is using this port. Switching ports works right away on this Mac, but paired phones will need to pair again."
             actions = [free.map(Action.usePort), .tryAgain].compactMap { $0 }
         case .damagedSettings:
-            title = "The settings file can't be read"
-            text = "Nothing in it was changed. Put back an older copy, or move it away to start fresh. Then phones have to be paired again."
+            title = "Can’t read settings file"
+            text = "The file wasn’t changed. Restore a backup, or move it aside to start fresh. If you start fresh, paired phones will need to pair again."
             actions = [.showSettings, .tryAgain]
         case let .failed(reason):
-            title = "Hypergravity did not start"
+            title = "Hypergravity didn’t start"
             text = reason
             actions = [.tryAgain, .showLog]
         }
@@ -181,10 +177,10 @@ struct ModelNotice: View {
     private var words: (text: String, button: String?)? {
         switch app.modelServer {
         case .unknown, .noneLoaded, .ready: return nil
-        case .notInstalled: return ("LM Studio is missing. Hypergravity uses it to run the models on this Mac.", "Get LM Studio")
-        case .closed: return ("LM Studio is closed. Hypergravity uses it to run the models on this Mac.", "Start it")
-        case let .farAway(host): return ("LM Studio on \(host) does not answer. Its address is in the settings.", nil)
-        case .noModels: return ("There is no model on this Mac yet. You can download one in LM Studio.", "Open LM Studio")
+        case .notInstalled: return ("LM Studio isn’t installed. Hypergravity uses it to run models on this Mac.", "Get LM Studio")
+        case .closed: return ("LM Studio isn’t running. Hypergravity uses it to run models on this Mac.", "Start LM Studio")
+        case let .farAway(host): return ("LM Studio on \(host) isn’t responding. Check its address in Settings.", nil)
+        case .noModels: return ("No models on this Mac yet. Download one in LM Studio.", "Open LM Studio")
         }
     }
 

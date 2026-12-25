@@ -101,4 +101,15 @@ extension Text {
     static func code(_ string: String, _ color: Color = HG.ink) -> Text {
         Text(verbatim: string).type(.monoInline, color)
     }
+
+    /// A sentence of the Mac, with its code between backticks.
+    static func marked(_ line: String, code: TypeStyle = .monoInline, _ color: Color = HG.ink) -> Text {
+        let parts = line.split(separator: "`", omittingEmptySubsequences: false)
+        // A mark without a second one is only a character.
+        guard parts.count > 1, parts.count % 2 == 1 else { return Text(verbatim: line) }
+        return parts.enumerated().reduce(Text(verbatim: "")) { text, part in
+            let words = Text(verbatim: String(part.element))
+            return text + (part.offset % 2 == 1 ? words.type(code, color) : words)
+        }
+    }
 }

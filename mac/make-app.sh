@@ -5,6 +5,7 @@
 #
 #   SIGN_ID    signing identity, "-" (ad hoc, only for this Mac) if not set
 #   BUILD_DIR  where everything goes, mac/build if not set
+#   ENGINES    the engines for local models, made by mac/engines/build.sh. "none" leaves them out
 #   CONDITIONS extra Swift conditions, only for test builds
 set -euo pipefail
 
@@ -13,6 +14,7 @@ MAC="$PWD"
 SERVER="$MAC/../server"
 SIGN_ID="${SIGN_ID:--}"
 BUILD_DIR="${BUILD_DIR:-$MAC/build}"
+ENGINES="${ENGINES:-$MAC/engines/build/ready}"
 CONDITIONS="${CONDITIONS:-}"
 PYTHON_VERSION=3.13
 
@@ -21,6 +23,8 @@ stop() { print -r -- "make-app: $*" >&2; exit 1; }
 
 command -v uv >/dev/null || stop "uv is needed to build the app (not to run it)."
 command -v xcodegen >/dev/null || stop "xcodegen is needed to build the app."
+[[ "$ENGINES" == none || -x "$ENGINES/llama-server" && -d "$ENGINES/mlx" ]] \
+  || stop "The engines for local models are missing. Make them once with: mac/engines/build.sh"
 PYTHON="$(uv python find --offline --managed-python --no-project "$PYTHON_VERSION" 2>/dev/null)" \
   || stop "uv has no Python $PYTHON_VERSION. Install it with: uv python install $PYTHON_VERSION"
 PYTHON_HOME="$("$PYTHON" -I -c 'import sys; print(sys.base_prefix)')"
@@ -59,15 +63,22 @@ rsync -a \
   --exclude '*.pyi' --exclude '*.c' --exclude '*.pyx' --exclude '*.pxd' \
   "$STAGE/packages/" "$LIBRARY/site-packages/"
 rsync -a --exclude __pycache__ "$SERVER/hypergravity_server" "$LIBRARY/site-packages/"
+engines=()
+if [[ "$ENGINES" != none ]]; then
+  # MLX has a folder of its own, so that the helper itself never loads anything from it.
+  mkdir "$HELPER/engines"
+  rsync -a --exclude __pycache__ "$ENGINES/llama-server" "$ENGINES/mlx" "$HELPER/engines/"
+  engines=("$ENGINES/licenses" "$HELPER/engines/mlx")
+fi
 
 RUN="$HELPER/bin/hypergravity-helper"
 say "Licenses"
-"$RUN" -I -B tools/licenses.py "$HELPER" ../shared/Fonts/LICENSES.txt licenses/python-parts.txt > "$STAGE/Acknowledgements.txt"
+"$RUN" -I -B tools/licenses.py "$HELPER" ../shared/Fonts/LICENSES.txt licenses/python-parts.txt $engines > "$STAGE/Acknowledgements.txt"
 
 # Compiled now, since the app must not change after it is signed. The compiled files do not
 # depend on dates, which copying would change.
 say "Compiling"
-"$RUN" -I -B -m compileall -q -j 0 --invalidation-mode unchecked-hash "$LIBRARY" >/dev/null
+"$RUN" -I -B -m compileall -q -j 0 --invalidation-mode unchecked-hash "$HELPER" >/dev/null
 
 say "The engine"
 engine=(swift build --package-path ../engine --scratch-path "$BUILD_DIR/engine" -c release --arch arm64 --product hypergravity-engine -j 6)
@@ -120,7 +131,7 @@ IN="$NEW/Contents/Resources/helper"
 libraries=()
 while IFS= read -r file; do
   [[ "$(file -b "$file")" == Mach-O* ]] && libraries+=("$file")
-done < <(find "$IN/lib" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -100 \))
+done < <(find "$IN" -type f ! -path "$IN/bin/*" \( -name '*.so' -o -name '*.dylib' -o -perm -100 \))
 (( $#libraries )) && "${sign[@]}" $libraries 2>/dev/null
 "${sign[@]}" --identifier net.oovra.hypergravity.engine "$IN/bin/hypergravity-engine" 2>/dev/null
 "${sign[@]}" $entitled --identifier net.oovra.hypergravity.helper "$IN/bin/hypergravity-helper" 2>/dev/null

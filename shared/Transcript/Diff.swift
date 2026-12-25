@@ -12,6 +12,15 @@ struct DiffLine: Identifiable, Equatable, Sendable {
     let text: String
     /// In the new file, or in the old one for removed lines.
     let number: Int?
+
+    /// For VoiceOver, which sees no colours.
+    var spoken: String {
+        switch kind {
+        case .added: return Copy.Changes.added(text)
+        case .removed: return Copy.Changes.removed(text)
+        case .context, .note: return text
+        }
+    }
 }
 
 /// A stretch of changed lines with the lines around it.
@@ -62,7 +71,7 @@ struct FileDiff: Equatable, Sendable {
             } else if !isInsidePlace, Self.isHeader(line) {
                 if line.hasPrefix("--- /dev/null") || line.hasPrefix("new file mode") { isNewFile = true }
             } else if line.hasPrefix("\\") {
-                append(.note, "No line break at the end of the file", nil)
+                append(.note, "No line break at end of file", nil)
             } else if line.hasPrefix("+") {
                 append(.added, line.dropFirst(), isInsidePlace ? newNumber : nil)
                 newNumber += 1
@@ -172,6 +181,11 @@ struct DiffLines: View {
     @ScaledMetric(relativeTo: .footnote) private var signWidth: CGFloat = 22
     @State private var width: CGFloat = 0
 
+    /// Room for the highest number.
+    static func numberWidth(_ highest: Int, at usual: CGFloat) -> CGFloat {
+        max(usual, CGFloat(String(highest).count) * usual * 0.2 + usual * 0.3)
+    }
+
     /// Lines are drawn in blocks, so a long file does not become one view per line.
     private struct Block: Identifiable {
         let id: Int
@@ -194,8 +208,7 @@ struct DiffLines: View {
         let blocks = stride(from: 0, to: rows.count, by: 120).map {
             Block(id: $0, lines: rows[$0..<min($0 + 120, rows.count)])
         }
-        let digits = String(rows.compactMap { $0?.number }.max() ?? 0).count
-        let numbers = max(numberWidth, CGFloat(digits) * numberWidth * 0.2 + numberWidth * 0.3)
+        let numbers = Self.numberWidth(rows.compactMap { $0?.number }.max() ?? 0, at: numberWidth)
 
         ScrollView(.horizontal) {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -218,7 +231,8 @@ struct DiffLines: View {
     }
 }
 
-private struct DiffBlock: View {
+/// Some lines with their numbers and signs, at least as wide as what they scroll in.
+struct DiffBlock: View {
     let lines: [DiffLine?]
     let pitch: CGFloat
     let numberWidth: CGFloat
@@ -252,7 +266,7 @@ private struct DiffBlock: View {
         }
         .accessibilityChildren {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                if let line { Text(spoken(line)) }
+                if let line { Text(line.spoken) }
             }
         }
     }
@@ -301,14 +315,6 @@ private struct DiffBlock: View {
             case .note: return (line?.text ?? "", dim)
             case nil: return ("", dim)
             }
-        }
-    }
-
-    private func spoken(_ line: DiffLine) -> String {
-        switch line.kind {
-        case .added: return "Added: \(line.text)"
-        case .removed: return "Removed: \(line.text)"
-        case .context, .note: return line.text
         }
     }
 }

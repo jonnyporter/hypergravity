@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// One panel at the right: an approval, the changes, the plan or the files.
+/// One panel at the right: an approval, or a page about the work of the session.
 struct SidePanel: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
 
     let conversation: Conversation
     @ObservedObject var socket: SessionSocket
+    @ObservedObject var steps: WorkSteps
     let session: SessionSummary
     /// It stands where the conversation was.
     let covers: Bool
@@ -20,39 +21,19 @@ struct SidePanel: View {
     }
 
     var body: some View {
+        let now = Standing(session, socket, window, app)
         VStack(spacing: 0) {
             if let approval {
-                bar { Text("Waiting for you").type(.macRow).foregroundStyle(HG.muted).lineLimit(1) }
+                bar { Text(Copy.List.needsYou).type(.macRow).foregroundStyle(HG.muted).lineLimit(1) }
                 ScrollView {
                     ApprovalView(approval: approval, reason: Transcript.reason(for: approval, in: socket.messages), folder: session.workspacePath)
                         .padding(.vertical, 20)
                 }
                 .id(approval.id)
-                MacApprovalButtons(approval: approval, isSending: socket.submittingApprovalIDs.contains(approval.id)) { approval, decision in
-                    Task { await app.decide(approval, decision) }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-                .overlay(alignment: .top) { Rule() }
+                foot(approval, now)
             } else {
-                bar {
-                    HStack(spacing: 18) {
-                        ForEach(WindowModel.Side.allCases, id: \.self) { side in
-                            Button { window.side = side } label: { SideName(side: side, totals: conversation.changeTotals) }
-                                .buttonStyle(.macQuiet(window.side == side ? HG.ink : HG.muted, .macRow))
-                                .accessibilityAddTraits(window.side == side ? .isSelected : [])
-                        }
-                    }
-                }
-                switch window.side ?? .changes {
-                case .changes:
-                    ChangesPage(
-                        conversation: conversation, git: conversation.git, session: session,
-                        width: width, widest: widest, onWidth: onWidth
-                    )
-                case .plan: PlanPage(steps: socket.planSteps.isEmpty ? session.planSteps : socket.planSteps, isWorking: socket.agentState.isActive)
-                case .files: FilesPage(conversation: conversation, session: session)
-                }
+                bar { tabs(now) }
+                page(now)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -61,24 +42,98 @@ struct SidePanel: View {
         .accessibilityLabel("Side panel")
     }
 
+    private func tabs(_ now: Standing) -> some View {
+        let open = window.side ?? .changes
+        let shown = WindowModel.Side.tabs(open: open, hasPlan: !Standing.plan(session, socket).isEmpty, hasChecks: now.work?.checks != nil)
+        return HStack(spacing: 18) {
+            ForEach(shown, id: \.self) { side in
+                Button { window.open(side) } label: {
+                    // A branch can have a very long name.
+                    Text(side.title(now.work?.main?.branch)).lineLimit(1).truncationMode(.middle)
+                }
+                .buttonStyle(.macQuiet(open == side ? HG.ink : HG.muted, .macRow))
+                .accessibilityAddTraits(open == side ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func page(_ now: Standing) -> some View {
+        // The window has one filled button. Where the panel covers the conversation, nobody sees
+        // the one above the message box.
+        let isQuiet = !covers && now.row?.filled != nil
+        let take: (Work.Step) -> Void = { window.take($0, now, in: conversation, app) }
+        switch window.side ?? .changes {
+        case .changes:
+            ChangesPage(
+                conversation: conversation, git: conversation.git, session: session, leftOut: now.work?.changes?.leftOut,
+                isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
+            )
+        case .checks:
+            ChecksView(
+                checks: conversation.checks, work: now.work, project: session.workspaceName, path: session.copyOf ?? session.workspacePath,
+                isQuiet: isQuiet, running: steps.running, onStep: take
+            )
+        case .clash:
+            ClashView(
+                clash: conversation.clash, work: now.work, ourName: "\(session.title), \(app.name(session.worker))",
+                isQuiet: isQuiet, running: steps.running, onStep: take
+            )
+        case .main:
+            if let work = now.work {
+                MainView(
+                    main: conversation.main, work: work, path: session.copyOf ?? session.workspacePath, isOwnCopy: session.isInCopy,
+                    isQuiet: isQuiet, running: steps.running, onStep: take
+                )
+            }
+        case .plan: PlanPage(steps: Standing.plan(session, socket), isWorking: socket.agentState.isActive)
+        case .files: FilesPage(conversation: conversation, session: session)
+        }
+    }
+
+    /// Yes and no stand above the message box. Here they only stand where that is covered.
+    @ViewBuilder
+    private func foot(_ approval: ApprovalRequest, _ now: Standing) -> some View {
+        let allChanges = { if window.hasSeen(approval) { Task { await app.decide(approval, .approveSession) } } }
+        let isSending = socket.submittingApprovalIDs.contains(approval.id)
+        if covers {
+            ApprovalFoot(approval: approval, work: now.work, isSending: isSending) { action in
+                guard let decision = action.decision else { return }
+                Task { await app.decide(approval, decision) }
+            } onAllChanges: { allChanges() }
+                .frame(maxWidth: 420)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .top) { Rule() }
+        } else if approval.isFileChange {
+            Button(Copy.Approval.allChanges) { allChanges() }
+                .buttonStyle(.macQuiet())
+                .disabled(isSending)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .top) { Rule() }
+        }
+    }
+
     private func bar(@ViewBuilder _ content: () -> some View) -> some View {
         TopBar(isLeading: covers) {
             content()
             Spacer(minLength: 0)
-            CloseButton(label: covers ? "Back to the conversation" : "Close the panel") { window.closeSide() }
+            CloseButton(label: covers ? "Back to conversation" : "Close panel") { window.closeSide() }
         }
     }
 }
 
-/// The name of a page. The changes say how many lines, here as in the head of the conversation.
-struct SideName: View {
-    let side: WindowModel.Side
+/// The name of the changes with how many lines there are, in the head of a conversation that has
+/// no facts of its own.
+struct ChangesName: View {
     let totals: (added: Int, removed: Int)?
 
     var body: some View {
         HStack(spacing: 7) {
-            Text(side.title)
-            if side == .changes, let totals { ChangeCounts(added: totals.added, removed: totals.removed, style: .macMono) }
+            Text(WindowModel.Side.changes.title())
+            if let totals { ChangeCounts(added: totals.added, removed: totals.removed, style: .macMono) }
         }
     }
 }
@@ -93,6 +148,9 @@ struct ChangesPage: View {
     let conversation: Conversation
     @ObservedObject var git: GitWork
     let session: SessionSummary
+    let leftOut: Work.Changes.LeftOut?
+    /// The filled button of the window stands somewhere else.
+    let isQuiet: Bool
     let width: CGFloat
     /// How wide it could be, and how it asks for that.
     let widest: CGFloat
@@ -126,14 +184,18 @@ struct ChangesPage: View {
                 } else if let problem = conversation.changesProblem {
                     Text(problem).type(.macRow).foregroundStyle(HG.bad).padding(20)
                 } else {
-                    Text("Looking at the folder").type(.macRow).foregroundStyle(HG.muted).padding(20)
+                    Text("Loading changes").type(.macRow).foregroundStyle(HG.muted).padding(20)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 20)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            GitBox(git: git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false) {
+            @Bindable var window = window
+            GitBox(
+                git: git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false,
+                isQuiet: isQuiet, form: $window.gitForm
+            ) {
                 Task { await conversation.loadChanges() }
             }
         }
@@ -153,21 +215,24 @@ struct ChangesPage: View {
                 .type(.macTitle)
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
-            Text(note(changes))
-                .type(.macRow)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                Text(note(changes))
+                if let leftOut, leftOut.files > 0 { Text(Copy.Changes.leftOut(leftOut.files, leftOut.places ?? [])) }
+            }
+            .type(.macRow)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
             if changes.isGitRepo {
                 HStack(spacing: 18) {
                     if count > 0 {
-                        Button("Ask about them") { ask() }
-                        Button("Copy the changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
+                        Button("Ask about changes") { ask() }
+                        Button("Copy changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
                     }
-                    Button("Go back") { window.ask = .restore(session.id, before: nil) }
-                        .help("Put the files back to how they were before a message")
+                    Button("Restore") { window.ask = .restore(session.id, before: nil) }
+                        .help("Restore files to how they were before a message")
                     if count > 0, widest >= Self.splitWidth {
                         let shows = isSplit && width >= Self.splitWidth
-                        Button(shows ? "Below each other" : "Side by side") {
+                        Button(shows ? "Single column" : "Side by side") {
                             isSplit = !shows
                             if !shows, width < Self.splitWidth { onWidth(Self.splitWidth) }
                         }
@@ -180,9 +245,9 @@ struct ChangesPage: View {
     }
 
     private func title(_ changes: WorkspaceChangesResponse) -> String {
-        guard changes.isGitRepo else { return "No changes to show" }
+        guard changes.isGitRepo else { return "No Git here" }
         guard changes.files.isEmpty else { return "\(CountWords.files(changes.files.count)) changed" }
-        return ahead == nil ? "Nothing has changed" : "Everything is committed"
+        return ahead == nil ? "No changes" : "All changes committed"
     }
 
     /// Commits that are here and nowhere further.
@@ -195,18 +260,18 @@ struct ChangesPage: View {
 
     private func note(_ changes: WorkspaceChangesResponse) -> String {
         guard changes.isGitRepo else {
-            return "This folder is not under git, so there is nothing to compare with. Every change is in the conversation."
+            return "This folder isn’t tracked by Git, so changes can’t be compared here. Every change is in the conversation."
         }
-        let branch = changes.branch.map { " on the branch \($0)" } ?? ""
+        let branch = changes.branch.map { " on \($0)" } ?? ""
         if changes.files.isEmpty, let ahead {
             return "\(ahead.count == 1 ? "1 commit" : "\(ahead.count) commits")\(branch) \(ahead.count == 1 ? "is" : "are") not in \(ahead.of) yet."
         }
-        guard let totals = conversation.changeTotals else { return "Everything\(branch) is committed." }
-        return "Nothing is committed yet\(branch). \(CountWords.changes(added: totals.added, removed: totals.removed))."
+        guard let totals = conversation.changeTotals else { return "All changes\(branch) are committed." }
+        return "Uncommitted changes\(branch). \(CountWords.changes(added: totals.added, removed: totals.removed))."
     }
 
     private func ask() {
-        if conversation.draft.isEmpty { conversation.draft = "Go through the changes in this folder and tell me what each one does." }
+        if conversation.draft.isEmpty { conversation.draft = "Review the changes in this folder and explain each one. Do not edit files." }
         if width >= 0, window.hasSide { window.focus() }
     }
 }
@@ -240,12 +305,12 @@ private struct ChangedFile: View {
             }
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
-            .accessibilityHint(isOpen ? "Closes the lines" : "Opens the lines")
+            .accessibilityHint(isOpen ? "Hides changes" : "Shows changes")
             .contextMenu { actions(diff) }
 
             if isOpen {
                 if diff.isEmpty {
-                    Text("There are no lines to show for this file.")
+                    Text("No line changes to show for this file.")
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                         .padding(.horizontal, 20)
@@ -273,17 +338,16 @@ private struct ChangedFile: View {
         if !isDeleted {
             Button("Open") { Outside.openInEditor(path) }
             Button("Show in Finder") { Outside.showInFinder(path) }
-            Button("Show the whole file", action: onWhole)
+            Button("Show full file", action: onWhole)
         }
-        if !diff.isEmpty { Button("Copy the change") { Clipboard.copy(file.diff) } }
+        if !diff.isEmpty { Button("Copy changes") { Clipboard.copy(file.diff) } }
     }
 
     private var isDeleted: Bool { file.status.contains("D") }
 
     private func note(_ diff: FileDiff) -> String {
-        if isDeleted { return "Deleted" }
-        if diff.isNewFile { return "New" }
-        return diff.places.count > 1 ? "Changed in \(diff.places.count) places" : "Changed"
+        let how = isDeleted ? "Deleted" : diff.isNewFile ? "New" : diff.places.count > 1 ? "Changed in \(diff.places.count) places" : "Changed"
+        return file.isOwn == false ? Copy.Changes.byOthers(how) : how
     }
 }
 
@@ -310,8 +374,8 @@ private struct PlanPage: View {
                     }
                     .padding(.top, 16)
                 } else {
-                    Text("There is no plan").type(.macTitle).foregroundStyle(HG.ink)
-                    Text("It writes one for longer work, or when you choose Plan.")
+                    Text("No plan yet").type(.macTitle).foregroundStyle(HG.ink)
+                    Text("The agent writes a plan for longer work, or when you choose Plan.")
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .padding(.top, 6)
@@ -345,7 +409,7 @@ private struct FilesPage: View {
                 if let content {
                     FileText(content: content)
                 } else {
-                    Text(problem ?? "Opening the file").type(.macRow).foregroundStyle(HG.muted).padding(20)
+                    Text(problem ?? "Loading file").type(.macRow).foregroundStyle(HG.muted).padding(20)
                     Spacer()
                 }
             } else {
@@ -394,7 +458,7 @@ private struct FilesPage: View {
                     Chevron(direction: .back, width: 5, lineWidth: 1.4).frame(width: 20, height: 28)
                 }
                 .buttonStyle(.macQuiet())
-                .accessibilityLabel("Back to the folder above")
+                .accessibilityLabel("Back to parent folder")
             }
             Text(verbatim: place.isEmpty ? PathWords.short(session.workspacePath) : place)
                 .type(.macNote)
@@ -453,9 +517,9 @@ private struct FilesPage: View {
         } catch {
             guard !error.isCancellation else { return }
             switch (error as? APIError)?.statusCode {
-            case 413: problem = "This file is too long to show here. You can open it in its app."
-            case 415: problem = "This is not a text file. You can open it in its app."
-            case 404: problem = "This file is not there any more."
+            case 413: problem = "This file is too large to show here. Open it in its app."
+            case 415: problem = "This isn’t a text file. Open it in its app."
+            case 404: problem = "This file is no longer in this folder."
             default: problem = error.localizedDescription
             }
         }

@@ -11,10 +11,10 @@ enum ChatCommand: String, CaseIterable, Identifiable {
 
     var note: String {
         switch self {
-        case .model: return "Switch the model"
-        case .diff: return "See what changed"
-        case .mode: return "Change how far it may go"
-        case .stop: return "Stop it"
+        case .model: return "Switch agent or model"
+        case .diff: return "Show changes"
+        case .mode: return "Change mode and access"
+        case .stop: return "Stop run"
         }
     }
 
@@ -55,14 +55,22 @@ struct ComposerBar: View {
     private var hasFooter: Bool { chat.isWorking && chat.canSend && !isCommand && !isTight }
 
     var body: some View {
+        let row = chat.row
+        // There is one filled button on the screen, and the next step comes first.
+        let isFilled = isTight || row?.filled == nil
         VStack(alignment: .leading, spacing: 0) {
             notices
-            if !isTight {
-                RunLine(
-                    state: chat.runState, isInReach: chat.isInReach,
-                    onStop: { chat.stop() }, onGoOn: { chat.goOn() }
-                )
-                .padding(.bottom, 8)
+            if !isTight, let row {
+                WorkRowView(
+                    row: row, running: chat.running, isInReach: chat.isInReach, subject: chat.need?.id,
+                    onOpen: more.map { route in { navigator.open(route) } }
+                ) { choice in
+                    switch choice {
+                    case let .step(step): navigator.take(step, in: chat)
+                    case .look: look()
+                    }
+                }
+                .padding(.bottom, 10)
             }
             VStack(alignment: .leading, spacing: 0) {
                 if isCommand {
@@ -73,8 +81,12 @@ struct ComposerBar: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     if !chat.pictures.isEmpty || chat.isAddingPictures { pictures }
-                    field
-                    buttons.padding(.top, 8)
+                    HStack(alignment: .top, spacing: 8) {
+                        field
+                        // Its touch area reaches out of the line.
+                        addPicture.padding(.vertical, -11).padding(.trailing, -11)
+                    }
+                    buttons(isFilled).padding(.top, 8)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
@@ -82,12 +94,14 @@ struct ComposerBar: View {
             }
             .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
             .clipShape(RoundedRectangle(cornerRadius: 18))
-            if hasFooter { footer }
+            if hasFooter {
+                Text("Steer now interrupts the agent.").type(.label).foregroundStyle(HG.dim).padding(.top, 8)
+            }
         }
         .keepsKeyboard()
         .padding(.horizontal, Space.side)
         .padding(.top, 10)
-        .padding(.bottom, hasFooter ? 0 : max(bottomSpace, 10))
+        .padding(.bottom, max(bottomSpace, 10))
         .frame(maxWidth: ScreenWidth.column)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) { Rule() }
@@ -109,6 +123,28 @@ struct ComposerBar: View {
         }
     }
 
+    // MARK: The row above the field
+
+    /// What a tap on its sentence shows, where there is more to see than the sentence.
+    private var more: Route? {
+        switch chat.need {
+        case let .approval(approval): return .chatApproval(chat, approvalID: approval.id)
+        case let .question(question): return .chatQuestion(chat, questionID: question.id)
+        case nil: return chat.work?.opens.map { .page($0, of: chat) }
+        }
+    }
+
+    /// All of an approval stands at the end of the conversation if it is not too long, and
+    /// otherwise on a page of its own.
+    private func look() {
+        guard let approval = chat.need?.approval else { return }
+        if !chat.isAtEnd, ApprovalBox.fits(approval) {
+            chat.goToEnd()
+        } else {
+            navigator.open(.chatApproval(chat, approvalID: approval.id))
+        }
+    }
+
     // MARK: Lines above the field
 
     @ViewBuilder
@@ -125,15 +161,15 @@ struct ComposerBar: View {
             }
             .padding(.bottom, 8)
         }
-        if let error = chat.socket.problem {
-            NoticeLine(text: error, isProblem: true) { chat.socket.lastError = nil }
+        if let notice = chat.socket.notice {
+            NoticeLine(text: notice.text, isProblem: notice.isProblem) { chat.socket.putAwayNotice() }
                 .padding(.bottom, 8)
         }
     }
 
     private var connectionText: String {
-        let issue = chat.socket.connectionError.flatMap { appState.message(for: $0) } ?? "Your Mac does not answer."
-        return chat.socket.needsManualRetry ? issue : issue + " Trying again."
+        let issue = chat.socket.connectionError.flatMap { appState.message(for: $0) } ?? "Your Mac isn’t responding."
+        return chat.socket.needsManualRetry ? issue : issue + " Retrying."
     }
 
     // MARK: In the box
@@ -182,11 +218,11 @@ struct ComposerBar: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Remove the picture")
+                            .accessibilityLabel("Remove image")
                         }
                 }
                 if chat.isAddingPictures {
-                    OrbitRing(size: 20).frame(width: 72, height: 56).accessibilityLabel("Adding a picture")
+                    StatusMark(kind: .working, size: 18).frame(width: 72, height: 56).accessibilityLabel(Copy.Box.addingPicture)
                 }
             }
         }
@@ -197,7 +233,7 @@ struct ComposerBar: View {
     private var field: some View {
         TextField(
             "", text: $chat.draft,
-            prompt: Text(chat.isWorking ? "Say something while it works" : "Say what you need").foregroundStyle(HG.dim),
+            prompt: Text(chat.isWorking ? "Queue or steer while working" : "Message the agent").foregroundStyle(HG.dim),
             axis: .vertical
         )
         .type(isCommand ? .mono : .body)
@@ -210,26 +246,28 @@ struct ComposerBar: View {
     }
 
     @ViewBuilder
-    private var buttons: some View {
+    private func buttons(_ isFilled: Bool) -> some View {
+        // Two answers need the room while it works, and nobody else can take over then.
         let isSteering = chat.isWorking && chat.canSend && !isCommand
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 reach
-                if !isSteering { addPicture.padding(.leading, 8) }
-                Spacer(minLength: 4)
-                sendButtons(isSteering)
+                Group { if isSteering { Color.clear.frame(height: 1) } else { who.padding(.leading, 6) } }
+                    // So little of a name is enough before the buttons go below.
+                    .frame(idealWidth: isSteering ? 4 : 84, maxWidth: .infinity, alignment: .leading)
+                sendButtons(isSteering, isFilled)
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 16) {
                     reach
-                    if !isSteering { addPicture }
+                    if !isSteering { who }
                 }
-                HStack(spacing: 8) { sendButtons(isSteering) }
+                HStack(spacing: 8) { sendButtons(isSteering, isFilled) }
             }
             VStack(alignment: .leading, spacing: 4) {
                 reach
-                if !isSteering { addPicture }
-                VStack(alignment: .leading, spacing: 8) { sendButtons(isSteering) }
+                if !isSteering { who }
+                VStack(alignment: .leading, spacing: 8) { sendButtons(isSteering, isFilled) }
             }
         }
     }
@@ -246,52 +284,58 @@ struct ComposerBar: View {
             .fixedSize()
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-        .accessibilityLabel("How far it may go alone, \(chat.session.agentMode.label)")
+        .accessibilityLabel("Agent mode, \(chat.session.agentMode.label)")
+    }
+
+    private var who: some View {
+        let worker = chat.session.worker
+        return Button {
+            isTyping.wrappedValue = false
+            navigator.open(.chatModels(chat))
+        } label: {
+            HStack(spacing: 6) {
+                Text(worker.shortName(models: appState.models, agents: appState.agents)).lineLimit(1)
+                Chevron(direction: .down, width: 7, lineWidth: 1.5)
+            }
+        }
+        .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+        .accessibilityLabel(Copy.Box.worker(appState.name(worker)))
     }
 
     private var addPicture: some View {
-        Button("Add a picture") { picksPictures = true }
-            .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-            .disabled(chat.pictures.count >= ChatModel.mostPictures || chat.isAddingPictures)
-            .fixedSize()
+        Button { picksPictures = true } label: {
+            PictureMark()
+                .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                .frame(width: 20, height: 16)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.row)
+        .disabled(chat.pictures.count >= ChatModel.mostPictures || chat.isAddingPictures)
+        .accessibilityLabel(Copy.Box.addPicture)
     }
 
     @ViewBuilder
-    private func sendButtons(_ isSteering: Bool) -> some View {
+    private func sendButtons(_ isSteering: Bool, _ isFilled: Bool) -> some View {
+        let main: PillButtonStyle.Kind = isFilled ? .filled : .outlined
         if isSteering {
             Button("Queue") { send(.queue) }
                 .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
                 .fixedSize()
-                .accessibilityHint("Waits until it is done with what it does now")
+                .accessibilityHint("Sends after the current run finishes")
             Button("Steer now") { send(.interrupt) }
-                .buttonStyle(.pill(height: 44, fillsWidth: false))
+                .buttonStyle(.pill(main, height: 44, fillsWidth: false))
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint("Interrupts it")
-        } else if !chat.isWorking || isCommand, !isBareSlash {
+                .accessibilityHint("Interrupts the agent")
+        } else if !isBareSlash {
+            // Without anything to send it stays an outline.
             Button("Send") { send(nil) }
-                .buttonStyle(.pill(height: 44, fillsWidth: false))
+                .buttonStyle(.pill(chat.canSend ? main : .outlined, height: 44, fillsWidth: false))
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!chat.canSend)
         }
-    }
-
-    /// Under the field while a message is written to it as it works.
-    private var footer: some View {
-        let hint = Text("Steer now interrupts it").type(.label).foregroundStyle(HG.dim)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 18) {
-                hint
-                Spacer(minLength: 0)
-                addPicture
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                hint
-                addPicture
-            }
-        }
-        .padding(.top, 4)
     }
 
     // MARK: Actions
@@ -322,7 +366,7 @@ struct ComposerBar: View {
             }
             let word = parts.dropFirst().joined(separator: " ")
             guard let mode = AgentMode(rawValue: word.lowercased()) else {
-                chat.socket.lastError = "There is no mode called \(word). Use ask, plan, agent or auto."
+                chat.socket.lastError = "Unknown mode “\(word)”. Use ask, plan, agent, or auto."
                 return true
             }
             if mode == .auto {
@@ -355,10 +399,24 @@ struct ComposerBar: View {
             if !chat.pictures.contains(encoded) { chat.pictures.append(encoded) }
         }
         if failed > 0 {
-            chat.socket.lastError = failed == 1 ? "One picture could not be read." : "\(failed) pictures could not be read."
+            chat.socket.lastError = failed == 1 ? "Couldn’t read 1 image." : "Couldn’t read \(failed) images."
         } else if skipped > 0 {
-            chat.socket.lastError = "A message takes \(ChatModel.mostPictures) pictures at most."
+            chat.socket.lastError = "A message can include at most \(ChatModel.mostPictures) images."
         }
+    }
+}
+
+/// A small picture in its frame.
+private struct PictureMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * rect.width / 20, y: rect.minY + y * rect.height / 16)
+        }
+        var path = Path(roundedRect: rect, cornerRadius: 3.5)
+        path.addEllipse(in: CGRect(origin: point(4.4, 3.9), size: CGSize(width: 3, height: 3)))
+        path.move(to: point(0.6, 12.6))
+        path.addLines([point(0.6, 12.6), point(6.6, 8.4), point(10, 11), point(13.6, 7.4), point(19.4, 12)])
+        return path
     }
 }
 

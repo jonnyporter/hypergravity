@@ -19,6 +19,7 @@ from .models import (
     AgentMode,
     ApprovalRequest,
     ChatMessage,
+    Instructions,
     LastRun,
     PlanStep,
     ReasoningEffort,
@@ -73,6 +74,7 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TEXT NOT NULL,
     seq INTEGER NOT NULL,
     asked_json TEXT,
+    instructions_json TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -165,8 +167,14 @@ FROM sessions
 
 _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("thinking_seconds", "REAL"),
+    ("agent_mode", "TEXT"),
     ("asked_json", "TEXT"),
+    ("instructions_json", "TEXT"),
 )
+
+
+def _instructions(stored: str | None) -> Instructions | None:
+    return Instructions.model_validate_json(stored) if stored else None
 
 
 class Database:
@@ -293,7 +301,7 @@ class Database:
             reasoning_effort=row["reasoning_effort"],
             agent_mode=row["agent_mode"] or "agent",
             sandbox_policy=row["sandbox_policy"] or "workspace",
-            context_length=int(row["context_length"] or 32768),
+            context_length=int(row["context_length"]),
             auto_approve=bool(row["auto_approve"]),
             plan_steps=plan_steps,
             current_focus=row["current_focus"],
@@ -397,7 +405,7 @@ class Database:
         reasoning_effort: ReasoningEffort = "medium",
         agent_mode: AgentMode = "agent",
         sandbox_policy: SandboxPolicy = "workspace",
-        context_length: int = 32768,
+        context_length: int = 0,
         auto_approve: bool = False,
         session_id: str | None = None,
         agent_id: str = "local",
@@ -621,8 +629,8 @@ class Database:
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
                             thinking_seconds, image_data_urls_json, tool_calls_json,
-                            created_at, seq, asked_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            agent_mode, created_at, seq, asked_json, instructions_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -633,9 +641,11 @@ class Database:
                             msg.thinking_seconds,
                             json.dumps(msg.image_data_urls),
                             json.dumps([tc.model_dump() for tc in msg.tool_calls]),
+                            msg.agent_mode,
                             msg.created_at,
                             next_seq,
                             msg.asked.model_dump_json() if msg.asked else None,
+                            json.dumps(dict(msg.instructions)) if msg.instructions else None,
                         ),
                     )
                     await conn.execute(
@@ -690,9 +700,26 @@ class Database:
             thinking_seconds=float(raw_thinking) if raw_thinking is not None else None,
             image_data_urls=raw_images,
             tool_calls=[ToolCallItem.model_validate(tc) for tc in raw_tools],
+            agent_mode=row["agent_mode"],
             created_at=row["created_at"],
             asked=Asked.model_validate_json(row["asked_json"]) if row["asked_json"] else None,
+            instructions=_instructions(row["instructions_json"]),
         )
+
+    async def last_instructions(self, session_id: str) -> Instructions | None:
+        """What the model was told last about how to work in the project."""
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT instructions_json FROM messages
+                WHERE session_id = ? AND instructions_json IS NOT NULL
+                ORDER BY seq DESC LIMIT 1
+                """,
+                (session_id,),
+            ) as cur:
+                row = await cur.fetchone()
+        return _instructions(row[0]) if row else None
 
     async def list_messages(self, session_id: str) -> list[ChatMessage]:
         async with self._connect() as conn:

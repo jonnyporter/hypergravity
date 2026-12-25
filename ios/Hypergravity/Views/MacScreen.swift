@@ -50,7 +50,7 @@ struct MacScreen: View {
                 navigator.open(.loading)
             }
         }
-        .confirmationDialog("Unload while a session works?", isPresented: $asksToUnload, titleVisibility: .visible) {
+        .confirmationDialog("Unload while a session is working?", isPresented: $asksToUnload, titleVisibility: .visible) {
             Button("Unload", role: .destructive, action: unload)
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -71,12 +71,12 @@ struct MacScreen: View {
                     ContextPicker(context: $context)
                         .padding(.top, 24)
                     if let loaded = appState.models.first(where: \.loaded), context != .k32 {
-                        Button("Load \(loaded.displayName) again with \(context.label)") { asked = loaded }
+                        Button("Reload \(loaded.displayName) with \(context.label)") { asked = loaded }
                             .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
                     }
                     if let load = appState.load, load.phase == .running {
                         Button { navigator.open(.loading) } label: {
-                            LinkRowLabel(title: "Loading \(appState.displayName(for: load.modelID))", note: "See how far it is")
+                            LinkRowLabel(title: "Loading \(appState.displayName(for: load.modelID))", note: "View progress")
                         }
                         .buttonStyle(.row)
                         .padding(.top, 14)
@@ -183,7 +183,7 @@ struct OutOfReach: View {
             if issue.isFixedByPairing {
                 Button(issue.pairingActionTitle) { navigator.open(.pairAgain) }.buttonStyle(.pill())
             } else {
-                Button(appState.isRefreshing ? "Trying" : "Try again") { Task { await appState.refreshAll() } }
+                Button(appState.isRefreshing ? "Retrying" : "Try again") { Task { await appState.refreshAll() } }
                     .buttonStyle(.pill())
                     .disabled(appState.isRefreshing)
             }
@@ -197,9 +197,9 @@ struct ContextPicker: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            SectionLabel("How much it can keep in mind", trailing: "tokens")
+            SectionLabel("Conversation length", trailing: "")
             SegmentRow(
-                label: "How much it can keep in mind, in tokens",
+                label: "Conversation length",
                 options: ContextLengthOption.allCases, selection: $context, isMono: true
             ) { $0.label }
         }
@@ -218,7 +218,7 @@ struct ModelList<Trailing: View>: View {
             switch self {
             case .all: return "All"
             case .loaded: return "Loaded"
-            case .pictures: return "Can see pictures"
+            case .pictures: return "Image input"
             case .abliterated: return "Abliterated"
             }
         }
@@ -227,7 +227,7 @@ struct ModelList<Trailing: View>: View {
             switch self {
             case .all: return "Models on this Mac"
             case .loaded: return "Loaded models"
-            case .pictures: return "Models that can see pictures"
+            case .pictures: return "Models with image input"
             case .abliterated: return "Abliterated models"
             }
         }
@@ -284,7 +284,7 @@ struct ModelList<Trailing: View>: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Filter the models")
+                .accessibilityLabel("Filter models")
                 .accessibilityValue(filter.title)
                 Button {
                     isSearching.toggle()
@@ -297,11 +297,11 @@ struct ModelList<Trailing: View>: View {
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.row)
-                .accessibilityLabel(isSearching ? "Close the search" : "Search the models")
+                .accessibilityLabel(isSearching ? "Close search" : "Search models")
                 .padding(.trailing, -12)
             }
             if isSearching {
-                TextField("", text: $search, prompt: Text("Name, size or kind").foregroundStyle(HG.dim))
+                TextField("", text: $search, prompt: Text("Name, size, or type").foregroundStyle(HG.dim))
                     .type(.body)
                     .foregroundStyle(HG.ink)
                     .textInputAutocapitalization(.never)
@@ -310,7 +310,7 @@ struct ModelList<Trailing: View>: View {
                     .submitLabel(.done)
                     .frame(minHeight: 44)
                     .overlay(alignment: .top) { Rule() }
-                    .accessibilityLabel("Search the models")
+                    .accessibilityLabel("Search models")
             }
             let models = models
             ForEach(models) { model in
@@ -327,14 +327,14 @@ struct ModelList<Trailing: View>: View {
     }
 
     private var emptyText: String {
-        if !appState.models.isEmpty { return "No model matches." }
-        if appState.serverStatus?.lmStudioOnline == false { return "LM Studio is not open on your Mac." }
-        return "There is no model yet. Get one in LM Studio on your Mac."
+        if !appState.models.isEmpty { return "No matching models." }
+        if appState.serverStatus?.lmStudioOnline == false { return "LM Studio isn’t open on your Mac." }
+        return "No models on this Mac. Download one or add a model folder."
     }
 
     private var loadedNote: String {
         MemoryShare(status: appState.serverStatus, models: appState.models)?.isModelMostlyOnDisk == true
-            ? "Loaded, mostly on the disk now" : "Loaded"
+            ? "Loaded, mostly moved to disk" : "Loaded"
     }
 
     private func row(_ model: ModelInfo) -> some View {
@@ -416,13 +416,13 @@ struct ModelSheet: View {
                 if model.fitsInMemory {
                     Button(loadTitle) { choose(.load) }.buttonStyle(.pill())
                     if isForSession, !model.loaded {
-                        Button("Use it, load it later") { choose(.useWithoutLoading) }.buttonStyle(.pill(.outlined))
+                        Button("Use, load later") { choose(.useWithoutLoading) }.buttonStyle(.pill(.outlined))
                     } else {
                         Button("Cancel") { dismiss() }.buttonStyle(.pill(.outlined))
                     }
                 } else {
                     Button("Cancel") { dismiss() }.buttonStyle(.pill())
-                    Button(isForNew ? "Use it anyway" : "Load it anyway") { choose(.load) }.buttonStyle(.pill(.outlined))
+                    Button(isForNew ? "Use anyway" : "Load anyway") { choose(.load) }.buttonStyle(.pill(.outlined))
                 }
             }
             .padding(.top, 26)
@@ -437,7 +437,7 @@ struct ModelSheet: View {
     private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "") }
 
     private var title: String {
-        if !model.fitsInMemory { return "\(model.displayName) will not fit" }
+        if !model.fitsInMemory { return "\(model.displayName) won’t fit" }
         if model.loaded { return isForSession ? "Use \(model.displayName)?" : model.displayName }
         return "Load \(model.displayName)?"
     }
@@ -445,23 +445,23 @@ struct ModelSheet: View {
     private var text: String {
         if !model.fitsInMemory {
             let total = appState.serverStatus.map(\.memoryTotalGB) ?? 0
-            let has = total > 0 ? "It needs \(model.sizeText) and your \(mac) has \(MemoryWords.gigabytes(total))." : "It needs \(model.sizeText)."
-            return has + " Loading it can slow the whole Mac down or fail."
+            let has = total > 0 ? "This model needs \(model.sizeText). Your \(mac) has \(MemoryWords.gigabytes(total)) of memory." : "This model needs \(model.sizeText)."
+            return has + " Loading may slow down your Mac or fail."
         }
         if model.loaded {
             return isForSession
-                ? "It is loaded. This session goes on with it."
-                : "It is loaded. Loading it again changes how much it can keep in mind to \(context.label)."
+                ? "Already loaded. This session will use it."
+                : "Already loaded. Reloading sets conversation length to \(context.label)."
         }
         let others = appState.models.filter(\.loaded).map(\.displayName)
         let room = others.isEmpty ? "" : " \(others.formatted(.list(type: .and))) will be unloaded first to make room."
-        let size = model.sizeText.isEmpty ? "Your \(mac) does not say how large it is. It" : "It takes \(model.sizeText) and"
-        return "\(size) keeps \(context.label) tokens in mind.\(room)"
+        let size = model.sizeText.isEmpty ? "Your \(mac) didn’t report the size." : "This model uses \(model.sizeText)."
+        return "\(size) Conversation length is \(context.label).\(room)"
     }
 
     private var loadTitle: String {
-        guard model.loaded else { return isForSession ? "Load it and use it" : "Load it" }
-        return isForSession ? "Use it" : "Load it again"
+        guard model.loaded else { return isForSession ? "Load and use" : "Load" }
+        return isForSession ? "Use" : "Reload"
     }
 
     private var details: String {
@@ -547,9 +547,9 @@ struct LoadingScreen: View {
         let amount = LoadingPage.amount(load.progress, of: appState.models.first { $0.id == load.modelID })
         var note = (amount + room).trimmingCharacters(in: .whitespaces)
         if note.isEmpty { note = "This can take a minute." }
-        if !load.canStop, problem == nil { note += " You can leave, it goes on." }
+        if !load.canStop, problem == nil { note += " You can leave while it loads." }
         return LoadingPage(
-            title: problem == nil ? "Loading \(name)" : "\(name) did not load",
+            title: problem == nil ? "Loading \(name)" : "\(name) failed to load",
             note: note,
             progress: load.progress,
             problem: problem,

@@ -5,27 +5,35 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import aclosing
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import httpx
 from fastapi import WebSocket
 
+from . import conversation, instructions
 from .agents import LOCAL_AGENT, AgentCatalog
 from .agents.run import run_agent
 from .db import Database, utc_now
+from .drafts import DraftFollower
 from .git_work import GitProblem, name_copy, take_snapshot
-from .lmstudio import AccumulatedToolCall, LMStudioClient
+from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, StreamEvent
+from .localmodels import words as model_words
+from .localmodels.process import ConversationTooLong
 from .models import (
     Asked,
     UNNAMED_TITLES,
     title_for,
     ApprovalRequest,
     ChatMessage,
+    Instructions,
     LoadModelRequest,
     PlanStep,
     PlanStepStatus,
@@ -44,6 +52,7 @@ from .tools import (
     build_tool_preview,
     execute_tool_detailed,
     starts_programs,
+    text_of_file,
     validate_tool_arguments,
 )
 
@@ -55,6 +64,8 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_TURNS = 25
 # Longer than this, nobody should wait for a folder that is very large.
 MAX_SNAPSHOT_SECONDS = 8.0
+# A file of this size is about 100,000 tokens, more than most conversations can hold.
+MAX_HINT_BYTES = 400_000
 MAX_STEER_EXTENSION_TURNS = 2
 # How often in a row it is asked to go on after a reply with nothing in it.
 MAX_EMPTY_REPLIES = 2
@@ -129,19 +140,19 @@ _DRAFT_PATH_RE = re.compile(r'"path"\s*:\s*"((?:[^"\\]|\\.)+)"')
 def in_words(exc: BaseException) -> str:
     """What went wrong, never empty. Many network errors come without a text of their own."""
     if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
-        return "LM Studio could not be reached. Is its server running?"
+        return "Couldn’t reach LM Studio. Check that it’s running."
     if isinstance(exc, httpx.TimeoutException | TimeoutError) and not str(exc).strip():
-        return "LM Studio took too long to answer."
+        return "LM Studio timed out. Try again."
     if isinstance(exc, httpx.ReadError | httpx.RemoteProtocolError):
-        return "LM Studio ended the answer in the middle."
-    return str(exc).strip() or f"An error without a description ({type(exc).__name__})."
+        return "LM Studio disconnected mid-response. Try again."
+    return str(exc).strip() or f"Unexpected error ({type(exc).__name__})."
 
 
 def draft_words(tool: str, arguments: str, silent_for: float = 0.0) -> str:
     """What it is writing, from a tool call that is not finished yet."""
     if silent_for >= DRAFT_SILENT_AFTER and not arguments.strip():
         what = {"run_command": "a command", "write_file": "a file", "edit_file": "a change"}
-        return f"Writing {what.get(tool, 'the next step')}. LM Studio sends it when it is done"
+        return f"Writing {what.get(tool, 'the next step')}, LM Studio sends it when done"
     found = _DRAFT_PATH_RE.search(arguments)
     name = found.group(1).rsplit("/", 1)[-1] if found else ""
     if tool == "run_command":
@@ -171,6 +182,7 @@ class ResolveOutcome:
 
 
 def build_system_prompt(session: SessionSummary) -> str:
+    """For LM Studio. What our own engines get is in `conversation.py`."""
     strength = REASONING_STRENGTH_MAP.get(session.reasoning_effort, 32)
     mode_note = MODE_INSTRUCTIONS.get(session.agent_mode, MODE_INSTRUCTIONS["agent"])
     return (
@@ -186,6 +198,13 @@ def build_system_prompt(session: SessionSummary) -> str:
         "- Use edit_file for surgical changes, write_file for new or full files, and run_command for shell tasks.\n"
         "- Keep answers clear, concise, and grounded in actual tool outputs."
     )
+
+
+def _steady(before: float, measured: float) -> float:
+    """In steps. If it moved a little each time, the place where a long conversation is cut would
+    move too, and the model would have to read everything again."""
+    seen = min(3.0, max(0.7, math.ceil(measured * 10) / 10))
+    return seen if seen > before or seen < before - 0.2 else before
 
 
 def parse_atem_fallback_tool_calls(
@@ -363,6 +382,11 @@ class SessionBroadcaster:
         # Yield once so healthy local subscribers can flush promptly in FIFO order.
         await asyncio.sleep(0)
 
+    async def broadcast_all(self, event: dict[str, Any]) -> None:
+        """What concerns every open session, for example a model that is being fetched."""
+        for session_id in list(self._subscribers):
+            await self.broadcast(session_id, event)
+
     def close_all(self) -> None:
         for subs in list(self._subscribers.values()):
             for sub in list(subs.values()):
@@ -493,6 +517,8 @@ class _SessionRuntime:
     policy_revision: int = 0
     in_flight_commit: asyncio.Task[Any] | None = None
     steer_queue: list[QueuedSteer] = field(default_factory=list)
+    # How many tokens its conversation really has for each one that is estimated.
+    stretch: float = 1.0
 
 
 class AgentRunner:
@@ -795,21 +821,21 @@ class AgentRunner:
         expected_session_id: str | None = None,
     ) -> ResolveOutcome:
         if decision not in ("approve", "reject", "approve_session", "approve_always"):
-            return ResolveOutcome("invalid", f"Invalid approval decision: {decision}")
+            return ResolveOutcome("invalid", f"Invalid approval decision: {decision}.")
 
         record = await self.db.get_approval(approval_id)
         if record is None:
-            return ResolveOutcome("not_found", f"Approval not found: {approval_id}")
+            return ResolveOutcome("not_found", f"Approval not found: {approval_id}.")
         # It is only ever offered for commands.
         always = record["command"] if record["tool_name"] == "run_command" else None
         if decision == "approve_always" and (not always or self.keeper is None):
-            return ResolveOutcome("invalid", "Only a command can be allowed for good.")
+            return ResolveOutcome("invalid", "Only commands can be allowed permanently.")
 
         session_id = str(record["session_id"])
         if expected_session_id is not None and session_id != expected_session_id:
             return ResolveOutcome(
                 "conflict",
-                "Approval does not belong to this session.",
+                "Approval doesn’t belong to this session.",
             )
 
         rt = self._rt(session_id)
@@ -822,21 +848,21 @@ class AgentRunner:
             ):
                 return ResolveOutcome(
                     "conflict",
-                    f"Approval {approval_id} is no longer pending or active.",
+                    f"Approval {approval_id} is no longer waiting.",
                 )
 
             won = await self.db.claim_approval(approval_id, session_id, decision)
             if not won:
                 return ResolveOutcome(
                     "conflict",
-                    f"Approval {approval_id} was already resolved or cancelled.",
+                    f"Approval {approval_id} was already decided or canceled.",
                 )
 
             delivered = self.approvals.resolve_future(approval_id, decision)
             if not delivered:
                 return ResolveOutcome(
                     "conflict",
-                    f"Approval {approval_id} waiter is no longer active.",
+                    f"Approval {approval_id} is no longer waiting.",
                 )
 
             # It is only ever offered for changes of files.
@@ -860,18 +886,18 @@ class AgentRunner:
     ) -> ResolveOutcome:
         record = await self.db.get_question(question_id)
         if record is None:
-            return ResolveOutcome("not_found", f"Question not found: {question_id}")
+            return ResolveOutcome("not_found", f"Question not found: {question_id}.")
 
         session_id = str(record["session_id"])
         if expected_session_id is not None and session_id != expected_session_id:
             return ResolveOutcome(
                 "conflict",
-                "Question does not belong to this session.",
+                "Question doesn’t belong to this session.",
             )
 
         cleaned = answer.strip()
         if not cleaned:
-            return ResolveOutcome("invalid", "Answer must not be empty.")
+            return ResolveOutcome("invalid", "Answer can’t be empty.")
 
         allow_custom = bool(record["allow_custom"])
         try:
@@ -881,7 +907,7 @@ class AgentRunner:
         if not allow_custom and cleaned not in options:
             return ResolveOutcome(
                 "invalid",
-                "Answer must match one of the provided options.",
+                "Choose one of the listed options.",
             )
 
         rt = self._rt(session_id)
@@ -894,21 +920,21 @@ class AgentRunner:
             ):
                 return ResolveOutcome(
                     "conflict",
-                    f"Question {question_id} is no longer pending or active.",
+                    f"Question {question_id} is no longer waiting.",
                 )
 
             won = await self.db.claim_question(question_id, session_id, cleaned)
             if not won:
                 return ResolveOutcome(
                     "conflict",
-                    f"Question {question_id} was already answered or cancelled.",
+                    f"Question {question_id} was already answered or canceled.",
                 )
 
             delivered = self.questions.resolve_future(question_id, cleaned)
             if not delivered:
                 return ResolveOutcome(
                     "conflict",
-                    f"Question {question_id} waiter is no longer active.",
+                    f"Question {question_id} is no longer waiting.",
                 )
 
         return ResolveOutcome("ok")
@@ -917,12 +943,12 @@ class AgentRunner:
         self,
         session_id: str,
         model_id: str,
-        context_length: int = 32768,
+        context_length: int = 0,
     ) -> None:
         session = await self.db.get_session(session_id)
         if session is None:
             await self.broadcaster.broadcast(
-                session_id, {"type": "error", "message": "Session not found"}
+                session_id, {"type": "error", "message": "Session not found."}
             )
             return
 
@@ -934,7 +960,7 @@ class AgentRunner:
         except Exception as exc:
             await self.broadcaster.broadcast(
                 session_id,
-                {"type": "error", "message": f"Invalid load_model request: {exc}"},
+                {"type": "error", "message": f"Couldn’t load the model: {exc}"},
             )
             return
 
@@ -1008,7 +1034,7 @@ class AgentRunner:
         session = await self.db.get_session(session_id)
         if session is None:
             await self.broadcaster.broadcast(
-                session_id, {"type": "error", "message": "Session not found"}
+                session_id, {"type": "error", "message": "Session not found."}
             )
             return
 
@@ -1017,7 +1043,7 @@ class AgentRunner:
         if not cleaned and not cleaned_images:
             await self.broadcaster.broadcast(
                 session_id,
-                {"type": "error", "message": "Steering message must not be empty."},
+                {"type": "error", "message": "Message can’t be empty."},
             )
             return
 
@@ -1033,7 +1059,7 @@ class AgentRunner:
                     session_id,
                     {
                         "type": "error",
-                        "message": "Session is currently stopping; please retry shortly.",
+                        "message": "Session is stopping. Try again in a moment.",
                     },
                 )
                 return
@@ -1107,6 +1133,7 @@ class AgentRunner:
             rt.steer_queue.clear()
 
         applied: list[ChatMessage] = []
+        session = await self.db.get_session(session_id)
         for steer in pending:
             steer_msg = ChatMessage(
                 id=str(uuid.uuid4()),
@@ -1114,6 +1141,7 @@ class AgentRunner:
                 role="steer",
                 content=steer.content,
                 image_data_urls=list(steer.image_data_urls),
+                agent_mode=session.agent_mode if session else None,
                 created_at=utc_now(),
             )
             await self.db.add_message(steer_msg)
@@ -1151,6 +1179,30 @@ class AgentRunner:
         if self.keeper is not None:
             await self.keeper.noted(session.id, is_noted)
 
+    async def _new_instructions(self, session: SessionSummary) -> Instructions | None:
+        """What the project asks for, when the model does not know it yet or it has changed since."""
+        if session.agent_id != LOCAL_AGENT:
+            return None
+        now = await asyncio.to_thread(
+            instructions.of_project, session.workspace_path, session.copy_of,
+            room=self.lmstudio.context_in_use(session.context_length),
+        )
+        last = await self.db.last_instructions(session.id)
+        return None if now.text == (last.text if last else "") else now
+
+    async def _instructions_below(self, session: SessionSummary, path: str) -> str:
+        """What the folder of a file asks for, when it lies further down and the model reads or changes
+        something there for the first time."""
+        if not await asyncio.to_thread(instructions.below, session.workspace_path, path, lambda heading: False):
+            return ""
+        history = await self.db.list_messages(session.id)
+        known = [str(m["content"]) for m in self._write_out(session, history, is_vision=False, nudge=False)]
+
+        def is_told(heading: str) -> bool:
+            return any(heading in text and conversation.INSTRUCTIONS_BEGIN in text for text in known)
+
+        return await asyncio.to_thread(instructions.below, session.workspace_path, path, is_told)
+
     async def handle_user_message(
         self,
         session_id: str,
@@ -1169,7 +1221,7 @@ class AgentRunner:
                     session_id,
                     {
                         "type": "error",
-                        "message": "Session is currently stopping; please retry shortly.",
+                        "message": "Session is stopping. Try again in a moment.",
                     },
                 )
                 return
@@ -1180,7 +1232,7 @@ class AgentRunner:
                     session_id,
                     {
                         "type": "error",
-                        "message": "A response is already being generated for this session. Use steer to queue or interrupt.",
+                        "message": "This session is already working. Queue a message or interrupt the session.",
                     },
                 )
                 return
@@ -1201,7 +1253,7 @@ class AgentRunner:
                         rt.active_state = "idle"
                         rt.active_started_at = None
                 await self.broadcaster.broadcast(
-                    session_id, {"type": "error", "message": "Session not found"}
+                    session_id, {"type": "error", "message": "Session not found."}
                 )
                 return
             if self.keeper is not None:
@@ -1214,8 +1266,10 @@ class AgentRunner:
                 role="user",
                 content=content,
                 image_data_urls=cleaned_images,
+                agent_mode=session.agent_mode,
                 created_at=utc_now(),
                 asked=asked,
+                instructions=await self._new_instructions(session),
             )
             await self.db.add_message(user_msg)
 
@@ -1286,22 +1340,7 @@ class AgentRunner:
 
     @staticmethod
     def _estimate_group_tokens(group: list[dict[str, Any]]) -> int:
-        total = 0
-        for entry in group:
-            content = entry.get("content")
-            if isinstance(content, str):
-                total += max(1, len(content) // 4)
-            elif isinstance(content, list):
-                for part in content:
-                    if isinstance(part, dict):
-                        if part.get("type") == "text":
-                            total += max(1, len(str(part.get("text", ""))) // 4)
-                        elif part.get("type") == "image_url":
-                            total += 512
-            if "tool_calls" in entry:
-                total += max(1, len(json.dumps(entry["tool_calls"])) // 4)
-            total += 8
-        return total
+        return conversation.estimate(group)
 
     def _build_openai_messages(
         self,
@@ -1314,96 +1353,34 @@ class AgentRunner:
             "role": "system",
             "content": build_system_prompt(session),
         }
-        groups: list[list[dict[str, Any]]] = []
-
-        for msg in history:
-            if msg.role == "user":
-                if msg.image_data_urls and is_vision:
-                    parts: list[dict[str, Any]] = []
-                    if msg.content:
-                        parts.append({"type": "text", "text": msg.content})
-                    for url in msg.image_data_urls:
-                        parts.append({"type": "image_url", "image_url": {"url": url}})
-                    groups.append([{"role": "user", "content": parts}])
-                elif msg.image_data_urls and not is_vision:
-                    note = f"[Omitted {len(msg.image_data_urls)} image(s): active model does not support vision]"
-                    text = f"{msg.content}\n{note}".strip() if msg.content else note
-                    groups.append([{"role": "user", "content": text}])
-                else:
-                    groups.append([{"role": "user", "content": msg.content}])
-            elif msg.role == "steer":
-                steer_text = (
-                    f"[User steering update]: {msg.content}"
-                    if msg.content
-                    else "[User steering update]"
-                )
-                if msg.image_data_urls and is_vision:
-                    parts = [{"type": "text", "text": steer_text}]
-                    for url in msg.image_data_urls:
-                        parts.append({"type": "image_url", "image_url": {"url": url}})
-                    groups.append([{"role": "user", "content": parts}])
-                elif msg.image_data_urls and not is_vision:
-                    note = f"[Omitted {len(msg.image_data_urls)} image(s): active model does not support vision]"
-                    groups.append([{"role": "user", "content": f"{steer_text}\n{note}"}])
-                else:
-                    groups.append([{"role": "user", "content": steer_text}])
-            elif msg.role == "assistant":
-                # Skip failed empty assistant placeholders (M16).
-                if not msg.content and not msg.tool_calls:
-                    continue
-                group: list[dict[str, Any]] = []
-                entry: dict[str, Any] = {
-                    "role": "assistant",
-                    "content": msg.content,
-                }
-                if msg.tool_calls:
-                    entry["tool_calls"] = [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.name,
-                                "arguments": tc.arguments_json,
-                            },
-                        }
-                        for tc in msg.tool_calls
-                    ]
-                group.append(entry)
-                for tc in msg.tool_calls:
-                    group.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "content": tc.output
-                            if tc.output is not None
-                            else f"Status: {tc.status}",
-                        }
-                    )
-                groups.append(group)
-            elif msg.role == "tool":
-                groups.append([{"role": "tool", "content": msg.content}])
+        groups = conversation.groups_of(history, is_vision=is_vision)
 
         # Budget history against session.context_length, trimming oldest complete groups (M16).
-        ctx_limit = max(1024, int(session.context_length or 32768))
+        ctx_limit = max(1024, int(session.context_length or DEFAULT_CONTEXT))
         reserve = max(512, min(4096, ctx_limit // 4))
         system_tokens = self._estimate_group_tokens([system_msg])
         available = max(256, ctx_limit - reserve - system_tokens)
+        first = conversation.first_that_fits(groups, available)
+        if first and (told := conversation.last_told(history)):
+            # It was said with a message that is cut off now.
+            system_msg["content"] += f"\n\n{conversation.as_told(told)}"
+            first = conversation.first_that_fits(groups, max(256, available - len(told.text) // 4))
+        return [system_msg, *(entry for group in groups[first:] for entry in group)]
 
-        # Cut in big pieces and at the same place for many steps. A cut that moves with every
-        # step changes the beginning each time, and the model has to read everything anew.
-        costs = [self._estimate_group_tokens(group) for group in groups]
-        piece = max(1, available * 2 // 5)
-        over = sum(costs) - available
-        to_drop = -(-over // piece) * piece if over > 0 else 0
-        first = 0
-        while to_drop > 0 and first < len(groups) - 1:
-            to_drop -= costs[first]
-            first += 1
-
-        result: list[dict[str, Any]] = [system_msg]
-        for group in groups[first:]:
-            result.extend(group)
-        return result
+    def _write_out(
+        self, session: SessionSummary, history: list[ChatMessage], *, is_vision: bool, nudge: bool
+    ) -> list[dict[str, Any]]:
+        """The conversation as the model reads it, as long as there is room for."""
+        room = self.lmstudio.context_in_use(session.context_length)
+        if self.lmstudio.is_ours(session.model_id):
+            messages = conversation.write_out(
+                session, history, modes=MODE_INSTRUCTIONS, room=room,
+                stretch=self._rt(session.id).stretch, is_vision=is_vision,
+            )
+        else:
+            session = session.model_copy(update={"context_length": room})
+            messages = self._build_openai_messages(session, history, is_vision=is_vision)
+        return [*messages, {"role": "user", "content": EMPTY_REPLY_NUDGE}] if nudge else messages
 
     async def _ensure_model_loaded(self, session: SessionSummary) -> None:
         model_id = session.model_id
@@ -1426,27 +1403,101 @@ class AgentRunner:
 
         if not is_loaded:
             await self._set_status_and_broadcast(
-                session.id,
-                "loading_model",
-                f"Loading {model_id}...",
+                session.id, "loading_model", model_words.loading_into_memory(0)
             )
 
             async def _on_progress(progress: float, detail: str) -> None:
-                await self.broadcaster.broadcast(
-                    session.id,
-                    {
-                        "type": "model_load_progress",
-                        "model_id": model_id,
-                        "progress": round(float(progress), 4),
-                        "detail": detail,
-                    },
-                )
+                await self._tell_loading(session, progress, detail)
 
             await self.lmstudio.load_model_streaming(
                 model_id,
                 context_length=ctx_len,
                 progress_cb=_on_progress,
             )
+
+    async def _tell_loading(self, session: SessionSummary, share: float, detail: str) -> None:
+        await self.broadcaster.broadcast(
+            session.id,
+            {
+                "type": "model_load_progress",
+                "model_id": session.model_id,
+                "progress": round(float(share), 4),
+                "detail": detail,
+            },
+        )
+
+    async def _tell_before_words(self, session: SessionSummary, event: StreamEvent) -> None:
+        """Everything between a message and the first word of the answer."""
+        if event.kind == "waiting":
+            await self._set_status_and_broadcast(
+                session.id, "thinking", model_words.WAITING_FOR_TURN
+            )
+            return
+        share = event.figures["progress"]
+        if event.kind == "loading":
+            detail = model_words.loading_into_memory(share)
+            await self._set_status_and_broadcast(session.id, "loading_model", detail)
+            await self._tell_loading(session, share, detail)
+            return
+        await self.broadcaster.broadcast(session.id, {"type": "model_reading", **event.figures})
+        # What is read in a moment would only flicker.
+        if event.figures["total"] >= LONG_PROMPT_TOKENS or (event.figures["seconds_left"] or 0) > 3:
+            detail = model_words.reading(share) if share < 1 else "Thinking"
+            await self._set_status_and_broadcast(session.id, "thinking", detail)
+
+    async def _events_of(
+        self, session: SessionSummary, write_out: Callable[[], list[dict[str, Any]]]
+    ) -> AsyncIterator[StreamEvent]:
+        """What the model sends. `write_out` gives the conversation as it should read it."""
+        if not self.lmstudio.is_ours(session.model_id):
+            answer = self.lmstudio.stream_chat_completion(
+                model_id=session.model_id, messages=write_out(), tools=TOOL_DEFINITIONS
+            )
+            async with aclosing(answer) as events:  # type: ignore[type-var]
+                async for event in events:
+                    yield event
+            return
+        rt, estimated = self._rt(session.id), 1
+
+        def write() -> list[dict[str, Any]]:
+            nonlocal estimated
+            messages = write_out()
+            estimated = max(1, conversation.estimate(messages))
+            return messages
+
+        for is_last_try in (False, True):
+            answer = self.lmstudio.stream_chat_completion(
+                model_id=session.model_id, messages=write, tools=TOOL_DEFINITIONS,
+                conversation=session.id, effort=session.reasoning_effort,
+                context_length=session.context_length,
+            )
+            try:
+                async with aclosing(answer) as events:  # type: ignore[type-var]
+                    async for event in events:
+                        if event.kind == "speed" and estimated > 1000:
+                            real = event.figures["kept"] + event.figures["read"]
+                            rt.stretch = _steady(rt.stretch, real / estimated)
+                        yield event
+                return
+            except ConversationTooLong as exc:
+                # The estimate was too low. Now the real figure is known.
+                if is_last_try or not exc.used:
+                    raise
+                rt.stretch = _steady(rt.stretch, exc.used / estimated)
+
+    def _read_ahead(
+        self, session: SessionSummary, history: list[ChatMessage], is_vision: bool
+    ) -> None:
+        """Lets the model read the conversation as it will be when the next message comes."""
+        coming = ChatMessage(
+            id="", session_id=session.id, role="user", content=".",
+            agent_mode=session.agent_mode, created_at=utc_now(),
+        )
+        self.lmstudio.prepare(
+            model_id=session.model_id, tools=TOOL_DEFINITIONS, conversation=session.id,
+            effort=session.reasoning_effort,
+            messages=self._write_out(session, [*history, coming], is_vision=is_vision, nudge=False),
+        )
 
     async def _run_cancellable_step(
         self, session_id: str, run_id: str, coro: Any
@@ -1498,7 +1549,7 @@ class AgentRunner:
         self,
         *,
         session: SessionSummary,
-        openai_messages: list[dict[str, Any]],
+        write_out: Callable[[], list[dict[str, Any]]],
         assistant_msg: ChatMessage,
     ) -> StepResult:
         finish_reason: str | None = None
@@ -1510,6 +1561,18 @@ class AgentRunner:
         reasoning_ended_mono: float | None = None
         draft: StreamEvent | None = None
         draft_mono = 0.0
+        follower = DraftFollower()
+        hinted = -1
+
+        async def tell_draft(events: list[dict[str, Any]]) -> None:
+            nonlocal hinted
+            for told in events:
+                if told["call"] != hinted and told["path"]:
+                    hinted = told["call"]
+                    await self._hint(session, told["path"])
+                await self.broadcaster.broadcast(
+                    session.id, {**told, "message_id": assistant_msg.id}
+                )
 
         async def tell_what_it_writes() -> None:
             told: str | None = None
@@ -1528,12 +1591,15 @@ class AgentRunner:
 
         teller = asyncio.create_task(tell_what_it_writes())
         try:
-            async for event in self.lmstudio.stream_chat_completion(
-                model_id=session.model_id,
-                messages=openai_messages,
-                tools=TOOL_DEFINITIONS,
-            ):
-                if event.kind == "reasoning_delta":
+            async for event in self._events_of(session, write_out):
+                if event.kind in ("waiting", "loading", "reading"):
+                    await self._tell_before_words(session, event)
+                elif event.kind == "speed":
+                    await self.broadcaster.broadcast(
+                        session.id,
+                        {"type": "model_speed", "message_id": assistant_msg.id, **event.figures},
+                    )
+                elif event.kind == "reasoning_delta":
                     if event.text and reasoning_started_mono is None:
                         reasoning_started_mono = time.monotonic()
                         await self._set_status_and_broadcast(session.id, "thinking", "Thinking")
@@ -1575,7 +1641,9 @@ class AgentRunner:
                     if reasoning_started_mono is not None and reasoning_ended_mono is None:
                         reasoning_ended_mono = time.monotonic()
                     draft, draft_mono = event, time.monotonic()
+                    await tell_draft(follower.feed(event.tool_name, event.text))
                 elif event.kind == "tool_calls":
+                    await tell_draft(follower.rest())
                     if (
                         event.tool_calls
                         and reasoning_started_mono is not None
@@ -1600,6 +1668,17 @@ class AgentRunner:
 
         return StepResult(accumulated_calls, finish_reason)
 
+    async def _hint(self, session: SessionSummary, path: str) -> None:
+        """A model that changes a file mostly repeats what is in it. An engine that knows the file
+        can guess that, and is faster."""
+        if not self.lmstudio.is_ours(session.model_id):
+            return
+        try:
+            text = await asyncio.to_thread(text_of_file, session.workspace_path, path, MAX_HINT_BYTES)
+        except (OSError, ValueError):
+            return  # A new file, or none that is text.
+        self.lmstudio.hint(session.id, path, text)
+
     async def _run_loop(self, session_id: str, run_id: str) -> None:
         rt = self._rt(session_id)
         current_assistant: ChatMessage | None = None
@@ -1622,17 +1701,21 @@ class AgentRunner:
                 if session is None:
                     return
 
-                await self._ensure_model_loaded(session)
+                # Our own engines load a model by themselves, when it is this session's turn.
+                await self.lmstudio.look_for(session.model_id)
+                is_ours = self.lmstudio.is_ours(session.model_id)
+                if not is_ours:
+                    await self._ensure_model_loaded(session)
                 is_vision = await self._is_model_vision_capable(session.model_id)
 
                 history = await self.db.list_messages(session_id)
-                openai_messages = self._build_openai_messages(
-                    session, history, is_vision=is_vision
+                write_out = partial(
+                    self._write_out, session, history,
+                    is_vision=is_vision, nudge=bool(empty_replies),
                 )
-                if empty_replies:
-                    openai_messages.append({"role": "user", "content": EMPTY_REPLY_NUDGE})
 
-                tokens = self._estimate_group_tokens(openai_messages)
+                # Our own engines say how far they are with reading, LM Studio does not.
+                tokens = 0 if is_ours else self._estimate_group_tokens(write_out())
                 await self._set_status_and_broadcast(
                     session_id,
                     "thinking",
@@ -1662,7 +1745,7 @@ class AgentRunner:
                     run_id,
                     self._stream_llm_step(
                         session=session,
-                        openai_messages=openai_messages,
+                        write_out=write_out,
                         assistant_msg=assistant_msg,
                     ),
                 )
@@ -1755,6 +1838,8 @@ class AgentRunner:
                             "last_run": last_run,
                         },
                     )
+                    if is_ours:
+                        self._read_ahead(session, [*history, assistant_msg], is_vision)
                     return
 
                 empty_replies = 0
@@ -1852,7 +1937,12 @@ class AgentRunner:
                             session_id,
                             {
                                 "type": "error",
-                                "message": "Reached maximum tool turns; queued steering update could not be applied.",
+                                "message": "Reached the turn limit. "
+                                + (
+                                    "Your queued message wasn’t sent."
+                                    if len(leftover_steers) == 1
+                                    else f"Your {len(leftover_steers)} queued messages weren’t sent."
+                                ),
                             },
                         )
                     await self.broadcaster.broadcast(
@@ -1860,7 +1950,7 @@ class AgentRunner:
                         {
                             "type": "status",
                             "state": "idle",
-                            "detail": "Reached maximum tool turns",
+                            "detail": "Reached the turn limit",
                             "started_at": None,
                             "last_run": last_run,
                         },
@@ -2414,6 +2504,9 @@ class AgentRunner:
 
             tc.status = "error" if exec_res.is_error else "completed"
             tc.output = exec_res.output
+            if tc.name in ("read_file", "edit_file", "write_file") and not exec_res.is_error:
+                if told := await self._instructions_below(session, str(arguments.get("path") or "")):
+                    tc.output += f"\n\n{told}"
         except FilePreimageMismatchError as exc:
             tc.status = "error"
             tc.output = f"Error: {exc}"

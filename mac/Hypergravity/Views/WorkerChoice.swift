@@ -1,19 +1,32 @@
 import SwiftUI
 
-/// Who works: a model on this Mac, or Claude Code, Codex or Antigravity with one of theirs.
+/// Who works: a model on this Mac, or Claude Code, Codex or Antigravity with one of theirs, how
+/// long it thinks and how much it can keep in mind.
 struct WorkerChoice: View {
     @Environment(AppModel.self) private var app
 
     let worker: Worker?
     /// While it works, only a model of the same agent can take over.
     var isWorking = false
+    @Binding var effort: ReasoningEffort
+    @Binding var context: Int
     let onChoose: (Worker) -> Void
 
     var body: some View {
         ChoiceButton(title: worker.map(app.name) ?? "No model", short: worker.flatMap { $0.shortName(models: app.models, agents: app.agents) }, label: "Model", width: 400) { close in
-            WorkerList(worker: worker, isWorking: isWorking, close: close) { chosen in
-                onChoose(chosen)
-                close()
+            VStack(alignment: .leading, spacing: 20) {
+                WorkerList(worker: worker, isWorking: isWorking, close: close) { chosen in
+                    onChoose(chosen)
+                    close()
+                }
+                if worker?.takesEffort(agents: app.agents) ?? true {
+                    VStack(alignment: .leading, spacing: 8) {
+                        MacLabel("Thinking effort")
+                        SegmentRow(label: "Thinking effort", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
+                    }
+                }
+                // The other agents look after their own memory.
+                if worker?.isLocal ?? true { ContextChoice(context: $context) }
             }
         }
     }
@@ -36,13 +49,13 @@ private struct WorkerList: View {
         VStack(alignment: .leading, spacing: 10) {
             if !app.agents.isEmpty {
                 SegmentRow(
-                    label: "Who works",
+                    label: "Agent",
                     options: [Worker.local] + app.agents.map(\.id),
                     selection: Binding(get: { place }, set: { shown = $0 })
                 ) { id in id == Worker.local ? "This Mac" : AgentInfo.name(of: id, in: app.agents) }
             }
             if isWorking, place != worker?.agentID {
-                Text("Another agent can take over once the work that is under way has ended.")
+                Text("You can switch agents after this work finishes.")
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -56,12 +69,13 @@ private struct WorkerList: View {
             }
             .disabled(isWorking && place != worker?.agentID)
         }
+        .task { await app.watchAgents() }
     }
 
     @ViewBuilder
     private var local: some View {
         if app.models.isEmpty {
-            Text("LM Studio has no models here yet.").type(.macRow).foregroundStyle(HG.muted)
+            Text("No models on this Mac. Download one or add a model folder.").type(.macRow).foregroundStyle(HG.muted)
         } else {
             ScrollView {
                 VStack(spacing: 0) {
@@ -69,7 +83,7 @@ private struct WorkerList: View {
                         MacChoiceRow(
                             title: model.displayName,
                             note: !model.loaded ? model.fitText
-                                : app.memory?.isModelMostlyOnDisk == true ? "Loaded, but the first answer takes longer" : "Loaded, ready at once",
+                                : app.memory?.isModelMostlyOnDisk == true ? "Loaded, first reply takes longer" : "Loaded, ready now",
                             isOn: worker?.isLocal == true && model.id == worker?.modelID,
                             trailing: model.sizeText,
                             hasRule: model.id != app.models.first?.id
@@ -78,7 +92,7 @@ private struct WorkerList: View {
                     }
                 }
             }
-            .frame(maxHeight: 320)
+            .frame(maxHeight: 280)
             .scrollBounceBehavior(.basedOnSize)
         }
         if !window.isSingle {
@@ -100,28 +114,14 @@ private struct AgentModels: View {
     let worker: Worker?
     let onChoose: (Worker) -> Void
 
-    @State private var isLooking = false
-
     var body: some View {
-        if let problem = agent.problem {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(problem)
-                    .type(.macBody)
-                    .foregroundStyle(HG.ink)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                if agent.state != .checking {
-                    Button(isLooking ? "Looking" : "Look again") {
-                        isLooking = true
-                        Task {
-                            await app.lookForAgents()
-                            isLooking = false
-                        }
-                    }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .disabled(isLooking)
-                }
-            }
+        if agent.state != .ready {
+            AgentSetup(
+                agent: agent,
+                signIn: { await app.signIn(to: agent.id) },
+                stop: { await app.stopSigningIn(to: agent.id) },
+                lookAgain: { await app.lookForAgents() }
+            )
             .padding(.vertical, 8)
         } else {
             ScrollView {
@@ -129,19 +129,20 @@ private struct AgentModels: View {
                     ForEach(agent.models) { model in
                         MacChoiceRow(
                             title: model.name,
-                            note: model.id == agent.defaultModel && model.id != Worker.anyModel ? "Its first choice" : nil,
+                            note: model.id == agent.defaultModel && model.id != Worker.anyModel ? "Default" : nil,
                             isOn: worker.map { agent.uses(model, for: $0) } ?? false,
                             hasRule: model.id != agent.models.first?.id
                         ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
                     }
                 }
             }
-            .frame(maxHeight: 320)
+            .frame(maxHeight: 280)
             .scrollBounceBehavior(.basedOnSize)
             Rule()
             VStack(alignment: .leading, spacing: 4) {
                 Text(AgentInfo.note(agent.name))
                 ForEach(agent.usage, id: \.name) { usage in Text(usage.words()).foregroundStyle(HG.ink) }
+                ForEach(agent.notes, id: \.self) { note in Text.marked(note, code: Sized.mono, HG.muted) }
             }
             .type(.macNote)
             .foregroundStyle(HG.muted)

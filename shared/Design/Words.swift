@@ -16,11 +16,11 @@ enum MemoryWords {
     /// the whole Mac is short of memory.
     static func note(status: ServerStatus?, share: MemoryShare?) -> String? {
         if let share, share.isModelMostlyOnDisk {
-            return "The model is loaded, but \(number(share.modelOnDisk)) of its \(gigabytes(share.model + share.modelOnDisk)) "
-                + "were moved to the disk while nobody used it. The first answer takes longer."
+            return "The model is loaded, but macOS moved \(number(share.modelOnDisk)) of its \(gigabytes(share.model + share.modelOnDisk)) "
+                + "to disk while unused. The first reply takes longer."
         }
         guard let swap = status?.swapUsedGB, swap >= 1 else { return nil }
-        return "Memory is short. \(gigabytes(swap)) of it is on the disk."
+        return "Low memory. macOS moved \(gigabytes(swap)) to disk."
     }
 }
 
@@ -33,9 +33,9 @@ extension ModelInfo {
     /// One line on whether it can be used here.
     var fitText: String {
         // Without a size nobody can tell.
-        if sizeBytes <= 0 { return isVision ? "Size unknown, can see pictures" : "Size unknown" }
+        if sizeBytes <= 0 { return isVision ? "Size unknown, supports images" : "Size unknown" }
         if !fitsInMemory { return "Too large for this Mac" }
-        return isVision ? "Fits, can see pictures" : "Fits"
+        return isVision ? "Fits, supports images" : "Fits"
     }
 }
 
@@ -43,10 +43,10 @@ extension ModelInfo {
 
 /// Choices that are named the same on the Mac and on the phone.
 enum ChoiceWords {
-    static let approvesEdits = "Approve file edits"
-    static let approvesEditsNote = "It changes files without asking. Before commands it still asks, except in Auto."
-    static let ownCopy = "Work in a copy of its own"
-    static let ownCopyNote = "A second folder with its own Git branch. Your files stay as they are until you merge."
+    static let approvesEdits = "Edit files without asking"
+    static let approvesEditsNote = "Edits files without asking. Still asks before running commands, except in Auto mode."
+    static let ownCopy = "Work in a separate copy"
+    static let ownCopyNote = "Uses a separate folder and Git branch. Your files stay untouched until you merge."
 }
 
 /// Choices for a session that the Mac has not confirmed yet.
@@ -100,12 +100,14 @@ struct PendingChanges: Sendable {
 
 extension AgentMode {
     /// What it does on its own and what it asks for first.
-    var explanation: String {
+    ///
+    /// - Parameter asksForFiles: off when changes to files need no answer.
+    func explanation(asksForFiles: Bool = true) -> String {
         switch self {
-        case .ask: return "It reads your files and answers. It changes nothing."
-        case .plan: return "It reads your files and writes a plan. It changes nothing."
-        case .agent: return "It reads on its own. It asks before it changes a file or runs a command."
-        case .auto: return "It changes files and runs commands without asking you first."
+        case .ask: return Copy.Freely.ask
+        case .plan: return Copy.Freely.plan
+        case .agent: return asksForFiles ? Copy.Freely.agent : Copy.Freely.agentWithFiles
+        case .auto: return Copy.Freely.auto
         }
     }
 }
@@ -113,36 +115,36 @@ extension AgentMode {
 extension SandboxPolicy {
     var title: String {
         switch self {
-        case .workspace: return "Inside the folder"
+        case .workspace: return "This folder only"
         case .readOnly: return "Nowhere"
-        case .unrestricted: return "Anywhere on the Mac"
+        case .unrestricted: return "Anywhere on this Mac"
         }
     }
 
     var note: String {
         switch self {
-        case .workspace: return "And the usual build caches"
-        case .readOnly: return "Commands can look, not write"
-        case .unrestricted: return "Needed for Xcode, Docker and Homebrew"
+        case .workspace: return "Plus standard build caches"
+        case .readOnly: return "Commands can read, not write"
+        case .unrestricted: return "Needed for Xcode, Docker, and Homebrew"
         }
     }
 
     /// For a line that sums up several choices.
     var summary: String {
         switch self {
-        case .workspace: return "Shell inside the folder"
-        case .readOnly: return "Shell can only look"
-        case .unrestricted: return "Shell anywhere on the Mac"
+        case .workspace: return "Shell in this folder"
+        case .readOnly: return "Shell can only read"
+        case .unrestricted: return "Shell anywhere on this Mac"
         }
     }
 
     /// What still holds when it works without asking.
     var autoNotice: String {
-        let start = "In Auto it edits files and runs commands on your Mac without asking you first. "
+        let start = "In Auto mode, the agent edits files and runs commands on your Mac without asking. "
         switch self {
-        case .workspace: return start + "Shell commands can only write inside this folder, temporary folders and build caches:"
-        case .readOnly: return start + "Shell commands still can't write anywhere. It works in this folder:"
-        case .unrestricted: return start + "Shell commands can write anywhere on the Mac, not only in this folder:"
+        case .workspace: return start + "Shell commands can only write in this folder, temporary folders, and build caches:"
+        case .readOnly: return start + "Shell commands still can’t write anywhere. The agent works in this folder:"
+        case .unrestricted: return start + "Shell commands can write anywhere on your Mac, not just in this folder:"
         }
     }
 }
@@ -178,11 +180,11 @@ enum PathWords {
 
 enum MacWords {
     /// The switch in the Mac app, named the same on the phone.
-    static let opensAtStart = "Open when the Mac starts"
+    static let opensAtStart = "Open at login"
     /// Before someone has logged in, macOS opens nothing.
-    static let opensAtStartNote = "Ready for your phone once you have logged in."
-    static let staysInMenuBar = "Stay in the menu bar"
-    static let staysInMenuBarNote = "Close the window and it keeps working there while you use your phone."
+    static let opensAtStartNote = "Ready for your phone once you log in."
+    static let staysInMenuBar = "Stay in menu bar"
+    static let staysInMenuBarNote = "Keeps working in the menu bar for your phone when the window closes."
 
     /// What sort of Mac it is, from its name on the network. The name itself is often long and
     /// may carry a person's name.
@@ -286,5 +288,19 @@ enum DurationFormatter {
     /// For VoiceOver, which would read a clock as a time of day.
     static func spoken(seconds: Double) -> String {
         Duration.seconds(Int(max(0, seconds))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+    }
+}
+
+extension String {
+    /// As much of a name as fits beside other words. It ends after a word wherever that leaves
+    /// at least half of it.
+    func cut(to limit: Int) -> String {
+        guard count > limit else { return self }
+        var start = prefix(limit)
+        if self[start.endIndex].isLetter || self[start.endIndex].isNumber, let space = start.lastIndex(of: " "),
+           start.distance(from: start.startIndex, to: space) * 2 >= limit {
+            start = start[..<space]
+        }
+        return start.trimmingCharacters(in: .whitespaces.union(.punctuationCharacters)) + "…"
     }
 }

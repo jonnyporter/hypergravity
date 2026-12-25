@@ -49,10 +49,10 @@ struct MemoryShare: Equatable, Sendable {
 
     var spoken: String {
         let model = isModelKnown
-            ? "\(MemoryWords.gigabytes(model)) of \(MemoryWords.gigabytes(total)) in use by the model"
-            : "The model's part of \(MemoryWords.gigabytes(total)) is not known"
-        let disk = isModelMostlyOnDisk ? ", \(MemoryWords.gigabytes(modelOnDisk)) of it moved to the disk" : ""
-        return model + disk + ", \(MemoryWords.gigabytes(apps)) by apps, \(MemoryWords.gigabytes(free)) free"
+            ? "\(MemoryWords.gigabytes(model)) of \(MemoryWords.gigabytes(total)) used by model"
+            : "Model share of \(MemoryWords.gigabytes(total)) unknown"
+        let disk = isModelMostlyOnDisk ? ", \(MemoryWords.gigabytes(modelOnDisk)) of the model moved to disk" : ""
+        return model + disk + ", \(MemoryWords.gigabytes(apps)) used by apps, \(MemoryWords.gigabytes(free)) free"
     }
 }
 
@@ -140,12 +140,13 @@ struct LoadingHole: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let lineWidth: CGFloat = 5
-    private let dotSize: CGFloat = 18
+    private var isSmall: Bool { size < 110 }
+    private var lineWidth: CGFloat { isSmall ? 3 : 5 }
+    private var dotSize: CGFloat { isSmall ? 9 : 18 }
 
     var body: some View {
         ZStack {
-            BlackHoleView(state: .loading, size: size - 28, framing: .ring, touch: touch, isCovered: isCovered)
+            BlackHoleView(state: .loading, size: size - (isSmall ? 14 : 28), framing: .ring, touch: touch, isCovered: isCovered)
                 .opacity(0.7)
             if let progress {
                 let done = min(max(progress, 0), 1)

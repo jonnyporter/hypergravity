@@ -281,7 +281,7 @@ struct TranscriptTests {
         #expect(try last([cut], .runningTool).isRunning)
         let stopped = try last([cut], .idle)
         #expect(!stopped.isRunning)
-        #expect(StepWords.describe(stopped).plain == "Did not finish swift test, stopped")
+        #expect(StepWords.describe(stopped).plain == "Didn’t finish swift test, stopped")
         // The next run is under way, this step belongs to one that broke off.
         let newer = makeMessage(id: "m2", role: .assistant, content: "Again.")
         #expect(try !last([cut, newer], .streaming).isRunning)
@@ -408,7 +408,7 @@ struct PlanProgressTests {
 
         #expect(progress.position == 5)
         #expect(progress.count == "5 of 5")
-        #expect(progress.title == "The plan is done")
+        #expect(progress.title == "Plan done")
     }
 
     @Test func finishedPlanWithAFailedStepNotesNotEverythingWorked() throws {
@@ -421,7 +421,7 @@ struct PlanProgressTests {
 
         #expect(progress.position == 2)
         #expect(progress.count == "2 of 2")
-        #expect(progress.title == "The plan is over, not everything worked")
+        #expect(progress.title == "Plan failed to complete")
     }
 
     @Test func focusWithoutStepsUsesTheFocusAndHasNoCount() throws {
@@ -591,5 +591,31 @@ struct ApprovalTextTests {
         )
 
         #expect(ApprovalText(approval).canApproveFromCard(approval))
+    }
+}
+
+struct SaidTextTests {
+    typealias Part = SaidText.Part
+
+    @Test func plainWordsStayAsTheyWereWritten() {
+        for text in ["Add tests.\n\nStart with dates.", "  indented", "", "one `mark"] {
+            #expect(SaidText.parts(text) == [Part(text: text)])
+        }
+    }
+
+    @Test func codeBetweenFencesStandsWithoutThem() {
+        let text = "These checks failed:\n\n- `pytest`: 1 of 12 failed\n\n```\ntest_feet\n  5.89 != 6.04\n```\n\nFind out why."
+        #expect(SaidText.parts(text) == [
+            Part(text: "These checks failed:\n\n- `pytest`: 1 of 12 failed"),
+            Part(text: "test_feet\n  5.89 != 6.04", isCode: true),
+            Part(text: "Find out why."),
+        ])
+        #expect(SaidText.parts("```swift\nlet a = 1\n```") == [Part(text: "let a = 1", isCode: true)])
+    }
+
+    /// Nothing that somebody wrote may get lost.
+    @Test func aFenceThatNeverClosesIsOnlyText() {
+        let text = "Look:\n```\nlet a = 1"
+        #expect(SaidText.parts(text) == [Part(text: text)])
     }
 }

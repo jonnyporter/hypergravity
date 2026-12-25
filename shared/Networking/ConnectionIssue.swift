@@ -62,7 +62,7 @@ enum ConnectionIssue: Equatable, Sendable {
                     onLocalNetwork: hasLocalLink
                 )
             }
-        case .notConfigured, .invalidURL, .forbidden, .serverError, .decodingError:
+        case .notConfigured, .invalidURL, .forbidden, .serverError, .refused, .decodingError:
             return nil
         }
     }
@@ -70,29 +70,29 @@ enum ConnectionIssue: Equatable, Sendable {
     var title: String {
         switch self {
         case .offline: return "This device is offline"
-        case let .needsLocalNetwork(macName): return "Can't reach your \(MacWords.kind(macName)) from here"
-        case let .macUnreachable(macName, _, _, _): return "Can't reach your \(MacWords.kind(macName))"
-        case let .identityMismatch(macName): return "That is not your \(MacWords.kind(macName))"
-        case .unauthorized: return "The pairing is no longer valid"
+        case let .needsLocalNetwork(macName): return "Can’t reach your \(MacWords.kind(macName)) from here"
+        case let .macUnreachable(macName, _, _, _): return "Can’t reach your \(MacWords.kind(macName))"
+        case let .identityMismatch(macName): return "Can’t verify your \(MacWords.kind(macName))"
+        case .unauthorized: return "Pairing no longer valid"
         }
     }
 
     var message: String {
         switch self {
         case .offline:
-            return "It connects again by itself once there is a network."
+            return "Reconnects automatically when a network is available."
         case .needsLocalNetwork:
-            return "This pairing works only on your Wi-Fi at home. Scan the code on your Mac again to use it from anywhere."
+            return "This pairing only works on the same Wi-Fi network. Scan the code on your Mac to connect from anywhere."
         case let .macUnreachable(_, hasRemoteRoute, _, onLocalNetwork):
             let why = !onLocalNetwork || hasRemoteRoute
-                ? "It may be asleep, or Hypergravity is not open on it."
-                : "It may be asleep or off your Wi-Fi, or Hypergravity is not open on it."
+                ? "Your Mac may be asleep, or Hypergravity isn’t open."
+                : "Your Mac may be asleep or off Wi-Fi, or Hypergravity isn’t open."
             // Nobody listens on the Mac then, so the phone can't start it.
-            return why + " Turn on \"\(MacWords.opensAtStart)\" there, and it is back after every restart."
+            return why + " Turn on “\(MacWords.opensAtStart)” on your Mac so it opens after restarts."
         case .identityMismatch:
-            return "Another computer answered at the saved address, so the key was not sent. If you set up Hypergravity on your Mac again, pair it again."
+            return "Another computer answered at the saved address, so your key wasn’t sent. If you set up Hypergravity on your Mac again, pair again."
         case .unauthorized:
-            return "Your Mac does not accept the key any more. Scan the code on it to pair again."
+            return "Your Mac no longer accepts this pairing key. Scan the code on your Mac to pair again."
         }
     }
 
@@ -105,7 +105,7 @@ enum ConnectionIssue: Equatable, Sendable {
     }
 
     var pairingActionTitle: String {
-        if case .needsLocalNetwork = self { return "Scan the code" }
+        if case .needsLocalNetwork = self { return "Scan code" }
         return "Pair again"
     }
 }

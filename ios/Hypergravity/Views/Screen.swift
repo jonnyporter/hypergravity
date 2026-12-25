@@ -1,10 +1,5 @@
 import SwiftUI
 
-extension EnvironmentValues {
-    /// Between the last button and the bottom safe area. Phones without a home bar need more.
-    @Entry var bottomSpace: CGFloat = Space.bottom
-}
-
 /// The line at the top of every screen but the first: back, a title, something short at the
 /// right.
 struct ScreenHead<Trailing: View>: View {
@@ -102,11 +97,6 @@ extension ScreenPage where Bottom == EmptyView {
     init(@ViewBuilder content: () -> Content) {
         self.init(content: content) { EmptyView() }
     }
-}
-
-enum ScreenWidth {
-    /// Text does not get wider than this on an iPad or a phone held sideways.
-    static let column: CGFloat = 640
 }
 
 extension View {
@@ -303,6 +293,6 @@ struct ProblemText: View {
             .type(.small)
             .foregroundStyle(HG.bad)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("Problem: \(text)")
+            .accessibilityLabel("Error: \(text)")
     }
 }

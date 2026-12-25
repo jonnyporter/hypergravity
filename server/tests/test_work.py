@@ -266,7 +266,7 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
     ("clash comes before failed checks", session(), record(facts=facts(clash=["a.py"], results=FAILED)), CHOSEN,
      ("needs_you", "clash", words.main_changed_same_lines("main", ["a.py"]), "fix_clash", ["show_clash"])),
     # One of two is not known for these files, so nobody can say that it is fine.
-    ("not checked yet", session(), record(facts=facts(results=PASSED[:1])), CHOSEN,
+    ("not checked", session(), record(facts=facts(results=PASSED[:1])), CHOSEN,
      ("ready", "unchecked", words.changed_not_checked(4), "check", ["land", "pull_request"])),
     ("not checked yet, on main", session(), record(facts=facts("nothing", branch="main")), CHOSEN,
      ("ready", "unchecked", words.changed_not_checked(4), "check", ["commit"])),
@@ -312,7 +312,7 @@ GIVEN: dict[str, list[Any]] = {
     "failures": [[words.failed_check("npm test", "", 2, 34, "1 is not 2")]], "others": [0, 2],
     "passed": [words.checks_passed(34), words.check_passed("npm run typecheck")], "program": ["npm"],
     "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)], "branch": ["main", "develop"],
-    "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinks"],
+    "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinking"],
     "file": ["importer.py", None], "files": [1, 1234], "folder": ["website", None], "is_more": [False],
     "left": [71], "lines": [0, 1, 12_345], "name": ["Claude Code", "Antigravity"], "number": [3], "of": [12], "one": ["dist"],
     "other": ["Codex"], "page": ["example.com/plums", None], "paths": [["router.ts"], ["router.ts", "b", "c"]],
@@ -320,6 +320,10 @@ GIVEN: dict[str, list[Any]] = {
     "step": [words.step_of_plan(3, 12)], "task": ["the tests", None], "time": ["12:45 PM"], "title": ["Rate limits"],
     "pieces": [0, 1, 34], "lost": [0, 2], "ports": [[], [5173], [3000, 5173]], "port": [5173], "cores": [3.0], "gigabytes": [2.4],
     "tool": ["Notebook"], "turns": ["25", ""], "two": ["build"], "what": ["plums", None], "where": ["dist", None],
+    # Who can work here, and signing in.
+    "app": ["ChatGPT"], "cause": ["Missing optional dependency. " * 3], "maker": ["OpenAI", "Google"], "minutes": [10],
+    "part": ["--include-partial-messages"], "version": ["2.1.352"],
+    "typed": ["claude auth login", "/Applications/Gemini.app/Contents/Helpers/agy login"],
 }  # fmt: skip
 
 

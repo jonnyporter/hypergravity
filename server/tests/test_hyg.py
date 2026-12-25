@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 import pytest
+from test_agents import put_stand_in
 
 from hypergravity_server import words as texts
 from hypergravity_server.engine import find_engine
@@ -64,6 +65,7 @@ class Home:
             "LANG": "en_US.UTF-8",
             "HYPERGRAVITY_CONFIG": str(root / "config.json"),
             "HYPERGRAVITY_DB": str(root / "helper.db"),
+            "HYPERGRAVITY_AGENTS_IN": str(root / "programs"),
             "HYPERGRAVITY_LMS_BIN": str(SUPPORT / "fake_lms.py"),
             "FAKE_LMS_STATE": str(self.state),
             "HYPERGRAVITY_HOST": "127.0.0.1",
@@ -129,6 +131,8 @@ class Terminal:
     def __init__(self, argv: list[str], env: dict[str, str], folder: Path) -> None:
         self.pid, self._handle = pty.fork()
         if self.pid == 0:
+            # Tests that run in the background of a script are told to ignore Ctrl-C.
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.chdir(folder)
             os.execve(argv[0], argv, env)
         self.raw = ""
@@ -180,6 +184,7 @@ class Terminal:
                 return os.waitstatus_to_exitcode(code)
             time.sleep(0.05)
         os.kill(self.pid, signal.SIGKILL)
+        os.close(self._handle)  # Its end waits until what it wrote is read, or cannot be any more.
         os.waitpid(self.pid, 0)
         raise AssertionError(f"Still running:\n{self.text}")
 
@@ -214,13 +219,13 @@ def test_approve_a_change_with_a_key(home: Home) -> None:
     folder = home.folder("change")
     there = home.terminal(folder, "[edit days.py]")
     there.sees("Read target file")
-    there.sees("Change days.py?")
+    there.sees("Edit days.py?")
     there.sees('+    day = row.get("date")')
-    there.sees("y yes  n no  r no, and say why  a yes to all file edits")
+    there.sees("y yes  n no  r no, say why  a allow all file changes in this session")
     there.press("y")
     there.sees("Changed days.py +1 -1")
     there.sees("Updated days.py")
-    there.sees("1 file changed and not committed, +1 -1. To see it: hyg diff")
+    there.sees("Uncommitted changes in 1 file, +1 -1. View it with hyg diff")
     assert there.ends() == 0
     assert 'row.get("date")' in (folder / "days.py").read_text()
 
@@ -241,7 +246,7 @@ def test_say_no_to_a_command(home: Home) -> None:
     there.sees("touch made.txt")
     there.press("a")  # Not offered for commands.
     there.press("n")
-    there.sees("Did not run touch made.txt, you said no")
+    there.sees("Didn’t run touch made.txt, denied")
     assert there.ends() == 0
     assert not (folder / "made.txt").exists()
 
@@ -251,11 +256,11 @@ def test_say_no_and_why(home: Home) -> None:
     there = home.terminal(folder, "[run touch made.txt]")
     there.sees("Run this command?")
     there.press("r")
-    there.sees("What should it do instead?")
+    there.sees("What should the agent do instead?")
     there.type("\r")
     there.sees("y yes  n no")
     there.press("r")
-    there.sees("What should it do instead?")
+    there.sees("What should the agent do instead?")
     there.type("[run echo better]\r")
     there.sees("Run this command?")
     there.sees("echo better")
@@ -306,7 +311,7 @@ def test_answer_a_question_with_its_number(home: Home) -> None:
     there = home.terminal(home.folder("question"), "[ask]")
     there.sees("Which output format do you prefer?")
     there.sees("2 CSV")
-    there.sees("then return.")
+    there.sees("then press Return.")
     there.type("2\n")
     there.sees("You answered: CSV.")
     assert there.ends() == 0
@@ -316,7 +321,7 @@ def test_ctrl_c_ends_the_work(home: Home) -> None:
     there = home.terminal(home.folder("stop"), "[run sleep 30]", "--mode", "auto")
     there.sees("Running sleep 30")
     there.type("\x03")
-    there.sees("You stopped it")
+    there.sees("Stopped by you")
     assert there.ends() == 130
     assert not home.last()["is_active"]
 
@@ -330,7 +335,7 @@ def test_watching_only_looks_on(home: Home) -> None:
     there = home.terminal(folder, "watch")
     there.sees("sleep 2")
     there.type("\x03")
-    there.sees("It goes on without you")
+    there.sees("Session keeps running")
     assert there.ends() == 0
     assert home.api("GET", f"/api/sessions/{session['id']}")["is_active"]
     again = home.terminal(folder, "watch", session["id"][:4])
@@ -363,7 +368,7 @@ def test_a_copy_of_its_own_and_back(home: Home) -> None:
     folder = home.folder("copied")
     done = home.hyg(folder, "--copy", "--edits", "[edit days.py]")
     assert done.returncode == 0, done.stderr
-    assert "in a copy of its own" in done.stderr
+    assert "in its own copy" in done.stderr
     assert 'row["date"]' in (folder / "days.py").read_text()
     # The folder it came from finds the session, although the work is somewhere else.
     assert home.hyg(folder, "commit", "-m", "In the copy").returncode == 0
@@ -379,10 +384,10 @@ def test_puts_the_files_back(home: Home) -> None:
     there = home.terminal(folder, "back")
     there.sees("1 [write new.txt]")
     there.press("1")
-    there.sees("new.txt  goes away")
+    there.sees("new.txt  removed")
     there.sees("n no")
     there.press("y")
-    there.sees("The files are back")
+    there.sees("Files restored")
     assert there.ends() == 0
     assert not (folder / "new.txt").exists()
     assert home.hyg(folder, "back", "--undo").returncode == 0
@@ -399,12 +404,12 @@ def test_events_for_scripts(home: Home) -> None:
 
 def test_a_conversation(home: Home) -> None:
     there = home.terminal(home.folder("talk"))
-    there.sees("Ctrl-D leaves.")
+    there.sees("Ctrl-D to exit.")
     there.type("hello\n")
     there.sees("You wrote: hello")
     there.sees("Done")
     there.type("/diff\n")
-    there.sees("Nothing has changed in talk")
+    there.sees("No uncommitted changes in talk")
     there.type("and again\n")
     there.sees("You wrote: and again")
     there.sees("Done")
@@ -428,11 +433,53 @@ def test_lists_and_state(home: Home) -> None:
     assert "name me" in listed and f"listed, {texts.ANSWERED_UNREAD}" in listed and listed.startswith(texts.STATES["ready"])
     assert json.loads(home.hyg(folder, "ls", "--here", "--json").stdout)[0]["title"] == "name me"
     state = home.hyg(folder, "status").stdout
-    assert "Muse Glimmer 1.5 30B is loaded" in state
-    assert "GB are free." in state
+    assert "Muse Glimmer 1.5 30B loaded" in state
+    assert "GB memory free." in state
     models = home.hyg(folder, "models").stdout
     assert models.startswith("● Muse Glimmer 1.5 30B")
     assert "Coder Small 8B" in models
+
+
+def test_who_can_work_here_and_signing_in(home: Home) -> None:
+    programs, here = home.root / "programs", home.folder("agents")
+    for name in ("claude", "codex", "open"):
+        put_stand_in(programs / name)
+    for name in ("claude", "codex"):
+        (programs / f"signed-out-{name}").touch()
+    listed = home.hyg(here, "agents").stdout
+    assert f"Claude Code  isn’t signed in. Run `{programs}/claude auth login` in Terminal" in listed
+    assert "Codex  isn’t signed in. Run hyg agents sign-in codex.\n" in listed
+    assert "Antigravity  is not installed on this Mac. Install: curl " in listed
+    refused = home.hyg(here, "-a", "codex", "hello")
+    assert refused.returncode == 1 and "hyg agents sign-in codex" in refused.stderr
+
+    # Whoever changes their mind leaves nothing that waits.
+    left = home.terminal(here, "agents", "sign-in", "codex")
+    left.sees("Sign in on the OpenAI page")
+    left.sees("Waiting")
+    assert home.api("GET", "/api/agents")["agents"][1]["sign_in"]["state"] == "waiting"
+    left.press("\x03")
+    assert left.ends() == 130
+    assert home.api("GET", "/api/agents")["agents"][1]["sign_in"] is None
+
+    # From another computer the code comes by itself.
+    far = {"SSH_CONNECTION": "10.0.0.2 50000 10.0.0.1 22"}
+    page, code = "https://auth.openai.com/oauth/authorize", "ABCD-1234"
+    for choice, env, shows in (([], {}, page), (["--code"], {}, code), ([], far, code)):
+        (programs / "signed-out-codex").touch()
+        home.api("GET", "/api/agents?again=true")
+        argv = [sys.executable, "-m", "hypergravity_server.hyg", "agents", "sign-in", "codex", *choice]
+        terminal = Terminal(argv, home.env | env, here)
+        terminal.sees(shows)
+        (programs / "person").write_text("signs in")
+        terminal.sees("Codex  ready")
+        assert terminal.ends() == 0
+    assert "Codex  ready, Plus plan, 84% of week used" in home.hyg(here, "agents").stdout
+    assert (programs / "notes.jsonl").read_text().count('"page"') == 2, "with a code no page opens here"
+    # Claude Code has no button, here neither.
+    assert "in Terminal" in home.hyg(here, "agents", "sign-in", "claude").stderr
+    assert "Unknown agent “somebody”. Choose" in home.hyg(here, "agents", "sign-in", "somebody").stderr
+    assert "To sign in, run: hyg agents sign-in codex" in home.hyg(here, "agents", "codex").stderr
 
 
 @pytest.mark.skipif(find_engine() is None, reason="The engine is not built: swift build --package-path engine")
@@ -505,14 +552,14 @@ def test_the_code_for_a_phone_stays_in_the_terminal(home: Home) -> None:
     assert done.returncode == 1
     assert home.token not in done.stdout + done.stderr
     there = home.terminal(home.root, "pair")
-    there.sees("Whoever has this code can use this Mac.")
+    there.sees("Anyone with this code can use this Mac.")
     assert there.ends() == 0
 
 
 def test_a_failure_says_why(home: Home) -> None:
     done = home.hyg(home.folder("failure"), "[fail]")
     assert done.returncode == 1
-    assert "Something went wrong" in done.stderr
+    assert "Stopped with an error" in done.stderr
 
 
 def test_another_program_on_the_port_does_not_get_the_key(home: Home, tmp_path: Path) -> None:
@@ -538,7 +585,7 @@ def test_another_program_on_the_port_does_not_get_the_key(home: Home, tmp_path: 
     done = subprocess.run([sys.executable, "-m", "hypergravity_server.hyg", "status"], env=env, capture_output=True, text=True, timeout=20)
     other.shutdown()
     assert done.returncode == 1
-    assert "app is not on this Mac" in done.stderr
+    assert "isn’t installed on this Mac" in done.stderr
     assert seen == [""]
 
 
@@ -577,9 +624,9 @@ def test_finds_sessions() -> None:
     ]
     assert find_session(sessions, "abcd")["id"] == "abcd1"
     assert find_session(sessions, "docs")["id"] == "f00d3"
-    with pytest.raises(HygProblem, match="2 sessions could be meant"):
+    with pytest.raises(HygProblem, match="2 sessions match"):
         find_session(sessions, "fix")
-    with pytest.raises(HygProblem, match="No session is called"):
+    with pytest.raises(HygProblem, match="No session matches"):
         find_session(sessions, "nothing")
     assert [s["id"] for s in in_folder(sessions, Path("/w/app/src"))] == ["abcd1", "abce2"]
     assert [s["id"] for s in in_folder(sessions, Path("/w/other"))] == ["f00d3"]
@@ -607,8 +654,12 @@ def test_steps_in_words() -> None:
     assert step("run_command", command="cd app && npm test") == "Ran npm test"
     assert step("run_command", "running", command="npm test") == "Running npm test"
     assert step("run_command", "error", "3 failed, 2 passed", command="npm test") == "Ran npm test, 3 failed"
-    assert step("run_command", "rejected", "Rejected by user", command="rm x") == "Did not run rm x, you said no"
-    assert step("run_command", "rejected", "Skipped due to user steering interrupt.", command="x") == "Did not run x, skipped"
+    assert step("run_command", "rejected", "Rejected by user", command="rm x") == "Didn’t run rm x, denied"
+    assert step("run_command", "rejected", "Skipped due to user steering interrupt.", command="x") == "Didn’t run x, skipped"
+    assert step("run_command", "rejected", "Cancelled by user.", command="npm test") == "Didn’t finish npm test, stopped"
+    assert step("web_fetch", "rejected", "Rejected by user.", url="https://example.com/a") == "Didn’t read example.com/a, denied"
+    assert step("list_dir", "rejected", "Skipped due to user steering update.", path="src") == "Didn’t look in src, skipped"
+    assert step("other_tool", "rejected", "Rejected by user.", tool="Sheets") == "Didn’t use Sheets, denied"
     assert step("write_file", path="a/new.py", diff="@@ -0,0 +1 @@\n+x") == "Wrote new.py"
     assert step("edit_file", path="a/b.py", diff="@@ -1 +1 @@\n-x\n+y") == "Changed b.py"
     assert step("other_tool", tool="Sheets") == "Used Sheets"

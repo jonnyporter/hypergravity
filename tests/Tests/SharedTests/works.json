@@ -1,0 +1,2029 @@
+{
+ "approval_command": {
+  "state": "needs_you",
+  "why": "approval",
+  "line": "Deletes 14 files in dist, then runs `pytest`",
+  "next": {
+   "do": "allow",
+   "title": "Allow",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "refuse",
+    "title": "No"
+   },
+   {
+    "do": "always_allow",
+    "title": "Always here"
+   }
+  ],
+  "order": 0,
+  "seen": true,
+  "asks": {
+   "kind": "approval",
+   "id": "a1"
+  },
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "approval_run": {
+  "state": "needs_you",
+  "why": "approval",
+  "line": "Waiting to run `git push --set-upstream origin importer-dates`",
+  "next": {
+   "do": "allow",
+   "title": "Allow",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "refuse",
+    "title": "No"
+   },
+   {
+    "do": "always_allow",
+    "title": "Always here"
+   }
+  ],
+  "order": 1000,
+  "seen": true,
+  "asks": {
+   "kind": "approval",
+   "id": "a1"
+  },
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "approval_edit": {
+  "state": "needs_you",
+  "why": "approval",
+  "line": "Waiting to change importer.py",
+  "next": {
+   "do": "allow",
+   "title": "Allow",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "refuse",
+    "title": "No"
+   }
+  ],
+  "order": 2000,
+  "seen": true,
+  "asks": {
+   "kind": "approval",
+   "id": "a1"
+  },
+  "changes": null,
+  "checks": null,
+  "clash": null,
+  "main": null,
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "question": {
+  "state": "needs_you",
+  "why": "question",
+  "line": "Which date format should it use?",
+  "next": {
+   "do": "answer",
+   "title": "Answer",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 3000,
+  "seen": true,
+  "asks": {
+   "kind": "question",
+   "id": "q1"
+  },
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "lost": {
+  "state": "needs_you",
+  "why": "lost",
+  "line": "12 lines missing from main",
+  "next": {
+   "do": "show_lost",
+   "title": "Show missing lines",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 4000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 0,
+   "commits": 3,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "lost",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 55,
+   "missing": 12,
+   "at": "2026-12-25T17:40:02Z",
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "not_landed": {
+  "state": "needs_you",
+  "why": "not_landed",
+  "line": "Not merged into main, commit router.ts first",
+  "next": {
+   "do": "land",
+   "title": "Try again",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 5000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 0,
+   "commits": 3,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 3,
+   "behind": 1,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "limit": {
+  "state": "needs_you",
+  "why": "limit",
+  "line": "Claude Code limit resets at 4:00 PM, Codex has 71% left",
+  "next": {
+   "do": "switch",
+   "title": "Use Codex",
+   "note": "Codex has 71% left",
+   "quiet": false,
+   "agent": "codex"
+  },
+  "also": [
+   {
+    "do": "wait",
+    "title": "Go on at 4:00 PM"
+   }
+  ],
+  "order": 6000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": {
+   "agent": "claude",
+   "name": "Claude Code",
+   "until": "2026-12-25T23:00:00Z",
+   "goes_on": false
+  },
+  "landing": null
+ },
+ "limit_longest": {
+  "state": "needs_you",
+  "why": "limit",
+  "line": "Codex limit resets at 4:00 PM, Claude Code has 62% left",
+  "next": {
+   "do": "switch",
+   "title": "Use Claude Code",
+   "note": "Claude Code has 62% left",
+   "quiet": false,
+   "agent": "claude"
+  },
+  "also": [
+   {
+    "do": "wait",
+    "title": "Go on at 4:00 PM"
+   }
+  ],
+  "order": 7000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": {
+   "agent": "codex",
+   "name": "Codex",
+   "until": "2026-12-25T23:00:00Z",
+   "goes_on": false
+  },
+  "landing": null
+ },
+ "limit_alone": {
+  "state": "needs_you",
+  "why": "limit",
+  "line": "Claude Code limit resets tomorrow at 9:00 AM",
+  "next": {
+   "do": "wait",
+   "title": "Go on tomorrow at 9:00 AM",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 8000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": {
+   "agent": "claude",
+   "name": "Claude Code",
+   "until": "2026-12-26T16:00:00Z",
+   "goes_on": false
+  },
+  "landing": null
+ },
+ "limit_over": {
+  "state": "needs_you",
+  "why": "limit",
+  "line": "Claude Code can resume",
+  "next": {
+   "do": "go_on",
+   "title": "Go on",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 9000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": {
+   "agent": "claude",
+   "name": "Claude Code",
+   "until": "2026-12-25T16:00:00Z",
+   "goes_on": false
+  },
+  "landing": null
+ },
+ "clash": {
+  "state": "needs_you",
+  "why": "clash",
+  "line": "Main changed the same lines in dates.py",
+  "next": {
+   "do": "fix_clash",
+   "title": "Resolve clash",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "show_clash",
+    "title": "Show clash"
+   }
+  ],
+  "order": 10000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "lines",
+   "with": [
+    {
+     "id": null,
+     "title": "main",
+     "files": [
+      "src/dates.py"
+     ],
+     "kind": "lines",
+     "is_main": true
+    }
+   ]
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 2,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "checks_failed": {
+  "state": "needs_you",
+  "why": "checks_failed",
+  "line": "2 of 34 checks failed",
+  "next": {
+   "do": "fix_checks",
+   "title": "Fix checks",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "show_checks",
+    "title": "Show missing lines"
+   }
+  ],
+  "order": 11000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "failed",
+   "name": "pytest",
+   "passed": 32,
+   "failed": 2,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": "tests/test_dates.py:41: AssertionError\nassert parse(\"3.12.26\") == date(2026, 12, 3)\nE  ValueError: Invalid isoformat string: '3.12.26'",
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "failed_retry": {
+  "state": "needs_you",
+  "why": "failed",
+  "line": "Stopped: LM Studio is not running",
+  "next": {
+   "do": "retry",
+   "title": "Try again",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 12000,
+  "seen": true,
+  "asks": null,
+  "changes": null,
+  "checks": null,
+  "clash": null,
+  "main": null,
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "failed_go_on": {
+  "state": "needs_you",
+  "why": "failed",
+  "line": "Answer cut off, too long",
+  "next": {
+   "do": "go_on",
+   "title": "Go on",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 13000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "stopped": {
+  "state": "needs_you",
+  "why": "stopped",
+  "line": "Stopped by you at step 3 of 5, 2 files changed",
+  "next": {
+   "do": "go_on",
+   "title": "Go on",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "go_back",
+    "title": "Undo changes"
+   }
+  ],
+  "order": 14000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 2,
+   "added": 21,
+   "removed": 3,
+   "open_files": 2,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "landing": {
+  "state": "working",
+  "why": "landing",
+  "line": "Verifying lines in main",
+  "next": {
+   "do": "stop",
+   "title": "Stop",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 15000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 0,
+   "commits": 3,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 3,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": {
+   "step": "prove",
+   "line": "Verifying lines in main",
+   "place": 1,
+   "at": "2026-12-25T17:40:02Z"
+  }
+ },
+ "landing_waits": {
+  "state": "working",
+  "why": "landing",
+  "line": "Waiting for Date formats",
+  "next": {
+   "do": "stop",
+   "title": "Stop",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 16000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": {
+   "step": "commit",
+   "line": "Waiting for Date formats",
+   "place": 2,
+   "at": "2026-12-25T17:40:02Z"
+  }
+ },
+ "writing": {
+  "state": "working",
+  "why": "writing",
+  "line": "Writing importer.py, step 3 of 5",
+  "next": {
+   "do": "stop",
+   "title": "Stop",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 17000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "checking": {
+  "state": "working",
+  "why": "checking",
+  "line": "Running pytest",
+  "next": {
+   "do": "stop",
+   "title": "Stop",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 18000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "running",
+   "name": "pytest",
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "checks_wait": {
+  "state": "working",
+  "why": "waiting",
+  "line": "Waiting for other checks",
+  "next": {
+   "do": "stop",
+   "title": "Stop",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 19000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "waiting",
+   "name": "pytest",
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "limit_waits": {
+  "state": "working",
+  "why": "waiting",
+  "line": "Resuming at 4:00 PM",
+  "next": {
+   "do": "stop",
+   "title": "Stop",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 20000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": {
+   "agent": "claude",
+   "name": "Claude Code",
+   "until": "2026-12-25T23:00:00Z",
+   "goes_on": true
+  },
+  "landing": null
+ },
+ "request_waits": {
+  "state": "working",
+  "why": "request_open",
+  "line": "Waiting for review on pull request 214",
+  "next": {
+   "do": "open_request",
+   "title": "Open on GitHub",
+   "note": null,
+   "quiet": true,
+   "agent": null
+  },
+  "also": [],
+  "order": 21000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 0,
+   "commits": 3,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 3,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": {
+   "number": 214,
+   "url": "https://github.com/sam/fieldnotes/pull/214",
+   "state": "open",
+   "failed": 0,
+   "waits_for": "review"
+  },
+  "limit": null,
+  "landing": null
+ },
+ "request_ready": {
+  "state": "ready",
+  "why": "request_open",
+  "line": "Pull request 214 ready to merge",
+  "next": {
+   "do": "open_request",
+   "title": "Open on GitHub",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 22000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 0,
+   "commits": 3,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 3,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": {
+   "number": 214,
+   "url": "https://github.com/sam/fieldnotes/pull/214",
+   "state": "open",
+   "failed": 0,
+   "waits_for": null
+  },
+  "limit": null,
+  "landing": null
+ },
+ "unchecked": {
+  "state": "ready",
+  "why": "unchecked",
+  "line": "4 files changed, checks not run",
+  "next": {
+   "do": "check",
+   "title": "Run checks",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "land",
+    "title": "Merge into main"
+   }
+  ],
+  "order": 23000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "old",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "checked": {
+  "state": "ready",
+  "why": "checked",
+  "line": "34 checks passed, no clash",
+  "next": {
+   "do": "land",
+   "title": "Merge into main",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "pull_request",
+    "title": "Open pull request"
+   }
+  ],
+  "order": 24000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "checked_behind": {
+  "state": "ready",
+  "why": "checked",
+  "line": "34 checks passed, no clash",
+  "next": {
+   "do": "land",
+   "title": "Merge into main",
+   "note": "Merges 2 new commits from main first",
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "pull_request",
+    "title": "Open pull request"
+   }
+  ],
+  "order": 25000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 2,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "checked_other": {
+  "state": "ready",
+  "why": "checked",
+  "line": "34 checks passed, clashes with Rate limits",
+  "next": {
+   "do": "land",
+   "title": "Merge into main",
+   "note": "Leaves a clash for the other session",
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "pull_request",
+    "title": "Open pull request"
+   }
+  ],
+  "order": 26000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "lines",
+   "with": [
+    {
+     "id": "s9",
+     "title": "Rate limits",
+     "files": [
+      "src/dates.py"
+     ],
+     "kind": "lines",
+     "is_main": false
+    }
+   ]
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "checked_on_main": {
+  "state": "ready",
+  "why": "checked",
+  "line": "34 checks passed",
+  "next": {
+   "do": "commit",
+   "title": "Commit",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 27000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": null
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "no_checks": {
+  "state": "ready",
+  "why": "no_checks",
+  "line": "4 files changed, no checks chosen",
+  "next": {
+   "do": "land",
+   "title": "Merge into main",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "choose_checks",
+    "title": "Choose checks"
+   },
+   {
+    "do": "pull_request",
+    "title": "Open pull request"
+   }
+  ],
+  "order": 28000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "no_checks_on_main": {
+  "state": "ready",
+  "why": "no_checks",
+  "line": "4 files changed, no checks chosen",
+  "next": {
+   "do": "commit",
+   "title": "Commit",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "choose_checks",
+    "title": "Choose checks"
+   }
+  ],
+  "order": 29000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "open",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": null
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "looking": {
+  "state": "ready",
+  "why": "no_checks",
+  "line": "4 files changed",
+  "next": {
+   "do": "show_changes",
+   "title": "Show changes",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 30000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": null,
+   "removed": null,
+   "open_files": 4,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": {
+   "state": "looking",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "looking",
+   "with": []
+  },
+  "main": {
+   "state": "looking",
+   "branch": null,
+   "ahead": 0,
+   "behind": 0,
+   "lines": 0,
+   "missing": 0,
+   "at": null,
+   "piece": null
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "committed": {
+  "state": "ready",
+  "why": "committed",
+  "line": "2 commits are only on this Mac",
+  "next": {
+   "do": "push",
+   "title": "Push",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [],
+  "order": 31000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 0,
+   "commits": 2,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "in_main",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 55,
+   "missing": 0,
+   "at": "2026-12-25T17:40:02Z",
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "changed": {
+  "state": "ready",
+  "why": "changed",
+  "line": "2 files changed in my-site",
+  "next": {
+   "do": "show_changes",
+   "title": "Show changes",
+   "note": null,
+   "quiet": false,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "go_back",
+    "title": "Undo changes"
+   }
+  ],
+  "order": 32000,
+  "seen": false,
+  "asks": null,
+  "changes": {
+   "files": 2,
+   "added": null,
+   "removed": null,
+   "open_files": 0,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": null,
+  "clash": null,
+  "main": null,
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "unread": {
+  "state": "ready",
+  "why": "answered",
+  "line": "Answered, unread",
+  "next": null,
+  "also": [],
+  "order": 33000,
+  "seen": false,
+  "asks": null,
+  "changes": null,
+  "checks": null,
+  "clash": null,
+  "main": null,
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "in_main": {
+  "state": "done",
+  "why": "in_main",
+  "line": "All 55 lines in main",
+  "next": {
+   "do": "clean_up",
+   "title": "Remove copy",
+   "note": null,
+   "quiet": true,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "push",
+    "title": "Push main"
+   }
+  ],
+  "order": 34000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 0,
+   "commits": 3,
+   "left_out": null
+  },
+  "checks": {
+   "state": "passed",
+   "name": "pytest",
+   "passed": 34,
+   "failed": 0,
+   "seconds": 12.1,
+   "at": "2026-12-25T17:40:02Z",
+   "first_failure": null,
+   "where": "copy"
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "in_main",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 55,
+   "missing": 0,
+   "at": "2026-12-25T17:40:02Z",
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "in_main_plain": {
+  "state": "done",
+  "why": "in_main",
+  "line": "All 55 lines in main",
+  "next": null,
+  "also": [],
+  "order": 35000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 0,
+   "commits": 3,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "in_main",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 55,
+   "missing": 0,
+   "at": "2026-12-25T17:40:02Z",
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "in_main_unclear": {
+  "state": "done",
+  "why": "in_main",
+  "line": "Merged into main, couldn’t verify all lines",
+  "next": null,
+  "also": [],
+  "order": 36000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 4,
+   "added": 55,
+   "removed": 3,
+   "open_files": 0,
+   "commits": 3,
+   "left_out": null
+  },
+  "checks": {
+   "state": "none",
+   "name": null,
+   "passed": 0,
+   "failed": 0,
+   "seconds": null,
+   "at": null,
+   "first_failure": null,
+   "where": null
+  },
+  "clash": {
+   "state": "none",
+   "with": []
+  },
+  "main": {
+   "state": "unclear",
+   "branch": "main",
+   "ahead": 0,
+   "behind": 0,
+   "lines": 55,
+   "missing": 4,
+   "at": "2026-12-25T17:40:02Z",
+   "piece": "worktree:/Users/sam/Developer/fieldnotes-importer"
+  },
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "changed_read": {
+  "state": "done",
+  "why": "changed",
+  "line": "2 files changed in my-site",
+  "next": {
+   "do": "show_changes",
+   "title": "Show changes",
+   "note": null,
+   "quiet": true,
+   "agent": null
+  },
+  "also": [
+   {
+    "do": "go_back",
+    "title": "Undo changes"
+   }
+  ],
+  "order": 37000,
+  "seen": true,
+  "asks": null,
+  "changes": {
+   "files": 2,
+   "added": null,
+   "removed": null,
+   "open_files": 0,
+   "commits": 0,
+   "left_out": null
+  },
+  "checks": null,
+  "clash": null,
+  "main": null,
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "answered": {
+  "state": "done",
+  "why": "answered",
+  "line": "Answered",
+  "next": null,
+  "also": [],
+  "order": 38000,
+  "seen": true,
+  "asks": null,
+  "changes": null,
+  "checks": null,
+  "clash": null,
+  "main": null,
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "stopped_early": {
+  "state": "done",
+  "why": "stopped",
+  "line": "Stopped by you, no files changed",
+  "next": {
+   "do": "go_on",
+   "title": "Go on",
+   "note": null,
+   "quiet": true,
+   "agent": null
+  },
+  "also": [],
+  "order": 39000,
+  "seen": true,
+  "asks": null,
+  "changes": null,
+  "checks": null,
+  "clash": null,
+  "main": null,
+  "request": null,
+  "limit": null,
+  "landing": null
+ },
+ "new": {
+  "state": "done",
+  "why": "new",
+  "line": "Nothing asked yet",
+  "next": null,
+  "also": [],
+  "order": 40000,
+  "seen": true,
+  "asks": null,
+  "changes": null,
+  "checks": null,
+  "clash": null,
+  "main": null,
+  "request": null,
+  "limit": null,
+  "landing": null
+ }
+}

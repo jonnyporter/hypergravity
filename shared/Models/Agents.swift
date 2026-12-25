@@ -18,6 +18,35 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     enum State: String, Codable, Sendable {
         case checking, ready, missing, problem
         case signedOut = "signed_out"
+        case tooOld = "too_old"
+    }
+
+    /// What someone has in the hand. Signing in opens a page on the Mac and shows a code on the phone.
+    enum Device: String, Codable, Sendable {
+        case mac, phone
+
+        #if os(macOS)
+        static let this = Device.mac
+        #else
+        static let this = Device.phone
+        #endif
+    }
+
+    struct Install: Codable, Equatable, Sendable {
+        var page: String?
+        var command: String?
+    }
+
+    /// Someone is signing in right now, or it did not work out.
+    struct SignIn: Codable, Equatable, Sendable {
+        /// "starting", "waiting" or "failed"
+        let state: String
+        var on: String?
+        var link: String?
+        var code: String?
+        var line: String?
+
+        var hasFailed: Bool { state == "failed" }
     }
 
     struct Model: Codable, Identifiable, Equatable, Sendable {
@@ -52,7 +81,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             case resetsAt = "resets_at"
         }
 
-        /// "84 percent of the week used, starts over on Monday"
+        /// "84 percent of the week used, resets on Monday"
         func words(now: Date = .now, calendar: Calendar = .current) -> String {
             let span = name == "Week" ? "the week" : name.lowercased()
             var words = "\(Int((used * 100).rounded())) percent of \(span) used"
@@ -62,7 +91,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             let time = calendar.isDate(date, inSameDayAs: now)
                 ? "at " + date.formatted(date: .omitted, time: .shortened)
                 : "on " + date.formatted(.dateTime.weekday(.wide))
-            words += ", starts over \(time)"
+            words += ", resets \(time)"
             return words
         }
     }
@@ -75,10 +104,24 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     let models: [Model]
     let defaultModel: String
     let usage: [Usage]
+    /// For Terminal: signs in, or updates it.
+    var command: String?
+    var install: Install?
+    /// Where a button can sign in. `nil` from an older helper, which does not know either.
+    var signInOn: [String]?
+    var signIn: SignIn?
+    /// The app of its maker that it is a part of, such as "ChatGPT".
+    var foundIn: String?
+    var plan: String?
+    /// What does not fit although it works, a sentence each.
+    var notes: [String] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, name, state, detail, version, models, usage
+        case id, name, state, detail, version, models, usage, command, install, plan, notes
         case defaultModel = "default_model"
+        case signInOn = "sign_in_on"
+        case signIn = "sign_in"
+        case foundIn = "found_in"
     }
 
     init(
@@ -105,6 +148,13 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         models = try c.decodeIfPresent([Model].self, forKey: .models) ?? []
         defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel) ?? Worker.anyModel
         usage = (try? c.decodeIfPresent([Usage].self, forKey: .usage)) ?? []
+        command = try? c.decodeIfPresent(String.self, forKey: .command)
+        install = try? c.decodeIfPresent(Install.self, forKey: .install)
+        signInOn = try? c.decodeIfPresent([String].self, forKey: .signInOn)
+        signIn = try? c.decodeIfPresent(SignIn.self, forKey: .signIn)
+        foundIn = try? c.decodeIfPresent(String.self, forKey: .foundIn)
+        plan = try? c.decodeIfPresent(String.self, forKey: .plan)
+        notes = (try? c.decodeIfPresent([String].self, forKey: .notes)) ?? []
     }
 
     /// Its first choice, for someone who has not chosen.
@@ -118,14 +168,49 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     var problem: String? {
         switch state {
         case .ready: return nil
-        case .checking: return "Looking for \(name)"
-        case .missing, .signedOut, .problem: return detail ?? "\(name) does not answer."
+        case .checking: return "Checking \(name)"
+        case .missing, .signedOut, .tooOld, .problem: return detail ?? "\(name) isn’t responding."
+        }
+    }
+
+    /// The one thing that helps.
+    enum Help: Equatable, Sendable {
+        case signIn
+        /// A command for Terminal.
+        case copy(String)
+        /// The page of its maker.
+        case get(URL)
+    }
+
+    /// Nothing where only the sentence says what to do: a command and a page to get it are for the Mac.
+    func help(on device: Device = .this) -> Help? {
+        let forTerminal = device == .mac ? command.flatMap { $0.isEmpty ? nil : Help.copy($0) } : nil
+        let page = device == .mac ? install?.page.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? Help.get($0) : nil } : nil
+        switch state {
+        case .checking, .ready, .problem: return nil
+        case .signedOut: return signInOn?.contains(device.rawValue) == true ? .signIn : forTerminal
+        case .missing: return page
+        case .tooOld: return forTerminal ?? page
+        }
+    }
+
+    /// The helper notices by itself when someone has signed in or installed it.
+    var looksByItself: Bool { signInOn != nil }
+
+    /// "Ready, Max, the one inside ChatGPT". `nil` where the problem says it.
+    var standing: String? {
+        switch state {
+        case .checking: return Copy.Agents.checking
+        case .ready:
+            let ready = plan.map { Copy.Agents.ready($0) } ?? Copy.Agents.ready
+            return foundIn.map { "\(ready), \(Copy.Agents.inside($0))" } ?? ready
+        case .signedOut, .missing, .tooOld, .problem: return nil
         }
     }
 
     /// What someone should know before choosing it.
     static func note(_ name: String) -> String {
-        "Runs the \(name) that is installed on your Mac, with your own sign-in and plan."
+        "Uses \(name) installed on your Mac with your account and plan."
     }
 
     static func name(of id: String, in agents: [AgentInfo]) -> String {
@@ -236,6 +321,33 @@ struct GitState: Codable, Equatable, Sendable {
 
     var isOnMain: Bool { branch != nil && branch == mainBranch }
 
+    /// What has to be there before a pull request can be opened.
+    enum RequestNeed: Equatable, Sendable {
+        case gitHub, commit, commits
+        case branch(from: String)
+
+        /// Why it does not go yet.
+        var words: String {
+            switch self {
+            case .gitHub: return Copy.Git.noGitHub
+            case .commit: return Copy.Git.commitFirst
+            case .commits: return Copy.Git.nothingToAsk
+            case let .branch(main): return Copy.Git.branchFirst(main)
+            }
+        }
+    }
+
+    /// The first thing that is missing. `nil` where one can be opened, or is open already.
+    func requestNeed(hasChanges: Bool) -> RequestNeed? {
+        if pullRequest != nil { return nil }
+        guard remote?.hasPrefix("github.com/") == true else { return .gitHub }
+        // Before the commit, so that the main branch gets none.
+        if isOnMain, let branch { return .branch(from: branch) }
+        guard canOpenPullRequest else { return .gitHub }
+        if hasChanges { return .commit }
+        return aheadOfMain == 0 ? .commits : nil
+    }
+
     /// The branch that could take what was done in the copy.
     var bringsBackInto: String? { aheadOfOriginal ?? 0 > 0 ? originalBranch : nil }
 
@@ -262,15 +374,15 @@ struct Restore: Codable, Equatable, Sendable {
 
     let files: [File]
 
-    /// "Puts 3 files back and removes 1 that was not there yet."
+    /// "Restores 3 files and removes 1 that was created later."
     var words: String {
         let removed = files.filter(\.isRemoved).count
         let back = files.count - removed
         switch (back, removed) {
-        case (0, 0): return "The files are as they were then. There is nothing to put back."
-        case (_, 0): return "Puts \(CountWords.files(back)) back."
-        case (0, _): return "Removes \(CountWords.files(removed)) that \(removed == 1 ? "was" : "were") not there yet."
-        default: return "Puts \(CountWords.files(back)) back and removes \(removed) that \(removed == 1 ? "was" : "were") not there yet."
+        case (0, 0): return "Files already match that point. Nothing to restore."
+        case (_, 0): return "Restores \(CountWords.files(back))."
+        case (0, _): return "Removes \(CountWords.files(removed)) that \(removed == 1 ? "was" : "were") created later."
+        default: return "Restores \(CountWords.files(back)) and removes \(removed) that \(removed == 1 ? "was" : "were") created later."
         }
     }
 
@@ -281,23 +393,37 @@ struct Restore: Codable, Equatable, Sendable {
         let removed = files.filter(\.isRemoved).count
         let back = files.count - removed
         switch (back, removed) {
-        case (_, 0): return "Put \(CountWords.files(back)) back"
+        case (_, 0): return "Restore \(CountWords.files(back))"
         case (0, _): return "Remove \(CountWords.files(removed))"
-        default: return "Put \(back) back, remove \(removed)"
+        default: return "Restore \(back), remove \(removed)"
         }
     }
 }
 
 extension APIClient {
     /// The other agents on the Mac. None from a helper that does not know them.
-    func fetchAgents(again: Bool = false) async throws -> [AgentInfo] {
-        let query = again ? [URLQueryItem(name: "again", value: "true")] : []
+    ///
+    /// - Parameter inView: as long as a list of them can be seen. Only then the Mac looks whether
+    ///   someone has signed in somewhere else.
+    func fetchAgents(again: Bool = false, inView: Bool = false) async throws -> [AgentInfo] {
+        let query = [("again", again), ("in_view", inView)].filter(\.1).map { URLQueryItem(name: $0.0, value: "true") }
         do {
             let answer: AgentsResponse = try await send(method: "GET", path: "/api/agents", queryItems: query, timeout: 15)
             return answer.agents
         } catch let error as APIError where error.statusCode == 404 {
             return []
         }
+    }
+
+    /// Opens the page of its maker on the Mac, or brings a code for the phone.
+    func signIn(agent id: String, on device: AgentInfo.Device = .this) async throws -> AgentInfo {
+        struct Body: Encodable { let on: AgentInfo.Device }
+        return try await send(method: "POST", path: "/api/agents/\(id)/sign-in", body: Body(on: device), timeout: 40)
+    }
+
+    /// Also takes away why it did not work out.
+    func stopSigningIn(agent id: String) async throws -> AgentInfo {
+        try await send(method: "DELETE", path: "/api/agents/\(id)/sign-in", timeout: 20)
     }
 
     func fetchGit(sessionID: String, withPullRequest: Bool = false) async throws -> GitState {

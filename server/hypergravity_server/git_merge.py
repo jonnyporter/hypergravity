@@ -24,7 +24,7 @@ class Clash(GitProblem):
     """Both sides changed the same lines. Nothing was done."""
 
     def __init__(self, files: list[str]) -> None:
-        super().__init__(f"Both have changed the same lines in {', '.join(files[:3])}.")
+        super().__init__(f"Clash in {', '.join(files[:3])}. Nothing was merged.")
         self.files = files
 
 
@@ -178,7 +178,7 @@ class InTheWay(GitProblem):
     """Files that would be written over, because someone has not committed them. Nothing was done."""
 
     def __init__(self, files: list[str]) -> None:
-        super().__init__(f"There are uncommitted changes in {', '.join(files[:3])} that this would write over.")
+        super().__init__(f"Uncommitted changes in {', '.join(files[:3])} would be overwritten. Nothing was merged.")
         self.files = files
 
 
@@ -203,7 +203,7 @@ async def put_into(root: str, branch: str, tip: str, checked: str | None = None)
     folder that has that one checked out gets the new files. If there is none, only the branch moves."""
     own = await ask(root, "symbolic-ref", "--short", "HEAD")
     if own is None:
-        raise GitProblem("This folder is on no branch, so nothing can be merged from it.")
+        raise GitProblem("This folder isn’t on a branch. Nothing was merged. Create a branch first.")
     into = "" if branch in ("main", "master") else f" into {branch}"
     source = checked or await tip_of(root, "HEAD")
     target = f"refs/heads/{branch}"
