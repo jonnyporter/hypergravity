@@ -155,7 +155,8 @@ enum Copy {
         /// Nobody else changed the same lines, neither in the main branch nor in other work.
         static let noClash = "no clash"
         static let looksForClashes = "looks for clashes"
-        /// The same lines were changed there too. `name` is a session's title or a branch.
+        /// The same lines were changed there too. `name` is a branch, or a session's title that is
+        /// cut after about 24 letters.
         static func clash(_ name: String) -> String { "clash with \(name)" }
         static let someClash = "clash"
         /// The same file was changed there too, but other lines. Git can join that by itself.
@@ -170,6 +171,9 @@ enum Copy {
         /// It was merged, but it is not certain that these lines arrived.
         static func notFound(_ count: Int) -> String { "\(CountWords.lines(count)) not found" }
         static func looksIn(_ branch: String) -> String { "looks in \(branch)" }
+        /// Several of these are being found out at once, right after something has changed. It
+        /// stands for a second or less.
+        static let looksAtTheRest = "looks at the rest"
 
         /// Where: VoiceOver only. The name of the whole line, then what a tap on each fact does.
         /// Longest each: 60.
@@ -351,7 +355,9 @@ enum Copy {
             "\(branch) has \(commits == 1 ? "1 new commit" : "\(commits) new commits"), which \(commits == 1 ? "is" : "are") taken in first."
         }
         /// When: lines are missing.
-        static let lostNote = "They were part of this work and are not there any more. Below is what took them out."
+        static let lostNote = "They were part of this work and are not there any more."
+        /// The same, when the lines and the commits that took them out follow below.
+        static let lostNoteWithLines = "They were part of this work and are not there any more. Below is what took them out."
         /// When: some lines were not found.
         static let unclearNote = "The files were changed a lot afterwards, so this can be fine. Look at them to be sure."
 

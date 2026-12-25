@@ -192,6 +192,42 @@ struct WorkFactTests {
         #expect(WorkFact.all(work).map(\.words) == [.lines(added: 1, removed: 0), .text(Copy.Fact.clash("trunk")), .text(Copy.Fact.notIn("trunk"))])
     }
 
+    @Test func aLongNameIsCutButReadInFull() throws {
+        let title = "Write heights with a comma, for the people who..."
+        func fact(_ kind: String) throws -> WorkFact? {
+            WorkFact.all(try Made.work("ready", "no_checks", "", [
+                "changes": ["files": 1, "added": 1], "main": ["state": "open", "branch": "main"],
+                "clash": ["state": kind, "with": [["title": title, "id": "s2", "kind": kind]]],
+            ])).first { $0.id == "clash" }
+        }
+        #expect(try fact("lines")?.words == .text(Copy.Fact.clash("Write heights with a…")))
+        #expect(try fact("lines")?.inFull == Copy.Fact.clash(title))
+        #expect(try fact("same_file")?.words == .text(Copy.Fact.sameFile("Write heights with a…")))
+        #expect(WorkFact.all(Made.work("clash")).allSatisfy { $0.inFull == nil })
+    }
+
+    @Test(arguments: [
+        ("Rate limits", "Rate limits"), ("Write heights with a comma", "Write heights with a…"),
+        ("Write heights with commas, and points", "Write heights with commas…"),
+        ("Internationalisation of everything", "Internationalisation of…"), ("a very_long_identifier_without_words", "a very_long_identifier_w…"),
+    ])
+    func namesEndAfterAWord(name: String, short: String) {
+        #expect(name.cut(to: name.contains("commas") ? 25 : 24) == short)
+    }
+
+    /// Otherwise a phone needs a second line for a moment.
+    @Test func whatIsBeingFoundOutStandsInOneFact() throws {
+        func words(checks: String, clash: String, main: String) throws -> [WorkFact.Words] {
+            WorkFact.all(try Made.work("working", "checking", "", [
+                "changes": ["files": 1, "added": 17, "removed": 2], "checks": ["state": checks], "clash": ["state": clash], "main": ["state": main, "branch": "main"],
+            ])).map(\.words)
+        }
+        let lines = WorkFact.Words.lines(added: 17, removed: 2)
+        #expect(try words(checks: "looking", clash: "looking", main: "looking") == [lines, .text(Copy.Fact.looksAtTheRest)])
+        #expect(try words(checks: "running", clash: "looking", main: "looking") == [lines, .text(Copy.Fact.checksRun), .text(Copy.Fact.looksAtTheRest)])
+        #expect(try words(checks: "none", clash: "none", main: "looking") == [lines, .text(Copy.Fact.noChecks), .text(Copy.Fact.noClash), .text(Copy.Fact.looksIn("main"))])
+    }
+
     @Test func boxesGoOnToTheNextLine() {
         let sizes = [CGSize(width: 60, height: 20), CGSize(width: 80, height: 20), CGSize(width: 100, height: 24)]
         let wide = Flow.places(sizes, in: 400, spacing: 16, lineSpacing: 0)

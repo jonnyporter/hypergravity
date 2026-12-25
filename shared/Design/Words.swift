@@ -290,3 +290,17 @@ enum DurationFormatter {
         Duration.seconds(Int(max(0, seconds))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
     }
 }
+
+extension String {
+    /// As much of a name as fits beside other words. It ends after a word wherever that leaves
+    /// at least half of it.
+    func cut(to limit: Int) -> String {
+        guard count > limit else { return self }
+        var start = prefix(limit)
+        if self[start.endIndex].isLetter || self[start.endIndex].isNumber, let space = start.lastIndex(of: " "),
+           start.distance(from: start.startIndex, to: space) * 2 >= limit {
+            start = start[..<space]
+        }
+        return start.trimmingCharacters(in: .whitespaces.union(.punctuationCharacters)) + "…"
+    }
+}

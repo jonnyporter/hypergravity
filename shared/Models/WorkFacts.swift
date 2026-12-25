@@ -33,11 +33,19 @@ struct WorkFact: Equatable, Identifiable, Sendable {
     var tone: Tone = .quiet
     /// `nil` where there is nothing more to see.
     var opens: WorkPlace?
+    /// All of it, where a name was too long for the line.
+    var inFull: String?
+    /// Nobody knows yet, it is being found out.
+    var isOpen = false
 
     /// A session that changed nothing has none.
     static func all(_ work: Work) -> [WorkFact] {
         guard let changes = work.changes, changes.files > 0 || changes.commits > 0 else { return [] }
-        return [Self.changes(changes), work.checks.map(checks), clash(work), work.main.map(main)].compactMap { $0 }
+        let facts = [Self.changes(changes), work.checks.map(checks), clash(work), work.main.map(main)].compactMap { $0 }
+        // It takes a moment to find these out. One by one they would need a second line on a
+        // phone, and give it back right after.
+        guard facts.filter(\.isOpen).count > 1 else { return facts }
+        return facts.filter { !$0.isOpen } + [WorkFact(id: "rest", words: .text(Copy.Fact.looksAtTheRest), isOpen: true)]
     }
 
     /// For helpers that only know how many lines there are.
@@ -56,7 +64,7 @@ struct WorkFact: Equatable, Identifiable, Sendable {
         }
         switch checks.state {
         case .none: return fact(Copy.Fact.noChecks)
-        case .looking: return fact(Copy.Fact.looksForChecks)
+        case .looking: return WorkFact(id: "checks", words: .text(Copy.Fact.looksForChecks), opens: .checks, isOpen: true)
         case .waiting: return fact(Copy.Fact.checksWait)
         case .running: return fact(Copy.Fact.checksRun)
         case .old: return fact(Copy.Fact.notChecked)
@@ -69,18 +77,17 @@ struct WorkFact: Equatable, Identifiable, Sendable {
     private static func clash(_ work: Work) -> WorkFact? {
         // What has arrived has nothing left to clash with.
         guard let clash = work.clash, work.main?.state != .inMain else { return nil }
-        func fact(_ text: String, _ tone: Tone = .quiet, _ opens: WorkPlace? = .clash) -> WorkFact {
-            WorkFact(id: "clash", words: .text(text), tone: tone, opens: opens)
+        func fact(_ tone: Tone, _ words: (String) -> String, orElse nameless: String) -> WorkFact {
+            guard let other = clash.first(clash.state) else { return WorkFact(id: "clash", words: .text(nameless), tone: tone, opens: .clash) }
+            let name = other.isMain ? work.main?.branch ?? other.title : other.title
+            let short = name.cut(to: 24)
+            return WorkFact(id: "clash", words: .text(words(short)), tone: tone, opens: .clash, inFull: short == name ? nil : words(name))
         }
         switch clash.state {
-        case .none: return fact(Copy.Fact.noClash, .quiet, nil)
-        case .looking: return fact(Copy.Fact.looksForClashes, .quiet, nil)
-        case .lines:
-            let other = clash.first(.lines)
-            return fact(other.map { Copy.Fact.clash($0.isMain ? work.main?.branch ?? $0.title : $0.title) } ?? Copy.Fact.someClash, .bad)
-        case .sameFile:
-            let other = clash.first(.sameFile)
-            return fact(other.map { Copy.Fact.sameFile($0.isMain ? work.main?.branch ?? $0.title : $0.title) } ?? Copy.Fact.someFile)
+        case .none: return WorkFact(id: "clash", words: .text(Copy.Fact.noClash))
+        case .looking: return WorkFact(id: "clash", words: .text(Copy.Fact.looksForClashes), isOpen: true)
+        case .lines: return fact(.bad, Copy.Fact.clash, orElse: Copy.Fact.someClash)
+        case .sameFile: return fact(.quiet, Copy.Fact.sameFile, orElse: Copy.Fact.someFile)
         }
     }
 
@@ -93,7 +100,7 @@ struct WorkFact: Equatable, Identifiable, Sendable {
         case .inMain: return fact(Copy.Fact.isIn(main.branch), .strong)
         case .lost: return fact(Copy.Fact.lost(main.missing), .bad)
         case .unclear: return fact(Copy.Fact.notFound(main.missing))
-        case .looking: return fact(Copy.Fact.looksIn(main.branch))
+        case .looking: return WorkFact(id: "main", words: .text(Copy.Fact.looksIn(main.branch)), opens: .main, isOpen: true)
         }
     }
 }

@@ -28,6 +28,7 @@ struct FactLine: View {
             case let .lines(added, removed): ChangeCounts(added: added, removed: removed, style: Sized.fact)
             case let .text(text):
                 Text(text)
+                    .accessibilityLabel(fact.inFull ?? text)
                     .type(Sized.note)
                     .foregroundStyle(fact.tone == .bad ? HG.bad : fact.tone == .strong ? HG.ink : HG.muted)
                     .lineLimit(1)
