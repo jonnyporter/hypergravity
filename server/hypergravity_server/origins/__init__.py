@@ -88,7 +88,6 @@ class Origins:
         # What each session took away and what it wrote, for finding lines that it moved.
         self._cut: dict[str, list[Block]] = {}
         self._put: dict[str, list[Block]] = {}
-        self._heads: dict[str, tuple[float, str]] = {}
         self._readers: dict[str, subprocess.Popen[bytes]] = {}
         self._pages: OrderedDict[tuple[str, str, bytes, str], tuple[Page, list[bytes]]] = OrderedDict()
         self._commits: dict[str, Commit] = {}
@@ -215,7 +214,6 @@ class Origins:
     def _forget_what_was_read(self) -> None:
         self._index = None
         self._pages.clear()
-        self._heads.clear()
 
     # Reading
 
@@ -226,40 +224,31 @@ class Origins:
 
     def prepare(self, project: str | Path, patience: float | None = None) -> bool:
         """Reads what is new in Git. False when that takes longer than `patience` seconds. It goes on then."""
-        place = str(project)
+        return self._read_up_to(str(project), patience) is not None
+
+    def _read_up_to(self, project: str, patience: float | None) -> str | None:
+        """The commit that the folder is at, and nothing when it has none. `None` as long as it is being read."""
         for _ in range(2):  # There can be a new commit when the program that is running already is done.
+            head = head_of(project)
             with self._lock:
-                self._heads.pop(place, None)
-                if self._is_read(place):
-                    return True
-                reader = self._readers.get(place)
+                if not head or head in self._journal.trees():
+                    break
+                reader = self._readers.get(project)
                 if reader is None or reader.poll() is not None:
-                    reader = self._readers[place] = subprocess.Popen(
-                        [sys.executable, "-m", __name__, self._path, place], cwd=Path(__file__).parents[2],
+                    reader = self._readers[project] = subprocess.Popen(
+                        [sys.executable, "-m", __name__, self._path, project], cwd=Path(__file__).parents[2],
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     )  # fmt: skip
             try:
                 reader.wait(patience)
             except subprocess.TimeoutExpired:
-                return False
+                return None
             with self._lock:
                 self._pages.clear()
-        return True
-
-    def _is_read(self, project: str) -> bool:
-        head = self._head(project)
-        return not head or head in self._journal.trees()
+        return head
 
     def _reader(self, project: str | Path) -> Reader:
         return Reader(self._journal, project, self._indexed(), dict(self._last.values()))
-
-    def _head(self, project: str | Path) -> str:
-        """Looked up again after a second."""
-        at, head = self._heads.get(str(project), (0.0, ""))
-        if time.monotonic() - at > 1:
-            head = head_of(project)
-            self._heads[str(project)] = time.monotonic(), head
-        return head
 
     def why(self, project: str | Path, path: str | Path, line: int, content: Content) -> list[Origin] | None:
         """`content` is the whole file as the person sees it. Empty when nobody can say anything. `None` as long as
@@ -267,26 +256,26 @@ class Origins:
         place = str(project)
         if is_secret_file(str(path)):
             return []
-        if not self._is_read(place) and not self.prepare(place, _PATIENCE):
+        head = self._read_up_to(place, _PATIENCE)
+        if head is None:
             return None
         with self._lock:
-            if not self._is_read(place):
-                return []
-            page, text = self._page(place, str(path), content)
+            if head and head not in self._journal.trees():
+                return []  # It can't be read.
+            page, text = self._page(place, str(path), content, head)
             if not 0 < line <= len(text):
                 return []
             trail, is_around = _reason_for(page.trails, text, line - 1)
             found: list[Origin] = []
             for entry in trail:
-                origin = self._origin(str(project), entry)
+                origin = self._origin(place, entry)
                 # Many steps for the same request are one reason.
                 if not found or (origin.session, origin.message, origin.commit, origin.kind) != (
                     found[-1].session, found[-1].message, found[-1].commit, found[-1].kind):  # fmt: skip
                     found.append(replace(origin, confidence="around" if is_around else "exact" if entry[2] else "inferred"))
             return found
 
-    def _page(self, project: str, path: str, content: Content) -> tuple[Page, list[bytes]]:
-        head = self._head(project)
+    def _page(self, project: str, path: str, content: Content, head: str) -> tuple[Page, list[bytes]]:
         place = project, path, blob_id(content), head
         if place in self._pages:
             return self._pages[place]

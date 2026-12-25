@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .journal import FOUND, Edit, Journal, Patch, by_path, short
-from .lines import Hunk, again, alike, hunks, key, lines, match, slack, telling
+from .lines import Hunk, again, alike, differences, hunks, key, lines, match, slack, telling
 
 # An edit in the journal, the commit that brought it, and whether that was seen all the way. Without an edit it is
 # the commit itself. The line may also be known again only by what it says.
@@ -125,7 +125,7 @@ def _changes(folder: str | Path, pairs: list[tuple[str, str | None]]) -> Iterato
         given.write("".join(f"{commit} {parent}\n{mark}" if parent else f"{commit}\n{mark}" for commit, parent in pairs).encode())
         given.seek(0)
         process = subprocess.Popen(
-            ["git", "--no-replace-objects", "diff-tree", "--stdin", "--root", "--always", "-r", "-z", "--raw", "-p", "-U0", "-w",
+            ["git", "--no-replace-objects", "diff-tree", "--stdin", "--root", "--always", "-r", "-z", "--raw", "-p", "-U0", "-b",
              "-M", "--no-abbrev", "--full-index", "--inter-hunk-context=0", "--no-ext-diff", "--no-textconv", "--no-color"],
             cwd=folder, stdin=given, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )  # fmt: skip
@@ -187,7 +187,10 @@ def _patches(told: bytes) -> dict[tuple[bytes, bytes], list[Hunk] | None]:
             at += count + (text[at + count].startswith(b"\\"))
             came = [line[1:] for line in text[at : at + size]]
             at += size + (at + size < len(text) and text[at + size].startswith(b"\\"))
-            current.append((i - bool(count), went, k - bool(size), came))
+            i, k = i - bool(count), k - bool(size)
+            # Git also counts lines as different that only got spaces where there were none.
+            parts = differences([key(line) for line in went], [key(line) for line in came]) if went and came else [(0, count, 0, size)]
+            current += [(i + a, went[a:b], k + c, came[c:d]) for a, b, c, d in parts]
     return found
 
 

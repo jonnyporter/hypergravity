@@ -18,6 +18,7 @@ type Hunk = tuple[int, list[bytes], int, list[bytes]]
 type Link = tuple[int, bool]
 
 _SPACES = b" \t\n\r\f\v"
+_BETWEEN_WORDS = re.compile(rb"(?<=[\w\x80-\xff])\s+(?=[\w\x80-\xff])")
 _TOKEN = re.compile(rb"[A-Za-z_$\x80-\xff][\w$\x80-\xff]*|\d[\w.]*|[^\s\w]")
 # Words that every program has. A line made of them can't be known again.
 _COMMON = frozenset(b"""and any as assert async await begin bool break case catch char class const continue def default
@@ -53,8 +54,8 @@ def lines(content: Content) -> list[bytes]:
 
 
 def key(line: bytes) -> int:
-    """The same for lines that differ only in spaces, as for `git diff -w`. Zero for an empty one."""
-    bare = line.translate(None, _SPACES)
+    """The same for lines that differ only in their spaces. "Log in" and "Login" are not the same. Zero for an empty one."""
+    bare = _BETWEEN_WORDS.sub(b"\0", line).translate(None, _SPACES)
     return int.from_bytes(blake2b(bare, digest_size=5).digest()) if bare else 0
 
 

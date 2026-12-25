@@ -27,19 +27,24 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hypergravity_server.origins import Origin, Origins
-from hypergravity_server.origins.history import Reader
+from hypergravity_server.origins.history import Reader, head_of
 
 
 class Notes(Origins):
     """Reads what is new in Git right here. Starting a program for it takes longer than these small histories do."""
 
-    def prepare(self, project: str | Path, patience: float | None = None) -> bool:
+    # Where each folder is, for as long as many lines are asked for and nothing moves.
+    heads: dict[str, str] | None = None
+
+    def _read_up_to(self, project: str, patience: float | None) -> str:
+        head = (self.heads or {}).get(project) or head_of(project)
+        if self.heads is not None:
+            self.heads[project] = head
         with self._lock:
-            self._heads.pop(str(project), None)
-            if not self._is_read(str(project)):
+            if head and head not in self._journal.trees():
                 Reader(self._journal, project, self._indexed(), {}).read()
                 self._pages.clear()
-        return True
+        return head
 
 
 @dataclass(frozen=True, slots=True)
@@ -872,6 +877,7 @@ def ask(world: World, folder: Path, seed: int, paths: Iterable[str] | None = Non
     score = Score()
     tree = world.now[folder]
     inside = set((world.git(folder, "rev-list", "HEAD") or "").split())
+    world.notes.heads = {}
     for path in sorted(tree if paths is None else paths):
         rows = tree[path].rows
         text = tree[path].text
@@ -898,6 +904,7 @@ def ask(world: World, folder: Path, seed: int, paths: Iterable[str] | None = Non
                 score.by_tag[tag][verdict] += 1
             if verdict.startswith("wrong"):
                 score.faults.append(f"{seed} {folder.name}/{path}:{n + 1} {verdict} {row}\n    {found}")
+    world.notes.heads = None
     return score
 
 
