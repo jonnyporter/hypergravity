@@ -1,0 +1,179 @@
+"""Calls only the Mac itself may make: settings, a new pairing code, starting LM Studio.
+
+They need the token like every other call. On top of that they answer only to the loopback
+address, so a paired phone cannot change them, neither on the network nor through the relay.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel
+
+from . import __version__
+from .clients import is_this_mac
+from .config import (
+    DEFAULT_WORMHOLE_URL,
+    ConfigError,
+    ServerConfig,
+    get_config_path,
+    get_db_path,
+    is_wormhole_disabled_by_env,
+    rotate_pairing_secrets,
+    update_saved_config,
+)
+from .db import Database
+from .lmstudio import LMStudioClient, start_local_server
+
+
+class UpdateSettingsRequest(BaseModel):
+    default_workspace: str | None = None
+    default_model: str | None = None
+    lm_studio_url: str | None = None
+    relay_enabled: bool | None = None
+
+
+async def require_this_mac(request: Request) -> None:
+    if not is_this_mac(request.client.host if request.client else None):
+        raise HTTPException(status_code=403, detail="Only the Mac itself can do this.")
+
+
+def _checked_model_server_url(raw: str) -> str:
+    url = raw.strip().rstrip("/")
+    try:
+        parsed = urlparse(url)
+        valid = parsed.scheme in ("http", "https") and bool(parsed.hostname)
+        parsed.port  # noqa: B018  (raises for a port that is not a number)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(
+            status_code=400, detail="That is not an address. Example: http://127.0.0.1:1234"
+        )
+    return url
+
+
+def register_local_routes(
+    app: FastAPI, require_auth: Callable[..., Awaitable[None]]
+) -> None:
+    guards = [Depends(require_auth), Depends(require_this_mac)]
+
+    def _settings(request: Request) -> dict[str, Any]:
+        cfg: ServerConfig = request.app.state.config
+        return {
+            "version": __version__,
+            "pid": os.getpid(),
+            "started_by": getattr(request.app.state, "started_by", None),
+            "port": cfg.port,
+            "default_workspace": cfg.default_workspace,
+            "default_model": cfg.default_model,
+            "lm_studio_url": request.app.state.lmstudio.base_url,
+            "relay_enabled": cfg.wormhole_url is not None,
+            "relay_connected": request.app.state.relay.connected,
+            "config_path": str(get_config_path()),
+            "db_path": str(get_db_path()),
+        }
+
+    @app.get("/api/settings", dependencies=guards)
+    async def get_settings(request: Request) -> dict[str, Any]:
+        return _settings(request)
+
+    @app.patch("/api/settings", dependencies=guards)
+    async def update_settings(
+        body: UpdateSettingsRequest, request: Request
+    ) -> dict[str, Any]:
+        cfg: ServerConfig = request.app.state.config
+        lm: LMStudioClient = request.app.state.lmstudio
+        saved: dict[str, object] = {}
+
+        if body.default_workspace is not None:
+            folder = Path(body.default_workspace).expanduser()
+            if not folder.is_dir():
+                raise HTTPException(status_code=400, detail="That folder does not exist.")
+            saved["default_workspace"] = str(folder.resolve())
+        if body.default_model is not None and body.default_model.strip():
+            saved["default_model"] = body.default_model.strip()
+        if body.lm_studio_url is not None:
+            saved["lm_studio_url"] = _checked_model_server_url(body.lm_studio_url)
+        if body.relay_enabled is not None:
+            if body.relay_enabled and is_wormhole_disabled_by_env():
+                raise HTTPException(
+                    status_code=409,
+                    detail="The relay is switched off by HYPERGRAVITY_DISABLE_WORMHOLE.",
+                )
+            saved["wormhole_url"] = (
+                (cfg.wormhole_url or DEFAULT_WORMHOLE_URL) if body.relay_enabled else None
+            )
+
+        if saved:
+            try:
+                await asyncio.to_thread(update_saved_config, saved)
+            except (ConfigError, OSError) as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        if "default_workspace" in saved:
+            cfg.default_workspace = str(saved["default_workspace"])
+        if "default_model" in saved:
+            cfg.default_model = str(saved["default_model"])
+        if "lm_studio_url" in saved:
+            cfg.lm_studio_url = str(saved["lm_studio_url"])
+            lm.base_url = cfg.lm_studio_url
+        if body.relay_enabled is not None and body.relay_enabled != (
+            cfg.wormhole_url is not None
+        ):
+            url = saved["wormhole_url"]
+            cfg.wormhole_url = str(url) if url else None
+            await request.app.state.relay.restart()
+        return _settings(request)
+
+    @app.post("/api/pairing/rotate", dependencies=guards)
+    async def rotate_pairing(request: Request) -> dict[str, str]:
+        """Make a new pairing code. The old one, and every phone that used it, stop working."""
+        cfg: ServerConfig = request.app.state.config
+        try:
+            await asyncio.to_thread(rotate_pairing_secrets, cfg)
+        except (ConfigError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        request.app.state.clients.clear()
+        await request.app.state.relay.restart()
+        for websocket in list(request.app.state.live_sockets):
+            try:
+                await websocket.close(code=4401)
+            except Exception:
+                pass
+        return {"status": "rotated"}
+
+    @app.get("/api/clients", dependencies=guards)
+    async def get_clients(request: Request) -> dict[str, Any]:
+        return {"clients": request.app.state.clients.summary()}
+
+    @app.post("/api/lmstudio/start", dependencies=guards)
+    async def start_lm_studio(request: Request) -> dict[str, str]:
+        lm: LMStudioClient = request.app.state.lmstudio
+        return {"status": await asyncio.to_thread(start_local_server, lm.base_url)}
+
+
+def register_pending_route(
+    app: FastAPI, require_auth: Callable[..., Awaitable[None]]
+) -> None:
+    @app.get("/api/pending", dependencies=[Depends(require_auth)])
+    async def get_pending(request: Request) -> dict[str, Any]:
+        """Everything that waits for an answer, over all sessions, without their messages."""
+        database: Database = request.app.state.db
+        approvals = []
+        questions = []
+        for session in await database.list_sessions():
+            if session.has_pending_approval:
+                approvals.extend(await database.list_pending_approvals(session.id))
+            if session.has_pending_question:
+                questions.extend(await database.list_pending_questions(session.id))
+        return {
+            "approvals": [a.model_dump() for a in approvals],
+            "questions": [q.model_dump() for q in questions],
+        }

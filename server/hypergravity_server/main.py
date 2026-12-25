@@ -27,6 +27,7 @@ from pydantic import ValidationError
 
 from . import __version__
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
+from .clients import RELAY_HOST, ClientTracker
 from .config import (
     DEFAULT_WORKSPACE,
     ServerConfig,
@@ -40,6 +41,7 @@ from .config import (
 )
 from .db import Database
 from .lmstudio import LMStudioClient
+from .local_api import register_local_routes, register_pending_route
 from .models import (
     ApprovalDecisionRequest,
     CreateSessionRequest,
@@ -98,8 +100,9 @@ def _attach_runtime_status(
 
 def _build_quick_paths(default_workspace: str) -> list[dict[str, str]]:
     home = Path.home()
+    default = Path(default_workspace).expanduser()
     candidates = [
-        ("Scratch", Path(default_workspace).expanduser()),
+        ("Home" if default == home else default.name or "/", default),
         ("Developer", home / "Developer"),
         ("Desktop", home / "Desktop"),
         ("Documents", home / "Documents"),
@@ -229,6 +232,51 @@ async def dispatch_ws_client_event(
         )
 
 
+class RelayControl:
+    """Starts and stops the bridge to the relay while the helper keeps running."""
+
+    def __init__(self, app: FastAPI, config: ServerConfig, *, enabled: bool | None) -> None:
+        self._app = app
+        self._config = config
+        self._enabled = enabled
+
+    @property
+    def connected(self) -> bool:
+        bridge: WormholeHostBridge | None = self._app.state.wormhole
+        return bridge is not None and bridge.connected
+
+    async def _dispatch(self, **event: Any) -> None:
+        self._app.state.clients.note(RELAY_HOST)
+        await dispatch_ws_client_event(**event)
+
+    def start(self) -> None:
+        if self._enabled is True:
+            url = normalize_wormhole_url(self._config.wormhole_url)
+        else:
+            url = resolve_effective_wormhole_url(self._config.wormhole_url)
+        self._app.state.wormhole_url = url
+        if not url or self._enabled is False:
+            return
+        bridge = WormholeHostBridge(
+            app=self._app,
+            config=self._config,
+            dispatch_client_event=self._dispatch,
+            wormhole_url=url,
+        )
+        self._app.state.wormhole = bridge
+        bridge.start()
+
+    async def stop(self) -> None:
+        bridge: WormholeHostBridge | None = self._app.state.wormhole
+        self._app.state.wormhole = None
+        if bridge is not None:
+            await bridge.stop()
+
+    async def restart(self) -> None:
+        await self.stop()
+        self.start()
+
+
 def create_app(
     *,
     config: ServerConfig | None = None,
@@ -264,6 +312,8 @@ def create_app(
         app.state.questions = questions
         app.state.agent = agent
         app.state.wormhole = None
+        app.state.clients = ClientTracker()
+        app.state.live_sockets = set()
 
         should_mdns = (
             enable_mdns
@@ -287,35 +337,14 @@ def create_app(
             except OSError:
                 mdns_proc = None
 
-        if enable_wormhole is False:
-            should_wormhole = False
-            effective_wormhole_url = resolve_effective_wormhole_url(cfg.wormhole_url)
-        elif enable_wormhole is True:
-            effective_wormhole_url = normalize_wormhole_url(cfg.wormhole_url)
-            should_wormhole = effective_wormhole_url is not None
-        else:
-            effective_wormhole_url = resolve_effective_wormhole_url(cfg.wormhole_url)
-            should_wormhole = effective_wormhole_url is not None
-
-        app.state.wormhole_url = effective_wormhole_url
-
-        wormhole_bridge: WormholeHostBridge | None = None
-        if should_wormhole and effective_wormhole_url:
-            wormhole_bridge = WormholeHostBridge(
-                app=app,
-                config=cfg,
-                dispatch_client_event=dispatch_ws_client_event,
-                wormhole_url=effective_wormhole_url,
-            )
-            app.state.wormhole = wormhole_bridge
-            wormhole_bridge.start()
+        relay = RelayControl(app, cfg, enabled=enable_wormhole)
+        app.state.relay = relay
+        relay.start()
 
         try:
             yield
         finally:
-            if wormhole_bridge is not None:
-                await wormhole_bridge.stop()
-                app.state.wormhole = None
+            await relay.stop()
             await agent.shutdown()
             if mdns_proc is not None and mdns_proc.returncode is None:
                 mdns_proc.terminate()
@@ -348,6 +377,10 @@ def create_app(
         token = _extract_bearer(authorization)
         if not _token_matches(token, cfg.token):
             raise HTTPException(status_code=401, detail="Unauthorized")
+        request.app.state.clients.note(request.client.host if request.client else None)
+
+    register_local_routes(app, require_auth)
+    register_pending_route(app, require_auth)
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, str]:
@@ -739,9 +772,13 @@ def create_app(
 
         await websocket.accept()
         broadcaster.connect(session_id, websocket)
+        client_host = websocket.client.host if websocket.client else None
+        live_sockets: set[WebSocket] = websocket.app.state.live_sockets
+        live_sockets.add(websocket)
         try:
             while True:
                 payload = await websocket.receive_json()
+                websocket.app.state.clients.note(client_host)
                 await dispatch_ws_client_event(
                     session_id=session_id,
                     payload=payload,
@@ -752,6 +789,7 @@ def create_app(
             pass
         finally:
             broadcaster.disconnect(session_id, websocket)
+            live_sockets.discard(websocket)
 
     return app
 

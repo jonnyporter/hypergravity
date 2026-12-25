@@ -4,20 +4,37 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import re
-import subprocess
+import socket
 import sys
+import threading
+from pathlib import Path
 from typing import Any
 
-import httpx
 import uvicorn
 
 from .config import (
     ServerConfig,
-    is_local_lm_studio_url,
+    get_db_path,
     load_or_create_config,
+    update_saved_config,
 )
-from .lmstudio import find_lms_binary
+from .lifecycle import (
+    EXIT_ALREADY_RUNNING,
+    EXIT_BAD_SETTINGS,
+    EXIT_PORT_IN_USE,
+    STARTED_BY_APP,
+    STARTED_BY_TERMINAL,
+    AlreadyRunningError,
+    CommandRegistry,
+    InstanceLock,
+    PortInUseError,
+    exit_after,
+    open_listening_socket,
+    watch_owner,
+)
+from .lmstudio import start_local_server
 from .main import create_app
 from .pairing import print_pairing_banner
 
@@ -50,35 +67,16 @@ class _TokenRedactingFilter(logging.Filter):
 
 
 def _ensure_local_lm_studio_started(lm_studio_url: str) -> None:
-    """Auto-start LM Studio via `lms` only when targeting localhost."""
-    if not is_local_lm_studio_url(lm_studio_url):
-        print(f"Using remote LM Studio backend: {lm_studio_url} (skipping local lms auto-start).")
-        return
-
-    try:
-        resp = httpx.get(f"{lm_studio_url}/v1/models", timeout=2.0)
-        if resp.status_code == 200:
-            print(f"LM Studio server is already running on {lm_studio_url}.")
-            return
-    except httpx.HTTPError:
-        pass
-
-    lms_bin = find_lms_binary()
-    if not lms_bin:
-        print("Warning: LM Studio CLI (lms) not found on PATH or ~/.lmstudio/bin/lms.")
-        return
-
-    print("Starting LM Studio local server...")
-    try:
-        proc = subprocess.run(
-            [lms_bin, "server", "start"],
-            check=False,
-            timeout=20.0,
-        )
-        if proc.returncode != 0:
-            print("Warning: could not auto-start LM Studio server; start it manually if needed.")
-    except (OSError, subprocess.SubprocessError):
-        print("Warning: could not auto-start LM Studio server; start it manually if needed.")
+    """Start LM Studio's server if it runs on this Mac, and say how that went."""
+    outcome = start_local_server(lm_studio_url)
+    messages = {
+        "remote": f"Using remote LM Studio backend: {lm_studio_url} (skipping local lms auto-start).",
+        "running": f"LM Studio server is already running on {lm_studio_url}.",
+        "started": "Started the LM Studio local server.",
+        "missing": "Warning: LM Studio CLI (lms) not found on PATH or ~/.lmstudio/bin/lms.",
+        "failed": "Warning: could not auto-start LM Studio server; start it manually if needed.",
+    }
+    print(messages[outcome], flush=True)
 
 
 def build_uvicorn_log_config() -> dict[str, Any]:
@@ -145,28 +143,101 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Skip auto-starting local LM Studio server.",
     )
+    parser.add_argument(
+        "--save-port",
+        action="store_true",
+        help="Keep the port given with --port in the settings file.",
+    )
+    parser.add_argument(
+        "--app-owned",
+        action="store_true",
+        help="Started by the Mac app: no banner, and stop when standard input closes.",
+    )
     args = parser.parse_args(argv)
 
-    cfg = resolve_effective_config(host=args.host, port=args.port)
+    try:
+        cfg = resolve_effective_config(host=args.host, port=args.port)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr, flush=True)
+        return EXIT_BAD_SETTINGS
 
-    if not args.no_lms_autostart:
-        _ensure_local_lm_studio_started(cfg.lm_studio_url)
+    db_path = get_db_path()
+    lock = InstanceLock(db_path)
+    try:
+        lock.acquire(
+            port=cfg.port,
+            server_id=cfg.server_id,
+            started_by=STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL,
+        )
+    except AlreadyRunningError as exc:
+        print(f"Error: {exc}", file=sys.stderr, flush=True)
+        return EXIT_ALREADY_RUNNING
 
-    print_pairing_banner(
-        cfg,
-        print_token=args.print_token,
-        show_qr=not args.no_qr,
-    )
+    try:
+        try:
+            listener = open_listening_socket(cfg.host, cfg.port)
+        except PortInUseError as exc:
+            print(f"Error: {exc}", file=sys.stderr, flush=True)
+            return EXIT_PORT_IN_USE
+        if args.save_port and args.port is not None:
+            update_saved_config({"port": args.port})
+        return _serve(cfg, listener, db_path=db_path, args=args)
+    finally:
+        lock.release()
 
-    print(f"Starting Hypergravity daemon on {cfg.host}:{cfg.port}...")
+
+def _serve(
+    cfg: ServerConfig,
+    listener: socket.socket,
+    *,
+    db_path: Path,
+    args: argparse.Namespace,
+) -> int:
+    commands = CommandRegistry.shared()
+    commands.use_file_for(db_path)
+    ended = commands.end_leftovers()
+    if ended:
+        print(f"Ended {ended} command(s) left over from a crash.", flush=True)
+
     app = create_app(config=cfg)
-    uvicorn.run(
-        app,
-        host=cfg.host,
-        port=cfg.port,
-        log_config=build_uvicorn_log_config(),
+    app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=cfg.host,
+            port=cfg.port,
+            log_config=build_uvicorn_log_config(),
+            timeout_graceful_shutdown=3,
+            access_log=not args.app_owned,
+        )
     )
-    return 0
+
+    if args.app_owned:
+        # A group of its own, so the app can end everything the helper started if it crashes.
+        try:
+            os.setpgid(0, 0)
+        except OSError:
+            pass
+
+        def _owner_gone() -> None:
+            server.should_exit = True
+            exit_after(8.0)
+
+        watch_owner(_owner_gone)
+        if not args.no_lms_autostart:
+            threading.Thread(
+                target=_ensure_local_lm_studio_started,
+                args=(cfg.lm_studio_url,),
+                daemon=True,
+            ).start()
+    else:
+        if not args.no_lms_autostart:
+            _ensure_local_lm_studio_started(cfg.lm_studio_url)
+        print_pairing_banner(cfg, print_token=args.print_token, show_qr=not args.no_qr)
+
+    print(f"Starting Hypergravity daemon on {cfg.host}:{cfg.port}...", flush=True)
+    server.run(sockets=[listener])
+    return 0 if server.started else 1
 
 
 if __name__ == "__main__":

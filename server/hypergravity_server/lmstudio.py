@@ -6,8 +6,10 @@ import asyncio
 import codecs
 import inspect
 import json
+import os
 import re
 import shutil
+import subprocess
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -57,7 +59,13 @@ class LoadedModelInstance:
 
 
 def find_lms_binary() -> str | None:
-    """Locate the current user's LM Studio CLI without hardcoded user paths."""
+    """Locate the current user's LM Studio CLI without hardcoded user paths.
+
+    HYPERGRAVITY_LMS_BIN names another program, or turns the CLI off with "none".
+    """
+    override = os.environ.get("HYPERGRAVITY_LMS_BIN", "").strip()
+    if override:
+        return override if Path(override).is_file() else None
     candidates = [
         shutil.which("lms"),
         str(Path.home() / ".lmstudio" / "bin" / "lms"),
@@ -66,6 +74,34 @@ def find_lms_binary() -> str | None:
         if candidate and Path(candidate).is_file():
             return candidate
     return None
+
+
+def start_local_server(
+    lm_studio_url: str,
+) -> Literal["running", "started", "remote", "missing", "failed"]:
+    """Start LM Studio's server through its command line tool, if it runs on this Mac."""
+    if not is_local_lm_studio_url(lm_studio_url):
+        return "remote"
+    try:
+        if httpx.get(f"{lm_studio_url}/v1/models", timeout=2.0).status_code == 200:
+            return "running"
+    except httpx.HTTPError:
+        pass
+    lms_bin = find_lms_binary()
+    if not lms_bin:
+        return "missing"
+    try:
+        proc = subprocess.run(
+            [lms_bin, "server", "start"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=20.0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "failed"
+    return "started" if proc.returncode == 0 else "failed"
 
 
 def _is_abliterated(model_id: str, display_name: str) -> bool:

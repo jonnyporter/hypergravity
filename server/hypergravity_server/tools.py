@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .lifecycle import CommandRegistry
+
 MAX_OUTPUT_CHARS = 16384
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
 MAX_FILE_READ_BYTES = 256 * 1024
@@ -968,10 +970,37 @@ async def search_files(
     return await asyncio.to_thread(_search_files_python, root, query, glob)
 
 
+_git_shim_works = False
+
+
+def find_git_binary() -> str | None:
+    """Find git without waking macOS's install dialog.
+
+    On a Mac without the developer tools, /usr/bin/git exists but only opens a window that
+    offers to install them.
+    """
+    global _git_shim_works
+    git_bin = shutil.which("git")
+    if git_bin != "/usr/bin/git" or _git_shim_works:
+        return git_bin
+    try:
+        found = subprocess.run(
+            ["/usr/bin/xcode-select", "-p"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        _git_shim_works = found.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        _git_shim_works = False
+    return git_bin if _git_shim_works else None
+
+
 async def _run_git_bytes(
     root: Path, args: list[str], timeout: float = 15.0
 ) -> tuple[int, bytes, bytes]:
-    git_bin = shutil.which("git")
+    git_bin = await asyncio.to_thread(find_git_binary)
     if not git_bin:
         return (127, b"", b"git is not installed")
     return await _run_bounded_subprocess([git_bin, *args], cwd=root, timeout=timeout)
@@ -1695,6 +1724,7 @@ async def run_command_detailed(
         start_new_session=True,
     )
     pgid = proc.pid
+    commands = CommandRegistry.shared()
 
     stdout_parts: list[str] = []
     stderr_parts: list[str] = []
@@ -1747,6 +1777,7 @@ async def run_command_detailed(
     )
 
     try:
+        await asyncio.to_thread(commands.started, pgid)
         await asyncio.wait_for(reader_task, timeout=timeout)
     except asyncio.TimeoutError:
         await _terminate_process_group(pgid, proc)
@@ -1762,6 +1793,7 @@ async def run_command_detailed(
     finally:
         # Always terminate any surviving descendants in the process group.
         await _terminate_process_group(pgid, proc, only_if_alive=True)
+        commands.finished(pgid)
 
     exit_code = proc.returncode if proc.returncode is not None else 0
     stdout = "".join(stdout_parts)

@@ -25,7 +25,7 @@ DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 DEFAULT_LM_STUDIO_URL = "http://127.0.0.1:1234"
 DEFAULT_MODEL = "muse-glimmer-1.5-30b-mlx"
-DEFAULT_WORKSPACE = "/Users/alex/.gemini/antigravity/scratch"
+DEFAULT_WORKSPACE = "~/Developer"
 DEFAULT_WORMHOLE_URL = "https://hypergravity-wormhole.example.workers.dev"
 
 _WORMHOLE_ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
@@ -54,7 +54,6 @@ def resolve_default_workspace(configured: str | None = None) -> str:
     candidates.extend(
         [
             Path(DEFAULT_WORKSPACE).expanduser(),
-            Path.home() / "Developer",
             Path.home(),
         ]
     )
@@ -396,8 +395,12 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
 
 def save_config(cfg: ServerConfig, config_path: Path | None = None) -> None:
     path = config_path or get_config_path()
+    _write_private_file(path, json.dumps(asdict(cfg), indent=2) + "\n")
+
+
+def _write_private_file(path: Path, payload: str) -> None:
+    """Replace the file in one step, readable by its owner only."""
     _ensure_config_parent_dir(path.parent)
-    payload = json.dumps(asdict(cfg), indent=2) + "\n"
 
     with _CONFIG_WRITE_LOCK:
         fd, tmp_name = tempfile.mkstemp(
@@ -426,6 +429,40 @@ def save_config(cfg: ServerConfig, config_path: Path | None = None) -> None:
             except OSError:
                 pass
             raise
+
+
+def update_saved_config(
+    changes: dict[str, object], config_path: Path | None = None
+) -> None:
+    """Change single values in the settings file and leave everything else as it is."""
+    path = config_path or get_config_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"Could not read the settings file at {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"The settings file at {path} is not a JSON object.")
+    data.update(changes)
+    _write_private_file(path, json.dumps(data, indent=2) + "\n")
+
+
+def rotate_pairing_secrets(cfg: ServerConfig, config_path: Path | None = None) -> None:
+    """Give this Mac a new pairing code. Every phone paired before has to pair again.
+
+    The identity of the Mac (`server_id`) stays, so the phone still knows which Mac it is.
+    Saved first: if writing fails, the old code keeps working.
+    """
+    fresh = {
+        "token": secrets.token_urlsafe(32),
+        "wormhole_room_id": generate_wormhole_room_id(),
+        "wormhole_key_b64": generate_wormhole_key_b64(),
+        "wormhole_host_secret": generate_wormhole_host_secret(),
+    }
+    update_saved_config(dict(fresh), config_path)
+    cfg.token = fresh["token"]
+    cfg.wormhole_room_id = fresh["wormhole_room_id"]
+    cfg.wormhole_key_b64 = fresh["wormhole_key_b64"]
+    cfg.wormhole_host_secret = fresh["wormhole_host_secret"]
 
 
 def get_hostname() -> str:
