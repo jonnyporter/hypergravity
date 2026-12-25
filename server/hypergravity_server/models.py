@@ -149,6 +149,8 @@ class SessionDetail(BaseModel):
     queued_steers: list[QueuedSteer] = Field(default_factory=list)
     is_active: bool = False
     active_state: str = "idle"
+    # What it does at this moment, in words, such as "Reading 42K tokens".
+    active_detail: str | None = None
     active_started_at: str | None = None
 
 

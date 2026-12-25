@@ -10,6 +10,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal, NamedTuple
 
+import httpx
 from fastapi import WebSocket
 
 from .db import Database, utc_now
@@ -98,6 +99,35 @@ MODE_INSTRUCTIONS: dict[str, str] = {
         "Use update_plan and update_focus to keep the user informed, and ask_user only when blocked on an ambiguous requirement."
     ),
 }
+
+
+# Below this a prompt is read at once, and saying so would only flicker.
+LONG_PROMPT_TOKENS = 3000
+_DRAFT_PATH_RE = re.compile(r'"path"\s*:\s*"((?:[^"\\]|\\.)+)"')
+
+
+def in_words(exc: BaseException) -> str:
+    """What went wrong, never empty. Many network errors come without a text of their own."""
+    if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+        return "LM Studio could not be reached. Is its server running?"
+    if isinstance(exc, httpx.TimeoutException | TimeoutError) and not str(exc).strip():
+        return "LM Studio took too long to answer."
+    if isinstance(exc, httpx.ReadError | httpx.RemoteProtocolError):
+        return "LM Studio ended the answer in the middle."
+    return str(exc).strip() or f"An error without a description ({type(exc).__name__})."
+
+
+def draft_words(tool: str, arguments: str) -> str:
+    """What it is writing, from a tool call that is not finished yet."""
+    found = _DRAFT_PATH_RE.search(arguments)
+    name = found.group(1).rsplit("/", 1)[-1] if found else ""
+    if tool == "run_command":
+        return "Writing a command"
+    if tool in ("write_file", "edit_file"):
+        lines = arguments.count("\\n")
+        words = f"Writing {name}" if name else "Writing a change"
+        return f"{words}, {lines} lines" if lines > 1 else words
+    return "Choosing the next step"
 
 
 class StepResult(NamedTuple):
@@ -429,6 +459,7 @@ class _SessionRuntime:
     interrupted_step_gen: int = 0
     pending_interrupt: bool = False
     active_state: str = "idle"
+    active_detail: str = ""
     active_started_at: str | None = None
     policy_revision: int = 0
     in_flight_commit: asyncio.Task[Any] | None = None
@@ -488,6 +519,11 @@ class AgentRunner:
             return False, "idle"
         return True, rt.active_state or ("loading_model" if load_active else "thinking")
 
+    def get_runtime_detail(self, session_id: str) -> str | None:
+        is_active, _ = self.get_runtime_status(session_id)
+        rt = self._runtimes.get(session_id)
+        return (rt.active_detail or None) if is_active and rt is not None else None
+
     def get_runtime_started_at(self, session_id: str) -> str | None:
         is_active, _ = self.get_runtime_status(session_id)
         if not is_active:
@@ -510,6 +546,7 @@ class AgentRunner:
     ) -> None:
         rt = self._rt(session_id)
         rt.active_state = state
+        rt.active_detail = detail
         if state == "idle":
             rt.active_started_at = None
         elif rt.active_started_at is None:
@@ -836,7 +873,7 @@ class AgentRunner:
                 raise
             except Exception as exc:
                 await self.broadcaster.broadcast(
-                    session_id, {"type": "error", "message": str(exc)}
+                    session_id, {"type": "error", "message": in_words(exc)}
                 )
                 await _set_load_status("idle", "")
 
@@ -1205,17 +1242,19 @@ class AgentRunner:
         system_tokens = self._estimate_group_tokens([system_msg])
         available = max(256, ctx_limit - reserve - system_tokens)
 
-        kept_reversed: list[list[dict[str, Any]]] = []
-        used = 0
-        for group in reversed(groups):
-            cost = self._estimate_group_tokens(group)
-            if kept_reversed and (used + cost) > available:
-                break
-            kept_reversed.append(group)
-            used += cost
+        # Cut in big pieces and at the same place for many steps. A cut that moves with every
+        # step changes the beginning each time, and the model has to read everything anew.
+        costs = [self._estimate_group_tokens(group) for group in groups]
+        piece = max(1, available * 2 // 5)
+        over = sum(costs) - available
+        to_drop = -(-over // piece) * piece if over > 0 else 0
+        first = 0
+        while to_drop > 0 and first < len(groups) - 1:
+            to_drop -= costs[first]
+            first += 1
 
         result: list[dict[str, Any]] = [system_msg]
-        for group in reversed(kept_reversed):
+        for group in groups[first:]:
             result.extend(group)
         return result
 
@@ -1322,6 +1361,8 @@ class AgentRunner:
         streaming_started = False
         reasoning_started_mono: float | None = None
         reasoning_ended_mono: float | None = None
+        drafted = ""
+        drafted_mono = 0.0
 
         try:
             async for event in self.lmstudio.stream_chat_completion(
@@ -1332,6 +1373,7 @@ class AgentRunner:
                 if event.kind == "reasoning_delta":
                     if event.text and reasoning_started_mono is None:
                         reasoning_started_mono = time.monotonic()
+                        await self._set_status_and_broadcast(session.id, "thinking", "Thinking")
                     reasoning_chunks.append(event.text)
                     assistant_msg.reasoning_content = "".join(reasoning_chunks)
                     await self.broadcaster.broadcast(
@@ -1354,7 +1396,7 @@ class AgentRunner:
                         await self._set_status_and_broadcast(
                             session.id,
                             "streaming",
-                            "Streaming response...",
+                            "Writing",
                         )
                     content_chunks.append(event.text)
                     assistant_msg.content = "".join(content_chunks)
@@ -1366,6 +1408,16 @@ class AgentRunner:
                             "delta": event.text,
                         },
                     )
+                elif event.kind == "tool_draft":
+                    if reasoning_started_mono is not None and reasoning_ended_mono is None:
+                        reasoning_ended_mono = time.monotonic()
+                    # A long file takes minutes to write. Once a second is enough to see it grow.
+                    now = time.monotonic()
+                    if now - drafted_mono >= 1.0:
+                        words = draft_words(event.tool_name, event.text)
+                        if words != drafted:
+                            drafted, drafted_mono = words, now
+                            await self._set_status_and_broadcast(session.id, "streaming", words)
                 elif event.kind == "tool_calls":
                     if (
                         event.tool_calls
@@ -1418,8 +1470,13 @@ class AgentRunner:
                 if empty_replies:
                     openai_messages.append({"role": "user", "content": EMPTY_REPLY_NUDGE})
 
+                tokens = self._estimate_group_tokens(openai_messages)
                 await self._set_status_and_broadcast(
-                    session_id, "thinking", "Thinking..."
+                    session_id,
+                    "thinking",
+                    f"Reading {tokens // 1000}K tokens"
+                    if tokens >= LONG_PROMPT_TOKENS
+                    else "Thinking",
                 )
 
                 assistant_msg = ChatMessage(
@@ -1688,7 +1745,8 @@ class AgentRunner:
                         "outcome": "error",
                     },
                 )
-            last_run = await self._end_run(session_id, "error", str(exc)[:500] or None)
+            words = in_words(exc)[:500]
+            last_run = await self._end_run(session_id, "error", words)
             async with rt.lock:
                 if rt.active_run_id == run_id:
                     rt.active_run_id = None
@@ -1697,7 +1755,7 @@ class AgentRunner:
                     rt.active_started_at = None
             await self.broadcaster.broadcast(
                 session_id,
-                {"type": "error", "message": str(exc)},
+                {"type": "error", "message": words},
             )
             await self.broadcaster.broadcast(
                 session_id,

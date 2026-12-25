@@ -174,7 +174,7 @@ private struct QuickAnswer: View {
                     }
                 }
                 if !answer.isEmpty { MessageText(text: answer).equatable() }
-                if let error = socket.lastError { Text(error).type(.macRow).foregroundStyle(HG.bad) }
+                if let error = socket.problem ?? socket.lastRun?.detail { Text(error).type(.macRow).foregroundStyle(HG.bad) }
             }
             .padding(22)
             .frame(maxWidth: .infinity, alignment: .leading)

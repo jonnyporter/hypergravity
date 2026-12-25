@@ -103,13 +103,8 @@ private struct Conversation: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Follows the end until someone scrolls up.
-    @State private var follows = true
-    @State private var isTouched = false
-    @State private var lastOffset: CGFloat = 0
-    @State private var hasSettled = false
-
-    private static let end = "END"
+    @State private var end = PageEnd()
+    @State private var window = TranscriptWindow()
 
     private var isEmpty: Bool {
         chat.items.isEmpty && chat.need == nil && chat.socket.queuedSteers.isEmpty
@@ -126,73 +121,50 @@ private struct Conversation: View {
                 Opening(isInReach: chat.isInReach)
             }
         } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        ForEach(chat.items) { item in
-                            view(for: item)
-                        }
-                        ending
-                        Color.clear.frame(height: 1).id(Self.end)
+            let hidden = window.hidden(of: chat.items.count)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if hidden > 0 {
+                        EarlierMessages(count: hidden) { showEarlier() }
                     }
-                    .padding(.horizontal, Space.side)
-                    .padding(.top, 18)
-                    .frame(maxWidth: ScreenWidth.column)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .pullForNews { await chat.socket.refreshNow() }
-                .modifier(ScrollWatch(follows: $follows, isTouched: $isTouched, lastOffset: $lastOffset))
-                .overlay(alignment: .bottomTrailing) {
-                    if !follows {
-                        Button {
-                            follows = true
-                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(Self.end, anchor: .bottom) }
-                        } label: {
-                            Chevron(direction: .down, width: 14, lineWidth: 1.8)
-                                .foregroundStyle(HG.ink)
-                                .frame(width: 44, height: 44)
-                                .background { Circle().fill(HG.raised) }
-                                .overlay { Circle().strokeBorder(HG.rule, lineWidth: 1) }
-                        }
-                        .buttonStyle(.row)
-                        .padding(.trailing, Space.side)
-                        .padding(.bottom, 12)
-                        .accessibilityLabel("Go to the end")
+                    ForEach(chat.items.dropFirst(hidden)) { item in
+                        view(for: item)
                     }
+                    ending
                 }
-                .onAppear { settle(proxy) }
-                .onChange(of: chat.items) { _, _ in follow(proxy) }
-                .onChange(of: chat.socket.streamRevision) { _, _ in follow(proxy) }
-                .onChange(of: chat.socket.queuedSteers) { _, _ in follow(proxy) }
-                .onChange(of: chat.sentCount) { _, _ in
-                    follows = true
-                    follow(proxy)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                    follow(proxy)
+                .padding(.horizontal, Space.side)
+                .padding(.top, 18)
+                .padding(.bottom, 17)
+                .frame(maxWidth: ScreenWidth.column)
+                .frame(maxWidth: .infinity)
+                .standsAt(end)
+            }
+            .opensAtEnd()
+            .scrollDismissesKeyboard(.interactively)
+            .pullForNews { await chat.socket.refreshNow() }
+            .overlay(alignment: .bottomTrailing) {
+                if !end.isAtEnd {
+                    Button { end.go(animated: !reduceMotion) } label: {
+                        Chevron(direction: .down, width: 14, lineWidth: 1.8)
+                            .foregroundStyle(HG.ink)
+                            .frame(width: 44, height: 44)
+                            .background { Circle().fill(HG.raised) }
+                            .overlay { Circle().strokeBorder(HG.rule, lineWidth: 1) }
+                    }
+                    .buttonStyle(.row)
+                    .padding(.trailing, Space.side)
+                    .padding(.bottom, 12)
+                    .accessibilityLabel("Go to the end")
                 }
             }
+            .onChange(of: chat.items.count, initial: true) { _, count in window.changed(count: count, isAtEnd: end.isAtEnd) }
+            .onChange(of: chat.sentCount) { _, _ in end.go(animated: false) }
         }
     }
 
-    private func follow(_ proxy: ScrollViewProxy) {
-        guard follows, !isTouched else { return }
-        // After the new lines have their height.
-        DispatchQueue.main.async { proxy.scrollTo(Self.end, anchor: .bottom) }
-    }
-
-    /// Rows get their real heights as they appear, so the end is reached in a few steps.
-    private func settle(_ proxy: ScrollViewProxy) {
-        guard !hasSettled else { return }
-        hasSettled = true
-        Task {
-            for wait in [0, 60, 160, 300] {
-                try? await Task.sleep(for: .milliseconds(wait))
-                guard follows, !isTouched else { return }
-                proxy.scrollTo(Self.end, anchor: .bottom)
-            }
-        }
+    private func showEarlier() {
+        end.keepPlace()
+        window.showEarlier(of: chat.items.count)
     }
 
     @ViewBuilder
@@ -307,51 +279,6 @@ private struct BlankConversation: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
-        }
-    }
-}
-
-/// Knows whether the end is in view and whether a finger is moving the page.
-private struct ScrollWatch: ViewModifier {
-    @Binding var follows: Bool
-    @Binding var isTouched: Bool
-    @Binding var lastOffset: CGFloat
-
-    private struct Place: Equatable {
-        let offset: CGFloat
-        let content: CGFloat
-        let height: CGFloat
-    }
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-                .onScrollPhaseChange { _, phase in
-                    switch phase {
-                    case .interacting, .decelerating: isTouched = true
-                    case .tracking, .animating: break
-                    default: isTouched = false
-                    }
-                }
-                .onScrollGeometryChange(for: Place.self) { geometry in
-                    Place(offset: geometry.visibleRect.minY, content: geometry.contentSize.height, height: geometry.visibleRect.height)
-                } action: { _, place in
-                    let below = max(0, place.content - (place.offset + place.height))
-                    if isTouched {
-                        if place.content > place.height + 10, place.offset < lastOffset - 2, below > 4 {
-                            follows = false
-                        } else if below <= 44 {
-                            follows = true
-                        }
-                    } else if !follows, below <= 36 {
-                        follows = true
-                    }
-                    lastOffset = place.offset
-                }
-        } else {
-            content.simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { value in
-                if value.translation.height > 12 { follows = false }
-            })
         }
     }
 }

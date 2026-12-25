@@ -13,6 +13,7 @@
 		06614D0542C7A76CAD8EB0E1 /* SlideArea.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13F6077B6C545CD32672927 /* SlideArea.swift */; };
 		077F73C9E4302619072E79A2 /* Typography.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E9F6CFC4927C2F5199CBEE /* Typography.swift */; };
 		079F628B055748CBD1176693 /* MacView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 077BB030EDA8E758BAEBF0A7 /* MacView.swift */; };
+		0805A8FB1983BC7765EE4B34 /* PageEnd.swift in Sources */ = {isa = PBXBuildFile; fileRef = A785DFEA162CA76205F54A3B /* PageEnd.swift */; };
 		0E3A58F80BCE2098A8F46673 /* WindowModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44655960189D494EEAAEFB11 /* WindowModel.swift */; };
 		0E62EF3BBD5F8CAE18FAC381 /* Choices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52824B9DA4ED5B3CD3939300 /* Choices.swift */; };
 		0ED80A282FD3D5C9E0EA5F20 /* CodeBlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A86BBB7092505B0C8490138 /* CodeBlock.swift */; };
@@ -71,6 +72,7 @@
 		75B38F352C4B7BF924D31F6F /* Steps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 632AD0E33EDD35B014949EC2 /* Steps.swift */; };
 		78D42D13B2326925B97D4287 /* HelperProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = D788D41C2D46CDB5F1F7DD06 /* HelperProbe.swift */; };
 		7C0AC97791BDF5DA173EE012 /* Words.swift in Sources */ = {isa = PBXBuildFile; fileRef = C82A7D3DF5BB4CE1E91F377E /* Words.swift */; };
+		80CDDD45D700BFAD37E83D3D /* PageEnd.swift in Sources */ = {isa = PBXBuildFile; fileRef = A785DFEA162CA76205F54A3B /* PageEnd.swift */; };
 		8207BB2D9268605F0EA89B10 /* Colors.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11B42A7E64271F5DF22EEB8 /* Colors.swift */; };
 		82D83CB38C43A667D65B0E1D /* MainMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFB38172BA55687CD45C293D /* MainMenu.swift */; };
 		83D0253570D2CB8838C8C268 /* StartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44B1AA3D7604BD88AB711FB9 /* StartView.swift */; };
@@ -196,6 +198,7 @@
 		91276B9C3E09A8EBF61C6BAB /* SessionSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSocket.swift; sourceTree = "<group>"; };
 		9FDDF5051C99D1002A469487 /* PhoneHints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHints.swift; sourceTree = "<group>"; };
 		A5F9252B369D9F39097249A2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		A785DFEA162CA76205F54A3B /* PageEnd.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageEnd.swift; sourceTree = "<group>"; };
 		A866DC4A91EA138C747F6FE5 /* MessageText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageText.swift; sourceTree = "<group>"; };
 		AA54A3A9A2778C637307BD12 /* Approvals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Approvals.swift; sourceTree = "<group>"; };
 		ADE58232742CCA03979CA7BB /* LICENSES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSES.txt; sourceTree = "<group>"; };
@@ -243,6 +246,7 @@
 				3A86BBB7092505B0C8490138 /* CodeBlock.swift */,
 				894BA7A4A58EE390E2E292DB /* Diff.swift */,
 				A866DC4A91EA138C747F6FE5 /* MessageText.swift */,
+				A785DFEA162CA76205F54A3B /* PageEnd.swift */,
 				3D5E63A90A1F067694600EC7 /* Plan.swift */,
 				7F0DBAF93E8DF8B5ABDB8AD3 /* Question.swift */,
 				1D3F107849AF93255DAC787B /* RunState.swift */,
@@ -587,6 +591,7 @@
 				55F3A0C6C304133ED87C2AEC /* MemoryRing.swift in Sources */,
 				BA41A323F4350AC75A86BB87 /* MessageText.swift in Sources */,
 				F609C95B85A6A75133EACDDF /* ModelTests.swift in Sources */,
+				0805A8FB1983BC7765EE4B34 /* PageEnd.swift in Sources */,
 				41C5A39056258F74E3BC64F5 /* Pairing.swift in Sources */,
 				ACE510D8FF2C39151930F210 /* Pictures.swift in Sources */,
 				E0802A986CB68ECEC1CDDE4D /* Plan.swift in Sources */,
@@ -659,6 +664,7 @@
 				5D7BC7118D5C9663E3A6A66D /* MessageText.swift in Sources */,
 				DAE6A070BFDDB23A4809E24C /* Notifier.swift in Sources */,
 				23B7BB5FB378FD4F843C0FEC /* Outside.swift in Sources */,
+				80CDDD45D700BFAD37E83D3D /* PageEnd.swift in Sources */,
 				FC96D66B599FEC8A40359251 /* PairView.swift in Sources */,
 				3D33019A408F79E8A23040FA /* Pairing.swift in Sources */,
 				E8F289F0ED1ECD5A2C9AED73 /* PhoneHints.swift in Sources */,

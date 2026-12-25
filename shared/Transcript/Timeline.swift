@@ -70,7 +70,7 @@ enum Transcript {
             if steps.isEmpty, waitingThoughts.isEmpty, waitingRemarks.isEmpty { activityID = message.id }
 
             if !reasoning.isEmpty {
-                let isRunning = state == .thinking && message.id == lastID
+                let isRunning = state == .thinking && message.id == lastID && words.isEmpty && message.toolCalls.isEmpty
                 waitingThoughts.append(Thought(
                     id: "THOUGHT_\(message.id)",
                     text: reasoning,

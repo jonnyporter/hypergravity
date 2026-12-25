@@ -72,7 +72,7 @@ struct RunEnding: Equatable, Sendable {
             short = ended("cut off")
         case .error:
             kind = .failed
-            title = "It stopped because something went wrong"
+            title = "Something went wrong"
             detail = run?.detail
             short = "something went wrong"
         }
@@ -118,6 +118,19 @@ extension AgentState {
         case .thinking: return "Thinking"
         case .streaming: return "Writing"
         }
+    }
+
+    /// With what the Mac says about it, such as "Reading 42K tokens" or "Writing main.swift,
+    /// 120 lines". Older helpers say only what the state says already, with dots.
+    func workWords(detail: String?, messages: [ChatMessage] = []) -> String {
+        if self == .runningTool, let tool = messages.last(where: { $0.role == .assistant })?
+            .toolCalls.last(where: { $0.status == .running }) {
+            return StepWords.describe(tool).plain
+        }
+        guard self == .thinking || self == .streaming else { return workWords }
+        guard let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !detail.isEmpty, !detail.hasSuffix("...") else { return workWords }
+        return detail
     }
 }
 

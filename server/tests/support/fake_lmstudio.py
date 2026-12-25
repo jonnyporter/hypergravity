@@ -132,6 +132,7 @@ class _ToolCallSpec:
 class _TurnPlan:
     status_code: int = 200
     error_message: str | None = None
+    wait: float = 0.0
     reasoning_pieces: list[str] = field(default_factory=list)
     content_pieces: list[str] = field(default_factory=list)
     tool_calls: list[_ToolCallSpec] = field(default_factory=list)
@@ -209,7 +210,8 @@ def _split_pieces(text: str, max_piece: int = 24) -> list[str]:
 def _scripted(scripts: Any, user_text: str, step: int) -> _TurnPlan | None:
     """Answers written down in the state file: {"scripts": {"part of the message": [step, ...]}}.
 
-    A step has "reasoning", "content" and "tools", all optional.
+    A step has "reasoning", "content" and "tools", all optional, and "wait": the seconds it
+    reads before the first word.
     """
     if not isinstance(scripts, dict):
         return None
@@ -220,6 +222,7 @@ def _scripted(scripts: Any, user_text: str, step: int) -> _TurnPlan | None:
             return _TurnPlan(content_pieces=["That is all."])
         turn = steps[step]
         return _TurnPlan(
+            wait=float(turn.get("wait", 0)),
             reasoning_pieces=re.findall(r"\S+\s*", turn.get("reasoning", "")),
             content_pieces=re.findall(r"\S+\s*", turn.get("content", "")),
             tool_calls=[
@@ -612,6 +615,8 @@ class _FakeRequestHandler(BaseHTTPRequestHandler):
             }
             return self._write_sse(json.dumps(payload))
 
+        if plan.wait and self.server.fake.wait_stop(plan.wait):
+            return
         for piece in plan.reasoning_pieces:
             if not emit_chunk({"reasoning_content": piece}):
                 return

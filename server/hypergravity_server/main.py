@@ -624,6 +624,7 @@ def create_app(
             queued_steers=queued_steers,
             is_active=session.is_active,
             active_state=session.active_state,
+            active_detail=agent.get_runtime_detail(session_id),
             active_started_at=session.active_started_at,
         )
 

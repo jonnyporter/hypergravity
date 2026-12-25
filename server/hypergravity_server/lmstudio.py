@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 import httpx
 
@@ -26,6 +26,11 @@ PREFERRED_MODEL_ORDER = {
     "muse-glimmer-1.5-30b-mlx": 0,
     "muse-glimmer-1.5-30b-abliterated-qad-mlx": 1,
 }
+
+T = TypeVar("T")
+
+# How often it is checked that LM Studio is still there while nothing comes from it.
+CHECK_EVERY_SECONDS = 15.0
 
 ProgressCallback = Callable[[float, str], Awaitable[None] | None]
 
@@ -45,8 +50,10 @@ class AccumulatedToolCall:
 
 @dataclass
 class StreamEvent:
-    kind: Literal["reasoning_delta", "content_delta", "tool_calls", "done"]
+    kind: Literal["reasoning_delta", "content_delta", "tool_draft", "tool_calls", "done"]
+    # For a `tool_draft`, its arguments as far as they are written.
     text: str = ""
+    tool_name: str = ""
     tool_calls: list[AccumulatedToolCall] = field(default_factory=list)
     finish_reason: str | None = None
 
@@ -309,6 +316,7 @@ def _dispatch_sse_records(data_lines: list[str]) -> list[str]:
 class LMStudioClient:
     def __init__(self, base_url: str = "http://127.0.0.1:1234") -> None:
         self.base_url = base_url.rstrip("/")
+        self.check_every = CHECK_EVERY_SECONDS
         self._op_lock = asyncio.Lock()
         self._lease_cond = asyncio.Condition()
         self._active_inferences = 0
@@ -734,6 +742,38 @@ class LMStudioClient:
     async def load_model(self, model_id: str, context_length: int = 32768) -> None:
         await self.load_model_streaming(model_id, context_length=context_length)
 
+    async def _patiently(self, work: Awaitable[T]) -> T:
+        """Waits as long as the model needs, but not for a LM Studio that is gone."""
+        task = asyncio.ensure_future(work)
+        missed = 0
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=self.check_every)
+                if done:
+                    return task.result()
+                missed = 0 if await self.is_online() else missed + 1
+                if missed >= 3:
+                    raise RuntimeError("LM Studio stopped answering.")
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    @asynccontextmanager
+    async def _answer_to(
+        self, client: httpx.AsyncClient, request: httpx.Request
+    ) -> AsyncIterator[httpx.Response]:
+        response = await self._patiently(client.send(request, stream=True))
+        try:
+            yield response
+        finally:
+            await response.aclose()
+
+    async def _lines_of(self, response: httpx.Response) -> AsyncIterator[str]:
+        lines = response.aiter_lines()
+        while (line := await self._patiently(anext(lines, None))) is not None:
+            yield line
+
     async def stream_chat_completion(
         self,
         *,
@@ -752,7 +792,9 @@ class LMStudioClient:
             body["tools"] = tools
             body["tool_choice"] = "auto"
 
-        timeout = httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
+        # No limit for reading: a long conversation can take many minutes before the first word.
+        # `_patiently` makes sure meanwhile that LM Studio is still there.
+        timeout = httpx.Timeout(connect=10.0, read=None, write=60.0, pool=10.0)
         tool_buffers: dict[int, dict[str, str]] = {}
         finish_reason: str | None = None
         saw_done = False
@@ -835,16 +877,24 @@ class LMStudioClient:
                             buf["name"] += str(fn["name"])
                         if fn.get("arguments") is not None:
                             buf["arguments"] += str(fn["arguments"])
+                    emitted.append(
+                        StreamEvent(
+                            kind="tool_draft", tool_name=buf["name"], text=buf["arguments"]
+                        )
+                    )
 
             return False, emitted
 
         async with self.inference_lease():
             async with httpx.AsyncClient(timeout=timeout) as client:
-                async with client.stream(
-                    "POST",
-                    f"{self.base_url}/v1/chat/completions",
-                    json=body,
-                    headers={"Accept": "text/event-stream"},
+                async with self._answer_to(
+                    client,
+                    client.build_request(
+                        "POST",
+                        f"{self.base_url}/v1/chat/completions",
+                        json=body,
+                        headers={"Accept": "text/event-stream"},
+                    ),
                 ) as response:
                     if response.status_code >= 400:
                         err_text = (await response.aread()).decode(
@@ -856,7 +906,7 @@ class LMStudioClient:
 
                     data_lines: list[str] = []
                     stop_stream = False
-                    async for raw_line in response.aiter_lines():
+                    async for raw_line in self._lines_of(response):
                         if raw_line == "":
                             if data_lines:
                                 records = _dispatch_sse_records(data_lines)

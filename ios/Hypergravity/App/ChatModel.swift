@@ -214,7 +214,9 @@ final class ChatModel: ObservableObject, Hashable {
     /// What it does now or how it ended, for the line above the message field.
     var runState: RunState {
         guard socket.hasHistory || isWorking else { return RunState(session: session) }
-        var words: String?
+        var words: String? = socket.agentState.workWords(
+            detail: socket.statusDetail, messages: socket.messages
+        )
         if socket.agentState == .loadingModel {
             let progress = ModelLoad.real(socket.modelLoadProgress?.progress)
             words = "Loading \(appState.displayName(for: wantedModel?.id ?? session.modelID))"

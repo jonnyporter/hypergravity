@@ -244,6 +244,31 @@ struct TranscriptTests {
         }
     }
 
+    @Test func aThoughtHasOneLineToShow() {
+        #expect(ThoughtWords.gist("**Reading the parser**\n\nThe date is missing.") == "Reading the parser")
+        #expect(ThoughtWords.gist("The row has no date. So it fails.") == "The row has no date")
+        #expect(ThoughtWords.gist("1. Look at `main.py` first") == "1. Look at main.py first")
+        #expect(ThoughtWords.gist("\n ---\n") == nil)
+    }
+
+    @Test func ofALongThoughtTheLastWordsAreShown() {
+        let words = (1...400).map { "word\($0)" }.joined(separator: " ")
+        let tail = ThoughtWords.tail(words)
+        #expect(tail.hasPrefix("… word"))
+        #expect(tail.hasSuffix(" word400"))
+        #expect(tail.count <= 702)
+        #expect(ThoughtWords.tail("Short") == "Short")
+    }
+
+    @Test func whatItDoesIsSaidInItsOwnWords() {
+        #expect(AgentState.thinking.workWords(detail: "Reading 42K tokens") == "Reading 42K tokens")
+        #expect(AgentState.streaming.workWords(detail: "Streaming response...") == "Writing")
+        #expect(AgentState.thinking.workWords(detail: nil) == "Thinking")
+        let tool = makeTool(id: "t", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#, status: .running)
+        let message = makeMessage(id: "a", role: .assistant, toolCalls: [tool])
+        #expect(AgentState.runningTool.workWords(detail: "Running run_command...", messages: [message]) == "Running swift test")
+    }
+
     @Test func nothingLooksAtWorkOnceTheSessionStopped() throws {
         let tool = makeTool(id: "tc1", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#, status: .running)
         func last(_ messages: [ChatMessage], _ state: AgentState) throws -> TranscriptStep {

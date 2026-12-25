@@ -125,7 +125,7 @@ struct ComposerBar: View {
             }
             .padding(.bottom, 8)
         }
-        if let error = chat.socket.lastError {
+        if let error = chat.socket.problem {
             NoticeLine(text: error, isProblem: true) { chat.socket.lastError = nil }
                 .padding(.bottom, 8)
         }
@@ -367,16 +367,5 @@ private struct PickedPicture: Transferable {
 
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(importedContentType: .image) { PickedPicture(data: $0) }
-    }
-}
-
-private struct CrossMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: rect.origin)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        return path
     }
 }

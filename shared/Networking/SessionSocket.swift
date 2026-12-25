@@ -41,6 +41,12 @@ final class SessionSocket: ObservableObject {
     @Published var modelLoadProgress: ModelLoadProgress?
     /// Something the agent or an action reported. Stays until it is dismissed or superseded.
     @Published var lastError: String?
+    /// What to show of it. What the run's own line says already is not said twice.
+    var problem: String? {
+        guard let lastError, !lastError.isEmpty else { return nil }
+        return agentState == .idle && lastRun?.outcome == .error && lastRun?.detail == lastError ? nil : lastError
+    }
+
     /// Why the live connection is down. Clears by itself once the connection is back, and is
     /// separate so that reconnecting can never wipe out an agent error nobody has read yet.
     @Published private(set) var connectionError: Error?
@@ -422,6 +428,7 @@ final class SessionSocket: ObservableObject {
                 // The Mac has said something newer in the meantime.
             } else if detail.activeState.isActive {
                 agentState = detail.activeState
+                statusDetail = detail.activeDetail ?? statusDetail
             } else if !pendingApprovals.isEmpty {
                 agentState = .waitingApproval
             } else if !pendingQuestions.isEmpty {
@@ -1694,7 +1701,9 @@ final class SessionSocket: ObservableObject {
 
         case let .error(message):
             flushPendingDeltas()
-            lastError = message
+            // Without words there is nothing to show. The run's own line says that it failed.
+            let words = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            lastError = words.isEmpty ? nil : words
             onRunInterruptedOrFailed?()
             if let failedModel = activeLoadModelID {
                 activeLoadModelID = nil

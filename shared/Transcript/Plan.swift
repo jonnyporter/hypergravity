@@ -74,13 +74,26 @@ struct PlanStrip: View {
             .accessibilityHint(isOpen ? "Closes the plan" : "Opens the plan")
 
             if isOpen {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
-                        PlanRow(step: step, isWorking: progress.isWorking)
-                    }
+                // The conversation keeps most of the screen, however long the plan is.
+                ViewThatFits(in: .vertical) {
+                    rows
+                    ScrollView { rows }
                 }
+                .frame(maxHeight: 210)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 10)
                 .transition(.opacity)
+            }
+        }
+        .onChange(of: progress.isWorking) { _, isWorking in
+            if !isWorking { isOpen = false }
+        }
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
+                PlanRow(step: step, isWorking: progress.isWorking)
             }
         }
     }

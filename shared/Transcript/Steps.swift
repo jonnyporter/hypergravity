@@ -51,6 +51,37 @@ struct StepText: Equatable, Sendable {
     var plain: String { words + (code.map { " " + $0 } ?? "") + rest }
 }
 
+/// A thought in few words: what is shown of it before anyone opens it.
+enum ThoughtWords {
+    /// Its first sentence, without marks for headings and the like.
+    static func gist(_ text: String) -> String? {
+        for line in text.split(whereSeparator: \.isNewline) {
+            let plain = line
+                .replacingOccurrences(of: "**", with: "")
+                .replacingOccurrences(of: "`", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "#>*- ").union(.whitespaces))
+            guard plain.contains(where: \.isLetter) else { continue }
+            var end = plain.endIndex
+            for mark in [". ", "? ", "! "] {
+                if let found = plain.range(of: mark), found.lowerBound < end { end = found.lowerBound }
+            }
+            let sentence = String(plain[..<end])
+            // "1. Look at the file" is cut after the number otherwise.
+            return sentence.count < 12 ? plain : sentence
+        }
+        return nil
+    }
+
+    /// The last words of a thought under way. Laying out all of it with every new word would
+    /// make a long one slow.
+    static func tail(_ text: String, limit: Int = 700) -> String {
+        guard text.count > limit else { return text }
+        let cut = text.suffix(limit)
+        let start = cut.firstIndex(where: \.isWhitespace).map(cut.index(after:)) ?? cut.startIndex
+        return "… " + cut[start...]
+    }
+}
+
 /// Turns the tools' own names into sentences. No tool name reaches the screen.
 enum StepWords {
     static func describe(_ step: TranscriptStep, seconds: Double? = nil) -> StepText {
@@ -332,6 +363,16 @@ struct StepRow: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint(step.hasDetails ? (isOpen ? "Closes the details" : "Opens the details") : "")
 
+            if !isOpen, let thought = step.thoughts.last {
+                Button(action: onToggle) {
+                    ThoughtGlimpse(thought: thought).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.row)
+                .padding(.leading, markWidth + 12)
+                .padding(.bottom, 8)
+                .accessibilityHint("Opens the whole thought")
+            }
+
             if isOpen {
                 StepDetails(step: step)
                     .padding(.leading, markWidth + 12)
@@ -339,6 +380,32 @@ struct StepRow: View {
                     .padding(.bottom, 12)
                     .transition(.opacity)
             }
+        }
+    }
+}
+
+/// What it thinks, readable while it thinks it. Afterwards one line of it stays.
+private struct ThoughtGlimpse: View {
+    let thought: Thought
+
+    @ScaledMetric(relativeTo: .subheadline) private var mostHeight: CGFloat = 128
+
+    var body: some View {
+        if thought.isRunning {
+            Text(ThoughtWords.tail(thought.text))
+                .type(.small)
+                .foregroundStyle(HG.muted)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                // The newest words stay in sight, older ones leave at the top.
+                .frame(maxHeight: mostHeight, alignment: .bottom)
+                .clipped()
+                .fixedSize(horizontal: false, vertical: true)
+        } else if let gist = ThoughtWords.gist(thought.text) {
+            Text(gist)
+                .type(.small)
+                .foregroundStyle(HG.dim)
+                .lineLimit(1)
         }
     }
 }

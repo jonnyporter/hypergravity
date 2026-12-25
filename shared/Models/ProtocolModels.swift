@@ -1585,6 +1585,8 @@ struct SessionDetail: Codable, Equatable, Sendable {
     let queuedSteers: [QueuedSteer]
     let isActive: Bool
     let activeState: AgentState
+    /// What it does right now, in the Mac's words.
+    let activeDetail: String?
     let activeStartedAt: String?
 
     enum CodingKeys: String, CodingKey {
@@ -1595,6 +1597,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
         case queuedSteers = "queued_steers"
         case isActive = "is_active"
         case activeState = "active_state"
+        case activeDetail = "active_detail"
         case activeStartedAt = "active_started_at"
     }
 
@@ -1614,6 +1617,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
         }
         activeState = decodedActiveState
         isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? decodedActiveState.isActive
+        activeDetail = try c.decodeIfPresent(String.self, forKey: .activeDetail)
         activeStartedAt = try c.decodeIfPresent(String.self, forKey: .activeStartedAt)
     }
 }

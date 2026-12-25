@@ -135,6 +135,17 @@ final class Driver {
             guard words.count == 3, let window = window(words[0]), let view = window.contentView?.superview,
                   let x = Double(words[1]), let y = Double(words[2]) else { return "hit window x y" }
             return view.hitTest(NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y)).map { "\(type(of: $0))" } ?? "nothing"
+        case "scroll":
+            // Where the longest page of the window stands, after moving it if a place is given.
+            guard let window = window(words[0]), let page = Self.longestPage(in: window.contentView) else { return "no page" }
+            let end = max(0, (page.documentView?.frame.height ?? 0) - page.contentView.bounds.height + page.contentInsets.bottom)
+            if words.count > 1, let y = Double(words[1]) {
+                NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: page)
+                page.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), end)))
+                page.reflectScrolledClipView(page.contentView)
+                NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: page)
+            }
+            return "at \(Int(page.contentView.bounds.minY)) end \(Int(end))"
         case "layers":
             guard let window = window(rest), let layer = window.contentView?.superview?.layer else { return "no layer" }
             var text = ""
@@ -169,6 +180,12 @@ final class Driver {
         case "sheet": return NSApplication.shared.windows.first { $0.sheetParent != nil }
         default: return extra[name]
         }
+    }
+
+    private static func longestPage(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        let pages = [view as? NSScrollView].compactMap { $0 } + view.subviews.compactMap(longestPage)
+        return pages.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
     }
 
     /// What a choice in the message box opens, in a window of its own: a real popover would

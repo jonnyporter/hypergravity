@@ -10,10 +10,8 @@ struct ConversationView: View {
     @ObservedObject var socket: SessionSocket
     let session: SessionSummary
 
-    /// The end of the conversation is on screen, so it follows what is written.
-    @State private var isAtEnd = true
-    @State private var viewHeight: CGFloat = 0
-    @State private var columnWidth: CGFloat = 0
+    @State private var end = PageEnd()
+    @State private var earlier = TranscriptWindow()
 
     static let column: CGFloat = 720
 
@@ -119,7 +117,7 @@ struct ConversationView: View {
     private var run: RunState {
         // The list knows it before the conversation has been read.
         guard socket.hasHistory || isWorking else { return RunState(session: session) }
-        var words: String?
+        var words: String? = socket.agentState.workWords(detail: socket.statusDetail, messages: socket.messages)
         if socket.agentState == .loadingModel, let load = socket.modelLoadProgress {
             words = "Loading \(app.modelName(load.modelID)), \(load.percentText)"
         }
@@ -136,98 +134,58 @@ struct ConversationView: View {
 
     private var transcript: some View {
         let items = items
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    ForEach(items) { item in
-                        TranscriptItemView(item: item, seconds: conversation.seconds)
-                    }
-                    if let question = socket.pendingQuestions.first {
-                        QuestionView(question: question, isSending: socket.submittingQuestionIDs.contains(question.id)) { answer in
-                            await socket.answerQuestion(questionID: question.id, answer: answer)
-                        }
-                        .frame(maxWidth: 520, alignment: .leading)
-                        .padding(.top, 8)
-                    }
-                    ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
-                        QueuedMessage(
-                            text: steer.content,
-                            pictureCount: steer.imageDataURLs.count,
-                            place: index == 0 ? "Next in line" : "Number \(index + 1) in line",
-                            isBusy: socket.cancellingSteerIDs.contains(steer.id),
-                            onSendNow: { Task { await conversation.sendNow(steer) } },
-                            onRemove: { Task { await socket.cancelSteer(steerID: steer.id) } }
-                        )
-                    }
-                    Color.clear
-                        .frame(height: 1)
-                        .id(Self.end)
-                        .background {
-                            GeometryReader { end in
-                                let frame = end.frame(in: .named(Self.space))
-                                Color.clear.preference(key: EndPosition.self, value: .init(bottom: frame.maxY, width: frame.width))
-                            }
-                        }
-                        .accessibilityHidden(true)
-                }
-                .frame(maxWidth: Self.column)
-                .padding(.horizontal, 24)
-                .padding(.top, 24)
-                .padding(.bottom, 12)
-                // A short conversation starts at the top, a long one stands at its end.
-                .frame(maxWidth: .infinity, minHeight: viewHeight, alignment: .top)
-            }
-            .coordinateSpace(name: Self.space)
-            .defaultScrollAnchor(.bottom)
-            .background {
-                GeometryReader { view in
-                    Color.clear
-                        .onAppear { viewHeight = view.size.height }
-                        .onChange(of: view.size.height) { _, new in
-                            viewHeight = new
-                            if isAtEnd { proxy.scrollTo(Self.end, anchor: .bottom) }
-                        }
-                }
-            }
-            .onPreferenceChange(EndPosition.self) { position in
-                if position.width != columnWidth {
-                    columnWidth = position.width
-                    // The lines break anew. Whoever was at the end stays there.
-                    if isAtEnd {
-                        Task { proxy.scrollTo(Self.end, anchor: .bottom) }
-                        return
+        let hidden = earlier.hidden(of: items.count)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if hidden > 0 {
+                    EarlierMessages(count: hidden) {
+                        end.keepPlace()
+                        earlier.showEarlier(of: items.count)
                     }
                 }
-                let new = position.bottom < viewHeight + 60
-                if new != isAtEnd { isAtEnd = new }
-            }
-            .onChange(of: socket.streamRevision) { _, _ in follow(proxy) }
-            .onChange(of: socket.messages.count) { _, _ in follow(proxy, isOwn: socket.messages.last?.role == .user) }
-            .onChange(of: socket.pendingQuestions.first?.id) { _, _ in follow(proxy) }
-            .onChange(of: socket.queuedSteers.count) { _, _ in follow(proxy, isOwn: true) }
-            .overlay(alignment: .bottom) {
-                if !isAtEnd, !items.isEmpty {
-                    Button("To the end") {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+                ForEach(items.dropFirst(hidden)) { item in
+                    TranscriptItemView(item: item, seconds: conversation.seconds)
+                }
+                if let question = socket.pendingQuestions.first {
+                    QuestionView(question: question, isSending: socket.submittingQuestionIDs.contains(question.id)) { answer in
+                        await socket.answerQuestion(questionID: question.id, answer: answer)
                     }
+                    .frame(maxWidth: 520, alignment: .leading)
+                    .padding(.top, 8)
+                }
+                ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
+                    QueuedMessage(
+                        text: steer.content,
+                        pictureCount: steer.imageDataURLs.count,
+                        place: index == 0 ? "Next in line" : "Number \(index + 1) in line",
+                        isBusy: socket.cancellingSteerIDs.contains(steer.id),
+                        onSendNow: { Task { await conversation.sendNow(steer) } },
+                        onRemove: { Task { await socket.cancelSteer(steerID: steer.id) } }
+                    )
+                }
+            }
+            .frame(maxWidth: Self.column)
+            .padding(.horizontal, 24)
+            .padding(.top, 24)
+            .padding(.bottom, 35)
+            .frame(maxWidth: .infinity)
+            .standsAt(end)
+        }
+        .opensAtEnd()
+        .onChange(of: items.count, initial: true) { _, count in earlier.changed(count: count, isAtEnd: end.isAtEnd) }
+        .onChange(of: socket.messages.count) { _, _ in if socket.messages.last?.role == .user { end.go(animated: false) } }
+        .onChange(of: socket.queuedSteers.count) { old, new in if new > old { end.go(animated: false) } }
+        .overlay(alignment: .bottom) {
+            if !end.isAtEnd, !items.isEmpty {
+                Button("To the end") { end.go(animated: !reduceMotion) }
                     .buttonStyle(.macPill(isFilled: false, height: 28))
                     .background { Capsule(style: .circular).fill(HG.background) }
                     .padding(.bottom, 10)
-                }
-            }
-            .overlay {
-                if items.isEmpty, !socket.hasHistory { OpeningSession() }
             }
         }
-    }
-
-    private static let end = "END"
-    private static let space = "CONVERSATION"
-
-    /// Stays at the end while it writes, unless one has scrolled up to read.
-    private func follow(_ proxy: ScrollViewProxy, isOwn: Bool = false) {
-        guard isAtEnd || isOwn else { return }
-        proxy.scrollTo(Self.end, anchor: .bottom)
+        .overlay {
+            if items.isEmpty, !socket.hasHistory { OpeningSession() }
+        }
     }
 
     // MARK: - Below it
@@ -244,7 +202,7 @@ struct ConversationView: View {
             }
             if let connection { connection }
             ModelNotice()
-            if let problem = socket.lastError ?? app.problem {
+            if let problem = socket.problem ?? app.problem {
                 ProblemLine(text: problem) {
                     socket.lastError = nil
                     app.problem = nil
@@ -359,16 +317,6 @@ struct OpeningSession: View {
             isSlow = true
         }
     }
-}
-
-private struct EndPosition: PreferenceKey {
-    struct Value: Equatable {
-        var bottom: CGFloat = 0
-        var width: CGFloat = 0
-    }
-
-    static let defaultValue = Value()
-    static func reduce(value: inout Value, nextValue: () -> Value) { value = nextValue() }
 }
 
 /// A message or what was done. Compared by value, so that only the last one is drawn again

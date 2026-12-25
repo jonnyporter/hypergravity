@@ -23,6 +23,7 @@ from hypergravity_server.agent import (
 )
 from hypergravity_server.db import Database, utc_now
 from hypergravity_server.lmstudio import AccumulatedToolCall, LMStudioClient, StreamEvent
+from hypergravity_server.models import ChatMessage
 
 MODEL = "coder-30b"
 
@@ -374,3 +375,110 @@ async def test_sizes_and_names_stay_known_when_the_tool_is_silent(
     assert [(m.id, m.display_name, m.size_bytes, m.loaded) for m in second] == [
         (MODEL, "Coder 30B", 17_404_952_403, True)
     ]
+
+
+async def test_an_error_without_words_still_says_what_happened(tmp_path: Path) -> None:
+    class Silent(ScriptedModel):
+        async def stream_chat_completion(self, **_: Any) -> AsyncIterator[StreamEvent]:
+            raise httpx.ReadTimeout("")
+            yield  # pragma: no cover
+
+    db, _, listener, session_id = await _start(tmp_path, Silent([]))
+    await _until(lambda: listener.last_idle() is not None)
+    stored = await db.get_session(session_id)
+    assert stored is not None and stored.last_run is not None
+    assert stored.last_run.outcome == "error"
+    assert stored.last_run.detail == "LM Studio took too long to answer."
+    errors = [e["message"] for e in listener.events if e["type"] == "error"]
+    assert errors == ["LM Studio took too long to answer."]
+
+
+class SlowStudio:
+    """Takes its time before the first word, like a model that reads a long conversation."""
+
+    def __init__(self, first_word_after: float, *, stays: bool = True) -> None:
+        self.first_word_after = first_word_after
+        self.stays = stays
+        self.asked = 0
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        async def answer(status: int, *parts: bytes) -> None:
+            await send({"type": "http.response.start", "status": status, "headers": []})
+            for part in parts:
+                await send({"type": "http.response.body", "body": part, "more_body": True})
+            await send({"type": "http.response.body", "body": b""})
+
+        if scope["path"] == "/v1/models":
+            self.asked += 1
+            await answer(200 if self.stays else 503, b"{}")
+            return
+        await asyncio.sleep(self.first_word_after)
+        await answer(
+            200,
+            b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n',
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            b"data: [DONE]\n\n",
+        )
+
+
+def _client_for(studio: SlowStudio, monkeypatch: pytest.MonkeyPatch) -> LMStudioClient:
+    real = httpx.AsyncClient
+
+    def connected(**options: Any) -> httpx.AsyncClient:
+        return real(transport=httpx.ASGITransport(app=studio), **options)
+
+    monkeypatch.setattr(lmstudio.httpx, "AsyncClient", connected)
+    client = LMStudioClient(base_url="http://127.0.0.1:1234")
+    client.check_every = 0.05
+    return client
+
+
+async def test_it_waits_as_long_as_the_model_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    studio = SlowStudio(0.4)
+    client = _client_for(studio, monkeypatch)
+    events = [e async for e in client.stream_chat_completion(model_id=MODEL, messages=[])]
+    assert "".join(e.text for e in events if e.kind == "content_delta") == "Hello"
+    # It made sure meanwhile that LM Studio was still there.
+    assert studio.asked >= 3
+
+
+async def test_it_does_not_wait_for_a_studio_that_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _client_for(SlowStudio(30, stays=False), monkeypatch)
+    with pytest.raises(RuntimeError, match="LM Studio stopped answering"):
+        async with asyncio.timeout(5):
+            _ = [e async for e in client.stream_chat_completion(model_id=MODEL, messages=[])]
+
+
+async def test_a_long_conversation_keeps_its_beginning_for_many_steps(tmp_path: Path) -> None:
+    db, runner, _, session_id = await _start(tmp_path, ScriptedModel([_says("Done.")]))
+    session = await db.get_session(session_id)
+    assert session is not None
+    session.context_length = 16384
+    history = [
+        ChatMessage(
+            id=f"m{n}", session_id=session_id, role="user", content=f"{n} " + "word " * 300,
+            created_at=utc_now(),
+        )
+        for n in range(120)
+    ]
+    beginnings = []
+    for count in range(60, 120):
+        messages = runner._build_openai_messages(session, history[:count])
+        assert messages[-1]["content"] == history[count - 1].content
+        assert runner._estimate_group_tokens(messages) <= 16384
+        beginnings.append(messages[1]["content"][:4])
+    # A new beginning means that the model reads everything anew.
+    assert len(set(beginnings)) <= 6
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "words"),
+    [
+        ("write_file", '{"path": "src/main.py", "content": "a\\nb\\nc', "Writing main.py, 2 lines"),
+        ("write_file", '{"pa', "Writing a change"),
+        ("run_command", '{"command": "ls', "Writing a command"),
+        ("read_file", '{"path": "a.py"', "Choosing the next step"),
+    ],
+)
+def test_a_tool_call_that_is_being_written_has_words(tool: str, arguments: str, words: str) -> None:
+    assert agent_module.draft_words(tool, arguments) == words

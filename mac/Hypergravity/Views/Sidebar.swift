@@ -265,7 +265,6 @@ struct SessionRow: View {
 
 /// A running clock while it works, the time of the last change otherwise.
 struct SessionTime: View {
-    @Environment(\.scenePhase) private var phase
     let session: SessionSummary
 
     var body: some View {
@@ -273,7 +272,7 @@ struct SessionTime: View {
             if session.isWaiting {
                 EmptyView()
             } else if session.isActive, let start = session.startedAt {
-                TimelineView(.animation(minimumInterval: 1, paused: phase != .active)) { context in
+                TimelineView(.periodic(from: start, by: 1)) { context in
                     Text(DurationFormatter.clock(since: start, now: context.date))
                 }
             } else {

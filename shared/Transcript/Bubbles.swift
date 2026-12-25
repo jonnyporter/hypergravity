@@ -41,6 +41,23 @@ struct OwnMessage: View {
     }
 }
 
+/// Above the newest part of a long conversation.
+struct EarlierMessages: View {
+    let count: Int
+    let onShow: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Rule()
+            Button(count > TranscriptWindow.size ? "Show earlier, \(count) more" : "Show the \(count) before this", action: onShow)
+                .buttonStyle(.quiet(HG.muted, .label))
+                .fixedSize()
+            Rule()
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
 /// A message that waits its turn. It has a broken outline until it is on its way.
 struct QueuedMessage: View {
     let text: String
