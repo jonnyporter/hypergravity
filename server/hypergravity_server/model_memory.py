@@ -1,7 +1,9 @@
-"""How much memory the loaded model really takes, and how much of it lies on the disk.
+"""How much memory the loaded model really takes, and how much of it must lie on the disk.
 
-LM Studio says how large a model's file is, not where the model is now. macOS moves a model that
-nobody has used for a while out of memory, and it still counts as loaded.
+LM Studio says how large a model's file is, not where the model is now. macOS compresses what
+nobody has used for a while. That stays in memory, and only what does not fit there goes to the
+disk. No figure says for one program which of the two it was. So only the part that can't be in
+memory counts as moved to the disk: a model that is merely compressed is in memory.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import os
 import re
 import time
 
-from .config import GIB, _run_short_cmd, is_local_lm_studio_url
+from .config import GIB, _run_short_cmd, is_local_lm_studio_url, parse_vm_stat
 
 # LM Studio runs each model in a program of its own from this folder.
 _ENGINE_FOLDER = "/.lmstudio/"
@@ -46,10 +48,13 @@ def parse_engine_pids(ps_output: str) -> list[int]:
 
 
 def parse_top(top_output: str, pids: list[int]) -> tuple[int, int] | None:
-    """Bytes in all and bytes moved out of memory, from `top -stats pid,mem,cmprs`."""
+    """Bytes in all and bytes compressed, from `top -stats pid,mem,cmprs`.
+
+    The second figure holds what is compressed in memory and what went to the disk from there.
+    """
     wanted = {str(pid) for pid in pids}
     total = 0
-    moved = 0
+    squeezed = 0
     found = False
     for line in top_output.splitlines():
         parts = line.split()
@@ -59,9 +64,18 @@ def parse_top(top_output: str, pids: list[int]) -> tuple[int, int] | None:
         if mem is None or compressed is None or mem < _LEAST_MODEL_BYTES:
             continue
         total += mem
-        moved += min(mem, compressed)
+        squeezed += min(mem, compressed)
         found = True
-    return (total, moved) if found else None
+    return (total, squeezed) if found else None
+
+
+def certainly_on_disk(squeezed: int, vm_stat_output: str) -> int:
+    """The part of `squeezed` that all compressed memory of the Mac has no room for."""
+    page_size, counts = parse_vm_stat(vm_stat_output)
+    in_memory = counts.get("pages stored in compressor")
+    if in_memory is None:
+        return 0
+    return max(0, squeezed - in_memory * page_size)
 
 
 def measure() -> tuple[int, int] | None:
@@ -75,7 +89,13 @@ def measure() -> tuple[int, int] | None:
     args += ["-stats", "pid,mem,cmprs"]
     # A Mac that is short of memory answers slowly, which is when this matters most.
     top_output = _run_short_cmd(args, timeout=6.0)
-    return parse_top(top_output or "", pids)
+    found = parse_top(top_output or "", pids)
+    if found is None:
+        return None
+    total, squeezed = found
+    if not squeezed:
+        return total, 0
+    return total, certainly_on_disk(squeezed, _run_short_cmd(["/usr/bin/vm_stat"]) or "")
 
 
 class ModelMemory:
