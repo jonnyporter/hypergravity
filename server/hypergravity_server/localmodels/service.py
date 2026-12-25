@@ -44,6 +44,7 @@ from ..models import ModelInfo
 from . import families, fit, words
 from .getting import Getting
 from .keep import Kept
+from .find import read_json
 from .library import Engines, Entry, Library
 from .listing import describe
 from .llama import LlamaEngine
@@ -85,7 +86,7 @@ class Installed:
     def about(self) -> dict[str, dict[str, Any]]:
         """For the clients: which engines are there, and why one is not."""
         lacks = self.for_library()
-        lines = {"": None, "needs_macos": words.NEEDS_NEWER_MACOS}
+        lines = {"": None, "needs_macos": words.needs_newer_macos(_needs_macos(self.mlx))}
         return {
             name: {"there": not why, "line": lines.get(why, words.ENGINE_MISSING)}
             for name, why in (("llama", lacks.llama), ("mlx", lacks.mlx))
@@ -94,13 +95,24 @@ class Installed:
     def for_library(self) -> Engines:
         return Engines(
             llama="" if self.llama else "no_engine",
-            mlx="needs_macos" if _macos() < 15 else "" if self.mlx else "no_engine",
+            mlx=(
+                "no_engine" if not self.mlx
+                else "needs_macos" if _numbers(platform.mac_ver()[0]) < _numbers(_needs_macos(self.mlx))
+                else ""
+            ),
             mlx_families=families.mlx_families(self.mlx) if self.mlx else frozenset(),
+            mlx_macos=_needs_macos(self.mlx),
         )
 
 
-def _macos() -> int:
-    return int(platform.mac_ver()[0].split(".")[0] or 0)
+def _needs_macos(mlx: Path | None) -> str:
+    """The oldest macOS that this copy of MLX was built for. `mac/engines/pick-mlx.py` notes it."""
+    about = read_json(mlx / "about.json") if mlx else {}
+    return str(about.get("needs_macos") or "15.0")
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split(".") if part.isdigit())
 
 
 def installed() -> Installed:

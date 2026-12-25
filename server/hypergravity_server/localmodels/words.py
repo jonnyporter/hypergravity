@@ -34,8 +34,9 @@ UNSUPPORTED = "This version can’t run this model"
 NO_TEMPLATE = "Not made for conversations"
 # Its weights are compressed in a way that only runs on other computers.
 FOREIGN = "Compressed for other computers"
-# An MLX model on macOS 14, which our engine for them does not support.
-NEEDS_NEWER_MACOS = "MLX models need macOS 15 or newer"
+# An MLX model on a macOS that is older than our engine for them needs. `version` is "26.2" or so.
+def needs_newer_macos(version: str) -> str:
+    return f"MLX models need macOS {version} or newer"
 # The engine for this kind of model is not part of this copy of the helper. For developers.
 ENGINE_MISSING = "The engine for this model is not installed"
 

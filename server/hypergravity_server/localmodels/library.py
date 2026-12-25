@@ -61,6 +61,8 @@ class Entry:
     # Why it can't be used, where that is so. Besides those of `Found` there are "unknown",
     # "needs_macos", "no_engine", "drive_missing" and "no_access".
     why: str = ""
+    # The oldest macOS that its engine runs on.
+    macos: str = ""
 
     @property
     def line(self) -> str:
@@ -71,7 +73,7 @@ class Entry:
             "no_words": words.NO_TEMPLATE,
             "foreign": words.FOREIGN,
             "unknown": words.UNSUPPORTED,
-            "needs_macos": words.NEEDS_NEWER_MACOS,
+            "needs_macos": words.needs_newer_macos(self.macos),
             "no_engine": words.ENGINE_MISSING,
             "no_access": words.NO_ACCESS,
             "drive_missing": words.drive_missing(drive_of(self.found.path)),
@@ -85,6 +87,7 @@ class Engines:
     llama: str = ""
     mlx: str = ""
     mlx_families: frozenset[str] = frozenset()
+    mlx_macos: str = "15.0"
 
 
 def tidy(name: str) -> str:
@@ -177,6 +180,7 @@ class Library:
             except (KeyError, TypeError):
                 continue
             entry.why = DRIVE_MISSING if drive_of(found.path) else self._why(found)
+            entry.macos = self.engines.mlx_macos
             self._entries.append(entry)
         if not same:
             return
@@ -288,7 +292,7 @@ class Library:
                 p: n for p, n in notes.known.items() if p in seen or drive_of(p)
             }
             for entry in entries:
-                entry.why = entry.why or self._why(entry.found)
+                entry.why, entry.macos = entry.why or self._why(entry.found), self.engines.mlx_macos
             entries.sort(key=lambda e: (e.title.lower(), e.id))
             self._entries, self._places = entries, places
             self.looked_at = time.monotonic()
