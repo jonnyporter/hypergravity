@@ -354,7 +354,8 @@ enum Copy {
         }
         /// When: the same, and the branch has commits that this work does not know yet.
         static func behindNote(_ commits: Int, _ branch: String) -> String {
-            "\(branch) has \(CountWords.number(commits, "new commit", "new commits")), which \(commits == 1 ? "is" : "are") merged into this copy first."
+            "\(branch) has \(CountWords.number(commits, "new commit", "new commits")). When you merge into \(branch), "
+                + "\(commits == 1 ? "that commit is" : "those commits are") merged into this copy first."
         }
         /// When: lines are missing. `lines` says how many.
         static func lostNote(_ lines: Int) -> String {
@@ -368,7 +369,8 @@ enum Copy {
         }
         /// When: some lines were not found.
         static func unclearNote(_ lines: Int) -> String {
-            "Later changes heavily edited these files, so the \(lines == 1 ? "line" : "lines") may still be fine. Review the files to be sure."
+            lines == 1 ? "Later commits changed the file too much to tell whether this missing line matters. Review the file to be sure."
+                : "Later commits changed these files too much to tell whether these missing lines matter. Review the files to be sure."
         }
 
         /// Where: a small heading above the steps. When: not merged yet. The steps say what the
@@ -421,7 +423,7 @@ enum Copy {
         /// The other way round: this work had deleted the lines, and they are there again.
         static func broughtBack(_ title: String, author: String?, time: String?) -> String {
             let by = [author.map { "by \($0)" }, time].compactMap { $0 }.joined(separator: ", ")
-            return "Restored in “\(title)”\(by.isEmpty ? "" : ", \(by)")"
+            return "Added back in “\(title)”\(by.isEmpty ? "" : ", \(by)")"
         }
         /// The same, when nobody knows with which commit. Longest: 60.
         static func isBack(_ lines: Int) -> String {
@@ -430,7 +432,7 @@ enum Copy {
         /// Where: below the lines. When: there are more at this place than can be shown. Longest: 24.
         static func more(_ count: Int) -> String { "and \(CountWords.number(count, "more line", "more lines"))" }
         /// Where: in place of the lines. When: the Mac could not say which ones. Longest: 80.
-        static let linesUnknown = "Could not identify the specific lines."
+        static let linesUnknown = "Couldn’t tell which lines are missing."
     }
 
     // MARK: - The page about a clash
@@ -722,9 +724,9 @@ enum Copy {
         /// Where: below the question. `isInCopy`: the session has a folder of its own, a copy of
         /// the project, which goes too. Longest: 210.
         static func note(isWorking: Bool, isInCopy: Bool) -> String {
-            (isWorking ? "This stops the running session and deletes its conversation. " : "This deletes the conversation on your Mac and phone. ")
-                + (isInCopy ? "The session’s copy of the folder is removed too, unless it has work that isn’t anywhere else."
-                    : "Changed files stay as they are.")
+            (isWorking ? "This stops the session and deletes the conversation on your Mac and iPhone. " : "This deletes the conversation on your Mac and iPhone. ")
+                + (isInCopy ? "The session’s copy of the project is deleted too, or kept on disk if it has changes that aren’t merged or committed elsewhere."
+                    : "Changed files in the project stay as they are.")
         }
     }
 
@@ -747,7 +749,7 @@ enum Copy {
         static let done = "Files restored"
         static let doneNote = "Back to how they were before that message."
         static let undone = "Undone"
-        static let undoneNote = "Files returned to their previous state."
+        static let undoneNote = "Files are back to how they were before you reverted them."
         /// When: it did not work. What went wrong follows as a sentence of the Mac.
         static let couldNotLook = "Couldn’t check changes"
         static let couldNotRestore = "Couldn’t restore files"
@@ -773,7 +775,7 @@ enum Copy {
             }
             return isNear
                 ? "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is enabled in Settings."
-                : "Your Mac didn’t respond. Away from its Wi-Fi, you need a pairing code that includes the relay. Scan the code in Hypergravity on your Mac."
+                : "Your Mac didn’t respond, and this code has no relay. Join your Mac’s Wi-Fi and try again, or turn on “Relay” in Hypergravity settings on your Mac and scan or paste the new code."
         }
         /// Where: the same place. When: someone chose "Paste link" and has copied nothing. Longest: 120.
         static let nothingToPaste = "Nothing to paste. Copy the pairing link in Hypergravity on your Mac first."
