@@ -78,8 +78,14 @@ def differences(old: Keys, new: Keys) -> Iterator[tuple[int, int, int, int]]:
     """The changed ranges. Most edits have a long common beginning and end."""
     start = 0
     a, b = len(old), len(new)
-    while start < min(a, b) and old[start] == new[start]:
+    limit = min(a, b)
+    while start + 128 <= limit and old[start:start + 128] == new[start:start + 128]:
+        start += 128
+    while start < limit and old[start] == new[start]:
         start += 1
+    while min(a, b) >= start + 128 and old[a - 128:a] == new[b - 128:b]:
+        a -= 128
+        b -= 128
     while a > start and b > start and old[a - 1] == new[b - 1]:
         a -= 1
         b -= 1

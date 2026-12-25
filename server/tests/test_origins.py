@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 
@@ -88,10 +89,14 @@ def repo(tmp_path: Path) -> Path:
     return root
 
 
-def save(repo: Path, subject: str) -> str:
-    git(repo, "add", "-A")
-    git(repo, "commit", "-qm", subject)
-    return git(repo, "rev-parse", "HEAD")
+def save(repo: Path, subject: str, *, tracked: bool = False) -> str:
+    if not tracked:
+        git(repo, "add", "-A")
+    git(repo, "commit", "-qam", subject)
+    # All test branches are local. The latest loose ref saves a process per commit.
+    head = repo / ".git" / "HEAD"
+    ref = head.read_text().strip()
+    return (head.parent / ref[5:]).read_text().strip() if ref.startswith("ref: ") else ref
 
 
 def test_git_before_work_and_after_a_rename(repo: Path) -> None:
@@ -124,7 +129,7 @@ def test_conflict_and_both_parents(repo: Path) -> None:
     save(repo, "Free")
     with Origins(":memory:") as notes:
         for branch, value in (("branch", 1), ("main", 2)):
-            git(repo, "switch", "-c", branch) if value == 1 else git(repo, "switch", branch)
+            git(repo, "switch", *(["-c"] if value == 1 else []), branch)
             new = f"fee = {value}\nfrom_{branch}()\n"
             path.write_text(new)
             notes.wrote(branch, "Set a fee", "w", branch, path.name, start, new)
@@ -164,3 +169,49 @@ def test_plain_cherry_pick_and_both_reverts(repo: Path) -> None:
         notes.prepare(repo)
         who = notes.why(repo, "cost", 1, final)[0]
         assert (who.worker, who.commit, who.checks) == ("A", picked, 2)
+
+
+def test_large_file(repo: Path, tmp_path: Path) -> None:
+    """Each of 2,000 commits really changes this file. Keep only one version in the generator."""
+    db = tmp_path / "origins.sqlite"
+    rows = [f"price_{i} = 100\n".encode() for i in range(5000)]
+    initial = b"".join(rows)
+    with subprocess.Popen(
+        ["git", "-c", "pack.threads=1", "-c", "gc.auto=0", "fast-import", "--quiet", "--done"],
+        cwd=repo, stdin=subprocess.PIPE,
+    ) as proc:
+        assert proc.stdin
+        for i in range(2000):
+            if i:
+                rows[i] = rows[i].replace(b"100\n", b"200\n")
+            content = b"".join(rows)
+            proc.stdin.write(
+                f"commit refs/heads/main\ncommitter Harper <h@example.org> {1700000000 + i} +0000\n"
+                f"data <<END\nChange rate {i}\nEND\nM 100644 inline rates\ndata {len(content)}\n".encode()
+            )
+            proc.stdin.write(content)
+            proc.stdin.write(b"\n")
+        proc.stdin.write(b"done\n")
+    assert proc.returncode == 0
+    assert git(repo, "rev-list", "--count", "HEAD") == "2000"
+    assert git(repo, "show", "HEAD:rates") == content.decode().strip()
+    start = git(repo, "rev-list", "--max-parents=0", "HEAD")
+    with Origins(db) as notes:
+        notes.wrote("a", "Set default rates", "write", "A", "rates", None, initial)
+        notes.landed("a", start, 34)
+    with Origins(db) as notes:
+        began = perf_counter()
+        notes.prepare(repo)
+        elapsed = perf_counter() - began
+        times = []
+        for line in [5000, 2000, 1, *range(1, 5001, 97)]:
+            began = perf_counter()
+            found = notes.why(repo, "rates", line, content)
+            times.append(1000 * (perf_counter() - began))
+            if 2 <= line <= 2000:
+                assert found[0].message == f"Change rate {line - 1}"
+            assert found[-1].worker == "A" and found[-1].checks == 34
+        size = db.stat().st_size
+        print(f"prepare {elapsed:.3f} s, first {times[0]:.3f} ms, max {max(times):.3f} ms, {size} bytes")
+        assert max(times) < 100
+        assert size <= 60 * len(rows)

@@ -6,13 +6,12 @@ import os
 import re
 import subprocess
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from functools import lru_cache
 from pathlib import Path
 
 from .journal import Note, replay
-from .lines import Keys, Origin, Page, changed, key, lines, update
+from .lines import Keys, Origin, Page, changed, key, update
 
 type Tree = dict[str, Page]
 _GIT = ["git", "--no-lazy-fetch", "--no-replace-objects", "-c", "core.fsmonitor=false"]
@@ -27,7 +26,7 @@ class Commit:
     oid: str
     parents: list[str]
     reason: Origin
-    blobs: dict[str, bytes | None]
+    patches: dict[str, bytes | None]
     reverts: str | None
 
 
@@ -53,12 +52,22 @@ def _commits(data: bytes) -> Iterator[Commit]:
             _, mode, _, blob, _ = record.split()
             path = os.fsdecode(next(fields))
             blobs[path] = blob if mode.startswith(b"100") else None
-        yield Commit(oid, parents, reason, blobs, revert[1] if revert else None)
+        patches: dict[str, bytes | None] = {}
+        if blobs:
+            # Pair Git's raw NUL-delimited paths with the patches in the same order.
+            parts = re.split(rb"^diff --git ", next(fields), flags=re.M)[1:]
+            for (path, blob), part in zip(blobs.items(), parts, strict=True):
+                index = re.search(rb"^index \w+\.\.(\w+)", part, re.M)
+                if blob and index and index[1] != blob:
+                    raise ValueError("Git patch and path disagree")
+                patches[path] = part if blob else None
+        yield Commit(oid, parents, reason, patches, revert[1] if revert else None)
 
 
 def _log(project: Path, *revisions: str) -> list[Commit]:
     result = subprocess.run(
-        [*_GIT, "log", "--reverse", "--topo-order", "-z", "--raw", "--no-abbrev", "--no-renames",
+        [*_GIT, "log", "--reverse", "--topo-order", "-z", "--raw", "-p", "-U0", "--inter-hunk-context=0",
+         "--full-index", "--no-abbrev", "--no-renames",
          "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature",
          "--format=" + _FORMAT, *revisions, "--"],
         cwd=project, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
@@ -68,18 +77,27 @@ def _log(project: Path, *revisions: str) -> list[Commit]:
     return list(_commits(result.stdout))
 
 
-def _blob(reader: subprocess.Popen[bytes], oid: bytes) -> bytes:
-    assert reader.stdin and reader.stdout
-    reader.stdin.write(oid + b"\n")
-    reader.stdin.flush()
-    header = reader.stdout.readline().split()
-    if len(header) != 3 or header[1] != b"blob":
-        raise ValueError("Missing Git blob")
-    size = int(header[2])
-    data = reader.stdout.read(size)
-    if len(data) != size or reader.stdout.read(1) != b"\n":
-        raise ValueError("Incomplete Git blob")
-    return data
+_HUNK = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
+def _patched(old: Keys, patch: bytes) -> Keys:
+    """Keep references to the unchanged lines. Read only the added lines of a unified diff."""
+    if b"\nBinary files " in patch:
+        return ()
+    result: list[bytes] = []
+    last = 0
+    in_hunk = False
+    for line in patch.split(b"\n"):
+        if match := _HUNK.match(line):
+            count = int(match[2] or b"1")
+            start = int(match[1]) - bool(count)
+            result.extend(old[last:start])
+            last = start + count
+            in_hunk = True
+        elif in_hunk and line.startswith(b"+"):
+            result.append(key(line[1:]))
+    result.extend(old[last:])
+    return tuple(result)
 
 
 def _picks(project: Path, commits: list[Commit], notes: dict[str, list[Note]]) -> None:
@@ -94,7 +112,7 @@ def _picks(project: Path, commits: list[Commit], notes: dict[str, list[Note]]) -
         trailer = _PICK.search(text)
         candidates = [old.oid for old in original if old.reason.date == commit.reason.date
                       and old.reason.author == commit.reason.author and old.reason.message == text
-                      and old.blobs.keys() == commit.blobs.keys()]
+                      and old.patches.keys() == commit.patches.keys()]
         if trailer and trailer[1] in missing:
             candidates = [trailer[1]]
         if len(candidates) == 1:
@@ -115,16 +133,19 @@ def _inherit(result: Page, source: Page, reason: Origin) -> Page:
 
 
 def _advance(
-    commit: Commit, parents: list[Tree], restored: Tree, notes: list[Note], read: Callable[[bytes], Keys]
+    commit: Commit, parents: list[Tree], restored: Tree, notes: list[Note]
 ) -> Tree:
     base = parents[0] if parents else {}
     files = base.copy()
     if notes:
-        replay(files, [note for note in notes if note.path in commit.blobs])
-    changes = {path: read(blob) if blob else () for path, blob in commit.blobs.items()}
+        replay(files, [note for note in notes if note.path in commit.patches])
+    changes = {
+        path: _patched(base.get(path, Page()).keys, patch) if patch else ()
+        for path, patch in commit.patches.items()
+    }
     update(files, changes, commit.reason)
-    for path, blob in commit.blobs.items():
-        if blob is None:
+    for path, patch in commit.patches.items():
+        if patch is None:
             files.pop(path, None)
             continue
         for source in [*parents[1:], restored]:
@@ -147,23 +168,16 @@ def history(project: Path, recorded: list[Note]) -> Tree:
     needed = {commit.reverts for commit in commits if commit.reverts}
     trees: dict[str, Tree] = {}
     undone: dict[str, Tree] = {}
-    fingerprint = lru_cache(maxsize=32768)(key)
-    with subprocess.Popen(
-        [*_GIT, "cat-file", "--batch"], cwd=project, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-    ) as reader:
-        def read(blob: bytes) -> Keys:
-            return tuple(map(fingerprint, lines(_blob(reader, blob))))
-
-        for commit in commits:
-            parents = [trees[oid] for oid in commit.parents]
-            if commit.oid in needed and parents:
-                undone[commit.oid] = {p: parents[0][p] for p in commit.blobs if p in parents[0]}
-            restored = undone.get(commit.reverts or "", {})
-            files = _advance(commit, parents, restored, notes.get(commit.oid, []), read)
-            trees[commit.oid] = files
-            for parent in commit.parents:
-                children[parent] -= 1
-                if not children[parent]:
-                    del trees[parent]
+    for commit in commits:
+        parents = [trees[oid] for oid in commit.parents]
+        if commit.oid in needed and parents:
+            undone[commit.oid] = {p: parents[0][p] for p in commit.patches if p in parents[0]}
+        restored = undone.get(commit.reverts or "", {})
+        files = _advance(commit, parents, restored, notes.get(commit.oid, []))
+        trees[commit.oid] = files
+        for parent in commit.parents:
+            children[parent] -= 1
+            if not children[parent]:
+                del trees[parent]
     replay(files, notes[""])
     return files
