@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 from . import __version__
+from .before import Before
 from .clients import is_this_mac
 from .config import (
     DEFAULT_WORMHOLE_URL,
@@ -153,10 +154,16 @@ def register_local_routes(
 
     @app.get("/api/devices", dependencies=guards)
     async def get_devices(request: Request) -> dict[str, Any]:
-        """`paired_before` is true after the update to version 3, until a phone is paired: whoever
-        used a phone before has to scan a new code once."""
-        cfg: ServerConfig = request.app.state.config
-        return {"devices": request.app.state.devices.summary(), "paired_before": cfg.paired_before}
+        """`paired_before` is true after the update to version 3, until a phone is paired: there may
+        be one from before, which has to scan the code once more. `old_phone_here` is true once
+        such a phone has called at home. Its person is here then and needs the code."""
+        before: Before = request.app.state.before
+        paired_before = before.kept is not None
+        return {
+            "devices": request.app.state.devices.summary(),
+            "paired_before": paired_before,
+            "old_phone_here": paired_before and before.is_here,
+        }
 
     @app.delete("/api/devices/me", dependencies=[Depends(require_auth)])
     async def leave(request: Request) -> None:

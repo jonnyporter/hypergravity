@@ -26,7 +26,7 @@ from hypergravity_server.main import create_app
 from hypergravity_server.pairing import new_pairing_code, pairing_places
 from hypergravity_server.relay import Relay
 from tests.fake_relay import FakeRelay
-from tests.phone import Left, Refused, RelayPhone
+from tests.phone import Keys, Left, Refused, RelayPhone
 from tests.test_channel import _answer, _body, _until, echo
 
 
@@ -121,6 +121,30 @@ async def test_a_large_answer_waits_for_the_phone_and_not_in_memory() -> None:
         sent = sum(len(text) for to, text in fake.seen if to == "phone")
         assert sent < 1.4 * WINDOW
         assert len(b"".join([part async for part in big.body()])) == 8 * WINDOW
+
+
+async def test_a_relay_that_takes_nothing_any_more_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    # More than what an answer may have waiting there, as in earnest.
+    monkeypatch.setattr(relay_module, "MAX_UNREAD", 2 << 20)
+    async with FakeRelay() as fake, far_mac(echo, fake.url) as mac:
+        await _until(lambda: mac.relay.connected)
+        link = mac.link()
+        keys = Keys.from_code(link)
+        phone = await RelayPhone.connect(link, keys=keys)
+        assert len((await phone.request("PUT", "/", body=bytes(3_000_000))).body) == 3_000_000
+        # Nothing is left of what was counted, however much it was.
+        await _until(lambda: mac.relay._waiting_bytes == 0)
+        fake.is_deaf = True
+        while mac.relay.connected:
+            assert mac.relay._waiting_bytes < 3 << 20
+            for _ in range(500):
+                phone.put(b"P", 0)
+            await asyncio.sleep(0.01)
+        assert not mac.is_here()
+        fake.is_deaf = False
+        await _until(lambda: mac.relay.connected)
+        assert mac.relay._waiting_bytes == 0
+        await (await RelayPhone.connect(link, keys=keys)).get("/")
 
 
 async def test_a_phone_that_goes_and_comes_back() -> None:

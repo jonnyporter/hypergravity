@@ -2755,8 +2755,8 @@ def test_the_room_and_its_proofs_are_kept_and_in_the_code(
     assert load_or_create_config(path) == cfg
 
     told = parse_qs(urlparse(_pairing_link(cfg, cfg.wormhole_url)).query)
-    assert told["wormhole"] == [DEFAULT_WORMHOLE_URL]
-    assert told["room"] == [cfg.wormhole_room_id]
+    assert told["relay"] == [DEFAULT_WORMHOLE_URL]
+    assert told["place"] == [cfg.wormhole_room_id]
     assert told["proof"] == [cfg.wormhole_client_proof]
 
     # Switched off from outside, and the file does not remember that.
@@ -2764,7 +2764,7 @@ def test_the_room_and_its_proofs_are_kept_and_in_the_code(
         monkeypatch.setenv("HYPERGRAVITY_WORMHOLE_URL", value)
         off = load_or_create_config(path)
         assert off.wormhole_url is None
-        assert not {"wormhole", "room", "proof"} & set(parse_qs(urlparse(_pairing_link(off)).query))
+        assert not {"relay", "place", "proof"} & set(parse_qs(urlparse(_pairing_link(off)).query))
     monkeypatch.delenv("HYPERGRAVITY_WORMHOLE_URL", raising=False)
     assert load_or_create_config(path).wormhole_url == DEFAULT_WORMHOLE_URL
 
@@ -2988,7 +2988,7 @@ async def test_the_relay_can_be_switched_off_from_outside(
             status = (await client.get("/api/status")).json()
             assert (status["wormhole_url"], status["wormhole_connected"]) == (None, False)
             assert (await client.get("/api/pairing")).json()["wormhole_url"] is None
-            assert "wormhole=" not in (await client.post("/api/pairing")).json()["pairing_uri"]
+            assert "relay=" not in (await client.post("/api/pairing")).json()["pairing_uri"]
 
 
 def test_sandbox_policy_crud_profiles_and_approval_invalidation(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import ipaddress
 import json
 import os
@@ -114,8 +115,8 @@ def new_key() -> str:
     return encode_key(secrets.token_bytes(32))
 
 
-def derive_key(source: bytes, purpose: str) -> bytes:
-    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=purpose.encode()).derive(source)
+def derive_key(source: bytes, purpose: str, salt: bytes | None = None) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=purpose.encode()).derive(source)
 
 
 def is_wormhole_disabled_by_env() -> bool:
@@ -206,13 +207,31 @@ def _is_device(row: object) -> bool:
     )
 
 
+def name_of_old_token(token: str) -> str:
+    """Shows that somebody has the key from before version 3, without the key."""
+    return hashlib.sha256(b"HG3 before" + token.encode()).hexdigest()
+
+
 def _from_before_version_3(data: dict[str, object]) -> None:
     """One key was for everything then. It went through the home network in the clear, and the one
     for the relay lay in this file, where every program could read it. So nothing made from them
-    can tell a phone from somebody else, and phones from then scan the code once more."""
-    for name in ("token", "wormhole_key_b64", "wormhole_room_id", "wormhole_host_secret"):
-        data.pop(name, None)
-    data["paired_before"] = True
+    can tell a phone from somebody else, and phones from then scan the code once more. What is
+    kept here opens nothing. It only serves to tell them so (before.py)."""
+    token, key, room, host_secret = (
+        data.pop(name, None) for name in ("token", "wormhole_key_b64", "wormhole_room_id", "wormhole_host_secret")
+    )
+    if isinstance(token, str) and token:
+        data["before"] = {"token": name_of_old_token(token), "key": key, "room": room, "host_secret": host_secret}
+
+
+def _kept_from_before(kept: object) -> dict[str, str] | None:
+    if not isinstance(kept, dict) or not isinstance(kept.get("token"), str):
+        return None
+    room = kept.get("room")
+    has_room = isinstance(room, str) and _WORMHOLE_ROOM_ID_RE.match(room)
+    if has_room and _is_key(kept.get("key")) and _is_key(kept.get("host_secret")):
+        return kept
+    return {"token": kept["token"]}  # Its phones had no way through the relay.
 
 
 @dataclass
@@ -232,9 +251,9 @@ class ServerConfig:
     # Who this Mac is to its phones, and the phones (devices.py).
     mac_key: str = field(default_factory=new_key, repr=False)
     devices: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
-    # There may be a phone from before version 3, which has to scan the code once more. True until
-    # the first phone is paired.
-    paired_before: bool = False
+    # There may be a phone from before version 3, which has to scan the code once more. Until the
+    # first phone is paired (before.py).
+    before: dict[str, str] | None = field(default=None, repr=False)
 
     def lan_url(self) -> str:
         ip = get_lan_ip()
@@ -388,7 +407,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     devices = data.get("devices", {})
     if not isinstance(devices, dict) or not all(_is_device(row) for row in devices.values()):
         raise ConfigError(f"Invalid list of phones in {path}.")
-    paired_before = data.get("paired_before") is True
+    before = _kept_from_before(data.get("before"))
     cfg = ServerConfig(
         token=token,
         server_id=server_id,
@@ -403,7 +422,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         wormhole_host_secret=wormhole_host_secret,
         mac_key=mac_key,
         devices=devices,
-        paired_before=paired_before,
+        before=before,
     )
 
     if dirty or not path.exists():
@@ -428,7 +447,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
             wormhole_host_secret=wormhole_host_secret,
             mac_key=mac_key,
             devices=devices,
-            paired_before=paired_before,
+            before=before,
         )
         save_config(persisted, path)
     else:
@@ -507,7 +526,7 @@ def rotate_pairing_secrets(cfg: ServerConfig, config_path: Path | None = None) -
         "wormhole_host_secret": new_key(),
         "mac_key": new_key(),
         "devices": {},
-        "paired_before": False,
+        "before": None,
     }
     update_saved_config(fresh, config_path)
     for name, value in fresh.items():

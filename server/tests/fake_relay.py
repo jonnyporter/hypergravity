@@ -25,6 +25,8 @@ class FakeRelay:
         self.arrivals = 0
         # As what stands before the Worker answers when there is too much for it.
         self.is_full = False
+        # Takes nothing from the host any more, and lets it stand there.
+        self.is_deaf = False
         # Everything it was given, in both directions.
         self.seen: list[tuple[str, str]] = []
         # What to pass on instead of (to whom, which phone, text).
@@ -76,6 +78,8 @@ class FakeRelay:
             asyncio.create_task(phone.close(1012, "Host reconnected"))
         try:
             async for raw in socket:
+                while self.is_deaf:
+                    await asyncio.sleep(0.01)
                 assert isinstance(raw, str)
                 if raw == '{"type":"wormhole_ping"}':
                     await socket.send('{"type":"wormhole_pong"}')

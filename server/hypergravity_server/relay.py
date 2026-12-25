@@ -50,41 +50,17 @@ def room_address(relay: str, room: str) -> str:
     return f"{'wss' if parts.scheme == 'https' else 'ws'}://{parts.netloc}/v1/wormhole/{room}"
 
 
-class _Peer:
-    """The line to one phone in the room."""
+class Room:
+    """A place at the relay that this Mac holds open, and what comes to it there."""
 
-    address = RELAY_HOST
-
-    def __init__(self, relay: Relay, name: str) -> None:
-        self._relay, self._name = relay, name
-
-    def write(self, packet: bytes) -> None:
-        self._relay.tell(self._name, base64.b64encode(packet).decode("ascii"))
-
-    @property
-    def unread(self) -> int:
-        return 0  # Counted for all phones together, in `Relay.tell`.
-
-    async def room(self) -> None:
-        await self._relay.room()
-
-    def close(self, *, politely: bool = False) -> None:
-        # The relay cannot be asked to close the line of a phone. Nothing at all says it.
-        self._relay.phones.pop(self._name, None)
-        self._relay.tell(self._name, "")
-
-
-class Relay:
-    def __init__(self, app: ASGIApp, devices: Devices, config: ServerConfig, url: str) -> None:
-        self._app, self._devices = app, devices
-        self._address = room_address(url, config.wormhole_room_id)
-        host = derive_key(decode_key(config.wormhole_host_secret), f"hypergravity-wormhole-host-v1:{config.wormhole_room_id}")
+    def __init__(self, url: str, name: str, host_secret: str, client_proof: str) -> None:
+        self._address = room_address(url, name)
+        host = derive_key(decode_key(host_secret), f"hypergravity-wormhole-host-v1:{name}")
         self._headers = {
             "X-Wormhole-Role": "host",
             "X-Wormhole-Host-Auth": encode_key(host),
-            "X-Wormhole-Client-Auth": config.wormhole_client_proof,
+            "X-Wormhole-Client-Auth": client_proof,
         }
-        self.phones: dict[str, Phone] = {}
         self.connected = False
         # Why it does not try again: another helper has the room, or the relay knows other proofs.
         self.parked_reason: str | None = None
@@ -93,6 +69,22 @@ class Relay:
         self._news, self._has_room = asyncio.Event(), asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._socket: Any = None
+
+    # What a room is for.
+
+    def came(self, peer: str, text: str) -> None:
+        raise NotImplementedError
+
+    def left(self, peer: str) -> None:
+        raise NotImplementedError
+
+    def all_left(self) -> None:
+        """The line to the relay has ended, and with it every phone."""
+
+    @property
+    def is_over(self) -> bool:
+        """Nobody needs this room any more."""
+        return False
 
     def start(self) -> None:
         self._task = asyncio.get_running_loop().create_task(self._stay(), name="hg-relay")
@@ -105,8 +97,11 @@ class Relay:
     # ---------------------------------------------------------------- the line
 
     def tell(self, peer: str, text: str) -> None:
+        self._put(json.dumps({"type": "wormhole_frame", "peer_id": peer, "envelope": text}))
+
+    def _put(self, text: str) -> None:
         if self.connected:
-            self._outgoing.append(json.dumps({"type": "wormhole_frame", "peer_id": peer, "envelope": text}))
+            self._outgoing.append(text)
             self._waiting_bytes += len(text)
             self._news.set()
             if self._waiting_bytes > MAX_UNREAD:
@@ -124,44 +119,33 @@ class Relay:
                 await self._news.wait()
             text = self._outgoing.popleft()
             await socket.send(text)
-            self._waiting_bytes = max(self._waiting_bytes - len(text), 0) if self._outgoing else 0
+            self._waiting_bytes -= len(text)
             self._has_room.set()
 
     async def _ping(self) -> None:
-        while True:
+        while not self.is_over:
             await asyncio.sleep(PING_SECONDS)
-            self._outgoing.append(PING)
-            self._news.set()
+            self._put(PING)
+        self._socket.transport.abort()
 
-    def _came(self, raw: str | bytes) -> None:
+    def _heard(self, raw: str | bytes) -> None:
         try:
             told = json.loads(raw)
-            peer = told.get("peer_id")
-            if not isinstance(peer, str) or not 0 < len(peer) <= 64:
-                return
-            if told.get("type") == "wormhole_peer" and told.get("online") is False:
-                if (phone := self.phones.get(peer)) is not None:
-                    phone.end()
-                return
-            if told.get("type") != "wormhole_frame":
-                return
-            packet = base64.b64decode(told["envelope"], validate=True)
-        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            return  # Not a packet, so no phone sent it.
-        phone = self.phones.get(peer)
-        if phone is None:
-            while len(self.phones) >= MAX_PEERS:
-                waiting = [p for p in self.phones.values() if not p.is_known]
-                (waiting or list(self.phones.values()))[0].end()
-            phone = Phone(self._app, self._devices, _Peer(self, peer), greeting=GREETING_SECONDS)
-            self.phones[peer] = phone
-        phone.receive(packet)
+            peer, what, text = told.get("peer_id"), told.get("type"), told.get("envelope")
+        except (ValueError, AttributeError, RecursionError):
+            return
+        if not isinstance(peer, str) or not 0 < len(peer) <= 64:
+            return
+        if what == "wormhole_peer" and told.get("online") is False:
+            self.left(peer)
+        elif what == "wormhole_frame" and isinstance(text, str):
+            self.came(peer, text)
 
     # ------------------------------------------------------------- staying there
 
     async def _stay(self) -> None:
         pause = FIRST_PAUSE
-        while self.parked_reason is None:
+        while self.parked_reason is None and not self.is_over:
             began = time.monotonic()
             try:
                 async with _WithoutRedirects(
@@ -186,22 +170,76 @@ class Relay:
                 pause = min(pause * 2, LONGEST_PAUSE)
 
     async def _serve(self, socket: Any) -> None:
-        self._outgoing.clear()
-        self._waiting_bytes = 0
         self._socket = socket
         self.connected = True
         helpers = [asyncio.create_task(self._write(socket)), asyncio.create_task(self._ping())]
         try:
             async for raw in socket:
-                self._came(raw)
+                self._heard(raw)
         finally:
             self.connected = False
             self._has_room.set()
-            for phone in list(self.phones.values()):
-                phone.end()
+            self.all_left()
             for helper in helpers:
                 helper.cancel()
             await asyncio.gather(*helpers, return_exceptions=True)
+            self._outgoing.clear()
+            self._waiting_bytes = 0
             if socket.close_code == HOST_REPLACED:
                 self.parked_reason = "host_superseded"
                 logger.error("Another helper has taken this Mac's place at the relay")
+
+
+class _Peer:
+    """The line to one phone in the room."""
+
+    address = RELAY_HOST
+
+    def __init__(self, relay: Relay, name: str) -> None:
+        self._relay, self._name = relay, name
+
+    def write(self, packet: bytes) -> None:
+        self._relay.tell(self._name, base64.b64encode(packet).decode("ascii"))
+
+    @property
+    def unread(self) -> int:
+        return 0  # Counted for all phones together, in `Room.tell`.
+
+    async def room(self) -> None:
+        await self._relay.room()
+
+    def close(self, *, politely: bool = False) -> None:
+        # The relay cannot be asked to close the line of a phone. Nothing at all says it.
+        self._relay.phones.pop(self._name, None)
+        self._relay.tell(self._name, "")
+
+
+class Relay(Room):
+    """The room in the pairing code. Everything in it goes through the channel."""
+
+    def __init__(self, app: ASGIApp, devices: Devices, config: ServerConfig, url: str) -> None:
+        super().__init__(url, config.wormhole_room_id, config.wormhole_host_secret, config.wormhole_client_proof)
+        self._app, self._devices = app, devices
+        self.phones: dict[str, Phone] = {}
+
+    def came(self, peer: str, text: str) -> None:
+        try:
+            packet = base64.b64decode(text, validate=True)
+        except ValueError:
+            return  # Not a packet, so no phone sent it.
+        phone = self.phones.get(peer)
+        if phone is None:
+            while len(self.phones) >= MAX_PEERS:
+                waiting = [p for p in self.phones.values() if not p.is_known]
+                (waiting or list(self.phones.values()))[0].end()
+            phone = Phone(self._app, self._devices, _Peer(self, peer), greeting=GREETING_SECONDS)
+            self.phones[peer] = phone
+        phone.receive(packet)
+
+    def left(self, peer: str) -> None:
+        if (phone := self.phones.get(peer)) is not None:
+            phone.end()
+
+    def all_left(self) -> None:
+        for phone in list(self.phones.values()):
+            phone.end()

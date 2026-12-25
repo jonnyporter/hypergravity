@@ -7,8 +7,20 @@ from urllib.parse import quote, urlencode
 
 import segno
 
+from . import __version__
 from .config import ServerConfig, get_hostname
 from .devices import INVITATION_SECONDS, Devices
+
+
+def identity(cfg: ServerConfig) -> dict[str, str]:
+    """Who answers here. Told to everybody on this Mac, so nothing in it is a secret."""
+    return {
+        "status": "ok",
+        "app": "Hypergravity",
+        "server_id": cfg.server_id,
+        "hostname": get_hostname(),
+        "version": __version__,
+    }
 
 
 def pairing_places(
@@ -36,11 +48,15 @@ def new_pairing_code(
         "server_id": cfg.server_id,
         "mac": devices.public_key,
         "invite": devices.invite(),
+        # Opens nothing. An app from before version 3 needs one to take the code at all, and then
+        # hears from this Mac that it has to be updated (before.py).
+        "token": "0",
     }
     if places["wormhole_url"]:
+        # That app does not know these names, so it leaves the relay out.
         fields |= {
-            "wormhole": places["wormhole_url"],
-            "room": cfg.wormhole_room_id,
+            "relay": places["wormhole_url"],
+            "place": cfg.wormhole_room_id,
             "proof": cfg.wormhole_client_proof,
         }
     link = urlencode({name: value or "" for name, value in fields.items()}, quote_via=quote)

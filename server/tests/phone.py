@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urlsplit
 import websockets
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from hypergravity_server.channel import CHUNK, HEAD, WINDOW
+from hypergravity_server.channel import CHUNK, FRAME, HEAD, WINDOW
 from hypergravity_server.config import decode_key
 from hypergravity_server.devices import VERSION, device_id, secret_id
 from hypergravity_server.noise import KEY, Channel, NoiseError, Symmetric, agree, public
@@ -110,7 +110,7 @@ class Stream:
         if kind == b"X":
             self.frames.put_nowait((kind, data))
             raise Left(int.from_bytes(data[:2]))
-        self.taken += len(data) if kind in b"DEMT" else 0
+        self.taken += FRAME + len(data) if kind in b"DEMT" else 0
         if self.taken >= WINDOW // 4:
             self.phone.put(b"G", self.number, self.taken.to_bytes(4))
             self.taken = 0
@@ -119,10 +119,10 @@ class Stream:
     async def write(self, data: bytes, part: bytes, last: bytes) -> None:
         for start in range(0, max(len(data), 1), CHUNK):
             piece = data[start : start + CHUNK]
-            while self.may_send < len(piece):
+            while self.may_send < FRAME + len(piece):
                 self.can_send.clear()
                 await self.can_send.wait()
-            self.may_send -= len(piece)
+            self.may_send -= FRAME + len(piece)
             self.phone.put(last if start + CHUNK >= len(data) else part, self.number, piece)
             await self.phone.drain()
 
@@ -289,7 +289,7 @@ class RelayPhone(PhoneClient):
     async def connect(cls, link: str, *, keys: Keys | None = None, **about: Any) -> RelayPhone:
         told, keys = dict(parse_qsl(urlsplit(link).query)), keys or Keys.from_code(link)
         socket = await websockets.connect(
-            f"{told['wormhole'].replace('http', 'ws', 1)}/v1/wormhole/{told['room']}",
+            f"{told['relay'].replace('http', 'ws', 1)}/v1/wormhole/{told['place']}",
             additional_headers={"X-Wormhole-Role": "client", "X-Wormhole-Auth": told["proof"]},
             compression=None,
         )

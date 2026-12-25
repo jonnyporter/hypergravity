@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
 import secrets
 import time
@@ -18,9 +19,11 @@ from typing import Any, Protocol
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from .clients import route_of
-from .config import ServerConfig, decode_key, encode_key, update_saved_config
+from .config import ConfigError, ServerConfig, decode_key, encode_key, update_saved_config
 from .db import utc_now
 from .noise import KEY, TAG, Channel, NoiseError, Responder, public
+
+logger = logging.getLogger("hypergravity.devices")
 
 VERSION = b"HG3"
 ID = 16
@@ -132,7 +135,8 @@ class Devices:
         before = self._config.devices.get(name)
         # Asked again: since the first message the phone may have been removed, or somebody else
         # may have used the invitation.
-        if before is None and self._invited(invitation) is None:
+        secret = self._invited(invitation) if before is None else decode_key(before["secret"])
+        if secret != guest.secret:
             raise NotKnown
         record = {
             **(before or {"key": encode_key(guest.phone), "secret": encode_key(guest.secret), "paired_at": now}),
@@ -152,12 +156,17 @@ class Devices:
 
     def _keep(self, devices: dict[str, dict[str, Any]], *, at_once: bool) -> None:
         """Into the file first, so that it never knows less than a phone was told. The time a phone
-        was last here can wait a little."""
+        was last here can wait, and a full disk keeps no phone out because of it."""
         if at_once or time.monotonic() - self._saved_at > SAVE_AFTER_SECONDS:
-            update_saved_config({"devices": devices, "paired_before": self._config.paired_before and not devices})
-            self._saved_at = time.monotonic()
+            try:
+                update_saved_config({"devices": devices, "before": None if devices else self._config.before})
+                self._saved_at = time.monotonic()
+            except (OSError, ConfigError):
+                if at_once:
+                    raise
+                logger.warning("Couldn't save when a phone was here", exc_info=True)
         self._config.devices = devices
-        self._config.paired_before = self._config.paired_before and not devices
+        self._config.before = None if devices else self._config.before
 
     # ------------------------------------------------------- being here, leaving
 
@@ -219,4 +228,5 @@ class Devices:
             _, late = await asyncio.wait(self._tasks, timeout=seconds)
             for task in late:
                 task.cancel()
-            await asyncio.gather(*late, return_exceptions=True)
+            if late:
+                await asyncio.wait(late, timeout=seconds)

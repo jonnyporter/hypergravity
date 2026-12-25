@@ -8,7 +8,7 @@ import logging
 import socket
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,8 @@ import pytest
 
 from hypergravity_server import channel as channel_module
 from hypergravity_server import door as door_module
-from hypergravity_server.channel import BUSY, CHUNK, MAX_STREAMS, WINDOW
+from hypergravity_server.before import Before
+from hypergravity_server.channel import BUSY, CHUNK, FRAME, MAX_STREAMS, WINDOW
 from hypergravity_server.config import ServerConfig, load_or_create_config
 from hypergravity_server.db import Database
 from hypergravity_server.devices import HELLO_SIZE, Devices
@@ -38,7 +39,7 @@ class Mac:
     def __init__(self, app: Any) -> None:
         self.config = load_or_create_config()
         self.book = Devices(self.config)
-        self.door = Door(app, self.book)
+        self.door = Door(app, self.book, Before(self.config))
         self.listener = free_socket()
         self.port: int = self.listener.getsockname()[1]
         self.phones: list[DoorPhone] = []
@@ -186,6 +187,7 @@ async def test_codes_end_with_the_window_that_shows_them(tmp_path: Path) -> None
         with pytest.raises(Refused):
             await DoorPhone.connect(keys, port)
         phone = await DoorPhone.connect(await _pair(mac), port)
+        assert (await phone.get("/health")).status == 200
         assert (await mac.delete("/api/pairing")).status_code == 200
         assert (await phone.get("/health")).status == 200
         await phone.leave()
@@ -220,7 +222,7 @@ async def test_starting_over_ends_every_phone(tmp_path: Path) -> None:
             # The Mac has a new key, so it does not even answer.
             with pytest.raises(EOFError):
                 await DoorPhone.connect(old, port)
-        assert (await mac.get("/api/devices")).json() == {"devices": [], "paired_before": False}
+        assert (await mac.get("/api/devices")).json()["devices"] == []
 
 
 async def test_a_pairing_code_holds_everything_and_the_places_no_secret(tmp_path: Path) -> None:
@@ -318,7 +320,7 @@ async def test_one_that_stands_still_does_not_hold_up_the_others() -> None:
         download = await phone.start("GET", "/endless")
         await download.head()
         upload = asyncio.create_task(phone.start("PUT", "/deaf", body=bytes(4 * WINDOW)))
-        await _until(lambda: phone.streams[phone.last].may_send < CHUNK)
+        await _until(lambda: phone.streams[phone.last].may_send < FRAME + CHUNK)
         for _ in range(20):
             assert (await asyncio.wait_for(phone.request("PUT", "/", body=b"hello"), 1)).body == b"hello"
         phone.put(b"P", 0)
@@ -338,6 +340,47 @@ async def test_texts_of_a_session_of_every_size() -> None:
             assert await live.receive_json() == text
 
 
+async def test_texts_wait_with_the_phone_and_not_in_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An app that takes nothing, or little, while the phone has much to say."""
+    streams: list[Any] = []
+    may_read = asyncio.Event()
+    put = channel_module._Session._put
+
+    def seen(self: Any, message: Any, size: int = 0) -> None:
+        streams.append(self)
+        put(self, message, size)
+
+    monkeypatch.setattr(channel_module._Session, "_put", seen)
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        await receive()
+        await send({"type": "websocket.accept"})
+        await may_read.wait()
+        for number in range(400):
+            text = (await receive())["text"]
+            assert json.loads(text)[0] == number
+            waiting = sum(size for _, size in streams[0]._inbox) + len(streams[0]._text)
+            assert waiting <= WINDOW + 2_010_000
+            await asyncio.sleep(0)
+        await send({"type": "websocket.send", "text": '"all"'})
+
+    async with serving(app) as mac:
+        phone = await mac.phone()
+        live = await phone.websocket("/")
+
+        async def speak() -> None:
+            for number in range(400):
+                await live.send_json([number, "a" * (2_000_000 if number % 50 == 49 else 3_000)])
+
+        speaking = asyncio.create_task(speak())
+        await asyncio.sleep(0.2)
+        assert not speaking.done()
+        assert live.may_send < FRAME + CHUNK and sum(size for _, size in streams[0]._inbox) <= WINDOW
+        may_read.set()
+        assert await asyncio.wait_for(live.receive_json(), 10) == "all"
+        await speaking
+
+
 async def test_the_mac_closes_a_session_with_a_reason() -> None:
     async def app(scope: Any, receive: Any, send: Any) -> None:
         await receive()
@@ -350,9 +393,70 @@ async def test_the_mac_closes_a_session_with_a_reason() -> None:
             await live.receive_json()
 
 
+async def test_a_reason_is_cut_between_two_letters() -> None:
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        await receive()
+        await send({"type": "websocket.close", "code": 4000, "reason": "\u20ac" * 100})
+
+    async with serving(app) as mac:
+        stream = (await mac.phone()).open(b"W", b"/")
+        kind, data = await stream.frames.get()
+        assert kind == b"X" and set(data[2:].decode()) == {"\u20ac"}
+
+
+async def test_a_crowd_of_small_texts_waits_with_the_phone_too() -> None:
+    may_read = asyncio.Event()
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        await receive()
+        await send({"type": "websocket.accept"})
+        await may_read.wait()
+        for number in range(20_000):
+            assert (await receive())["text"] == str(number)
+        await send({"type": "websocket.send", "text": "true"})
+
+    async with serving(app) as mac:
+        phone = await mac.phone()
+        live = await phone.websocket("/")
+
+        async def speak() -> None:
+            for number in range(20_000):
+                await live.send_json(number)
+
+        speaking = asyncio.create_task(speak())
+        await _until(lambda: live.may_send < FRAME + 5)
+        phone.put(b"P", 0)
+        await _until(lambda: phone.pongs)
+        ((there,),) = mac.book._here.values()
+        assert 3000 < len(there.streams[1]._inbox) <= WINDOW // FRAME  # type: ignore[attr-defined]
+        assert not speaking.done()
+        may_read.set()
+        assert await asyncio.wait_for(live.receive_json(), 10) is True
+        await speaking
+
+
 # ---------------------------------------------------------------------------
 # What breaks off
 # ---------------------------------------------------------------------------
+
+
+async def test_an_app_that_does_not_stop_holds_up_nobody() -> None:
+    is_stubborn = True
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        while is_stubborn:
+            with suppress(asyncio.CancelledError):
+                await asyncio.sleep(3600)
+
+    async with serving(app) as mac:
+        (await mac.phone()).open(b"H", _head())
+        await _until(lambda: mac.book._tasks)
+        started = time.monotonic()
+        await mac.book.close(0.1)
+        assert time.monotonic() - started < 1
+        is_stubborn = False
+        for task in list(mac.book._tasks):
+            task.cancel()
 
 
 @pytest.mark.parametrize("how", ["leaves", "cancels"])
@@ -477,6 +581,7 @@ def _head(**about: Any) -> bytes:
     [(b"H", 1, _head()), (b"D", 1, b"it said there is no body")],
     [(b"H", 1, _head(body=True)), (b"T", 1, b"")],
     [(b"H", 1, _head(body=True))] + [(b"D", 1, bytes(CHUNK))] * (WINDOW // CHUNK + 2),
+    [(b"H", 1, _head(body=True))] + [(b"D", 1, b"")] * (WINDOW // FRAME + 1),
     [(b"H", 1, b"no json")], [(b"H", 1, b"[]")], [(b"H", 1, _head(path="no slash"))],
     [(b"H", 1, _head(path="/\u00e4"))], [(b"H", 1, _head(headers={"a": "\u20ac"}))], [(b"H", 1, _head(headers=[1]))],
     [(b"H", 1, b"[" * 60_000)],
@@ -550,20 +655,6 @@ async def _ask(port: int, data: bytes, *, end: bool = False) -> bytes:
         writer.close()
 
 
-async def test_an_old_app_learns_that_it_is_too_old(tmp_path: Path) -> None:
-    async with helper(tmp_path) as (app, _, port):
-        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {app.state.config.token}"}) as old:
-            for method, path in [("GET", "/health"), ("GET", "/api/status"), ("POST", "/api/sessions"),
-                                 ("GET", "/api/status?token=" + app.state.config.token), ("DELETE", "/")]:
-                answer = await old.request(method, f"http://127.0.0.1:{port}{path}")
-                assert answer.status_code == 426 and answer.headers["upgrade"] == "HG3"
-                assert list(answer.json()) == ["detail"]
-            big = await old.post(f"http://127.0.0.1:{port}/api/sessions", content=bytes(500_000))
-            assert big.status_code == 426
-        upgrade = b"GET /ws/sessions/1 HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
-        assert (await _ask(port, upgrade)).startswith(b"HTTP/1.1 426 ")
-
-
 async def test_a_stranger_hears_nothing() -> None:
     async with serving(echo) as mac:
         size = HELLO_SIZE.to_bytes(2)
@@ -573,6 +664,16 @@ async def test_a_stranger_hears_nothing() -> None:
         # Whoever knows the Mac, but is no phone of it, gets the one byte that says so.
         stranger = Keys(mac.code().mac, bytes(32))
         assert await _ask(mac.port, size + stranger.greet().hello) == b"\0\1\0"
+
+
+async def test_who_was_sent_away_takes_no_place_any_more() -> None:
+    async with serving(echo) as mac:
+        reader, writer = await asyncio.open_connection("127.0.0.1", mac.port)
+        hello = Keys(mac.code().mac, bytes(32)).greet().hello
+        writer.write(len(hello).to_bytes(2) + hello)
+        assert await reader.readexactly(3) == b"\0\1\0"
+        await _until(lambda: not mac.door._waiting, 0.5)
+        writer.close()
 
 
 async def test_who_says_hello_and_no_more_has_to_go(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -631,7 +732,7 @@ def test_places_at_the_door_are_shared_fairly(monkeypatch: pytest.MonkeyPatch) -
         def end(self) -> None:
             self.ended = True
 
-    door = Door(echo, None)  # type: ignore[arg-type]
+    door = Door(echo, None, None)  # type: ignore[arg-type]
 
     def come(address: str, has_greeted: bool = False) -> Waiting:
         visitor = Waiting(address, has_greeted)

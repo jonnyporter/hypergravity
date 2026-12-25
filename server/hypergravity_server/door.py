@@ -10,13 +10,15 @@ import json
 import socket
 from collections import Counter
 from contextlib import suppress
+from http import HTTPStatus
 
 from starlette.types import ASGIApp
 
-from .channel import MAX_INTRODUCTION, Phone
+from .before import Before
+from .channel import HEAD, MAX_INTRODUCTION, Phone
 from .clients import route_of
 from .devices import HELLO_SIZE, Devices
-from .noise import MAX_PACKET
+from .noise import MAX_PACKET, TAG
 
 # Of those who have not shown yet that they are a phone of this Mac. Each way in has its own
 # places, so somebody in the Wi-Fi cannot lock out a phone that comes through a private network.
@@ -24,13 +26,6 @@ from .noise import MAX_PACKET
 MAX_WAITING = 128
 _READ_AHEAD = 256 * 1024
 _POLITE_SECONDS = 2.0
-
-# DRAFT. An app from before version 3 speaks HTTP. It shows the sentence as it is.
-_UPDATE = json.dumps({"detail": "Update Hypergravity on this device."}).encode()
-_TOO_OLD = (
-    b"HTTP/1.1 426 Upgrade Required\r\nUpgrade: HG3\r\nContent-Type: application/json\r\n"
-    b"Cache-Control: no-store\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(_UPDATE)
-) + _UPDATE
 
 
 class _Socket:
@@ -46,7 +41,8 @@ class _Socket:
         return self._writer.transport.get_write_buffer_size()
 
     async def room(self) -> None:
-        await self._writer.drain()
+        with suppress(ConnectionError):  # Whoever reads finds out as well, and ends it.
+            await self._writer.drain()
 
     def close(self, *, politely: bool = False) -> None:
         if politely:
@@ -57,8 +53,8 @@ class _Socket:
 
 
 class Door:
-    def __init__(self, app: ASGIApp, devices: Devices) -> None:
-        self._app, self._devices = app, devices
+    def __init__(self, app: ASGIApp, devices: Devices, before: Before) -> None:
+        self._app, self._devices, self._before = app, devices, before
         self._server: asyncio.Server | None = None
         self._waiting: list[Phone] = []
 
@@ -76,20 +72,20 @@ class Door:
         self._waiting.append(phone)
         self._keep_few(phone)
         try:
-            size = int.from_bytes(await reader.readexactly(2))
-            if size != HELLO_SIZE:
-                return await self._send_away(reader, writer)
-            phone.receive(await reader.readexactly(size))
+            size = await reader.readexactly(2)
+            if int.from_bytes(size) != HELLO_SIZE:
+                return await self._send_away(size, reader, writer, phone.address)
+            phone.receive(await reader.readexactly(HELLO_SIZE))
             self._keep_few(phone)
-            while True:
-                size = int.from_bytes(await reader.readexactly(2))
-                if size > (MAX_PACKET if phone.is_known else MAX_INTRODUCTION):
+            while not phone.has_ended:
+                length = int.from_bytes(await reader.readexactly(2))
+                if length > (MAX_PACKET if phone.is_known else HEAD + MAX_INTRODUCTION + TAG):
                     return
-                phone.receive(await reader.readexactly(size))
+                phone.receive(await reader.readexactly(length))
                 if phone.is_known:
                     self._forget(phone)
-        except (EOFError, OSError):
-            pass  # It left.
+        except (EOFError, OSError, asyncio.LimitOverrunError):
+            pass  # It left, or never comes to an end.
         finally:
             self._forget(phone)
             phone.end()
@@ -110,8 +106,20 @@ class Door:
         self._forget(longest)
         longest.end()
 
-    async def _send_away(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        writer.write(_TOO_OLD)
+    async def _send_away(
+        self, first: bytes, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, address: str
+    ) -> None:
+        """An app from before version 3 speaks HTTP. So does a browser, which gets the same."""
+        head = first + await reader.readuntil(b"\r\n\r\n")
+        if b" HTTP/1." not in head.split(b"\r\n")[0]:
+            return
+        status, told = self._before.at_the_door(head, address)
+        body = json.dumps(told).encode()
+        writer.write((
+            f"HTTP/1.1 {HTTPStatus(status)} {HTTPStatus(status).phrase}\r\nUpgrade: HG3\r\n"
+            "Content-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\n"
+            f"Content-Length: {len(body)}\r\n\r\n"
+        ).encode() + body)
         with suppress(TimeoutError):
             # Taking what is still on its way, a little of it, lets the answer arrive.
             async with asyncio.timeout(_POLITE_SECONDS):

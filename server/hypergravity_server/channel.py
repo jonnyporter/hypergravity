@@ -23,11 +23,12 @@ logger = logging.getLogger("hypergravity.channel")
 
 HEAD = 5
 CHUNK = MAX_PACKET - TAG - HEAD
-# What may be on its way in one stream before the other side has taken it.
+# What may be on its way in one stream before the other side has taken it. Each frame counts a little
+# more than its bytes, so many small ones cannot fill the memory either.
 WINDOW = 1024 * 1024
+FRAME = 256
 MAX_TEXT = 16 * 1024 * 1024
 MAX_STREAMS = 128
-MAX_WAITING_TEXTS = 256
 MAX_INTRODUCTION = 1024
 MAX_REASON = 123  # As a WebSocket has it.
 # Much more than all streams of a phone may have on their way. Whoever lets so much pile up only
@@ -72,7 +73,8 @@ class _Stream:
         self._inbox: deque[tuple[Message, int]] = deque()
         self._news = asyncio.Event()
         self._may_send, self._can_send = WINDOW, asyncio.Event()
-        self._may_come, self._taken = WINDOW, 0
+        # Held is what came of a text that is not whole yet, while the app has older things to take.
+        self._may_come, self._taken, self._held = WINDOW, 0, 0
         self._sending = asyncio.Lock()
 
     def start(self, scope: Scope) -> None:
@@ -98,7 +100,7 @@ class _Stream:
         elif kind == b"X":
             self.leave(int.from_bytes(data[:2]) or WENT_AWAY)
         elif kind in b"DEMT":
-            self._may_come -= len(data)
+            self._may_come -= FRAME + len(data)
             if self._may_come < 0:
                 raise ValueError("More than was allowed")
             self._part(kind, data)
@@ -140,6 +142,8 @@ class _Stream:
         if message["type"].endswith("disconnect"):
             return message
         self._inbox.popleft()
+        if not self._inbox:
+            size, self._held = size + self._held, 0
         self._took(size)
         return message
 
@@ -154,15 +158,17 @@ class _Stream:
         try:
             while not whole:
                 piece = data[start : start + CHUNK]
-                while self._may_send < len(piece) and not self.left:
+                cost = FRAME + len(piece)
+                while self._may_send < cost and not self.left:
                     self._can_send.clear()
                     await self._can_send.wait()
-                await self.phone.line.room()
+                if not self.left:
+                    await self.phone.line.room()
                 if self.left:
                     raise PhoneLeft
                 start += len(piece)
                 whole = start >= len(data)
-                self._may_send -= len(piece)
+                self._may_send -= cost
                 self.phone.put(last if whole else part, self.number, piece)
         finally:
             if start and not whole:
@@ -171,7 +177,8 @@ class _Stream:
     def close(self, code: int, reason: str = "") -> None:
         """Tells the phone, unless everything has been said."""
         if not self.left:
-            self.phone.put(b"X", self.number, code.to_bytes(2) + reason.encode()[:MAX_REASON])
+            words = reason.encode()[:MAX_REASON].decode(errors="ignore")
+            self.phone.put(b"X", self.number, code.to_bytes(2) + words.encode())
             self.leave(code)
 
 
@@ -204,7 +211,7 @@ class _Request(_Stream):
         if self._complete or kind not in b"DE":
             raise ValueError("Unexpected part of a request")
         self._complete = kind == b"E"
-        self._put({"type": "http.request", "body": data, "more_body": not self._complete}, len(data))
+        self._put({"type": "http.request", "body": data, "more_body": not self._complete}, FRAME + len(data))
 
     def _goodbye(self, code: int) -> Message:
         return {"type": "http.disconnect"}
@@ -246,14 +253,19 @@ class _Session(_Stream):
         })
 
     def _part(self, kind: bytes, data: bytes) -> None:
-        if kind not in b"MT" or len(self._text) + len(data) > MAX_TEXT or len(self._inbox) > MAX_WAITING_TEXTS:
+        if kind not in b"MT" or len(self._text) + len(data) > MAX_TEXT:
             raise ValueError("Unexpected part of a text")
         self._text += data
-        if kind == b"M":
+        self._held += FRAME + len(data)
+        if kind == b"T":
+            text, self._text = self._text.decode(), bytearray()
+            self._put({"type": "websocket.receive", "text": text}, self._held)
+        elif not self._inbox:
             # A text may be longer than what can be on its way at once.
-            return self._took(len(data))
-        text, self._text = self._text.decode(), bytearray()
-        self._put({"type": "websocket.receive", "text": text}, len(data))
+            self._took(self._held)
+        else:
+            return
+        self._held = 0
 
     def _goodbye(self, code: int) -> Message:
         return {"type": "websocket.disconnect", "code": code}

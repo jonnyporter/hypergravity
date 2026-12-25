@@ -357,3 +357,19 @@ async def test_the_phone_gets_through_all_of_it(
             await asyncio.gather(*crowd, return_exceptions=True)
         await _until(lambda: not mac.door._waiting)
         assert len(mac.book.summary()) == 1
+
+
+async def test_a_phone_that_only_writes_and_never_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hypergravity_server.channel.MAX_UNREAD", 1 << 20)
+    async with serving(echo) as mac:
+        good, bad = await mac.phone(), await mac.phone()
+        # Nothing is read any more on this side, and it asks for an answer again and again.
+        bad._reading.cancel()  # type: ignore[attr-defined]
+        bad.writer.transport.pause_reading()  # type: ignore[attr-defined]
+        began = time.monotonic()
+        while len([row for row in mac.book.summary() if row["connected"]]) == 2:
+            assert time.monotonic() - began < 20
+            for _ in range(2000):
+                bad.put(b"P", 0)
+            await asyncio.sleep(0)
+        assert (await good.request("PUT", "/", body=b"x")).body == b"x"

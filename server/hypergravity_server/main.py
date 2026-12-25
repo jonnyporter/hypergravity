@@ -31,6 +31,7 @@ from . import __version__, words
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
 from .agents import LOCAL_AGENT
 from .agents_api import register_agent_routes
+from .before import Before, RoomBefore
 from .config import (
     DEFAULT_WORKSPACE,
     GIB,
@@ -70,7 +71,7 @@ from .models import (
     SessionSummary,
     UpdateSessionRequest,
 )
-from .pairing import new_pairing_code, pairing_places
+from .pairing import identity, new_pairing_code, pairing_places
 from .projects import Projects
 from .relay import Relay
 from .tools import (
@@ -269,10 +270,13 @@ async def dispatch_ws_client_event(
 class RelayControl:
     """Starts and stops the way in through the relay while the helper keeps running."""
 
-    def __init__(self, app: FastAPI, config: ServerConfig, devices: Devices, *, enabled: bool | None) -> None:
-        self._app, self._config, self._devices = app, config, devices
+    def __init__(
+        self, app: FastAPI, config: ServerConfig, devices: Devices, before: Before, *, enabled: bool | None
+    ) -> None:
+        self._app, self._config, self._devices, self._before = app, config, devices, before
         self._enabled = enabled
         self._relay: Relay | None = None
+        self._room_before: RoomBefore | None = None
         # Where phones find it. `None` while it is switched off.
         self.url: str | None = None
 
@@ -288,11 +292,15 @@ class RelayControl:
         if self.url and self._enabled is not False:
             self._relay = Relay(self._app, self._devices, self._config, self.url)
             self._relay.start()
+            if "room" in (self._before.kept or {}):
+                self._room_before = RoomBefore(self._before, self.url)
+                self._room_before.start()
 
     async def stop(self) -> None:
-        relay, self._relay = self._relay, None
-        if relay is not None:
-            await relay.stop()
+        rooms, self._relay, self._room_before = (self._relay, self._room_before), None, None
+        for room in rooms:
+            if room is not None:
+                await room.stop()
 
     async def restart(self) -> None:
         await self.stop()
@@ -310,7 +318,7 @@ def create_app(
 ) -> FastAPI:
     """The helper. What serves it over HTTP must listen on 127.0.0.1 alone. Phones come in through
     `network` and the relay, and only over their own channel (door.py)."""
-    devices = Devices(config)
+    devices, before = Devices(config), Before(config)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -358,10 +366,10 @@ def create_app(
             else os.environ.get("HYPERGRAVITY_DISABLE_MDNS", "").lower()
             not in ("1", "true", "yes")
         )
-        relay = RelayControl(app, cfg, devices, enabled=enable_wormhole)
+        relay = RelayControl(app, cfg, devices, before, enabled=enable_wormhole)
         app.state.relay = relay
         relay.start()
-        door = Door(app, devices)
+        door = Door(app, devices, before)
         if network is not None:
             await door.open(network)
 
@@ -405,7 +413,7 @@ def create_app(
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan)
 
-    app.state.devices = devices
+    app.state.devices, app.state.before = devices, before
 
     # C02: No wildcard CORS by default; opt-in via HYPERGRAVITY_CORS_ORIGINS.
     cors_origins = get_cors_origins()
@@ -436,14 +444,7 @@ def create_app(
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, str]:
-        cfg: ServerConfig = request.app.state.config
-        return {
-            "status": "ok",
-            "app": "Hypergravity",
-            "server_id": cfg.server_id,
-            "hostname": get_hostname(),
-            "version": __version__,
-        }
+        return identity(request.app.state.config)
 
     async def _places(request: Request) -> dict[str, str | None]:
         cfg: ServerConfig = request.app.state.config

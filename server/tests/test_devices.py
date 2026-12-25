@@ -15,6 +15,7 @@ from hypergravity_server.config import (
     ServerConfig,
     decode_key,
     load_or_create_config,
+    name_of_old_token,
     rotate_pairing_secrets,
 )
 from hypergravity_server.devices import (
@@ -134,6 +135,19 @@ def test_starting_over_between_the_first_two_messages(config: ServerConfig, was_
         book.meet(keys.greet().hello)
 
 
+def test_the_same_phone_with_another_secret_in_between(config: ServerConfig) -> None:
+    """Paired, greeted, removed and paired again with a new code, all before its second message."""
+    book = Devices(config)
+    keys = _invited(book)
+    _come_in(book, keys)
+    late = _meet(book, keys)
+    book.remove(keys.id)
+    again = Keys(keys.mac, decode_key(book.invite()), keys.own)
+    _come_in(book, again)
+    with pytest.raises(NotKnown):
+        book.welcome(late, {}, Visit(book))
+
+
 def test_a_code_gets_too_old(config: ServerConfig, monkeypatch: pytest.MonkeyPatch) -> None:
     now = [1000.0]
     monkeypatch.setattr(devices_module.time, "monotonic", lambda: now[0])
@@ -173,6 +187,26 @@ def test_a_phone_stays_when_its_removal_cannot_be_saved(config: ServerConfig, pa
     with pytest.raises(ConfigError):
         book.remove(keys.id)
     assert not visit.ended and len(book.summary()) == 1
+
+
+def test_a_full_disk_keeps_no_phone_out(config: ServerConfig, monkeypatch: pytest.MonkeyPatch) -> None:
+    book = Devices(config)
+    keys = _invited(book)
+    _come_in(book, keys).end()
+
+    def full(_: dict[str, Any]) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(devices_module, "update_saved_config", full)
+    monkeypatch.setattr(devices_module, "SAVE_AFTER_SECONDS", -1)
+    visit = _come_in(book, keys)
+    assert book.summary()[0]["connected"]
+    visit.end()
+    assert not book.summary()[0]["connected"]
+    # A new one is not told that it is paired when that cannot be written down.
+    with pytest.raises(OSError):
+        _come_in(book, _invited(book))
+    assert len(book.summary()) == 1
 
 
 def test_an_old_connection_does_not_bring_a_removed_phone_back(config: ServerConfig, path: Path) -> None:
@@ -263,22 +297,26 @@ def test_no_key_of_before_is_good_for_anything(path: Path) -> None:
     old = _old_file(path)
     config = load_or_create_config(path)
     saved = path.read_text()
-    for name in ("token", "wormhole_room_id", "wormhole_key_b64", "wormhole_host_secret"):
-        assert old[name] not in saved
-    assert config.server_id == "the-same" and config.paired_before and config.devices == {}
+    assert old["token"] not in saved
+    assert config.wormhole_room_id != old["wormhole_room_id"] and config.wormhole_host_secret != old["wormhole_host_secret"]
+    assert config.server_id == "the-same" and config.devices == {}
+    # What the old room needs to tell a phone what to do (before.py), and the key only as a hash.
+    kept = {"key": old["wormhole_key_b64"], "room": old["wormhole_room_id"], "host_secret": old["wormhole_host_secret"]}
+    assert config.before == {"token": name_of_old_token(old["token"]), **kept}
     # It stays like this, and what is new is not made again.
     again = load_or_create_config(path)
-    assert (again.token, again.mac_key, again.paired_before) == (config.token, config.mac_key, True)
+    assert (again.token, again.mac_key, again.before) == (config.token, config.mac_key, config.before)
     book = Devices(again)
     keys = _invited(book)
     _come_in(book, keys)
-    assert not again.paired_before and not load_or_create_config(path).paired_before
+    assert again.before is load_or_create_config(path).before is None
+    assert old["wormhole_key_b64"] not in path.read_text()
     book.remove(keys.id)
-    assert not load_or_create_config(path).paired_before
+    assert load_or_create_config(path).before is None
 
 
 def test_a_new_mac_had_no_phone_before(config: ServerConfig, path: Path) -> None:
-    assert not config.paired_before and not load_or_create_config(path).paired_before
+    assert config.before is load_or_create_config(path).before is None
     assert public(X25519PrivateKey.from_private_bytes(decode_key(config.mac_key)))
 
 
