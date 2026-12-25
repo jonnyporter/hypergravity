@@ -241,6 +241,7 @@ def _gates(t: Tokens, block: _Block, found: list[tuple[int, Check]]) -> None:
     def gate(first: int, stop: int, kind: str, line: int, words: frozenset[str] = frozenset()) -> None:
         for i, check in found:
             if first <= i < stop and check.op != "fail":
+                check.depth += kind == "conditional"
                 own = kind == "conditional" and words & {check.actual, *(n.rstrip("(") for n in check.origin)}
                 if not check.gate or kind in {"dead", "swallow"}:
                     check.gate, check.gate_line = "optional" if own else kind, line

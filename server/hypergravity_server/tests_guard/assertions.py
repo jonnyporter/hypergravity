@@ -151,7 +151,7 @@ def _made(t: Tokens, start: int, end: int, a: int, b: int, op: str, expected: st
     whole = filled(actual, held)
     empty = ""
     if op in {"eq", "le", "ge"} and actual and (actual == expected or whole == filled(expected, held)):
-        empty = "same" if "(" in whole else "always"
+        empty = "always" if "(" not in whole else "same" if actual == expected else "twin"
     elif op == "true" and _TRUE.search(actual) or op == "false" and actual in {"false", "0"} or op == "contains" and expected == '""':
         empty = "always"
     over = m[1] if (m := _EVERY.match(actual)) else ""

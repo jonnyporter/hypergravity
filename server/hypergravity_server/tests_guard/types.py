@@ -47,13 +47,19 @@ class Check:
     # Why it may not run or not fail: conditional, optional (on its own result), dead or swallow.
     gate: str = ""
     gate_line: int = 0
-    # It passes whatever the code does: always, or same when it compares a call with itself.
+    depth: int = 0  # How many conditions stand around it.
+    # It passes whatever the code does: always, or same when it compares a call with itself. For twin the same call is made
+    # twice: that asks whether both give the same, but nothing about what is right.
     empty: str = ""
     awaited: bool = False
     # What a call hands over, with the label where it has one. What it is called on stands in "whole".
     args: tuple[str, ...] = ()
     # What the loop goes over in which it stands. With nothing in that, it never runs.
     over: str = ""
+
+    @property
+    def idle(self) -> bool:
+        return self.empty in {"same", "always"}
 
 
 @dataclass(slots=True, eq=False)

@@ -66,7 +66,8 @@ class Code:
         self._deleted = {p.rsplit("/", 1)[-1] for p in before.keys() - after.keys()} - {p.rsplit("/", 1)[-1] for p in after}
         self._after = [new for _, new in self._files if new]
         self._texts = {p: text for p, text in after.items() if p not in tests and before.get(p) != text and _SOURCE.search(p)}
-        self._lost: dict[str, bool] = {}
+        self._lost: dict[tuple[str, bool], bool] = {}
+        self._tests = [after[p] for p in tests if p in after]
         self.renamed: set[str] = set()
 
     @cached_property
@@ -151,18 +152,20 @@ class Code:
         words = _texts(text) if self._read[5] else []
         whole = "\0".join(words)
         return any(v in words or re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", whole)
-                   for v in self._read[5] if v in whole and self._missing(v))
+                   for v in self._read[5] if v in whole and self._missing(v, False))
 
     def text_new(self, expected: str) -> bool:
         """The words or numbers it expects now came into the code with the change."""
         added = self._read[4] - self._read[3]
         return any(v in added for v in _texts(expected))
 
-    def _missing(self, word: str) -> bool:
-        if word not in self._lost:
+    def _missing(self, word: str, tests: bool = True) -> bool:
+        """Nothing in the change has it any more. A name that the tests still use is there, though it may stand in another file."""
+        if (word, tests) not in self._lost:
             whole = re.compile(r"(?<!\w)" + (re.escape(word[:-1]) + r"\s*[(<]" if word[-1] == "(" else re.escape(word) + r"(?!\w)"))
-            self._lost[word] = not any(word.rstrip("(") in text and whole.search(text) for text in self._after)
-        return self._lost[word]
+            self._lost[word, tests] = not any(
+                word.rstrip("(") in text and whole.search(text) for text in self._after + (self._tests if tests else []))
+        return self._lost[word, tests]
 
     def touched(self, names: Iterable[str]) -> bool:
         """The change is in what the test uses."""

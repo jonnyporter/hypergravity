@@ -156,7 +156,7 @@ class _Body(ast.NodeVisitor):
                 e, line = ast.unparse(value), value.lineno
         whole = filled(a, self.text)
         if expected is not None and not empty and op in {"eq", "le", "ge"} and (a == e or whole == filled(e, self.text)):
-            empty = "same" if "(" in whole else "always"
+            empty = "always" if "(" not in whole else "same" if a == e else "twin"
         elif op == "contains" and e in {"''", '""'}:
             empty = "always"
         root = actual
@@ -165,17 +165,17 @@ class _Body(ast.NodeVisitor):
         awaited |= isinstance(root, ast.Name) and isinstance(self.values.get(root.id), ast.Await)
         origin = self.origin(actual)
         self.test.checks.append(Check(line, " ".join(ast.unparse(node).split()), a, op, e, tolerance, whole, origin,
-                                      *self._gate({a, *(n.rstrip("(") for n in origin)}), empty, awaited,
+                                      *self._gate({a, *(n.rstrip("(") for n in origin)}), empty=empty, awaited=awaited,
                                       over=self.over[-1] if self.over else ""))
 
-    def _gate(self, names: set[str]) -> tuple[str, int]:
+    def _gate(self, names: set[str]) -> tuple[str, int, int]:
         gate, line = "", 0
         for kind, number, condition in self.gates:
             if kind == "conditional" and names & set(re.findall(r"\w+", condition)):
                 kind = "optional"
             if not gate or kind in {"swallow", "dead"}:
                 gate, line = kind, number
-        return gate, line
+        return gate, line, sum(kind == "conditional" for kind, _, _ in self.gates)
 
     def _assert(self, node: ast.AST, expr: ast.expr) -> None:
         if _truth(expr) is True:
@@ -183,7 +183,10 @@ class _Body(ast.NodeVisitor):
         elif isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.And):
             for part in expr.values:
                 self._assert(node, part)
-        elif isinstance(expr, ast.Compare) and len(expr.ops) == 1:
+        elif isinstance(expr, ast.Compare) and len(expr.ops) > 1:
+            for left, way, right in zip([expr.left, *expr.comparators], expr.ops, expr.comparators):
+                self._assert(node, ast.Compare(left, [way], [right]))
+        elif isinstance(expr, ast.Compare):
             left, right = expr.left, expr.comparators[0]
             op = _OP[type(expr.ops[0])]
             if isinstance(left, _SCALAR) and op in {"eq", "ne"}:
