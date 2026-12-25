@@ -199,6 +199,7 @@ def claude() -> None:
                     }
                 ]
             }
+            assistant(f"m{count}a", {"type": "tool_use", "id": "t2", "name": "AskUserQuestion", "input": given})
             ask_permission(url, "AskUserQuestion", given, "t2")
         windows = {"five_hour": {"utilization": 0.25, "resetsAt": 1}}
         out({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": windows}})
