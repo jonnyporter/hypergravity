@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from . import git_merge, git_work, words
 from .db import utc_now
+from .files.where import bring_keys
 from .git_run import GitProblem
 from .models import SessionSummary, WorkLanding
 from .projects import Projects
@@ -121,6 +122,7 @@ class WorkLander:
         if session.copy_of is None or session.is_in_copy:
             return session
         folder = await git_work.make_copy(session.copy_of, session.id)
+        await bring_keys(session.copy_of, folder)
         await git_work.name_copy(folder, session.id, session.title)
         return await self._agent.db.update_session(session.id, workspace_path=folder) or session
 

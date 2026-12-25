@@ -42,10 +42,11 @@ The helper compares, brings together and swaps the new file in. One save at a ti
 
 ## While files are open
 
-`/ws/files`. The app sends `{"watch": [{"session" or "project", "path", "version"}]}` each time its list changes, always the whole list, 100 files at most. If one has changed since that `version`, it hears so at once. Over the relay the channel is opened with `{"kind": "ws_open", "channel_id", "auth", "path": "/ws/files"}` in place of a `session_id`. `path` in what it hears is the one it asked for. It hears:
+`/ws/files`. The app sends `{"watch": [{"session" or "project", "path", "version"}]}` each time its list changes, always the whole list, 100 files at most. If one has changed since that `version`, it hears so at once. The same list can come again as a sign of life, and a version in it that is not the one on the disk is answered in the same way. Over the relay the channel is opened with `{"kind": "ws_open", "channel_id", "auth", "path": "/ws/files"}` in place of a `session_id`. `path` in what it hears is the one it asked for. It hears:
 
 - `{"type": "changed", "session" or "project", "path", "from": version, "version", "changes", "marks", "by": "agent", "person" or "else", "who": "Codex" or null}`. `changes` is null when it has to open the file again.
   An app hears of its own saves too, before or after the answer. It leaves out a `version` it has, and opens the file again when `from` is not the one it has.
+  Of a file with keys nobody hears more than that it changed: `changes` is null and `marks` is empty.
 - `{"type": "gone", …, "to": new path or null}`. When it comes back, `changed` has null as `from`.
 - `{"type": "branch", …, "branch"}`, before the changes that come with it. Those have null as `changes`.
 - `{"type": "dropped", …, "id", "lines": ["…"], "who"}`: lines that the person typed are not in the file any more, and it was not the person who took them out. When `lines` is empty, they are there again or were let go, and the notice goes away.
@@ -55,6 +56,15 @@ What somebody typed is remembered for 30 days, also when the helper was started 
 - `GET /api/files/dropped`: `{"dropped": [{"id", "path", "lines", "who", "at"}]}`, all in the folder of the session. Right after a run it waits until the files were looked at.
 - `POST /api/files/dropped/{id}/back` puts them back at their place. The answer is `saved` with `version` and `marks`, or `other_branch`, or `clash` when somebody has written something else there. That one also has `mine`, because the app did not send it. The notice stays until the lines are in the file again or were let go.
 - `DELETE /api/files/dropped/{id}` lets them go.
+
+## What the session knows
+
+What a person changes on a page of a session counts in its `work` like a change of the agent: files, commit, merge, checks. Checks begin once nobody has saved anything for ten seconds, and one that runs begins again. A page of a project belongs to no session.
+
+- `by_hand` in `work`: the names that were changed since the last message, the last one at the end. It is for the line "You changed dates.py" at the end of the conversation. A name goes away when the file is as it was before. A new name for a file is two names, a folder is one.
+- `by_hand` in a message, also in one of the role `steer`: the names that went to the agent with it. The line stands above it from then on, and `by_hand` in `work` is empty again.
+
+A session without any message can have changes too. Its `work` is the state of its files then.
 
 ## Finding
 
@@ -66,18 +76,30 @@ None of the three looks through a home folder, also not when a session works in 
 
 ## `.env`
 
-`GET /api/env`
+`GET /api/env` answers at once with what is in the files. What the code reads is searched for meanwhile, which takes up to two seconds in a large project. While `is_searching` is true, more can be missing: ask again after half a second.
 
-- `files`: `[{"path", "is_ignored", "is_in_git", "names": [Name], "odd_lines": [7]}]`
-- `Name`: `{"name", "value" (null when it is hidden), "is_empty", "line", "note" (the comment above it), "is_risky", "is_twice", "differs_in" (sessions whose copy has another value)}`
-- `missing`: `[{"name", "into", "why": "example" or "code", "path", "line", "note"}]`
-- `example`: its path or null. `can_make`: there is an example and no `.env`
+- `files`: `[{"path", "version" (for `/ws/files`), "names": [Name], "odd_lines": [7], "can_write", "problem" (in words, when nobody can read it), "is_ignored", "is_in_git"}]`
+- `Name`: `{"name", "value" (null when it is hidden), "is_empty", "line", "note" (the comment above it, without anything that could be a value), "is_risky", "is_public", "is_twice", "has_unseen", "differs_in"}`
+  - `is_risky`: it changes how programs start, such as `PATH` or `NODE_OPTIONS`.
+  - `is_public`: by its name or its value it is a secret, and a beginning such as `NEXT_PUBLIC_` or `VITE_` puts it into what every browser gets.
+  - `has_unseen`: there is a character in the value that nobody sees, for example from a page it was copied from.
+  - `differs_in`: the sessions whose copy has another value. On a page of such a copy it is `["project"]` when the project has another one.
+- `missing`: `[{"name", "into", "why": "example", "code" or "copy", "path", "line", "note", "is_risky", "from"}]`. With `copy` neither an example nor the code names it, but a session has it in its copy, or on a page of a copy the project has it. `from` is who has a value for it, `"project"` or a session, or null.
+- `example`: its path or null. `can_make`: there is one with no file next to it. `is_in_copy`
 
-`POST /api/env/show` `{"path", "name"}` answers `{"value"}` for one name. From the iPhone only over a connection that is encrypted from end to end, otherwise 403.
+A file with keys that is neither ignored nor in Git is ignored from then on, in `.git/info/exclude`. When both are still false in the answer, the rules of the project want it in Git.
 
-`POST /api/env/save` `{"path", "set": {"NAME": "value"}, "remove": ["NAME"], "only_new": false}` and `POST /api/env/paste` `{"path", "text", "replaces": ["NAME"]}` answer `{"saved": ["A"], "would_change": ["B"], "env": …}`. Pasted lines that would change a value are only named, until they stand in `replaces`.
+`POST /api/env/show` `{"path", "name"}` answers `{"value"}` for one name. Values go to an app and come from one only on this Mac or through the relay, otherwise 403. Names go every way.
 
-`POST /api/env/make` copies the example. `GET /api/env/kept` has `[{"id", "at", "session", "who", "names", "is_gone"}]`: what changed there during a run. `POST /api/env/kept/{id}/back` `{"names": null for all}` puts it back.
+`POST /api/env/save` `{"path", "set": {"NAME": "value"}, "remove": ["NAME"], "take": {"NAME": "project" or a session}, "everywhere": ["NAME"], "only_new": false}` and `POST /api/env/paste` `{"path", "text", "replaces": ["NAME"]}` answer `{"saved": ["A"], "would_change": ["B"], "also_in": ["project" or a session], "env": …}`, and `paste` has `odd_lines` of what was pasted too. The file is made when it is not there.
+
+- Pasted lines that would change a value are only named, until they stand in `replaces`. So are new names that are `is_risky`.
+- What came along with a copied value is left out: spaces around it, quotes, the name in front.
+- A change in the project goes into all copies in which the same stood before, and a new name into all. A change in a copy stays there. `take` brings the value from another place here, `everywhere` takes the one from here to the project and all copies. No value goes to the app for that.
+
+`POST /api/env/make` `{"path": an example, or null for the first one}` makes the file and answers like `save`. Names that are `is_risky` stay out of it.
+
+`GET /api/env/kept` has `[{"id", "at", "session", "who", "names", "is_gone"}]`: what changed there during a run. `POST /api/env/kept/{id}/back` `{"names": null for all}` puts it back.
 
 ## A key that an agent asks for
 

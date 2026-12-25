@@ -48,7 +48,9 @@ from .engine import Engine
 from .files.api import register_file_routes
 from .files.disk import clear_workshop
 from .files.finding import Finder
+from .files.keys import Keys
 from .files.pages import Files
+from .files.where import bring_keys
 from .git_api import register_git_routes
 from .git_work import (
     GitProblem,
@@ -363,6 +365,7 @@ def create_app(
         app.state.steps = steps
         app.state.files = files
         app.state.finder = Finder(files, work)
+        app.state.keys = keys = Keys(files, database)
         app.state.wormhole = None
         app.state.clients = ClientTracker()
         app.state.live_sockets = set()
@@ -399,6 +402,7 @@ def create_app(
             yield
         finally:
             await relay.stop()
+            await keys.close()
             await files.close()
             await steps.close()
             await agent.shutdown()
@@ -637,6 +641,7 @@ def create_app(
                 folder = await make_copy(folder, session_id)
             except GitProblem as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
+            await bring_keys(copy_of, folder)
 
         session = await database.create_session(
             session_id=session_id,

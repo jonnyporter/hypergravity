@@ -7,13 +7,16 @@ import os
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import words
 from ..clients import RELAY_HOST, is_this_mac
 from .finding import Finder
+from .keys import Keys
 from .pages import Files, Place
 from .spots import Refused
 
@@ -48,6 +51,36 @@ class PathRequest(BaseModel):
 
 class UndoRequest(BaseModel):
     undo: str = Field(max_length=100)
+
+
+_Name = Annotated[str, Field(min_length=1, max_length=200)]
+_Names = Annotated[list[_Name], Field(max_length=1000)]
+_Value = Annotated[str, Field(max_length=64 * 1024)]
+
+
+class ShowKeyRequest(BaseModel):
+    path: _Path
+    name: _Name
+
+
+class SaveKeysRequest(BaseModel):
+    path: _Path
+    set: Annotated[dict[_Name, _Value], Field(max_length=1000)] = {}
+    remove: _Names = []
+    # From where: "project", or the id of a session that has its own copy.
+    take: Annotated[dict[_Name, _Name], Field(max_length=1000)] = {}
+    everywhere: _Names = []
+    only_new: bool = False
+
+
+class PasteKeysRequest(BaseModel):
+    path: _Path
+    text: Annotated[str, Field(max_length=256 * 1024)]
+    replaces: _Names = []
+
+
+class MakeKeysRequest(BaseModel):
+    path: _Path | None = None
 
 
 def may_see_keys(host: str | None) -> bool:
@@ -110,6 +143,12 @@ def register_file_routes(
     async def say_why(request: Request, exc: Refused) -> JSONResponse:
         return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 
+    @app.exception_handler(RequestValidationError)
+    async def say_what_is_wrong(request: Request, exc: RequestValidationError) -> JSONResponse:
+        """Without what was sent. There can be a key in it, and an app can write down what it hears."""
+        told = [{part: error[part] for part in ("type", "loc", "msg") if part in error} for error in exc.errors()]
+        return JSONResponse({"detail": jsonable_encoder(told)}, status_code=422)
+
     def files(request: Request) -> Files:
         found: Files = request.app.state.files
         return found
@@ -118,8 +157,24 @@ def register_file_routes(
         found: Finder = request.app.state.finder
         return found
 
+    def keys(request: Request) -> Keys:
+        found: Keys = request.app.state.keys
+        return found
+
     def is_safe(request: Request) -> bool:
         return may_see_keys(request.client.host if request.client else None)
+
+    def need_a_safe_way(request: Request) -> None:
+        """A value goes along, from or to an app."""
+        if not is_safe(request):
+            raise Refused(403, words.KEYS_NEED_A_SAFE_WAY)
+
+    def is_not_kept(response: Response) -> None:
+        """An app that keeps answers on its disk would have the keys there too."""
+        response.headers["Cache-Control"] = "no-store"
+
+    guards.append(Depends(is_not_kept))
+    with_values = [*guards, Depends(need_a_safe_way)]
 
     @app.get("/api/files/open", dependencies=guards)
     async def open_file(place: AnyPlace, path: str, request: Request, as_text: bool = False) -> dict[str, Any]:
@@ -185,6 +240,31 @@ def register_file_routes(
     @app.get("/api/files/folder", dependencies=guards)
     async def list_folder(place: OwnPlace, request: Request, path: str = "") -> dict[str, Any]:
         return await finder(request).folder(place, path)
+
+    @app.get("/api/env", dependencies=guards)
+    async def names_and_values(place: OwnPlace, request: Request) -> dict[str, Any]:
+        return await keys(request).page(place)
+
+    @app.post("/api/env/show", dependencies=with_values)
+    async def show_value(place: OwnPlace, body: ShowKeyRequest, request: Request) -> dict[str, Any]:
+        return {"value": await keys(request).show(place, body.path, body.name)}
+
+    @app.post("/api/env/save", dependencies=guards)
+    async def save_values(place: OwnPlace, body: SaveKeysRequest, request: Request) -> dict[str, Any]:
+        if body.set:
+            need_a_safe_way(request)
+        return await keys(request).save(
+            place, body.path, body.set, remove=body.remove, take=body.take, everywhere=body.everywhere,
+            only_new=body.only_new,
+        )  # fmt: skip
+
+    @app.post("/api/env/paste", dependencies=with_values)
+    async def paste_values(place: OwnPlace, body: PasteKeysRequest, request: Request) -> dict[str, Any]:
+        return await keys(request).paste(place, body.path, body.text, body.replaces)
+
+    @app.post("/api/env/make", dependencies=guards)
+    async def make_from_example(place: OwnPlace, body: MakeKeysRequest, request: Request) -> dict[str, Any]:
+        return await keys(request).make(place, body.path)
 
     @app.websocket(FILES_SOCKET)
     async def files_socket(websocket: WebSocket) -> None:

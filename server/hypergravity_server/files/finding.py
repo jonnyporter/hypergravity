@@ -18,12 +18,11 @@ from ..work_keeper import WorkKeeper
 from . import text as texts
 from .pages import Files, Place, kind_of
 from .spots import Refused, find, true_folder
+from .where import listed, walk
 
 # A list that is older than this is still used, and a new one is made behind it.
 _FRESH = 2.0
 _MOST_LISTED = 200_000
-# In a folder without Git nobody says what belongs to the project. So this has to be enough.
-_MOST_WALKED, _WALKS = 50_000, 3.0
 _MOST_ENTRIES = 5_000
 _WORDS_LIMIT = 15.0
 _LONGEST_LINE, _BEFORE = 400, 100
@@ -50,7 +49,7 @@ class Finder:
             listing.at = 0.0
 
     async def names(self, place: Place, query: str, limit: int) -> dict[str, Any]:
-        root = await asyncio.to_thread(_project_folder, place)
+        root = await asyncio.to_thread(project_folder, place)
         listing = await self._listing(place, root)
         opened = self._files.opened.get(root, {})
         found, more = await asyncio.to_thread(_match, root, listing, opened, query, limit)
@@ -72,13 +71,13 @@ class Finder:
     async def _list(self, place: Place, root: str, listing: _Listing) -> None:
         try:
             tracked, new, gone, ignored = await asyncio.gather(
-                _listed(root, "--cached"),
-                _listed(root, "--others", "--exclude-standard"),
-                _listed(root, "--deleted"),
-                _listed(root, "--others", "--ignored", "--exclude-standard", "--directory"),
+                listed(root, "--cached"),
+                listed(root, "--others", "--exclude-standard"),
+                listed(root, "--deleted"),
+                listed(root, "--others", "--ignored", "--exclude-standard", "--directory"),
             )
             if tracked is None or new is None:
-                paths = await asyncio.to_thread(_walk, root)
+                paths = await asyncio.to_thread(walk, root)
                 changed: dict[str, str] = {}
             else:
                 # One looks for a file with keys more often than for others, and Git hides just that one.
@@ -107,7 +106,7 @@ class Finder:
         self, place: Place, query: str, *, is_case: bool, is_regex: bool, is_whole: bool, limit: int
     ) -> dict[str, Any]:
         """With what Git has for it, which is on every Mac that has Git. Files with keys are never looked into."""
-        root = await asyncio.to_thread(_project_folder, place)
+        root = await asyncio.to_thread(project_folder, place)
         if not query or "\n" in query or "\0" in query:
             return {"places": [], "more": False}
         has_git = await ask(root, "rev-parse", "--git-dir") is not None
@@ -144,7 +143,7 @@ class Finder:
         return {"places": await asyncio.to_thread(_with_lines, root, found), "more": more}
 
     async def folder(self, place: Place, path: str) -> dict[str, Any]:
-        await asyncio.to_thread(_project_folder, place)
+        await asyncio.to_thread(project_folder, place)
 
         def look() -> tuple[str, str, list[tuple[str, bool]]]:
             spot = find(place.folder, path)
@@ -162,7 +161,7 @@ class Finder:
         (_, ignored, _), changed, new = await asyncio.gather(
             run(["git", "check-ignore", "-z", "--stdin"], full, given="".join(f"./{name}\0" for name, _ in there)),
             self._changes(place, full),
-            _listed(full, "--others", "--exclude-standard"),
+            listed(full, "--others", "--exclude-standard"),
         )
         hidden = {name.removeprefix("./") for name in ignored.split("\0")}
         state: dict[str, str] = {}
@@ -182,30 +181,12 @@ class Finder:
         return {"entries": entries}
 
 
-def _project_folder(place: Place) -> str:
+def project_folder(place: Place) -> str:
     """Nobody looks through all of a home folder, also not when a session works in it."""
     root = true_folder(place.folder)
     if place.is_alone or f"{os.path.realpath(Path.home())}/".startswith(root.rstrip("/") + "/"):
         raise Refused(403, words.NO_KNOWN_PROJECT)
     return root
-
-
-async def _listed(folder: str, *how: str) -> list[str] | None:
-    code, out, _ = await run(["git", "ls-files", "-z", *how], folder, limit=60)
-    return [path for path in out.split("\0") if path] if code == 0 else None
-
-
-def _walk(root: str) -> list[str]:
-    found: list[str] = []
-    until = time.monotonic() + _WALKS
-    for folder, folders, names in os.walk(root):
-        folders[:] = sorted(name for name in folders if name not in TOOL_FOLDERS and name != ".git")
-        inside = os.path.relpath(folder, root)
-        here = "" if inside == "." else inside
-        found += [os.path.join(here, name) for name in sorted(names) if name != ".DS_Store"]
-        if len(found) > _MOST_WALKED or time.monotonic() > until:
-            break
-    return found[:_MOST_WALKED]
 
 
 def _small(name: str) -> str:

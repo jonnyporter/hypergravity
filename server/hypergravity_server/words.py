@@ -1302,9 +1302,9 @@ NOT_A_TEXT: Sentence = "Not saved, this can’t be written as text. The file is 
 # words: draft
 SOMEBODY_ELSE_WRITES: Sentence = "Not saved, another program keeps writing this file. Try again in a moment."
 
-# The iPhone asked for a file with keys on a way that others in the same network could listen to.
+# The iPhone asked for a file with keys or sent one, on a way that others in the same network could listen to.
 # words: draft
-KEYS_NEED_A_SAFE_WAY: Sentence = "Keys are only shown on your Mac or over an encrypted connection."
+KEYS_NEED_A_SAFE_WAY: Sentence = "Keys are only shown or changed on your Mac, or over an encrypted connection."
 
 # The iPhone asked for a file outside of all projects. Also when somebody looks for files there.
 # words: draft
@@ -1317,3 +1317,19 @@ CANNOT_UNDO: Sentence = "Couldn’t bring it back. It may still be in the Trash.
 # Somebody looks for words with a pattern that has a mistake in it.
 # words: draft
 BAD_PATTERN: Sentence = "This search pattern isn’t valid."
+
+# Somebody asks to see, copy or take over a value, and the name is not in the file any more.
+# words: draft
+NO_SUCH_KEY: Sentence = "This name isn’t in the file anymore. Nothing was changed."
+
+# Stands on the page with names and values instead of them: the file is no text, or far too large for keys.
+# words: draft
+NO_NAMES_IN_THERE: Sentence = "This file can’t be read as names and values."
+
+# A new name for `.env` with a space, a hyphen, an accent or a digit at the start.
+# words: draft
+NOT_A_NAME_FOR_KEYS: Sentence = "Names can only have letters, digits, and underscores, and can’t start with a digit."
+
+# Too odd a mix of quotes and signs for one line. Nothing was written, and the page of the file as text can do it.
+# words: draft
+KEYS_NEED_THE_TEXT: Sentence = "Nothing was saved, programs could misread this value. Edit the file as text instead."
