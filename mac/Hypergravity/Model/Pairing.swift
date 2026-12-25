@@ -20,10 +20,13 @@ struct PairedPhones: Decodable, Equatable, Sendable {
     /// True after the update to version 3, until a phone is paired. The one key for everything opens
     /// nothing any more, so whoever used a phone before has to scan a code once.
     let hadPhonesBefore: Bool
+    /// One of them has called in the home network. Its person is near and needs the code now.
+    let isOldPhoneHere: Bool
 
     enum CodingKeys: String, CodingKey {
         case phones = "devices"
         case hadPhonesBefore = "paired_before"
+        case isOldPhoneHere = "old_phone_here"
     }
 }
 

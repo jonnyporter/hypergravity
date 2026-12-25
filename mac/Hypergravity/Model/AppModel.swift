@@ -45,8 +45,8 @@ final class AppModel {
     @ObservationIgnored var onNews: ([SessionNews]) -> Void = { _ in }
     /// Called with what no longer waits for an answer.
     @ObservationIgnored var onAnswered: (Set<String>) -> Void = { _ in }
-    /// Called again and again for as long as a phone from before version 3 may wait for a new code.
-    @ObservationIgnored var onOldPhones: () -> Void = {}
+    /// Called again and again while a phone from before version 3 is near and waits for a new code.
+    @ObservationIgnored var onOldPhone: () -> Void = {}
 
     /// Counts windows that are on screen. Without any, the helper is asked less often.
     @ObservationIgnored var visibleWindows = 0 { didSet { if visibleWindows > oldValue { refresh() } } }
@@ -145,6 +145,8 @@ final class AppModel {
             return
         }
         await lookAtModels(client)
+        // Its person stands there with the phone.
+        if hadPhonesBefore { await lookForPhones() }
     }
 
     private func connect(_ running: HelperSupervisor.Running) async {
@@ -332,7 +334,7 @@ final class AppModel {
     private func take(_ new: PairedPhones) {
         if new.phones != phones { phones = new.phones }
         if new.hadPhonesBefore != hadPhonesBefore { hadPhonesBefore = new.hadPhonesBefore }
-        if hadPhonesBefore { onOldPhones() }
+        if new.isOldPhoneHere { onOldPhone() }
     }
 
     /// Takes a phone back. Its connections end at once.

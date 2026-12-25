@@ -49,13 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             desk.openMain()
             if !desk.app.preferences.isWelcomed { desk.openWelcome() }
         }
-        // Once after the update to version 3, for a phone that needs a new code. Its person only has to
-        // point it at this Mac.
-        desk.app.onOldPhones = { [weak self] in
-            guard let desk = self?.desk, desk.app.preferences.isWelcomed, !desk.app.preferences.hasShownNewCode,
-                  !desk.windows.isEmpty else { return }
+        // Once after the update to version 3, for a phone that has to scan the code again. Its person
+        // only has to point it at this Mac.
+        desk.app.onOldPhone = { [weak self] in
+            guard let desk = self?.desk, desk.app.preferences.isWelcomed, !desk.app.preferences.hasShownNewCode else { return }
             desk.app.preferences.hasShownNewCode = true
-            desk.openPairing()
+            desk.offerPairing()
         }
         #endif
     }

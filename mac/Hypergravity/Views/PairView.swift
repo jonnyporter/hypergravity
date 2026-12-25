@@ -79,7 +79,7 @@ struct PairView: View {
                 .foregroundStyle(HG.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text("Open Hypergravity on your iPhone and scan this code. Anyone with this code can access this Mac’s sessions, so keep it private.")
+            Text(app.hadPhonesBefore ? Self.again : "Open Hypergravity on your iPhone and scan this code. Anyone with this code can access this Mac’s sessions, so keep it private.")
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -101,6 +101,10 @@ struct PairView: View {
             .padding(.top, 16)
         }
     }
+
+    /// Why a phone that was paired before version 3 needs the code once more.
+    // words: draft
+    private static let again = "The connection to your iPhone is encrypted now. Update Hypergravity on your iPhone, then scan this code once. Anyone with this code can access this Mac’s sessions, so keep it private."
 
     private func row(_ title: String, _ note: String, isDone: Bool) -> some View {
         HStack(alignment: .top, spacing: 14) {

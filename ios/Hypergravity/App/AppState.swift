@@ -31,9 +31,11 @@ final class AppState: ObservableObject {
     @Published var news: String?
     @Published var deepLinkBanner: String?
     @Published var pendingPairingProposal: ConnectionConfig?
-    /// The Mac this phone was paired with before version 3, until it is paired anew. Its old key opens
-    /// nothing any more, so the code has to be scanned once: the camera may open by itself.
-    @Published private(set) var macBefore: String?
+    /// The Mac this phone was paired with before version 3, until it is paired anew. The connection
+    /// at home was not encrypted then, so the code has to be scanned once.
+    @Published private(set) var macBefore: MacBefore?
+    /// It is there, and still runs a version from then. It has to be updated before its code is good.
+    @Published private(set) var isMacBeforeOld = false
     @Published private(set) var pairingGeneration: Int = 0
 
     private(set) var apiClient: APIClient?
@@ -61,7 +63,7 @@ final class AppState: ObservableObject {
                 self.connectionConfig = saved
                 self.apiClient = APIClient(config: saved)
             } else {
-                self.macBefore = saved.macName
+                self.macBefore = MacBefore(name: saved.macName, address: saved.normalizedLANURL, token: saved.token)
             }
         }
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -78,6 +80,15 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Connectivity
+
+    /// For as long as somebody looks at the first screen. Once it has heard this phone, the Mac can
+    /// show its code by itself.
+    func callMacBefore() async {
+        while let mac = macBefore, !Task.isCancelled {
+            if let version = await mac.call() { isMacBeforeOld = version == .before }
+            try? await Task.sleep(for: .seconds(4))
+        }
+    }
 
     private func networkDidChange(to snapshot: NetworkSnapshot) {
         let previous = network

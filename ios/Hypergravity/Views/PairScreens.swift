@@ -29,6 +29,20 @@ struct PairScreen: View {
             .scrollClipDisabled()
         }
         .screen()
+        .task { await appState.callMacBefore() }
+    }
+
+    /// What the app is, or why a phone that was paired has to scan the code once more.
+    private var lead: String {
+        if appState.macBefore == nil {
+            return "Run agents and models on your Mac, where your projects and conversations live."
+        }
+        if appState.isMacBeforeOld {
+            // words: draft
+            return "The connection to your Mac is encrypted now. Update Hypergravity on your Mac, then scan its code once."
+        }
+        // words: draft
+        return "The connection to your Mac is encrypted now. Scan the code on your Mac once."
     }
 
     /// The ring's place on the board: its middle at a third of the screen.
@@ -58,7 +72,7 @@ struct PairScreen: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .accessibilityAddTraits(.isHeader)
-            Text("Run agents and models on your Mac, where your projects and conversations live.")
+            Text(lead)
                 .type(.lead)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
