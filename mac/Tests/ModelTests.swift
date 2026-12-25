@@ -191,31 +191,6 @@ final class ModelTests: XCTestCase {
 
     // MARK: - Pairing
 
-    func testTheLinkCanBeReadByThePhone() throws {
-        let addresses = PairingAddresses(
-            lanURL: "http://192.168.1.24:8765", tailscaleURL: nil, relayURL: "https://relay.example", hostname: "Work & Play"
-        )
-        let key = Data(repeating: 7, count: 32).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        let settings = SavedSettings(
-            port: 8765, token: "a+b/c=d", serverID: "mac-1", relayURL: nil, relayRoom: "room-0123456789abcdef", relayKey: key
-        )
-        let link = PairingLink.make(addresses, settings)
-        let config = try XCTUnwrap(ConnectionConfig.parsePairingURI(link))
-        XCTAssertEqual(config.token, "a+b/c=d")
-        XCTAssertEqual(config.macName, "Work & Play")
-        XCTAssertEqual(config.lanURL, "http://192.168.1.24:8765")
-        XCTAssertEqual(config.serverID, "mac-1")
-        XCTAssertEqual(config.wormholeURL, "https://relay.example")
-        XCTAssertEqual(config.wormholeKey, key)
-    }
-
-    func testWithoutTheRelayTheLinkHoldsNoKey() {
-        let settings = SavedSettings(port: 1, token: "t", serverID: "s", relayURL: nil, relayRoom: "room", relayKey: "secret")
-        let addresses = PairingAddresses(lanURL: "http://10.0.0.2:1", tailscaleURL: nil, relayURL: nil, hostname: "Mac")
-        XCTAssertFalse(PairingLink.make(addresses, settings).contains("secret"))
-    }
-
     func testTheCodeIsSquareAndHasItsThreeCorners() throws {
         let code = try XCTUnwrap(QRCode(String(repeating: "hypergravity://pair?", count: 12)))
         let side = code.modules.count

@@ -183,12 +183,13 @@ final class ChannelTests: XCTestCase {
         var numbers: [Int] { texts.compactMap { Int(String(decoding: $0, as: UTF8.self)) } }
     }
 
-    private func open(_ name: String, on phone: MacChannel) async throws -> Heard {
+    private func open(
+        _ name: String, on phone: MacChannel, timeout: Double = 5, wait: Double = 0
+    ) async throws -> Heard {
         let heard = await Heard()
-        _ = try await phone.openChannel(
-            channelID: name, sessionID: name, timeout: 5,
-            onEvent: { heard.texts.append($0) }, onClose: { heard.end = ($0, $1) }
-        )
+        try await phone.openChannel(channelID: name, sessionID: name, timeout: timeout)
+        if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+        await phone.listen(channelID: name, onEvent: { heard.texts.append($0) }, onClose: { heard.end = ($0, $1) })
         return heard
     }
 
@@ -217,6 +218,21 @@ final class ChannelTests: XCTestCase {
             XCTAssertNil(silent, "It was closed here, so there is nothing to say")
             await phone.disconnect()
         }
+    }
+
+    func testAQuietSessionStaysOpen() async throws {
+        let phone = mac.phone()
+        let echo = try await open("echo", on: phone, timeout: 0.3)
+        try await Task.sleep(for: .seconds(1))
+        try await phone.sendChannelEvent(channelID: "echo", payloadData: Data("still here".utf8))
+        await until { await echo.texts.count == 1 }
+        let end = await echo.end
+        XCTAssertNil(end)
+        // What the Mac says before somebody listens is not lost, not even the end.
+        let flood = try await open("flood", on: phone, wait: 0.5)
+        await until(5) { await flood.end?.0 == 1000 }
+        let numbers = await flood.numbers
+        XCTAssertEqual(numbers, Array(0..<5000))
     }
 
     func testLongTextsAtTheSameTimeStayWhole() async throws {

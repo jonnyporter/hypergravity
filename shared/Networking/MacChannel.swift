@@ -306,7 +306,7 @@ actor MacChannel {
     /// Ends a stream whose Mac says nothing for too long while somebody waits for it.
     private func watch(_ stream: Stream, _ timeout: TimeInterval) {
         stream.watch = Task { [weak self, weak stream] in
-            while let stream, let rest = await self?.rest(of: stream, .seconds(timeout)) {
+            while !Task.isCancelled, let stream, let rest = await self?.rest(of: stream, .seconds(timeout)) {
                 try? await Task.sleep(for: rest)
             }
         }
@@ -425,20 +425,26 @@ actor MacChannel {
 
     // MARK: - Open sessions
 
-    /// Returns when the Mac has taken it. After that every text goes to `onEvent`, in order and one
-    /// at a time, and the end to `onClose`, unless this side has closed it.
-    func openChannel(
-        channelID: String, sessionID: String, timeout: TimeInterval,
-        onEvent: @escaping @MainActor @Sendable (Data) -> Void,
-        onClose: @escaping @MainActor @Sendable (Int, String) -> Void
-    ) async throws -> String {
+    /// Returns when the Mac has taken it. What it says from then on waits for `listen`.
+    func openChannel(channelID: String, sessionID: String, timeout: TimeInterval) async throws {
         let stream = try await begin("W", Data("/ws/sessions/\(sessionID)".utf8), timeout: timeout)
         watch(stream, timeout)
         guard try await next(stream).kind == UInt8(ascii: "W") else {
             stop(stream, MacChannelError.ended)
             throw MacChannelError.ended
         }
+        // A session may be quiet for as long as it likes.
+        stream.watch?.cancel()
         sessions[channelID] = stream
+    }
+
+    /// Every text goes to `onEvent`, in order and one at a time, and the end to `onClose`, unless
+    /// this side has closed it.
+    func listen(
+        channelID: String, onEvent: @escaping @MainActor @Sendable (Data) -> Void,
+        onClose: @escaping @MainActor @Sendable (Int, String) -> Void
+    ) {
+        guard let stream = sessions[channelID] else { return }
         Task {
             do {
                 while true { await onEvent(try await text(from: stream)) }
@@ -451,7 +457,6 @@ actor MacChannel {
                 }
             }
         }
-        return channelID
     }
 
     private func text(from stream: Stream) async throws -> Data {

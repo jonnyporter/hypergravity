@@ -105,7 +105,8 @@ final class SessionSocket: ObservableObject {
     private let urlSession: URLSession
     private let redirectDelegate: StrictRedirectDelegate
     private var webSocketTask: URLSessionWebSocketTask?
-    private var wormholeClient: WormholeClient?
+    // The channel of a phone, whichever way it takes. The app on the Mac has a WebSocket instead.
+    private var wormholeClient: MacChannel?
     private var wormholeChannelID: String?
     private var connectTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
@@ -869,15 +870,11 @@ final class SessionSocket: ObservableObject {
                     continue
                 }
 
-            case let .wormhole(client, authHeader):
-                let outcome = await openWormholeChannel(
-                    client: client,
-                    authHeader: authHeader,
-                    generation: generation
-                )
+            case let .channel(client):
+                let outcome = await openWormholeChannel(client: client, generation: generation)
                 switch outcome {
                 case .connected:
-                    await apiClient.setActiveRoute(.wormhole)
+                    await apiClient.setActiveRoute(route)
                     return
                 case .cancelled:
                     return
@@ -901,49 +898,10 @@ final class SessionSocket: ObservableObject {
         scheduleReconnect(generation: generation)
     }
 
-    private func openWormholeChannel(
-        client: WormholeClient,
-        authHeader: String,
-        generation: Int
-    ) async -> WormholeOpenOutcome {
-        let localChannelID = UUID().uuidString.lowercased()
-        var openedChannelID: String?
+    private func openWormholeChannel(client: MacChannel, generation: Int) async -> WormholeOpenOutcome {
+        let channelID = UUID().uuidString.lowercased()
         do {
-            let channelID = try await client.openChannel(
-                channelID: localChannelID,
-                sessionID: sessionID,
-                authHeader: authHeader,
-                timeout: 8.0,
-                onEvent: { [weak self] payloadData in
-                    Task { @MainActor [weak self] in
-                        self?.handleIncomingWormholeEvent(
-                            payloadData,
-                            client: client,
-                            channelID: localChannelID,
-                            generation: generation
-                        )
-                    }
-                },
-                onClose: { [weak self] code, reason in
-                    Task { @MainActor [weak self] in
-                        self?.handleWormholeChannelClosed(
-                            code: code,
-                            reason: reason,
-                            client: client,
-                            channelID: localChannelID,
-                            generation: generation
-                        )
-                    }
-                }
-            )
-            openedChannelID = channelID
-
-            guard !Task.isCancelled,
-                  generation == connectionGeneration,
-                  shouldStayConnected else {
-                await client.closeChannel(channelID: channelID)
-                return .cancelled
-            }
+            try await client.openChannel(channelID: channelID, sessionID: sessionID, timeout: 8.0)
 
             // Verify the channel with an initial ping BEFORE publishing it into shared state,
             // and close ONLY the locally captured (client, channelID) if superseded (Astra #12).
@@ -965,39 +923,32 @@ final class SessionSocket: ObservableObject {
             lastEventReceivedAt = now
             connectionError = nil
             startHeartbeat(generation: generation)
+            // Only now, so that nothing it says is lost.
+            await client.listen(
+                channelID: channelID,
+                onEvent: { [weak self] payloadData in
+                    self?.handleIncomingWormholeEvent(
+                        payloadData, client: client, channelID: channelID, generation: generation
+                    )
+                },
+                onClose: { [weak self] code, reason in
+                    self?.handleWormholeChannelClosed(
+                        code: code, reason: reason, client: client, channelID: channelID, generation: generation
+                    )
+                }
+            )
             return .connected
-        } catch let apiError as APIError {
-            if let channelID = openedChannelID {
-                await client.closeChannel(channelID: channelID)
-                if wormholeClient === client && wormholeChannelID == channelID && generation == connectionGeneration {
-                    wormholeClient = nil
-                    wormholeChannelID = nil
-                }
-            }
-            guard generation == connectionGeneration else { return .cancelled }
-            if apiError.isTerminalAuthOrNotFound {
-                return .terminalError(apiError)
-            }
-            return .transientError(apiError)
         } catch {
-            if let channelID = openedChannelID {
-                await client.closeChannel(channelID: channelID)
-                if wormholeClient === client && wormholeChannelID == channelID && generation == connectionGeneration {
-                    wormholeClient = nil
-                    wormholeChannelID = nil
-                }
-            }
-            guard generation == connectionGeneration else { return .cancelled }
-            if error.isCancellation {
-                return .cancelled
-            }
-            return .transientError(error)
+            await client.closeChannel(channelID: channelID)
+            guard generation == connectionGeneration, !error.isCancellation else { return .cancelled }
+            let error = APIError.from(error)
+            return (error as? APIError)?.isTerminalAuthOrNotFound == true ? .terminalError(error) : .transientError(error)
         }
     }
 
     private func handleIncomingWormholeEvent(
         _ data: Data,
-        client: WormholeClient,
+        client: MacChannel,
         channelID: String,
         generation: Int
     ) {
@@ -1015,7 +966,7 @@ final class SessionSocket: ObservableObject {
     private func handleWormholeChannelClosed(
         code: Int,
         reason: String,
-        client: WormholeClient,
+        client: MacChannel,
         channelID: String,
         generation: Int
     ) {
@@ -1036,7 +987,7 @@ final class SessionSocket: ObservableObject {
             stopOnTerminalError(APIError.serverError(statusCode: 404, message: reason))
         default:
             handleSocketFailure(
-                APIError.networkError(reason.isEmpty ? "Wormhole session channel closed." : reason),
+                APIError.networkError(reason.isEmpty ? "The session was closed." : reason),
                 generation: generation,
                 task: nil
             )
@@ -1443,9 +1394,13 @@ final class SessionSocket: ObservableObject {
         throw APIError.networkError("Session transport is not connected.")
     }
 
-    private func sendEvent(_ event: ClientEvent, via client: WormholeClient, channelID: String) async throws {
+    private func sendEvent(_ event: ClientEvent, via client: MacChannel, channelID: String) async throws {
         let data = try encoder.encode(event)
-        try await client.sendChannelEvent(channelID: channelID, payloadData: data)
+        do {
+            try await client.sendChannelEvent(channelID: channelID, payloadData: data)
+        } catch {
+            throw APIError.from(error)
+        }
     }
 
     private func sendEvent(_ event: ClientEvent, via task: URLSessionWebSocketTask) async throws {

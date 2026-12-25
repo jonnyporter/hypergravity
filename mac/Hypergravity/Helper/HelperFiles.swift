@@ -45,9 +45,6 @@ struct SavedSettings: Equatable, Sendable {
     var port: Int
     var token: String
     var serverID: String
-    var relayURL: String?
-    var relayRoom: String?
-    var relayKey: String?
 
     enum ReadError: Error { case damaged }
 
@@ -62,16 +59,10 @@ struct SavedSettings: Equatable, Sendable {
               let token = values["token"] as? String, !token.isEmpty else {
             throw ReadError.damaged
         }
-        func text(_ key: String) -> String? {
-            (values[key] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        }
         return SavedSettings(
             port: environment["HYPERGRAVITY_PORT"].flatMap { Int($0) } ?? values["port"] as? Int ?? defaultPort,
             token: token,
-            serverID: text("server_id") ?? "",
-            relayURL: text("wormhole_url"),
-            relayRoom: text("wormhole_room_id"),
-            relayKey: text("wormhole_key_b64")
+            serverID: values["server_id"] as? String ?? ""
         )
     }
 

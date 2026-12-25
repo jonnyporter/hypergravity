@@ -28,7 +28,9 @@ struct PairView: View {
         .ignoresSafeArea()
         .windowLife()
         .macLook()
-        .task(id: app.isConnected) { await read() }
+        // A phone that was just paired has used up the code.
+        .task(id: [app.isConnected.description] + app.phones.map(\.id)) { await keepFresh() }
+        .onDisappear { Task { await app.forgetPairingCodes() } }
         .task {
             while !Task.isCancelled {
                 await app.lookForPhones()
@@ -38,9 +40,14 @@ struct PairView: View {
         .sheet(isPresented: $asksForNew) { question }
     }
 
-    private func read() async {
-        guard app.isConnected else { return }
-        link = await app.pairingLink()
+    /// A new code well before the time of this one is over.
+    private func keepFresh() async {
+        while app.isConnected, !Task.isCancelled {
+            let code = await app.pairingCode()
+            guard !Task.isCancelled else { return }
+            link = code?.link
+            try? await Task.sleep(for: .seconds(code.map { $0.seconds / 2 } ?? 2))
+        }
     }
 
     private var code: some View {
@@ -150,8 +157,7 @@ struct PairView: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Create new code") {
                     asksForNew = false
-                    link = nil
-                    Task { if await !app.makeNewCode() { await read() } }
+                    Task { if await app.endAllPairings() { link = nil } }
                 }
                 .buttonStyle(.macPill())
             }

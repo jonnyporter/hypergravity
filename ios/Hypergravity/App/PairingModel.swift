@@ -1,6 +1,6 @@
 import Foundation
 
-/// Finds the Mac behind a code, a link or typed addresses. Shared by the screens that pair.
+/// Finds the Mac behind a code or a link, or at another address. Shared by the screens that pair.
 @MainActor
 final class PairingModel: ObservableObject {
     enum Phase: Equatable {
@@ -12,13 +12,12 @@ final class PairingModel: ObservableObject {
     @Published private(set) var phase: Phase = .ready
 
     @Published var address = ""
-    @Published var key = ""
-    @Published var awayKey = ""
     @Published var relay = ""
     @Published var room = ""
 
     private var macName = ""
-    /// The Mac the filled-in addresses belong to.
+    /// The Mac the filled-in addresses belong to, with the keys for it. Those come from a code and
+    /// nobody types them.
     private var filled: ConnectionConfig?
     private var task: Task<Void, Never>?
 
@@ -37,10 +36,8 @@ final class PairingModel: ObservableObject {
         // Plain http is what it assumes anyway.
         let known = config?.normalizedLANURL ?? ""
         address = known.hasPrefix("http://") ? String(known.dropFirst(7)) : known
-        key = config?.token ?? ""
         relay = config?.normalizedWormholeURL ?? ""
         room = config?.wormholeRoomID ?? ""
-        awayKey = config?.wormholeKey ?? ""
         filled = config
     }
 
@@ -52,21 +49,23 @@ final class PairingModel: ObservableObject {
     func use(link: String, appState: AppState) {
         guard !isLooking else { return }
         guard let config = ConnectionConfig.parsePairingURI(link) else {
-            phase = .problem("Not a Hypergravity pairing code or link. Open Hypergravity on your Mac and choose Pair a phone.")
+            phase = .problem(ConnectionConfig.isFromOldMac(link)
+                ? "Update Hypergravity on your Mac, then scan its new code."  // DRAFT
+                : "Not a Hypergravity pairing code or link. Open Hypergravity on your Mac and choose Pair a phone.")
             return
         }
         fill(from: config)
         connect(with: config, appState: appState)
     }
 
-    /// Uses what stands in the fields.
+    /// The same Mac at the address, or through the relay, that stands in the fields.
     func connect(appState: AppState) {
         guard !isLooking else { return }
         func clean(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let (address, key, awayKey, relay, room) = (clean(address), clean(key), clean(awayKey), clean(relay), clean(room))
+        let (address, relay, room) = (clean(address), clean(relay), clean(room))
 
-        guard !key.isEmpty else {
-            phase = .problem("Enter the key.")
+        guard var config = filled else {
+            phase = .problem("Paste the pairing link from your Mac.")  // DRAFT
             return
         }
         var lan = ""
@@ -77,9 +76,10 @@ final class PairingModel: ObservableObject {
             }
             lan = valid
         }
-        var away: (relay: String, room: String, key: String)?
-        if !awayKey.isEmpty || !relay.isEmpty || !room.isEmpty {
-            guard let validRelay = ConnectionConfig.validatedWormholeRelayURL(relay) else {
+        var validRelay: String?
+        if !relay.isEmpty || !room.isEmpty {
+            validRelay = ConnectionConfig.validatedWormholeRelayURL(relay)
+            guard validRelay != nil else {
                 phase = .problem("Invalid relay address. It must start with https.")
                 return
             }
@@ -87,33 +87,13 @@ final class PairingModel: ObservableObject {
                 phase = .problem("Invalid relay room. It has 16 to 64 letters and digits.")
                 return
             }
-            guard ConnectionConfig.isValidWormholeKey(awayKey) else {
-                phase = .problem("Invalid relay key. Copy the full key and try again.")
-                return
-            }
-            away = (validRelay, room, awayKey)
         }
-        guard !lan.isEmpty || away != nil else {
-            phase = .problem("Enter a Wi-Fi address, or the 3 relay fields.")
+        (config.lanURL, config.wormholeURL, config.wormholeRoomID) = (lan, validRelay, validRelay == nil ? nil : room)
+        guard !lan.isEmpty || config.hasValidWormhole else {
+            phase = .problem("Enter a Wi-Fi address, or the relay and its room.")  // DRAFT
             return
         }
-
-        // The identity that is known belongs to the addresses it came with. With another
-        // address the Mac behind it is asked for its own.
-        let isUnchanged = filled?.normalizedLANURL == lan
-            && filled?.normalizedWormholeURL == away?.relay
-            && filled?.wormholeRoomID == away?.room
-        let config = ConnectionConfig(
-            macName: macName.isEmpty ? "Mac" : macName,
-            lanURL: lan,
-            tailscaleURL: isUnchanged ? filled?.normalizedTailscaleURL : nil,
-            wormholeURL: away?.relay,
-            wormholeRoomID: away?.room,
-            wormholeKey: away?.key,
-            token: key,
-            activeRoute: lan.isEmpty ? .wormhole : .lan,
-            serverID: isUnchanged ? filled?.serverID : nil
-        )
+        config.activeRoute = lan.isEmpty ? .wormhole : .lan
         connect(with: config, appState: appState)
     }
 

@@ -31,6 +31,9 @@ final class AppState: ObservableObject {
     @Published var news: String?
     @Published var deepLinkBanner: String?
     @Published var pendingPairingProposal: ConnectionConfig?
+    /// The Mac this phone was paired with before version 3, until it is paired anew. Its old key opens
+    /// nothing any more, so the code has to be scanned once: the camera may open by itself.
+    @Published private(set) var macBefore: String?
     @Published private(set) var pairingGeneration: Int = 0
 
     private(set) var apiClient: APIClient?
@@ -53,9 +56,13 @@ final class AppState: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         lastHeardAt = defaults.object(forKey: Key.lastHeard) as? Date
-        if let saved = ConnectionConfigStore.load(), saved.isConfigured {
-            self.connectionConfig = saved
-            self.apiClient = APIClient(config: saved)
+        if let saved = ConnectionConfigStore.load() {
+            if saved.isConfigured {
+                self.connectionConfig = saved
+                self.apiClient = APIClient(config: saved)
+            } else {
+                self.macBefore = saved.macName
+            }
         }
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let snapshot = NetworkSnapshot(path)
@@ -230,7 +237,9 @@ final class AppState: ObservableObject {
             return
         }
         guard let parsed = ConnectionConfig.parsePairingURI(url.absoluteString) else {
-            lastError = "This isn’t a pairing link. Copy it again from Hypergravity on your Mac."
+            lastError = ConnectionConfig.isFromOldMac(url.absoluteString)
+                ? "Update Hypergravity on your Mac, then scan its new code."  // DRAFT
+                : "This isn’t a pairing link. Copy it again from Hypergravity on your Mac."
             return
         }
 
@@ -356,7 +365,7 @@ final class AppState: ObservableObject {
             try ConnectionConfigStore.save(updated)
             status = fetchedStatus
         } catch {
-            await client.disconnectWormhole()
+            await client.disconnect()
             throw error
         }
 
@@ -368,6 +377,7 @@ final class AppState: ObservableObject {
         let previousClient = self.apiClient
         self.apiClient = client
         self.connectionConfig = updated
+        self.macBefore = nil
         self.serverStatus = status
         self.models = []
         self.agents = []
@@ -378,8 +388,9 @@ final class AppState: ObservableObject {
         connectionSucceeded()
         self.lastError = nil
 
+        // New keys came with the new code, so the ones from before are over.
         if let previousClient, previousClient !== client {
-            await previousClient.disconnectWormhole()
+            Task { await previousClient.leave() }
         }
 
         await refreshAll()
@@ -397,9 +408,10 @@ final class AppState: ObservableObject {
         ConnectionConfigStore.clear()
         apiClient = nil
         if let previousClient {
-            Task { await previousClient.disconnectWormhole() }
+            Task { await previousClient.leave() }
         }
         connectionConfig = nil
+        macBefore = nil
         serverStatus = nil
         models = []
         agents = []
