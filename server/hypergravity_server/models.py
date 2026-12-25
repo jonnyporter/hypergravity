@@ -95,6 +95,11 @@ class ApprovalRequest(BaseModel):
     created_at: str
 
 
+# The name until the first message gives a better one. Older helpers used the second.
+NEW_SESSION_TITLE = "New session"
+UNNAMED_TITLES = (NEW_SESSION_TITLE, "New Chat")
+
+
 class SessionSummary(BaseModel):
     id: str
     title: str

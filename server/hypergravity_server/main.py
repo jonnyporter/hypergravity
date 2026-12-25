@@ -43,6 +43,7 @@ from .db import Database
 from .lmstudio import LMStudioClient
 from .local_api import register_local_routes, register_overview_routes
 from .models import (
+    NEW_SESSION_TITLE,
     ApprovalDecisionRequest,
     CreateSessionRequest,
     LoadModelRequest,
@@ -579,7 +580,7 @@ def create_app(
             )
 
         return await database.create_session(
-            title=(body.title or "New Chat").strip() or "New Chat",
+            title=(body.title or "").strip() or NEW_SESSION_TITLE,
             workspace_path=str(ws_path.resolve()),
             model_id=body.model_id or cfg.default_model,
             reasoning_effort=body.reasoning_effort,

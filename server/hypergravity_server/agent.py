@@ -15,6 +15,7 @@ from fastapi import WebSocket
 from .db import Database, utc_now
 from .lmstudio import AccumulatedToolCall, LMStudioClient
 from .models import (
+    UNNAMED_TITLES,
     ApprovalRequest,
     ChatMessage,
     LoadModelRequest,
@@ -1013,7 +1014,7 @@ class AgentRunner:
             )
             await self.db.add_message(user_msg)
 
-            if session.title == "New Chat" and content.strip():
+            if session.title in UNNAMED_TITLES and content.strip():
                 first_line = content.strip().splitlines()[0]
                 new_title = first_line[:48].rstrip()
                 if len(first_line) > 48:

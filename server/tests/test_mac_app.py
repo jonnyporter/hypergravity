@@ -723,3 +723,12 @@ async def test_commands_stay_in_the_project_folder(
 
     await tools.run_command_detailed(project, command, sandbox_policy="unrestricted")
     assert (outside / "there.txt").read_text() == "out\n"
+
+
+def test_a_new_session_has_a_plain_name(helper: Any, tmp_path: Path) -> None:
+    answer = helper.phone.post(
+        "/api/sessions",
+        headers=helper.headers(),
+        json={"workspace_path": str(tmp_path), "model_id": "model"},
+    )
+    assert answer.json()["title"] == "New session"

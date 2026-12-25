@@ -1417,7 +1417,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "New Chat"
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "New session"
         workspacePath = try c.decodeIfPresent(String.self, forKey: .workspacePath) ?? ""
         modelID = try c.decodeIfPresent(String.self, forKey: .modelID) ?? ""
         let effortRaw = try c.decodeIfPresent(String.self, forKey: .reasoningEffort) ?? "medium"
