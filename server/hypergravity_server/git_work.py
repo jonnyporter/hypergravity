@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 from typing import Literal
@@ -326,22 +327,35 @@ def copies_folder() -> Path:
     return get_db_path().parent / "worktrees"
 
 
-def is_somebodys(path: str) -> bool:
-    """A file with keys or settings of a person, by its name."""
-    return bool(_LOOKS_SECRET.search(path)) or ".local" in Path(path).name
+def _same_file(here: Path, there: Path) -> bool:
+    """Never follow a link into the copy we are about to remove."""
+    if there.parent.resolve() != there.parent or here.parent.resolve() != here.parent:
+        return False
+    left, right = here.lstat(), there.lstat()
+    if left.st_mode != right.st_mode or left.st_size != right.st_size:
+        return False
+    if stat.S_ISLNK(left.st_mode):
+        return os.readlink(here) == os.readlink(there)
+    if not stat.S_ISREG(left.st_mode):
+        return False
+    with here.open("rb") as a, there.open("rb") as b:
+        while chunk := a.read(1024 * 1024):
+            if chunk != b.read(len(chunk)):
+                return False
+        return not b.read(1)
 
 
 async def only_in_copy(folder: str, project: str) -> str | None:
-    """The first file with keys or settings that Git ignores, and that would be gone with the copy."""
+    """The first ignored file that would be gone with the copy."""
     root = await _do(folder, "rev-parse", "--show-toplevel")
-    told = await _do(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+    code, told, err = await _run(["git", "ls-files", "--others", "--ignored", "--exclude-standard", "-z"], root)
+    if code or err:
+        raise GitProblem(in_words(err))
 
     def look() -> str | None:
-        for path in told.split("\0"):
-            if not path or path.endswith("/") or not is_somebodys(path):
-                continue
+        for path in filter(None, told.split("\0")):
             try:
-                if (Path(root) / path).read_bytes() != (Path(project) / path).read_bytes():
+                if not _same_file(Path(root) / path, Path(project) / path):
                     return path
             except OSError:
                 return path
@@ -439,6 +453,8 @@ async def remove_copy(folder: str, *, has_landed: bool = False) -> bool:
     root = await _do(folder, "rev-parse", "--show-toplevel")
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if await only_in_copy(root, str(Path(common).parent)):
+        return False
     # Without force, so git itself refuses if something was written in the meantime.
     if await _ask(common, "worktree", "remove", root) is None:
         return False

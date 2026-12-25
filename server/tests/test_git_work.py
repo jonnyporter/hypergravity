@@ -55,6 +55,29 @@ def repo(tmp_path: Path) -> Path:
     return folder.resolve()
 
 
+@pytest.mark.parametrize("path", ["build/private/.env", "build/notes", "build/a\nb", "build/link"])
+async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
+    copy = Path(await git_work.make_copy(str(repo), "abc123"))
+    here, there = copy / path, repo / path
+    for file in (here, there):
+        file.parent.mkdir(parents=True, exist_ok=True)
+    here.write_text("only here\n")
+    if path.endswith("link"):
+        there.symlink_to(here)
+    else:
+        there.write_text("different\n")
+    assert not await git_work.remove_copy(str(copy), has_landed=True)
+    assert here.read_text() == "only here\n"
+    assert await git_work.only_in_copy(str(copy), str(repo)) == path
+    assert not await git_work.remove_copy(str(copy))
+    there.unlink()
+    there.write_text("only here\n")
+    here.chmod(0o755)
+    assert not await git_work.remove_copy(str(copy))
+    there.chmod(0o755)
+    assert await git_work.remove_copy(str(copy))
+
+
 async def test_commits_everything_and_pushes(repo: Path) -> None:
     (repo / "a.txt").write_text("two\n")
     (repo / "new.txt").write_text("new\n")
