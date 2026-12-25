@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
+from functools import cached_property
 from hashlib import blake2b
 from typing import Literal
 
@@ -32,10 +33,14 @@ class Origin:
 type Trail = tuple[Origin, ...]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Page:
     keys: Keys = ()
     trails: tuple[Trail, ...] = ()
+
+    @cached_property
+    def vocabulary(self) -> frozenset[bytes]:
+        return frozenset(self.keys)
 
 
 # Keep token boundaries and the spaces inside quoted strings. No source text in SQLite.
@@ -129,11 +134,11 @@ def _reflow(before: Page, new: Keys, i: int, j: int, k: int, end: int) -> Iterat
             yield pos, _infer(sources[0]) if len(sources) == 1 else ()
 
 
-def _blocks(source: Page, new: Keys, positions: Iterable[int]) -> Iterator[tuple[int, Trail]]:
+def _blocks(source: Page, new: Keys, positions: set[int], wanted: set[bytes]) -> Iterator[tuple[int, Trail]]:
     """Find runs, including copies. Tied sources with different histories are unknown."""
     starts: dict[bytes, list[int]] = defaultdict(list)
     for i, value in enumerate(source.keys):
-        if value:
+        if value and value in wanted:
             starts[value].append(i)
     for pos in positions:
         matches = starts.get(new[pos], ())
@@ -145,8 +150,8 @@ def _blocks(source: Page, new: Keys, positions: Iterable[int]) -> Iterator[tuple
             score = 1
             for direction in (-1, 1):
                 a, b = start + direction, pos + direction
-                while 0 <= a < len(source.keys) and 0 <= b < len(new) and source.keys[a] == new[b]:
-                    if new[b]:
+                while 0 <= a < len(source.keys) and b in positions and source.keys[a] == new[b]:
+                    if len(new[b]) >= 9:
                         score += 1
                     a += direction
                     b += direction
@@ -197,9 +202,12 @@ def changed(before: Page, new: Keys, reason: Origin, sources: Iterable[Page] = (
 
     if added:
         copies: dict[int, Trail] = {}
-        for source in (before, *sources):
-            for p, trail in _blocks(source, new, added):
-                copies[p] = trail if copies.get(p, trail) == trail else ()
+        if len(added) > 1:
+            wanted = {new[p] for p in added if len(new[p]) >= 9}
+            for source in (before, *sources):
+                if not source.vocabulary.isdisjoint(wanted):
+                    for p, trail in _blocks(source, new, added, wanted):
+                        copies[p] = trail if copies.get(p, trail) == trail else ()
         for p in added:
             if p in copies:
                 trails[p] = copies[p]
@@ -210,3 +218,35 @@ def changed(before: Page, new: Keys, reason: Origin, sources: Iterable[Page] = (
                 if any(t.startswith(b"\x01") for t in common):
                     trails[p] = (reason, *_infer(before.trails[prior]))
     return Page(new, tuple(trails))
+
+
+def update(files: dict[str, Page], changes: dict[str, Keys], reason: Origin) -> None:
+    """Match against the whole preimage, even when the source file was deleted first."""
+    gone = [files[path] for path, new in changes.items() if not new and path in files]
+    moved: dict[bytes, Trail] = {}
+    if len(changes) > 1:
+        for path, new in changes.items():
+            if (old := files.get(path)) and old.keys != new:
+                left = old.vocabulary.difference(new)
+                for value, trail in zip(old.keys, old.trails):
+                    if value in left and len(value) >= 9:
+                        moved[value] = () if value in moved else trail
+
+    results: dict[str, Page] = {}
+    for path, new in changes.items():
+        before = files.get(path, Page())
+        if new and not before.keys:
+            # A rename may also change some lines.
+            candidates = [old for old in gone if old.keys == new or
+                          len(old.vocabulary.intersection(new) - {b""}) >= max(2, len(new) / 2)]
+            if len(candidates) == 1:
+                before = candidates[0]
+        sources = (old for name, old in files.items() if path != name and old is not before)
+        page = changed(before, new, reason, sources)
+        if moved and page is not before:
+            page = Page(new, tuple(
+                _infer(moved[value]) if value in moved and trail and trail[0] is reason else trail
+                for value, trail in zip(new, page.trails)
+            ))
+        results[path] = page
+    files.update(results)

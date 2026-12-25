@@ -6,31 +6,11 @@ from pathlib import Path
 from threading import RLock
 from types import TracebackType
 
-from .journal import Journal, Note
+from .history import history
+from .journal import Journal, _HAND
 from .lines import Content, Origin, Page, changed, keys
 
 __all__ = ["Origin", "Origins"]
-
-_HAND = Origin("hand", None, "person", None)
-
-
-def _replay(files: dict[str, Page], notes: list[Note]) -> None:
-    previous: dict[str, Page] = {}
-    step = None
-    for note in notes:
-        name, reason = note.path, note.origin
-        if step != (reason.session, reason.step):
-            previous.clear()
-            step = reason.session, reason.step
-        page = files.get(name)
-        if page is None:
-            page = Page(note.before, ((),) * len(note.before))
-        elif page.keys != note.before:
-            page = changed(page, note.before, _HAND)
-        previous[name] = page
-        sources = (value for path, value in (files | previous).items() if path != name)
-        files[name] = changed(page, note.after, reason, sources)
-
 
 class Origins:
     """Keep one instance open per project. Use a private database outside the worktree."""
@@ -87,8 +67,7 @@ class Origins:
     def prepare(self, project: str | Path) -> None:
         """Call off the event loop before the first click and when the Git tip changes."""
         with self._lock:
-            files: dict[str, Page] = {}
-            _replay(files, list(self._journal.notes()))
+            files = history(Path(project), list(self._journal.notes()))
             self._files, self._project, self._open = files, Path(project), None
 
     def why(self, project: str | Path, path: str | Path, line: int, content: Content) -> list[Origin]:

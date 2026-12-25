@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from hypergravity_server.origins import Origins
 
@@ -65,3 +68,99 @@ def test_do_not_guess_between_two_writers(tmp_path: Path) -> None:
         assert notes.why(tmp_path, "c", 4, one + two)[0].worker == "B"
         assert not notes.why(tmp_path, "absent", 1, "return value\n")
         assert not notes.why(tmp_path, "c", 1, b"a\0b")
+
+
+def git(repo: Path, *args: str, fail: bool = False, data: bytes | None = None) -> str:
+    result = subprocess.run(
+        ["git", "-c", "user.name=Harper", "-c", "user.email=h@example.org", "-c", "commit.gpgsign=false",
+         "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", *args],
+        cwd=repo, capture_output=True, input=data,
+    )
+    assert bool(result.returncode) == fail, (args, result.stderr, result.stdout)
+    return result.stdout.decode().strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    return root
+
+
+def save(repo: Path, subject: str) -> str:
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", subject)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def test_git_before_work_and_after_a_rename(repo: Path) -> None:
+    old = repo / "early.txt"
+    old.write_text("def early():\n    return 1969\n")
+    first = save(repo, "Handle old records (#43)\n\nThe epoch is too late.")
+    with Origins(":memory:") as notes:
+        start = old.read_text()
+        added = start + "def load(date):\n    return read(date)\n"
+        notes.wrote("a", "Load each day", "w", "A", old.name, start, added)
+        old.write_text(added)
+        second = save(repo, "Read dates")
+        notes.landed("a", second, ["ok"])
+        new = old.rename(repo / "renamed with a\ttab")
+        new.write_text(added.replace("date", "day").replace("    ", "  "))
+        save(repo, "Rename it")
+        notes.prepare(repo)
+        why = notes.why(repo, new.name, 2, new.read_bytes())[0]
+        assert why.commit == first and why.author == "Harper" and why.worker is None
+        assert why.pull_request == 43 and why.message and why.message.endswith("The epoch is too late.")
+        for line in (3, 4):
+            who = notes.why(repo, new.name, line, new.read_bytes())[0]
+            assert (who.commit, who.worker, who.checks) == (second, "A", ["ok"])
+
+
+def test_conflict_and_both_parents(repo: Path) -> None:
+    path = repo / "fee.txt"
+    start = "fee = 0\n"
+    path.write_text(start)
+    save(repo, "Free")
+    with Origins(":memory:") as notes:
+        for branch, value in (("branch", 1), ("main", 2)):
+            git(repo, "switch", "-c", branch) if value == 1 else git(repo, "switch", branch)
+            new = f"fee = {value}\nfrom_{branch}()\n"
+            path.write_text(new)
+            notes.wrote(branch, "Set a fee", "w", branch, path.name, start, new)
+            notes.landed(branch, save(repo, "Set the fee"), 1)
+        git(repo, "merge", "--no-edit", "branch", fail=True)
+        assert "<<<<<<<" in path.read_text()
+        path.write_text("fee = 3\nfrom_main()\nfrom_branch()\n")
+        merge = save(repo, "Combine both fees")
+        actual = [notes.why(repo, path.name, i, path.read_text())[0] for i in range(1, 4)]
+        assert actual[0].commit == merge and actual[0].kind == "git" and actual[0].author == "Harper"
+        assert [item.worker for item in actual] == [None, "main", "branch"]
+
+
+def test_plain_cherry_pick_and_both_reverts(repo: Path) -> None:
+    path = repo / "cost"
+    base = "rate = 1\n"
+    path.write_text(base)
+    initial = save(repo, "Initial rate")
+    git(repo, "switch", "-c", "rates")
+    final = "rate = 6\n"
+    path.write_text(final)
+    with Origins(":memory:") as notes:
+        notes.wrote("a", "Charge more", "w", "A", "cost", base, final)
+        original = save(repo, "Raise the rate")
+        notes.landed("a", original, 2)
+        git(repo, "switch", "main")
+        (repo / "other").write_text("other file\n")
+        save(repo, "Unrelated")
+        git(repo, "cherry-pick", original)
+        picked = git(repo, "rev-parse", "HEAD")
+        assert picked != original
+        assert notes.why(repo, "cost", 1, final)[0].worker == "A"
+        git(repo, "revert", "--no-edit", "HEAD")
+        notes.prepare(repo)
+        assert notes.why(repo, "cost", 1, base)[0].commit == initial
+        git(repo, "revert", "--no-edit", "HEAD")
+        notes.prepare(repo)
+        who = notes.why(repo, "cost", 1, final)[0]
+        assert (who.worker, who.commit, who.checks) == ("A", picked, 2)

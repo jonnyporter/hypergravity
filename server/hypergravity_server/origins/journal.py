@@ -10,9 +10,10 @@ import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import groupby
 from pathlib import Path
 
-from .lines import Keys, Origin, differences
+from .lines import Keys, Origin, Page, changed, differences, update
 
 _RANGE = struct.Struct(">III")
 
@@ -104,3 +105,18 @@ class Journal:
             before = _apply(latest.get(path, ()), start)
             after = latest[path] = _apply(before, finish)
             yield Note(path, before, after, origin)
+
+
+_HAND = Origin("hand", None, "person", None)
+
+
+def replay(files: dict[str, Page], notes: list[Note]) -> None:
+    for _, group in groupby(notes, lambda n: (n.origin.session, n.origin.step)):
+        batch = list(group)
+        for note in batch:
+            page = files.get(note.path)
+            if page is None:
+                files[note.path] = Page(note.before, ((),) * len(note.before))
+            elif page.keys != note.before:
+                files[note.path] = changed(page, note.before, _HAND)
+        update(files, {note.path: note.after for note in batch}, batch[0].origin)
