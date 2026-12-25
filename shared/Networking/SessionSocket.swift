@@ -49,6 +49,8 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var submittingApprovalIDs: Set<String> = []
     @Published private(set) var submittingQuestionIDs: Set<String> = []
     @Published private(set) var cancellingSteerIDs: Set<String> = []
+    /// Queued messages the Mac gave back unsent, as opposed to ones it has taken up.
+    private(set) var returnedSteerIDs: Set<String> = []
     @Published private(set) var streamRevision: Int = 0
     @Published private(set) var isLoadingHistory: Bool = false
     @Published private(set) var activityStartedAt: Date?
@@ -1503,6 +1505,7 @@ final class SessionSocket: ObservableObject {
 
         case let .steerCancelled(steerID):
             eventClock += 1
+            returnedSteerIDs.insert(steerID)
             queuedSteers.removeAll { $0.id == steerID }
             cancellingSteerIDs.remove(steerID)
 
