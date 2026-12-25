@@ -1,10 +1,12 @@
 # Hypergravity Wormhole v2: Zero-Knowledge E2EE Tunnel Protocol
 
-Wormhole lets Hypergravity iOS connect to your Mac from anywhere (LTE, 5G, remote Wi-Fi) with **zero sign-in and zero extra apps**. Your Mac daemon and iPhone both make outbound `wss://` connections to the Cloudflare Workers + Durable Objects relay (`https://hypergravity-wormhole.example.workers.dev`). All traffic is end-to-end encrypted with AES-256-GCM using per-connection negotiated session keys before leaving your devices.
+Wormhole lets Hypergravity iOS connect to your Mac from anywhere (LTE, 5G, remote Wi-Fi) with **zero sign-in and zero extra apps**. Your Mac daemon and iPhone both make outbound `wss://` connections to the Cloudflare Workers + Durable Objects relay (`https://oovra-relay.pages.dev`). All traffic is end-to-end encrypted with AES-256-GCM using per-connection negotiated session keys before leaving your devices.
+
+The relay itself is the Worker in `relay/`. Its public address belongs to a small Pages project (`relay/address/`) that hands every request to that Worker. Once the DNS of oovra.net is at Cloudflare, `relay.oovra.net` can be added to the same project. The Worker's own address still works, and all of them lead to the same rooms.
 
 ## 1. Pairing Parameters
 Added to the local Mac CLI pairing URI (`hypergravity://pair?...`) only (never exported over network `/api/pairing` or `/api/pairing/qr.png`):
-- `wormhole`: Canonical relay HTTPS origin (e.g., `https://hypergravity-wormhole.example.workers.dev`; cleartext `http://` is only permitted for explicit loopback test hosts `127.0.0.1`, `localhost`, `::1`).
+- `wormhole`: Canonical relay HTTPS origin (e.g., `https://oovra-relay.pages.dev`; cleartext `http://` is only permitted for explicit loopback test hosts `127.0.0.1`, `localhost`, `::1`).
 - `room`: 16-64 char URL-safe random `wormhole_room_id`.
 - `ekey`: 32-byte random `master_key`, base64url-encoded without `=` padding.
 

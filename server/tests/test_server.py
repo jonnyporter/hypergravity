@@ -2832,6 +2832,31 @@ def test_wormhole_config_persistence_upgrade_and_env_overrides(
     restored = load_or_create_config(cfg_path)
     assert restored.wormhole_url == DEFAULT_WORMHOLE_URL
 
+def test_former_relay_address_moves_over_and_own_relay_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hypergravity_server.config import DEFAULT_WORMHOLE_URL, FORMER_WORMHOLE_URLS
+
+    monkeypatch.delenv("HYPERGRAVITY_WORMHOLE_URL", raising=False)
+    path = tmp_path / "config.json"
+    first = load_or_create_config(path)
+
+    for former in FORMER_WORMHOLE_URLS:
+        path.write_text(json.dumps({**json.loads(path.read_text()), "wormhole_url": former}))
+        moved = load_or_create_config(path)
+        assert moved.wormhole_url == DEFAULT_WORMHOLE_URL
+        assert json.loads(path.read_text())["wormhole_url"] == DEFAULT_WORMHOLE_URL
+        # Same room and keys, so phones that are already paired stay paired.
+        assert moved.wormhole_room_id == first.wormhole_room_id
+        assert moved.wormhole_key_b64 == first.wormhole_key_b64
+        assert moved.wormhole_host_secret == first.wormhole_host_secret
+        assert moved.token == first.token
+
+    path.write_text(json.dumps({**json.loads(path.read_text()), "wormhole_url": "https://relay.example.org"}))
+    assert load_or_create_config(path).wormhole_url == "https://relay.example.org"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "wormhole_url": None}))
+    assert load_or_create_config(path).wormhole_url is None
+
 
 def test_wormhole_crypto_hkdf_aead_direction_replay_and_tamper() -> None:
     from hypergravity_server.wormhole import (
