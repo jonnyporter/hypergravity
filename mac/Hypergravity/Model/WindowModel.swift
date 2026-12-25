@@ -91,8 +91,10 @@ final class WindowModel {
     @ObservationIgnored private var waiting: ApprovalRequest?
     /// The approval that can be answered from here, and since when.
     @ObservationIgnored private var seen: (id: String, since: ContinuousClock.Instant)?
-    /// The file to show first in Changes.
+    /// The file that is open in Files. Changes shows it first.
     var file: String?
+    /// Where to go in it, until the page has gone there.
+    var target: FileTarget?
 
     var showsSidebar = true
     var isSearching = false
@@ -124,6 +126,7 @@ final class WindowModel {
             closedApproval = nil
             boxInSight = nil
             file = nil
+            target = nil
             gitForm = .commit
             // These are about something that the other session may not have.
             if side == .clash || side == .main { side = nil }
@@ -160,6 +163,13 @@ final class WindowModel {
         openApproval = nil
         self.side = side
         lookAgain()
+    }
+
+    /// A name of a file was clicked, somewhere in the window.
+    func openFile(_ path: String, line: Int? = nil) {
+        file = path
+        target = FileTarget(line: line)
+        open(.files)
     }
 
     // MARK: - Approvals

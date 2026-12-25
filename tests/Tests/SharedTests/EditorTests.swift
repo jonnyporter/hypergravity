@@ -22,6 +22,15 @@ final class Editor {
         window.makeFirstResponder(view)
     }
 
+    /// What the text looks like, letter by letter.
+    func picture() -> Data {
+        let area = view.visibleRect
+        let picture = view.bitmapImageRepForCachingDisplay(in: area)!
+        memset(picture.bitmapData!, 0, picture.bytesPerRow * picture.pixelsHigh)
+        view.cacheDisplay(in: area, to: picture)
+        return Data(bytes: picture.bitmapData!, count: picture.bytesPerRow * picture.pixelsHigh)
+    }
+
     static func look(_ wraps: Bool) -> CodeLook { CodeLook(Palette(), size: 12.5, pitch: 20, wraps: wraps) }
 
     static let prepare: Void = {
@@ -91,6 +100,59 @@ final class Editor {
 @MainActor
 @Suite(.serialized) struct EditorTests {
     // MARK: - The cases that break editors
+
+    /// We put plain lines in place ourselves, because that is faster. Nobody may see a difference.
+    @Test(arguments: [false, true])
+    func linesStandWhereTheSystemPutsThem(wraps: Bool) {
+        var random = Dice(7)
+        let pieces = ["let", " ", "\t", "x = 1", "    ", "// zw\u{f6}lf", "\"a\"", "}", "\u{4e00}", "a.b(c)", "", "\t\t", "~", "word word word word word word word word word word"]
+        for round in 0..<40 {
+            let lines = (0..<12).map { _ in (0..<Int.random(in: 0...6, using: &random)).map { _ in pieces.randomElement(using: &random)! }.joined() }
+            let editor = Editor(lines.joined(separator: "\n") + (round % 2 == 0 ? "\n" : ""), path: "a.txt", wraps: wraps)
+            let layout = editor.view.layoutManager!, text = editor.text as NSString
+            // The break of an empty line is not seen, and it stands elsewhere.
+            let all = (0..<layout.numberOfGlyphs).filter { text.character(at: layout.characterIndexForGlyph(at: $0)) != 10 }
+            func places() -> [CGPoint] {
+                all.map { glyph in
+                    let (line, at) = (layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil), layout.location(forGlyphAt: glyph))
+                    return CGPoint(x: ((line.minX + at.x) * 100).rounded() / 100, y: line.minY + at.y)
+                }
+            }
+            let (ours, picture) = (places(), editor.picture())
+            layout.typesetter = NSATSTypesetter()
+            layout.invalidateLayout(forCharacterRange: NSRange(location: 0, length: editor.file.length), actualCharacterRange: nil)
+            layout.ensureLayout(for: editor.view.textContainer!)
+            #expect(ours == places(), "round \(round)")
+            #expect(picture == editor.picture(), "round \(round)")
+        }
+    }
+
+    /// The first line stands at the top, and its number beside it, however long the text is.
+    @Test(arguments: [0, 1, 17, 28, 400], ["", "\n"])
+    func aTextBeginsAtItsFirstLine(lines: Int, end: String) {
+        let editor = Editor((0..<lines).map { "line \($0)" }.joined(separator: "\n") + end)
+        editor.page.layoutSubtreeIfNeeded()
+        #expect(editor.page.text.frame.origin == .zero)
+        #expect(editor.page.scroll.contentView.bounds.origin == .zero)
+        // So that a click below the last line puts the cursor there.
+        #expect(editor.page.text.frame.height > editor.page.scroll.contentView.bounds.height - 20)
+        editor.type("x\n")
+        editor.page.layoutSubtreeIfNeeded()
+        #expect(editor.page.text.frame.origin == .zero)
+        #expect(editor.page.scroll.contentView.bounds.origin == .zero)
+    }
+
+    /// Else one could scroll far to the right where there is nothing.
+    @Test(arguments: ["one\ntwo", "one\ntwo\n", "one\n\ntwo", "", "one\nzwölf", "one\u{202E}two\n"])
+    func theViewIsNoWiderThanItsLines(text: String) {
+        let editor = Editor(text)
+        editor.page.layoutSubtreeIfNeeded()
+        let layout = editor.page.text.layoutManager!
+        #expect(editor.page.text.frame.width <= 700, "used \(layout.usedRect(for: editor.page.text.textContainer!)), extra \(layout.extraLineFragmentUsedRect)")
+        editor.type("x")
+        editor.page.layoutSubtreeIfNeeded()
+        #expect(editor.page.text.frame.width <= 700)
+    }
 
     @Test func composingWhileAnAgentWritesAbove() {
         let editor = Editor("one\ntwo\nthree\n")

@@ -15,6 +15,13 @@ struct Dice: RandomNumberGenerator {
 }
 
 @Suite struct FileLinesTests {
+    @Test func linesThatStandAloneLoseTheIndentTheyShare() {
+        #expect(Lines.outdented(["    a", "", "      b"]) == ["a", "", "  b"])
+        #expect(Lines.outdented(["\ta", "    b"]) == ["\ta", "    b"])
+        #expect(Lines.outdented(["  ", ""]) == ["  ", ""])
+        #expect(Lines.outdented([]).isEmpty)
+    }
+
     @Test func splittingKeepsEveryLetter() {
         #expect(Lines.split("") == [""])
         #expect(Lines.split("a\n") == ["a", ""])

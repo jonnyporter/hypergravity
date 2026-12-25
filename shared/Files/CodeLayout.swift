@@ -57,6 +57,17 @@ struct CodeLook: Equatable {
         }
     }
 
+    /// On the Mac code goes on to the right and text to be read goes on below. A phone is too
+    /// narrow for the first.
+    static func of(_ path: String, _ palette: Palette) -> CodeLook {
+        #if os(macOS)
+        let prose = ["md", "markdown", "txt", "text", "rst"]
+        return CodeLook(palette, size: 12.5, pitch: 20, wraps: prose.contains((path as NSString).pathExtension.lowercased()))
+        #else
+        return CodeLook(palette, size: 13, pitch: 21, wraps: true)
+        #endif
+    }
+
     func color(_ part: CodePart?) -> PlatformColor { part.map { parts[Int($0.rawValue)] } ?? ink }
 
     var attributes: [NSAttributedString.Key: Any] {
@@ -104,6 +115,13 @@ final class CodeLayout: NSLayoutManager, NSLayoutManagerDelegate {
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// While its view does not resize, the empty line after the last break counts as wide as there
+    /// is room. This measures it again.
+    func measureLastLine() {
+        guard let container = textContainers.first, extraLineFragmentRect.height > 0 else { return }
+        setExtraLineFragmentRect(extraLineFragmentRect, usedRect: extraLineFragmentUsedRect, textContainer: container)
+    }
 
     override func drawGlyphs(forGlyphRange glyphs: NSRange, at origin: CGPoint) {
         guard glyphs.length > 0, let file else { return super.drawGlyphs(forGlyphRange: glyphs, at: origin) }
@@ -211,7 +229,8 @@ final class LineSetter: NSATSTypesetter {
 
     override func layoutParagraph(at origin: NSPointPointer) -> Int {
         let glyphs = paragraphGlyphRange, end = paragraphSeparatorGlyphRange, range = paragraphCharacterRange
-        guard let look, glyphs.length == range.length, let storage = layoutManager?.textStorage, let width = currentTextContainer?.size.width else {
+        // The empty line after the last break is no line of the text, and the system has its own place for it.
+        guard let look, range.length + end.length > 0, glyphs.length == range.length, let storage = layoutManager?.textStorage, let width = currentTextContainer?.size.width else {
             return super.layoutParagraph(at: origin)
         }
         if letters.count < range.length { letters = [unichar](repeating: 0, count: range.length * 2) }
@@ -236,12 +255,12 @@ final class LineSetter: NSATSTypesetter {
         beginLine(withGlyphAt: all.location)
         setLineFragmentRect(
             NSRect(x: 0, y: origin.pointee.y, width: width, height: look.pitch), forGlyphRange: all,
-            usedRect: NSRect(x: 0, y: origin.pointee.y, width: right + padding, height: look.pitch), baselineOffset: look.pitch - look.baseline
+            usedRect: NSRect(x: 0, y: origin.pointee.y, width: right + padding, height: look.pitch), baselineOffset: look.baseline
         )
         func put(_ from: Int, _ to: Int, at column: Int, isShown: Bool) {
             guard to > from else { return }
             let part = NSRange(location: glyphs.location + from, length: to - from)
-            setLocation(NSPoint(x: padding + CGFloat(column) * look.advance, y: look.baseline), withAdvancements: nil, forStartOfGlyphRange: part)
+            setLocation(NSPoint(x: padding + CGFloat(column) * look.advance, y: 0), withAdvancements: nil, forStartOfGlyphRange: part)
             if !isShown { setNotShownAttribute(true, forGlyphRange: part) }
         }
         var (from, start, now) = (0, 0, 0)
@@ -254,7 +273,7 @@ final class LineSetter: NSATSTypesetter {
         }
         put(from, range.length, at: start, isShown: true)
         if end.length > 0 {
-            setLocation(NSPoint(x: right, y: look.baseline), withAdvancements: nil, forStartOfGlyphRange: end)
+            setLocation(NSPoint(x: right, y: 0), withAdvancements: nil, forStartOfGlyphRange: end)
             setNotShownAttribute(true, forGlyphRange: end)
         }
         endLine(withGlyphRange: all)
@@ -281,15 +300,15 @@ final class LineSetter: NSATSTypesetter {
         beginLine(withGlyphAt: all.location)
         setLineFragmentRect(
             NSRect(x: 0, y: origin.pointee.y, width: max(width, x), height: look.pitch), forGlyphRange: all,
-            usedRect: NSRect(x: 0, y: origin.pointee.y, width: x + lineFragmentPadding, height: look.pitch), baselineOffset: look.pitch - look.baseline
+            usedRect: NSRect(x: 0, y: origin.pointee.y, width: x + lineFragmentPadding, height: look.pitch), baselineOffset: look.baseline
         )
         for (index, x) in places.enumerated() {
             let part = NSRange(location: glyphs.location + index, length: 1)
-            setLocation(NSPoint(x: x, y: look.baseline), withAdvancements: nil, forStartOfGlyphRange: part)
+            setLocation(NSPoint(x: x, y: 0), withAdvancements: nil, forStartOfGlyphRange: part)
             if letters[index] < 32 || Unseen.turnsAround(letters[index]) { setNotShownAttribute(true, forGlyphRange: part) }
         }
         if end.length > 0 {
-            setLocation(NSPoint(x: x, y: look.baseline), withAdvancements: nil, forStartOfGlyphRange: end)
+            setLocation(NSPoint(x: x, y: 0), withAdvancements: nil, forStartOfGlyphRange: end)
             setNotShownAttribute(true, forGlyphRange: end)
         }
         endLine(withGlyphRange: all)

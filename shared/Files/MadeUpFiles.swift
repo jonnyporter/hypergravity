@@ -45,6 +45,107 @@ actor MadeUpFiles: FilesService {
 
     func put(_ key: FileKey, _ file: File) { files[key] = file }
 
+    /// A small project, for pictures of the pages. It is the same in every place.
+    static let example = MadeUpFiles(isExample: true)
+
+    private init(isExample: Bool) { example = isExample ? Self.project : [:] }
+
+    private var example: [String: File] = [:]
+
+    /// A session that is asked for the first time has the example.
+    private func fill(_ place: FilePlace) {
+        guard !example.isEmpty, !files.keys.contains(where: { $0.place == place }) else { return }
+        for (path, file) in example { files[FileKey(place: place, path: path)] = file }
+    }
+
+    private static var project: [String: File] {
+        let dates = """
+        from datetime import date, datetime
+
+        # Dates come from three systems, and each writes them in its own way.
+        FORMATS = ["%Y-%m-%d", "%d.%m.%Y", "%m/%d/%Y"]
+
+
+        class UnknownDate(ValueError):
+            \"\"\"The text is no date that we know.\"\"\"
+
+
+        def parse(text: str, default: date | None = None) -> date:
+            for form in FORMATS:
+                try:
+                    return datetime.strptime(text.strip(), form).date()
+                except ValueError:
+                    continue
+            if default is not None:
+                return default
+            raise UnknownDate(f"{text!r} is no date")
+
+
+        def week(day: date) -> tuple[int, int]:
+            year, number, _ = day.isocalendar()
+            return year, number
+
+
+        def days_between(first: date, last: date) -> int:
+            return abs((last - first).days) + 1
+
+        """
+        let first = dates.replacingOccurrences(of: ", default: date | None = None", with: "")
+            .replacingOccurrences(of: "    if default is not None:\n        return default\n", with: "")
+            .replacingOccurrences(of: "\n\ndef days_between(first: date, last: date) -> int:\n    return abs((last - first).days) + 1\n", with: "")
+        let billing = """
+        import Stripe from "stripe";
+
+        const key = process.env.STRIPE_KEY;
+        if (!key) throw new Error("STRIPE_KEY is missing");
+
+        export const stripe = new Stripe(key, { apiVersion: "2026-03-01" });
+
+        /** Takes the money for one order. */
+        export async function charge(order: { id: string; total: number }) {
+          return stripe.paymentIntents.create({
+            amount: Math.round(order.total * 100),
+            currency: "usd",
+            metadata: { order: order.id },
+          });
+        }
+
+        """
+        let tests = """
+        from datetime import date
+
+        import pytest
+
+        from src.dates import UnknownDate, parse
+
+
+        @pytest.mark.parametrize("text", ["2026-12-25", "25.12.2026", "12/25/2026"])
+        def test_known_forms(text):
+            assert parse(text) == date(2026, 12, 25)
+
+
+        def test_unknown():
+            with pytest.raises(UnknownDate):
+                parse("yesterday")
+
+        """
+        return [
+            "src/dates.py": file(dates) { $0.first = first },
+            "src/billing.ts": file(billing),
+            "src/importer.py": file("from .dates import parse\n\n\ndef read(rows):\n    return [(parse(row[0]), row[1]) for row in rows]\n") { $0.first = "" },
+            "tests/test_dates.py": file(tests),
+            "docs/notes.md": file("# Notes\n\nDates come from three systems. The oldest one writes `25.12.2026`, and nobody can change that any more, so we read all forms and write only one.\n"),
+            "package.json": file("{\n  \"name\": \"orders\",\n  \"private\": true,\n  \"scripts\": { \"dev\": \"vite\", \"test\": \"vitest\" }\n}\n"),
+            "pyproject.toml": file("[project]\nname = \"orders\"\nversion = \"1.4.0\"\n"),
+            "README.md": file("# Orders\n"),
+            "assets/logo.png": file("PNG") { $0.kind = .binary; $0.whyNot = .binary },
+            ".env": file("# Payments\nSTRIPE_KEY=sk_test_made_up\nPORT=3000\n") { $0.kind = .env; $0.isIgnored = true },
+            ".env.example": file("# Payments\nSTRIPE_KEY=\nPORT=3000\nMAIL_TOKEN=\n"),
+            ".gitignore": file(".env\nnode_modules/\n"),
+            "node_modules/stripe/index.js": file("module.exports = {}\n") { $0.isIgnored = true },
+        ]
+    }
+
     // MARK: Letters and line ends
 
     static func plain(_ raw: String) -> String {
@@ -82,6 +183,7 @@ actor MadeUpFiles: FilesService {
 
     func open(_ key: FileKey, asText: Bool) async throws -> OpenedFile {
         try await wait()
+        fill(key.place)
         guard let file = files[key] else { throw APIError.serverError(statusCode: 404, message: "\(key.name) is not there.") }
         let text = Self.plain(file.raw), version = Self.version(file.raw)
         if !forgets { versions[version] = text }
@@ -190,6 +292,7 @@ actor MadeUpFiles: FilesService {
 
     func names(_ query: String, in place: FilePlace, limit: Int) async throws -> Found<FoundFile> {
         try await wait()
+        fill(place)
         let words = query.lowercased()
         let found = files.keys.filter { $0.place == place }.sorted { $0.path < $1.path }.compactMap { key -> FoundFile? in
             var at: [Int] = [], rest = words[...]
@@ -201,6 +304,7 @@ actor MadeUpFiles: FilesService {
 
     func words(_ search: WordSearch, in place: FilePlace, limit: Int) async throws -> Found<FoundLine> {
         try await wait()
+        fill(place)
         var found: [FoundLine] = []
         for key in files.keys.filter({ $0.place == place && files[$0]!.kind == .text }).sorted(by: { $0.path < $1.path }) {
             for (index, line) in Lines.split(text(key)).enumerated() {
@@ -213,13 +317,17 @@ actor MadeUpFiles: FilesService {
 
     func folder(_ folder: FileKey) async throws -> [FolderFile] {
         try await wait()
+        fill(folder.place)
         let head = folder.path.isEmpty ? "" : folder.path + "/"
         var entries: [String: FolderFile] = [:]
         for key in files.keys where key.place == folder.place && key.path.hasPrefix(head) {
             let rest = key.path.dropFirst(head.count), name = String(rest.prefix { $0 != "/" }), file = files[key]!
             let state: FolderFile.State? = file.first == file.raw ? nil : file.first.isEmpty ? .new : .changed
             let isFolder = name.count < rest.count
-            entries[name] = FolderFile(name: name, path: head + name, isFolder: isFolder, isIgnored: file.isIgnored, state: entries[name]?.state ?? state)
+            entries[name] = FolderFile(
+                name: name, path: head + name, isFolder: isFolder, isIgnored: file.isIgnored,
+                state: isFolder ? entries[name]?.state ?? state.map { _ in .changed } : state
+            )
         }
         return entries.values.sorted { ($0.isFolder ? 0 : 1, $0.name) < ($1.isFolder ? 0 : 1, $1.name) }
     }

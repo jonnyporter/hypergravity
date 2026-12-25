@@ -466,4 +466,23 @@ extension FileText {
         let count = (column - 1) % indent.spaces + 1
         return count > 1 ? NSRange(location: selection.location - count, length: count) : nil
     }
+
+    /// From the cursor to the next step.
+    func tab(at selection: NSRange) -> String {
+        guard indent.spaces > 0 else { return "\t" }
+        let column = selection.location - lines.range(of: lines.line(at: selection.location)).location
+        return String(repeating: " ", count: indent.spaces - column % indent.spaces)
+    }
+
+    /// The letters that somebody wants to see: some of a line, or all of it without its indent.
+    func range(of target: FileTarget) -> NSRange {
+        let line = lines.range(of: min(max((target.line ?? 1) - 1, 0), lines.count - 1))
+        if target.length > 0 || target.column > 1 {
+            let start = min(max(target.column - 1, 0), line.length)
+            return NSRange(location: line.location + start, length: min(target.length, line.length - start))
+        }
+        var start = line.location
+        while start < line.upperBound, [9, 32].contains(letters.character(at: start)) { start += 1 }
+        return NSRange(location: start, length: line.upperBound - start)
+    }
 }

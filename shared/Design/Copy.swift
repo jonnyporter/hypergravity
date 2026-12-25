@@ -682,4 +682,180 @@ enum Copy {
         /// Where: VoiceOver only, the name of the box in the conversation. Longest: 40.
         static let box = "Approval request"
     }
+
+    // MARK: - Files
+
+    /// The page for a file that one can type in, the list of files, and finding in them. A file
+    /// saves by itself a moment after the last letter. An agent can write into it at the same time.
+    enum Files {
+        // words: draft
+        /// Where: small and quiet, at the right of the file's name. When: all that was typed is on
+        /// the disk. It stands there most of the time. Longest: 14.
+        static let saved = "Saved"
+        // words: draft
+        /// When: something was typed, and it is written a moment later. Longest: 14.
+        static let saving = "Saving"
+        // words: draft
+        /// When: it could not be written, in red. The reason stands below. Longest: 14.
+        static let notSaved = "Not saved"
+        // words: draft
+        /// When: the file belongs to no project, so it is only written with Command S. Longest: 14.
+        static let edited = "Edited"
+        // words: draft
+        /// Where: a button. When: the same. Longest: 10.
+        static let save = "Save"
+        // words: draft
+        /// Where: a button beside the reason. When: writing or reading failed. Longest: 14.
+        static let tryAgain = "Try again"
+
+        // words: draft
+        /// Where: small, below the name of the file: the folder it is in, and whether that is the
+        /// session's own copy or the folder of the project itself. `folder` is empty at the top.
+        /// Longest without the folder: 28.
+        static func place(_ folder: String, isInCopy: Bool) -> String {
+            let words = isInCopy ? "in this session’s copy" : "in the project folder"
+            return folder.isEmpty ? words.prefix(1).uppercased() + words.dropFirst() : "\(folder), \(words)"
+        }
+        // words: draft
+        /// When: the file belongs to no project. Longest without the folder: 24.
+        static func alone(_ folder: String) -> String { "\(folder), in no project" }
+
+        // words: draft
+        /// Where: read aloud for the arrow before the name. It leads to the list. Longest: 30.
+        static let back = "All files"
+        // words: draft
+        /// Where: read aloud for the three dots at the right, and shown by the pointer. Longest: 30.
+        static let more = "More for this file"
+        // words: draft
+        /// Where: entries of that menu. Longest each: 30.
+        static let ownWindow = "Open in separate window"
+        // words: draft
+        static func openIn(_ app: String) -> String { "Open in \(app)" }
+        // words: draft
+        static let openOutside = "Open in its app"
+        // words: draft
+        static let showInFinder = "Show in Finder"
+        // words: draft
+        static let copyPath = "Copy path"
+        // words: draft
+        static let rename = "Rename"
+        // words: draft
+        static let toTrash = "Move to Trash"
+        // words: draft
+        static let newFile = "New file"
+        // words: draft
+        static let newFolder = "New folder"
+        // words: draft
+        static let undo = "Undo"
+
+        // words: draft
+        /// Where: in place of the text. When: it is being read, longer than a moment. Longest: 40.
+        static let opening = "Opening file"
+        // words: draft
+        /// Where: a line above the text. When: the file is larger than 2 MB. Longest: 90.
+        static let large = "Files over 2 MB can be viewed here, not edited."
+        // words: draft
+        /// When: its letters are not written as UTF-8, so saving could damage them. Longest: 90.
+        static let encoding = "This file isn’t UTF-8, so it can be viewed here, not edited."
+        // words: draft
+        /// When: the file is locked for this person. Longest: 90.
+        static let readOnly = "This file is read-only."
+        // words: draft
+        /// Where: in place of the text. When: it is no text, or larger than 5 MB. Longest: 60.
+        static let noText = "This isn’t a text file."
+        // words: draft
+        static let tooLarge = "This file is too large to show here."
+
+        // words: draft
+        /// Where: a line above the text. When: an agent wrote the whole file and left out lines
+        /// that the person had typed before. They stand below. `who` is its name if it is known.
+        /// Longest without the name: 60.
+        static func dropped(_ count: Int, _ who: String?) -> String {
+            let lines = count == 1 ? "1 line" : "\(count) lines"
+            return who.map { "\($0) removed \(lines) you typed" } ?? "\(lines) you typed \(count == 1 ? "was" : "were") removed"
+        }
+        // words: draft
+        /// Where: two buttons beside it. Longest each: 14.
+        static let putBack = "Restore"
+        // words: draft
+        static let letGo = "Dismiss"
+
+        // words: draft
+        /// Where: a line above the text, which can't be edited until it is answered. When: Git
+        /// changed the branch in this folder while something typed was not saved yet. Longest
+        /// without the name: 80.
+        static func otherBranch(_ branch: String) -> String { "Branch changed to \(branch), your last edits aren’t saved." }
+        // words: draft
+        /// Where: two buttons beside it. The first puts what was typed into the file of the new
+        /// branch, the second shows that file as it is. Longest each without the name: 16.
+        static func intoBranch(_ branch: String) -> String { "Save to \(branch)" }
+        // words: draft
+        static let discard = "Discard edits"
+
+        // words: draft
+        /// Where: a line above the text. When: the file is no longer there. Its text still is, here.
+        /// Longest without the name: 60.
+        static func gone(_ name: String) -> String { "\(name) was deleted. Its text is still here." }
+        // words: draft
+        /// Where: a button beside it. Longest: 18.
+        static let makeAgain = "Save as new file"
+
+        // words: draft
+        /// Where: the large title in place of the text. When: the person and somebody else changed
+        /// the same lines. Longest without the name: 40.
+        static func clash(_ who: String?) -> String { who.map { "\($0) changed the same lines" } ?? "The same lines changed on disk" }
+        // words: draft
+        /// Where: the sentence below. Longest: 100.
+        static func clashNote(_ places: Int) -> String {
+            places == 1 ? "Choose what to keep. Until then, both versions stay as they are."
+                : "Choose what to keep in each of \(places) places. Until then, both versions stay as they are."
+        }
+        // words: draft
+        /// Where: small, above the person's lines of a place. Longest: 20.
+        static let you = "You"
+        // words: draft
+        /// Where: above the other lines. When: nobody knows who wrote them. Longest: 20.
+        static let onDisk = "On disk"
+        // words: draft
+        /// Where: three buttons below each place. Longest each without the name: 14.
+        static let keepMine = "Keep mine"
+        // words: draft
+        static func useTheirs(_ who: String?) -> String { who.map { "Use \($0)’s" } ?? "Use other" }
+        // words: draft
+        static let keepBoth = "Keep both"
+
+        // words: draft
+        /// Where: the quiet words in an empty field above the list of files. Longest: 24.
+        static let find = "Find file"
+        // words: draft
+        /// Where: in place of the list. When: nothing has that name. Longest: 40.
+        static let nothing = "No matching files"
+        // words: draft
+        /// When: the folder has no files. Longest: 40.
+        static let empty = "Empty folder"
+        // words: draft
+        /// Where: small, at the right of a file in the list. When: it is new, or changed, since the
+        /// session began or since the last commit. Longest: 8.
+        static let isNew = "New"
+        // words: draft
+        static let isChanged = "Changed"
+        // words: draft
+        /// Where: a line below the list, with "Undo". When: a file was just deleted. Longest
+        /// without the name: 24.
+        static func trashed(_ name: String) -> String { "Moved \(name) to Trash" }
+
+        // words: draft
+        /// Where: the menu that opens with a click of the right button in the text. Longest: 14.
+        static let cut = "Cut"
+        // words: draft
+        static let copy = "Copy"
+        // words: draft
+        static let paste = "Paste"
+        // words: draft
+        static let selectAll = "Select all"
+
+        // words: draft
+        /// Where: read aloud as the name of the text one types in. Longest without the name: 20.
+        static func textOf(_ name: String) -> String { "Text of \(name)" }
+    }
 }

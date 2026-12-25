@@ -10,6 +10,14 @@ struct LineChange: Codable, Equatable, Sendable {
 
 /// Texts as lines. They are compared by their bytes: two ways to write an é are two lines.
 enum Lines {
+    /// Without the indent that all of them share, for a place where they stand alone.
+    static func outdented(_ lines: [String]) -> [String] {
+        let indents = lines.filter { !$0.allSatisfy(\.isWhitespace) }.map { $0.prefix { $0 == " " || $0 == "\t" } }
+        guard var shared = indents.first else { return lines }
+        for indent in indents { shared = shared.prefix(zip(shared, indent).prefix { $0 == $1 }.count) }
+        return lines.map { $0.hasPrefix(shared) ? String($0.dropFirst(shared.count)) : "" }
+    }
+
     static func split(_ text: String) -> [String] {
         var text = text
         return text.withUTF8 { bytes in

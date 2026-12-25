@@ -117,7 +117,7 @@ private struct ClashFile: View {
 }
 
 /// One place. Long lines of all its parts scroll sideways together, as they do in a change.
-private struct ClashPlace: View {
+struct ClashPlace: View {
     let place: ClashWords.Place
     let ourName: String
     let otherName: String

@@ -43,7 +43,7 @@ final class FileWork: Identifiable {
     let isAsText: Bool
 
     /// Where one was when the page was closed.
-    @ObservationIgnored var place: (selection: NSRange, top: PagePlace)?
+    @ObservationIgnored var place: ReadingPlace?
     /// A line to go to as soon as there is a page.
     var target: FileTarget?
 
@@ -441,9 +441,16 @@ final class FileWork: Identifiable {
     }
 }
 
-/// A place in a file to go to. Lines and columns count from 1.
+/// Where one is in a text: the cursor and the first line one sees.
+struct ReadingPlace: Equatable, Sendable {
+    var selection: NSRange
+    var top: PagePlace
+}
+
+/// Somebody opens a file and wants to type in it, perhaps at a certain place. Lines and columns
+/// count from 1. Without a line it goes on where one was the last time.
 struct FileTarget: Equatable, Sendable {
-    var line: Int
+    var line: Int?
     var column = 1
     var length = 0
     /// Going to the same place twice is two things.
@@ -610,6 +617,20 @@ final class OpenFiles {
         for work in works where shown[work.id] != nil { work.open() }
         for work in works where work.hasUnsaved { work.retry() }
     }
+
+    // MARK: Lists
+
+    @ObservationIgnored private var trees: [FilePlace: FolderTree] = [:]
+
+    /// The list of a place keeps its open folders while other pages are shown.
+    func tree(_ place: FilePlace) -> FolderTree {
+        if let tree = trees[place] { return tree }
+        let tree = FolderTree(place, service)
+        trees[place] = tree
+        return tree
+    }
+
+    // MARK: What is not saved
 
     var unsaved: [FileWork] { works.filter(\.hasUnsaved) }
 

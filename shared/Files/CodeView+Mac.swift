@@ -8,16 +8,27 @@ struct CodeView: NSViewRepresentable {
     let look: CodeLook
     var isEditable = true
     var label = ""
+    /// Where one was when this text was closed.
+    var place: ReadingPlace?
+    /// Somebody wants to go there.
+    var target: FileTarget?
     /// The person left the text, for another field, page or app.
     var onLeave: () -> Void = {}
+    var onClose: (ReadingPlace) -> Void = { _ in }
 
-    func makeNSView(context: Context) -> CodePage { CodePage(file, look) }
+    func makeNSView(context: Context) -> CodePage {
+        let page = CodePage(file, look)
+        page.start = place
+        return page
+    }
 
     func updateNSView(_ page: CodePage, context: Context) {
         page.text.onLeave = onLeave
         page.text.isEditable = isEditable
         page.text.setAccessibilityLabel(label)
+        page.onClose = onClose
         page.setLook(look)
+        page.go(to: target)
     }
 
     static func dismantleNSView(_ page: CodePage, coordinator: ()) { page.close() }
@@ -35,8 +46,6 @@ final class CodePage: NSView {
         gutter = CodeGutter(text)
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         scroll.documentView = text
-        // It has grown already, and without a place in a window it grows upwards.
-        text.setFrameOrigin(.zero)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = !look.wraps
@@ -62,6 +71,34 @@ final class CodePage: NSView {
         gutter.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
         scroll.frame = NSRect(x: width, y: 0, width: bounds.width - width, height: bounds.height)
         text.fit(scroll.contentSize)
+        if window != nil, bounds.height > 0 { arrive() }
+    }
+
+    // MARK: Where to begin, and where to go
+
+    var start: ReadingPlace?
+    var onClose: (ReadingPlace) -> Void = { _ in }
+    private var target: FileTarget?
+    private var reached: UUID?
+
+    func go(to new: FileTarget?) {
+        guard let new, new.id != reached, new.id != target?.id else { return }
+        target = new
+        needsLayout = true
+    }
+
+    /// Only now it is known how much of the text one can see.
+    private func arrive() {
+        if let start, target?.line == nil {
+            text.selection = start.selection
+            text.top = start.top
+        }
+        start = nil
+        guard let target else { return }
+        self.target = nil
+        reached = target.id
+        if target.line != nil { text.show(text.file.range(of: target), isNew: true) }
+        window?.makeFirstResponder(text)
     }
 
     func setLook(_ look: CodeLook) {
@@ -72,6 +109,7 @@ final class CodePage: NSView {
     }
 
     func close() {
+        onClose(ReadingPlace(selection: text.selection, top: text.top))
         NotificationCenter.default.removeObserver(self)
         text.close()
     }
@@ -109,6 +147,10 @@ final class CodeTextView: NSTextView, FilePageView {
         if !look.wraps { layout.ensureLayout(for: container) }
         isHorizontallyResizable = !look.wraps
         isVerticallyResizable = true
+        layout.measureLastLine()
+        // A scroll view that makes it larger later also moves it.
+        sizeToFit()
+        setFrameOrigin(.zero)
         file.add(self)
     }
 
@@ -241,7 +283,9 @@ final class CodeTextView: NSTextView, FilePageView {
             scroll(to: line.minY - (clip.bounds.height / 3).rounded(), in: clip)
         }
         scrollRangeToVisible(NSRange(location: range.location, length: 0))
-        if isNew, range.length > 0 { showFindIndicator(for: range) }
+        guard isNew else { return }
+        selection = NSRange(location: range.location, length: 0)
+        if range.length > 0 { showFindIndicator(for: range) }
     }
 
     func drawAgain() {
@@ -320,8 +364,8 @@ final class CodeTextView: NSTextView, FilePageView {
 
     // MARK: Taking back
 
-    @objc func undo(_ sender: Any?) { file.undo(in: self) }
-    @objc func redo(_ sender: Any?) { file.redo(in: self) }
+    @objc func undo(_ sender: Any?) { if isEditable { file.undo(in: self) } }
+    @objc func redo(_ sender: Any?) { if isEditable { file.redo(in: self) } }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
@@ -367,19 +411,13 @@ final class CodeTextView: NSTextView, FilePageView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
-        for (title, action) in [("Cut", #selector(cut(_:))), ("Copy", #selector(copy(_:))), ("Paste", #selector(paste(_:))), ("Select All", #selector(selectAll(_:)))] {
+        for (title, action) in [
+            (Copy.Files.cut, #selector(cut(_:))), (Copy.Files.copy, #selector(copy(_:))), (Copy.Files.paste, #selector(paste(_:))),
+            (Copy.Files.selectAll, #selector(selectAll(_:))),
+        ] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "")
         }
         return menu
-    }
-}
-
-extension FileText {
-    /// From the cursor to the next step.
-    func tab(at selection: NSRange) -> String {
-        guard indent.spaces > 0 else { return "\t" }
-        let column = selection.location - lines.range(of: lines.line(at: selection.location)).location
-        return String(repeating: " ", count: indent.spaces - column % indent.spaces)
     }
 }
 
