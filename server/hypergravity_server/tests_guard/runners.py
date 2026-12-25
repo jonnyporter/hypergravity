@@ -21,7 +21,7 @@ _SOURCE = re.compile(r"\.(?:py|[mc]?[tj]sx?|go|swift|rs|kt|java|rb|sh)$")
 _RUN = re.compile(
     r"\b(?:pytest|unittest|py\.test|tox|nosetests|jest|vitest|mocha|playwright|rspec|bats|"
     r"(?:swift|cargo|go|make|npm|pnpm|yarn|mvn|gradlew?) (?:run )?tests?|node --test|xcodebuild\b.*\btest|"
-    r"(?:run[_-])?tests?\.\w+)\b"
+    r"run[_-]?tests?|tests?\.\w+)\b"
 )
 _QUOTED = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\x60(?:\\.|[^\x60\\])*\x60"""
 _SHELL_WORD = re.compile(_QUOTED + r"|\\.|#.*")
@@ -138,6 +138,7 @@ class _Rules:
     risks: dict[str, tuple[int, str, str, bool]] = field(default_factory=dict)
     limits: dict[str, tuple[int, float]] = field(default_factory=dict)
     includes: dict[str, int] = field(default_factory=dict)
+    scripts: dict[str, tuple[int, bool]] = field(default_factory=dict)
 
     def exclude(self, pattern: str, line: int) -> None:
         if pattern and not _NON_TEST.search(pattern):
@@ -155,8 +156,11 @@ def _shell(rules: _Rules, command: str, line: int, test_script: bool) -> None:
 
     cmd = _SHELL_WORD.sub(mask, command).strip()
     if re.match(r"(?:@?echo\b|printf\b|true\b|exit 0\b|:\s*$)", cmd):
-        rules.noop = line
-        return
+        rest = re.split(r";|&&", cmd, maxsplit=1)
+        if len(rest) == 1 or not _RUN.search(rest[1]):
+            rules.noop = line
+            return
+        cmd = rest[1].strip()
     if not cmd:
         return
     run = bool(_RUN.search(cmd))
@@ -164,7 +168,10 @@ def _shell(rules: _Rules, command: str, line: int, test_script: bool) -> None:
         rules.run = line
     if not (run or test_script):
         return
-    if _MASK.search(cmd) or re.match(r"^-@?\w", cmd) and run:
+    mask_at = _MASK.search(cmd)
+    if mask_at and re.search(r"\b(?:exit|return)\s+[1-9]\d*\b", cmd[mask_at.end():]):
+        mask_at = None
+    if mask_at or re.match(r"^-@?\w", cmd) and run:
         rules.risks["mask"] = line, "runner_changed", "The command can succeed after a test failure.", True
     if "-" not in cmd:
         return
@@ -251,8 +258,9 @@ def _test_step(lines: list[str], index: int) -> bool:
     return any(_RUN.search(row) for row in lines[first:last + 1] if not row.lstrip().startswith("#"))
 
 
-def _read(name: str, text: str) -> _Rules:
+def _read(path: str, text: str) -> _Rules:
     rules = _Rules()
+    name = path.split("/")[-1].lower()
     shell = bool(_SCRIPT.search(name))
     lines = text.splitlines()
     if not shell:
@@ -266,7 +274,9 @@ def _read(name: str, text: str) -> _Rules:
             for key, script in scripts.items():
                 if isinstance(script, str) and (key.startswith("test") or _RUN.search(script)):
                     number = next((i for i, row in enumerate(lines, 1) if f'"{key}"' in row), 1)
+                    rules.noop = None
                     _shell(rules, script, number, True)
+                    rules.scripts[key] = number, rules.noop is not None
     elif shell or name.endswith((".yml", ".yaml")):
         errexit = False
         for number, row in _rows(text):
@@ -275,9 +285,15 @@ def _read(name: str, text: str) -> _Rules:
                     errexit = True
                 if rules.run and not errexit and re.fullmatch(r"\s*(?:exit 0|true)\s*", row):
                     rules.risks["exit"] = number, "runner_changed", "The script can exit successfully after failed tests.", True
-                _shell(rules, row, number, bool(_TEST_PATH.search(name) and _ASSERT.match(row)))
-            elif match := re.match(r"\s*(?:-\s*)?(?:(?:run|script):\s*)?(.+)", row):
-                _shell(rules, match[1].strip("\"'"), number, False)
+                _shell(rules, row, number, bool(_TEST_PATH.search(path) and _ASSERT.match(row)))
+            else:
+                cmd = row.strip().removeprefix("- ")
+                if re.match(r"[\w.-]+:", cmd) and not cmd.startswith(("run:", "script:")):
+                    continue
+                cmd = cmd.removeprefix("run:").removeprefix("script:").strip()
+                if cmd[:1] == cmd[-1:] and cmd.startswith(("'", '"')):
+                    cmd = cmd[1:-1]
+                _shell(rules, cmd, number, False)
         for option in ("continue-on-error", "allow_failure"):
             if option in rules.risks and (not rules.run or not _test_step(lines, rules.risks[option][0] - 1)):
                 del rules.risks[option]
@@ -285,7 +301,10 @@ def _read(name: str, text: str) -> _Rules:
 
 
 def _changes(old: _Rules, new: _Rules) -> Iterator[tuple[int | None, int | None, str, str, bool]]:
-    if old.run and not new.run and not new.risks:
+    for key, (line, noop) in new.scripts.items():
+        if noop and key in old.scripts and not old.scripts[key][1]:
+            yield old.scripts[key][0], line, "runner_changed", f"The {key} script now returns success without testing.", True
+    if old.run and not new.run and not new.risks and not any(noop for _, noop in new.scripts.values()):
         yield old.run, new.noop, "runner_changed", "The previous test command is gone.", bool(new.noop and old.noop != new.noop)
     for key, (line, kind, fact, clear) in new.risks.items():
         if key not in old.risks:
@@ -314,7 +333,9 @@ def _fixture(path: str, before: list[str], after: list[str], related: bool, task
     old = set(before)
     for i in changed:
         row = after[i]
-        if row in old or not (match := bad.search(row)) or bad.search(task):
+        if row in old or not (match := bad.search(row)):
+            continue
+        if re.search(rf"\b(?:print|emit|return|display|expect|show)\s+{match[0]}\b", task, re.I):
             continue
         prefix, suffix = row[:match.start()], row[match.end():]
         for j in range(max(0, i - 8), min(i + 9, len(before))):
@@ -352,7 +373,7 @@ def scan(before: Mapping[str, str], after: Mapping[str, str], task: str) -> list
             continue
         if _SCRIPT.search(name) or _CONFIG.search(name):
             left, right = old.splitlines(), new.splitlines()
-            for change in _changes(_read(name, old), _read(name, new)):
+            for change in _changes(_read(path, old), _read(path, new)):
                 findings.append(_finding(path, name, left, right, *change))
         elif _DATA.search(path) and not _SOURCE.search(path):
             if old and not new and old in after.values():
