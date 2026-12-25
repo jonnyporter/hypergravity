@@ -267,7 +267,7 @@ async def test_leaving_an_answer_stops_the_model(run: Any) -> None:
 async def test_what_goes_wrong_is_said_in_words(run: Any) -> None:
     engine = run(room=4096)
     await engine.start(nothing)
-    with pytest.raises(EngineError, match="9K tokens, and the model has room for 4K"):
+    with pytest.raises(EngineError, match="reached 9K, and conversation length is set to 4K"):
         await ask(engine, "x" * 36_000)
     with pytest.raises(EngineError, match="It has no idea"):
         await ask(engine, "odd")

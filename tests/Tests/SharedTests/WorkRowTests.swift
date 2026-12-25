@@ -48,7 +48,7 @@ struct WorkRowTests {
 
     @Test func theNoteIsNotSaidTwice() {
         #expect(row(Made.work("limit"))?.note == nil)
-        #expect(row(Made.work("checked_behind"))?.note == "Takes in 2 new commits from main first")
+        #expect(row(Made.work("checked_behind"))?.note == "Merges 2 new commits from main first")
     }
 
     @Test func aResultSaysWhenItCame() {
@@ -250,7 +250,7 @@ struct ApprovalSightTests {
     @Test func aListShowsTheCommandWhereTheSentenceDoesNot() {
         let text = ApprovalText(Made.command(" rm -rf dist && pytest "))
         #expect(text.command(besides: "Deletes 14 files in dist, then runs `pytest`") == "rm -rf dist && pytest")
-        #expect(text.command(besides: "Wants to run `rm -rf dist && pytest`") == nil)
+        #expect(text.command(besides: "Waiting to run `rm -rf dist && pytest`") == nil)
         #expect(ApprovalText(Made.edit()).command(besides: "") == nil)
     }
 }

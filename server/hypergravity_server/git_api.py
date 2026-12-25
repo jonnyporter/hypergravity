@@ -37,7 +37,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         except GitProblem as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except FileNotFoundError as exc:
-            raise HTTPException(status_code=409, detail="The folder is not there any more.") from exc
+            raise HTTPException(status_code=409, detail="This folder no longer exists.") from exc
 
     @app.get("/api/sessions/{session_id}/git", dependencies=guards)
     async def get_git(session: Session, pull_request: bool = False) -> GitState:
@@ -58,7 +58,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
             except GitProblem as exc:
                 # The first half is done, and nobody should do it again.
                 raise HTTPException(
-                    status_code=409, detail=f"It is committed as {name}, but not pushed. {exc}"
+                    status_code=409, detail=f"Committed as {name}, not pushed. {exc}"
                 ) from exc
         return {"commit": name, "pushed": pushed}
 
@@ -71,7 +71,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     @app.post("/api/sessions/{session_id}/git/bring-back", dependencies=guards)
     async def bring_back(session: Session, request: Request) -> dict[str, str]:
         if session.copy_of is None or not session.is_in_copy:
-            raise HTTPException(status_code=409, detail="This session has no copy of its own.")
+            raise HTTPException(status_code=409, detail="This session doesn’t have a copy.")
         into = await tried(git_work.bring_back(session.workspace_path, session.copy_of))
         request.app.state.work.look_soon(session.id)
         return {"into": into}
@@ -99,11 +99,11 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     @app.post("/api/sessions/{session_id}/restore", dependencies=guards)
     async def go_back(session: Session, body: RestoreRequest, request: Request) -> Restore:
         if request.app.state.agent.is_running(session.id):
-            raise HTTPException(status_code=409, detail="It is still working. Stop it first.")
+            raise HTTPException(status_code=409, detail="The agent is still working. Stop it first.")
         for other in await request.app.state.db.list_sessions():
             if other.workspace_path == session.workspace_path and request.app.state.agent.is_running(other.id):
                 raise HTTPException(
-                    status_code=409, detail=f"“{other.title}” works in the same folder right now. Stop it first."
+                    status_code=409, detail=f"“{other.title}” is working in this folder. Stop it first."
                 )
         found = await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))
         request.app.state.work.look_soon(session.id)

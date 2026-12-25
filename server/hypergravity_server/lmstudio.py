@@ -556,11 +556,11 @@ class LMStudioClient:
     def _require_local_cli(self) -> str:
         if not is_local_lm_studio_url(self.base_url):
             raise RuntimeError(
-                f"Local `lms` CLI management is disabled for remote LM Studio URL: {self.base_url}"
+                f"Can’t manage models on remote LM Studio at {self.base_url}."
             )
         lms_bin = find_lms_binary()
         if not lms_bin:
-            raise FileNotFoundError("LM Studio CLI (`lms`) not found")
+            raise FileNotFoundError("LM Studio `lms` command not found.")
         return lms_bin
 
     async def _run_lms(
@@ -581,7 +581,7 @@ class LMStudioClient:
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
-            raise TimeoutError(f"lms {' '.join(args)} timed out after {timeout}s")
+            raise TimeoutError(f"`lms {' '.join(args)}` timed out after {timeout} s.")
         except asyncio.CancelledError:
             proc.kill()
             await proc.wait()
@@ -842,12 +842,12 @@ class LMStudioClient:
             return
 
         if instances:
-            await invoke_progress(progress_cb, 0.02, "Unloading previous model...")
+            await invoke_progress(progress_cb, 0.02, "Unloading previous model")
             # Do NOT swallow unload errors: abort instead of loading a second model.
             await self._unload_all_unlocked()
 
         lms_bin = self._require_local_cli()
-        await invoke_progress(progress_cb, 0.05, f"Loading {model_id}...")
+        await invoke_progress(progress_cb, 0.05, f"Loading {model_id}")
 
         proc = await asyncio.create_subprocess_exec(
             lms_bin,
@@ -911,7 +911,7 @@ class LMStudioClient:
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
-            raise TimeoutError(f"Loading model '{model_id}' timed out after 240s")
+            raise TimeoutError(f"Loading {model_id} timed out after 4 min.")
         except asyncio.CancelledError:
             proc.kill()
             await proc.wait()
@@ -921,7 +921,7 @@ class LMStudioClient:
             raise RuntimeError("Loading was stopped.")
         if (proc.returncode or 0) != 0:
             detail = " ".join(collected_lines[-5:]).strip()
-            raise RuntimeError(f"Failed to load model '{model_id}': {detail}")
+            raise RuntimeError(f"Failed to load {model_id}: {detail}")
 
         self._tracked_contexts = {model_id: int(context_length)}
         await invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")
@@ -941,7 +941,7 @@ class LMStudioClient:
                 # Not whether our own engines are there, which is what `LocalModels` says.
                 missed = 0 if await LMStudioClient.is_online(self) else missed + 1
                 if missed >= 3:
-                    raise RuntimeError("LM Studio stopped answering.")
+                    raise RuntimeError("LM Studio stopped responding.")
         finally:
             if not task.done():
                 task.cancel()

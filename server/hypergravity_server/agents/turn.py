@@ -375,7 +375,7 @@ def _in_short(tool: ToolCallItem) -> str:
         case "run_command":
             return "Run a command"
         case "web_fetch":
-            return f"Open {given.get('url') or 'a web page'}"
+            return f"Read {given.get('url') or 'a web page'}"
         case "web_search":
             return f"Search the web for {given.get('query') or 'something'}"
     return f"Use {given.get('tool') or tool.name.replace('_', ' ')}"

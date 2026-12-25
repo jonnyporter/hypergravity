@@ -76,29 +76,29 @@ enum WormholeCryptoError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .invalidMasterKey:
-            return "Wormhole key must decode to exactly 32 bytes."
+            return "Invalid relay key. Pair with your Mac again."
         case .invalidRoomID:
-            return "Wormhole room ID is invalid."
+            return "Relay pairing isn’t valid."
         case .handshakeRequired:
-            return "Wormhole v2 session handshake has not completed."
+            return "The relay connection isn’t ready yet."
         case .handshakeFailed:
-            return "Wormhole v2 handshake authentication failed."
+            return "The other side isn’t your paired Mac."
         case .malformedEnvelope:
-            return "Malformed Wormhole E2EE envelope."
+            return "The message was damaged."
         case let .unsupportedVersion(version):
-            return "Unsupported Wormhole envelope version (\(version))."
+            return "Unsupported relay version (\(version)). Update Hypergravity."
         case let .replayDetected(received, lastSeen):
-            return "Rejected replayed Wormhole frame (seq \(received) <= \(lastSeen))."
+            return "The message was damaged (\(received), \(lastSeen))."
         case .invalidNonce:
-            return "Invalid Wormhole AES-GCM nonce."
+            return "The message was damaged."
         case .invalidCiphertext:
-            return "Invalid Wormhole ciphertext."
+            return "The message was damaged."
         case .authenticationFailed:
-            return "Wormhole E2EE authentication failed."
+            return "The message was damaged."
         case .invalidPayload:
-            return "Decrypted Wormhole payload is not valid JSON."
+            return "The message was damaged."
         case .frameTooLarge:
-            return "Wormhole payload exceeds the maximum frame size."
+            return "The message is too large to send over the relay."
         }
     }
 }
@@ -561,7 +561,7 @@ actor WormholeClient {
         reconnectTask?.cancel()
         reconnectTask = nil
         tearDownSocket(
-            error: APIError.networkError("Wormhole connection reset."),
+            error: APIError.networkError("The relay connection was reset."),
             allowAutoReconnect: false
         )
     }
@@ -601,12 +601,12 @@ actor WormholeClient {
 
         try Task.checkCancellation()
         guard gen == connectionGeneration, cipher.activeSessionID == handshakeID else {
-            throw APIError.networkError("Wormhole connection changed during health verification.")
+            throw APIError.networkError("The relay connection changed while connecting.")
         }
 
         if (300...399).contains(result.statusCode) {
             clearVerificationState()
-            throw APIError.untrustedServer("Wormhole host attempted a redirect during health check.")
+            throw APIError.untrustedServer("The other side isn’t your paired Mac.")
         }
         guard (200...299).contains(result.statusCode) else {
             clearVerificationState()
@@ -621,21 +621,21 @@ actor WormholeClient {
             health = try JSONDecoder().decode(HealthResponse.self, from: result.body)
         } catch {
             clearVerificationState()
-            throw APIError.untrustedServer("Wormhole peer is not a valid Hypergravity server.")
+            throw APIError.untrustedServer("The other side isn’t your paired Mac.")
         }
 
         if let expected = targetExpectedID, !expected.isEmpty {
             guard let actual = health.serverID, actual == expected else {
                 clearVerificationState()
                 throw APIError.untrustedServer(
-                    "Wormhole host does not match the paired Mac's server identity."
+                    "The other side isn’t your paired Mac."
                 )
             }
         }
 
         // Recheck generation and handshake session after decoding before recording trust.
         guard gen == connectionGeneration, cipher.activeSessionID == handshakeID else {
-            throw APIError.networkError("Wormhole connection changed during health verification.")
+            throw APIError.networkError("The relay connection changed while connecting.")
         }
 
         verifiedServerID = health.serverID
@@ -656,7 +656,7 @@ actor WormholeClient {
         try Task.checkCancellation()
         guard let activeHandshakeID = cipher.activeSessionID,
               isVerifiedForCurrentGeneration() else {
-            throw APIError.untrustedServer("Wormhole host identity verification failed.")
+            throw APIError.untrustedServer("The other side isn’t your paired Mac.")
         }
         return (connectionGeneration, activeHandshakeID)
     }
@@ -740,11 +740,11 @@ actor WormholeClient {
                       isRelayConnected,
                       cipher.activeSessionID == handshakeID,
                       !isPermanentlyDisconnected else {
-                    continuation.resume(throwing: APIError.networkError("Wormhole session changed before request could be sent."))
+                    continuation.resume(throwing: APIError.networkError("The relay connection changed before sending."))
                     return
                 }
                 if requiresVerifiedIdentity && !isVerifiedForCurrentGeneration() {
-                    continuation.resume(throwing: APIError.untrustedServer("Wormhole host identity is not verified on the current session."))
+                    continuation.resume(throwing: APIError.untrustedServer("The other side isn’t your paired Mac."))
                     return
                 }
 
@@ -755,7 +755,7 @@ actor WormholeClient {
                     cancelFlag.cancel()
                     await self?.failPendingHTTP(
                         reqID: reqID,
-                        error: APIError.networkError("Wormhole request timed out.")
+                        error: APIError.networkError("Your Mac isn’t responding.")
                     )
                 }
 
@@ -833,7 +833,7 @@ actor WormholeClient {
                           cipher.activeSessionID == handshakeID,
                           isVerifiedForCurrentGeneration(),
                           !isPermanentlyDisconnected else {
-                        continuation.resume(throwing: APIError.networkError("Wormhole session changed before opening channel."))
+                        continuation.resume(throwing: APIError.networkError("The relay connection changed while connecting."))
                         return
                     }
 
@@ -846,7 +846,7 @@ actor WormholeClient {
                         cancelFlag.cancel()
                         await self?.failPendingChannelOpen(
                             channelID: channelID,
-                            error: APIError.networkError("Wormhole session channel open timed out.")
+                            error: APIError.networkError("Your Mac isn’t responding.")
                         )
                     }
 
@@ -899,7 +899,7 @@ actor WormholeClient {
         guard activeChannels[channelID] != nil,
               isRelayConnected,
               let handshakeID = cipher.activeSessionID else {
-            throw APIError.networkError("Wormhole session channel is closed.")
+            throw APIError.networkError("The relay connection closed.")
         }
         guard let payloadObject = try? JSONSerialization.jsonObject(with: payloadData) else {
             throw WormholeCryptoError.invalidPayload
@@ -1022,7 +1022,7 @@ actor WormholeClient {
                     guard !Task.isCancelled else { return }
                     await self?.failHandshakeWaiter(
                         id: waitID,
-                        error: APIError.networkError("Your Mac is offline or did not complete the Wormhole v2 handshake.")
+                        error: APIError.networkError("Your Mac isn’t connected to the relay.")
                     )
                 }
             }
@@ -1226,7 +1226,7 @@ actor WormholeClient {
         // Dead-socket detection: if no frame arrived since the prior keepalive ping, tear down and reconnect.
         if let priorPing = lastKeepalivePingSentAt, lastReceivedAt < priorPing {
             handleRelaySocketError(
-                APIError.networkError("Wormhole relay connection timed out (no pong received)."),
+                APIError.networkError("The relay connection timed out."),
                 from: task,
                 generation: generation
             )
@@ -1250,7 +1250,7 @@ actor WormholeClient {
             throw CancellationError()
         }
         guard generation == connectionGeneration, isRelayConnected, !isPermanentlyDisconnected else {
-            throw APIError.networkError("Wormhole relay is not connected.")
+            throw APIError.networkError("The relay isn’t connected.")
         }
         if !isSending {
             isSending = true
@@ -1262,7 +1262,7 @@ actor WormholeClient {
                 return
             }
             guard generation == connectionGeneration, isRelayConnected, !isPermanentlyDisconnected else {
-                continuation.resume(throwing: APIError.networkError("Wormhole relay is not connected."))
+                continuation.resume(throwing: APIError.networkError("The relay isn’t connected."))
                 return
             }
             sendQueue.append(QueuedSendEntry(id: entryID, generation: generation, continuation: continuation))
@@ -1277,7 +1277,7 @@ actor WormholeClient {
                 continue
             }
             if next.generation != connectionGeneration || !isRelayConnected || isPermanentlyDisconnected {
-                next.continuation.resume(throwing: APIError.networkError("Wormhole relay connection changed."))
+                next.continuation.resume(throwing: APIError.networkError("The relay connection changed."))
                 continue
             }
             next.continuation.resume()
@@ -1339,10 +1339,10 @@ actor WormholeClient {
               let task = wsTask,
               !isPermanentlyDisconnected,
               cipher.activeSessionID == handshakeID else {
-            throw APIError.networkError("Wormhole session changed before transmission.")
+            throw APIError.networkError("The relay connection changed before sending.")
         }
         if requiresVerifiedIdentity && !isVerifiedForCurrentGeneration() {
-            throw APIError.untrustedServer("Wormhole host identity verification required on current session.")
+            throw APIError.untrustedServer("The other side isn’t your paired Mac.")
         }
 
         let envelope = try cipher.encrypt(plaintextJSON: plaintextJSON)
@@ -1457,7 +1457,7 @@ actor WormholeClient {
         }
         guard let hnBytes = Base64URL.decodeNoPad(hn), hnBytes.count == 16 else {
             tearDownSocket(
-                error: APIError.untrustedServer("Wormhole host sent an invalid handshake nonce."),
+                error: APIError.untrustedServer("The other side isn’t your paired Mac."),
                 allowAutoReconnect: false
             )
             return
@@ -1483,7 +1483,7 @@ actor WormholeClient {
             }
         } catch {
             tearDownSocket(
-                error: APIError.untrustedServer("Wormhole v2 handshake authentication failed."),
+                error: APIError.untrustedServer("The other side isn’t your paired Mac."),
                 allowAutoReconnect: false
             )
         }
@@ -1502,12 +1502,12 @@ actor WormholeClient {
             cipher.resetSession()
 
             if wasActive {
-                let offlineError = APIError.networkError("Your Mac disconnected from the Wormhole relay.")
+                let offlineError = APIError.networkError("Your Mac disconnected from the relay.")
                 failAllInFlightRequests(with: offlineError)
                 let channels = activeChannels
                 activeChannels.removeAll()
                 for (_, callbacks) in channels {
-                    callbacks.onClose(1001, "Mac host offline")
+                    callbacks.onClose(1001, "Your Mac isn’t connected to the relay.")
                 }
             }
             return
@@ -1531,12 +1531,12 @@ actor WormholeClient {
         cipher.resetSession()
 
         if wasEstablished {
-            let reconnectError = APIError.networkError("Your Mac reconnected to the Wormhole relay.")
+            let reconnectError = APIError.networkError("Your Mac reconnected to the relay.")
             failPendingRequestsAndOpens(with: reconnectError)
             let channels = activeChannels
             activeChannels.removeAll()
             for (_, callbacks) in channels {
-                callbacks.onClose(1012, "Mac host reconnected")
+                callbacks.onClose(1012, "Your Mac reconnected to the relay.")
             }
         }
 
@@ -1572,12 +1572,12 @@ actor WormholeClient {
         let bodyB64 = inner["body_b64"] as? String ?? ""
 
         guard total > 0, total <= Self.maxHTTPChunkCount, idx >= 0, idx < total else {
-            failPendingHTTP(reqID: reqID, error: APIError.networkError("Malformed chunked Wormhole HTTP response."))
+            failPendingHTTP(reqID: reqID, error: APIError.networkError("The message was damaged."))
             return
         }
 
         guard let chunkData = Base64URL.decodeFlexible(bodyB64) else {
-            failPendingHTTP(reqID: reqID, error: APIError.networkError("Invalid base64 in Wormhole HTTP response chunk."))
+            failPendingHTTP(reqID: reqID, error: APIError.networkError("The message was damaged."))
             return
         }
 
@@ -1590,7 +1590,7 @@ actor WormholeClient {
         )
 
         guard buffer.total == total else {
-            failPendingHTTP(reqID: reqID, error: APIError.networkError("Inconsistent chunk total in Wormhole HTTP response."))
+            failPendingHTTP(reqID: reqID, error: APIError.networkError("The message was damaged."))
             return
         }
 
@@ -1601,7 +1601,7 @@ actor WormholeClient {
                     reqID: reqID,
                     error: APIError.serverError(
                         statusCode: 413,
-                        message: "Wormhole HTTP response exceeded the 32 MiB safety limit."
+                        message: "The reply from your Mac is too large for the relay."
                     )
                 )
                 return
@@ -1626,7 +1626,7 @@ actor WormholeClient {
             for i in 0..<buffer.total {
                 guard let part = buffer.chunks[i] else {
                     pending.continuation.resume(
-                        throwing: APIError.networkError("Missing chunk \(i) in Wormhole HTTP response.")
+                        throwing: APIError.networkError("The message was damaged (part \(i)).")
                     )
                     return
                 }
@@ -1660,7 +1660,7 @@ actor WormholeClient {
     private func handleChannelClosed(_ inner: [String: Any]) {
         guard let channelID = inner["channel_id"] as? String else { return }
         let code = (inner["code"] as? Int) ?? (inner["code"] as? NSNumber)?.intValue ?? 1000
-        let reason = (inner["reason"] as? String) ?? "Closed"
+        let reason = (inner["reason"] as? String) ?? "Connection closed."
 
         if let pending = pendingChannelOpens.removeValue(forKey: channelID) {
             pending.timeoutTask.cancel()
@@ -1833,14 +1833,14 @@ actor WormholeClient {
             switch http.statusCode {
             case 401, 403:
                 return APIError.untrustedServer(
-                    "Wormhole relay rejected room authentication. Scan a fresh QR code from your Mac."
+                    "The relay rejected this pairing key. Scan the pairing code on your Mac again."
                 )
             case 503:
-                return APIError.networkError("Your Mac is offline on the Wormhole relay.")
+                return APIError.networkError("Your Mac isn’t connected to the relay.")
             case 429:
-                return APIError.networkError("Too many devices connected to this Wormhole room.")
+                return APIError.networkError("Too many devices are connected to the relay.")
             default:
-                return APIError.networkError("Wormhole relay returned HTTP \(http.statusCode).")
+                return APIError.networkError("The relay returned an error (\(http.statusCode)).")
             }
         }
         if fallback.isCancellation {

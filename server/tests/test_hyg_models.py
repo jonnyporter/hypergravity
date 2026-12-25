@@ -82,15 +82,15 @@ async def test_a_model_from_the_first_look_to_the_trash(
 ) -> None:
     site.add("maker/small-GGUF", {"small-Q4_K_M.gguf": model(tmp_path)})
     assert "hyg get maker/small-GGUF" in await hyg("get", "small")
-    assert await hyg("downloads") == "Nothing is being downloaded.\n"
-    assert await hyg("get", "https://huggingface.co/maker/small-GGUF") == "Small is on this Mac.\n"
-    assert "already here" in await hyg("get", "small")
+    assert await hyg("downloads") == "No downloads in progress.\n"
+    assert await hyg("get", "https://huggingface.co/maker/small-GGUF") == "Small downloaded.\n"
+    assert "on this Mac" in await hyg("get", "small")
     assert "Small" in await hyg("models") and "Small" in await hyg("downloads")
     went: list[Path] = []
     monkeypatch.setattr(getting, "move_to_trash", lambda path: went.append(path) or True)
     keys += ["n", "y"]
     assert await hyg("trash", "small") == "" and not went
-    assert await hyg("trash", "small") == "Small is in the Trash.\n" and len(went) == 1
+    assert await hyg("trash", "small") == "Moved Small to the Trash.\n" and len(went) == 1
 
 
 async def test_the_helper_of_a_model(
@@ -101,16 +101,16 @@ async def test_the_helper_of_a_model(
     monkeypatch.setattr(helpers, "_known", lambda: (known,))
     site.add("help/one", {"One-DFlash.gguf": small})
     assert "hyg get --helper one" in await hyg("models")
-    assert await hyg("get", "--helper", "one") == "Helper for One is on this Mac.\n"
+    assert await hyg("get", "--helper", "one") == "Helper model for One downloaded.\n"
     assert "--helper" not in await hyg("models")
-    with pytest.raises(mac.HygProblem, match="no helper model"):
+    with pytest.raises(mac.HygProblem, match="No helper model"):
         await hyg("get", "--helper", "one")
 
 
 async def test_what_hyg_says_when_it_can_not(hyg: Type, site: Site) -> None:  # noqa: F811
     for line, why in (
-        (("trash", "nothing"), "No model on this Mac"), (("downloads", "stop"), "pause, resume or cancel"),
-        (("downloads", "pause", "it"), "No download has this name"), (("get", "nobody/nothing"), "."),
+        (("trash", "nothing"), "No model on this Mac"), (("downloads", "stop"), "pause, resume, or cancel"),
+        (("downloads", "pause", "it"), "No matching download"), (("get", "nobody/nothing"), "."),
     ):
         with pytest.raises(mac.HygProblem, match=why):
             await hyg(*line)

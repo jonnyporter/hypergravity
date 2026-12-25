@@ -11,10 +11,10 @@ enum ChatCommand: String, CaseIterable, Identifiable {
 
     var note: String {
         switch self {
-        case .model: return "Switch the model"
-        case .diff: return "See what changed"
-        case .mode: return "Change how far it may go"
-        case .stop: return "Stop it"
+        case .model: return "Switch agent or model"
+        case .diff: return "Show changes"
+        case .mode: return "Change mode and access"
+        case .stop: return "Stop run"
         }
     }
 
@@ -95,7 +95,7 @@ struct ComposerBar: View {
             .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
             .clipShape(RoundedRectangle(cornerRadius: 18))
             if hasFooter {
-                Text("Steer now interrupts it").type(.label).foregroundStyle(HG.dim).padding(.top, 8)
+                Text("Steer now interrupts the agent.").type(.label).foregroundStyle(HG.dim).padding(.top, 8)
             }
         }
         .keepsKeyboard()
@@ -168,8 +168,8 @@ struct ComposerBar: View {
     }
 
     private var connectionText: String {
-        let issue = chat.socket.connectionError.flatMap { appState.message(for: $0) } ?? "Your Mac does not answer."
-        return chat.socket.needsManualRetry ? issue : issue + " Trying again."
+        let issue = chat.socket.connectionError.flatMap { appState.message(for: $0) } ?? "Your Mac isn’t responding."
+        return chat.socket.needsManualRetry ? issue : issue + " Retrying."
     }
 
     // MARK: In the box
@@ -218,7 +218,7 @@ struct ComposerBar: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Remove the picture")
+                            .accessibilityLabel("Remove image")
                         }
                 }
                 if chat.isAddingPictures {
@@ -233,7 +233,7 @@ struct ComposerBar: View {
     private var field: some View {
         TextField(
             "", text: $chat.draft,
-            prompt: Text(chat.isWorking ? "Say something while it works" : "Say what you need").foregroundStyle(HG.dim),
+            prompt: Text(chat.isWorking ? "Queue or steer while working" : "Message the agent").foregroundStyle(HG.dim),
             axis: .vertical
         )
         .type(isCommand ? .mono : .body)
@@ -284,7 +284,7 @@ struct ComposerBar: View {
             .fixedSize()
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-        .accessibilityLabel("How far it may go alone, \(chat.session.agentMode.label)")
+        .accessibilityLabel("Agent mode, \(chat.session.agentMode.label)")
     }
 
     private var who: some View {
@@ -322,12 +322,12 @@ struct ComposerBar: View {
             Button("Queue") { send(.queue) }
                 .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
                 .fixedSize()
-                .accessibilityHint("Waits until it is done with what it does now")
+                .accessibilityHint("Sends after the current run finishes")
             Button("Steer now") { send(.interrupt) }
                 .buttonStyle(.pill(main, height: 44, fillsWidth: false))
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint("Interrupts it")
+                .accessibilityHint("Interrupts the agent")
         } else if !isBareSlash {
             // Without anything to send it stays an outline.
             Button("Send") { send(nil) }
@@ -366,7 +366,7 @@ struct ComposerBar: View {
             }
             let word = parts.dropFirst().joined(separator: " ")
             guard let mode = AgentMode(rawValue: word.lowercased()) else {
-                chat.socket.lastError = "There is no mode called \(word). Use ask, plan, agent or auto."
+                chat.socket.lastError = "Unknown mode “\(word)”. Use ask, plan, agent, or auto."
                 return true
             }
             if mode == .auto {
@@ -399,9 +399,9 @@ struct ComposerBar: View {
             if !chat.pictures.contains(encoded) { chat.pictures.append(encoded) }
         }
         if failed > 0 {
-            chat.socket.lastError = failed == 1 ? "One picture could not be read." : "\(failed) pictures could not be read."
+            chat.socket.lastError = failed == 1 ? "Couldn’t read 1 image." : "Couldn’t read \(failed) images."
         } else if skipped > 0 {
-            chat.socket.lastError = "A message takes \(ChatModel.mostPictures) pictures at most."
+            chat.socket.lastError = "A message can include at most \(ChatModel.mostPictures) images."
         }
     }
 }

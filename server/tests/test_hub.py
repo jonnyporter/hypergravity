@@ -104,7 +104,7 @@ async def test_no_internet_and_strange_answers(there: Hub, site: Site) -> None:
     assert problem.value.is_offline and str(problem.value) == words.NO_INTERNET
     await nobody.close()
     site.add("maker/odd", {}, sha=5)
-    with pytest.raises(HubError, match="does not answer as expected"):
+    with pytest.raises(HubError, match="isn’t responding as expected"):
         await there.offer("maker/odd")
 
 

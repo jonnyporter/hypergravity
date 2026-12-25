@@ -58,7 +58,7 @@ class Mac:
         if found := await cls._look():
             return found
         if not start:
-            raise HygProblem("Hypergravity is not running. Open the app, or type: hyg open")
+            raise HygProblem("Hypergravity isn’t running. Open the app or run hyg open.")
         say("Opening Hypergravity")
         open_app(in_background=True)
         end = time.monotonic() + _START_SECONDS
@@ -66,7 +66,7 @@ class Mac:
             await asyncio.sleep(0.25)
             if found := await cls._look():
                 return found
-        raise HygProblem("Hypergravity was opened but does not answer. Look at its window.")
+        raise HygProblem("Hypergravity opened but isn’t responding. Check its window.")
 
     @classmethod
     async def _look(cls) -> Self | None:
@@ -76,9 +76,9 @@ class Mac:
         except FileNotFoundError:
             return None  # The app has never run. It writes the file when it starts.
         except OSError as exc:
-            raise HygProblem(f"The settings in {path} cannot be read here.") from exc
+            raise HygProblem(f"Can’t read settings at {path}.") from exc
         except ValueError as exc:
-            raise HygProblem(f"The settings in {path} are damaged.") from exc
+            raise HygProblem(f"Settings file {path} is damaged.") from exc
         token, server_id = settings.get("token"), settings.get("server_id")
         if not (isinstance(token, str) and token and isinstance(server_id, str) and server_id):
             return None
@@ -103,11 +103,11 @@ class Mac:
         try:
             answer = await self._http.request(method, path, timeout=limit, **more)
         except httpx.TimeoutException as exc:
-            raise HygProblem("Hypergravity took too long to answer.") from exc
+            raise HygProblem("Hypergravity timed out.") from exc
         except httpx.HTTPError as exc:
-            raise HygProblem("Hypergravity does not answer any more.") from exc
+            raise HygProblem("Hypergravity stopped responding.") from exc
         if answer.status_code == 401:
-            raise HygProblem("The key has changed. Quit and open Hypergravity, then try again.")
+            raise HygProblem("Hypergravity’s key changed. Quit and reopen Hypergravity, then try again.")
         try:
             body = answer.json()
         except ValueError:
@@ -116,8 +116,8 @@ class Mac:
             return body
         detail = body.get("detail") if isinstance(body, dict) else None
         if answer.status_code == 404 and detail == "Not Found":
-            raise HygProblem("The Hypergravity that runs is older than this hyg. Update the app.")
-        words = detail if isinstance(detail, str) and detail else f"It answered with an error, {answer.status_code}."
+            raise HygProblem("Hypergravity is older than this version of hyg. Update the app.")
+        words = detail if isinstance(detail, str) and detail else f"Hypergravity returned error {answer.status_code}."
         raise (NeedsYes if isinstance(body, dict) and body.get("question") else HygProblem)(words)
 
     async def get(self, path: str, **more: Any) -> Any:
@@ -153,4 +153,4 @@ def open_app(*folders: str, in_background: bool = False) -> None:
     argv = ["/usr/bin/open", *(["-g"] if in_background else []), *which, *folders]
     done = subprocess.run(argv, capture_output=True, text=True, check=False)
     if done.returncode != 0:
-        raise HygProblem("The Hypergravity app is not on this Mac.")
+        raise HygProblem("Hypergravity isn’t installed on this Mac.")

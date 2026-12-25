@@ -332,7 +332,7 @@ def test_a_missing_drive_and_a_refused_folder_are_states(
     monkeypatch.setattr(library, "drive_of", find.drive_of)
     drive.rename(tmp_path / "unplugged")
     assert {e.id: e.why for e in lib.look()} == {"away": "drive_missing", "here": ""}
-    assert lib.get("away").line == "Drive disconnected · Drive"  # type: ignore[union-attr]
+    assert lib.get("away").line == "Drive disconnected, Drive"  # type: ignore[union-attr]
     assert [p.state for p in lib.places() if p.kind == "added"] == ["drive_missing"]
     # It is remembered across a restart, and there again as soon as the drive is.
     assert look(tmp_path).get("away").why == "drive_missing"  # type: ignore[union-attr]

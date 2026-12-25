@@ -27,7 +27,7 @@ struct NewSessionScreen: View {
                     }
                     Button { navigator.open(.folder(draft)) } label: {
                         HStack(spacing: 14) {
-                            Text(folders.isEmpty ? "Choose a folder" : "Choose another folder")
+                            Text(folders.isEmpty ? "Choose folder" : "Choose another folder")
                                 .type(.row)
                                 .foregroundStyle(HG.muted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -42,7 +42,7 @@ struct NewSessionScreen: View {
                         .padding(.vertical, 12)
                         .overlay(alignment: .top) { Rule() }
 
-                    SectionLabel("Model")
+                    SectionLabel("Agent and model")
                         .padding(.top, 18)
                         .overlay(alignment: .top) { Rule() }
                     Button { navigator.open(.modelForNew(draft)) } label: { LinkRowLabel(title: modelName, note: modelNote, hasRule: false) }
@@ -50,7 +50,7 @@ struct NewSessionScreen: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(.isButton)
 
-                    SectionLabel("How far it may go alone")
+                    SectionLabel("Mode and access")
                         .padding(.top, 18)
                         .padding(.bottom, 8)
                         .overlay(alignment: .top) { Rule() }
@@ -88,17 +88,17 @@ struct NewSessionScreen: View {
 
     private var worker: Worker { draft.worker ?? appState.suggestedWorker }
     private var model: ModelInfo? { appState.models.first { $0.id == worker.modelID } }
-    private var modelName: String { worker.isLocal && appState.models.isEmpty ? "No model yet" : appState.name(worker) }
+    private var modelName: String { worker.isLocal && appState.models.isEmpty ? "No models" : appState.name(worker) }
 
     private var modelNote: String {
-        if !worker.isLocal { return "On your Mac, with your own sign-in" }
-        guard let model else { return "Get one in LM Studio on your Mac" }
+        if !worker.isLocal { return "On your Mac with your account" }
+        guard let model else { return "Download or add one on your Mac" }
         if model.loaded {
             return MemoryShare(status: appState.serverStatus, models: appState.models)?.isModelMostlyOnDisk == true
-                ? "Loaded, but the first answer takes longer" : "Loaded, ready at once"
+                ? "Loaded, first reply takes longer" : "Loaded, ready now"
         }
         if !model.fitsInMemory { return "Too large for this Mac" }
-        return "Loads with your first message"
+        return "Loads on your first message"
     }
 
     /// The last few folders. On a Mac without sessions, the ones it offers itself.
@@ -145,7 +145,7 @@ struct ModelForNewScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Model")
+            ScreenHead(title: "Agent and model")
             ScreenPage {
                 WorkerPicker(worker: draft.worker ?? appState.suggestedWorker, effort: $draft.effort, context: $draft.context) { model in
                     if model.fitsInMemory { choose(Worker(modelID: model.id)) } else { asked = model }
@@ -188,7 +188,7 @@ struct FolderScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Choose a folder")
+            ScreenHead(title: "Choose folder")
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     if let place {
@@ -204,14 +204,14 @@ struct FolderScreen: View {
                             row(entry.name) { go(to: entry.path) }
                         }
                         if !place.entries.contains(where: \.isDir) {
-                            Text("No folders in here.")
+                            Text("No folders here.")
                                 .type(.small)
                                 .foregroundStyle(HG.muted)
                                 .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
                                 .overlay(alignment: .top) { Rule() }
                         }
                         if !place.quickPaths.isEmpty {
-                            SectionLabel("Other places").padding(.top, 26).padding(.bottom, 8)
+                            SectionLabel("Other folders").padding(.top, 26).padding(.bottom, 8)
                             ForEach(place.quickPaths) { quick in
                                 row(quick.name, note: PathWords.short(quick.path)) { go(to: quick.path) }
                             }
@@ -221,7 +221,7 @@ struct FolderScreen: View {
                     if place == nil, isLoading {
                         HStack(spacing: 12) {
                             StatusMark(kind: .working)
-                            Text("Looking at the folders").type(.small).foregroundStyle(HG.muted)
+                            Text("Loading folders").type(.small).foregroundStyle(HG.muted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 20)

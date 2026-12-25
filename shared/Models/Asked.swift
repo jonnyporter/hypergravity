@@ -24,7 +24,7 @@ struct Asked: Codable, Equatable, Sendable {
     init?(text: String) {
         if text.hasPrefix("These checks failed:\n") {
             self.init(step: "fix_checks")
-        } else if text == RunEnding.goOn {
+        } else if text == RunEnding.goOn || text == "Go on with what is still open." {
             self.init(step: "go_on")
         } else if let end = text.range(of: " has changed the same lines as you. It is being merged into your branch"),
                   !text[..<end.lowerBound].contains(where: \.isWhitespace) {

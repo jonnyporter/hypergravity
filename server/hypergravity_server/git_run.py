@@ -77,7 +77,7 @@ async def run(
             except TimeoutError:
                 continue
         if isinstance(exc, TimeoutError):
-            raise GitProblem(f"{argv[0]} took longer than {limit:.0f} seconds.") from exc
+            raise GitProblem(f"{argv[0]} timed out after {limit:.0f} seconds.") from exc
         raise
     return process.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
@@ -100,10 +100,10 @@ def in_words(text: str) -> str:
     lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
     low = text.lower()
     if "could not read username" in low or "permission denied (publickey" in low or "authentication failed" in low:
-        return "Git could not sign in to the server. Try git push once in Terminal, then it knows how."
+        return "Git couldn’t sign in to the remote. Run `git push` once in Terminal to sign in."
     if "[rejected]" in low or "non-fast-forward" in low:
-        return "Someone else has pushed to this branch meanwhile. Pull their commits first."
+        return "The remote branch has newer commits. Pull them first."
     if "please tell me who you are" in low:
-        return "Git does not know your name yet. Set it in Terminal with git config --global user.name and user.email."
+        return "Git needs your name and email. Set `git config --global user.name` and `user.email` in Terminal."
     kept = [line for line in lines if not line.startswith("hint:")]
-    return " ".join(kept[-4:])[:600] or "Git did not say what was wrong."
+    return " ".join(kept[-4:])[:600] or "Git failed without an error message."

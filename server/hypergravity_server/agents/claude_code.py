@@ -146,7 +146,7 @@ class ClaudeCode:
         detail = process.last_error()
         if self.ref and "No conversation found" in detail:
             raise SessionGone
-        raise AgentProblem("Claude Code ended unexpectedly" + (f": {detail}" if detail else "."))
+        raise AgentProblem("Claude Code stopped unexpectedly" + (f": {detail}" if detail else "."))
 
     # What it says
 
@@ -178,14 +178,14 @@ class ClaudeCode:
             await self._turn.status("thinking", "Thinking")
         elif subtype == "api_retry":
             await self._turn.status(
-                "thinking", f"Trying again, number {message.get('attempt') or 1}"
+                "thinking", f"Retrying, attempt {message.get('attempt') or 1}"
             )
         elif subtype == "status" and message.get("status") == "compacting":
-            await self._turn.status("thinking", "Shortening what was said so far")
+            await self._turn.status("thinking", "Shortening the conversation")
         elif subtype == "thinking_tokens":
             count = int(message.get("estimated_tokens") or 0)
             if count >= 1000:
-                await self._turn.status("thinking", f"Thinking, {count / 1000:.0f}K tokens so far")
+                await self._turn.status("thinking", f"Thinking, {count / 1000:.0f}K tokens")
 
     async def _take_piece(self, event: dict[str, Any]) -> None:
         kind, index = event.get("type"), int(event.get("index") or 0)
@@ -252,7 +252,7 @@ class ClaudeCode:
         if subtype == "error_max_turns":
             return Ending("turn_limit", str(message.get("num_turns") or ""))
         errors = "; ".join(str(e) for e in message.get("errors") or [])
-        detail = words or errors or "Claude Code reported an error without a description."
+        detail = words or errors or "Claude Code reported an error without details."
         if "/login" in detail or "authentication" in detail.lower():
             detail = sign_in_first("Claude Code")
         return Ending("error", detail[:500])
@@ -381,7 +381,7 @@ def _as_text(content: Any) -> str:
     parts = []
     for block in content if isinstance(content, list) else []:
         if isinstance(block, dict):
-            parts.append(block.get("text") or f"[{block.get('type') or 'something else'}]")
+            parts.append(block.get("text") or f"[{block.get('type') or 'other'}]")
     return "\n".join(str(p) for p in parts)
 
 

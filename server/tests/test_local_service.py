@@ -148,7 +148,7 @@ async def test_a_session_works_with_a_model_of_ours(make: Make, tmp_path: Path) 
     assert totals[0] > 1000 > totals[1]
     assert desk.heard.of("model_speed")[-1]["written"] == 20
     details = [s["detail"] for s in desk.heard.of("status")]
-    assert details[0] == "Thinking" and details[1].startswith("Loading the model into memory · ")
+    assert details[0] == "Thinking" and details[1].startswith("Loading model into memory, ")
 
     first, second = desk.asked(tmp_path)
     assert first["id_slot"] == second["id_slot"]
@@ -225,7 +225,7 @@ async def test_another_model_takes_the_place_of_the_first(make: Make) -> None:
 
 async def test_a_crash_is_told_and_the_next_message_loads_it_again(make: Make) -> None:
     models = make()
-    with pytest.raises(EngineError, match="stopped working"):
+    with pytest.raises(EngineError, match="stopped unexpectedly"):
         await ask(models, "break")
     assert await models.get_loaded_models() == [] and await models.about_loaded() is None
     assert kinds(await ask(models)) == ["loading", "reading", "content_delta", "speed", "done"]
@@ -553,13 +553,13 @@ async def test_what_does_not_fit_is_said_before_the_other_model_goes(make: Make)
     entry = models.library.get("two")
     assert entry
     entry.found.shape = {"per_token": 1_000_000}
-    with pytest.raises(EngineError, match="29K tokens does not fit with Two"):
+    with pytest.raises(EngineError, match="29K doesn’t fit with Two"):
         await models.load_model("two", 30_000)
     entry.found.shape = {"per_token": 5_000_000}
-    with pytest.raises(EngineError, match="This Mac can give a model"):
+    with pytest.raises(EngineError, match="This Mac gives models at most"):
         await models.load_model("two")
     assert await models.is_model_loaded("one")
-    with pytest.raises(EngineError, match="not on this Mac any more"):
+    with pytest.raises(EngineError, match="is no longer on this Mac"):
         await models.load_model("three")
 
 
@@ -616,7 +616,7 @@ async def test_a_model_in_lm_studio_gives_way_when_nobody_uses_it(
     told: list[str] = []
     loading = models.load_model_streaming("one", 0, lambda _, detail: told.append(detail))
     if is_busy:
-        with pytest.raises(EngineError, match="LM Studio is writing an answer"):
+        with pytest.raises(EngineError, match="LM Studio is busy"):
             await loading
         assert "unload" not in asked
     else:
@@ -1111,7 +1111,7 @@ async def test_it_says_when_lm_studio_keeps_the_memory(
     monkeypatch.setattr(models._lm_studio_memory, "read", held)
     monkeypatch.setattr(models, "_run_lms", lms)
     monkeypatch.setattr(fit, "room_now", lambda given_back: fit.Room(24 * GIB, 0))
-    with pytest.raises(EngineError, match=r"LM Studio holds 18\.3 GB of memory that One needs"):
+    with pytest.raises(EngineError, match=r"LM Studio is using 18\.3 GB of memory that One needs"):
         await models.load_model_streaming("one", 0)
     assert "unload" not in asked and models.loading is None and models._loaded is None
 

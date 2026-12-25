@@ -92,7 +92,7 @@ struct SessionGroupTests {
 
     @Test func withoutReasonsItReadsAsBefore() throws {
         #expect(SessionLine(try Made.session()).reason == "fieldnotes, done")
-        #expect(SessionLine(try Made.session(with: ["message_count": 0])).reason == "fieldnotes, not started yet")
+        #expect(SessionLine(try Made.session(with: ["message_count": 0])).reason == "fieldnotes, not started")
         #expect(SessionLine(try Made.session(with: ["is_active": true, "active_state": "thinking"])).reason == AgentState.thinking.workWords)
     }
 

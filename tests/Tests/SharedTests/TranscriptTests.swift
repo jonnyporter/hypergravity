@@ -281,7 +281,7 @@ struct TranscriptTests {
         #expect(try last([cut], .runningTool).isRunning)
         let stopped = try last([cut], .idle)
         #expect(!stopped.isRunning)
-        #expect(StepWords.describe(stopped).plain == "Did not finish swift test, stopped")
+        #expect(StepWords.describe(stopped).plain == "Didn’t finish swift test, stopped")
         // The next run is under way, this step belongs to one that broke off.
         let newer = makeMessage(id: "m2", role: .assistant, content: "Again.")
         #expect(try !last([cut, newer], .streaming).isRunning)
@@ -408,7 +408,7 @@ struct PlanProgressTests {
 
         #expect(progress.position == 5)
         #expect(progress.count == "5 of 5")
-        #expect(progress.title == "The plan is done")
+        #expect(progress.title == "Plan done")
     }
 
     @Test func finishedPlanWithAFailedStepNotesNotEverythingWorked() throws {
@@ -421,7 +421,7 @@ struct PlanProgressTests {
 
         #expect(progress.position == 2)
         #expect(progress.count == "2 of 2")
-        #expect(progress.title == "The plan is over, not everything worked")
+        #expect(progress.title == "Plan failed to complete")
     }
 
     @Test func focusWithoutStepsUsesTheFocusAndHasNoCount() throws {
