@@ -1,0 +1,508 @@
+import Foundation
+import Observation
+
+/// Everything the windows, the menu bar item and the notifications share.
+@MainActor
+@Observable
+final class AppModel {
+    let supervisor: HelperSupervisor
+    let preferences: Preferences
+    let keepAwake = KeepAwake()
+
+    private(set) var status: ServerStatus?
+    private(set) var models: [ModelInfo] = []
+    private(set) var sessions: [SessionSummary] = []
+    private(set) var groups = SessionGroups([])
+    private(set) var approvals: [ApprovalRequest] = []
+    private(set) var questions: [UserQuestion] = []
+    private(set) var settings: HelperSettings?
+    private(set) var phones: [SeenPhone] = []
+    private(set) var loading: ModelLoading?
+    /// The sessions have been read at least once.
+    private(set) var hasSessions = false
+    /// The helper answers.
+    private(set) var isConnected = false
+    /// It is one from before the Mac app, so some things have to be done in Terminal.
+    private(set) var isOldHelper = false
+    private(set) var isStartingLMStudio = false
+
+    /// Something that went wrong with what was asked for last.
+    var problem: String?
+
+    /// Set by the app. Called for everything worth a notification.
+    @ObservationIgnored var onNews: ([SessionNews]) -> Void = { _ in }
+
+    /// Counts windows that are on screen. Without any, the helper is asked less often.
+    @ObservationIgnored var visibleWindows = 0 { didSet { if visibleWindows > oldValue { refresh() } } }
+
+    @ObservationIgnored private(set) var client: APIClient?
+    @ObservationIgnored private var connected: HelperSupervisor.Running?
+    @ObservationIgnored private var conversations: [String: Conversation] = [:]
+    @ObservationIgnored private var holders: [String: Int] = [:]
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var pause: Task<Void, Never>?
+    @ObservationIgnored private var overviewAt: ContinuousClock.Instant?
+    @ObservationIgnored private var knownPending: Set<String>?
+    @ObservationIgnored private var deciding: Set<String> = []
+
+    init(supervisor: HelperSupervisor? = nil, preferences: Preferences? = nil) {
+        self.supervisor = supervisor ?? HelperSupervisor()
+        self.preferences = preferences ?? Preferences()
+    }
+
+    // MARK: - Start and stop
+
+    func start() {
+        guard loop == nil else { return }
+        supervisor.start()
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let seconds = await self?.lookAndPlan() else { return }
+                let pause = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+                self?.pause = pause
+                await pause.value
+            }
+        }
+    }
+
+    func stop() async {
+        loop?.cancel()
+        pause?.cancel()
+        keepAwake.update(false)
+        for conversation in conversations.values { conversation.socket.disconnect() }
+        conversations = [:]
+        await supervisor.stop()
+    }
+
+    /// Looks again now instead of after the pause.
+    func refresh(all: Bool = false) {
+        if all { overviewAt = nil }
+        pause?.cancel()
+    }
+
+    private func lookAndPlan() async -> Double {
+        await look()
+        guard supervisor.running != nil, isConnected else { return 0.3 }
+        if loading != nil { return 0.4 }
+        let isWorking = sessions.contains { $0.isActive || $0.isWaiting }
+        if visibleWindows > 0 { return isWorking ? 1.5 : 3 }
+        return isWorking ? 3 : 8
+    }
+
+    // MARK: - Reading
+
+    private func look() async {
+        guard let running = supervisor.running else {
+            if isConnected { isConnected = false }
+            connected = nil
+            return
+        }
+        if connected != running { await connect(running) }
+        guard let client else { return }
+        do {
+            async let sessions = client.fetchSessions()
+            async let pending = pending(client)
+            let (newSessions, newPending) = try await (sessions, pending)
+            guard supervisor.running == running else { return }
+            take(newSessions, newPending)
+            if !isConnected {
+                isConnected = true
+                for conversation in conversations.values where holders[conversation.id, default: 0] > 0 {
+                    conversation.socket.reconnectNow()
+                }
+            }
+        } catch {
+            lost(error)
+            return
+        }
+        await lookAtModels(client)
+    }
+
+    private func connect(_ running: HelperSupervisor.Running) async {
+        guard let settings = supervisor.readSettings() else { return }
+        let config = settings.connection(port: running.port)
+        if let client {
+            await client.updateConfig(config)
+            await client.invalidateVerifiedRoutes()
+        } else {
+            client = APIClient(config: config)
+        }
+        connected = running
+        isOldHelper = false
+        overviewAt = nil
+    }
+
+    private func lost(_ error: Error) {
+        guard !error.isCancellation else { return }
+        isConnected = false
+        if case APIError.unauthorized? = error as? APIError {
+            // New secrets were made, perhaps in Terminal. They are in the settings file.
+            connected = nil
+        }
+    }
+
+    /// What waits for an answer. An old helper has no list of it, so its sessions are asked.
+    private func pending(_ client: APIClient) async throws -> PendingWork {
+        if !isOldHelper {
+            do {
+                return try await client.fetchPending()
+            } catch let error as APIError where error.statusCode == 404 {
+                isOldHelper = true
+            }
+        }
+        var approvals: [ApprovalRequest] = []
+        var questions: [UserQuestion] = []
+        for session in sessions.filter(\.isWaiting).prefix(5) {
+            guard let detail = try? await client.fetchSessionDetail(id: session.id) else { continue }
+            approvals += detail.pendingApprovals
+            questions += detail.pendingQuestions
+        }
+        return PendingWork(approvals: approvals, questions: questions)
+    }
+
+    private func take(_ new: [SessionSummary], _ pending: PendingWork) {
+        // What was there when the app started is not news.
+        if let knownPending {
+            let news = SessionNews.between(
+                old: sessions, new: new, known: knownPending,
+                approvals: pending.approvals, questions: pending.questions
+            )
+            if !news.isEmpty { onNews(news) }
+        }
+        knownPending = Set(pending.approvals.map(\.id) + pending.questions.map(\.id))
+        let open = pending.approvals.filter { !deciding.contains($0.id) }
+        if approvals != open { approvals = open }
+        if questions != pending.questions { questions = pending.questions }
+        if sessions != new { sessions = new }
+        if !hasSessions { hasSessions = true }
+        sortSessions()
+        updateKeepAwake()
+    }
+
+    private func sortSessions() {
+        let sorted = SessionGroups(sessions)
+        if groups != sorted { groups = sorted }
+    }
+
+    func updateKeepAwake() {
+        // One that waits for you does nothing meanwhile, so the Mac may sleep.
+        keepAwake.update(preferences.keepsAwake && sessions.contains { $0.isActive && !$0.isWaiting })
+    }
+
+    /// Models, memory and phones change slowly and cost LM Studio a question each time.
+    private func lookAtModels(_ client: APIClient) async {
+        if loading != nil, !isOldHelper {
+            let new = try? await client.fetchLoading()
+            if new == nil { overviewAt = nil }
+            if new != nil || !isLoadingHere { loading = new }
+        }
+        let limit: Double = visibleWindows > 0 ? 10 : 60
+        if let overviewAt, ContinuousClock.now - overviewAt < .seconds(limit) { return }
+        overviewAt = .now
+        async let status = client.fetchStatus()
+        async let models = client.fetchModels()
+        if let new = try? await status, new != self.status { self.status = new }
+        if let new = try? await models, new != self.models { self.models = new }
+        guard !isOldHelper else { return }
+        async let settings = client.fetchHelperSettings()
+        async let phones = client.fetchPhones()
+        async let loading = client.fetchLoading()
+        if let new = try? await settings, new != self.settings { self.settings = new }
+        if let new = try? await phones, new != self.phones { self.phones = new }
+        if let new = try? await loading, new != self.loading { self.loading = new }
+    }
+
+    func lookForPhones() async {
+        guard let client, !isOldHelper, let new = try? await client.fetchPhones(), new != phones else { return }
+        phones = new
+    }
+
+    // MARK: - Words and values for the views
+
+    func session(_ id: String) -> SessionSummary? { sessions.first { $0.id == id } }
+
+    func approval(for id: String) -> ApprovalRequest? { approvals.first { $0.sessionID == id } }
+
+    func question(for id: String) -> UserQuestion? { questions.first { $0.sessionID == id } }
+
+    func modelName(_ id: String) -> String { models.first { $0.id == id }?.displayName ?? PathWords.name(id) }
+
+    var loadedModel: ModelInfo? {
+        models.first(where: \.loaded) ?? models.first { status?.loadedModels.contains($0.id) == true }
+    }
+
+    var memory: MemoryShare? { MemoryShare(status: status, models: models) }
+
+    var modelServer: ModelServer {
+        ModelServer.read(status: status, models: models, address: settings?.lmStudioURL, isInstalled: LMStudio.app != nil)
+    }
+
+    /// The model for a new session: the loaded one, the one used last, the first that fits.
+    var suggestedModel: String? {
+        let known = Set(models.map(\.id))
+        let candidates = [loadedModel?.id, groups.all.first?.modelID, settings?.defaultModel].compactMap { $0 }
+        return candidates.first(where: known.contains)
+            ?? (models.first(where: \.fitsInMemory) ?? models.first)?.id
+    }
+
+    /// Folders to choose from: the last used first, then those of earlier sessions.
+    var folders: [String] {
+        var seen = Set<String>()
+        let all = preferences.recentFolders + sessions.sorted { $0.updatedAt > $1.updatedAt }.map(\.workspacePath)
+        return all.filter { seen.insert($0).inserted }
+    }
+
+    var suggestedFolder: String? { folders.first }
+
+    /// Which sessions work on something, for the question before quitting.
+    var busySessions: [SessionSummary] { sessions.filter { $0.isActive || $0.isWaiting } }
+
+    // MARK: - Open conversations
+
+    func conversation(_ id: String) -> Conversation? {
+        if let conversation = conversations[id] { return conversation }
+        guard let client else { return nil }
+        let conversation = Conversation(id: id, client: client, startedAt: session(id)?.startedAt)
+        conversations[id] = conversation
+        return conversation
+    }
+
+    /// A window shows it from now on.
+    func hold(_ conversation: Conversation) {
+        holders[conversation.id, default: 0] += 1
+        let socket = conversation.socket
+        // Disconnecting takes these away, so they are set again each time.
+        socket.onTurnCompleted = { [weak self] _, _ in self?.refresh() }
+        socket.onPendingApprovalsChanged = { [weak self] _ in self?.refresh() }
+        socket.onPendingQuestionsChanged = { [weak self] _ in self?.refresh() }
+        socket.onModelLoaded = { [weak self] _ in self?.refresh(all: true) }
+        socket.start()
+    }
+
+    /// No longer. The connection goes a little later, since people switch back and forth.
+    func letGo(_ conversation: Conversation) {
+        holders[conversation.id, default: 1] -= 1
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, self.holders[conversation.id, default: 0] <= 0,
+                  self.conversations[conversation.id] === conversation else { return }
+            if conversation.hasDraft {
+                conversation.socket.disconnect()
+            } else {
+                self.drop(conversation.id)
+            }
+        }
+    }
+
+    private func drop(_ id: String) {
+        conversations.removeValue(forKey: id)?.socket.disconnect()
+        holders[id] = nil
+    }
+
+    // MARK: - Sessions
+
+    /// Starts a session and sends its first message. `nil` when it did not work, with the
+    /// reason in `problem`.
+    func startSession(_ new: NewSession) async -> String? {
+        problem = nil
+        guard let client, isConnected else {
+            problem = "Hypergravity is still starting. Try again in a moment."
+            return nil
+        }
+        guard let folder = new.folder ?? suggestedFolder else {
+            problem = "Choose a folder first."
+            return nil
+        }
+        guard let model = new.modelID ?? suggestedModel else {
+            problem = "There is no model to work with yet."
+            return nil
+        }
+        do {
+            let session = try await client.createSession(CreateSessionRequest(
+                title: nil,
+                workspacePath: folder,
+                modelID: model,
+                reasoningEffort: new.effort,
+                agentMode: new.mode,
+                sandboxPolicy: new.sandbox,
+                contextLength: new.contextLength,
+                autoApprove: new.approvesAll
+            ))
+            preferences.used(folder: folder)
+            preferences.lastMode = new.mode == .auto ? .agent : new.mode
+            replace(session)
+            if let conversation = conversation(session.id) {
+                hold(conversation)
+                conversation.draft = new.text
+                conversation.pictures = new.pictures
+                await conversation.send()
+                letGo(conversation)
+            }
+            refresh()
+            return session.id
+        } catch {
+            say(error)
+            return nil
+        }
+    }
+
+    func update(_ id: String, _ change: UpdateSessionRequest) async {
+        await attempt { client in self.replace(try await client.updateSession(id: id, request: change)) }
+    }
+
+    func delete(_ id: String) async {
+        await attempt { client in
+            _ = try await client.deleteSession(id: id)
+            self.sessions.removeAll { $0.id == id }
+            self.sortSessions()
+            self.drop(id)
+        }
+    }
+
+    private func replace(_ session: SessionSummary) {
+        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+            sessions[index] = session
+        } else {
+            sessions.insert(session, at: 0)
+        }
+        sortSessions()
+    }
+
+    /// Decides through the open conversation if there is one, so it shows the outcome at once.
+    @discardableResult
+    func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision) async -> Bool {
+        guard deciding.insert(approval.id).inserted else { return false }
+        defer { deciding.remove(approval.id) }
+        if let conversation = conversations[approval.sessionID], conversation.socket.connectionState.isConnected {
+            guard await conversation.socket.sendApproval(approvalID: approval.id, decision: decision) else {
+                refresh()
+                return false
+            }
+        } else {
+            do {
+                guard let client else { return false }
+                _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
+            } catch {
+                say(error)
+                refresh()
+                return false
+            }
+        }
+        approvals.removeAll { $0.id == approval.id }
+        refresh()
+        return true
+    }
+
+    // MARK: - Models
+
+    @ObservationIgnored private var isLoadingHere = false
+
+    func load(_ model: String, contextLength: Int) async {
+        guard let client, loading == nil else { return }
+        problem = nil
+        isLoadingHere = true
+        loading = ModelLoading(modelID: model, progress: 0)
+        refresh()
+        do {
+            _ = try await client.loadModel(modelID: model, contextLength: contextLength)
+        } catch {
+            // Stopping it is an answer, not a mistake.
+            if !error.localizedDescription.contains("Loading was stopped") { say(error) }
+        }
+        isLoadingHere = false
+        loading = nil
+        refresh(all: true)
+    }
+
+    func cancelLoading() async {
+        await attempt { try await $0.cancelLoading() }
+    }
+
+    func unloadModels() async {
+        await attempt { _ = try await $0.unloadModels() }
+        refresh(all: true)
+    }
+
+    /// Asks the helper to start LM Studio's server, or opens the app when that is not enough.
+    func startLMStudio() async {
+        guard LMStudio.app != nil else {
+            LMStudio.open()
+            return
+        }
+        isStartingLMStudio = true
+        defer { isStartingLMStudio = false }
+        var answer: LMStudioStart?
+        if let client, !isOldHelper { answer = try? await client.startLMStudio() }
+        switch answer {
+        case .running, .started: break
+        case .remote, .missing, .failed, nil: LMStudio.open()
+        }
+        refresh(all: true)
+    }
+
+    // MARK: - Settings and pairing
+
+    func change(_ change: HelperSettingsChange) async {
+        await attempt { self.settings = try await $0.changeHelperSettings(change) }
+        refresh(all: true)
+    }
+
+    func pairingLink() async -> String? {
+        guard let client, let saved = supervisor.readSettings(),
+              let addresses = try? await client.fetchPairingAddresses() else { return nil }
+        return PairingLink.make(addresses, saved)
+    }
+
+    /// Every paired phone has to be paired again afterwards.
+    func makeNewCode() async -> Bool {
+        guard let client else { return false }
+        do {
+            try await client.makeNewPairingCode()
+        } catch {
+            say(error)
+            return false
+        }
+        phones = []
+        connected = nil
+        isConnected = false
+        refresh()
+        return true
+    }
+
+    // MARK: - Problems
+
+    private func attempt(_ work: (APIClient) async throws -> Void) async {
+        guard let client else { return }
+        do {
+            try await work(client)
+            problem = nil
+        } catch {
+            say(error)
+        }
+    }
+
+    private func say(_ error: Error) {
+        guard !error.isCancellation else { return }
+        if case let APIError.serverError(_, message)? = error as? APIError, !message.isEmpty {
+            problem = message
+        } else {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+/// The choices for a session that is not there yet.
+struct NewSession: Equatable {
+    var text = ""
+    var pictures: [String] = []
+    /// `nil` for the suggested one.
+    var folder: String?
+    var modelID: String?
+    var mode: AgentMode = .agent
+    var effort: ReasoningEffort = .medium
+    var sandbox: SandboxPolicy = .workspace
+    var contextLength = ContextLengthOption.k32.rawValue
+    var approvesAll = false
+
+    var isReady: Bool { !pictures.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
