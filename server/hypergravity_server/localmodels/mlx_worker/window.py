@@ -7,13 +7,12 @@ from typing import Any
 import mlx.core as mx
 from mlx_vlm.models.cache import RotatingKVCache
 
+from .attention import few_rows, fits
+
 # How far a conversation can always go back without a copy.
 BACK = 256
 # Room for single steps, until everything moves to the front of a new buffer.
 _ROOM = 768
-
-
-_attention = mx.fast.scaled_dot_product_attention
 
 
 class _Band:
@@ -23,16 +22,23 @@ class _Band:
     window = 0
 
 
-def _with_window(*of: Any, mask: Any = None, **more: Any) -> mx.array:
-    if mask is not None and mask is _Band.mask:
-        return _attention(*of, mask="causal", window_size=_Band.window, **more)
-    return _attention(*of, mask=mask, **more)
+_usual = mx.fast.scaled_dot_product_attention
+
+
+def _attention(q: mx.array, k: Any, v: Any, *, scale: float, mask: Any = None, **more: Any) -> mx.array:
+    window = _Band.window if mask is not None and mask is _Band.mask else 0
+    if (window or mask is None or isinstance(mask, str)) and more.get("sinks") is None and fits(q, k, v, window=window > 0):
+        return few_rows(q, k, v, scale, causal=mask is not None, window=window)
+    if window:
+        return _usual(q, k, v, scale=scale, mask="causal", window_size=window, **more)
+    return _usual(q, k, v, scale=scale, mask=mask, **more)
 
 
 def teach_attention() -> None:
     """The families hand a window to MLX as an array of yes and no, and that takes the long way.
-    MLX has a quick one when it is only told how long the window is."""
-    mx.fast.scaled_dot_product_attention = _with_window
+    There is a quicker one for whoever knows that it is a window."""
+    if mx.default_device() == mx.gpu:
+        mx.fast.scaled_dot_product_attention = _attention
 
 
 class Window(RotatingKVCache):

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 
+from . import muse
 from .helper import Helper
 from .state import State
 from .window import teach_attention
@@ -84,6 +85,8 @@ class Machine:
         holder = next(part for part in (self.words, self.words.get("model"), self.words.get("backbone")) if part and "layers" in part)
         self.watch = _Watch(len(holder["layers"]))
         holder["layers"] = [_Layer(layer, n, self.watch) for n, layer in enumerate(holder["layers"])]
+        if muse.fits(holder):
+            self.words.model = muse.QuickMuse(holder)
         self.helper: Helper | None = None
 
     def add_helper(self, folder: Path) -> None:
