@@ -103,6 +103,8 @@ struct ChangeResult: Sendable {
     var isOldCopy = false
     /// True when the later commit says in its message that it takes something back.
     var isAnnounced = false
+    /// True when that commit is a revert, so the lines are gone although they had arrived.
+    var isTakenBack = false
 }
 
 /// Added and removed lines that stand together.

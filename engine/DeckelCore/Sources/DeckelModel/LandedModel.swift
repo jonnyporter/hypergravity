@@ -198,11 +198,17 @@ public struct LandedFinding: Identifiable, Codable, Sendable, Hashable {
     public var laterCommit: LandedCommit?
     /// Other places that hold the same change.
     public var alsoIn: [String]
+    /// It had arrived, and the later commit is a revert.
+    public var isTakenBack: Bool?
+
+    /// The target does not have it any more, or never had it.
+    public var isGone: Bool { status == .missing || isTakenBack == true }
 
     public init(
         id: String, status: LandedStatus, sourceID: String, sourceName: String, agent: AgentKind?, worktreePath: String?,
         path: String, kind: LandedChangeKind, header: String, lines: [LandedLine], omittedLines: Int, reason: String,
-        lastSeen: String, lastSeenCommit: LandedCommit?, laterCommit: LandedCommit?, alsoIn: [String] = [], count: Int = 0
+        lastSeen: String, lastSeenCommit: LandedCommit?, laterCommit: LandedCommit?, alsoIn: [String] = [], count: Int = 0,
+        isTakenBack: Bool? = nil
     ) {
         self.id = id
         self.status = status
@@ -221,6 +227,7 @@ public struct LandedFinding: Identifiable, Codable, Sendable, Hashable {
         self.lastSeenCommit = lastSeenCommit
         self.laterCommit = laterCommit
         self.alsoIn = alsoIn
+        self.isTakenBack = isTakenBack
     }
 }
 

@@ -129,14 +129,15 @@ private extension WorkPiece {
         case .targetCommits: (kind, branch) = (.direct, target)
         }
 
+        let missing = findings.filter(\.isGone)
         let stage: Stage = switch source.status {
         case .missing: .lost
+        case .changedLater where !missing.isEmpty: .lost
         case .uncommitted: source.counts.neverMerged > 0 ? .committed : .working
         case .neverMerged: .committed
         case .unclear: .unclear
         case .changedLater, .landed: .landed
         }
-        let missing = findings.filter { $0.status == .missing }
         self.init(
             id: source.id, kind: kind, title: title, branch: branch, folder: source.worktreePath,
             agent: source.agent ?? branch.flatMap(WorkTitle.agent(ofBranch:)), stage: stage,

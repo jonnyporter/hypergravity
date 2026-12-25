@@ -56,8 +56,12 @@ extension LandedRun {
                 result.later = worst.commit
                 result.isOldCopy = worst.isOldCopy
                 result.isAnnounced = worst.isAnnounced
+                result.isTakenBack = worst.isAnnounced && worst.commit.map(Self.isRevert) == true
                 for (lost, verdict) in zip(item.lost, settled) where !lost.isDeletion {
-                    result.changed += verdict.status == .changedLater ? lost.lines.count : verdict.only.map { lost.lines.count - $0.count } ?? 0
+                    // With all lines that say something, the empty ones between them have changed as well.
+                    let isWhole = lost.lines.count == lost.group.added.count(where: \.isSignificant)
+                    let count = verdict.only.map { lost.lines.count - $0.count } ?? (verdict.status == .changedLater ? lost.lines.count : 0)
+                    result.changed += isWhole && count == lost.lines.count ? lost.group.added.count : count
                 }
                 if result.status == .missing, DiffParser.isLockfile(path: item.result.path) {
                     result.status = .unclear
@@ -352,6 +356,12 @@ extension LandedRun {
         if file.isDeletedFile {
             return Verdict(status: .changedLater, reason: "Commit \(commit.title) deleted this file.", commit: commit)
         }
+        // Whoever made a commit on top of the finished work knew it. So this was wanted, whatever the message says.
+        if try await git.run(["merge-base", "--is-ancestor", segment.tip, commit.oid]).succeeded {
+            return Verdict(
+                status: .changedLater, reason: "Commit \(commit.title) \(replacement.isEmpty ? "removed" : "replaced") these lines.", commit: commit
+            )
+        }
         if replacement.isEmpty {
             return Verdict(status: .unclear, reason: "Commit \(commit.title) removed these lines and does not say why.", commit: commit)
         }
@@ -472,6 +482,11 @@ extension LandedRun {
         // Skips prefixes such as "fix(ui): ".
         let plain = subject.replacing(/^[a-z]+(\([^)]*\))?!?:\s*/, with: "")
         return ["remove ", "removes ", "removed ", "delete ", "deletes ", "drop ", "drops ", "get rid of "].contains { plain.hasPrefix($0) }
+    }
+
+    /// The commit undoes another one as a whole, and does not just mention that.
+    static func isRevert(_ commit: HistoryCommit) -> Bool {
+        commit.body.contains("This reverts commit") || commit.subject.lowercased().hasPrefix("revert")
     }
 
     /// Another branch whose version of the file replaced this one, although that branch never saw this work.

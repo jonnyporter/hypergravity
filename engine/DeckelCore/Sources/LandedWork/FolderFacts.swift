@@ -331,7 +331,7 @@ extension LandedSurvey {
             }
 
             // A branch goes on after part of it was brought in. What never arrived is simply still open.
-            func isLost(_ change: ChangeResult) -> Bool { change.status == .missing && (isInside || change.later != nil) }
+            func isLost(_ change: ChangeResult) -> Bool { change.isTakenBack || (change.status == .missing && (isInside || change.later != nil)) }
             let lost = changes.filter(isLost)
             let open = changes.filter { !isLost($0) && $0.status.isOutstanding }
             if !lost.isEmpty {
@@ -349,7 +349,7 @@ extension LandedSurvey {
             }
             let worst = perCommit.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
             result.lostIn = lost.first { $0.later?.oid == worst && worst != nil }?.later?.summary
-            result.changed = changes.reduce(0) { $0 + $1.changed }
+            result.changed = changes.reduce(0) { $0 + ($1.isTakenBack ? 0 : $1.changed) }
             let ordered = lost + open + changes.filter { $0.status == .unclear || $0.status == .changedLater }
             result.findings = ordered.enumerated().map { finding($1, source: source, place: source.name, number: $0) }
         } catch LandedStop.timeLimit {
