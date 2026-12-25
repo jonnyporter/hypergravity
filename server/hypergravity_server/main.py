@@ -26,7 +26,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
-from . import __version__
+from . import __version__, words
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
 from .agents import LOCAL_AGENT
 from .agents_api import register_agent_routes
@@ -753,17 +753,20 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found")
         request.app.state.work.forget(session_id)
         kept: str | None = None
+        note: str | None = None
         try:
             if session.copy_of and is_our_copy(session.workspace_path):
                 await agent.closed()
                 if reason := await why_keep_copy(session.workspace_path):
                     kept = f"Its copy stays in {session.workspace_path}, because {reason}."
-                elif not await remove_copy(session.workspace_path):
+                elif (removed := await remove_copy(session.workspace_path)) is None:
                     kept = f"Its copy stays in {session.workspace_path}."
+                elif removed.only_there:
+                    note = words.copy_in_trash(removed.only_there)
             await forget_snapshots(session.copy_of or session.workspace_path, session_id)
         except (GitProblem, OSError):
             pass  # The session is gone, which is what was asked for.
-        return {"deleted": True, "kept": kept} if kept else {"deleted": True}
+        return {"deleted": True, **({"kept": kept} if kept else {}), **({"note": note} if note else {})}
 
     @app.get(
         "/api/sessions/{session_id}/changes", dependencies=[Depends(require_auth)]

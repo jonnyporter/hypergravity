@@ -44,10 +44,32 @@ _IS_ELSEWHERE = 0x40000000
 _restoring = asyncio.Lock()
 # How large a folder without Git may be, and what is not kept of it.
 _MOST_KEPT_FILES, _MOST_KEPT_BYTES = 20_000, 500 * 1024 * 1024
-_NOT_KEPT = {
-    ".DS_Store", ".build", ".hypergravity", ".mypy_cache", ".pytest_cache", ".venv", "DerivedData", "__pycache__",
-    "node_modules", "venv",
+
+# What tools fill, and fill again when it is needed: packages, builds and caches. This is the one list of
+# it. It is not kept for the way back, and it is deleted with a copy that is taken away.
+_MADE_AGAIN = {
+    ".build", ".cache", ".dart_tool", ".gradle", ".mypy_cache", ".next", ".nox", ".nuxt", ".parcel-cache", ".pytest_cache",
+    ".ruff_cache", ".svelte-kit", ".swiftpm", ".tox", ".turbo", ".venv", "DerivedData", "Pods", "__pycache__", "node_modules", "venv",
 }  # fmt: skip
+# Other things have these names too, so a file next to the folder has to say which tool fills it.
+_BUILT_FROM = {
+    "build": ("CMakeLists.txt", "build.gradle", "build.gradle.kts", "package.json", "pubspec.yaml", "pyproject.toml", "setup.py"),
+    "dist": ("package.json", "pyproject.toml", "setup.py"),
+    "out": ("package.json",),
+    "target": ("Cargo.toml", "pom.xml"),
+}
+_FILES_MADE_AGAIN = re.compile(r"(\.DS_Store|\.coverage|\.eslintcache|.*\.(pyc|tsbuildinfo))")
+_NOT_KEPT = _MADE_AGAIN | {".DS_Store", ".hypergravity"}
+# So much is compared with the project before a copy is taken away. With more in it, it goes to the Trash.
+_MOST_COMPARED_FILES, _MOST_COMPARED_BYTES = 2_000, 16 * 1024 * 1024
+_TRASH = "/usr/bin/trash"
+# The same for macOS 14, which does not have that program.
+_TRASH_BEFORE = """
+ObjC.import("Foundation")
+function run(paths) {
+    if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(paths[0]), null, null)) throw "It stays"
+}
+"""
 
 
 class PullRequest(BaseModel):
@@ -374,23 +396,67 @@ def _same_file(here: Path, there: Path) -> bool:
         return not b.read(1)
 
 
-async def only_in_copy(folder: str, project: str) -> str | None:
-    """The first ignored file that would be gone with the copy."""
-    root = await _do(folder, "rev-parse", "--show-toplevel")
-    code, told, err = await _run(["git", "ls-files", "--others", "--ignored", "--exclude-standard", "-z"], root)
-    if code or err:
-        raise GitProblem(in_words(err))
+def _is_made_again(folder: Path) -> bool:
+    if folder.name in _MADE_AGAIN or (folder / "CACHEDIR.TAG").is_file():
+        return True
+    if not any((folder.parent / file).is_file() for file in _BUILT_FROM.get(folder.name, ())):
+        return False
+    # No tool makes keys or settings, so somebody has put them there.
+    return not any(_LOOKS_SECRET.search(name) or ".local" in name for _, _, names in os.walk(folder) for name in names)
 
-    def look() -> str | None:
-        for path in filter(None, told.split("\0")):
-            try:
-                if not _same_file(Path(root) / path, Path(project) / path):
-                    return path
-            except OSError:
-                return path
-        return None
 
-    return await asyncio.to_thread(look)
+def _only_here(root: Path, project: Path, ignored: list[str]) -> tuple[str | None, list[Path]]:
+    """The first file that no tool makes again and that the project does not have in the same form, and
+    the folders of tools. Large folders are not read, they count as such a file."""
+    found: str | None = None
+    made: list[Path] = []
+    files, size = _MOST_COMPARED_FILES, _MOST_COMPARED_BYTES
+    left = [root / path.rstrip("/") for path in sorted(ignored, reverse=True)]
+    while left:
+        place = left.pop()
+        path = place.relative_to(root)
+        if any(part in _MADE_AGAIN for part in path.parts[:-1]):
+            continue
+        try:
+            if place.is_dir() and not place.is_symlink():
+                if _is_made_again(place):
+                    made.append(place)
+                elif files > 0:
+                    left += sorted(place.iterdir(), reverse=True)
+                else:
+                    found = found or str(path)
+            elif found is None and not _FILES_MADE_AGAIN.fullmatch(place.name):
+                files, size = files - 1, size - place.lstat().st_size
+                if files < 0 or size < 0 or not _same_file(place, project / path):
+                    found = str(path)
+            else:
+                files -= 1
+        except OSError:
+            found = found or str(path)
+    return found, made
+
+
+async def holds_repositories(folder: str) -> bool:
+    """Even a clean repository inside of it can have branches and files that are nowhere else."""
+    entries = await _do(folder, "ls-files", "--stage", "-z")
+    for entry in entries.split("\0"):
+        if entry.startswith("160000 "):
+            place = Path(folder) / entry.split("\t", 1)[1]
+            if place.is_symlink() or (place.is_dir() and any(place.iterdir())):
+                return True
+    return False
+
+
+async def _to_trash(path: str) -> bool:
+    """A person can take it out again there. Tests have a folder of their own for it."""
+    if folder := os.environ.get("HYPERGRAVITY_TRASH"):
+        await asyncio.to_thread(shutil.move, path, folder)
+        return True
+    command = [_TRASH, path]
+    if not os.access(_TRASH, os.X_OK):
+        command = ["/usr/bin/osascript", "-l", "JavaScript", "-e", _TRASH_BEFORE, path]
+    code, _, _ = await _run(command, Path(path).parent, limit=120)
+    return code == 0 and not os.path.lexists(path)
 
 
 async def make_copy(folder: str, session_id: str) -> str:
@@ -472,31 +538,47 @@ async def why_keep_copy(folder: str) -> str | None:
     return None if alone == "0" else "it has commits that are nowhere else"
 
 
-async def remove_copy(folder: str, *, has_landed: bool = False) -> bool:
-    """Only if nothing is lost with it. The branch stays when it has commits of its own, also when what
-    is in them was merged in another way."""
+class Removed(BaseModel):
+    """What became of a copy."""
+
+    # A file that Git ignores was only there. So the rest of the copy is in the Trash.
+    only_there: str | None = None
+
+
+async def remove_copy(folder: str, *, has_landed: bool = False) -> Removed | None:
+    """Only if nothing is lost with it, otherwise `None`. The branch stays when it has commits of its
+    own, also when what is in them was merged in another way."""
     if not is_our_copy(folder) or not Path(folder).is_dir():
-        return False
+        return None
     if not has_landed and await why_keep_copy(folder):
-        return False
+        return None
     root = await _do(folder, "rev-parse", "--show-toplevel")
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    # Even a clean repository can hold local branches and ignored files.
-    entries = await _do(root, "ls-files", "--stage", "-z")
-    for entry in entries.split("\0"):
-        if entry.startswith("160000 "):
-            place = Path(root) / entry.split("\t", 1)[1]
-            if place.is_symlink() or (place.is_dir() and any(place.iterdir())):
-                return False
-    if await only_in_copy(root, str(Path(common).parent)):
-        return False
-    # Without force, so git itself refuses if something was written in the meantime.
-    if await _ask(common, "worktree", "remove", root) is None:
-        return False
+    if await holds_repositories(root):
+        return None
+    code, ignored, err = await _run(
+        ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], root
+    )
+    if code or err:
+        raise GitProblem(in_words(err))
+    only_there, made = await asyncio.to_thread(
+        _only_here, Path(root), Path(common).parent, list(filter(None, ignored.split("\0")))
+    )
+    if only_there is not None:
+        if await _ask(root, "status", "--porcelain", "--ignore-submodules=none") != "":
+            return None
+        for place in made:
+            await asyncio.to_thread(shutil.rmtree, place, ignore_errors=True)
+        if not await _to_trash(root):
+            return None
+    # Without force, so git itself refuses if something was written in the meantime. If the folder is in the
+    # Trash already, this only takes the entry out of the list of folders.
+    if await _ask(common, "worktree", "remove", root) is None and only_there is None:
+        return None
     if branch and branch.startswith(f"{_BRANCHES}/"):
         await _ask(common, "branch", "--delete", branch)
-    return True
+    return Removed(only_there=only_there)
 
 
 # The way back

@@ -108,7 +108,7 @@ struct PieceAnswer: Encodable, Sendable {
         (id, folder, state) = (source.id, source.worktreePath.map(realPath), detail.arrival.state)
         branch = [.worktree, .branch].contains(source.kind) ? detail.facts?.branch ?? (source.id.hasPrefix("branch:") ? source.name : nil) : nil
         commits = detail.commits.map { CommitAnswer($0.commit, added: $0.additions, removed: $0.deletions) }
-        lost = detail.arrival.findings.filter { $0.status == .missing }.map(Lost.init)
+        lost = detail.arrival.findings.filter(\.isGone).map(Lost.init)
         landedBy = detail.arrival.arrivedWith.map { CommitAnswer($0) }
         if let facts = detail.facts {
             (clash, files, openFiles, behind) = (facts.clash, facts.files.count, facts.openFiles, facts.behind)

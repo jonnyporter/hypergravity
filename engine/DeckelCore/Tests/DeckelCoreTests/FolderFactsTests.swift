@@ -141,6 +141,41 @@ struct FolderFactsTests {
         #expect(later.state == .arrived && later.lines == 10 && later.changed == 1)
     }
 
+    @Test("Once in main it stays there, unless a merge drops it or a commit takes it back")
+    func proven() async throws {
+        let setup = try Setup("""
+        agent agent-a; \(LandedScenario.addDiscount); commit 'Add discount'; \(LandedScenario.addRefund); commit 'Add refund'
+        main; merge agent-a; git branch before
+        """)
+        defer { setup.fixture.cleanup() }
+        let piece = "worktree:\(setup.path("agent-a"))"
+        // Whoever changes it on top of that has seen it, also with a message that says nothing.
+        for change in ["rm src/refund.py", "print -r -- 'x = 1' > src/refund.py", "git show before~1:src/cart.py > src/cart.py; rm src/refund.py; print y > y.txt"] {
+            for message in ["wip", "Prepare the release of next week"] where !change.contains("cart") || message == "Prepare the release of next week" {
+                try setup.run("git reset -q --hard before; \(change); commit '\(message)'")
+                let arrival = try await setup.facts().arrival
+                if change.contains("cart") {
+                    // A file that is written back as it was before the work is an old copy, and nobody says so.
+                    #expect(arrival.state == .lost && arrival.changed == 6, "\(arrival)")
+                } else {
+                    #expect(arrival.state == .arrived && arrival.missing == 0 && arrival.changed == 6, "\(change), \(message): \(arrival)")
+                }
+            }
+        }
+        try setup.run("git reset -q --hard before; git revert --no-edit -m 1 HEAD >/dev/null")
+        let reverted = try await setup.facts().arrival
+        #expect(reverted.state == .lost && reverted.missing == 8 && reverted.changed == 0)
+        #expect(reverted.lostIn?.subject.hasPrefix("Revert") == true)
+        #expect(try await setup.piece(piece).arrival.findings.filter(\.isGone).count == 2)
+        let picture = try await setup.coordinator.picture(of: setup.path("agent-a"))
+        let whole = try #require(picture.pieces.first { $0.id == piece })
+        #expect(whole.stage == .lost && whole.lostLines == 8 && whole.lostFiles == 2)
+        // Taken back, and then wanted after all.
+        try setup.run("git revert --no-edit HEAD >/dev/null")
+        #expect(try await setup.facts().arrival.state == .arrived)
+        #expect(try await setup.coordinator.picture(of: setup.path("agent-a")).pieces.first { $0.id == piece }?.stage == .landed)
+    }
+
     @Test("Without a merge only the start tells what the work was")
     func arrivalWithoutMerge() async throws {
         let setup = try Setup("agent agent-a; \(LandedScenario.addRefund); commit 'Add refund'; main; git merge -q --ff-only agent-a")

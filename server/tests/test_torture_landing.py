@@ -106,9 +106,9 @@ async def history(root: Path, seed: int, large: bool) -> None:
         await git_merge.put_into(str(copy), "main", tip, checked)
         assert git(repo, "rev-parse", "HEAD^2") == checked
 
-    assert await git_work.remove_copy(str(copies[0]), has_landed=True)
-    assert not await git_work.remove_copy(str(copies[1]), has_landed=True)
-    assert local.in_folder(copies[1]) and shared.in_folder(repo)
+    assert await git_work.remove_copy(str(copies[0]), has_landed=True) == git_work.Removed()
+    assert await git_work.remove_copy(str(copies[1]), has_landed=True) == git_work.Removed(only_there=local.path)
+    assert local.in_folder(Path(os.environ["HYPERGRAVITY_TRASH"]) / copies[1].name) and shared.in_folder(repo)
     assert draft.in_commit(repo, "refs/hypergravity/author/before")
     for change in writes:
         assert change.in_folder(repo) and change.in_commit(repo, "main"), (seed, change.path, change.mode)

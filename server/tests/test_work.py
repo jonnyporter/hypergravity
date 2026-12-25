@@ -182,7 +182,7 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
     ("in main, and changed there later", session(), record(facts=facts("arrived", lines=17, changed=3, open_files=0)), Now(),
      ("done", "in_main", words.in_main_and_changed(17, 3, "main"), "", [])),
     ("in main, and all of it changed later", session(), record(facts=facts("arrived", lines=2, changed=2, open_files=0)), Now(),
-     ("done", "in_main", words.all_in_main(2, "main"), "", [])),
+     ("done", "in_main", words.in_main_and_changed(2, 2, "main"), "", [])),
     # The engine has not looked again since the last step.
     ("changed one more file", session(), record(facts=facts(results=PASSED), touched=["b.py"]),
      Now(checks=[TESTS, BUILD], is_looking=True, unseen=1),
@@ -331,9 +331,10 @@ SPECIAL: dict[str, dict[str, list[Any]]] = {
     "main_changed_same_lines": {"files": GIVEN["paths"]},
     "open_changes_in": {"files": GIVEN["paths"]},
     "request_checks_failed": {"number": [214]},
-    "in_main_and_changed": {"lines": [17, 12_345], "changed": [3]},
+    "in_main_and_changed": {"lines": [17, 12_345], "changed": [3, 17]},
+    "and_in_trash": {"line": [words.all_in_main(12_345, "main")]},
     "not_landed": {"reason": [words.open_changes_in(["router.ts", "b"]), words.IN_THE_MIDDLE, words.said_nothing("npm test")]},
-    "copy_still_has": {"file": ["settings.local.json"]},
+    "copy_in_trash": {"file": ["settings.local.json"]},
     "stash_on": {"branch": ["main", None]},
     "with_command": {"command": ["hyg land"]},
     "and_more": {"command": ["hyg project --all", ""]},
@@ -538,6 +539,8 @@ def test_what_it_does() -> None:
     command = tool("run_command", '{"command": "cd /x && npm test"}')
     assert doing("running_tool", "", command, None) == words.runs("npm test")
     assert doing("running_tool", "", tool("read_file"), None) == words.reads(None)
+    assert doing("running_tool", "Running write_file...", None, None) == words.writes(None)
+    assert doing("running_tool", "Running npm test...", None, None) == f"{words.DOES['Running']} npm test"
     assert doing("running_tool", "", tool("other", '{"tool": "Notebook"}'), None) == words.uses("Notebook")
     long = doing("running_tool", "", tool("run_command", '{"command": "npm run ' + "very-" * 20 + 'long"}'), plan)
     # What is cut still ends as code, and how far it is stays.

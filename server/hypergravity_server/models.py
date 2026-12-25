@@ -75,6 +75,14 @@ class ToolCallItem(BaseModel):
     question_id: str | None = None
 
 
+class Asked(BaseModel):
+    """What a button asked the agent for. Its message is a long one that nobody has typed."""
+
+    do: Literal["fix_checks", "fix_clash", "go_on"]
+    # Only for `fix_clash`: the branch that changed the same lines.
+    branch: str | None = None
+
+
 class ChatMessage(BaseModel):
     id: str
     session_id: str
@@ -85,6 +93,8 @@ class ChatMessage(BaseModel):
     image_data_urls: list[str] = Field(default_factory=list)
     tool_calls: list[ToolCallItem] = Field(default_factory=list)
     created_at: str
+    # `None` for what somebody typed.
+    asked: Asked | None = None
 
 
 class ApprovalRequest(BaseModel):

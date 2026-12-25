@@ -152,6 +152,10 @@ class WorkRecord(BaseModel):
     request: WorkRequest | None = None
     # The files were noted before the last message.
     can_go_back: bool = True
+    # The commit of this work whose lines were all found in main.
+    proven: str | None = None
+    # Its copy was taken away, and is in the Trash because of files that were only there.
+    in_trash: bool = False
     # Files in which the agent had to bring two changes together. Both sides must not be left in them.
     sorted_out: list[str] = Field(default_factory=list)
 
@@ -523,10 +527,12 @@ def _lost(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
     known = record.facts
     if known is None or known.landed.state != "lost" or "main" not in facts:
         return None
-    return Work(
-        state="needs_you", why="lost", line=words.lines_lost(known.landed.missing, known.target or "main"),
-        next=WorkStep(do="show_lost", title=words.SHOW_LOST), **facts,
-    )  # fmt: skip
+    branch, step = known.target or "main", WorkStep(do="show_lost", title=words.SHOW_LOST)
+    line, also = words.lines_lost(known.landed.missing, branch), []
+    if known.tip == record.proven and known.ahead:
+        # The history of main was replaced by one without this work, so the same merge can be made again.
+        step, also = WorkStep(do="land", title=words.merge_into(branch)), [_beside(step)]
+    return Work(state="needs_you", why="lost", line=line, next=step, also=also, **facts)
 
 
 def _clash_with_main(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
@@ -604,10 +610,12 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
             return Work(state="done", why="in_main", line=words.merged_and_looks(branch), **given)
         if landed.state == "unclear":
             line = words.merged_but_unclear(branch)
-        elif 0 < landed.changed < landed.lines:
-            line = words.in_main_and_changed(landed.lines, landed.changed, branch)
+        elif landed.changed and landed.lines:
+            line = words.in_main_and_changed(landed.lines, min(landed.changed, landed.lines), branch)
         else:
             line = words.all_in_main(landed.lines, branch)
+        if record.in_trash and len(both := words.and_in_trash(line)) <= LONGEST:
+            line = both
         push = OtherStep(do="push", title=words.push_branch(branch))
         return Work(
             state="done", why="in_main", line=line,
@@ -624,7 +632,7 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
         land = WorkStep(do="commit", title=words.COMMIT)
     else:
         clash = next((other for other in now.others if other.kind == "lines"), None)
-        note = words.other_takes_it_in(clash.title) if clash else None
+        note = words.OTHER_TAKES_IT_IN if clash else None
         if note is None and facts.behind:
             note = words.takes_in_first(facts.behind, branch)
         land = WorkStep(do="land", title=words.merge_into(branch), note=note)

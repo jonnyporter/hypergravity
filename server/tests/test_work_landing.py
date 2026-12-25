@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Any
 
@@ -309,14 +310,51 @@ async def test_a_file_with_keys_stays_out(office: Office) -> None:
     assert work.line == words.not_landed("main", words.may_hold_secrets(".env")) and commits_on(office.repo) == ["First"]
     # Ignored by Git it does not matter for the merge, but it would be gone with the copy.
     (folder_of(session) / ".gitignore").write_text("build/\n.env\n")
-    assert (await lands(office, session)).why == "in_main"
-    with pytest.raises(StepRefused, match="env"):
-        await office.do(session, "clean_up")
-    assert (folder_of(session) / ".env").exists()
-    # The same file in the project means that nothing would be lost.
-    (office.repo / ".env").write_text("KEY=1\n")
+    line = (await lands(office, session)).line
     await office.do(session, "clean_up")
-    assert not folder_of(session).exists()
+    assert not folder_of(session).exists() and (Path(os.environ["HYPERGRAVITY_TRASH"]) / folder_of(session).name / ".env").exists()
+    work = await office.work(session)
+    assert (work.state, work.why, work.line, work.next) == ("done", "in_main", words.and_in_trash(line), None)
+
+
+async def test_once_in_main_it_stays_there(office: Office) -> None:
+    first, second = await worker(office), await worker(office, "Router", 5)
+    (folder_of(first) / "new.txt").write_text("one\ntwo\nthree\n")
+    assert (await lands(office, first)).line == words.all_in_main(4, "main")
+    # The other session brings both wishes into one line, and a commit takes a line out without saying why.
+    await office.until(second, lambda work: work.why == "clash")
+    git(folder_of(second), "commit", "-qam", "Router")
+    git(folder_of(second), "merge", "-q", "--no-commit", "-X", "ours", "main")
+    put(folder_of(second), 5, "Rate limits and the router")
+    git(folder_of(second), "commit", "-qam", "Bring both together")
+    await office.until(second, lambda work: work.why != "clash")
+    (office.repo / "new.txt").write_text("one\nthree\n")
+    git(office.repo, "commit", "-qam", "wip")
+
+    async def of_first() -> Work:
+        await office.keeper.look(first.id)
+        return await office.settled(first)
+
+    assert (await lands(office, second)).why == "in_main"
+    work = await of_first()
+    assert (work.state, work.why, work.line) == ("done", "in_main", words.in_main_and_changed(4, 2, "main"))
+
+    # Taking it back as a whole is something else.
+    before = git(office.repo, "rev-parse", "HEAD")
+    put(office.repo, 5, "line 5")
+    git(office.repo, "rm", "-q", "new.txt")
+    git(office.repo, "commit", "-qam", 'Revert "Rate limits"')
+    work = await of_first()
+    assert (work.state, work.why) == ("needs_you", "lost") and work.next and work.next.do == "show_lost"
+    git(office.repo, "reset", "-q", "--hard", before)
+    assert (await of_first()).why == "in_main"
+
+    # A history without the merge is put in the place of main.
+    git(office.repo, "reset", "-q", "--hard", git(office.repo, "log", "--format=%H", "--reverse").splitlines()[0])
+    work = await of_first()
+    assert (work.state, work.why, work.line) == ("needs_you", "lost", words.lines_lost(4, "main"))
+    assert work.next and (work.next.do, [step.do for step in work.also]) == ("land", ["show_lost"])
+    assert (await lands(office, first)).line == words.all_in_main(4, "main")
 
 
 async def test_from_a_shared_folder_on_a_branch(office: Office) -> None:
@@ -383,3 +421,15 @@ def test_the_routes(client: TestClient, tmp_path: Path) -> None:
         answer = client.post(f"{place}/{path}", json={})
         assert answer.status_code == 409 and answer.json()["work"]["state"] == "done"
     assert client.delete(f"{place}/land").json()["why"] == "new"
+
+
+async def test_nothing_else_is_said_before_the_clash(office: Office) -> None:
+    session = await worker(office)
+    put(office.repo, 5, "Written by hand")
+    git(office.repo, "commit", "-qam", "By hand")
+    events = office.desk.seen.events
+    events.clear()
+    await office.do(session, "land")
+    await office.heard("clash")
+    said = [event["work"]["why"] for event in events if event["type"] == "work_updated"]
+    assert said[0] == "landing" and said[-1] == "clash" and set(said) == {"landing", "clash"}

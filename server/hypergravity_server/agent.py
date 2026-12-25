@@ -21,6 +21,7 @@ from .db import Database, utc_now
 from .git_work import GitProblem, name_copy, take_snapshot
 from .lmstudio import AccumulatedToolCall, LMStudioClient
 from .models import (
+    Asked,
     UNNAMED_TITLES,
     title_for,
     ApprovalRequest,
@@ -1155,6 +1156,8 @@ class AgentRunner:
         session_id: str,
         content: str,
         images: list[str] | None = None,
+        *,
+        asked: Asked | None = None,
     ) -> None:
         rt = self._rt(session_id)
         run_id = str(uuid.uuid4())
@@ -1212,6 +1215,7 @@ class AgentRunner:
                 content=content,
                 image_data_urls=cleaned_images,
                 created_at=utc_now(),
+                asked=asked,
             )
             await self.db.add_message(user_msg)
 

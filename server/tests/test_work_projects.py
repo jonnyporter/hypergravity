@@ -49,13 +49,14 @@ def serve() -> Iterator[Callable[[Path], int]]:
         process.wait()
 
 
-async def looked(office: Office, *, path: str | None = None) -> ProjectPicture:  # noqa: F811
-    """The picture once everything in it is known."""
-    end = time.monotonic() + 30
+async def looked(office: Office, *, path: str | None = None, has: Callable[[ProjectPicture], Any] = bool) -> ProjectPicture:  # noqa: F811
+    """The picture once everything in it is known. After a change the last one stands for a moment."""
+    end = time.monotonic() + 60
     while time.monotonic() < end:
         picture = await office.keeper.projects.picture(path or str(office.repo))
-        if not picture.is_looking:
+        if not picture.is_looking and has(picture):
             return picture
+        await asyncio.sleep(0.05)
     raise AssertionError("It is still looked at")
 
 
@@ -96,10 +97,12 @@ async def test_everything_in_a_project(office: Office) -> None:  # noqa: F811
     # Once it is in main, only its copy lies around. The picture is a new one after any commit.
     await office.do(limits, "land")
     await office.until(limits, lambda work: work.why == "in_main")
-    done = next(piece for piece in (await looked(office)).pieces if piece.session == limits.id)
+    picture = await looked(office, has=lambda picture: any(piece.stage == "landed" and piece.session == limits.id for piece in picture.pieces))
+    done = next(piece for piece in picture.pieces if piece.session == limits.id)
     assert (done.stage, done.note, done.lies_around, bool(done.landed_at)) == ("landed", words.PIECE_ARRIVED, True, True)
     await office.do(limits, "clean_up")
-    done = next(piece for piece in (await looked(office)).pieces if piece.session == limits.id)
+    picture = await looked(office, has=lambda picture: not any(piece.folder == limits.workspace_path for piece in picture.pieces))
+    done = next(piece for piece in picture.pieces if piece.session == limits.id)
     assert (done.kind, done.title, done.lies_around) == ("branch", "Rate limits", False)
 
     full = await office.keeper.projects.piece(str(office.repo), done.id)
@@ -115,7 +118,7 @@ async def test_which_lines_are_lost(office: Office) -> None:  # noqa: F811
     git(office.repo, "merge", "-q", "--no-ff", "--no-commit", git(folder, "symbolic-ref", "--short", "HEAD"))
     git(office.repo, "checkout", "-q", "HEAD", "--", "a.txt")
     git(office.repo, "commit", "-qm", "Merge it wrongly")
-    picture = await looked(office)
+    picture = await looked(office, has=lambda picture: picture.pieces[0].stage == "lost")
     piece = picture.pieces[0]
     assert picture.headline == words.on_their_way(1, 1, "main")
     assert (piece.session, piece.stage, piece.note) == (session.id, "lost", words.piece_is_lost(1, 1))

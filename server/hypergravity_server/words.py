@@ -117,7 +117,15 @@ def all_in_main(lines: int, branch: str) -> Line:
 # The same, but later work has changed `changed` of these lines in main since. Nothing is wrong: they
 # all arrived, for example before another piece of work wrote both wishes into one line.
 def in_main_and_changed(lines: int, changed: int, branch: str) -> Line:
+    if changed == lines:
+        return f"It is in {branch}, and all of it changed later"
     return f"{lines - changed} of {lines} lines are in {branch}, {changed} changed later"
+
+
+# Added to one of the two lines above once its copy was taken away, and only when Git ignores a file
+# there that the project does not have, such as .env. Then the copy is in the Trash and not deleted.
+def and_in_trash(line: Line) -> Line:
+    return f"{line}. Its copy is in the Trash"
 
 
 # --- its pull request on GitHub. `number` is its number there. Nothing is open on this Mac any more:
@@ -181,10 +189,11 @@ def merged_but_unclear(branch: str) -> Line:
 # ------------------------------------------------------------ it needs a person
 
 
-# It was merged, but some lines it added are not in main, for example because a clash was sorted out
-# wrongly. The most serious line of all. The button shows the lines.
+# It was merged, but some lines it added are not in main now: a clash was sorted out wrongly, somebody
+# took the work back with a revert, or main was replaced by a history without it. The most serious line
+# of all. The button shows the lines, or merges them again where that is possible.
 def lines_lost(lines: int, branch: str) -> Line:
-    return f"{count(lines, 'line')} did not arrive in {branch}"
+    return f"{count(lines, 'line')} {'is' if lines == 1 else 'are'} missing in {branch}"
 
 
 # Main has changed the same lines as this work since it began, so the two cannot be merged without a
@@ -819,9 +828,9 @@ def takes_in_first(commits: int, branch: str) -> Note:
 
 
 # Next to "Merge into main": another session has changed the same lines and is not in main yet. This
-# one can be merged now. The other one (`title`) then has to deal with it.
-def other_takes_it_in(title: str) -> Note:
-    return f"{title} then has to take it in"
+# one can be merged now. The other one then has to deal with it. Its name can be long and stands
+# elsewhere, so it is not repeated here.
+OTHER_TAKES_IT_IN: Note = "The other one then has to take it in"
 
 
 # --------------------------------------------------------- who can work here
@@ -1048,14 +1057,18 @@ NOT_OFFERED: Sentence = "Something has changed since. Look at it again."
 NEEDS_THE_APP: Sentence = "This has to be looked at in the app."
 
 
-# The person pressed "Remove its copy". A file with keys or settings (such as .env) is only there.
-# Git ignores it, so it is not in main, and it would be gone.
-def copy_still_has(file: str) -> Sentence:
-    return f"Its copy still has {file}, which Git ignores. Move it or delete it first."
-
-
-# The same, when something was changed there at the last moment.
+# The person pressed "Remove its copy", and something was changed there at the last moment.
 COPY_STAYS: Sentence = "Its copy has changes that are not in main, so it stays."
+
+# The same, when there is another Git repository inside of the copy, for example a submodule. It can
+# have work of its own that nobody else has.
+REPOSITORY_IN_COPY: Sentence = "Its copy has another repository inside, so it stays."
+
+
+# A session was deleted, and its copy with it. Git ignores `file`, and it was only there, so the copy is
+# in the Trash and not gone.
+def copy_in_trash(file: str) -> Sentence:
+    return f"Its copy is in the Trash, because {file} was only there."
 
 
 # A check was to be run or chosen that is not in the project any more, or never was.
