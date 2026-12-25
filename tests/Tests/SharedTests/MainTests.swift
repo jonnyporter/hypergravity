@@ -66,8 +66,8 @@ struct MainTests {
     @Test func whatIsMissing() {
         #expect(MainWords(Made.work("lost")).title == Copy.Main.lost(12, "main"))
         // Nothing is announced that does not follow.
-        #expect(MainWords(Made.work("lost")).notes == [Copy.Main.lostNote])
-        #expect(MainWords(Made.work("lost"), piece: WorkPiece(lost: [.init(path: "dates.py", lines: ["a"])])).notes == [Copy.Main.lostNoteWithLines])
+        #expect(MainWords(Made.work("lost")).notes == [Copy.Main.lostNote(Made.work("lost").main?.missing ?? 0)])
+        #expect(MainWords(Made.work("lost"), piece: WorkPiece(lost: [.init(path: "dates.py", lines: ["a"])])).notes == [Copy.Main.lostNoteWithLines(Made.work("lost").main?.missing ?? 0)])
         #expect(MainWords(Made.work("in_main_unclear")).title == Copy.Main.unclear(4, "main"))
         #expect(MainWords(Made.work("looking")).title == Copy.Main.looking("main"))
     }

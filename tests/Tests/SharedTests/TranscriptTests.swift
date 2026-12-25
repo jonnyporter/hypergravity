@@ -419,9 +419,13 @@ struct PlanProgressTests {
 
         let progress = try #require(PlanProgress(steps: steps))
 
-        #expect(progress.position == 2)
-        #expect(progress.count == "2 of 2")
-        #expect(progress.title == "Plan failed to complete")
+        // How many failed is worth more than that it is at the last of them.
+        #expect(progress.title == "1 of 2 steps failed")
+        #expect(progress.count == nil)
+
+        let underWay = try #require(PlanProgress(steps: [PlanStep(title: "Step 1", status: .failed), PlanStep(title: "Step 2", status: .inProgress)]))
+        #expect(underWay.title == "Step 2")
+        #expect(underWay.count == "2 of 2")
     }
 
     @Test func focusWithoutStepsUsesTheFocusAndHasNoCount() throws {
@@ -453,6 +457,15 @@ struct ApprovalTextTests {
     @@ -0,0 +1,1 @@
     +let a = 1
     """
+
+    @Test func whatIsNotKnownIsNotWrittenAsCode() {
+        func line(_ tool: String, _ arguments: String) -> String { ApprovalText(makeApproval(toolName: tool, argumentsJSON: arguments)).line }
+        #expect(line("run_command", "{}") == "Waiting to run a command")
+        #expect(line("run_command", #"{"command":" "}"#) == "Waiting to run a command")
+        #expect(line("run_command", #"{"command":"ls"}"#) == "Waiting to run `ls`")
+        #expect(line("web_search", "{}") == "Waiting to search the web")
+        #expect(line("web_search", #"{"query":"swift 7"}"#) == "Waiting to search the web for `swift 7`")
+    }
 
     @Test func titlesMatchEditNewFileCommandAndUnknownTool() {
         let edit = ApprovalText(makeApproval(

@@ -83,7 +83,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
 
         /// "84 percent of the week used, resets on Monday"
         func words(now: Date = .now, calendar: Calendar = .current) -> String {
-            let span = name == "Week" ? "the week" : name.lowercased()
+            // "5 hours" stands alone, "Week" and "Limit" do not.
+            let span = name.first?.isNumber == true ? name.lowercased() : "the " + name.lowercased()
             var words = "\(Int((used * 100).rounded())) percent of \(span) used"
             guard let resetsAt else { return words }
             let date = Date(timeIntervalSince1970: resetsAt)
@@ -169,7 +170,15 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         switch state {
         case .ready: return nil
         case .checking: return "Checking \(name)"
-        case .missing, .signedOut, .tooOld, .problem: return detail ?? "\(name) isn’t responding."
+        case .missing, .signedOut, .tooOld, .problem:
+            if let detail, !detail.isEmpty { return detail }
+        }
+        // words: draft, all but the last
+        switch state {
+        case .missing: return "\(name) isn’t installed on your Mac."
+        case .signedOut: return "\(name) isn’t signed in on your Mac."
+        case .tooOld: return "\(name) on your Mac is too old for Hypergravity. Update it there."
+        default: return "\(name) isn’t responding."
         }
     }
 
@@ -351,10 +360,26 @@ struct GitState: Codable, Equatable, Sendable {
     /// The branch that could take what was done in the copy.
     var bringsBackInto: String? { aheadOfOriginal ?? 0 > 0 ? originalBranch : nil }
 
+    /// What comes next for the work in this folder, for a page with one filled button.
+    enum Next: Equatable, Sendable {
+        case branch, commit, push, pullRequest, nothing
+        case bringBack(into: String)
+    }
+
+    /// - Parameter isForRequest: someone wants a pull request, so whatever is missing for it comes
+    ///   first.
+    func next(hasChanges: Bool, isForRequest: Bool = false) -> Next {
+        if isForRequest, case .branch = requestNeed(hasChanges: hasChanges) { return .branch }
+        if hasChanges { return .commit }
+        if canOpenPullRequest, pullRequest == nil, aheadOfMain > 0 { return .pullRequest }
+        if unpushedWords != nil { return .push }
+        return bringsBackInto.map { Next.bringBack(into: $0) } ?? .nothing
+    }
+
     /// "2 commits are only on this Mac."
     var unpushedWords: String? {
         guard remote != nil, unpushed > 0 else { return nil }
-        return unpushed == 1 ? "1 commit is only on this Mac." : "\(unpushed) commits are only on this Mac."
+        return "\(CountWords.commits(unpushed)) \(unpushed == 1 ? "is" : "are") only on this Mac."
     }
 }
 
@@ -382,7 +407,7 @@ struct Restore: Codable, Equatable, Sendable {
         case (0, 0): return "Files already match that point. Nothing to restore."
         case (_, 0): return "Restores \(CountWords.files(back))."
         case (0, _): return "Removes \(CountWords.files(removed)) that \(removed == 1 ? "was" : "were") created later."
-        default: return "Restores \(CountWords.files(back)) and removes \(removed) that \(removed == 1 ? "was" : "were") created later."
+        default: return "Restores \(CountWords.files(back)) and removes \(CountWords.number(removed)) that \(removed == 1 ? "was" : "were") created later."
         }
     }
 
@@ -395,7 +420,7 @@ struct Restore: Codable, Equatable, Sendable {
         switch (back, removed) {
         case (_, 0): return "Restore \(CountWords.files(back))"
         case (0, _): return "Remove \(CountWords.files(removed))"
-        default: return "Restore \(back), remove \(removed)"
+        default: return "Restore \(CountWords.number(back)), remove \(CountWords.number(removed))"
         }
     }
 }

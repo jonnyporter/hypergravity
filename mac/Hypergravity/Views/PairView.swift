@@ -108,7 +108,10 @@ struct PairView: View {
         switch app.modelServer {
         case .unknown: return ("Checking for models", "One moment", false)
         case .noneLoaded where count > 0, .ready where count > 0:
-            return ("This Mac can run models", count == 1 ? "1 model ready" : "\(count) models ready", true)
+            return ("This Mac can run models", CountWords.number(count, "model ready", "models ready"), true)
+        case .noneLoaded where !app.models.isEmpty, .ready where !app.models.isEmpty:
+            // words: draft
+            return ("No model fits this Mac", "Download a smaller one in LM Studio.", false)
         case .noneLoaded, .ready, .noModels: return ("No models ready", "Download a model in LM Studio.", false)
         case .notInstalled: return ("LM Studio not installed", "Needed to run models on this Mac. You can still pair your iPhone.", false)
         case .closed: return ("LM Studio isn’t open", "Open it to run models on this Mac. You can still pair your iPhone.", false)

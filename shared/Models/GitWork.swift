@@ -115,8 +115,11 @@ final class RestoreWork: ObservableObject {
         case working
         case done(Restore)
         case undone
-        case failed(String)
+        /// What did not work, and why.
+        case failed(Attempt, String)
     }
+
+    enum Attempt: Equatable, Sendable { case looking, goingBack, undoing }
 
     @Published private(set) var phase: Phase = .looking
     private let sessionID: String
@@ -130,32 +133,61 @@ final class RestoreWork: ObservableObject {
     }
 
     func look() async {
-        await attempt { .ready(try await self.client.lookBack(sessionID: self.sessionID, messageID: self.messageID)) }
+        await attempt(.looking) { .ready(try await self.client.lookBack(sessionID: self.sessionID, messageID: self.messageID)) }
     }
 
     func goBack() async {
         phase = .working
-        await attempt { .done(try await self.client.goBack(sessionID: self.sessionID, messageID: self.messageID)) }
+        await attempt(.goingBack) { .done(try await self.client.goBack(sessionID: self.sessionID, messageID: self.messageID)) }
     }
 
     func undo() async {
         phase = .working
-        await attempt {
+        await attempt(.undoing) {
             try await self.client.goBack(sessionID: self.sessionID, messageID: "undo")
             return .undone
         }
     }
 
-    private func attempt(_ work: () async throws -> Phase) async {
+    private func attempt(_ attempt: Attempt, _ work: () async throws -> Phase) async {
         do {
             phase = try await work()
         } catch {
-            if !error.isCancellation { phase = .failed(error.localizedDescription) }
+            if !error.isCancellation { phase = .failed(attempt, error.localizedDescription) }
         }
     }
 
     /// The messages one can go back to, the latest first.
     static func messages(_ all: [ChatMessage]) -> [ChatMessage] {
         all.filter { $0.role == .user || $0.role == .steer }.suffix(12).reversed()
+    }
+}
+
+/// What the question about putting files back says, the same on both devices. The message and the
+/// files stand below it.
+struct RestoreWords: Equatable, Sendable {
+    let title: String
+    let note: String
+    /// What puts the page away. `nil` while files are being written.
+    var close: String?
+
+    init(_ phase: RestoreWork.Phase) {
+        switch phase {
+        // Nothing is asked before it is known whether there is something to ask.
+        case .looking: (title, note, close) = (Copy.Restore.name, Copy.Restore.looking, "Cancel")
+        case let .ready(restore) where restore.files.isEmpty:
+            (title, note, close) = (Copy.Restore.nothing, Copy.Restore.nothingNote, "Done")
+        case .ready: (title, note, close) = (Copy.Restore.question, Copy.Restore.before, "Cancel")
+        case .working: (title, note) = (Copy.Restore.working, Copy.Restore.workingNote)
+        case .done: (title, note, close) = (Copy.Restore.done, Copy.Restore.doneNote, "Done")
+        case .undone: (title, note, close) = (Copy.Restore.undone, Copy.Restore.undoneNote, "Done")
+        case let .failed(attempt, problem):
+            switch attempt {
+            case .looking: title = Copy.Restore.couldNotLook
+            case .goingBack: title = Copy.Restore.couldNotRestore
+            case .undoing: title = Copy.Restore.couldNotUndo
+            }
+            (note, close) = (problem, "Close")
+        }
     }
 }
