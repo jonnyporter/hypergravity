@@ -281,6 +281,34 @@ final class AppModel {
         if new.contains(where: { $0.state == .checking }) { overviewAt = nil }
     }
 
+    /// For as long as a list of them can be seen, so that it shows at once when someone has signed in
+    /// or installed one.
+    func watchAgents() async {
+        while !Task.isCancelled {
+            if let new = try? await client?.fetchAgents(inView: true) {
+                take(new)
+                guard new.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    /// Says what went wrong, if something did.
+    func signIn(to agent: String) async -> String? { await change { try await $0.signIn(agent: agent) } }
+
+    func stopSigningIn(to agent: String) async -> String? { await change { try await $0.stopSigningIn(agent: agent) } }
+
+    private func change(_ call: (APIClient) async throws -> AgentInfo) async -> String? {
+        guard let client else { return nil }
+        do {
+            let changed = try await call(client)
+            agents = agents.map { $0.id == changed.id ? changed : $0 }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     /// After someone has installed one or signed in to it.
     func lookForAgents() async {
         guard let client, let new = try? await client.fetchAgents(again: true) else { return }

@@ -1680,11 +1680,14 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     var toolCalls: [ToolCallItem]
     let createdAt: String
     var thinkingSeconds: Double? = nil
+    /// The button that wrote it. `nil` for what someone typed.
+    var asked: Asked? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
         case sessionID = "session_id"
         case role
+        case asked
         case content
         case reasoningContent = "reasoning_content"
         case imageDataURLs = "image_data_urls"
@@ -1727,6 +1730,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         toolCalls = try c.decodeIfPresent([ToolCallItem].self, forKey: .toolCalls) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         thinkingSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingSeconds)
+        asked = try? c.decodeIfPresent(Asked.self, forKey: .asked)
     }
 }
 

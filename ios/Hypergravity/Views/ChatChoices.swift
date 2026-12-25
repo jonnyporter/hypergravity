@@ -37,7 +37,7 @@ struct ChatModelsScreen: View {
         }
         .screen()
         .task { await appState.refreshModelsAndStatus() }
-        .task { await appState.lookForAgents() }
+        .task { await appState.watchAgents() }
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: context, isForSession: true) { choice in
                 if choice == .load, !model.loaded {

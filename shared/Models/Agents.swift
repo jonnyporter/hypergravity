@@ -18,6 +18,35 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     enum State: String, Codable, Sendable {
         case checking, ready, missing, problem
         case signedOut = "signed_out"
+        case tooOld = "too_old"
+    }
+
+    /// What someone has in the hand. Signing in opens a page on the Mac and shows a code on the phone.
+    enum Device: String, Codable, Sendable {
+        case mac, phone
+
+        #if os(macOS)
+        static let this = Device.mac
+        #else
+        static let this = Device.phone
+        #endif
+    }
+
+    struct Install: Codable, Equatable, Sendable {
+        var page: String?
+        var command: String?
+    }
+
+    /// Someone is signing in right now, or it did not work out.
+    struct SignIn: Codable, Equatable, Sendable {
+        /// "starting", "waiting" or "failed"
+        let state: String
+        var on: String?
+        var link: String?
+        var code: String?
+        var line: String?
+
+        var hasFailed: Bool { state == "failed" }
     }
 
     struct Model: Codable, Identifiable, Equatable, Sendable {
@@ -75,10 +104,24 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     let models: [Model]
     let defaultModel: String
     let usage: [Usage]
+    /// For Terminal: signs in, or updates it.
+    var command: String?
+    var install: Install?
+    /// Where a button can sign in. `nil` from an older helper, which does not know either.
+    var signInOn: [String]?
+    var signIn: SignIn?
+    /// The app of its maker that it is a part of, such as "ChatGPT".
+    var foundIn: String?
+    var plan: String?
+    /// What does not fit although it works, a sentence each.
+    var notes: [String] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, name, state, detail, version, models, usage
+        case id, name, state, detail, version, models, usage, command, install, plan, notes
         case defaultModel = "default_model"
+        case signInOn = "sign_in_on"
+        case signIn = "sign_in"
+        case foundIn = "found_in"
     }
 
     init(
@@ -105,6 +148,13 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         models = try c.decodeIfPresent([Model].self, forKey: .models) ?? []
         defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel) ?? Worker.anyModel
         usage = (try? c.decodeIfPresent([Usage].self, forKey: .usage)) ?? []
+        command = try? c.decodeIfPresent(String.self, forKey: .command)
+        install = try? c.decodeIfPresent(Install.self, forKey: .install)
+        signInOn = try? c.decodeIfPresent([String].self, forKey: .signInOn)
+        signIn = try? c.decodeIfPresent(SignIn.self, forKey: .signIn)
+        foundIn = try? c.decodeIfPresent(String.self, forKey: .foundIn)
+        plan = try? c.decodeIfPresent(String.self, forKey: .plan)
+        notes = (try? c.decodeIfPresent([String].self, forKey: .notes)) ?? []
     }
 
     /// Its first choice, for someone who has not chosen.
@@ -119,7 +169,42 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         switch state {
         case .ready: return nil
         case .checking: return "Looking for \(name)"
-        case .missing, .signedOut, .problem: return detail ?? "\(name) does not answer."
+        case .missing, .signedOut, .tooOld, .problem: return detail ?? "\(name) does not answer."
+        }
+    }
+
+    /// The one thing that helps.
+    enum Help: Equatable, Sendable {
+        case signIn
+        /// A command for Terminal.
+        case copy(String)
+        /// The page of its maker.
+        case get(URL)
+    }
+
+    /// Nothing where only the sentence says what to do: a command and a page to get it are for the Mac.
+    func help(on device: Device = .this) -> Help? {
+        let forTerminal = device == .mac ? command.flatMap { $0.isEmpty ? nil : Help.copy($0) } : nil
+        let page = device == .mac ? install?.page.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? Help.get($0) : nil } : nil
+        switch state {
+        case .checking, .ready, .problem: return nil
+        case .signedOut: return signInOn?.contains(device.rawValue) == true ? .signIn : forTerminal
+        case .missing: return page
+        case .tooOld: return forTerminal ?? page
+        }
+    }
+
+    /// The helper notices by itself when someone has signed in or installed it.
+    var looksByItself: Bool { signInOn != nil }
+
+    /// "Ready, Max, the one inside ChatGPT". `nil` where the problem says it.
+    var standing: String? {
+        switch state {
+        case .checking: return Copy.Agents.checking
+        case .ready:
+            let ready = plan.map { Copy.Agents.ready($0) } ?? Copy.Agents.ready
+            return foundIn.map { "\(ready), \(Copy.Agents.inside($0))" } ?? ready
+        case .signedOut, .missing, .tooOld, .problem: return nil
         }
     }
 
@@ -317,14 +402,28 @@ struct Restore: Codable, Equatable, Sendable {
 
 extension APIClient {
     /// The other agents on the Mac. None from a helper that does not know them.
-    func fetchAgents(again: Bool = false) async throws -> [AgentInfo] {
-        let query = again ? [URLQueryItem(name: "again", value: "true")] : []
+    ///
+    /// - Parameter inView: as long as a list of them can be seen. Only then the Mac looks whether
+    ///   someone has signed in somewhere else.
+    func fetchAgents(again: Bool = false, inView: Bool = false) async throws -> [AgentInfo] {
+        let query = [("again", again), ("in_view", inView)].filter(\.1).map { URLQueryItem(name: $0.0, value: "true") }
         do {
             let answer: AgentsResponse = try await send(method: "GET", path: "/api/agents", queryItems: query, timeout: 15)
             return answer.agents
         } catch let error as APIError where error.statusCode == 404 {
             return []
         }
+    }
+
+    /// Opens the page of its maker on the Mac, or brings a code for the phone.
+    func signIn(agent id: String, on device: AgentInfo.Device = .this) async throws -> AgentInfo {
+        struct Body: Encodable { let on: AgentInfo.Device }
+        return try await send(method: "POST", path: "/api/agents/\(id)/sign-in", body: Body(on: device), timeout: 40)
+    }
+
+    /// Also takes away why it did not work out.
+    func stopSigningIn(agent id: String) async throws -> AgentInfo {
+        try await send(method: "DELETE", path: "/api/agents/\(id)/sign-in", timeout: 20)
     }
 
     func fetchGit(sessionID: String, withPullRequest: Bool = false) async throws -> GitState {

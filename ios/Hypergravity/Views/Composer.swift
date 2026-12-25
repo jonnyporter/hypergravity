@@ -329,8 +329,9 @@ struct ComposerBar: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityHint("Interrupts it")
         } else if !isBareSlash {
+            // Without anything to send it stays an outline.
             Button("Send") { send(nil) }
-                .buttonStyle(.pill(main, height: 44, fillsWidth: false))
+                .buttonStyle(.pill(chat.canSend ? main : .outlined, height: 44, fillsWidth: false))
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!chat.canSend)
