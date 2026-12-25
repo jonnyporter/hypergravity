@@ -1,0 +1,267 @@
+"""The parts of the MLX program that compute, with a tiny model of random numbers.
+
+They need MLX, which the helper itself does not have. Run them with the engine's packages:
+PYTHONPATH=<engine>/lib/python3.13/site-packages python -m pytest tests/test_mlx_machine.py
+"""
+
+from __future__ import annotations
+
+import json
+import random
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+mx = pytest.importorskip("mlx.core")
+pytest.importorskip("mlx_vlm")
+
+from hypergravity_server.localmodels.mlx_worker import machine as machines  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.drafts import Costs, Guesser, Lookup  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.state import State  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.work import How  # noqa: E402
+
+WORDS = 300
+TINY: dict[str, Any] = {
+    "model_type": "muse_glimmer",
+    "image_token_id": 298, "video_token_id": 297, "out_hidden_size": 128, "projector_hidden_size": 32,
+    "text_config": {
+        "model_type": "muse_glimmer_text", "vocab_size": WORDS, "hidden_size": 64, "intermediate_size": 96,
+        "num_hidden_layers": 6, "num_attention_heads": 4, "num_key_value_heads": 2, "head_dim": 16,
+        "sliding_window": 64, "eos_token_id": 299,
+    },
+    "vision_config": {
+        "hidden_size": 32, "intermediate_size": 32, "num_attention_heads": 2, "num_hidden_layers": 1,
+        "video_compression_ratio": 4,
+    },
+}
+
+HELPER: dict[str, Any] = {
+    "architectures": ["DFlash2DraftModel"], "model_type": "qwen3", "hidden_size": 64, "intermediate_size": 96,
+    "num_hidden_layers": 2, "num_attention_heads": 4, "num_key_value_heads": 2, "head_dim": 16, "rms_norm_eps": 1e-5,
+    "rope_parameters": {"rope_theta": 500000.0, "rope_type": "default"}, "vocab_size": WORDS,
+    "max_position_embeddings": 4096, "hidden_act": "silu", "is_causal": False, "num_target_layers": 6,
+    "sliding_window": 64, "layer_types": ["sliding_attention"] * 2,
+    "dflash_config": {
+        "block_size": 8, "mask_token_id": 296, "target_layer_ids": [1, 3, 4], "conv_kernel_size": 2,
+        "conv_group_size": 16, "selector_rank": 8, "selector_top_k": 4,
+    },
+}
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    from mlx.utils import tree_flatten
+
+    mx.set_default_device(mx.cpu)
+    folder = tmp_path_factory.mktemp("tiny")
+    (folder / "config.json").write_text(json.dumps(TINY))
+    machines._open_library()
+    from mlx_vlm.models.muse_glimmer import Model, ModelConfig
+
+    mx.random.seed(7)
+    network = Model(ModelConfig.from_dict(TINY))
+    named = {name: mx.random.normal(a.shape) * (0.3 if a.ndim > 1 else 0.05) for name, a in tree_flatten(network.parameters())}
+    mx.save_safetensors(str(folder / "model.safetensors"), named, {"format": "mlx"})
+    return machines.Machine(folder, lambda share: None)
+
+
+@pytest.fixture(scope="module")
+def helped(tiny: Any, tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """The same model with a helper of random numbers, which guesses badly."""
+    from mlx.utils import tree_flatten
+    from mlx_vlm.speculative.drafters.dflash2.config import DFlash2Config
+    from mlx_vlm.speculative.drafters.dflash2.dflash2 import DFlash2DraftModel
+
+    folder = tmp_path_factory.mktemp("helper")
+    (folder / "config.json").write_text(json.dumps(HELPER))
+    network = DFlash2DraftModel(DFlash2Config.from_dict(HELPER))
+    named = {name: mx.random.normal(a.shape) * 0.3 for name, a in tree_flatten(network.parameters())}
+    mx.save_safetensors(str(folder / "model.safetensors"), named, {"format": "mlx"})
+    machine = machines.Machine.__new__(machines.Machine)
+    machine.__dict__.update(tiny.__dict__)
+    machine.add_helper(folder)
+    yield machine
+    tiny.watch.wanted = ()
+
+
+def words(count: int, seed: int = 1) -> list[int]:
+    dice = random.Random(seed)
+    return [dice.randrange(WORDS - 10) for _ in range(count)]
+
+
+def plain(tiny: Any, tokens: list[int]) -> Any:
+    """What the library says after all of these, read at once and with nothing kept."""
+    out = tiny.words(mx.array([tokens]), cache=tiny.words.make_cache()).logits[0]
+    mx.eval(out)
+    return out
+
+
+def same(one: Any, other: Any) -> bool:
+    return bool(mx.abs(one - other).max().item() < 2e-3)
+
+
+def read(tiny: Any, state: State, tokens: list[int]) -> Any:
+    return tiny.read(state, tokens, lambda done: None)[-1]
+
+
+def test_reading_in_pieces_is_the_same(tiny: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(machines, "AT_ONCE", 100)
+    tokens, state = words(730), tiny.fresh()
+    last = read(tiny, state, tokens)
+    assert state.length == 730
+    assert same(last, plain(tiny, tokens)[-1])
+
+
+def test_going_back(tiny: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(machines, "AT_ONCE", 100)
+    tokens, state = words(700), tiny.fresh()
+    read(tiny, state, tokens)
+    for back in (1, 40, 200):
+        assert state.can_go_back_to(state.length - back)
+        place = state.length - back
+        state.go_back_to(place)
+        other = words(90, seed=back)
+        tokens = [*tokens[:place], *other]
+        assert same(read(tiny, state, other), plain(tiny, tokens)[-1])
+    assert not state.can_go_back_to(100)
+
+
+def test_marks_and_copies(tiny: Any) -> None:
+    tokens, state = words(900), tiny.fresh()
+    read(tiny, state, tokens[:400])
+    mark = state.mark()
+    assert mark.back
+    read(tiny, state, tokens[400:])
+    other = words(120, seed=5)
+    for at in (400, 400 - mark.back // 2):
+        copy = state.branch(mark, at)
+        assert same(read(tiny, copy, other), plain(tiny, [*tokens[:at], *other])[-1])
+    # The first one goes on as if nothing had happened, also after coming back to the mark.
+    more = words(30, seed=6)
+    assert same(read(tiny, state, more), plain(tiny, [*tokens, *more])[-1])
+    state.return_to(mark)
+    assert same(read(tiny, state, other), plain(tiny, [*tokens[:400], *other])[-1])
+
+
+def test_on_the_disk(tiny: Any, tmp_path: Path) -> None:
+    tokens, state = words(600), tiny.fresh()
+    read(tiny, state, tokens[:300])
+    first = state.mark()
+    read(tiny, state, tokens[300:])
+    file = tmp_path / "kept.safetensors"
+    state.write(file, {"hello": "you"}, [first, state.mark()])
+    again = tiny.fresh()
+    notes, marks = again.read(file)
+    assert notes["hello"] == "you" and [mark.length for mark in marks] == [300, 600]
+    other = words(50, seed=3)
+    assert same(read(tiny, again, other), plain(tiny, [*tokens, *other])[-1])
+    again.return_to(marks[0])
+    assert same(read(tiny, again, other), plain(tiny, [*tokens[:300], *other])[-1])
+
+
+def test_rows_that_are_taken_back(tiny: Any) -> None:
+    tokens, state = words(500), tiny.fresh()
+    read(tiny, state, tokens)
+    for kept in (1, 3, 8, 2, 8, 8, 5):
+        rows = words(8, seed=len(tokens))
+        state.try_rows(8)
+        logits = tiny.step(state, mx.array(rows))
+        assert same(logits, plain(tiny, [*tokens, *rows])[-8:])
+        state.keep_rows(kept, 8)
+        tokens += rows[:kept]
+        assert state.length == len(tokens)
+
+
+def test_stopping_in_the_middle(tiny: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Enough(Exception):
+        pass
+
+    monkeypatch.setattr(machines, "AT_ONCE", 100)
+    tokens, state = words(450), tiny.fresh()
+
+    def told(done: int) -> None:
+        if done > 330:
+            raise Enough
+
+    with pytest.raises(Enough):
+        tiny.read(state, tokens, told)
+    assert state.length == 300
+    assert same(read(tiny, state, tokens[300:]), plain(tiny, tokens)[-1])
+
+
+def test_helper_guesses_like_the_library(helped: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(machines, "AT_ONCE", 100)
+    net, tokens = helped.helper._net, words(430)
+    for length in (30, 230, 430):
+        whole = helped.words(
+            mx.array([tokens[:length]]), cache=helped.words.make_cache(), capture_layer_ids=list(helped.helper.wanted)
+        ).hidden_states
+        theirs = net.draft_block(17, mx.concatenate(whole, axis=-1), net.make_cache(), 8, lambda a: mx.argmax(a, axis=-1))
+        state = helped.fresh()
+        helped.read(state, tokens[:length], lambda done: None)
+        ours = helped.helper.guess(state, mx.array([17]), 7)
+        assert ours.tolist() == theirs[0].tolist()
+
+
+def written(machine: Any, tokens: list[int], *, guesser: Guesser, most: int = 150, **how: Any) -> tuple[list[int], Any]:
+    state = machine.fresh()
+    first = machine.read(state, tokens, lambda done: None)
+    guesser.lookup.add(tokens)
+    guesser.lookup.begin(tokens[-32:])
+    writer = machine.write(state, first, How(guesser, frozenset(), most, lambda: False, **how))
+    new = [token for some in writer.run() for token in some]
+    # All but the last one were read.
+    assert state.length == len(tokens) + len(new) - 1
+    more = words(20, seed=9)
+    assert same(read(machine, state, [new[-1], *more]), plain(machine, [*tokens, *new, *more])[-1])
+    return new, writer
+
+
+def cheap() -> Costs:
+    """Guesses cost nothing, so there are always some."""
+    costs = Costs()
+    costs._learned = {size: 1.0 for size, _ in Costs._USUAL}
+    costs.learn = lambda rows, seconds: None  # type: ignore[method-assign]
+    costs.helper = 0.0
+    return costs
+
+
+@pytest.mark.parametrize("temperature", [0.0, 0.9])
+def test_guesses_change_nothing(tiny: Any, helped: Any, temperature: float) -> None:
+    tokens = words(90)
+    how = {"temperature": temperature, "top_p": 0.9, "top_k": 40, "seed": 11}
+    alone, writer = written(tiny, tokens, guesser=Guesser(Lookup(), Costs()), most=1, **how)
+    assert len(alone) == 1
+
+    class Never(Guesser):
+        def plan(self, room: int) -> Any:
+            from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING
+
+            return NOTHING
+
+    alone, writer = written(tiny, tokens, guesser=Never(Lookup(), Costs()), **how)
+    assert len(alone) == 150 and writer.guessed == 0
+    # A text that says it all already, with some wrong words in it.
+    lookup = Lookup()
+    lookup.add([5, 6, 7, *tokens[-10:], *alone[:60], 1, 2, 3, *alone[63:]])
+    with_text, writer = written(tiny, tokens, guesser=Guesser(lookup, cheap()), **how)
+    assert with_text == alone and writer.guessed > 100
+    with_helper, writer = written(helped, tokens, guesser=Guesser(Lookup(), cheap(), 7), **how)
+    assert with_helper == alone
+
+
+def test_it_ends_where_the_model_ends(tiny: Any) -> None:
+    tokens = words(90)
+    alone, _ = written(tiny, tokens, guesser=Guesser(Lookup(), Costs()), most=40)
+    end = alone[20]
+    where = alone.index(end)
+    for guesser in (Guesser(Lookup(), Costs()), Guesser(Lookup(), cheap())):
+        state = tiny.fresh()
+        first = tiny.read(state, tokens, lambda done: None)
+        guesser.lookup.add([*tokens[-5:], *alone])
+        guesser.lookup.begin(tokens[-32:])
+        writer = tiny.write(state, first, How(guesser, frozenset({end}), 100, lambda: False))
+        new = [token for some in writer.run() for token in some]
+        assert new == alone[: where + 1]
+        assert state.length == len(tokens) + where

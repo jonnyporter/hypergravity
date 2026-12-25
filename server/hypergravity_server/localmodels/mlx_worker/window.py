@@ -1,0 +1,108 @@
+"""What a layer keeps that only looks at the last tokens."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import mlx.core as mx
+from mlx_vlm.models.cache import RotatingKVCache
+
+# How far a conversation can always go back without a copy.
+BACK = 256
+# Room for single steps, until everything moves to the front of a new buffer.
+_ROOM = 768
+
+
+class Window(RotatingKVCache):
+    """The last tokens in order, and some more before them.
+
+    The library's own window is a ring: the newest token takes the place of the oldest, and then
+    nothing can be taken back. Here going back is only a smaller number, as long as a whole window
+    is left before it.
+    """
+
+    is_speculating = False
+
+    def __init__(self, size: int) -> None:
+        super().__init__(max_size=size)
+
+    def update_and_fetch(self, keys: mx.array, values: mx.array) -> tuple[mx.array, mx.array]:
+        new = keys.shape[2]
+        if self.keys is None or self._idx + new > self.keys.shape[2]:
+            self._move(keys, values)
+        end = self._idx + new
+        self.keys[..., self._idx : end, :] = keys
+        self.values[..., self._idx : end, :] = values
+        self._idx, self.offset = end, self.offset + new
+        first = max(0, end - new - (self.max_size - 1))
+        return self.keys[..., first:end, :], self.values[..., first:end, :]
+
+    def _move(self, keys: mx.array, values: mx.array) -> None:
+        kept = min(self._idx, self.max_size - 1 + BACK)
+        size = -(-(kept + max(keys.shape[2], _ROOM)) // 256) * 256
+        self.keys = _longer(self.keys, self._idx - kept, self._idx, size, keys)
+        self.values = _longer(self.values, self._idx - kept, self._idx, size, values)
+        self._idx = kept
+
+    def make_mask(self, N: int, window_size: int | None = None, return_array: bool = False) -> Any:
+        window = window_size or self.max_size
+        seen = min(self._idx, self.max_size - 1) + N
+        if seen <= window and not return_array:
+            return None if N == 1 else "causal"
+        rows, columns = mx.arange(seen - N, seen)[:, None], mx.arange(seen)[None]
+        return (columns <= rows) & (columns > rows - window)
+
+    def is_trimmable(self) -> bool:
+        return True
+
+    def can_go_back(self, tokens: int) -> bool:
+        """Whether a whole window is left then, or everything since the beginning."""
+        left = self._idx - tokens
+        return left >= 0 and (left >= self.max_size - 1 or left == self.offset - tokens)
+
+    def trim(self, n: int) -> int:
+        n = min(n, self._idx)
+        self._idx -= n
+        self.offset -= n
+        return n
+
+    def clear(self, position: int) -> None:
+        """Forgets everything, and goes on at this position."""
+        self.keys = self.values = None
+        self._idx, self.offset = 0, position
+
+    @property
+    def state(self) -> tuple[mx.array | None, mx.array | None]:
+        if self.keys is None:
+            return None, None
+        return self.keys[..., : self._idx, :], self.values[..., : self._idx, :]
+
+    @state.setter
+    def state(self, pair: tuple[mx.array | None, mx.array | None]) -> None:
+        # New names for them: writing into an array also changes it for everybody else who holds it.
+        self.keys, self.values = (None if a is None else a[...] for a in pair)
+        self._idx = 0 if self.keys is None else self.keys.shape[2]
+
+    # What the library asks for when it takes back guesses that were wrong.
+
+    def start_speculation(self, length: int) -> int:
+        self.is_speculating = True
+        return self.offset
+
+    def validate_speculation(self, lengths: list[int], began: int) -> None:
+        pass
+
+    def commit_speculation(self, lengths: list[int], began: int) -> None:
+        self.trim(self.offset - began - lengths[0])
+        self.is_speculating = False
+
+    def abort_speculation(self, began: int) -> None:
+        self.trim(self.offset - began)
+        self.is_speculating = False
+
+
+def _longer(old: mx.array | None, first: int, end: int, size: int, like: mx.array) -> mx.array:
+    room = mx.zeros((*like.shape[:2], size, like.shape[3]), like.dtype)
+    if old is not None and end > first:
+        room[..., : end - first, :] = old[..., first:end, :]
+    return room
