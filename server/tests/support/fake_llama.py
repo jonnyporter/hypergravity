@@ -37,6 +37,19 @@ def note(what: str, asked: dict) -> None:
         file.write(json.dumps({"what": what, **asked}) + "\n")
 
 
+def fault(stage: str) -> None:
+    how = acts.get("faults", {}).get(stage)
+    if control := acts.get("control"):
+        trigger = Path(control) / stage
+        if trigger.exists():
+            how = trigger.read_text()
+            trigger.unlink()
+    if how == "crash":
+        os._exit(3)
+    if how == "hang":
+        threading.Event().wait()
+
+
 class Answers(BaseHTTPRequestHandler):
     def log_message(self, *_: object) -> None:
         return
@@ -54,6 +67,7 @@ class Answers(BaseHTTPRequestHandler):
 
     def place(self, number: int, action: str, asked: dict) -> None:
         note(action, {"id_slot": number})
+        fault(action)
         assert number < int(given["--parallel"])
         file = own / asked.get("filename", "")
         if action == "erase":
@@ -89,6 +103,7 @@ class Answers(BaseHTTPRequestHandler):
             "predicted_n": 0, "predicted_ms": 0, "draft_n_accepted": 0,
         }
         if asked.get("max_tokens") == 0:
+            fault("ahead")
             time.sleep(acts.get("ahead", 0))
             return self.whole(200, {"choices": [{"message": {"content": ""}}], "timings": speed})
         self.send_response(200)
@@ -98,6 +113,7 @@ class Answers(BaseHTTPRequestHandler):
             self.piece(prompt_progress={
                 "total": total, "cache": kept, "processed": done, "time_ms": (done - kept) * 1000 / READS,
             })
+        fault("read")
         if text == "break" or (text == "break once" and not (once := Path(given["--model"] + ".once")).exists()):
             if text == "break":
                 self.words("half a")
@@ -122,6 +138,7 @@ class Answers(BaseHTTPRequestHandler):
                 self.piece(choices=[{"delta": {"tool_calls": [call]}}])
         else:
             self.words("Fine.")
+        fault("write")
         self.piece(choices=[{"delta": {}, "finish_reason": "tool_calls" if text == "tool" else "stop"}],
                    timings=speed | {"predicted_n": 20, "predicted_ms": 20_000 / WRITES, "draft_n_accepted": 3})
         self.wfile.write(b"data: [DONE]\n\n")
@@ -153,6 +170,8 @@ def listen_to_the_helper() -> None:
     os._exit(1)
 
 
+threading.Thread(target=listen_to_the_helper, daemon=True).start()
+fault("load")
 for value in (0.0, 0.5, 1.0):
     say("loading", stages=["text_model"], current="text_model", value=value)
     time.sleep(acts.get("each_step", 0))
@@ -163,6 +182,5 @@ if acts.get("memory"):
     print("ggml_metal: failed to allocate buffer", file=sys.stderr)
     sys.exit(1)
 server = Server(given["--host"], Answers)
-threading.Thread(target=listen_to_the_helper, daemon=True).start()
 say("ready")
 server.serve_forever()

@@ -361,3 +361,25 @@ async def test_the_engine_is_told_how_hard_to_think(run: Any) -> None:
 )
 def test_thinking_is_asked_for_in_the_words_of_the_family(template: str, effort: str, expected: dict) -> None:
     assert thinking.settings_for(template, effort) == expected
+
+
+@pytest.mark.parametrize("stage", ["read", "write", "ahead", "save", "restore", "forever"])
+async def test_an_engine_cannot_hold_work_forever(
+    run: Any, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    engine = run(faults={stage: "hang"})
+    await engine.start(nothing)
+    monkeypatch.setattr(llama, "SILENCE", 0.15)
+    monkeypatch.setattr(llama, "LONGEST_ANSWER", 0.3)
+    async with asyncio.timeout(2):
+        with pytest.raises(EngineError, match=words.ENGINE_SILENT):
+            if stage == "ahead":
+                await engine.read_ahead([{"role": "user", "content": "hi"}], None, "one")
+            elif stage in ("save", "restore"):
+                await ask(engine, "hi")
+                file = await engine.save("one")
+                assert file
+                await engine.restore("two", file)
+            else:
+                await ask(engine, "forever" if stage == "forever" else "hi")
+    assert not engine.alive
