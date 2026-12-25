@@ -1,0 +1,696 @@
+"""Finds the models that are on this Mac already, wherever another app or the person put them.
+
+Nothing is moved, copied or changed, and no disk is searched through. Apps for local models keep
+them in known folders. Spotlight knows the rest. Of each file only the beginning is read.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .families import BY_DISTANCE, HELPER, SEARCH, bits_of, other_job, params_of, quant_of
+from .gguf import NotGguf, read_header
+
+_SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
+_SMALL_FILE = 8 * 1024 * 1024
+_NOT_LOOKED_INTO = frozenset({".git", "blobs", ".locks", "node_modules", ".cache", ".Trash"})
+_NO_PLACE_FOR_MODELS_RE = re.compile(
+    r"/(?:\.Trash(?:es)?|Backups\.backupdb|\.MobileBackups|node_modules|site-packages|Trash)/|"
+    r"\.app/Contents/|^/System/|^/Library/|^/private/var/"
+)
+# Files that other apps write while they download.
+_PART_RE = re.compile(r"^(?:downloading_)?(.+\.gguf)\.(?:part|partial|incomplete|download|crdownload)$", re.IGNORECASE)
+# Models that find texts are often made from chat models and keep their family and template.
+_SEARCH_NAME_RE = re.compile(r"(?:^|[-_. ])(?:embed(?:ding)?s?|rerank(?:er)?)(?=$|[-_. ])", re.IGNORECASE)
+# Kinds of compression the MLX libraries can read, besides their own.
+_READABLE = frozenset(
+    "mlx bitnet mxfp4 mxfp8 fp8 compressed-tensors modelopt awq gptq".split()
+)
+_THINKS_RE = re.compile(
+    r"<think>|enable_thinking|reasoning_content|<\|channel>|<\|think\|>|thinking|reasoning"
+)
+# Where a chat model says how long a conversation it was made for.
+_LENGTH_KEYS = (
+    "max_position_embeddings", "model_max_length", "max_seq_len", "max_sequence_length",
+    "seq_length", "n_positions", "n_ctx",
+)
+
+CHAT = "chat"
+THERE, DRIVE_MISSING, NO_ACCESS, GONE = "there", "drive_missing", "no_access", "gone"
+
+
+@dataclass
+class Place:
+    """A folder with models, and whose it is."""
+
+    name: str
+    folder: Path
+    kind: str = "app"  # "app", "own" or "added"
+    state: str = THERE
+    # What was found in it that is no chat model.
+    left_out: int = 0
+
+
+@dataclass
+class Found:
+    """One model as its files describe it. Nothing here depends on this Mac."""
+
+    path: str  # the file, or the folder for MLX
+    form: str  # "gguf" or "mlx"
+    # "chat", or the other job it has: "speech", "pictures", "search", "helper"
+    job: str = CHAT
+    # Why it can't be used, where that is so: "incomplete", "no_words" or "foreign"
+    why: str = ""
+    owners: list[str] = field(default_factory=list)
+    publisher: str = ""
+    name: str = ""
+    family: str = ""
+    params: str = ""
+    quant: str = ""
+    bits: float = 0
+    size: int = 0
+    context: int = 0
+    sees_pictures: bool = False
+    uses_tools: bool = False
+    thinks: bool = False
+    missing: int = 0
+    # All files with weights, and the file with the part that sees.
+    files: list[str] = field(default_factory=list)
+    eyes: str = ""
+    # What the memory for a conversation depends on, see fit.py.
+    shape: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Found:
+        known = {name: data[name] for name in cls.__dataclass_fields__ if name in data}
+        return cls(**known)
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    try:
+        if path.stat().st_size > _SMALL_FILE:
+            return {}
+        data = json.loads(path.read_text("utf-8", "replace"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _number(value: Any) -> int:
+    """A sensible whole number, or 0. Files can claim anything."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0
+    return int(value) if 0 < value < 10**12 else 0
+
+
+def _part(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+# --- Places ---------------------------------------------------------------------------------
+
+
+def state_of(folder: Path) -> str:
+    """Whether a folder can be read, and if not, why."""
+    try:
+        with os.scandir(folder) as entries:
+            next(entries, None)
+        return THERE
+    except PermissionError:
+        return NO_ACCESS
+    except (FileNotFoundError, NotADirectoryError):
+        return DRIVE_MISSING if drive_of(folder) else GONE
+    except OSError:
+        return DRIVE_MISSING if drive_of(folder) else NO_ACCESS
+
+
+def drive_of(path: Path | str) -> str:
+    """The name of the drive a path belongs to, where that drive is not connected."""
+    parts = Path(path).parts
+    if len(parts) < 3 or parts[1] != "Volumes":
+        return ""
+    return "" if os.path.ismount(os.path.join("/Volumes", parts[2])) else parts[2]
+
+
+def known_places(home: Path | None = None, env: dict[str, str] | None = None) -> list[Place]:
+    """Where the usual apps keep their models. Folders that were never there are not listed."""
+    home = home or Path.home()
+    env = dict(os.environ) if env is None else env
+    support = home / "Library/Application Support"
+    chosen = read_json(home / ".lmstudio/settings.json").get("downloadsFolder")
+    hub = env.get("HF_HUB_CACHE") or (
+        f"{env['HF_HOME']}/hub" if env.get("HF_HOME") else home / ".cache/huggingface/hub"
+    )
+    listed: list[tuple[str, str | Path]] = [
+        ("LM Studio", chosen if isinstance(chosen, str) else ""),
+        ("LM Studio", home / ".lmstudio/models"),
+        ("LM Studio", home / ".cache/lm-studio/models"),
+        ("Hugging Face", hub),
+        ("Ollama", env.get("OLLAMA_MODELS") or home / ".ollama/models"),
+        ("llama.cpp", env.get("LLAMA_CACHE") or home / "Library/Caches/llama.cpp"),
+        ("Jan", support / "Jan/data/llamacpp/models"),
+        ("GPT4All", support / "nomic.ai/GPT4All"),
+        ("Msty", support / "Msty/models"),
+    ]
+    places: list[Place] = []
+    for name, folder in listed:
+        if not str(folder):
+            continue
+        path = Path(folder).expanduser()
+        state = state_of(path)
+        if state != GONE and all(path != p.folder for p in places):
+            places.append(Place(name, path, state=state))
+    return places
+
+
+def ask_spotlight(pattern: str, limit: float = 8) -> list[Path]:
+    """Files by name, from the index that macOS keeps anyway."""
+    try:
+        out = subprocess.run(
+            ["/usr/bin/mdfind", "-0", f'kMDItemFSName == "{pattern}"cd'],
+            capture_output=True, timeout=limit, check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [Path(os.fsdecode(p)) for p in out.split(b"\0") if p]
+
+
+# A person may add a folder with everything in it. Models are not that deep in, and not that many.
+_MOST_FOLDERS = 20_000
+
+
+def _files_below(folder: Path, deep: int = 6) -> Iterator[Path]:
+    """Files in a folder and in the folders below it, each folder once.
+
+    Links to folders are followed: people keep models on another drive and link them.
+    """
+    stack = deque([(folder, 0)])
+    been: set[tuple[int, int]] = set()
+    while stack and len(been) < _MOST_FOLDERS:
+        here, level = stack.popleft()
+        try:
+            stat = os.stat(here)
+            if (stat.st_dev, stat.st_ino) in been:
+                continue
+            been.add((stat.st_dev, stat.st_ino))
+            entries = list(os.scandir(here))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                is_folder = entry.is_dir()
+            except OSError:
+                continue
+            if is_folder:
+                if level < deep and entry.name not in _NOT_LOOKED_INTO:
+                    stack.append((Path(entry.path), level + 1))
+            else:
+                yield Path(entry.path)
+
+
+def _hub_files(folder: Path) -> Iterator[Path]:
+    """Hugging Face keeps every version of a model. Only the current one of each counts."""
+    try:
+        repos = [e for e in os.scandir(folder) if e.name.startswith("models--")]
+    except OSError:
+        return
+    for repo in repos:
+        versions = Path(repo.path) / "snapshots"
+        try:
+            current = versions / (Path(repo.path) / "refs/main").read_text("utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            current = versions
+        if current == versions or not current.is_dir():
+            try:
+                current = max(versions.iterdir(), key=lambda v: v.stat().st_mtime)
+            except (OSError, ValueError):
+                continue
+        yield from _files_below(current)
+
+
+def _ollama_files(folder: Path) -> Iterator[tuple[str, Path, Path | None]]:
+    """Ollama keeps its files under their checksums. The names are in small lists beside them."""
+    for listing in _files_below(folder / "manifests"):
+        weights: Path | None = None
+        eyes: Path | None = None
+        layers = read_json(listing).get("layers")
+        for layer in layers if isinstance(layers, list) else []:
+            kind, digest = str(_part(layer).get("mediaType", "")), str(_part(layer).get("digest", ""))
+            if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                continue
+            blob = folder / "blobs" / digest.replace(":", "-")
+            if kind.endswith("image.model"):
+                weights = blob
+            elif kind.endswith("image.projector"):
+                eyes = blob
+        if weights is not None:
+            yield f"{listing.parent.name}:{listing.name}", weights, eyes
+
+
+# --- What a file says about itself ------------------------------------------------------------
+
+
+@dataclass
+class _Layer:
+    """What one layer keeps of a conversation."""
+
+    heads: Any = 0
+    key: Any = 0
+    value: Any = 0
+    window: int = 0  # 0 keeps all of it
+    fixed: int = 0  # bytes that don't grow with the conversation
+
+
+def _shape_of(layers: list[_Layer], width: int) -> dict[str, Any]:
+    """The figures that decide how much memory a conversation takes, added up."""
+    per_token = fixed = 0
+    windows: dict[str, int] = {}
+    for layer in layers:
+        # Two bytes for each number.
+        each = _number(layer.heads) * (_number(layer.key) + _number(layer.value)) * 2
+        if layer.fixed:
+            fixed += layer.fixed
+        elif layer.window:
+            windows[str(layer.window)] = windows.get(str(layer.window), 0) + each
+        else:
+            per_token += each
+    return {"per_token": per_token, "windows": windows, "fixed": fixed, "width": width}
+
+
+# What a layer keeps that sums the text up instead of remembering it.
+_STATE_BYTES = 4 * 1024 * 1024
+
+
+def _gguf_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
+    def of(name: str) -> Any:
+        return keys.get(f"{family}.{name}")
+
+    def at(value: Any, layer: int) -> Any:
+        """Some models have one figure for all layers, others a list with one for each."""
+        if isinstance(value, list):
+            return value[layer] if layer < len(value) else 0
+        return value
+
+    count = min(_number(of("block_count")), 1024)
+    width = _number(of("embedding_length"))
+    heads, kv_heads = of("attention.head_count"), of("attention.head_count_kv")
+    window, pattern = _number(of("attention.sliding_window")), of("attention.sliding_window_pattern")
+    recurrent, every = of("attention.recurrent_layers"), _number(of("full_attention_interval"))
+    if of("ssm.state_size") and not recurrent and not every:
+        recurrent = [True] * count if not kv_heads else [not at(kv_heads, i) for i in range(count)]
+    shared = _number(of("attention.shared_kv_layers"))
+    layers: list[_Layer] = []
+    for i in range(count):
+        many = _number(at(heads, i))
+        each = width // many if many else 0
+        sliding = bool(window) and (
+            bool(at(pattern, i)) if isinstance(pattern, list)
+            else (i + 1) % _number(pattern) != 0 if _number(pattern) else True
+        )
+        short = "_swa" if sliding else ""
+        state = bool(at(recurrent, i)) if isinstance(recurrent, list) else (
+            bool(every) and (i + 1) % every != 0
+        )
+        layers.append(_Layer(
+            heads=at(kv_heads, i) if kv_heads is not None else many,
+            key=of(f"attention.key_length{short}") or of("attention.key_length") or each,
+            value=of(f"attention.value_length{short}") or of("attention.value_length") or each,
+            window=window if sliding else 0,
+            fixed=_STATE_BYTES if state else 0,
+        ))
+    start, end, rounds = (_number(of(f"loop.{n}")) for n in ("start", "end", "count"))
+    shape = _shape_of(_with_loops(layers, start, end, rounds, shared), width)
+    if family in BY_DISTANCE:
+        shape["pairs"] = max((_number(at(heads, i)) for i in range(count)), default=0)
+    return shape
+
+
+def _with_loops(
+    layers: list[_Layer], start: int, end: int, rounds: int, shared: int
+) -> list[_Layer]:
+    """Some models go through a part of their layers several times and remember each round.
+
+    Others let the last layers use what the ones before remember.
+    """
+    if 1 < rounds < 65 and 0 <= start < end <= len(layers):
+        layers = layers + layers[start:end] * (rounds - 1)
+    return layers[: len(layers) - shared] if 0 < shared < len(layers) else layers
+
+
+def _reads_as_agent(template: str) -> tuple[bool, bool]:
+    return "tools" in template, bool(_THINKS_RE.search(template))
+
+
+def describe_gguf(path: Path) -> Found | None:
+    try:
+        return describe_keys(read_header(path), path, path.stat().st_size)
+    except (NotGguf, OSError):
+        return None
+
+
+def describe_keys(keys: dict[str, Any], path: Path, size: int) -> Found:
+    """What the keys at the beginning of a GGUF file say about the model."""
+    family = str(keys.get("general.architecture", ""))
+    given = keys.get("general.name")
+    stem = _SHARD_RE.sub("", path.name).removesuffix(".gguf")
+    found = Found(path=str(path), form="gguf", family=family, size=size, files=[str(path)])
+    found.name = given.strip() if isinstance(given, str) and given.strip() else stem
+    found.quant = quant_of(stem, keys.get("general.file_type"))
+    found.bits = bits_of(found.quant)
+    label = keys.get("general.size_label")
+    found.params = params_of(stem) or params_of(found.name) or (label if isinstance(label, str) else "")
+    found.context = _number(keys.get(f"{family}.context_length"))
+    found.shape = _gguf_shape(keys, family)
+    if family == "clip":
+        found.shape = {"for_width": _number(keys.get("clip.vision.projection_dim"))}
+    template = keys.get("tokenizer.chat_template")
+    template = template if isinstance(template, str) else ""
+    found.uses_tools, found.thinks = _reads_as_agent(template)
+    if keys.get("general.type") in ("adapter", "mmproj", "imatrix"):
+        found.job = HELPER
+    elif job := other_job(family):
+        found.job = job
+    elif _number(keys.get(f"{family}.pooling_type")) or _SEARCH_NAME_RE.search(f"{stem} {found.name}"):
+        found.job = SEARCH
+    elif not template:
+        found.why = "no_words"
+    return found
+
+
+def _mlx_shape(config: dict[str, Any], inner: dict[str, Any]) -> dict[str, Any]:
+    text = inner or config
+    count = min(_number(text.get("num_hidden_layers")), 1024)
+    heads, width = _number(text.get("num_attention_heads")), _number(text.get("hidden_size"))
+    each = _number(text.get("head_dim")) or (width // heads if heads else 0)
+    kv_heads = _number(text.get("num_key_value_heads")) or heads
+    window = _number(text.get("sliding_window") or text.get("sliding_window_size"))
+    if text.get("use_sliding_window") is False:
+        window = 0
+    kinds = text.get("layer_types")
+    kinds = [str(k) for k in kinds[:count]] if isinstance(kinds, list) else []
+    every = _number(text.get("full_attention_interval") or text.get("sliding_window_pattern"))
+    if str(config.get("model_type", "")).startswith("inkling2"):
+        every = every or 6
+    layers: list[_Layer] = []
+    for i in range(count):
+        kind = kinds[i] if i < len(kinds) else ""
+        rest = bool(every) and (i + 1) % every != 0
+        state = any(w in kind for w in ("linear", "mamba", "recurrent", "ssm", "conv")) or (
+            not kind and rest and bool(text.get("linear_num_key_heads"))
+        )
+        sliding = bool(window) and (
+            "sliding" in kind or "local" in kind if kind else rest if every else True
+        )
+        layer = _Layer(kv_heads, each, each, window if sliding else 0, _STATE_BYTES if state else 0)
+        if not sliding:
+            layer.heads = _number(text.get("num_global_key_value_heads")) or kv_heads
+            layer.key = layer.value = _number(text.get("global_head_dim")) or each
+        layers.append(layer)
+    loop = _part(text.get("loop_config"))
+    start, end, rounds = (_number(loop.get(n)) for n in ("core_start", "core_end", "num_passes"))
+    shared = _number(text.get("num_kv_shared_layers"))
+    return _shape_of(_with_loops(layers, start, end, rounds, shared), width)
+
+
+def describe_folder(folder: Path) -> Found | None:
+    """A model as a folder with a description and files with weights, the way MLX reads it."""
+    config = read_json(folder / "config.json")
+    if not config:
+        return None
+    try:
+        weights = sorted(f for f in folder.iterdir() if f.name.endswith(".safetensors"))
+        size = sum(f.stat().st_size for f in weights if f.exists())
+    except OSError:
+        return None
+    inner = _part(config.get("text_config"))
+    family = str(config.get("model_type") or inner.get("model_type") or "")
+    found = Found(
+        path=str(folder), form="mlx", family=family, size=size, name=folder.name,
+        files=[str(f) for f in weights],
+    )
+    lengths = [_number(part.get(key)) for part in (inner, config) for key in _LENGTH_KEYS]
+    found.context = next((n for n in lengths if n), 0)
+    quant = _part(config.get("quantization"))
+    foreign = _part(config.get("quantization_config"))
+    found.bits = float(_number(quant.get("bits")) or _number(foreign.get("bits")))
+    found.params = params_of(folder.name)
+    if found.bits:
+        found.quant = f"{found.bits:g}-bit"
+    found.sees_pictures = isinstance(config.get("vision_config"), dict)
+    found.shape = _mlx_shape(config, inner)
+
+    index = _part(read_json(folder / "model.safetensors.index.json").get("weight_map"))
+    there = {f.name for f in weights if f.exists()}
+    found.missing = len({str(n) for n in index.values()} - there) if index else int(not there)
+
+    template = ""
+    for name in ("chat_template.jinja", "chat_template.json", "tokenizer_config.json"):
+        try:
+            with open(folder / name, encoding="utf-8", errors="replace") as file:
+                text = file.read(_SMALL_FILE)
+        except OSError:
+            continue
+        # The settings of the tokenizer count only when a template is among them.
+        template += text if name != "tokenizer_config.json" or '"chat_template"' in text else ""
+    found.uses_tools, found.thinks = _reads_as_agent(template)
+    has_words = any((folder / n).exists() for n in ("tokenizer.json", "tokenizer.model", "tiktoken.model"))
+    classes = " ".join(map(str, config.get("architectures") or [])) if isinstance(
+        config.get("architectures"), list
+    ) else ""
+    if job := other_job(family):
+        found.job = job
+    elif re.search("Classification|Embedding", classes) or _SEARCH_NAME_RE.search(_hub_name(folder) or folder.name):
+        found.job = SEARCH
+    elif config.get("block_size") and "Draft" in classes:
+        found.job = HELPER
+    elif not has_words and not found.missing:
+        # The part of an image generator that reads words looks like this.
+        found.job = HELPER
+    elif not template and not found.missing:
+        found.why = "no_words"
+    elif not quant and foreign and foreign.get("quant_method", "mlx") not in _READABLE:
+        found.why = "foreign"
+    if found.missing and found.job == CHAT:
+        found.why = "incomplete"
+    return found
+
+
+# --- Putting it together ----------------------------------------------------------------------
+
+
+def _publisher_of(path: Path, places: list[Place]) -> str:
+    """Whose model it is, from the folders that LM Studio and Hugging Face make."""
+    for part in path.parts:
+        if part.startswith("models--"):
+            return part.split("--")[1] if part.count("--") >= 2 else ""
+    for place in places:
+        if place.name != "Ollama" and path.is_relative_to(place.folder):
+            inside = path.relative_to(place.folder).parts
+            return inside[0] if len(inside) >= 2 else ""
+    return ""
+
+
+def _hub_name(path: Path) -> str:
+    """The name of a model in Hugging Face's own store, whose folders are named by version."""
+    part = next((p for p in path.parts if p.startswith("models--")), "")
+    return part.split("--", 2)[2] if part.count("--") >= 2 else ""
+
+
+def _first_shards(files: Iterable[Path]) -> dict[Path, list[Path]]:
+    """Large models come in several files. Only the first one describes the model."""
+    groups: dict[Path, list[Path]] = {}
+    for file in files:
+        match = _SHARD_RE.search(file.name)
+        first = file if not match else file.with_name(
+            f"{file.name[: match.start()]}-00001-of-{match.group(2)}.gguf"
+        )
+        groups.setdefault(first, []).append(file)
+    return groups
+
+
+def _mark(path: Path) -> list[int]:
+    """Changes whenever the file does."""
+    stat = path.stat()
+    return [stat.st_size, stat.st_mtime_ns, stat.st_ino]
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+@dataclass
+class Notes:
+    """What was read before: path, the mark of the file at that time, and the result."""
+
+    known: dict[str, tuple[list[int], Found | None]] = field(default_factory=dict)
+    read_now: int = 0
+
+    def describe(self, path: Path, probe: Path, read: Callable[[Path], Found | None]) -> Found | None:
+        try:
+            mark = _mark(probe)
+        except OSError:
+            return None
+        before = self.known.get(str(path))
+        if before and before[0] == mark:
+            found = before[1]
+        else:
+            found = read(path)
+            self.read_now += 1
+            self.known[str(path)] = (mark, found)
+        return Found.from_dict(found.as_dict()) if found else None
+
+
+def find_models(
+    places: list[Place],
+    *,
+    notes: Notes | None = None,
+    use_spotlight: bool = True,
+) -> list[Found]:
+    """All models in these places and in Spotlight's index, each one once."""
+    notes = notes or Notes()
+    single: dict[Path, tuple[list[str], str, Path | None]] = {}
+    folders: dict[Path, list[str]] = {}
+
+    parts: list[tuple[Path, str]] = []
+
+    def add(path: Path, owner: str) -> None:
+        name = path.name.lower()
+        if _PART_RE.match(name):
+            parts.append((path, owner))
+            return
+        if name.endswith(".gguf"):
+            owners = single.setdefault(path, ([], "", None))[0]
+        elif name.endswith(".safetensors") or name == "model.safetensors.index.json":
+            owners = folders.setdefault(path.parent, [])
+        else:
+            return
+        if owner and owner not in owners:
+            owners.append(owner)
+
+    for place in places:
+        if place.state != THERE:
+            continue
+        owner = place.name if place.kind == "app" else ""
+        if place.name == "Ollama":
+            for name, weights, eyes in _ollama_files(place.folder):
+                single.setdefault(weights, ([owner], name, eyes))
+        elif place.name == "Hugging Face":
+            for file in _hub_files(place.folder):
+                add(file, owner)
+        else:
+            for file in _files_below(place.folder):
+                add(file, owner)
+    if use_spotlight:
+        read = [p.folder for p in places]
+        for pattern in ("*.gguf", "*.safetensors"):
+            for file in ask_spotlight(pattern):
+                # What lies in a known place was seen there, or left out there on purpose.
+                if not _NO_PLACE_FOR_MODELS_RE.search(str(file)) and not any(
+                    file.is_relative_to(folder) for folder in read
+                ):
+                    add(file, "")
+
+    models: dict[tuple[int, int], Found] = {}
+
+    def keep(found: Found, probe: Path, owners: list[str]) -> None:
+        # One file can be reached in two ways, through a link for example.
+        try:
+            stat = probe.stat()
+        except OSError:
+            return
+        known = models.setdefault((stat.st_dev, stat.st_ino), found)
+        known.owners += [o for o in owners if o not in known.owners]
+
+    for first, files in _first_shards(single).items():
+        found = notes.describe(first, first, describe_gguf)
+        if found is None:
+            continue
+        owners, name, eyes = single.get(first, ([], "", None))
+        if name:
+            found.name = name
+        if eyes is not None and eyes.exists():
+            found.eyes = str(eyes)
+        if match := _SHARD_RE.search(first.name):
+            there = [f for f in sorted(files) if f.exists()]
+            found.files = [str(f) for f in there]
+            found.size = sum(_size(f) for f in there)
+            found.missing = max(0, int(match.group(2)) - len(there))
+            if found.missing and found.job == CHAT:
+                found.why = "incomplete"
+        found.publisher = _publisher_of(first, places)
+        keep(found, first, owners)
+    for path, owner in parts:
+        whole = path.with_name(_PART_RE.match(path.name).group(1))  # type: ignore[union-attr]
+        if whole not in single and (size := _size(path)):
+            stem = _SHARD_RE.sub("", whole.name).removesuffix(".gguf")
+            found = Found(
+                path=str(whole), form="gguf", why="incomplete", name=stem, quant=quant_of(stem),
+                params=params_of(stem), size=size, missing=1, publisher=_publisher_of(path, places),
+            )
+            if not other_job(stem):
+                keep(found, path, [owner] if owner else [])
+    for folder, owners in folders.items():
+        probe = folder / "config.json"
+        found = notes.describe(folder, probe, describe_folder)
+        if found is None:
+            continue
+        if found.missing:
+            # Files may have arrived since, which the description does not show.
+            found = describe_folder(folder) or found
+        found.publisher = _publisher_of(folder, places)
+        found.name = _hub_name(folder) or found.name
+        keep(found, Path(found.files[0]) if found.files else probe, owners)
+
+    # What only Spotlight knew and can't be used is some other program's file.
+    listed = [
+        m for m in models.values()
+        if m.owners or not m.why or (m.why == "incomplete" and m.family)
+        or any(Path(m.path).is_relative_to(p.folder) for p in places)
+    ]
+    _give_eyes(listed)
+    for place in places:
+        place.left_out = sum(
+            1 for m in listed
+            if m.job != CHAT and Path(m.path).is_relative_to(place.folder)
+        )
+    return sorted(listed, key=lambda m: (m.name.lower(), m.path))
+
+
+def _give_eyes(models: list[Found]) -> None:
+    """The part of a GGUF model that sees pictures is a file of its own, next to the model."""
+    beside: dict[Path, list[Found]] = {}
+    for model in models:
+        if model.form == "gguf" and model.job == HELPER and model.family == "clip":
+            beside.setdefault(Path(model.path).parent, []).append(model)
+    for model in models:
+        if model.form != "gguf" or model.job != CHAT:
+            continue
+        if not model.eyes:
+            width = model.shape.get("width")
+            fitting = [
+                e for e in beside.get(Path(model.path).parent, [])
+                if not e.shape.get("for_width") or e.shape["for_width"] == width
+            ]
+            # In a folder with many models, the names have to go together as well.
+            crowded = len(beside.get(Path(model.path).parent, [])) > 1
+            fitting.sort(key=lambda e: (
+                -len(os.path.commonprefix([Path(e.path).name.lower(), Path(model.path).name.lower()]))
+                if crowded else 0,
+                {"F16": 0, "BF16": 1}.get(e.quant, 2),
+            ))
+            model.eyes = fitting[0].path if fitting else ""
+        model.sees_pictures = bool(model.eyes)
