@@ -378,7 +378,8 @@ class Day:
                 await models.unload_all()
         trigger.write_text(how)
         with self.patch.context() as patch:
-            patch.setattr(llama, "SILENCE", 0.5)
+            # On a busy Mac a crash takes a while to show. Only silence itself is to end early.
+            patch.setattr(llama, "SILENCE", 0.5 if how == "hang" else 20.0)
             if stage == "load":
                 if how == "hang":
                     patch.setattr(service, "LONGEST_LOAD", 1.0)

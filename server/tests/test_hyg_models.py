@@ -103,7 +103,7 @@ async def test_the_helper_of_a_model(
     assert "hyg get --helper one" in await hyg("models")
     assert await hyg("get", "--helper", "one") == "Helper model for One downloaded.\n"
     assert "--helper" not in await hyg("models")
-    with pytest.raises(mac.HygProblem, match="No helper model"):
+    with pytest.raises(mac.HygProblem, match="already has a helper model"):
         await hyg("get", "--helper", "one")
 
 
