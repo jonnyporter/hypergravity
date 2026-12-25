@@ -402,9 +402,11 @@ struct ChatView: View {
                 proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
             }
             if settleForInitialLoad {
-                try? await Task.sleep(nanoseconds: 80_000_000)
-                guard isPinnedToBottom && !isUserScrolling else { return }
-                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                for delayNs in [UInt64(60_000_000), UInt64(160_000_000)] {
+                    try? await Task.sleep(nanoseconds: delayNs)
+                    guard isPinnedToBottom && !isUserScrolling else { return }
+                    proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                }
             }
         }
     }
@@ -453,7 +455,6 @@ struct ChatView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 18)
                 }
-                .defaultScrollAnchor(timelineItems.isEmpty ? .top : .bottom)
                 .contentShape(Rectangle())
                 .simultaneousGesture(
                     TapGesture().onEnded {
@@ -471,6 +472,13 @@ struct ChatView: View {
                     await socket.refreshHistoryNow()
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .onAppear {
+                    if !hasPerformedInitialScroll && !timelineItems.isEmpty {
+                        hasPerformedInitialScroll = true
+                        isPinnedToBottom = true
+                        scheduleScrollToBottom(proxy, animated: false, settleForInitialLoad: true)
+                    }
+                }
                 .onChange(of: timelineItems.count) { oldCount, newCount in
                     if !hasPerformedInitialScroll && newCount > 0 {
                         hasPerformedInitialScroll = true
