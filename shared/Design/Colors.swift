@@ -163,15 +163,6 @@ struct ColorSettings: Codable, Equatable, Sendable {
 
         var id: String { rawValue }
 
-        var name: String {
-            switch self {
-            case .greenAndRed: return "Green and red"
-            case .blueAndOrange: return "Blue and orange"
-            case .app: return "App colors"
-            case .own: return "Your own"
-            }
-        }
-
         var note: String? {
             switch self {
             case .blueAndOrange: return "Easier with red-green color blindness"
@@ -209,6 +200,15 @@ struct ColorSettings: Codable, Equatable, Sendable {
     }
 
     var chosenAccent: RGB { accent.preset ?? ownAccent }
+
+    /// Where the black hole's slider stands, in a word.
+    var holeName: String {
+        switch holeBlueness {
+        case ..<0.3: return "Warm"
+        case ...0.7: return "White"
+        default: return "Blue"
+        }
+    }
 }
 
 // MARK: - The colours in use
@@ -246,6 +246,7 @@ struct Palette: Equatable, Sendable {
     let dot: RGB
     /// Stop, a failure, a warning.
     let bad: RGB
+    let badName: String
     let badSoft: RGB
 
     let added: Line
@@ -295,8 +296,10 @@ struct Palette: Equatable, Sendable {
                 $0.distance(to: accent) < $1.distance(to: accent)
             } ?? candidates[0]
         }
-        let coral = RGB(0xff7a60)
-        let bad = apart([coral, RGB(0xffb545), RGB(0xff86c8)]).readable(on: [background, raised, code])
+        let coral = RGB(0xff7a60), yellow = RGB(0xffb545), pink = RGB(0xff86c8)
+        let warning = apart([coral, yellow, pink])
+        badName = warning == yellow ? "yellow" : (warning == pink ? "pink" : "coral")
+        let bad = warning.readable(on: [background, raised, code])
         self.bad = bad
         badSoft = bad == coral && settings.background == .night ? RGB(0x38201d) : code.mixed(with: bad, 0.17)
         dot = apart([RGB(0xff5a3c), RGB(0xffc53d), RGB(0xeceae3)])

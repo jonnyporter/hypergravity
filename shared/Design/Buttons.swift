@@ -19,12 +19,16 @@ struct PillButtonStyle: ButtonStyle {
         let style: PillButtonStyle
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: style.height / 2, style: .circular)
             configuration.label
                 .type(style.height <= 44 && !style.fillsWidth ? .smallStrong : .button)
                 .multilineTextAlignment(.center)
+                // A short word must not break in the middle when the text is set large.
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .minimumScaleFactor(0.7)
                 .foregroundStyle(style.kind == .filled ? HG.onAccent : HG.ink)
                 .padding(.horizontal, style.fillsWidth ? 12 : 16)
                 .padding(.vertical, 6)
@@ -39,6 +43,21 @@ struct PillButtonStyle: ButtonStyle {
                 .contentShape(shape)
                 .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
         }
+    }
+}
+
+/// Two buttons next to each other, or one above the other when the text is set very large.
+struct ButtonPair<Content: View>: View {
+    var spacing: CGFloat = 10
+    @ViewBuilder let content: Content
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: spacing))
+        layout { content }
     }
 }
 
