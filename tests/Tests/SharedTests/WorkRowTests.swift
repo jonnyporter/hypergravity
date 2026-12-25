@@ -227,6 +227,15 @@ struct WorkRowTests {
         }
     }
 
+    @Test func whatCannotBeStoppedAnyMoreHasNoButton() throws {
+        // While it merges and looks for the lines in main the Mac offers nothing.
+        let work = try Made.work("working", "landing", "Merging into main", ["landing": ["step": "merge", "line": "Merging into main", "at": "2026-12-25T17:40:02Z"]])
+        let row = try #require(row(work))
+        #expect(row.isWorking && row.line == "Merging into main" && row.since != nil)
+        #expect(row.next == nil && row.also.isEmpty)
+        #expect(work.steps(on: .main).isEmpty)
+    }
+
     @Test func theSentenceLeadsToWhereMoreIsSaid() {
         #expect(Made.work("checks_failed").opens == .checks)
         #expect(Made.work("landing").opens == .main)
