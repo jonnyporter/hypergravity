@@ -12,10 +12,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from hypergravity_server.conversation import estimate
+from hypergravity_server.conversation import beginnings, estimate
 from hypergravity_server.localmodels import find
 from hypergravity_server.localmodels.mlx import MlxEngine
 from hypergravity_server.localmodels.process import Helper
+from hypergravity_server.localmodels.service import WORTH_SECONDS_FOR_ALL
 
 import mac
 from answer import Answer
@@ -91,7 +92,7 @@ class Ours:
             os.replace(file, self._kept / name)
 
     async def _turn_to(self, name: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> None:
-        """What the app does before each answer, see `_turn_to` in `service.py`."""
+        """What the app does before each answer, see `_turn_to` and `_read_beginnings` in `service.py`."""
         engine = self.engine
         assert engine
         self._read.add(name)
@@ -100,14 +101,21 @@ class Ours:
             engine.let_go(going)
         if engine.holds(name) or (self._kept / name).exists() and await engine.restore(name, self._kept / name):
             return
-        beginning = [messages[0], {"role": "user", "content": "."}]
-        shared = "beginning-" + hashlib.sha256(json.dumps([beginning, tools]).encode()).hexdigest()[:16]
-        if not (self._kept / shared).exists():
+        missing = []
+        for beginning in reversed(beginnings(messages)):
+            shared = "beginning-" + hashlib.sha256(json.dumps([beginning, tools]).encode()).hexdigest()[:16]
+            if (self._kept / shared).exists():
+                if not await engine.restore(shared, self._kept / shared):
+                    raise RuntimeError("what was kept could not be read back")
+                engine.let_go(shared)
+                break
+            missing.append((shared, beginning))
+        for shared, beginning in reversed(missing):
+            began = time.monotonic()
             await engine.read_ahead(beginning, tools, shared)
-            await self._keep(shared)
-        elif not await engine.restore(shared, self._kept / shared):
-            raise RuntimeError("what was kept could not be read back")
-        engine.let_go(shared)
+            if time.monotonic() - began > WORTH_SECONDS_FOR_ALL:
+                await self._keep(shared)
+            engine.let_go(shared)
 
     async def ask(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, longest: int, name: str) -> Answer:
         engine = self.engine

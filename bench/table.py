@@ -18,6 +18,7 @@ _COUNTS = {
     "C give back a file": "per_second", "D the same as a call": "per_second",
     "E next step after 30K": "first", "F after a pause, 30K": "first",
     "G instructions, first time": "first", "G new session": "first", "G new session after a pause": "first",
+    "P first session of a project": "first", "P second session of a project": "first", "P session of another project": "first",
     "H a whole run, 12 steps": "seconds",
 }
 _UNITS = {"read": "tokens/s read", "per_second": "tokens/s written", "first": "s to the first word", "seconds": "s for all of it"}

@@ -31,6 +31,7 @@ cd server
 | E next step after 30K | The result of a tool with 1,500 tokens, when 30,000 are known already. |
 | F after a pause, 30K | The model was unloaded meanwhile. From the question to the first word, with loading. |
 | G new session | Instructions and tools of 6,000 tokens that a session before had too, also after a pause. |
+| P sessions of a project | Tools and the words that all projects share (1,500 tokens), then what the project asks for in its `AGENTS.md` (4,400 tokens): the first session, a second one, and one of another project. |
 | H a whole run | An agent with 12 steps. What its tools give back is fixed, so both do the same work. |
 
 Every conversation begins with a line of its own, so nothing can be known from an earlier test unless the test is about that.
