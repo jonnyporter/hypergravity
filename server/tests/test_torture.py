@@ -25,6 +25,7 @@ from hypergravity_server.localmodels import fit, keep, llama, sandbox, service, 
 from hypergravity_server.localmodels.library import Library
 from hypergravity_server.localmodels.process import Child, EngineError, LoadCancelled
 from hypergravity_server.localmodels.service import Installed, LocalModels
+from slow_drive import slow
 from test_local_models import lm, make_gguf
 
 MODEL = ("one", "two")
@@ -373,6 +374,30 @@ class Day:
                     await loading
                 assert there
 
+    async def drive(self) -> None:
+        """The drive with the models hangs for a while, with a model in memory or without one."""
+        models, is_there = self.models, self.random.random() < 0.5
+        await (self.ask("drive") if is_there else models.unload_all())
+        with self.patch.context() as patch:
+            drive = slow(patch, model_file(self.root, "one").parent.parent)
+            drive.hang()
+            looking = models.look_in_the_background()
+            if is_there:
+                # What it needs is in memory, so the work goes on, also when the look is over.
+                await self.ask("drive")
+                await looking
+                await self.ask("drive")
+            else:
+                with pytest.raises(EngineError, match="Drive not responding, Slow"):
+                    await self.ask("drive")
+                await looking
+            rows = {row.id: (row.state, row.line) for row in await models.list_models()}
+            away = ("drive_missing", "Drive not responding, Slow")
+            assert rows["two"] == away and (rows["one"] == away) is not is_there
+            await asyncio.to_thread(drive.answer)
+            models.library.looked_at = None
+        await self.ask("drive", self.random.choice(("one", "two")))
+
     async def fault(self, stage: str, how: str) -> None:
         models = self.models
         await models.unload_all()
@@ -442,7 +467,8 @@ class Day:
 
     async def run(self) -> None:
         rng = self.random
-        actions = ["sessions", "interruption", "cancel", "queue", "jump", "restart", "files", "studio"]
+        actions = ["sessions", "interruption", "cancel", "queue", "jump", "restart", "files", "studio",
+                   "drive"]
         actions += [stage + " " + rng.choice(("hang", "crash"))
                     for stage in ("load", "read", "write", "save", "restore", "ahead")]
         rng.shuffle(actions)

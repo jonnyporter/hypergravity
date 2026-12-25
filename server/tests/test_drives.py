@@ -143,6 +143,22 @@ async def test_a_model_on_a_drive_that_hangs(tmp_path: Path, make: Make, hold: H
     assert "content_delta" in [e.kind for e in await ask(models)]
 
 
+async def test_a_loaded_model_goes_on_without_its_drive(tmp_path: Path, make: Make, hold: Hold) -> None:  # noqa: F811
+    models = make()
+    await models.look()
+    await ask(models)
+    drive = hold(lm(tmp_path))
+    drive.hang()
+    await models.look()
+    assert models.library.get("one").why == "drive_silent"  # type: ignore[union-attr]
+    rows = {m.id: m for m in await models.list_models()}
+    assert (rows["one"].state, rows["one"].engine, rows["two"].state) == ("loaded", "llama", "drive_missing")
+    assert models.is_ours("one") and not models.is_ours("two")
+    assert "content_delta" in [e.kind for e in await ask(models)]
+    await models.unload_all()
+    assert not models.is_ours("one")
+
+
 async def test_loading_ends_when_the_drive_hangs(
     tmp_path: Path, make: Make, hold: Hold, monkeypatch: pytest.MonkeyPatch  # noqa: F811
 ) -> None:

@@ -329,7 +329,8 @@ class LocalModels(LMStudioClient):
         theirs = "LM Studio" in entry.found.owners and bool(entry.names) and self._lm_studio_is_here
         if theirs and self.library.settings["run_with"] == "lmstudio" and not entry.why:
             return "lmstudio"
-        if not entry.why:
+        # What is in memory goes on when its drive is gone, or does not answer.
+        if not entry.why or (entry.why in _MAY_PASS and self._has(entry, None)):
             return "llama" if entry.found.form == "gguf" else "mlx"
         return "lmstudio" if theirs and entry.why in _PERHAPS_LM_STUDIO else ""
 

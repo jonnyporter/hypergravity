@@ -50,20 +50,25 @@ class Drive:
         return ask
 
 
+def slow(patch: pytest.MonkeyPatch, folder: Path) -> Drive:
+    """Makes this folder a drive, as long as the patches hold."""
+    drive = Drive(folder)
+    for name in ("stat", "lstat", "scandir", "listdir", "open"):
+        patch.setattr(os, name, drive.held(getattr(os, name)))
+    patch.setattr(builtins, "open", drive.held(builtins.open))
+    patch.setattr(drives, "name_of", lambda path: "Slow" if drive.has(path) else "")
+    patch.setattr(drives, "connected", lambda: {"slow": drive.volume})
+    patch.setattr(drives, "PATIENCE", 0.3)
+    return drive
+
+
 @pytest.fixture
 def hold(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Path], Drive]]:
     made: list[Drive] = []
 
     def build(folder: Path) -> Drive:
-        drive = Drive(folder)
-        made.append(drive)
-        for name in ("stat", "lstat", "scandir", "listdir", "open"):
-            monkeypatch.setattr(os, name, drive.held(getattr(os, name)))
-        monkeypatch.setattr(builtins, "open", drive.held(builtins.open))
-        monkeypatch.setattr(drives, "name_of", lambda path: "Slow" if drive.has(path) else "")
-        monkeypatch.setattr(drives, "connected", lambda: {"slow": drive.volume})
-        monkeypatch.setattr(drives, "PATIENCE", 0.3)
-        return drive
+        made.append(slow(monkeypatch, folder))
+        return made[-1]
 
     yield build
     for drive in made:
