@@ -137,7 +137,8 @@ struct CommitScreen: View {
                 .buttonStyle(.row)
                 .disabled(git.isBusy)
             }
-            .padding(.top, 26)
+            // Below the fields of the pull request, or right below the words at the top.
+            .padding(.top, step == .pullRequest ? 26 : 0)
         }
     }
 
