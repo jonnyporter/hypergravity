@@ -18,10 +18,11 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
-from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 DEFAULT_CONFIG_DIR = Path.home() / ".hypergravity"
 DEFAULT_HOST = "0.0.0.0"
@@ -100,14 +101,21 @@ def generate_wormhole_room_id() -> str:
     return secrets.token_urlsafe(18)
 
 
-def generate_wormhole_key_b64() -> str:
-    """Generate a 32-byte random Wormhole E2EE master key encoded as base64url without padding."""
-    return base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+def encode_key(key: bytes) -> str:
+    return base64.urlsafe_b64encode(key).rstrip(b"=").decode("ascii")
 
 
-def generate_wormhole_host_secret() -> str:
-    """Generate a 32-byte random Wormhole host-only secret encoded as base64url without padding."""
-    return base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+def decode_key(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def new_key() -> str:
+    """32 random bytes, which also are a private key for X25519."""
+    return encode_key(secrets.token_bytes(32))
+
+
+def derive_key(source: bytes, purpose: str) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=purpose.encode()).derive(source)
 
 
 def is_wormhole_disabled_by_env() -> bool:
@@ -180,21 +188,36 @@ def resolve_effective_wormhole_url(configured_url: str | None) -> str | None:
     return normalize_wormhole_url(configured_url)
 
 
-def _is_valid_wormhole_key_b64(value: object) -> bool:
+def _is_key(value: object) -> bool:
     if not isinstance(value, str) or not _WORMHOLE_B64URL_RE.match(value):
         return False
-    pad_len = (-len(value)) % 4
     try:
-        decoded = base64.urlsafe_b64decode(value + ("=" * pad_len))
-    except Exception:
+        return len(decode_key(value)) == 32
+    except ValueError:
         return False
-    return len(decoded) == 32
+
+
+def _is_device(row: object) -> bool:
+    return (
+        isinstance(row, dict)
+        and _is_key(row.get("key"))
+        and _is_key(row.get("secret"))
+        and all(isinstance(row.get(name), str) for name in ("name", "paired_at", "last_seen"))
+    )
+
+
+def _from_before_version_3(data: dict[str, object]) -> None:
+    """One key was for everything then. It went through the home network in the clear, and the one
+    for the relay lay in this file, where every program could read it. So nothing made from them
+    can tell a phone from somebody else, and phones from then scan the code once more."""
+    for name in ("token", "wormhole_key_b64", "wormhole_room_id", "wormhole_host_secret"):
+        data.pop(name, None)
+    data["paired_before"] = True
 
 
 @dataclass
 class ServerConfig:
-    token: str = field(repr=False)
-    devices: dict[str, dict[str, str]] = field(default_factory=dict, repr=False, kw_only=True)
+    token: str = field(repr=False)  # For programs on this Mac. No phone has it.
     port: int = DEFAULT_PORT
     lm_studio_url: str = DEFAULT_LM_STUDIO_URL
     default_model: str = DEFAULT_MODEL
@@ -203,8 +226,15 @@ class ServerConfig:
     host: str = DEFAULT_HOST
     wormhole_url: str | None = DEFAULT_WORMHOLE_URL
     wormhole_room_id: str = field(default_factory=generate_wormhole_room_id)
-    wormhole_key_b64: str = field(default_factory=generate_wormhole_key_b64, repr=False)
-    wormhole_host_secret: str = field(default_factory=generate_wormhole_host_secret, repr=False)
+    # These two open a place in the relay's room and nothing else. Phones get the first one.
+    wormhole_client_proof: str = field(default_factory=new_key, repr=False)
+    wormhole_host_secret: str = field(default_factory=new_key, repr=False)
+    # Who this Mac is to its phones, and the phones (devices.py).
+    mac_key: str = field(default_factory=new_key, repr=False)
+    devices: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
+    # There may be a phone from before version 3, which has to scan the code once more. True until
+    # the first phone is paired.
+    paired_before: bool = False
 
     def lan_url(self) -> str:
         ip = get_lan_ip()
@@ -245,44 +275,6 @@ def _ensure_config_parent_dir(parent: Path) -> None:
             pass
 
 
-# The bundled app supplies a Keychain key through the inherited pipe before startup.
-_owner: AESGCM | None = None
-_PRIVATE = ("token", "wormhole_key_b64", "wormhole_host_secret", "devices")
-
-
-def set_owner_key(key: bytes) -> None:
-    global _owner
-    if len(key) != 32:
-        raise ConfigError("Missing helper key.")
-    _owner = AESGCM(key)
-
-
-def _unlock(data: dict[str, object]) -> None:
-    if "sealed" not in data:
-        return
-    if _owner is None:
-        raise ConfigError("Open the Mac app to use these settings.")
-    try:
-        sealed = base64.b64decode(str(data.pop("sealed")), validate=True)
-        payload = _owner.decrypt(sealed[:12], sealed[12:], str(data["server_id"]).encode())
-        contents = json.loads(payload)
-        if set(contents) != set(_PRIVATE):
-            raise ValueError
-        data.update(contents)
-    except (KeyError, TypeError, ValueError, InvalidTag) as exc:
-        raise ConfigError("Cannot open the saved helper keys.") from exc
-
-
-def _save_values(path: Path, data: dict[str, object]) -> None:
-    if _owner is not None:
-        private = {name: data.pop(name) for name in _PRIVATE}
-        nonce = secrets.token_bytes(12)
-        payload = json.dumps(private).encode()
-        box = _owner.encrypt(nonce, payload, str(data["server_id"]).encode())
-        data["sealed"] = base64.b64encode(nonce + box).decode("ascii")
-    _write_private_file(path, json.dumps(data, indent=2) + "\n")
-
-
 def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     path = config_path or get_config_path()
     _ensure_config_parent_dir(path.parent)
@@ -303,11 +295,9 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
                 f"Invalid config file at {path}: top-level JSON value must be an object."
             )
         data = parsed
-        if _owner is not None and "sealed" not in data:
-            # Retire the bearer that older phones could have sent over Wi-Fi.
-            data["token"] = secrets.token_urlsafe(32)
+        if "mac_key" not in data:
             dirty = True
-        _unlock(data)
+            _from_before_version_3(data)
     else:
         dirty = True
 
@@ -371,49 +361,35 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
 
     wormhole_url = resolve_effective_wormhole_url(disk_wormhole_url)
 
-    room_id_val = data.get("wormhole_room_id")
-    key_val = data.get("wormhole_key_b64")
-    host_secret_val = data.get("wormhole_host_secret")
-
-    room_present = room_id_val not in (None, "")
-    key_present = key_val not in (None, "")
-    host_secret_present = host_secret_val not in (None, "")
-
-    if room_present and not (
+    room_id_val = data.get("wormhole_room_id") or None
+    if room_id_val is not None and not (
         isinstance(room_id_val, str) and _WORMHOLE_ROOM_ID_RE.match(room_id_val)
     ):
         raise ConfigError(
             f"Invalid wormhole_room_id in config file at {path}: expected 16-64 URL-safe characters."
         )
-    if key_present and not _is_valid_wormhole_key_b64(key_val):
-        raise ConfigError(
-            f"Invalid wormhole_key_b64 in config file at {path}: expected 32-byte base64url key."
-        )
-    if host_secret_present and not _is_valid_wormhole_key_b64(host_secret_val):
-        raise ConfigError(
-            f"Invalid wormhole_host_secret in config file at {path}: expected 32-byte base64url secret."
-        )
+    keys = {name: data.get(name) or None for name in ("wormhole_client_proof", "wormhole_host_secret", "mac_key")}
+    for name, value in keys.items():
+        if value is not None and not _is_key(value):
+            raise ConfigError(f"Invalid {name} in config file at {path}: expected 32 bytes in base64url.")
+    mac_key = str(keys["mac_key"] or new_key())
+    dirty = dirty or keys["mac_key"] is None
 
-    if room_present and key_present and host_secret_present:
-        assert isinstance(room_id_val, str)
-        assert isinstance(key_val, str)
-        assert isinstance(host_secret_val, str)
-        wormhole_room_id = room_id_val
-        wormhole_key_b64 = key_val
-        wormhole_host_secret = host_secret_val
+    if room_id_val and keys["wormhole_client_proof"] and keys["wormhole_host_secret"]:
+        wormhole_room_id = str(room_id_val)
+        wormhole_client_proof = str(keys["wormhole_client_proof"])
+        wormhole_host_secret = str(keys["wormhole_host_secret"])
     else:
-        # Missing or partially populated Wormhole credentials: rotate all three atomically
-        # so the host never binds an existing room ID to a mismatched key or host secret.
+        # The relay ties a room to both proofs, so they are only ever new together.
         wormhole_room_id = generate_wormhole_room_id()
-        wormhole_key_b64 = generate_wormhole_key_b64()
-        wormhole_host_secret = generate_wormhole_host_secret()
+        wormhole_client_proof, wormhole_host_secret = new_key(), new_key()
         dirty = True
 
     devices = data.get("devices", {})
-    if not isinstance(devices, dict):
-        raise ConfigError("Invalid device list.")
+    if not isinstance(devices, dict) or not all(_is_device(row) for row in devices.values()):
+        raise ConfigError(f"Invalid list of phones in config file at {path}.")
+    paired_before = data.get("paired_before") is True
     cfg = ServerConfig(
-        devices=devices,
         token=token,
         server_id=server_id,
         host=host,
@@ -423,14 +399,16 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         default_workspace=default_workspace,
         wormhole_url=wormhole_url,
         wormhole_room_id=wormhole_room_id,
-        wormhole_key_b64=wormhole_key_b64,
+        wormhole_client_proof=wormhole_client_proof,
         wormhole_host_secret=wormhole_host_secret,
+        mac_key=mac_key,
+        devices=devices,
+        paired_before=paired_before,
     )
 
     if dirty or not path.exists():
         # Persist stable disk values (never bake transient env overrides into disk).
         persisted = ServerConfig(
-            devices=devices,
             token=token,
             server_id=server_id,
             host=str(data.get("host") or DEFAULT_HOST),
@@ -446,8 +424,11 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
             default_workspace=default_workspace,
             wormhole_url=disk_wormhole_url,
             wormhole_room_id=wormhole_room_id,
-            wormhole_key_b64=wormhole_key_b64,
+            wormhole_client_proof=wormhole_client_proof,
             wormhole_host_secret=wormhole_host_secret,
+            mac_key=mac_key,
+            devices=devices,
+            paired_before=paired_before,
         )
         save_config(persisted, path)
     else:
@@ -461,7 +442,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
 
 def save_config(cfg: ServerConfig, config_path: Path | None = None) -> None:
     path = config_path or get_config_path()
-    _save_values(path, asdict(cfg))
+    _write_private_file(path, json.dumps(asdict(cfg), indent=2) + "\n")
 
 
 def _write_private_file(path: Path, payload: str) -> None:
@@ -509,29 +490,28 @@ def update_saved_config(
             raise ConfigError(f"Could not read the settings file at {path}: {exc}") from exc
         if not isinstance(data, dict):
             raise ConfigError(f"The settings file at {path} is not a JSON object.")
-        _unlock(data)
         data.update(changes)
-        _save_values(path, data)
+        _write_private_file(path, json.dumps(data, indent=2) + "\n")
 
 
 def rotate_pairing_secrets(cfg: ServerConfig, config_path: Path | None = None) -> None:
-    """Give this Mac a new pairing code. Every phone paired before has to pair again.
+    """Start over with the phones. Every phone paired before has to pair again.
 
     The identity of the Mac (`server_id`) stays, so the phone still knows which Mac it is.
-    Saved first: if writing fails, the old code keeps working.
+    Saved first: if writing fails, everything stays as it was.
     """
-    fresh = {
+    fresh: dict[str, Any] = {
         "token": secrets.token_urlsafe(32),
         "wormhole_room_id": generate_wormhole_room_id(),
-        "wormhole_key_b64": generate_wormhole_key_b64(),
-        "wormhole_host_secret": generate_wormhole_host_secret(),
+        "wormhole_client_proof": new_key(),
+        "wormhole_host_secret": new_key(),
+        "mac_key": new_key(),
+        "devices": {},
+        "paired_before": False,
     }
-    update_saved_config({**fresh, "devices": {}}, config_path)
-    cfg.devices.clear()
-    cfg.token = fresh["token"]
-    cfg.wormhole_room_id = fresh["wormhole_room_id"]
-    cfg.wormhole_key_b64 = fresh["wormhole_key_b64"]
-    cfg.wormhole_host_secret = fresh["wormhole_host_secret"]
+    update_saved_config(fresh, config_path)
+    for name, value in fresh.items():
+        setattr(cfg, name, value)
 
 
 def get_hostname() -> str:

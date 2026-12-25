@@ -1,133 +1,172 @@
-"""Vectors and ordered synthetic streams for the phone channel."""
+"""The handshake against the public vector for exactly this pattern, and what must never open."""
 
-import hashlib
-import hmac
+from __future__ import annotations
+
 import json
-import random
 from pathlib import Path
+from typing import Any
 
 import pytest
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from hypergravity_server.noise import Channel, Initiator, respond
+from hypergravity_server.noise import (
+    MAX_PACKET,
+    NAME,
+    REKEY_AFTER,
+    TAG,
+    Channel,
+    NoiseError,
+    Responder,
+    public,
+)
+from tests.phone import Initiator
 
-PSK = bytes(range(32))
-VECTOR = Path(__file__).parents[2] / "tests/Channel/Tests/ChannelTests/exchange.json"
+VECTOR = Path(__file__).parents[2] / "tests/Channel/Tests/ChannelTests/vector.json"
 
 
-def test_primitives() -> None:
-    # FIPS 180-4, RFC 4231 case 1, RFC 5869 A.1, RFC 7748 section 6.1 and GCM case 13.
-    assert hashlib.sha256(b"abc").hexdigest() == (
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+@pytest.fixture(scope="module")
+def vector() -> dict[str, Any]:
+    told = json.loads(VECTOR.read_text())
+
+    def read(value: Any) -> Any:
+        if isinstance(value, list):
+            return [read(one) for one in value]
+        return {k: bytes.fromhex(v) for k, v in value.items()} if isinstance(value, dict) else bytes.fromhex(value)
+
+    return {
+        k: (v if k in ("source", "protocol_name") else read(v)) for k, v in told.items()
+    }
+
+
+def _key(raw: bytes) -> X25519PrivateKey:
+    return X25519PrivateKey.from_private_bytes(raw)
+
+
+def _both(vector: dict[str, Any]) -> tuple[Initiator, Responder]:
+    phone = Initiator(
+        _key(vector["init_static"]), vector["init_remote_static"], vector["init_prologue"],
+        vector["messages"][0]["payload"], ephemeral=_key(vector["init_ephemeral"]),
     )
-    assert hmac.digest(b"\x0b" * 20, b"Hi There", "sha256").hex() == (
-        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    return phone, Responder(_key(vector["resp_static"]), vector["resp_prologue"], phone.message)
+
+
+def test_the_public_vector(vector: dict[str, Any]) -> None:
+    assert vector["protocol_name"].encode() == NAME and len(NAME) == 32
+    messages = vector["messages"]
+    phone, mac = _both(vector)
+    assert phone.message == messages[0]["ciphertext"]
+    assert mac.payload == messages[0]["payload"]
+    assert mac.phone == public(_key(vector["init_static"]))
+
+    answer, from_mac = mac.answer(
+        vector["resp_psks"][0], messages[1]["payload"], ephemeral=_key(vector["resp_ephemeral"])
     )
-    hkdf = HKDF(hashes.SHA256(), 42, bytes(range(13)), bytes(range(240, 250)))
-    assert hkdf.derive(b"\x0b" * 22).hex() == (
-        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
-    )
-    alice = X25519PrivateKey.from_private_bytes(bytes.fromhex(
-        "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
-    ))
-    bob = X25519PublicKey.from_public_bytes(bytes.fromhex(
-        "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"
-    ))
-    assert alice.exchange(bob).hex() == (
-        "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
-    )
-    assert AESGCM(bytes(32)).encrypt(bytes(12), b"", b"").hex() == (
-        "530f8afbc74536b9" "a963b4f1c4cb738b"
-    )
+    assert answer == messages[1]["ciphertext"]
+    payload, from_phone = phone.finish(vector["init_psks"][0], answer)
+    assert payload == messages[1]["payload"]
+    assert mac._state.hash == phone._state.hash == vector["handshake_hash"]
+
+    sender, other = from_phone, from_mac
+    for message in messages[2:]:
+        assert sender.seal(message["payload"]) == message["ciphertext"]
+        assert other.open(message["ciphertext"]) == message["payload"]
+        sender, other = other, sender
 
 
-def test_shared_exchange() -> None:
-    expected = json.loads(VECTOR.read_text())
-    phone = Initiator(PSK, private=X25519PrivateKey.from_private_bytes(bytes(range(32, 64))))
-    reply, host = respond(
-        PSK, phone.hello, private=X25519PrivateKey.from_private_bytes(bytes(range(64, 96)))
-    )
-    assert phone.hello.hex() == expected["hello"]
-    assert reply.hex() == expected["reply"]
-    channel = phone.finish(reply)
+def _channels() -> tuple[Channel, Channel]:
+    one, two = bytes([1]) * 32, bytes([2]) * 32
+    return Channel(send=one, receive=two), Channel(send=two, receive=one)
+
+
+def test_the_key_changes_as_the_specification_says() -> None:
+    phone, mac = _channels()
+    key = bytes([1]) * 32
+    for count in range(3 * REKEY_AFTER + 2):
+        if count and count % REKEY_AFTER == 0:
+            key = AESGCM(key).encrypt(bytes(4) + b"\xff" * 8, bytes(32), None)[:32]
+        packet = phone.seal(b"text")
+        # The count goes on, so no pair of key and nonce is ever used twice.
+        assert packet == AESGCM(key).encrypt(bytes(4) + count.to_bytes(8), b"text", None)
+        assert mac.open(packet) == b"text"
+
+
+@pytest.mark.parametrize("at", [0, 1, REKEY_AFTER - 1, REKEY_AFTER, REKEY_AFTER + 1])
+@pytest.mark.parametrize("kind", ["missing", "twice", "swapped", "changed", "cut", "own", "empty"])
+def test_nothing_opens_after_something_wrong(kind: str, at: int) -> None:
+    phone, mac = _channels()
+    packets = [phone.seal(b"%d" % n) for n in range(at + 3)]
+    for packet in packets[:at]:
+        mac.open(packet)
+    wrong = {
+        "missing": packets[at + 1],
+        "twice": packets[at - 1] if at else b"\0" * 20,
+        "swapped": packets[at + 2],
+        "changed": bytes([packets[at][0] ^ 1]) + packets[at][1:],
+        "cut": packets[at][:-1],
+        "own": mac.seal(b"back to where it came from"),
+        "empty": b"",
+    }[kind]
+    with pytest.raises(NoiseError):
+        mac.open(wrong)
+    # Not even the right one.
+    with pytest.raises(NoiseError):
+        mac.open(packets[at])
+
+
+def test_a_packet_has_a_largest_size() -> None:
+    phone, mac = _channels()
+    assert len(packet := phone.seal(bytes(MAX_PACKET - TAG))) == MAX_PACKET
+    assert len(mac.open(packet)) == MAX_PACKET - TAG
     with pytest.raises(ValueError):
-        phone.finish(reply)
-    frame = channel.seal(b"phone")
-    assert frame.hex() == expected["phone"]
-    assert host.open(frame) == b"phone"
-    for _ in range(1023):
-        assert host.open(channel.seal(b"")) == b""
-    frame = channel.seal(b"after")
-    assert frame.hex() == expected["after"]
-    assert host.open(frame) == b"after"
-    assert host.seal(b"host").hex() == expected["host"]
+        phone.seal(bytes(MAX_PACKET - TAG + 1))
+    # The refused one was not counted.
+    assert mac.open(phone.seal(b"next")) == b"next"
 
 
-def test_handshake_is_bound_to_both_keys_and_version() -> None:
-    phone = Initiator(PSK)
-    hello = phone.hello
-    for packet in (hello[:-1], hello + b"x", b"HG2" + hello[3:], hello[:-16] + bytes(16)):
-        with pytest.raises(ValueError):
-            respond(PSK, packet)
-    with pytest.raises(ValueError):
-        respond(bytes(32), hello)
-    reply, _ = respond(PSK, hello)
-    with pytest.raises(ValueError):
-        Initiator(PSK).finish(reply)
-    with pytest.raises(ValueError):
-        phone.finish(reply[:-16] + bytes(16))
+def test_every_bit_of_both_messages_counts(vector: dict[str, Any]) -> None:
+    own, secret = _key(vector["resp_static"]), vector["resp_psks"][0]
+    phone, mac = _both(vector)
+    answer, _ = mac.answer(secret, b"mac")
+    for bit in range(8 * len(phone.message)):
+        wrong = bytearray(phone.message)
+        wrong[bit // 8] ^= 1 << bit % 8
+        try:
+            changed = Responder(own, vector["resp_prologue"], bytes(wrong))
+        except NoiseError:
+            continue
+        # The highest bit of a point is ignored by X25519, but the hash knows it.
+        raise AssertionError((bit, changed.payload))
+    for bit in range(8 * len(answer)):
+        wrong = bytearray(answer)
+        wrong[bit // 8] ^= 1 << bit % 8
+        with pytest.raises(NoiseError):
+            _both(vector)[0].finish(secret, bytes(wrong))
 
 
-def exchange() -> tuple[Channel, Channel]:
-    phone = Initiator(PSK)
-    reply, host = respond(PSK, phone.hello)
-    return phone.finish(reply), host
+@pytest.mark.parametrize("what", ["prologue", "mac", "secret", "phone"])
+def test_both_sides_must_mean_the_same(vector: dict[str, Any], what: str) -> None:
+    own, prologue = _key(vector["resp_static"]), vector["resp_prologue"]
+    phone, mac = _both(vector)
+    if what == "prologue":
+        with pytest.raises(NoiseError):
+            Responder(own, prologue + b"2", phone.message)
+    elif what == "mac":
+        with pytest.raises(NoiseError):
+            Responder(X25519PrivateKey.generate(), prologue, phone.message)
+    elif what == "secret":
+        answer, _ = mac.answer(bytes(32), b"")
+        with pytest.raises(NoiseError):
+            phone.finish(vector["init_psks"][0], answer)
+    else:
+        # Somebody who has the key of the Mac, but not the one of the phone.
+        answer, _ = mac.answer(vector["resp_psks"][0], b"")
+        thief = Initiator(X25519PrivateKey.generate(), vector["init_remote_static"], prologue, b"")
+        with pytest.raises(NoiseError):
+            thief.finish(vector["init_psks"][0], answer)
 
 
-def test_ordered_records() -> None:
-    rng = random.Random(631)
-    for _ in range(4096):
-        sender, receiver = exchange()
-        expected = [rng.randbytes(rng.randrange(1, 100)) for _ in range(rng.randrange(2, 12))]
-        frames = [sender.seal(data) for data in expected]
-        index = rng.randrange(len(frames) - 1)
-        packet = frames[index]
-        match rng.randrange(8):
-            case 0:
-                del frames[index]
-            case 1:
-                frames.insert(index, packet)
-            case 2:
-                frames[index:index + 2] = reversed(frames[index:index + 2])
-            case 3:
-                frames[index] = packet[:rng.randrange(len(packet))]
-            case 4:
-                bit = rng.randrange(len(packet))
-                frames[index] = packet[:bit] + bytes([packet[bit] ^ 1]) + packet[bit + 1:]
-            case 5:
-                frames[index] = exchange()[0].seal(expected[index])
-            case 6:
-                frames[index] = receiver.seal(expected[index])
-            case _:
-                assert [receiver.open(frame) for frame in frames] == expected
-                continue
-        prefix = []
-        with pytest.raises(ValueError):
-            for frame in frames:
-                prefix.append(receiver.open(frame))
-        assert prefix == expected[:len(prefix)]
-        assert receiver.closed
-        with pytest.raises(ValueError):
-            receiver.open(packet)
-
-
-def test_record_limits() -> None:
-    phone, host = exchange()
-    assert host.open(phone.seal(bytes(65519))) == bytes(65519)
-    with pytest.raises(ValueError):
-        phone.seal(bytes(65520))
-    with pytest.raises(ValueError):
-        host.open(bytes(65536))
+@pytest.mark.parametrize("point", [bytes(32), b"\1" + bytes(31)])
+def test_points_that_make_every_secret_the_same(vector: dict[str, Any], point: bytes) -> None:
+    with pytest.raises(NoiseError):
+        Responder(_key(vector["resp_static"]), b"", point + bytes(64))

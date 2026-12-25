@@ -46,8 +46,8 @@ from hypergravity_server.lifecycle import (
 )
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ApprovalRequest, UserQuestion
+from hypergravity_server.relay import Relay
 from hypergravity_server.tools import find_git_binary, run_command
-from hypergravity_server.wormhole import WormholeHostBridge
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 THIS_MAC = ("127.0.0.1", 50000)
@@ -162,7 +162,8 @@ def test_settings_never_contain_secrets(helper: Any) -> None:
     text = helper.mac.get("/api/settings", headers=helper.headers()).text
     for secret in (
         helper.cfg.token,
-        helper.cfg.wormhole_key_b64,
+        helper.cfg.mac_key,
+        helper.cfg.wormhole_client_proof,
         helper.cfg.wormhole_host_secret,
         helper.cfg.wormhole_room_id,
     ):
@@ -250,7 +251,7 @@ def test_new_pairing_code_ends_the_old_one(helper: Any) -> None:
                 ws.receive_json()
 
     after = helper.saved()
-    for key in ("token", "wormhole_room_id", "wormhole_key_b64", "wormhole_host_secret"):
+    for key in ("token", "wormhole_room_id", "wormhole_client_proof", "wormhole_host_secret", "mac_key"):
         assert after[key] != before[key]
         assert getattr(helper.cfg, key) == after[key]
     for key in ("server_id", "port", "default_workspace", "wormhole_url"):
@@ -670,9 +671,7 @@ async def test_a_relay_that_does_not_answer_a_close_does_not_hold_up_quitting(
     monkeypatch.delenv("HYPERGRAVITY_DISABLE_WORMHOLE", raising=False)
     config = load_or_create_config(tmp_path / "config.json")
     app = create_app(config=config, db=Database(tmp_path / "sessions.db"), enable_mdns=False)
-    bridge = WormholeHostBridge(
-        app=app, config=config, dispatch_client_event=lambda **_: None
-    )
+    bridge = Relay(app, app.state.devices, config, str(config.wormhole_url))
     bridge.start()
     try:
         await asyncio.wait_for(connected.wait(), timeout=5)

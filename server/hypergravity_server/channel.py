@@ -1,270 +1,382 @@
-"""The phone listener and its ordered, multiplexed ASGI streams."""
+"""One connection of a phone: the greeting, and after it many requests and open sessions at once.
+
+What carries the packets, a socket or the relay, stays outside. It hands every packet that came to
+`Phone.receive`, which never waits and never raises, and gives a `Line` to write on. CHANNEL.md
+has the whole protocol on one page.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
-import re
-from collections.abc import Awaitable, Callable
-from contextlib import suppress
+import logging
+from collections import deque
+from typing import Any, Protocol
 from urllib.parse import unquote
 
-from fastapi import FastAPI
-from starlette.responses import JSONResponse
-from starlette.types import Message, Receive, Scope, Send
-from starlette.websockets import WebSocket, WebSocketDisconnect
+from starlette.types import ASGIApp, Message, Scope
 
-from .devices import Devices
-from .noise import HEADER, MAX_PACKET, VERSION, Channel, respond
+from .devices import Devices, Guest, NotKnown
+from .noise import MAX_PACKET, TAG, Channel
 
-Read = Callable[[], Awaitable[bytes]]
-Write = Callable[[bytes], Awaitable[None]]
-CHUNK = MAX_PACKET - 16 - 5
-MAX_EVENT = 16 * 1024 * 1024
-MAX_STREAMS = 16
-METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+logger = logging.getLogger("hypergravity.channel")
+
+HEAD = 5
+CHUNK = MAX_PACKET - TAG - HEAD
+# What may be on its way in one stream before the other side has taken it.
+WINDOW = 1024 * 1024
+MAX_TEXT = 16 * 1024 * 1024
+MAX_STREAMS = 128
+MAX_WAITING_TEXTS = 256
+MAX_INTRODUCTION = 1024
+
+GREETING_SECONDS = 5.0
+QUIET_SECONDS = 75.0
+
+# The only answer that is not protected: this phone, or this code, is not known here.
+NOT_KNOWN = b"\0"
+
+WENT_AWAY, BROKEN, BUSY, UNKNOWN_PHONE = 1006, 1011, 1013, 4401
+
+
+class Line(Protocol):
+    address: str
+
+    def write(self, packet: bytes) -> None: ...
+
+    async def room(self) -> None:
+        """Returns once most of what was written is on its way."""
+
+    def close(self, *, politely: bool = False) -> None:
+        """At once, or `politely` after what was written."""
+
+
+class PhoneLeft(ConnectionError):
+    """There is nobody any more who could read this."""
 
 
 class _Stream:
-    def __init__(self, peer: Phone, number: bytes, socket: bool, data: bytes) -> None:
-        self.peer = peer
-        self.number = number
-        self.queue: asyncio.Queue[Message] = asyncio.Queue(4)
-        self.socket = socket
-        self.fragment = bytearray()
-        self.complete = False
-        self.sent_end = False
-        self.lock = asyncio.Lock()
-        scope: Scope = {
-            "asgi": {"version": "3.0", "spec_version": "2.4"},
-            "http_version": "1.1",
-            "server": ("phone", 0),
-            "client": (peer.host, 0),
-            "phone": peer.device_id,
-            "headers": [],
-            "root_path": "",
-            "query_string": b"",
-        }
-        if socket:
-            if not re.fullmatch(rb"[A-Za-z0-9_-]{1,128}", data):
-                raise ValueError("Invalid session")
-            scope.update(type="websocket", scheme="wss", subprotocols=[],
-                         path="/ws/sessions/" + data.decode("ascii"))
-            self.queue.put_nowait({"type": "websocket.connect"})
-        else:
-            if len(data) > 8192:
-                raise ValueError("Request line too long")
-            head = json.loads(data)
-            if not isinstance(head, dict) or head.get("method") not in METHODS:
-                raise ValueError("Invalid request")
-            target = head["path"]
-            if not isinstance(target, str) or not target.startswith("/") or target.startswith("//"):
-                raise ValueError("Invalid target")
-            path, _, query = target.partition("?")
-            content_type = head.get("content_type", "application/json").encode("ascii")
-            if len(content_type) > 128 or not content_type.isascii() or any(c < 32 for c in content_type):
-                raise ValueError("Invalid content type")
-            scope.update(type="http", scheme="https", method=head["method"],
-                         path=unquote(path, errors="strict"), raw_path=path.encode("ascii"),
-                         query_string=query.encode("ascii"), headers=[(b"content-type", content_type)])
-            if not head.get("body"):
-                self.complete = True
-                self.queue.put_nowait({"type": "http.request", "body": b"", "more_body": False})
-        self.task = asyncio.create_task(self._run(scope))
+    """One request or one open session, as the app sees it: an ASGI connection."""
 
-    async def feed(self, kind: bytes, data: bytes) -> None:
-        if self.complete or (self.socket and kind not in (b"M", b"F")):
-            raise ValueError("Unexpected data")
-        if self.socket:
-            if len(self.fragment) + len(data) > MAX_EVENT:
-                raise ValueError("Event too large")
-            self.fragment.extend(data)
-            if kind == b"M":
-                return
-            message = {"type": "websocket.receive", "text": self.fragment.decode()}
-            self.fragment.clear()
-        else:
-            if kind not in (b"D", b"E"):
-                raise ValueError("Unexpected body")
-            self.complete = kind == b"E"
-            message = {"type": "http.request", "body": data, "more_body": not self.complete}
-        # Stop reading from the network if an upload outruns its consumer.
-        if not self.task.done():
-            await asyncio.wait_for(self.queue.put(message), timeout=30)
+    def __init__(self, phone: Phone, number: int) -> None:
+        self.phone, self.number = phone, number
+        self.left = False
+        self._inbox: deque[tuple[Message, int]] = deque()
+        self._news = asyncio.Event()
+        self._may_send, self._can_send = WINDOW, asyncio.Event()
+        self._may_come, self._taken = WINDOW, 0
+        self._sending = asyncio.Lock()
 
-    async def write(self, message: Message) -> None:
-        async with self.lock:
-            kind = message["type"]
-            if self.sent_end:
-                raise ConnectionError("Stream closed")
-            if kind == "http.response.start":
-                headers = dict(message.get("headers", []))
-                head = {"status": message["status"],
-                        "content_type": headers.get(b"content-type", b"").decode("latin1")}
-                await self.peer.send(b"R", self.number, json.dumps(head).encode())
-            elif kind == "http.response.body":
-                more = message.get("more_body", False)
-                await self._chunks(message.get("body", b""), b"D", b"D" if more else b"E")
-                self.sent_end = not more
-            elif kind == "websocket.accept":
-                await self.peer.send(b"A", self.number)
-            elif kind == "websocket.send":
-                await self._chunks(message["text"].encode(), b"M", b"F")
-            elif kind == "websocket.close":
-                await self.close(message.get("code", 1000))
-            else:
-                raise ValueError("Unsupported ASGI message")
-
-    async def _chunks(self, body: bytes, part: bytes, last: bytes) -> None:
-        for offset in range(0, max(len(body), 1), CHUNK):
-            kind = part if offset + CHUNK < len(body) else last
-            await self.peer.send(kind, self.number, body[offset:offset + CHUNK])
-
-    async def close(self, code: int) -> None:
-        self.sent_end = True
-        await self.peer.send(b"X", self.number, str(code).encode())
+    def start(self, scope: Scope) -> None:
+        self.phone.devices.run(self._run(scope))
 
     async def _run(self, scope: Scope) -> None:
         try:
-            await self.peer.app(scope, self.queue.get, self.write)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            # A partial answer must never become a successful end of stream.
+            await self.phone.app(scope, self.receive, self.send)
+        except PhoneLeft:
             pass
+        except Exception:
+            logger.exception("A request of a phone failed")
         finally:
-            self.peer.streams.pop(self.number, None)
-            if not self.sent_end and not self.peer.closed:
-                with suppress(Exception):
-                    await self.close(1011)
+            # An answer that broke off must never look like a whole one.
+            self.close(BROKEN)
+
+    # ---------------------------------------------------------- from the phone
+
+    def came(self, kind: bytes, data: bytes) -> None:
+        if kind == b"G" and len(data) == 4:
+            self._may_send += int.from_bytes(data)
+            self._can_send.set()
+        elif kind == b"X":
+            self.leave(int.from_bytes(data[:2]) or WENT_AWAY)
+        elif kind in b"DEMT":
+            self._may_come -= len(data)
+            if self._may_come < 0:
+                raise ValueError("More than was allowed")
+            self._part(kind, data)
+        else:
+            raise ValueError("Unknown frame")
+
+    def _part(self, kind: bytes, data: bytes) -> None:
+        raise NotImplementedError
+
+    def _put(self, message: Message, size: int = 0) -> None:
+        self._inbox.append((message, size))
+        self._news.set()
+
+    def _took(self, size: int) -> None:
+        """The phone may send as much again. Told in larger pieces, not for every packet."""
+        self._taken += size
+        if self._taken >= WINDOW // 4 and not self.left:
+            self._may_come += self._taken
+            self.phone.put(b"G", self.number, self._taken.to_bytes(4))
+            self._taken = 0
+
+    def leave(self, code: int = WENT_AWAY) -> None:
+        """The phone has gone, or does not want the rest. The app finds out the way it would from
+        any web server, so that work which has begun is brought to its end."""
+        if not self.left:
+            self.left = True
+            self.phone.streams.pop(self.number, None)
+            self._put(self._goodbye(code))
+            self._can_send.set()
+
+    def _goodbye(self, code: int) -> Message:
+        raise NotImplementedError
+
+    async def receive(self) -> Message:
+        while not self._inbox:
+            self._news.clear()
+            await self._news.wait()
+        message, size = self._inbox[0]
+        if message["type"].endswith("disconnect"):
+            return message
+        self._inbox.popleft()
+        self._took(size)
+        return message
+
+    # ------------------------------------------------------------- to the phone
+
+    async def send(self, message: Message) -> None:
+        raise NotImplementedError
+
+    async def _write(self, data: bytes, part: bytes, last: bytes) -> None:
+        """In pieces, each as soon as the phone and the line have room for it."""
+        start, whole = 0, False
+        try:
+            while not whole:
+                piece = data[start : start + CHUNK]
+                while self._may_send < len(piece) and not self.left:
+                    self._can_send.clear()
+                    await self._can_send.wait()
+                await self.phone.line.room()
+                if self.left:
+                    raise PhoneLeft
+                start += len(piece)
+                whole = start >= len(data)
+                self._may_send -= len(piece)
+                self.phone.put(last if whole else part, self.number, piece)
+        finally:
+            if start and not whole:
+                self.close(BROKEN)
+
+    def close(self, code: int) -> None:
+        """Tells the phone, unless everything has been said."""
+        if not self.left:
+            self.phone.put(b"X", self.number, code.to_bytes(2))
+            self.leave(code)
+
+
+class _Request(_Stream):
+    def __init__(self, phone: Phone, number: int, head: bytes) -> None:
+        super().__init__(phone, number)
+        told = json.loads(head)
+        path, _, query = str(told["path"]).partition("?")
+        if not path.startswith("/"):
+            raise ValueError("Not a path")
+        self._complete = not told.get("body")
+        if self._complete:
+            self._put({"type": "http.request", "body": b"", "more_body": False})
+        self.start({
+            **phone.scope,
+            "type": "http",
+            "http_version": "1.1",
+            "scheme": "http",
+            "method": str(told["method"]).upper(),
+            "path": unquote(path),
+            "raw_path": path.encode("ascii"),
+            "query_string": query.encode("ascii"),
+            "headers": [
+                (str(name).lower().encode("latin-1"), str(value).encode("latin-1"))
+                for name, value in dict(told.get("headers") or {}).items()
+            ],
+        })
+
+    def _part(self, kind: bytes, data: bytes) -> None:
+        if self._complete or kind not in b"DE":
+            raise ValueError("Unexpected part of a request")
+        self._complete = kind == b"E"
+        self._put({"type": "http.request", "body": data, "more_body": not self._complete}, len(data))
+
+    def _goodbye(self, code: int) -> Message:
+        return {"type": "http.disconnect"}
+
+    async def send(self, message: Message) -> None:
+        async with self._sending:
+            if self.left:
+                raise PhoneLeft
+            if message["type"] == "http.response.start":
+                head = {
+                    "status": message["status"],
+                    "headers": {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in message.get("headers", [])},
+                }
+                self.phone.put(b"H", self.number, json.dumps(head).encode())
+            elif message["type"] == "http.response.body":
+                body, more = message.get("body", b""), message.get("more_body", False)
+                if body or not more:
+                    await self._write(body, b"D", b"D" if more else b"E")
+                if not more:
+                    self.leave()
+
+
+class _Session(_Stream):
+    def __init__(self, phone: Phone, number: int, path: bytes) -> None:
+        super().__init__(phone, number)
+        self._text = bytearray()
+        self._put({"type": "websocket.connect"})
+        name = path.decode("ascii")
+        self.start({
+            **phone.scope,
+            "type": "websocket",
+            "http_version": "1.1",
+            "scheme": "ws",
+            "path": unquote(name),
+            "raw_path": path,
+            "query_string": b"",
+            "headers": [],
+            "subprotocols": [],
+        })
+
+    def _part(self, kind: bytes, data: bytes) -> None:
+        if kind not in b"MT" or len(self._text) + len(data) > MAX_TEXT or len(self._inbox) > MAX_WAITING_TEXTS:
+            raise ValueError("Unexpected part of a text")
+        self._text += data
+        if kind == b"M":
+            # A text may be longer than what can be on its way at once.
+            return self._took(len(data))
+        text, self._text = self._text.decode(), bytearray()
+        self._put({"type": "websocket.receive", "text": text}, len(data))
+
+    def _goodbye(self, code: int) -> Message:
+        return {"type": "websocket.disconnect", "code": code}
+
+    async def send(self, message: Message) -> None:
+        async with self._sending:
+            if self.left:
+                raise PhoneLeft
+            if message["type"] == "websocket.accept":
+                self.phone.put(b"W", self.number)
+            elif message["type"] == "websocket.send":
+                text = message.get("text")
+                await self._write(message["bytes"] if text is None else text.encode(), b"M", b"T")
+            elif message["type"] == "websocket.close":
+                self.close(message.get("code") or 1000)
 
 
 class Phone:
-    """A transport owns a Phone until EOF. No authentication state crosses connections."""
+    """A phone on one line. Whatever is not right ends it for good, and the phone has to greet
+    again on a new line with new keys."""
 
-    def __init__(self, app: FastAPI, host: str, write: Write) -> None:
-        self.app = app
-        self.devices: Devices = app.state.devices
-        self.host = host
-        self.write = write
-        self.lock = asyncio.Lock()
-        self.streams: dict[bytes, _Stream] = {}
-        self.closed = False
-        self.device_id = ""
-        self.channel: Channel
-        self.highest = 0
-        self.task: asyncio.Task[None] | None = None
+    def __init__(self, app: ASGIApp, devices: Devices, line: Line, *, greeting: float = GREETING_SECONDS) -> None:
+        self.app, self.devices, self.line = app, devices, line
+        self.device = ""
+        self.address = line.address
+        self.streams: dict[int, _Stream] = {}
+        self.scope: Scope = {}
+        self._guest: Guest | None = None
+        self._channel: Channel | None = None
+        self._highest = 0
+        self.has_ended = False
+        self._loop = asyncio.get_running_loop()
+        self._heard = self._loop.time()
+        self._watch = self._loop.call_later(greeting, self.end)
 
-    def abort(self) -> None:
-        self.closed = True
-        for stream in self.streams.values():
-            stream.task.cancel()
-        if self.task is not None:
-            self.task.cancel()
+    @property
+    def has_greeted(self) -> bool:
+        """The first message was right. It may still be an old one that somebody sends again."""
+        return self._channel is not None
 
-    async def send(self, kind: bytes, number: bytes = b"", data: bytes = b"") -> None:
-        async with self.lock:
-            if self.closed:
-                raise ConnectionError("Disconnected")
-            try:
-                async with asyncio.timeout(30):
-                    await self.write(self.channel.seal(kind + number + data))
-            except BaseException:
-                # A cancelled write might already have consumed a nonce.
-                self.abort()
-                raise
+    @property
+    def is_known(self) -> bool:
+        return bool(self.device)
 
-    async def _read(self, read: Read) -> None:
-        async with asyncio.timeout(10):
-            hello = await read()
-            if not hello.startswith(VERSION):
-                return
-            self.device_id = hello[len(VERSION):HEADER].hex()
-            key = self.devices.lookup(self.device_id)
-            reply, self.channel = respond(key, hello)
-            await self.write(reply)
-            confirm = self.channel.open(await read())
-            if confirm.startswith(b"P"):
-                paired = self.devices.enroll(self.device_id, confirm[1:].decode())
-                await self.send(b"P", data=paired)
-                return
-            if confirm != b"C":
-                return
-            self.devices.attach(self.device_id, self.abort)
-            await self.send(b"C")
-
-        while not self.closed:
-            async with asyncio.timeout(90):
-                frame = self.channel.open(await read())
-            self.devices.seen(self.device_id)
-            if frame == b"?":
-                await self.send(b".")
-                continue
-            if len(frame) < 5:
-                raise ValueError("Short frame")
-            kind, number, data = frame[:1], frame[1:5], frame[5:]
-            if kind in (b"H", b"W"):
-                sequence = int.from_bytes(number)
-                if sequence <= self.highest or len(self.streams) >= MAX_STREAMS:
-                    raise ValueError("Invalid stream")
-                self.highest = sequence
-                self.streams[number] = _Stream(self, number, kind == b"W", data)
-            elif stream := self.streams.get(number):
-                if kind == b"K":
-                    stream.task.cancel()
-                else:
-                    await stream.feed(kind, data)
-            elif int.from_bytes(number) > self.highest or kind not in (b"K", b"D", b"E"):
-                raise ValueError("Unknown stream")
-
-    async def run(self, read: Read) -> None:
-        self.task = asyncio.create_task(self._read(read))
-        try:
-            await self.task
-        except asyncio.CancelledError:
-            if not self.closed:
-                raise
-        except (ValueError, KeyError, AttributeError, TypeError, RecursionError,
-                OSError, TimeoutError, WebSocketDisconnect):
-            pass
-        finally:
-            self.abort()
-            self.devices.detach(self.device_id, self.abort)
-            await asyncio.gather(*(s.task for s in self.streams.values()), return_exceptions=True)
-
-
-class Listener:
-    """The socket boundary. Only real IPv4 loopback connections may use the local API."""
-
-    def __init__(self, app: FastAPI) -> None:
-        self.app = app
-        self.connections = 0
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "lifespan":
-            await self.app(scope, receive, send)
+    def receive(self, packet: bytes) -> None:
+        if self.has_ended:
             return
-        source = (scope.get("client") or (None,))[0]
-        address = (scope.get("server") or (None,))[0]
-        if scope["type"] == "websocket" and scope["path"] == "/v3" and not scope["query_string"]:
-            socket = WebSocket(scope, receive, send)
-            if self.connections >= 64:
-                await socket.close()
-                return
-            self.connections += 1
-            try:
-                await socket.accept()
-                phone = Phone(self.app, source or "phone", socket.send_bytes)
-                await phone.run(socket.receive_bytes)
-            finally:
-                self.connections -= 1
-                with suppress(WebSocketDisconnect, RuntimeError, OSError):
-                    await socket.close(code=1008)
-        elif source == address == "127.0.0.1":
-            await self.app(scope, receive, send)
-        elif scope["type"] == "websocket":
-            await send({"type": "websocket.close", "code": 1008})
+        self._heard = self._loop.time()
+        try:
+            self._take(packet)
+        except Exception:
+            # What a stranger sends is not worth a line. From a phone of this Mac it is.
+            logger.log(logging.WARNING if self.is_known else logging.DEBUG, "Ended a line", exc_info=True)
+            self.end()
+
+    def _take(self, packet: bytes) -> None:
+        if self._channel is None:
+            return self._greet(packet)
+        frame = self._channel.open(packet)
+        if len(frame) < HEAD:
+            raise ValueError("Too short for a frame")
+        kind, number, data = frame[:1], int.from_bytes(frame[1:HEAD]), frame[HEAD:]
+        if not self.is_known:
+            self._introduce(kind, data)
+        elif kind == b"P":
+            self.put(b"Q", 0)
+        elif kind in b"HW":
+            self._open(kind, number, data)
+        elif (stream := self.streams.get(number)) is not None:
+            stream.came(kind, data)
+        elif not 0 < number <= self._highest:
+            raise ValueError("Not a stream")
+
+    def _greet(self, packet: bytes) -> None:
+        try:
+            self._guest = self.devices.meet(packet)
+        except NotKnown:
+            self.line.write(NOT_KNOWN)
+            return self.end(politely=True)
+        self._channel = self._guest.channel
+        self.line.write(self._guest.answer)
+
+    def _introduce(self, kind: bytes, data: bytes) -> None:
+        """The first packet after the greeting. Only now it is sure who this is."""
+        about = json.loads(data) if kind == b"N" and len(data) <= MAX_INTRODUCTION else None
+        if self._guest is None or not isinstance(about, dict):
+            raise ValueError("Not an introduction")
+        try:
+            self.devices.welcome(self._guest, about, self)
+        except NotKnown:
+            self.put(b"X", 0, UNKNOWN_PHONE.to_bytes(2))
+            return self.end(politely=True)
+        self._guest = None
+        self.scope = {
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "server": ("phone", 0),
+            "client": (self.address, 0),
+            "root_path": "",
+            # Set here and nowhere else. It takes the place of the token of this Mac.
+            "phone": self.device,
+        }
+        self._watch.cancel()
+        self._watch = self._loop.call_later(QUIET_SECONDS, self._check)
+
+    def _open(self, kind: bytes, number: int, data: bytes) -> None:
+        if number <= self._highest:
+            raise ValueError("A stream is only opened once")
+        self._highest = number
+        if len(self.streams) >= MAX_STREAMS:
+            return self.put(b"X", number, BUSY.to_bytes(2))
+        self.streams[number] = (_Request if kind == b"H" else _Session)(self, number, data)
+
+    def _check(self) -> None:
+        """A phone that sleeps or lost its network says nothing, so it is only noticed by the quiet."""
+        rest = self._heard + QUIET_SECONDS - self._loop.time()
+        if rest > 0:
+            self._watch = self._loop.call_later(rest, self._check)
         else:
-            response = JSONResponse({"detail": "Update the phone app."}, 426,
-                                    headers={"Upgrade": "HG3", "Cache-Control": "no-store"})
-            await response(scope, receive, send)
+            self.end()
+
+    def put(self, kind: bytes, number: int, data: bytes = b"") -> None:
+        """Sealed and written in one go, so the packets go out in the order they are counted."""
+        if not self.has_ended and self._channel is not None:
+            self.line.write(self._channel.seal(kind + number.to_bytes(4) + data))
+
+    def end(self, *, politely: bool = False) -> None:
+        if self.has_ended:
+            return
+        self.has_ended = True
+        self._watch.cancel()
+        for stream in list(self.streams.values()):
+            stream.leave()
+        self.devices.gone(self)
+        self.line.close(politely=politely)

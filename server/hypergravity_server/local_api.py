@@ -41,7 +41,7 @@ class UpdateSettingsRequest(BaseModel):
 
 
 async def require_this_mac(request: Request) -> None:
-    if request.scope.get("phone") or not is_this_mac(request.client.host if request.client else None):
+    if "phone" in request.scope or not is_this_mac(request.client.host if request.client else None):
         raise HTTPException(status_code=403, detail="Only the Mac itself can do this.")
 
 
@@ -135,13 +135,14 @@ def register_local_routes(
 
     @app.post("/api/pairing/rotate", dependencies=guards)
     async def rotate_pairing(request: Request) -> dict[str, str]:
-        """Make a new pairing code. The old one, and every phone that used it, stop working."""
+        """Start over: every phone, every code that was not used, and the token for programs on
+        this Mac stop working."""
         cfg: ServerConfig = request.app.state.config
         try:
             rotate_pairing_secrets(cfg)
-            request.app.state.devices.disconnect_all()
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+        request.app.state.devices.end_all()
         request.app.state.clients.clear()
         await request.app.state.relay.restart()
         for websocket in list(request.app.state.live_sockets):
@@ -152,14 +153,21 @@ def register_local_routes(
         return {"status": "rotated"}
 
     @app.get("/api/devices", dependencies=guards)
-    async def list_devices(request: Request) -> dict[str, Any]:
-        return {"devices": request.app.state.devices.summary()}
+    async def get_devices(request: Request) -> dict[str, Any]:
+        """`paired_before` is true after the update to version 3, until a phone is paired: whoever
+        used a phone before has to scan a new code once."""
+        cfg: ServerConfig = request.app.state.config
+        return {"devices": request.app.state.devices.summary(), "paired_before": cfg.paired_before}
 
     @app.delete("/api/devices/{device_id}", dependencies=guards)
-    async def revoke_device(device_id: str, request: Request) -> dict[str, str]:
-        if not request.app.state.devices.revoke(device_id):
-            raise HTTPException(status_code=404, detail="Unknown device.")
-        return {"status": "revoked"}
+    async def remove_device(device_id: str, request: Request) -> dict[str, str]:
+        try:
+            known = request.app.state.devices.remove(device_id)
+        except (ConfigError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        if not known:
+            raise HTTPException(status_code=404, detail="That phone is not paired.")
+        return {"status": "removed"}
 
     @app.get("/api/clients", dependencies=guards)
     async def get_clients(request: Request) -> dict[str, Any]:

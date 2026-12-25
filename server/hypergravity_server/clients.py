@@ -35,6 +35,20 @@ def is_this_mac(host: str | None) -> bool:
         return False
 
 
+def route_of(host: str | None) -> str | None:
+    """The way somebody came, or `None` for this Mac and for what is not an address."""
+    if host == RELAY_HOST:
+        return ROUTE_RELAY
+    try:
+        address = ipaddress.ip_address(host or "")
+    except ValueError:
+        return None
+    if address.is_loopback:
+        return None
+    in_tailnet = isinstance(address, ipaddress.IPv4Address) and address in TAILSCALE_CGNAT
+    return ROUTE_TAILSCALE if in_tailnet else ROUTE_LOCAL_NETWORK
+
+
 class ClientTracker:
     """Remembers when each device was last heard from. Kept in memory only."""
 
@@ -42,20 +56,9 @@ class ClientTracker:
         self._seen: dict[str, _Seen] = {}
 
     def note(self, host: str | None) -> None:
-        if not host or is_this_mac(host):
-            return
-        if host == RELAY_HOST:
-            route = ROUTE_RELAY
-        else:
-            try:
-                address = ipaddress.ip_address(host)
-            except ValueError:
-                return
-            in_tailnet = (
-                isinstance(address, ipaddress.IPv4Address) and address in TAILSCALE_CGNAT
-            )
-            route = ROUTE_TAILSCALE if in_tailnet else ROUTE_LOCAL_NETWORK
-        self._seen[host] = _Seen(route=route, last_seen=utc_now(), at=time.monotonic())
+        route = route_of(host)
+        if host and route:
+            self._seen[host] = _Seen(route=route, last_seen=utc_now(), at=time.monotonic())
 
     def clear(self) -> None:
         self._seen.clear()

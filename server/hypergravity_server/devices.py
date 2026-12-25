@@ -1,117 +1,219 @@
-"""One invitation per scan, one revocable Noise key per phone."""
+"""The phones of this Mac: who may come in, with which keys, and who is here now.
+
+A phone makes its own key pair, and only the public half comes to the Mac. So whoever reads the
+settings file still cannot come in as a phone.
+"""
 
 from __future__ import annotations
 
-import base64
+import asyncio
+import hashlib
+import re
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Coroutine
+from dataclasses import dataclass
+from typing import Any, Protocol
 
-from .config import ConfigError, ServerConfig, update_saved_config
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+from .clients import route_of
+from .config import ServerConfig, decode_key, encode_key, update_saved_config
 from .db import utc_now
-from .noise import identity
+from .noise import KEY, TAG, Channel, NoiseError, Responder, public
+
+VERSION = b"HG3"
+ID = 16
+HELLO_SIZE = len(VERSION) + KEY + (KEY + TAG) + (ID + TAG)
+
+INVITATION_SECONDS = 600
+MAX_INVITATIONS = 16
+MAX_CONNECTIONS_PER_PHONE = 8
+# How old the time in the settings file may get while a phone comes and goes.
+SAVE_AFTER_SECONDS = 300
 
 
-def encode(key: bytes) -> str:
-    return base64.urlsafe_b64encode(key).rstrip(b"=").decode("ascii")
+class NotKnown(Exception):
+    """The message was meant for this Mac, but no phone and no invitation goes with it."""
+
+
+class Connection(Protocol):
+    device: str
+    address: str
+
+    def end(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class Guest:
+    """Whoever said hello. Nothing is sure about them before their next packet opens."""
+
+    phone: bytes
+    secret: bytes
+    answer: bytes
+    channel: Channel
+
+
+def secret_id(secret: bytes) -> bytes:
+    """Names a secret without giving it away."""
+    return hashlib.sha256(b"HG3 secret" + secret).digest()[:ID]
+
+
+def device_id(phone: bytes) -> str:
+    return hashlib.sha256(phone).hexdigest()[:16]
+
+
+def _said(about: dict[str, Any], name: str, otherwise: str) -> str:
+    """Words from a phone, fit to be shown."""
+    raw = about.get(name)
+    words = re.sub(r"\s+", " ", raw).strip() if isinstance(raw, str) else ""
+    return "".join(c for c in words if c.isprintable())[:60].strip() or otherwise
 
 
 class Devices:
-    """All changes, including connection registration, run on the helper event loop."""
+    """Everything here runs on the event loop of the helper, so nothing comes in between."""
 
     def __init__(self, config: ServerConfig) -> None:
-        self.config = config
-        self._pending: dict[str, tuple[bytes, float]] = {}
-        self._active: dict[str, set[Callable[[], None]]] = {}
-        self._saved: dict[str, float] = {}
-        for device_id, record in config.devices.items():
-            if not isinstance(record, dict) or not all(
-                isinstance(record.get(k), str) for k in ("name", "key", "last_seen")
-            ):
-                raise ConfigError("Invalid device record.")
-            self.lookup(device_id)
+        self._config = config
+        self._invitations: dict[bytes, tuple[bytes, float]] = {}
+        self._here: dict[str, list[Connection]] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._saved_at = time.monotonic()
+
+    # ------------------------------------------------------------ coming in
+
+    @property
+    def _key(self) -> X25519PrivateKey:
+        return X25519PrivateKey.from_private_bytes(decode_key(self._config.mac_key))
+
+    @property
+    def public_key(self) -> str:
+        return encode_key(public(self._key))
 
     def invite(self) -> str:
+        """A secret for one phone. It goes into the pairing code and nowhere else."""
         now = time.monotonic()
-        self._pending = {k: v for k, v in self._pending.items() if v[1] > now}
-        if len(self._pending) >= 16:
-            del self._pending[next(iter(self._pending))]
-        invitation = secrets.token_bytes(32)
-        self._pending[identity(invitation).hex()] = (invitation, now + 600)
-        return encode(invitation)
+        self._invitations = {name: kept for name, kept in self._invitations.items() if kept[1] > now}
+        while len(self._invitations) >= MAX_INVITATIONS:
+            del self._invitations[next(iter(self._invitations))]
+        secret = secrets.token_bytes(KEY)
+        self._invitations[secret_id(secret)] = secret, now + INVITATION_SECONDS
+        return encode_key(secret)
 
-    def lookup(self, device_id: str) -> bytes:
-        if device_id in self._pending:
-            key, expires = self._pending[device_id]
-            if expires > time.monotonic():
-                return key
-        device = self.config.devices.get(device_id)
-        if device is None:
-            raise ValueError("Unknown device")
-        key = base64.urlsafe_b64decode(device["key"] + "=")
-        if len(key) != 32 or identity(key).hex() != device_id:
-            raise ConfigError("Invalid device key.")
-        return key
+    def _invited(self, name: bytes) -> bytes | None:
+        secret, until = self._invitations.get(name, (b"", 0.0))
+        return secret if until > time.monotonic() else None
 
-    def _save(self, records: dict[str, dict[str, str]]) -> None:
-        update_saved_config({"devices": records})
-        self.config.devices = records
-
-    def enroll(self, invitation_id: str, name: str) -> bytes:
-        # An authenticated first transport message proves possession after the fresh response.
-        if invitation_id not in self._pending:
-            raise ValueError("Invitation already used")
-        self.lookup(invitation_id)
-        if not name.isprintable() or not name.strip() or len(name) > 80:
-            raise ValueError("Invalid phone name")
-        key = secrets.token_bytes(32)
-        device_id = identity(key).hex()
-        record = {"name": name.strip(), "key": encode(key), "last_seen": utc_now()}
-        self._save({**self.config.devices, device_id: record})
-        del self._pending[invitation_id]
-        return key
-
-    def attach(self, device_id: str, close: Callable[[], None]) -> None:
-        self.seen(device_id)
-        self._active.setdefault(device_id, set()).add(close)
-
-    def seen(self, device_id: str) -> None:
-        record = self.config.devices.get(device_id)
+    def meet(self, hello: bytes) -> Guest:
+        """Reads a first message. A stranger, who does not know the key of this Mac, is a
+        `NoiseError`. Nothing is remembered here, since anybody can send the same bytes again."""
+        if len(hello) != HELLO_SIZE or not hello.startswith(VERSION):
+            raise NoiseError("Not a first message")
+        noise = Responder(self._key, VERSION, hello[len(VERSION) :])
+        record = self._config.devices.get(device_id(noise.phone))
         if record is None:
-            raise ValueError("Unpaired phone")
-        now = time.monotonic()
-        record["last_seen"] = utc_now()
-        if now - self._saved.get(device_id, -60) >= 60:
-            self._save(self.config.devices)
-            self._saved[device_id] = now
+            secret = self._invited(noise.payload)
+        else:
+            secret = decode_key(record["secret"])
+            if record["key"] != encode_key(noise.phone) or secret_id(secret) != noise.payload:
+                secret = None
+        if secret is None:
+            raise NotKnown
+        answer, channel = noise.answer(secret, public(self._key))
+        return Guest(noise.phone, secret, answer, channel)
 
-    def detach(self, device_id: str, close: Callable[[], None]) -> None:
-        active = self._active.get(device_id)
-        if active is not None:
-            active.discard(close)
-            if not active:
-                del self._active[device_id]
+    def welcome(self, guest: Guest, about: dict[str, Any], connection: Connection) -> None:
+        """The guest has shown that they hold the key. A new phone is written down now, with the
+        secret of its invitation, which nobody can use a second time."""
+        name, invitation, now = device_id(guest.phone), secret_id(guest.secret), utc_now()
+        before = self._config.devices.get(name)
+        # Asked again: since the first message the phone may have been removed, or somebody else
+        # may have used the invitation.
+        if before is None and self._invited(invitation) is None:
+            raise NotKnown
+        record = {
+            **(before or {"key": encode_key(guest.phone), "secret": encode_key(guest.secret), "paired_at": now}),
+            "name": _said(about, "name", "iPhone"),
+            "model": _said(about, "model", ""),
+            "app": _said(about, "app", ""),
+            "last_seen": now,
+        }
+        is_new = before is None or any(before.get(key) != record[key] for key in ("name", "model", "app"))
+        self._keep({**self._config.devices, name: record}, at_once=is_new)
+        self._invitations.pop(invitation, None)
+        connection.device = name
+        here = self._here.setdefault(name, [])
+        here.append(connection)
+        while len(here) > MAX_CONNECTIONS_PER_PHONE:
+            here[0].end()
 
-    def summary(self) -> list[dict[str, object]]:
-        return [
-            {"id": key, "name": row["name"], "last_seen": row["last_seen"],
-             "connected": key in self._active}
-            for key, row in self.config.devices.items()
-        ]
+    def _keep(self, devices: dict[str, dict[str, Any]], *, at_once: bool) -> None:
+        """Into the file first, so that it never knows less than a phone was told. The time a phone
+        was last here can wait a little."""
+        if at_once or time.monotonic() - self._saved_at > SAVE_AFTER_SECONDS:
+            update_saved_config({"devices": devices, "paired_before": self._config.paired_before and not devices})
+            self._saved_at = time.monotonic()
+        self._config.devices = devices
+        self._config.paired_before = self._config.paired_before and not devices
 
-    def revoke(self, device_id: str) -> bool:
-        if device_id not in self.config.devices:
+    # ------------------------------------------------------- being here, leaving
+
+    def gone(self, connection: Connection) -> None:
+        here = self._here.get(connection.device)
+        if here is None or connection not in here:
+            return
+        here.remove(connection)
+        if not here:
+            del self._here[connection.device]
+        if (record := self._config.devices.get(connection.device)) is not None:
+            left = {**record, "last_seen": utc_now()}
+            self._keep({**self._config.devices, connection.device: left}, at_once=False)
+
+    def summary(self) -> list[dict[str, Any]]:
+        """For the list of phones, the one that was here last first."""
+        rows = []
+        for name, record in self._config.devices.items():
+            here = self._here.get(name, [])
+            rows.append({
+                "id": name,
+                **{key: record.get(key) for key in ("name", "model", "app", "paired_at")},
+                "last_seen": utc_now() if here else record["last_seen"],
+                "connected": bool(here),
+                # "lan", "tailscale" or "relay", as in the list of clients.
+                "route": route_of(here[-1].address) if here else None,
+            })
+        return sorted(rows, key=lambda row: row["last_seen"], reverse=True)
+
+    def remove(self, name: str) -> bool:
+        """The phone cannot come back, and its connections have ended when this returns."""
+        if name not in self._config.devices:
             return False
-        self._save({k: v for k, v in self.config.devices.items() if k != device_id})
-        self._disconnect(device_id)
+        self._keep({k: v for k, v in self._config.devices.items() if k != name}, at_once=True)
+        self._end(name)
         return True
 
-    def _disconnect(self, device_id: str) -> None:
-        self._saved.pop(device_id, None)
-        for close in self._active.pop(device_id, set()):
-            close()
+    def _end(self, name: str) -> None:
+        for connection in list(self._here.get(name, [])):
+            connection.end()
 
-    def disconnect_all(self) -> None:
-        self._pending.clear()
-        for device_id in list(self._active):
-            self._disconnect(device_id)
+    def end_all(self) -> None:
+        """Every connection, and every invitation that was not used."""
+        self._invitations.clear()
+        for name in list(self._here):
+            self._end(name)
+
+    # ------------------------------------------------------------------- work
+
+    def run(self, work: Coroutine[Any, Any, None]) -> None:
+        """What a phone asked for goes on without the phone, up to its end."""
+        task = asyncio.get_running_loop().create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def close(self, seconds: float = 2.0) -> None:
+        self.end_all()
+        if self._tasks:
+            _, late = await asyncio.wait(self._tasks, timeout=seconds)
+            for task in late:
+                task.cancel()
+            await asyncio.gather(*late, return_exceptions=True)
