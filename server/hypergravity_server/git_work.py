@@ -7,11 +7,14 @@ Only the person starts these, from an app or from `hyg`. No model can call them.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 import shutil
 import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -23,6 +26,7 @@ from .git_run import GitProblem, in_words
 from .git_run import ask as _ask
 from .git_run import do as _do
 from .git_run import run as _run
+from .git_run import with_store
 
 # Files that are nobody's business, unless the person has committed them before.
 _LOOKS_SECRET = re.compile(
@@ -34,7 +38,15 @@ _SNAPSHOTS = "refs/hypergravity"
 _BRANCHES = "hyg"
 _LEFT_OUT = "Too large, left out: "
 _LARGEST_IN_SNAPSHOT = 20 * 1024 * 1024
+# A file that is only in the cloud. Reading it would load it.
+_IS_ELSEWHERE = 0x40000000
 _restoring = asyncio.Lock()
+# How large a folder without Git may be, and what is not kept of it.
+_MOST_KEPT_FILES, _MOST_KEPT_BYTES = 20_000, 500 * 1024 * 1024
+_NOT_KEPT = {
+    ".DS_Store", ".build", ".hypergravity", ".mypy_cache", ".pytest_cache", ".venv", "DerivedData", "__pycache__",
+    "node_modules", "venv",
+}  # fmt: skip
 
 
 class PullRequest(BaseModel):
@@ -450,13 +462,69 @@ async def remove_copy(folder: str, *, has_landed: bool = False) -> bool:
 # The way back
 
 
+def _store_of(folder: str | Path) -> Path:
+    """Where the states of a folder without Git are kept. The folder itself stays as it is."""
+    return get_db_path().parent / "kept" / hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()[:24]
+
+
+def _can_be_kept(folder: Path) -> bool:
+    """Not more than so much is copied, and nobody looks through a whole home folder."""
+    if Path.home().resolve().is_relative_to(folder):
+        return False
+    files = size = 0
+    left = [str(folder)]
+    while left:
+        try:
+            with os.scandir(left.pop()) as found:
+                for entry in found:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name not in _NOT_KEPT and not os.path.lexists(os.path.join(entry.path, ".git")):
+                            left.append(entry.path)
+                        continue
+                    here = entry.stat(follow_symlinks=False).st_size
+                    files, size = files + 1, size + (here if here <= _LARGEST_IN_SNAPSHOT else 0)
+                    if files > _MOST_KEPT_FILES or size > _MOST_KEPT_BYTES:
+                        return False
+        except OSError:
+            continue
+    return True
+
+
+@asynccontextmanager
+async def _place_for_states(folder: str, *, make: bool = False) -> AsyncIterator[bool]:
+    """In here git finds the states of a folder: in its repository, or in a store of ours where
+    there is none. Says whether there is such a place."""
+    if await _ask(folder, "rev-parse", "--git-dir", limit=5) is not None:
+        yield True
+        return
+    store, root = _store_of(folder), Path(folder).resolve()
+    if make and not await asyncio.to_thread(_can_be_kept, root):
+        yield False
+        return
+    if make and not (store / "HEAD").exists():
+        store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        await _do(store.parent, "init", "-q", "--bare", store.name)
+        await _do(store.parent, f"--git-dir={store}", "config", "core.looseCompression", "0")
+        (store / "info").mkdir(exist_ok=True)
+        (store / "info" / "exclude").write_text("".join(f"{name}\n" for name in sorted(_NOT_KEPT)))
+    if not (store / "HEAD").exists():
+        yield False
+        return
+    with with_store(store, root):
+        yield True
+
+
 async def take_snapshot(folder: str, session_id: str, name: str) -> str | None:
     """Notes how all files are now, without touching the files, the index or any branch. The
-    commit that holds them comes back, or `None` without git."""
-    git_folder = await _ask(folder, "rev-parse", "--path-format=absolute", "--git-dir", limit=5)
-    if git_folder is None:
-        return None
-    left_out = await _too_large(folder)
+    commit that holds them comes back, or `None` where that is not possible."""
+    async with _place_for_states(folder, make=True) as is_possible:
+        return await _take_snapshot(folder, session_id, name) if is_possible else None
+
+
+async def _take_snapshot(folder: str, session_id: str, name: str) -> str:
+    git_folder = await _do(folder, "rev-parse", "--path-format=absolute", "--git-dir")
+    is_ours = os.path.realpath(git_folder) == os.path.realpath(_store_of(folder))
+    left_out = await _left_out(folder, without_secrets=is_ours)
     with tempfile.TemporaryDirectory(prefix="hypergravity-") as scratch:
         index = Path(scratch) / "index"
         # Starting from the real one, only what has changed is read again.
@@ -474,6 +542,8 @@ async def take_snapshot(folder: str, session_id: str, name: str) -> str | None:
             given="\0".join(places), env=env, limit=20,
         )  # fmt: skip
         tree = await _do(folder, "write-tree", env=env)
+        if is_ours:
+            await asyncio.to_thread(shutil.move, index, real)
         note = "Hypergravity: the files before a message"
         if left_out:
             note += f"\n\n{_LEFT_OUT}{json.dumps(left_out)}"
@@ -482,18 +552,21 @@ async def take_snapshot(folder: str, session_id: str, name: str) -> str | None:
     return kept
 
 
-async def _too_large(folder: str) -> list[str]:
-    """New files that are too large to be copied before each message, such as a model or a film."""
+async def _left_out(folder: str, *, without_secrets: bool) -> list[str]:
+    """New files that are too large to be copied before each message, such as a model or a film, and those that are
+    only in the cloud. Keys and passwords are never copied to another place."""
     new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
 
     def look() -> list[str]:
         found = []
         for path in filter(None, new.split("\0")):
             try:
-                if (Path(folder) / path).lstat().st_size > _LARGEST_IN_SNAPSHOT:
-                    found.append(path)
+                about = (Path(folder) / path).lstat()
             except OSError:
                 continue
+            is_too_large = about.st_size > _LARGEST_IN_SNAPSHOT or about.st_flags & _IS_ELSEWHERE
+            if is_too_large or (without_secrets and _LOOKS_SECRET.search(path)):
+                found.append(path)
         return found
 
     return await asyncio.to_thread(look)
@@ -528,23 +601,34 @@ async def _not_ours_to_remove(folder: str, then: str, paths: list[str]) -> set[s
     return kept
 
 
-async def snapshots(folder: str, session_id: str) -> list[str]:
-    prefix = f"{_SNAPSHOTS}/{session_id}/"
-    names = await _ask(folder, "for-each-ref", "--format=%(refname)", prefix, limit=5)
-    return [n.removeprefix(prefix) for n in (names or "").splitlines()]
-
-
 async def forget_snapshots(folder: str, session_id: str) -> None:
-    for name in await snapshots(folder, session_id):
-        await _ask(folder, "update-ref", "-d", f"{_SNAPSHOTS}/{session_id}/{name}")
+    async def forget(place: str | Path) -> None:
+        names = await _ask(place, "for-each-ref", "--format=%(refname)", f"{_SNAPSHOTS}/{session_id}/", limit=5)
+        for name in (names or "").splitlines():
+            await _ask(place, "update-ref", "-d", name)
+
+    if Path(folder).is_dir():
+        await forget(folder)
+    if (store := _store_of(folder)).is_dir():
+        with with_store(store, store):
+            await forget(store)
+            if not await _ask(store, "for-each-ref", "--count=1"):
+                await asyncio.to_thread(shutil.rmtree, store, ignore_errors=True)
+
+
+@asynccontextmanager
+async def _going_back(folder: str) -> AsyncIterator[None]:
+    async with _restoring, _place_for_states(folder) as is_possible:
+        if not is_possible:
+            raise GitProblem("How the files were then is not known any more.")
+        yield
 
 
 async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, str, str]:
     then = await _ask(folder, "rev-parse", "--verify", "--quiet", f"{_SNAPSHOTS}/{session_id}/{name}")
     if then is None:
         raise GitProblem("How the files were then is not known any more.")
-    now = await take_snapshot(folder, session_id, "now")
-    assert now is not None
+    now = await _take_snapshot(folder, session_id, "now")
     told = await _do(
         folder, "diff", "--no-renames", "--raw", "--no-abbrev", "--relative", "-z", now, then, "--", "."
     )
@@ -564,7 +648,7 @@ async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, 
 
 async def look_back(folder: str, session_id: str, name: str) -> Restore:
     """What going back to a snapshot would change."""
-    async with _restoring:
+    async with _going_back(folder):
         return (await _look_back(folder, session_id, name))[0]
 
 
@@ -586,7 +670,7 @@ async def go_back(folder: str, session_id: str, name: str) -> Restore:
                     break
                 parent.rmdir()
 
-    async with _restoring:
+    async with _going_back(folder):
         found, then, now = await _look_back(folder, session_id, name)
         # First of all the way back from here, whatever happens next.
         await _do(folder, "update-ref", f"{_SNAPSHOTS}/{session_id}/undo", now)

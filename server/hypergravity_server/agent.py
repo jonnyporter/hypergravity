@@ -1133,9 +1133,12 @@ class AgentRunner:
         """So that the files can be put back to how they were before a message, and that its own
         changes can be told from others."""
 
+        is_noted = False
+
         async def snapshot() -> None:
+            nonlocal is_noted
             async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
-                await take_snapshot(session.workspace_path, session.id, message_id)
+                is_noted = await take_snapshot(session.workspace_path, session.id, message_id) is not None
 
         notes = [snapshot()]
         if self.keeper is not None:
@@ -1144,6 +1147,8 @@ class AgentRunner:
             if isinstance(problem, Exception):
                 # Work goes on without it. Going back then says that it is not possible.
                 logger.info("The files as they are were not noted: %s", problem)
+        if self.keeper is not None:
+            await self.keeper.noted(session.id, is_noted)
 
     async def handle_user_message(
         self,

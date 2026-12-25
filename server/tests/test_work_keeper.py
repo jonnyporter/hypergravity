@@ -166,6 +166,28 @@ async def test_a_folder_without_git(office: Office, tmp_path: Path) -> None:
     await office.keeper.seen(made.id)
     assert (await office.work(made)).state == "done"
 
+    # The files were noted before the message, so there is a way back, and the folder shows nothing of that.
+    assert [step.do for step in work.also] == ["go_back"] and [file.name for file in folder.iterdir()] == ["hello.txt"]
+    first = next(message for message in await office.desk.runner.db.list_messages(made.id) if message.role == "user")
+    await git_work.go_back(str(folder), made.id, first.id)
+    assert not list(folder.iterdir())
+
+
+async def test_a_folder_that_is_too_large_to_be_noted(
+    office: Office, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(git_work, "_MOST_KEPT_FILES", 1)
+    folder = tmp_path / "films"
+    folder.mkdir()
+    for name in "ab":
+        (folder / name).write_text(name)
+    made = await office.desk.runner.db.create_session(
+        title="New session", workspace_path=str(folder), agent_id="claude", agent_mode="auto", model_id="default"
+    )
+    await office.desk.says(made, "write")
+    work = await office.settled(made)
+    assert (work.why, work.also) == ("changed", []), "what cannot be done is not offered"
+
 
 async def test_all_of_it_is_there_after_a_restart(office: Office) -> None:
     session = await office.copy()

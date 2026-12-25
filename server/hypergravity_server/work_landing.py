@@ -89,6 +89,8 @@ class WorkLander:
         root = record.root or record.folder
         if file := await git_work.only_in_copy(root, self._keeper.project_of(session)):
             raise GitProblem(words.copy_still_has(file))
+        if running := [program for program in await self._keeper.projects.running([record.project or root]) if program.session == session.id]:
+            raise GitProblem(words.still_runs_there(running[0].name, running[0].ports[0] if running[0].ports else None))
         await self._agent.closed()
         if not await git_work.remove_copy(root, has_landed=True):
             raise GitProblem(words.COPY_STAYS)

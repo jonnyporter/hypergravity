@@ -207,6 +207,8 @@ class WorkMain(BaseModel):
     behind: int = 0
     lines: int = 0
     missing: int = 0
+    # Lines that arrived and were changed there by something later.
+    changed: int = 0
     at: str | None = None
     piece: str | None = None
 
@@ -226,7 +228,9 @@ class WorkRequest(BaseModel):
     state: Literal["open", "merged", "closed"] = "open"
     # Checks that failed there.
     failed: int = 0
-    waits_for: Literal["checks", "review", "changes"] | None = None
+    # Checks or a review: others are at work. Changes, a clash or a draft: a person has to do something. Without any of
+    # them it can be merged.
+    waits_for: Literal["checks", "review", "changes", "clash", "draft"] | None = None
 
 
 class WorkLanding(BaseModel):

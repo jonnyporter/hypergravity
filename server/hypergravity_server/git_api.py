@@ -81,12 +81,14 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         return {"branch": await tried(git_work.new_branch(session.workspace_path, body.name))}
 
     @app.post("/api/sessions/{session_id}/git/pull-request", dependencies=guards)
-    async def open_pull_request(session: Session, body: PullRequestRequest) -> PullRequest:
-        return await tried(
+    async def open_pull_request(session: Session, body: PullRequestRequest, request: Request) -> PullRequest:
+        made = await tried(
             git_work.open_pull_request(
                 session.workspace_path, body.title, body.body, draft=body.draft
             )
         )
+        await request.app.state.work.requests.opened(session.id, made)
+        return made
 
     @app.get("/api/sessions/{session_id}/restore", dependencies=guards)
     async def look_back(

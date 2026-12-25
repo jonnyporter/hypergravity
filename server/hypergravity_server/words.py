@@ -10,6 +10,7 @@ What holds for all of them:
 - A `Note` stands small next to a button. 60 characters at most.
 - A `Part` is a piece of a line. What it goes into stands in its comment.
 - A `Sentence` stands alone, with its period. 160 characters at most.
+- A `Question` stands alone and ends with a question mark. 160 characters at most.
 - A `Message` goes to an agent and stands in the conversation as if the person had written it. It
   can have several paragraphs.
 - What stands between backticks is shown as code.
@@ -23,7 +24,7 @@ from pathlib import Path
 
 from .hyg.words import count
 
-Line = Button = Note = Part = Sentence = Message = str
+Line = Button = Note = Part = Sentence = Question = Message = str
 
 
 def _large(branch: str) -> str:
@@ -110,6 +111,64 @@ def only_on_this_mac(commits: int) -> Line:
 # or 1, for example when it only deleted something.
 def all_in_main(lines: int, branch: str) -> Line:
     return f"All {lines} lines are in {branch}" if lines > 1 else f"All of it is in {branch}"
+
+
+# The same, but later work has changed `changed` of these lines in main since. Nothing is wrong: they
+# all arrived, for example before another piece of work wrote both wishes into one line.
+def in_main_and_changed(lines: int, changed: int, branch: str) -> Line:
+    return f"{lines - changed} of {lines} lines are in {branch}, {changed} changed later"
+
+
+# --- its pull request on GitHub. `number` is its number there. Nothing is open on this Mac any more:
+# all commits were pushed. The button is "Open it", which shows its page on GitHub. ---
+
+
+# Checks run there right now. Nobody has to do anything.
+def request_waits_for_checks(number: int) -> Line:
+    return f"Pull request {number} waits for its checks"
+
+
+# Somebody has to look at it before it may be merged. Nobody here has to do anything.
+def request_waits_for_review(number: int) -> Line:
+    return f"Pull request {number} waits for a review"
+
+
+# Everything is fine there. A person merges it on GitHub.
+def request_can_be_merged(number: int) -> Line:
+    return f"Pull request {number} can be merged"
+
+
+# It was opened as a draft. A person has to say on GitHub that it is ready.
+def request_is_draft(number: int) -> Line:
+    return f"Pull request {number} is still a draft"
+
+
+# Somebody has looked at it and asks for changes. A person reads that, and tells the agent.
+def request_needs_changes(number: int) -> Line:
+    return f"Changes are asked for in pull request {number}"
+
+
+# On GitHub `branch` has changed the same lines, so it cannot be merged there. This Mac does not have
+# those commits yet.
+def request_clashes(number: int, branch: str) -> Line:
+    return f"Pull request {number} clashes with {branch} on GitHub"
+
+
+# `failed` of the checks on GitHub failed.
+def request_checks_failed(failed: int, number: int) -> Line:
+    return f"{count(failed, 'check')} failed in pull request {number}"
+
+
+# It was merged on GitHub. This Mac does not have the new main yet, so nobody has looked for the lines
+# there. No button.
+def request_was_merged(number: int) -> Line:
+    return f"Pull request {number} was merged"
+
+
+# It was merged. The Mac was too busy, so not every line was looked for in main yet. That goes on by
+# itself. No button.
+def merged_and_looks(branch: str) -> Line:
+    return f"Merged into {branch}, its lines are still looked for"
 
 
 # It was merged, but someone has changed the files so much since that not every line can be followed.
@@ -430,6 +489,134 @@ def uses(tool: str) -> Line:
     return f"Uses {tool}"
 
 
+# ------------------------------------------------------------- a whole project
+
+# These stand on the page of a project. On top is one line about all the work in it. `pieces` of work
+# are not in main yet. `lost` of them were merged, and lines of them are missing there.
+def on_their_way(pieces: int, lost: int, branch: str) -> Line:
+    way = f"{count(pieces, 'piece')} of work on the way to {branch}"
+    return f"{way}, {lost} lost" if lost else way
+
+
+# The same when nothing is open.
+def everything_is_in(branch: str) -> Line:
+    return f"Everything is in {branch}"
+
+
+# Small below one of the two. `pieces` of work arrived in the last seven days, maybe none.
+def arrived_this_week(pieces: int, branch: str) -> Line:
+    return f"{count(pieces, 'piece')} of work reached {branch} this week"
+
+
+# On top, while the project is looked at for the first time. In a large one this takes a minute.
+LOOKS_AT_PROJECT: Line = "Looks at everything in this project"
+
+# On top, for a folder that Git does not know.
+NO_GIT_HERE: Line = "This folder has no Git yet"
+
+# On top, for a folder with Git in which nobody has made a commit.
+NOTHING_COMMITTED_HERE: Line = "Nothing is committed here yet"
+
+# On top, when the part of Hypergravity that reads Git is missing.
+LOOKS_AT_NOTHING: Line = "Nobody can look at this project"
+
+
+# Titles of pieces of work that have no name of their own. Usually the title of the session, of the
+# commit or of the branch stands there. Changes in the folder of the project itself, on main:
+def changes_on(branch: str) -> Part:
+    return f"Changes on {branch}"
+
+
+# Changes in another folder of the repository that is on no branch. `one` is the name of the folder.
+def changes_in(one: str) -> Part:
+    return f"Changes in {one}"
+
+
+# Lines are missing that were committed on main itself.
+def commits_on(branch: str) -> Part:
+    return f"Commits on {branch}"
+
+
+# Someone put changes aside with `git stash` and gave them no name.
+def stash_on(branch: str | None) -> Part:
+    return f"Stash on {branch}" if branch else "Stash"
+
+
+# A state of the files that was saved, without a name.
+SAVED_STATE: Part = "Saved state"
+
+# Commits that no branch has any more, for example after a branch was deleted.
+WITHOUT_BRANCH: Part = "Commits without a branch"
+
+
+# Below the title of a piece: how far it is. It was merged, and lines of it are missing. `lines` can
+# be 0, when a whole file is missing.
+def piece_is_lost(lines: int, files: int) -> Note:
+    return f"{count(lines, 'line')} lost" if lines else f"{count(files, 'file')} lost"
+
+
+# It has commits that are not in main, and maybe files that are not committed.
+def piece_is_committed(commits: int, files: int) -> Note:
+    return f"{count(commits, 'commit')} and {count(files, 'open file')}" if files else f"{count(commits, 'commit')}, not merged yet"
+
+
+# It has no commits yet, only changed files.
+def piece_is_open(files: int) -> Note:
+    return f"{count(files, 'file')} not committed"
+
+
+# It is nowhere but in a stash.
+ONLY_IN_STASH: Note = "Only in a stash"
+
+# Main differs from it, and nobody can say whether that was meant.
+PIECE_IS_UNCLEAR: Note = "Not certain, have a look"
+
+# All of it is in main.
+PIECE_ARRIVED: Note = "In main"
+
+# All of it was in main, and someone changed the lines later.
+PIECE_CHANGED_LATER: Note = "In main, changed later"
+
+# There was no time to compare it.
+NOT_COMPARED: Note = "Not compared, it took too long"
+
+# Next to a program that still runs although the one that started it has ended, for example the
+# server of an agent.
+LEFT_OVER: Note = "What started it is gone"
+
+
+# Next to a program that uses a lot. `cores` of the processor and `gigabytes` of memory.
+def uses_much(cores: float, gigabytes: float) -> Note:
+    return f"Uses {cores:g} cores and {gigabytes:g} GB"
+
+
+# After "Stop" at such a program. `ports` are the ones it used, if any.
+def has_ended(program: str, ports: list[int]) -> Sentence:
+    if not ports:
+        return f"{program} has ended."
+    return f"{program} has ended. Port {ports[0]} is free." if len(ports) == 1 else f"{program} has ended. Its ports are free."
+
+
+# It has ended, and another program has taken its port at once. `other` is that one.
+def ended_but_port_is_used(program: str, port: int, other: str) -> Sentence:
+    return f"{program} has ended, but {other} uses port {port} now."
+
+
+# It was asked to end and does not. The button next to it ends it by force.
+def does_not_end(program: str) -> Sentence:
+    return f"{program} does not end. It may need force."
+
+
+# It had ended before anybody pressed "Stop".
+HAD_ENDED: Sentence = "It had ended already."
+
+
+# The person pressed "Remove its copy", and something runs there, for example a server on `port`.
+def still_runs_there(program: str, port: int | None) -> Sentence:
+    where = f"{program} still runs in its copy" + (f", on port {port}" if port else "")
+    return f"{where}. Stop it first."
+
+
 # --------------------------------------------- it asks before it does something
 
 # The line of a session that waits for a yes. The buttons are "Allow", "No" and, for a command,
@@ -584,6 +771,9 @@ def merge_into(branch: str) -> Button:
 # Instead of merging it: puts it on GitHub, for others to look at first.
 PULL_REQUEST: Button = "Pull request"
 
+# It has a pull request. Opens its page on GitHub.
+OPEN_REQUEST: Button = "Open it"
+
 # No checks are chosen for the project. Opens the list of what was found (tests, build and so on).
 CHOOSE_CHECKS: Button = "Choose checks"
 
@@ -716,6 +906,136 @@ NO_CHECKS_CHOSEN: Sentence = "No checks are chosen for this project yet."
 CHECKS_ARE_RUNNING: Sentence = "The checks are running already."
 
 
+# ------------------------------------------------------------- in the terminal
+
+# `hyg` shows the same lines and the same names of buttons as the apps. What follows is only there.
+
+# The part of `hyg help` about finished work. The commands are fixed, the words next to them are not.
+# 80 characters in a line at most.
+HELP_WITH_FINISHED_WORK: Message = """\
+Is it finished
+  hyg check            its tests and other checks, --choose which ones, --list
+  hyg clash            where somebody else changed the same lines, both sides
+  hyg fix              give what failed, or a clash with main, back to the agent
+  hyg land             check it, merge it into main, look for every line there
+  hyg clean-up         remove its copy once all of it is in main
+  hyg project          everything on its way to main, and what got lost
+  hyg running          servers and other programs in your projects, --stop PORT
+  They end with 1 when something needs you, and take --json for scripts."""
+
+# In `hyg ls`, above the sessions in this state.
+STATES: dict[str, Part] = {
+    "needs_you": "Needs you",
+    "ready": "Ready",
+    "working": "Working",
+    "done": "Done",
+}
+
+
+# Behind the line of a session, after a period: the name of the next button and the command that does
+# the same, for example "Merge into main: hyg land".
+def with_command(title: str, command: str) -> Part:
+    return f"{title}: {command}"
+
+
+# `hyg check` asks which of the checks count, once for each project. Below stands a numbered list.
+WHICH_CHECKS: Question = "Which of these should run by themselves when an agent is done?"
+
+# Below that list.
+HOW_TO_CHOOSE: Sentence = "Type their numbers with spaces between, or a command of your own, then return."
+
+# The same, when nothing was found.
+NAME_A_CHECK: Sentence = "Nothing was found here. Type the command that checks this project, then return."
+
+# `hyg check --add "make test"`. The command stands above.
+RUN_THIS_BY_ITSELF: Question = "Run this by itself every time an agent is done here?"
+
+# Somebody was asked which checks count and chose none.
+NOTHING_CHOSEN: Sentence = "No checks were chosen, so nothing runs."
+
+# A script or an agent called `hyg check`, and nobody has chosen the checks of this project yet.
+CHOOSE_IN_A_TERMINAL: Sentence = "No checks are chosen for this project. Only a person can do that, in a terminal: hyg check --choose."
+
+# `hyg check --list` in a project without tests or anything else that could be run.
+NO_CHECKS_FOUND: Sentence = 'No checks were found here. To name one: hyg check --add "make test".'
+
+# Below the results, when nothing had to run because nothing has changed.
+PASSED_BEFORE: Sentence = "They passed for exactly these files. To run them again: hyg check --again."
+
+
+# `hyg check --only router`, and no check is called that.
+def names_no_check(named: str) -> Sentence:
+    return f"No check is called {named}. All of them: hyg check --list."
+
+
+# The same, and several are.
+def names_many_checks(named: str) -> Sentence:
+    return f"More than one check could be {named}. All of them: hyg check --list."
+
+
+# In the list of checks, behind one that never ran.
+NOT_RUN_YET: Note = "not run yet"
+
+# In the list of checks, behind an older result.
+BEFORE_LAST_CHANGE: Note = "before the last change"
+
+# In the list of checks, behind one that counts for the project.
+IS_CHOSEN: Note = "chosen"
+
+# `hyg clash` when nobody else has changed the same files.
+NO_CLASH_HERE: Sentence = "Nobody else has changed the same files."
+
+# In `hyg clash`, behind a file whose two sides cannot be shown as lines.
+WHOLE_FILE: Note = "not text, or deleted on one side"
+
+# Headings in `hyg project`. Work that nobody is busy with: stashes, saved states, copies whose work
+# is in main.
+LIES_AROUND: Part = "Lies around"
+
+# Work that reached main, the newest first.
+HAS_ARRIVED: Part = "In main"
+
+# Programs in the folders of the project.
+RUNS_NOW: Part = "Runs now"
+
+# The checks that were chosen.
+CHECKS_HERE: Part = "Checks"
+
+
+# In `hyg project`, below a piece of work: another one changes the same lines. `files` can be several.
+def same_lines_as(title: str, files: str) -> Part:
+    return f"Same lines as {title}: {files}"
+
+
+# At the end of a list that shows only the first few. `command` shows all, or is empty.
+def and_more(number: int, command: str) -> Part:
+    return f"{number} more: {command}" if command else f"{number} more"
+
+
+# In `hyg project`, behind lost lines: the commit with which they went.
+def lost_in(commit: str, title: str) -> Part:
+    return f"since {commit}, {title}"
+
+
+# `hyg running` when nothing does.
+NOTHING_RUNS: Sentence = "Nothing runs in the folders of your projects."
+
+
+# `hyg running --stop 5173`, and nothing has this port or number.
+def no_program_with(number: int) -> Sentence:
+    return f"Nothing in your projects uses port {number} or has this number. All of them: hyg running."
+
+
+# While it ends, for a few seconds at most.
+def stops_program(name: str) -> Line:
+    return f"Stops {name}"
+
+
+# Behind the name of a program.
+def on_ports(ports: list[int]) -> Part:
+    return f"port {ports[0]}" if len(ports) == 1 else "ports " + ", ".join(map(str, ports))
+
+
 # ------------------------------------------------------------- when Git fails us
 
 # Hypergravity has a part of its own that reads Git. These stand where something was asked of it.
@@ -725,6 +1045,9 @@ NO_ENGINE: Sentence = "The part of Hypergravity that reads Git is not there."
 
 # It has ended three times within a minute.
 ENGINE_KEEPS_ENDING: Sentence = "The part of Hypergravity that reads Git ended several times. It tries again in a minute."
+
+# Somebody asked about a project whose folder is not there.
+NO_SUCH_FOLDER: Sentence = "This folder is not there."
 
 # It ended before it could answer.
 ENGINE_ENDED: Sentence = "The part of Hypergravity that reads Git ended."
@@ -745,6 +1068,8 @@ ENGINE_SAYS: dict[str, Sentence] = {
     "not_ours": "Only a check that somebody wrote can be taken away.",
     # A check was to be written for a folder that is not part of the project.
     "outside": "This folder is outside of the project.",
+    # A saved state that somebody deleted.
+    "no_state": "There is no such saved state.",
     # Two branches or folders that Git cannot put next to each other.
     "not_comparable": "Git could not compare the two.",
 }

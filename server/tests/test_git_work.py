@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -268,9 +269,60 @@ async def test_puts_back_only_its_own_folder(repo: Path) -> None:
     assert (repo / "a.txt").read_text() == "someone else\n"
 
 
-async def test_no_git_no_snapshot(tmp_path: Path) -> None:
-    assert await git_work.take_snapshot(str(tmp_path), "s1", "m1") is None
-    assert not (await git_work.state_of(str(tmp_path))).is_repo
+async def test_a_folder_without_git(tmp_path: Path) -> None:
+    folder = tmp_path / "letters"
+    (folder / "old").mkdir(parents=True)
+    (folder / "node_modules").mkdir()
+    for name in ("a.txt", "old/b.txt", ".env", "node_modules/c.js"):
+        (folder / name).write_text(f"{name}\n")
+
+    def there() -> dict[str, str]:
+        return {str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+    before = there()
+    assert await git_work.take_snapshot(str(folder), "s1", "m1") and there() == before
+    assert not (await git_work.state_of(str(folder))).is_repo, "it still is a folder without Git"
+    store = git_work._store_of(folder)
+    kept = git(store, f"--git-dir={store}", "ls-tree", "-r", "--name-only", "refs/hypergravity/s1/m1")
+    assert kept.split() == ["a.txt", "old/b.txt"], "no keys, and nothing that can be made again"
+
+    (folder / "a.txt").write_text("changed\n")
+    shutil.rmtree(folder / "old")
+    (folder / "new.txt").write_text("new\n")
+    (folder / ".env").write_text("another key\n")
+    changed = there()
+    asked = await git_work.look_back(str(folder), "s1", "m1")
+    assert {file.path: file.change for file in asked.files} == {"a.txt": "back", "new.txt": "removed", "old/b.txt": "back"}
+    await git_work.go_back(str(folder), "s1", "m1")
+    assert there() == {**before, ".env": "another key\n"}
+    await git_work.go_back(str(folder), "s1", "undo")
+    assert there() == changed
+
+    # The states of other sessions stay, and the store goes with the last one.
+    await git_work.take_snapshot(str(folder), "s2", "m1")
+    await git_work.forget_snapshots(str(folder), "s1")
+    with pytest.raises(GitProblem, match="not known any more"):
+        await git_work.look_back(str(folder), "s1", "m1")
+    assert store.is_dir() and (await git_work.look_back(str(folder), "s2", "m1")).files == []
+    await git_work.forget_snapshots(str(folder), "s2")
+    assert not store.exists() and there() == changed
+
+
+async def test_what_is_too_much_to_keep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "films"
+    folder.mkdir()
+    for number in range(4):
+        (folder / f"{number}.txt").write_text("x" * 100)
+    monkeypatch.setattr(git_work, "_MOST_KEPT_BYTES", 300)
+    assert await git_work.take_snapshot(str(folder), "s1", "m1") is None
+    monkeypatch.setattr(git_work, "_MOST_KEPT_BYTES", 1000)
+    monkeypatch.setattr(git_work, "_MOST_KEPT_FILES", 3)
+    assert await git_work.take_snapshot(str(folder), "s1", "m1") is None
+    monkeypatch.setattr(git_work, "_MOST_KEPT_FILES", 4)
+    assert await git_work.take_snapshot(str(folder), "s1", "m1")
+    # Nobody looks through a whole home folder.
+    monkeypatch.setenv("HOME", str(folder))
+    assert await git_work.take_snapshot(str(folder), "s1", "m2") is None
 
 
 @pytest.fixture

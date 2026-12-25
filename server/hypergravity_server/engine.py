@@ -38,6 +38,11 @@ _PAUSE_SECONDS = 60.0
 class EngineProblem(RuntimeError):
     """What the engine could not do, in words for the person."""
 
+    def __init__(self, text: str, why: str | None = None) -> None:
+        super().__init__(text)
+        # The engine's word for it, where it has one.
+        self.why = why
+
 
 class EngineGone(EngineProblem):
     """There is no engine that could answer."""
@@ -187,8 +192,8 @@ class Engine:
             if "ok" in said:
                 waiting.answer.set_result(said["ok"])
             else:
-                known = words.ENGINE_SAYS.get(str(said.get("why")))
-                waiting.answer.set_exception(EngineProblem(known or str(said.get("error") or words.UNKNOWN_PROBLEM)))
+                text = words.ENGINE_SAYS.get(str(said.get("why"))) or str(said.get("error") or words.UNKNOWN_PROBLEM)
+                waiting.answer.set_exception(EngineProblem(text, said.get("why")))
 
     def _in_background(self, work: Coroutine[Any, Any, None]) -> None:
         async def quietly() -> None:

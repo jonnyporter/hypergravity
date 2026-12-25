@@ -29,6 +29,8 @@ from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
 from .work_details import Limit, limit_of, question_of, stake_of
 from .work_landing import WorkLander
+from .work_projects import WorkProjects
+from .work_requests import WorkRequests
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -48,6 +50,8 @@ _TELL_AFTER = 0.05
 _PAUSE, _PAUSE_WHILE_WORKING, _PAUSE_TIMES = 1.0, 5.0, 4.0
 # A message waits no longer than this for a look at the folder.
 _MOST_WAIT = 5.0
+# When a look had no time to look for every line in main, so many more follow by themselves, each with this time.
+_LONG_LOOKS, _LONG_LOOK = 2, 120.0
 # So many folders at once, however many projects there are.
 _SIDE_BY_SIDE = 3
 _MOST_PATHS = 200
@@ -64,8 +68,10 @@ class Live:
     steps: dict[str, tuple[ToolCallItem, float]] = field(default_factory=dict)
     # Open questions with their line, the oldest first.
     asking: dict[str, tuple[WorkAsks, str, bool]] = field(default_factory=dict)
-    # Files it changed since the last message that began a run.
+    # Files it changed since the last message that began a run, and those that it changed for the first
+    # time since the last look at the folder.
     run: set[str] = field(default_factory=set)
+    unseen: set[str] = field(default_factory=set)
     # How the folder was before the step that is under way.
     tip: str | None = None
     gone: set[str] = field(default_factory=set)
@@ -76,6 +82,8 @@ class Live:
     is_stale: bool = False
     looked_at: float = float("-inf")
     look_took: float = 0.0
+    # So many looks in a row had no time to look for every line.
+    too_short: int = 0
     later: asyncio.Task[None] | None = None
     # It goes on by itself after a limit. If that is still used up, it waits once more.
     waits_again: bool = False
@@ -107,6 +115,8 @@ class WorkKeeper:
         self.checker = WorkChecker(agent, engine, projects, self)
         self.clashes = WorkClashes(agent, engine, self)
         self.lander = WorkLander(agent, projects, self)
+        self.projects = WorkProjects(agent, engine, projects, self)
+        self.requests = WorkRequests(agent, self)
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -123,7 +133,7 @@ class WorkKeeper:
         )
         project = self._chosen.of(record.project if record is not None and record.project else "")
         now = Now(
-            has_engine=self._engine.is_there, is_looking=live.is_looking, detail=live.detail,
+            has_engine=self._engine.is_there, is_looking=live.is_looking, unseen=len(live.unseen), detail=live.detail,
             step=next((step for step, _ in reversed(live.steps.values())), None),
             asks=asks, asks_line=line, may_always=may_always and session.agent_mode not in ("ask", "plan"),
             checks=project.checks, checking=live.checking, checks_were_stopped=live.checks_were_stopped,
@@ -159,6 +169,10 @@ class WorkKeeper:
     def facts_of(self, session_id: str) -> Facts | None:
         record = self._records.get(session_id)
         return record.facts if record is not None else None
+
+    @property
+    def records(self) -> dict[str, WorkRecord]:
+        return self._records
 
     def records_in(self, project: str) -> dict[str, WorkRecord]:
         return {id: record for id, record in self._records.items() if record.project == project}
@@ -254,6 +268,7 @@ class WorkKeeper:
             # Anything can have happened while the helper was not running.
             live.is_stale = _is_open_work(record)
         self._watch()
+        self.requests.begin()
 
     async def close(self) -> None:
         for task in list(self._work):
@@ -318,8 +333,15 @@ class WorkKeeper:
             if begins_run and not has_work and (record.facts is not None or not record.touched):
                 # The work before this is settled. What comes now is a new piece, and starts here.
                 record.start, record.touched, record.facts = found.get("tip") or "", [], None
-                record.others, record.sorted_out = [], []
+                record.others, record.sorted_out, record.request = [], [], None
         await self.save(session.id)
+
+    async def noted(self, session_id: str, can_go_back: bool) -> None:
+        """Whether the files can be put back to how they were before the last message."""
+        record = self._records.get(session_id)
+        if record is not None and record.can_go_back != can_go_back:
+            record.can_go_back = can_go_back
+            await self.save(session_id)
 
     # What happens in a session
 
@@ -396,6 +418,7 @@ class WorkKeeper:
         new = [path for path in paths if path not in record.touched]
         record.touched += new
         live.run.update(paths)
+        live.unseen.update(new)
         if paths:
             if new:
                 self.in_background(self.save(session_id))
@@ -515,11 +538,13 @@ class WorkKeeper:
     async def _look_now(self, session_id: str, limit: float = 60) -> Facts | None:
         live, record = self.live(session_id), self._records[session_id]
         async with self.turn(record.project or record.folder):
-            began = time.monotonic()
+            began, seen = time.monotonic(), set(live.unseen)
             live.is_stale = False
             asked: dict[str, Any] = {"path": record.folder, "target": record.target, "from": record.start}
             if not record.is_copy:
                 asked["files"] = list(record.touched)
+            if live.too_short and limit > _MOST_WAIT:
+                asked["seconds"], limit = _LONG_LOOK, _LONG_LOOK * 1.5
             try:
                 answer = await self._engine.ask("facts", limit=limit, **asked)
                 facts = _facts_in(answer)
@@ -535,8 +560,17 @@ class WorkKeeper:
         if self._records.get(session_id) is not record:
             return None  # It was deleted, or works elsewhere now.
         if facts is not None:
+            live.too_short = 0 if facts.landed.is_complete else live.too_short + 1
+            live.is_stale = live.is_stale or not facts.landed.is_complete
+            if 0 < live.too_short <= _LONG_LOOKS:
+                self._look_later(session_id)
+            live.unseen -= seen
             before, record.facts = record.facts, facts
             record.project = answer.get("project") or record.project
+            if before is not None and record.request is not None:
+                # Another branch has a request of its own, and what was merged or closed was about just that commit.
+                is_over = record.request.state != "open" and before.tip != facts.tip
+                record.request = None if is_over or before.branch != facts.branch else record.request
             if _needs_a_person(facts) and not _needs_a_person(before):
                 self.is_news(session_id)
             if facts != before:
@@ -544,6 +578,7 @@ class WorkKeeper:
                 self._watch()
                 if record.project:
                     self.clashes.compare_later(record.project)
+            self.requests.begin()
         self.tell(session_id)
         return facts
 
@@ -688,7 +723,7 @@ def _below(root: str, folder: str, path: str) -> str | None:
 def _facts_in(answer: dict[str, Any]) -> Facts:
     if not answer["is_repo"]:
         return Facts(is_repo=False)
-    files, landed = answer["files"], answer["landed"]
+    files = answer["files"]
     plain = {
         key: answer.get(key)
         for key in (
@@ -702,5 +737,14 @@ def _facts_in(answer: dict[str, Any]) -> Facts:
         paths=[file["path"] for file in files[:_MOST_PATHS]],
         left_out=LeftOut(**answer["left_out"]) if answer.get("left_out") else None,
         results=[CheckResult(**result) for result in answer.get("results") or ()],
-        landed=Landed(**{key: landed[key] for key in ("state", "lines", "missing", "at", "is_complete") if key in landed}),
+        landed=_landed_in(answer),
     )
+
+
+def _landed_in(answer: dict[str, Any]) -> Landed:
+    given = answer["landed"]
+    landed = Landed(**{key: value for key, value in given.items() if key in Landed.model_fields and value is not None})
+    if not landed.is_complete and (answer.get("ahead") or answer.get("open_files")):
+        # There was no time to look for its lines in the target, and as far as anyone knows they are not there.
+        landed.state = "open"
+    return landed
