@@ -15,8 +15,9 @@ public struct PieceDetail: Sendable {
 
 extension LandedWorkService {
     /// The id is the one a report gives its sources. "range:<start>..<tip>" and "commit:<commit>" work as well, for work that no report names.
+    /// `start` is where the work of a folder or a branch began. Without it only the last part counts that went into the target.
     public func piece(
-        _ id: String, workspace: Workspace, target: String? = nil, timeLimitSeconds: Double = 60,
+        _ id: String, workspace: Workspace, target: String? = nil, start: String? = nil, timeLimitSeconds: Double = 60,
         open: @Sendable (Worktree) async throws -> FolderReading
     ) async throws -> PieceDetail {
         let parts = id.split(separator: ":", maxSplits: 1).map(String.init)
@@ -30,8 +31,8 @@ extension LandedWorkService {
                 source: LandedSource(id: id, name: name, kind: kind, worktreePath: kind == .worktree ? folder.worktree.rootPath : nil, tipOID: tip),
                 facts: facts, arrival: facts.arrival
             )
-            if let tip, facts.base != tip {
-                detail.commits = try await WorkHistoryService(runner: runner).commits(workspace: workspace, from: facts.base, to: tip)
+            for stretch in facts.stretches where stretch.base != stretch.tip {
+                detail.commits += try await WorkHistoryService(runner: runner).commits(workspace: workspace, from: stretch.base, to: stretch.tip)
             }
             return detail
         }
@@ -44,9 +45,9 @@ extension LandedWorkService {
             func plain(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
             guard let known = workspace.worktrees.first(where: { $0.id == name || plain($0.rootPath) == plain(name) }) else { throw DeckelError.invalidPath(name) }
             let folder = try await open(known)
-            return try await detail(of: folder, range: WorkRange(), kind: .worktree, name: folder.worktree.displayBranch)
+            return try await detail(of: folder, range: WorkRange(start: start), kind: .worktree, name: folder.worktree.displayBranch)
         case "branch":
-            return try await detail(of: anywhere, range: WorkRange(tip: "refs/heads/\(name)"), kind: .branch, name: name)
+            return try await detail(of: anywhere, range: WorkRange(tip: "refs/heads/\(name)", start: start), kind: .branch, name: name)
         case "merge":
             // merge:<merge>:<side>
             let side = name.split(separator: ":").last.map(String.init) ?? name

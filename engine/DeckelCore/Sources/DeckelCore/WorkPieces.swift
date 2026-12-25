@@ -161,8 +161,8 @@ extension DeckelCoordinator {
     }
 
     /// One piece of that picture in full.
-    public func piece(_ id: String, of path: String, target: String? = nil) async throws -> PieceDetail {
+    public func piece(_ id: String, of path: String, target: String? = nil, start: String? = nil) async throws -> PieceDetail {
         let workspace = try await git.resolveWorktree(at: path).workspace
-        return try await landed.piece(id, workspace: workspace, target: target) { try await git.folder(at: $0.rootPath) }
+        return try await landed.piece(id, workspace: workspace, target: target, start: start) { try await git.folder(at: $0.rootPath) }
     }
 }

@@ -30,10 +30,10 @@ struct FolderFactsTests {
             return try await coordinator.landed.facts(of: reading, target: target, range: range, timeLimitSeconds: 300)
         }
 
-        func piece(_ id: String) async throws -> PieceDetail {
+        func piece(_ id: String, start: String? = nil) async throws -> PieceDetail {
             let git = await coordinator.git
             let workspace = try await git.resolveWorktree(at: path("demo-repo")).workspace
-            return try await coordinator.landed.piece(id, workspace: workspace) { try await git.folder(at: $0.rootPath) }
+            return try await coordinator.landed.piece(id, workspace: workspace, start: start) { try await git.folder(at: $0.rootPath) }
         }
     }
 
@@ -150,30 +150,51 @@ struct FolderFactsTests {
         defer { setup.fixture.cleanup() }
         let piece = "worktree:\(setup.path("agent-a"))"
         // Whoever changes it on top of that has seen it, also with a message that says nothing.
-        for change in ["rm src/refund.py", "print -r -- 'x = 1' > src/refund.py", "git show before~1:src/cart.py > src/cart.py; rm src/refund.py; print y > y.txt"] {
-            for message in ["wip", "Prepare the release of next week"] where !change.contains("cart") || message == "Prepare the release of next week" {
+        let another = "sub 's/def discount.*?\\n\\n/def lower(price):\\n    return price - 1\\n\\n/s' src/cart.py; print y > y.txt"
+        for (change, changed) in [("rm src/refund.py", 6), ("print -r -- 'x = 1' > src/refund.py", 6), (another, 4)] {
+            for message in ["wip", "Prepare the release of next week"] {
                 try setup.run("git reset -q --hard before; \(change); commit '\(message)'")
                 let arrival = try await setup.facts().arrival
-                if change.contains("cart") {
-                    // A file that is written back as it was before the work is an old copy, and nobody says so.
-                    #expect(arrival.state == .lost && arrival.changed == 6, "\(arrival)")
-                } else {
-                    #expect(arrival.state == .arrived && arrival.missing == 0 && arrival.changed == 6, "\(change), \(message): \(arrival)")
-                }
+                #expect(arrival.state == .arrived && arrival.missing == 0 && arrival.changed == changed, "\(change), \(message): \(arrival)")
             }
         }
+        // A file that is written back as it was before the work is an old copy, and nobody says so.
+        try setup.run("git reset -q --hard before; git show before~1:src/cart.py > src/cart.py; rm src/refund.py; print y > y.txt; commit 'Prepare the release of next week'")
+        let old = try await setup.facts().arrival
+        #expect(old.state == .lost && old.missing == 4 && old.changed == 6, "\(old)")
         try setup.run("git reset -q --hard before; git revert --no-edit -m 1 HEAD >/dev/null")
         let reverted = try await setup.facts().arrival
-        #expect(reverted.state == .lost && reverted.missing == 8 && reverted.changed == 0)
+        #expect(reverted.state == .lost && reverted.missing == 10 && reverted.changed == 0, "\(reverted)")
         #expect(reverted.lostIn?.subject.hasPrefix("Revert") == true)
-        #expect(try await setup.piece(piece).arrival.findings.filter(\.isGone).count == 2)
+        let gone = try await setup.piece(piece).arrival.findings.filter(\.isGone)
+        #expect(gone.map(\.path) == ["src/cart.py", "src/refund.py"] && gone.reduce(0) { $0 + $1.count } == 10, "\(gone)")
         let picture = try await setup.coordinator.picture(of: setup.path("agent-a"))
         let whole = try #require(picture.pieces.first { $0.id == piece })
-        #expect(whole.stage == .lost && whole.lostLines == 8 && whole.lostFiles == 2)
+        #expect(whole.stage == .lost && whole.lostLines == 10 && whole.lostFiles == 2)
         // Taken back, and then wanted after all.
         try setup.run("git revert --no-edit HEAD >/dev/null")
         #expect(try await setup.facts().arrival.state == .arrived)
         #expect(try await setup.coordinator.picture(of: setup.path("agent-a")).pieces.first { $0.id == piece }?.stage == .landed)
+    }
+
+    @Test("Two losses next to each other are both named, each with its commit")
+    func neighbours() async throws {
+        let setup = try Setup("""
+        print -rl -- one two three four five > near.txt; commit 'Before'
+        agent agent-a; print -rl -- one 'dropped by the merge' two three four 'taken back' five 'changed later' > near.txt; commit 'Three lines'
+        main; tick; git merge -q --no-ff --no-commit agent-a; print -rl -- one two three four 'taken back' five 'changed later' > near.txt; git commit -qam 'Merge agent-a'
+        sub 's/changed later/changed by somebody who knew it/' near.txt; commit 'Better words'
+        """)
+        defer { setup.fixture.cleanup() }
+        let merged = try await setup.facts().arrival
+        #expect(merged.state == .lost && merged.missing == 1 && merged.changed == 1, "\(merged)")
+        // The revert cannot take back what was changed since, so that goes by hand.
+        try setup.run("print -rl -- one two three four five 'changed by somebody who knew it' > near.txt; commit 'Revert \"Merge agent-a\"'")
+        let both = try await setup.facts().arrival
+        #expect(both.state == .lost && both.missing == 2 && both.changed == 1, "\(both)")
+        let gone = both.findings.filter(\.isGone)
+        #expect(gone.map { $0.lines.filter(\.isMissing).map(\.text) } == [["dropped by the merge"], ["taken back"]], "\(gone)")
+        #expect(gone.map { $0.laterCommit?.subject } == ["Merge agent-a", "Revert \"Merge agent-a\""])
     }
 
     @Test("Without a merge only the start tells what the work was")
@@ -184,9 +205,39 @@ struct FolderFactsTests {
         let facts = try await setup.facts(range: WorkRange(start: try setup.commit("main~1")))
         #expect(facts.arrival.state == .arrived && facts.arrival.lines == 6 && facts.commits == 1)
 
+        // What the branch had taken in from main before that is the work of others, and so is what happens to it later.
+        for (name, way) in [("rebased", "git rebase -q main"), ("joined", "git merge -q --no-edit main")] {
+            let start = try setup.commit("main")
+            try setup.run("""
+            agent \(name); print -r -- '\(name) one' > \(name).txt; commit 'One'; main; print -r -- 'not by \(name)' >> docs/guide.md; commit 'Of others'
+            at \(name); \(way); print -r -- '\(name) two' >> \(name).txt; commit 'Two'; main; git merge -q --ff-only \(name)
+            """)
+            let own = try await setup.facts(name, range: WorkRange(start: start))
+            #expect(own.arrival.state == .arrived && own.arrival.lines == 2 && own.commits == 2 && own.files.map(\.path) == ["\(name).txt"], "\(own)")
+            // Put there once more, without anything of others in between: all of it since the start.
+            try setup.run("at \(name); print -r -- '\(name) three' >> \(name).txt; commit 'Three'; main; git merge -q --ff-only \(name)")
+            #expect(try await setup.facts(name, range: WorkRange(start: start)).arrival.lines == 3)
+            try setup.run("git checkout -q \(start) -- docs/guide.md; commit 'Revert \"Of others\"'")
+            let later = try await setup.facts(name, range: WorkRange(start: start)).arrival
+            #expect(later.state == .arrived && later.changed == 0, "\(later)")
+        }
+
         try setup.run("agent agent-b; \(LandedScenario.addDiscount); commit 'Add discount'; main; squash agent-b 'Discount (#7)'")
         let squashed = try await setup.facts("agent-b")
         #expect(squashed.arrival.state == .arrived && squashed.ahead == 1 && squashed.behind == 1)
+
+        // Then the files of main are as if nothing had ever been there, and only its history knows better.
+        try setup.run("git revert --no-edit HEAD >/dev/null")
+        let back = try await setup.facts("agent-b")
+        #expect(back.arrival.state == .lost && back.arrival.missing == 4 && back.alsoChanged == [], "\(back.arrival)")
+        #expect(back.arrival.lostIn?.subject.hasPrefix("Revert") == true)
+        let piece = "worktree:\(setup.path("agent-b"))"
+        #expect(try await setup.coordinator.picture(of: setup.path("agent-b")).pieces.first { $0.id == piece }?.stage == .lost)
+        try setup.run("git revert --no-edit HEAD >/dev/null")
+        #expect(try await setup.facts("agent-b").arrival.state == .arrived)
+        // When others do that with something of their own in the same file, it says nothing about this work.
+        try setup.run("agent agent-c; print -r -- more >> docs/guide.md; commit 'More'; main; print -r -- x > docs/guide.md; commit 'x'; git revert --no-edit HEAD >/dev/null")
+        #expect(try await setup.facts("agent-c").arrival.state == .open)
     }
 
     @Test("Lines that a merge dropped are lost, and the commit is named")
@@ -198,7 +249,7 @@ struct FolderFactsTests {
         """)
         defer { setup.fixture.cleanup() }
         let facts = try await setup.facts()
-        #expect(facts.arrival.state == .lost && facts.arrival.missing == 3)
+        #expect(facts.arrival.state == .lost && facts.arrival.missing == 4 && facts.arrival.lines == 4)
         #expect(facts.arrival.lostIn?.oid == (try setup.commit("main")))
         #expect(facts.arrival.findings.first?.path == "src/cart.py")
 
@@ -207,6 +258,63 @@ struct FolderFactsTests {
         try setup.run("git worktree remove --force ../agent-a; git branch -q -D agent-a")
         let piece = try await setup.piece("range:\(try setup.commit("main~2"))..\(side)")
         #expect(piece.arrival.state == .lost && piece.commits.map(\.commit.subject) == ["Add discount"])
+    }
+
+    @Test("What was made right on main has to come out of the merges of others again", arguments: [true, false])
+    func madeOnMain(_ isDropped: Bool) async throws {
+        let setup = try Setup("""
+        git branch start; git branch older; \(LandedScenario.addDiscount); commit 'Add discount'
+        git checkout -q older; print -r -- 'of others' > docs/others.md; commit 'Docs'; git checkout -q main
+        git merge -q --no-ff --no-commit older; \(isDropped ? "git show older:src/cart.py > src/cart.py;" : "") git add -A; git commit -q -m 'Merge older'
+        """)
+        defer { setup.fixture.cleanup() }
+        let start = try setup.commit("start")
+        let facts = try await setup.facts("demo-repo", range: WorkRange(start: start))
+        #expect(facts.arrival.state == (isDropped ? .lost : .arrived) && facts.arrival.lostIn?.subject == (isDropped ? "Merge older" : nil), "\(facts.arrival)")
+        // What came with the merge is not the work of this folder.
+        #expect(facts.files.map(\.path) == ["src/cart.py"] && facts.commits == 1 && facts.base == start)
+    }
+
+    /// Each of these changes only spelling, blank lines, a bracket or permissions.
+    static let spelling = """
+    main; mkdir -p x; print -r -- 'return x' > x/indent.py; print -rl -- a b > x/blank; print -rl -- a b > x/bracket; print -r -- 'x = (1)' > x/comma
+    print -r -- 'x()' > x/semicolon; print -r -- "'hello'" > x/quote; print -rl -- a '' b > x/shorter; print -r -- x > x/plain; commit 'Before'
+    agent agent-a; print -r -- '    return x' > x/indent.py; print -rl -- a '' b > x/blank; print -rl -- a '}' b > x/bracket; print -r -- 'x = (1,)' > x/comma
+    print -r -- 'x();' > x/semicolon; print -r -- '"hello"' > x/quote; print -rl -- a b > x/shorter; chmod 755 x/plain
+    print -r -- execute > x/run; chmod 755 x/run; print -r -- glob > 'x/:(glob)*'; commit 'Only the spelling'; main
+    """
+
+    @Test("What a merge left out counts to the letter")
+    func exact() async throws {
+        let setup = try Setup("""
+        \(Self.spelling); git merge -q -s ours --no-commit agent-a; print -r -- execute > x/run; print -r -- glob > 'x/:(glob)*'
+        git add x; git commit -q -m 'Merge agent-a'
+        """)
+        defer { setup.fixture.cleanup() }
+        let arrival = try await setup.facts().arrival
+        let names = ["blank", "bracket", "comma", "indent.py", "plain", "quote", "run", "semicolon", "shorter"]
+        #expect(arrival.state == .lost && arrival.missing == names.count, "\(arrival)")
+        #expect(arrival.findings.map(\.path).sorted() == names.map { "x/\($0)" })
+        #expect(arrival.lostIn?.subject == "Merge agent-a")
+        // A change somewhere else in such a file does not hide it, and a later commit can put things right.
+        try setup.run("print -r -- c >> x/blank; commit 'More'")
+        #expect(try await setup.facts().arrival.missing == names.count)
+        try setup.run("git checkout -q agent-a -- x; commit 'As it should be'")
+        let repaired = try await setup.facts().arrival
+        #expect(repaired.state == .arrived && repaired.missing == 0, "\(repaired)")
+    }
+
+    @Test("What a formatter does in a merge or after it is no loss", arguments: ["--no-commit", "--no-ff"])
+    func formatted(_ way: String) async throws {
+        let setup = try Setup("""
+        \(Self.spelling); git merge -q --no-ff \(way) -m 'Merge agent-a' agent-a
+        print -r -- '  return x;' > x/indent.py; print -rl -- a '' '' b > x/blank; print -rl -- a '  }' b > x/bracket; print -r -- 'x = (1, )' > x/comma
+        print -r -- 'x() ;' > x/semicolon; print -r -- '`hello`' > x/quote; git add x; git commit -q -m 'Merge agent-a'
+        """)
+        defer { setup.fixture.cleanup() }
+        let arrival = try await setup.facts().arrival
+        // Other spacing is the same line. A semicolon and other quotes are a change, although no loss.
+        #expect(arrival.state == .arrived && arrival.missing == 0 && arrival.changed == 2, "\(arrival)")
     }
 
     @Test("In a folder that several share, only the named files count")

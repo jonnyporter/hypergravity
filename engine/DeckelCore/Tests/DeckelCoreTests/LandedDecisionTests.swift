@@ -20,7 +20,7 @@ struct LandedDecisionTests {
     private static let head = #"def total(items, country="us"):"#, end = #"    return round(result * rate(country), 2)"#
 
     static let edits = [
-        Case(name: "both wishes in one version", result: "def total(items, country=\"us\", discount=0):|    return round(result * rate(country), 2) - discount", missing: [], changed: 1),
+        Case(name: "both wishes in one version", result: "def total(items, country=\"us\", discount=0):|    return round(result * rate(country), 2) - discount", missing: [], changed: 2),
         Case(name: "only the other side", result: "def total(items, discount=0):|    return result - discount", missing: [head, end], changed: 0, state: .lost),
         Case(name: "the other side with a remark", result: "def total(items, discount=0):  # in cents|    return result - discount", missing: [head, end], changed: 0, state: .lost),
         Case(name: "one of two lines forgotten", result: "def total(items, country=\"us\", discount=0):|    return result - discount", missing: [end], changed: 1, state: .lost),
@@ -48,7 +48,7 @@ struct LandedDecisionTests {
         """)
     }
 
-    private static let feet = ["def feet(height):", "    return round(height * 3.28084, 2)"]
+    private static let feet = ["def feet(height):", "    return round(height * 3.28084, 2)", ""]
 
     static let additions = [
         Case(name: "both functions", result: "def feet(height):|    return round(height * 3.28084, 2)||def comma(text):|    return text.replace('.', ',')", missing: [], changed: 0),
@@ -62,7 +62,7 @@ struct LandedDecisionTests {
     func added(_ item: Case) async throws {
         func put(_ text: String) -> String { "print -r -- $'\(text.replacingOccurrences(of: "'", with: "\\'").replacingOccurrences(of: "|", with: "\\n"))\\n' | cat start.py - > src/format.py" }
         try await check(item, """
-        first() { \(put(Self.feet.joined(separator: "|"))); }
+        first() { \(put(Self.feet.prefix(2).joined(separator: "|"))); }
         second() { \(put("def comma(text):|    return text.replace('.', ',')")); }
         both() { \(put(item.result)); }
         """, before: "print -r -- 'import os' > start.py; cp start.py src/format.py; commit 'A place for formats'")

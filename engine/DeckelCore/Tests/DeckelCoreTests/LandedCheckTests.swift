@@ -211,7 +211,7 @@ struct LandedCheckTests {
         defer { setup.fixture.cleanup() }
         let finding = try #require(try await setup.check().findings.first)
         #expect(finding.status == .missing && finding.path == "src/cart.py" && finding.sourceName == "agent-a")
-        #expect(finding.lines.filter(\.isMissing).map(\.text) == ["def discount(items, percent):", "    amount = total(items) * percent / 100", "    return round(amount, 2)"])
+        #expect(finding.lines.filter(\.isMissing).map(\.text) == ["def discount(items, percent):", "    amount = total(items) * percent / 100", "    return round(amount, 2)", ""])
         #expect(finding.header.hasPrefix("@@ "))
         #expect(finding.laterCommit?.subject == "Merge branch 'agent-a'")
         #expect(finding.lastSeenCommit?.subject == "Add discount" && finding.lastSeen.contains("on agent-a"))

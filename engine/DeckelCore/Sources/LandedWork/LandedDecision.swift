@@ -23,29 +23,46 @@ extension LandedRun {
             }
             guard let own else { continue }
             let hunks = try await self.hunks(from: own, to: merge.oid, path: path)
-            var theirs: [CanonicalFile] = [], others: [DiffHunk] = []
-            // Old text that is back is an answer to nobody.
-            var old = [try await file(path, in: own)]
-            for parent in merge.parents where parent != own {
-                if let text = try await file(path, in: parent) { theirs.append(text) }
-                others += try await self.hunks(from: parent, to: merge.oid, path: path)
-                if let start = try await mergeBase(own, parent) { old.append(try await file(path, in: start)) }
-            }
-            let known = old.compactMap { $0 }
-            let places = Self.hunks(of: hunks, removing: keys).map { hunk in
-                Place(hunk, own: hunks, others: others) { key in
-                    func isIn(_ texts: [CanonicalFile]) -> Bool { texts.contains { $0.countWrapped(key) > 0 } }
-                    return isIn(theirs) ? .theirs : isIn(known) ? .old : .new
-                }
-            }
-            if !places.isEmpty { return Self.fates(of: lost, in: places) }
+            let places = try await self.places(of: Self.hunks(of: hunks, removing: keys), among: hunks, in: merge, own: own, path: path, oldPath: path)
+            guard !places.isEmpty else { continue }
+            return Self.fates(of: lost.lines.map { line in (line, places.first { $0.removed.contains(line.key) } ?? places[0]) })
         }
         return nil
     }
 
-    private func hunks(from old: String, to new: String, path: String) async throws -> [DiffHunk] {
+    /// The same for lines whose place is known: `at` is their number on their own side.
+    func decision(
+        of merge: HistoryCommit, own: String, _ lines: [(line: ChangeGroup.Line, at: Int)], hunks: [DiffHunk], path: String, oldPath: String
+    ) async throws -> Decision {
+        let places = try await self.places(of: hunks, among: hunks, in: merge, own: own, path: path, oldPath: oldPath)
+        return Self.fates(of: lines.map { entry in (entry.line, places.first { $0.range.contains(entry.at) }) })
+    }
+
+    private func places(
+        of wanted: [DiffHunk], among hunks: [DiffHunk], in merge: HistoryCommit, own: String, path: String, oldPath: String
+    ) async throws -> [Place] {
+        var theirs: [CanonicalFile] = [], others: [DiffHunk] = []
+        // Old text that is back is an answer to nobody.
+        var old = [try await file(oldPath, in: own)]
+        for parent in merge.parents where parent != own {
+            var text = try await file(path, in: parent)
+            if text == nil { text = try await file(oldPath, in: parent) }
+            if let text { theirs.append(text) }
+            others += try await self.hunks(from: parent, to: merge.oid, path: path)
+            if let start = try await mergeBase(own, parent) { old.append(try await file(oldPath, in: start)) }
+        }
+        let known = old.compactMap { $0 }
+        return wanted.map { hunk in
+            Place(hunk, own: hunks, others: others) { key in
+                func isIn(_ texts: [CanonicalFile]) -> Bool { texts.contains { $0.countWrapped(key) > 0 } }
+                return isIn(theirs) ? .theirs : isIn(known) ? .old : .new
+            }
+        }
+    }
+
+    func hunks(from old: String, to new: String, path: String) async throws -> [DiffHunk] {
         let key = "\(old) \(new)\0\(path)"
-        if patchCache[key] == nil { patchCache[key] = try await git.diff(old, new, options: ["-U0", "--no-renames"], paths: [path]) }
+        if patchCache[key] == nil { patchCache[key] = try await wide.diff(old, new, options: ["-U0", "--no-renames"], paths: [path]) }
         return patchCache[key]?.first?.hunks ?? []
     }
 
@@ -58,6 +75,8 @@ extension LandedRun {
         typealias Words = Set<String>
 
         let removed: Set<[UInt8]>
+        /// The numbers of the lines that were taken out.
+        let range: Range<Int>
         /// The lines of this side that are gone.
         var gone: [Words] = []
         /// The lines that no side had.
@@ -72,6 +91,7 @@ extension LandedRun {
                 LandedRun.lines(kind, of: hunks.filter { Self.isNear($0, hunk) }).map { ($0.key, LandedRun.pieces(of: $0.text)) }
             }
             removed = Set(LandedRun.lines(.deletion, of: [hunk]).map(\.key))
+            range = hunk.oldStart..<(hunk.oldStart + hunk.oldCount)
             gone = words(.deletion, own).map(\.words)
             mine = gone.reduce(into: []) { $0.formUnion($1) }
             theirs = words(.deletion, others).reduce(into: []) { $0.formUnion($1.words) }
@@ -121,14 +141,14 @@ extension LandedRun {
         }
     }
 
-    private static func fates(of lost: Lost, in places: [Place]) -> Decision {
+    private static func fates(of lines: [(line: ChangeGroup.Line, place: Place?)]) -> Decision {
         var result = Decision()
         var last = Place.Fate.silent, waiting: [Int] = []
         func note(_ numbers: [Int], _ fate: Place.Fate) {
             if fate == .dropped { result.dropped.formUnion(numbers) } else if fate != .rewritten { result.doubtful.formUnion(numbers) }
         }
-        for line in lost.lines.sorted(by: { $0.number < $1.number }) {
-            let fate = (places.first { $0.removed.contains(line.key) } ?? places[0]).fate(of: line)
+        for (line, place) in lines.sorted(by: { $0.line.number < $1.line.number }) {
+            let fate = place?.fate(of: line) ?? .dropped
             // A line such as "else:" says nothing by itself. It goes with the line before it, or else with the one after it.
             if fate == .silent {
                 if last == .silent { waiting.append(line.number) } else { note([line.number], last) }

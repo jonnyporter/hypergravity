@@ -19,12 +19,15 @@ struct GitReader: Sendable {
     var environment: [String: String] = [:]
     let deadline: Date
 
-    /// The user's own diff and log settings must not change the results.
+    /// The user's own diff and log settings must not change the results, and a file can be named like a pattern.
     private static let fixedConfig = [
-        "-c", "core.quotePath=false", "-c", "log.showSignature=false", "-c", "diff.renameLimit=1000",
-        // Larger text files are compared as a whole, not line by line.
-        "-c", "core.bigFileThreshold=2m",
+        "--literal-pathspecs", "-c", "core.quotePath=false", "-c", "log.showSignature=false", "-c", "diff.renameLimit=1000",
     ]
+    /// Text files that are larger than this many megabytes are compared as a whole, not line by line.
+    var largestText = 2
+    /// The empty tree, when `.gitattributes` must not decide which files are text. Many projects say `-diff` for their lock files,
+    /// and Git still merges them line by line.
+    var attributeSource: String?
     static let diffFormat = [
         "--no-ext-diff", "--no-textconv", "--no-color", "--full-index", "--src-prefix=a/", "--dst-prefix=b/",
         "--submodule=short", "--inter-hunk-context=0",
@@ -38,8 +41,13 @@ struct GitReader: Sendable {
 
     func run(_ arguments: [String], stdin: Data? = nil, maxBytes: Int = 64 * 1024 * 1024) async throws -> CommandResult {
         try checkTime()
+        var environment = environment, config = Self.fixedConfig + ["-c", "core.bigFileThreshold=\(largestText)m"]
+        if let attributeSource, let command = arguments.first, ["diff", "diff-tree", "log"].contains(command) {
+            environment["GIT_ATTR_SOURCE"] = attributeSource
+            config += ["-c", "core.attributesFile=/dev/null"]
+        }
         let result = try await runner.runGit(
-            Self.fixedConfig + arguments, in: directory, extraEnvironment: environment, stdinData: stdin,
+            config + arguments, in: directory, extraEnvironment: environment, stdinData: stdin,
             timeoutSeconds: max(0.2, deadline.timeIntervalSinceNow), maxOutputBytes: maxBytes
         )
         if result.timedOut { throw LandedStop.timeLimit }
