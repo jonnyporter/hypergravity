@@ -271,7 +271,7 @@ class Engine:
         """Reads a conversation without answering. Stops at once when real work comes."""
 
     def _describe(self) -> str:
-        parts = [self.kind, self.version, self.helper.path if self.helper else ""]
+        parts = [self.kind, self.version, self._layout()]
         if self.found.shape.get("by_length"):
             parts.append(str(self.context_length))
         for path in self.found.files:
@@ -281,6 +281,11 @@ class Engine:
                 continue
             parts += [path, str(stat.st_size), str(stat.st_mtime_ns)]
         return "\n".join(parts)
+
+    def _layout(self) -> str:
+        """What decides how a kept conversation looks, beside the model itself. A helper does not:
+        without what it knew, only its first guesses are worse."""
+        return ""
 
     # --- What was read already ---
 

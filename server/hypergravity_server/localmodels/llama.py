@@ -103,6 +103,10 @@ class LlamaEngine(Engine):
         self._left: dict[int, int] = {}
         self.child = self._program_for(found)
 
+    def _layout(self) -> str:
+        # A state that can't be taken back is kept together with as many words as are guessed at once.
+        return str(self.helper.ahead) if self.helper and self.found.shape.get("fixed") else ""
+
     def _program_for(self, found: Found) -> Child:
         helper = self.helper.path if self.helper else ""
         return Child(

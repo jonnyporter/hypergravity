@@ -8,10 +8,11 @@ from typing import Any
 import pytest
 
 from hypergravity_server.config import GIB
-from hypergravity_server.localmodels import fit, helpers, words
+from hypergravity_server.localmodels import fit, helpers, llama, words
 from hypergravity_server.localmodels.find import Found, describe_gguf
 from hypergravity_server.localmodels.getting import Asks, what_goes
 from hypergravity_server.localmodels.helpers import Known
+from hypergravity_server.localmodels.process import Helper
 from hypergravity_server.localmodels.hub import HubError
 from support.fake_hub import Site
 from test_downloads import Desk, desk, model, site, until  # noqa: F401
@@ -181,6 +182,18 @@ async def test_what_guesses_may_be_a_part_of_the_model(
     arguments = child._arguments(child.own)
     assert arguments[arguments.index("--spec-type") + 1] == "ngram-mod,draft-mtp"
     assert "--spec-draft-model" not in arguments
+
+
+@pytest.mark.parametrize(("family", "same"), [("gemma4", True), ("qwen35", False)])
+def test_what_is_kept_is_of_use_with_another_helper(tmp_path: Path, family: str, same: bool) -> None:
+    """Except where a state can't be taken back. It has room for the words that are guessed at once."""
+    found = Found(path="/one.gguf", form="gguf", family=family, shape={"fixed": 0 if same else 1000})
+    small = Helper("/small.gguf", "draft-dflash", GIB, 7)
+    alone, with_it, inside = (
+        llama.LlamaEngine(tmp_path / "llama-server", found, 8192, base=tmp_path, helper=helper).identity
+        for helper in (None, small, Helper("", "draft-mtp", 0, 3))
+    )
+    assert (alone == with_it) is (alone == inside) is (with_it == inside) is same
 
 
 @pytest.mark.parametrize("why", ["failed to load draft model", "ggml_metal: Insufficient Memory (kIOGPU"])
