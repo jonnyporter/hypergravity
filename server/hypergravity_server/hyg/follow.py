@@ -12,6 +12,7 @@ from typing import Any
 
 from websockets.exceptions import ConnectionClosed
 
+from .. import words as texts
 from .mac import HygProblem, Live, Mac
 from .screen import Keyboard, Screen
 from .words import count, ending_of, lines_changed, moment, one_line, plain, step_of, took, wish_of
@@ -21,6 +22,33 @@ _LONGEST_DIFF = 80
 _ELSEWHERE = "It waits for you. Answer in the app or on your phone."
 # Steps that something else on the screen already shows.
 _SHOWN_ELSEWHERE = {"update_plan", "update_focus", "ask_user"}
+# What does the steps here that the apps have buttons for.
+_COMMANDS = {
+    "allow": "hyg watch", "answer": "hyg watch", "check": "hyg check", "choose_checks": "hyg check", "clean_up": "hyg clean-up",
+    "commit": "hyg commit", "fix_checks": "hyg fix", "fix_clash": "hyg fix", "go_back": "hyg back", "go_on": "hyg go",
+    "land": "hyg land", "open_request": "hyg pr", "pull_request": "hyg pr", "push": "hyg push", "retry": "hyg go",
+    "show_changes": "hyg diff", "show_checks": "hyg check --list", "show_clash": "hyg clash", "show_lost": "hyg project",
+    "stop": "hyg stop",
+}  # fmt: skip
+# How long the end waits for the last look at the files.
+_LONGEST_LOOK = 15
+
+
+def mark_of(screen: Screen, work: dict[str, Any]) -> str:
+    if work["why"] == "new":
+        return screen.dim("·")
+    marks = {"needs_you": screen.accent("◉"), "ready": screen.good("●"), "working": screen.accent("◐")}
+    return marks.get(work["state"], screen.dim("○"))
+
+
+def proof_of(screen: Screen, work: dict[str, Any], *, with_line: bool = True) -> str:
+    """How the work stands, and the command for what comes next."""
+    step = work["next"]
+    command = f"hyg go -a {step['agent']}" if step and step["agent"] else _COMMANDS.get(step["do"]) if step else None
+    after = texts.with_command(step["title"], command) if step and command else ""
+    if not with_line:
+        return screen.dim(after)
+    return f"{mark_of(screen, work)} {plain(work['line'])}" + (screen.dim(f". {after}") if after else "")
 
 
 class Follower:
@@ -58,6 +86,8 @@ class Follower:
         self._answered = False
         self._interrupts = 0
         self._leave: asyncio.Future[int] | None = None
+        # The agent is done, and its checks run.
+        self._is_checking = False
 
     async def run(self, words: str | None = None) -> int:
         """Sends `words`, if there are any, and stays until the work is over."""
@@ -69,7 +99,7 @@ class Follower:
             self._live = live
             detail = await self._mac.get(f"/api/sessions/{self._id}")
             if words is None and not detail["is_active"]:
-                return await self._finish()
+                return await self._finish(live)
             self._join(detail)
             if words is not None:
                 self._own_words = words
@@ -101,7 +131,7 @@ class Follower:
                     self._screen.tell(json.dumps(event, ensure_ascii=False))
                 is_over = self._take(event)
                 if is_over is not None:
-                    return await self._finish() if is_over else FAILED
+                    return await self._finish(live) if is_over else FAILED
         except ConnectionClosed:
             pass
         raise HygProblem("Hypergravity closed while it was working.")
@@ -412,28 +442,60 @@ class Follower:
         elif self._interrupts > 1 or self._live is None:
             if not self._leave.done():
                 self._leave.set_result(STOPPED)
+        elif self._is_checking:
+            self._sending = asyncio.ensure_future(self._mac.post(f"/api/sessions/{self._id}/do", {"do": "stop"}))
         elif self._live is not None:
             self._forget_question(None, quietly=True)
             self._status("Stopping")
             self._sending = asyncio.ensure_future(self._live.send(json.dumps({"type": "stop_generation"})))
 
-    async def _finish(self) -> int:
+    async def _finish(self, live: Live) -> int:
         self._forget_question(None, quietly=True)
         session = (await self._mac.get(f"/api/sessions/{self._id}"))["session"]
         words, is_good = ending_of(session)
         outcome = (session.get("last_run") or {}).get("outcome")
         code = DONE if is_good else STOPPED if outcome == "stopped" else FAILED
-        if self._as_json:
-            over = {"type": "ended", "session_id": self._id, "outcome": outcome, "exit_code": code}
-            self._screen.tell(json.dumps(over))
-            return code
-        self._screen.status(None)
-        line = words + (f" after {time_taken}" if (time_taken := took(session)) and is_good else "") + "."
-        with contextlib.suppress(HygProblem):
-            line += await self._changes()
         screen = self._screen
-        self._note(line if is_good or code == STOPPED else screen.bad(line), "end")
+        if not self._as_json:
+            screen.status(None)
+            line = words + (f" after {time_taken}" if (time_taken := took(session)) and is_good else "") + "."
+            with contextlib.suppress(HygProblem):
+                line += await self._changes()
+            self._note(line if is_good or code == STOPPED else screen.bad(line), "end")
+        work = await self._proven(live, session["work"])
+        if screen.is_live and not self._as_json:
+            # It was read right here.
+            with contextlib.suppress(HygProblem):
+                work = (await self._mac.post(f"/api/sessions/{self._id}/seen"))["work"]
+        if code == DONE and work["state"] == "needs_you":
+            code = STOPPED if self._interrupts else FAILED
+        if self._as_json:
+            screen.tell(json.dumps({"type": "work_updated", "work": work}, ensure_ascii=False))
+            screen.tell(json.dumps({"type": "ended", "session_id": self._id, "outcome": outcome, "exit_code": code}))
+        elif work["state"] == "needs_you" or (work["state"] == "ready" and work["next"]):
+            if said := proof_of(screen, work, with_line=is_good or work["why"] == "limit"):
+                self._note(said, "end")
         return code
+
+    async def _proven(self, live: Live, work: dict[str, Any]) -> dict[str, Any]:
+        """The work once its checks are done and nothing is looked at any more."""
+        while (runs := work["state"] == "working") or any((work[fact] or {}).get("state") == "looking" for fact in _FACTS):
+            self._is_checking = runs
+            self._status(plain(work["line"]))
+            try:
+                async with asyncio.timeout(None if runs else _LONGEST_LOOK):
+                    event = json.loads(await live.recv())
+            except TimeoutError:
+                break
+            if event["type"] == "work_updated":
+                work = event["work"]
+            elif self._as_json:
+                self._screen.tell(json.dumps(event, ensure_ascii=False))
+            if event["type"] == "status" and event["state"] != "idle":
+                break  # Somebody has sent the next message.
+        self._is_checking = False
+        self._screen.status(None)
+        return work
 
     async def _changes(self) -> str:
         """What is not committed, and how to look at it."""
@@ -451,6 +513,7 @@ class Follower:
 
 
 _OPEN = ("running", "pending_approval", "waiting_answer")
+_FACTS = ("checks", "clash", "main")
 
 
 async def _end(*tasks: asyncio.Task[Any]) -> None:

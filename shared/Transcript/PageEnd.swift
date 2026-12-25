@@ -99,6 +99,13 @@ final class PageEnd {
         publish()
     }
 
+    /// The scroll view got higher or lower. On the iPhone the view itself does not tell.
+    func heightChanged() {
+        resized()
+        // It may not have been laid out anew yet.
+        Task { self.resized() }
+    }
+
     private func resized() {
         guard let page else { return }
         if let below = keptBelow {
@@ -142,10 +149,12 @@ extension View {
     /// On the content of the scroll view, not on the scroll view.
     func standsAt(_ end: PageEnd) -> some View { background { PageFinder(end: end).accessibilityHidden(true) } }
 
-    /// Opens at the end instead of rolling there.
+    /// On the scroll view. It opens at the end instead of rolling there, and stays there when
+    /// what stands below it takes more room.
     @ViewBuilder
-    func opensAtEnd() -> some View {
-        if #available(iOS 18.0, macOS 15.0, *) { defaultScrollAnchor(.bottom, for: .initialOffset) } else { self }
+    func keeps(_ end: PageEnd) -> some View {
+        let page = onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in end.heightChanged() }
+        if #available(iOS 18.0, macOS 15.0, *) { page.defaultScrollAnchor(.bottom, for: .initialOffset) } else { page }
     }
 }
 
@@ -201,11 +210,6 @@ private final class ScrollPage: PageEnd.Page {
                 MainActor.assumeIsolated { self?.onResize() }
             },
             view.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
-                guard change.oldValue?.size != change.newValue?.size else { return }
-                MainActor.assumeIsolated { self?.onResize() }
-            },
-            // Whoever sets the frame changes the bounds as well, but nothing is said about those.
-            view.observe(\.frame, options: [.old, .new]) { [weak self] _, change in
                 guard change.oldValue?.size != change.newValue?.size else { return }
                 MainActor.assumeIsolated { self?.onResize() }
             },

@@ -69,6 +69,7 @@ private struct WorkerList: View {
             }
             .disabled(isWorking && place != worker?.agentID)
         }
+        .task { await app.watchAgents() }
     }
 
     @ViewBuilder
@@ -113,28 +114,14 @@ private struct AgentModels: View {
     let worker: Worker?
     let onChoose: (Worker) -> Void
 
-    @State private var isLooking = false
-
     var body: some View {
-        if let problem = agent.problem {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(problem)
-                    .type(.macBody)
-                    .foregroundStyle(HG.ink)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                if agent.state != .checking {
-                    Button(isLooking ? "Looking" : "Look again") {
-                        isLooking = true
-                        Task {
-                            await app.lookForAgents()
-                            isLooking = false
-                        }
-                    }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .disabled(isLooking)
-                }
-            }
+        if agent.state != .ready {
+            AgentSetup(
+                agent: agent,
+                signIn: { await app.signIn(to: agent.id) },
+                stop: { await app.stopSigningIn(to: agent.id) },
+                lookAgain: { await app.lookForAgents() }
+            )
             .padding(.vertical, 8)
         } else {
             ScrollView {
@@ -155,6 +142,7 @@ private struct AgentModels: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(AgentInfo.note(agent.name))
                 ForEach(agent.usage, id: \.name) { usage in Text(usage.words()).foregroundStyle(HG.ink) }
+                ForEach(agent.notes, id: \.self) { note in Text.marked(note, code: Sized.mono, HG.muted) }
             }
             .type(.macNote)
             .foregroundStyle(HG.muted)

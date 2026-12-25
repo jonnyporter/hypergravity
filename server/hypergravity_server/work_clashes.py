@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from . import git_merge, git_work, words
 from .engine import Engine, EngineProblem
 from .git_run import GitProblem
-from .models import ClashWith, SessionSummary
+from .models import Asked, ClashWith, SessionSummary
 from .work import OtherWork, WorkRecord
 
 if TYPE_CHECKING:
@@ -201,7 +201,7 @@ class WorkClashes:
             branch, [words.disputed_file(file.path, file.how, branch) for file in disputed],
             await git_merge.titles_of(root, branch, paths),
         )  # fmt: skip
-        await self._agent.handle_user_message(session.id, message)
+        await self._agent.handle_user_message(session.id, message, asked=Asked(do="fix_clash", branch=branch))
 
     async def conclude(self, session_id: str) -> None:
         """After a run in which an agent was to sort something out. As long as both sides stand in a

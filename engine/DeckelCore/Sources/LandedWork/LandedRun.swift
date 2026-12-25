@@ -30,7 +30,7 @@ actor LandedRun {
     private var rawCache: [String: [RawChange]] = [:]
     private var historyCache: [String: [HistoryCommit]] = [:]
     private var lineCache: [String: String?] = [:]
-    private var patchCache: [String: [DiffFile]] = [:]
+    var patchCache: [String: [DiffFile]] = [:]
     /// Lines of the target's files, for finding text that moved to another file.
     private var indexedPaths: [String] = []
     private var indexedSet: Set<String> = []
@@ -232,6 +232,8 @@ actor LandedRun {
     struct Pending: Sendable {
         var result: ChangeResult
         var lost: [Lost]
+        /// Nil for a change to a file as a whole.
+        var hunk: DiffHunk?
     }
 
     func evaluate(_ segment: Segment) async throws -> [ChangeResult] {
@@ -354,7 +356,7 @@ actor LandedRun {
         }
     }
 
-    private static func pending(_ change: RawChange, _ hunk: DiffHunk, _ lost: [Lost]) -> Pending {
+    static func pending(_ change: RawChange, _ hunk: DiffHunk, _ lost: [Lost]) -> Pending {
         let onlyRemoves = !hunk.lines.contains { $0.kind == .addition }
         var result = ChangeResult(
             path: change.path, kind: change.isAdded ? .newFile : (onlyRemoves ? .deletedLines : .text), status: lost.isEmpty ? .landed : .missing
@@ -370,6 +372,7 @@ actor LandedRun {
             case .deletion: return LandedLine(kind: .removed, text: line.text, isMissing: removed.contains(line.oldLineNumber ?? -1))
             }
         }
+        result.count = lines.count(where: \.isMissing)
         if lines.count > shownLines {
             // Keep the part that matters in view.
             let first = max(0, (lines.firstIndex(where: \.isMissing) ?? 0) - 3)
@@ -379,7 +382,7 @@ actor LandedRun {
         result.lines = lines
         result.header = hunk.header
         result.keys = Set(lost.flatMap { item in item.keys.map { "\(item.isDeletion ? "-" : "+")\(change.path)\0\(String(decoding: $0, as: UTF8.self))" } })
-        return Pending(result: result, lost: lost)
+        return Pending(result: result, lost: lost, hunk: hunk)
     }
 
     private func patches(base: String, tip: String, for changes: [RawChange]) async throws -> [String: DiffFile] {

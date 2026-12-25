@@ -182,6 +182,37 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// For as long as a list of them can be seen, so that it shows at once when someone has signed in.
+    func watchAgents() async {
+        let expectedGeneration = pairingGeneration
+        while !Task.isCancelled, pairingGeneration == expectedGeneration {
+            if let client = apiClient, let found = try? await client.fetchAgents(inView: true),
+               pairingGeneration == expectedGeneration, apiClient === client {
+                if agents != found { agents = found }
+                guard found.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    /// Says what went wrong, if something did.
+    func signIn(to agent: String) async -> String? { await change { try await $0.signIn(agent: agent) } }
+
+    func stopSigningIn(to agent: String) async -> String? { await change { try await $0.stopSigningIn(agent: agent) } }
+
+    private func change(_ call: (APIClient) async throws -> AgentInfo) async -> String? {
+        guard let client = apiClient else { return nil }
+        let expectedGeneration = pairingGeneration
+        do {
+            let changed = try await call(client)
+            guard pairingGeneration == expectedGeneration else { return nil }
+            agents = agents.map { $0.id == changed.id ? changed : $0 }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func displayName(for modelID: String) -> String {
         if let found = models.first(where: { $0.id == modelID }) {
             return found.displayName

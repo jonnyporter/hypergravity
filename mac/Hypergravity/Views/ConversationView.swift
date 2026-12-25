@@ -165,7 +165,7 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity)
             .standsAt(end)
         }
-        .opensAtEnd()
+        .keeps(end)
         .onChange(of: items.count, initial: true) { _, count in earlier.changed(count: count, isAtEnd: end.isAtEnd) }
         .onChange(of: socket.messages.count) { _, _ in if socket.messages.last?.role == .user { end.go(animated: false) } }
         .onChange(of: socket.queuedSteers.count) { old, new in if new > old { end.go(animated: false) } }
@@ -282,9 +282,11 @@ struct ConversationView: View {
                 Button("Queue") { send(now: false) }.buttonStyle(.macPill(isFilled: false))
                 Button("Steer now") { send(now: true) }.buttonStyle(.macPill(isFilled: isFilled))
             } else {
+                let canSend = conversation.hasDraft && socket.connectionState.isConnected
+                // Without anything to send it stays an outline.
                 Button("Send") { send(now: false) }
-                    .buttonStyle(.macPill(isFilled: isFilled))
-                    .disabled(!conversation.hasDraft || !socket.connectionState.isConnected)
+                    .buttonStyle(.macPill(isFilled: isFilled && canSend))
+                    .disabled(!canSend)
             }
         }
     }
@@ -372,9 +374,8 @@ private struct TranscriptItemView: View {
                 .equatable()
                 .contextMenu { Button("Copy Answer") { Clipboard.copy(message.content) } }
         case let .message(message):
-            OwnMessage(
-                text: message.content,
-                pictures: message.imageDataURLs,
+            SentMessage(
+                message: message,
                 note: message.role == .steer ? "Sent while it worked" : nil,
                 maxWidth: 480
             )

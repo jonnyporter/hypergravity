@@ -23,6 +23,28 @@ class SessionGone(Exception):
     """The agent no longer has the conversation it is asked to go on with."""
 
 
+async def run(argv: list[str], env: dict[str, str], limit: float = 20) -> tuple[int, str, str]:
+    """For a program that says something and ends: its number, what it said, and its problems."""
+    process = await asyncio.create_subprocess_exec(
+        *argv,
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), limit)
+    except BaseException:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        await process.wait()
+        raise
+    return process.returncode or 0, *(text.decode("utf-8", "replace").strip() for text in (out, err))
+
+
 class AgentProcess:
     def __init__(self, process: asyncio.subprocess.Process) -> None:
         self._process = process
@@ -142,6 +164,8 @@ class RpcPeer:
         self._on_notice = on_notice
         self._stamp = {"jsonrpc": "2.0"} if stamp is None else stamp
         self._next = 0
+        # What it said about itself at the beginning.
+        self.about: dict[str, Any] = {}
         self._waiting: dict[Any, asyncio.Future[Any]] = {}
         self._answers: set[asyncio.Task[None]] = set()
         self._reader = asyncio.create_task(self._read())

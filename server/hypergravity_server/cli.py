@@ -37,6 +37,7 @@ from .lifecycle import (
     watch_owner,
 )
 from .lmstudio import start_local_server
+from .localmodels.service import installed
 from .main import create_app
 from .pairing import print_pairing_banner
 
@@ -70,6 +71,9 @@ class _TokenRedactingFilter(logging.Filter):
 
 def _ensure_local_lm_studio_started(lm_studio_url: str) -> None:
     """Start LM Studio's server if it runs on this Mac, and say how that went."""
+    if installed().any:
+        # It is started when a model needs it.
+        return
     outcome = start_local_server(lm_studio_url)
     messages = {
         "remote": f"Using remote LM Studio backend: {lm_studio_url} (skipping local lms auto-start).",

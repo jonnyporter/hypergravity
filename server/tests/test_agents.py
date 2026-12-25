@@ -31,6 +31,14 @@ from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.models import ChatMessage, SessionSummary
 
 EVERYONE = ["claude", "codex", "antigravity"]
+STAND_IN = Path(__file__).parent / "support" / "fake_agents.py"
+
+
+def put_stand_in(program: Path) -> None:
+    """It plays whatever program it is named after."""
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.write_text(f"#!{sys.executable}\n{STAND_IN.read_text()}")
+    program.chmod(0o755)
 
 
 class Listener:
@@ -96,13 +104,9 @@ class Desk:
 
 @pytest.fixture
 async def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Desk]:
-    programs = tmp_path / "programs"
-    programs.mkdir()
-    source = (Path(__file__).parent / "support" / "fake_agents.py").read_text()
-    for name in ("claude", "codex", "agy"):
-        program = programs / name
-        program.write_text(f"#!{sys.executable}\n{source}")
-        program.chmod(0o755)
+    programs = tmp_path / "programs"  # The only place where agents are looked for, see conftest.py.
+    for name in ("claude", "codex", "agy", "open"):
+        put_stand_in(programs / name)
 
     async def path() -> str:
         return str(programs)
@@ -433,6 +437,6 @@ async def test_looking_again_shows_that_it_looks(desk: Desk) -> None:
     by_id = {info.id: info for info in await agents.settled()}
     assert by_id["codex"].state == "missing" and by_id["claude"].state == "ready"
     (desk.notes_file.parent / "codex-away").rename(desk.notes_file.parent / "codex")
-    by_id = {info.id: info for info in agents.infos(again=True)}
+    by_id = {info.id: info for info in await agents.look(again=True)}
     assert by_id["codex"].state == "checking" and by_id["claude"].state == "ready"
     assert {info.state for info in await agents.settled()} == {"ready"}

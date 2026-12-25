@@ -234,6 +234,17 @@ final class AppModel {
         showSessions()
     }
 
+    /// Its copy was taken away or made anew, so it stands in another folder. Everything else comes
+    /// with the list, which also finds out what is news.
+    private func follow(_ session: SessionSummary) {
+        guard let index = confirmed.firstIndex(where: { $0.id == session.id }),
+              confirmed[index].workspacePath != session.workspacePath || confirmed[index].copyOf != session.copyOf else { return }
+        confirmed[index].workspacePath = session.workspacePath
+        confirmed[index].copyOf = session.copyOf
+        savedCount += 1
+        showSessions()
+    }
+
     func updateKeepAwake() {
         // One that waits for you does nothing meanwhile, so the Mac may sleep.
         keepAwake.update(preferences.keepsAwake && sessions.contains { $0.isActive && !$0.isWaiting })
@@ -268,6 +279,34 @@ final class AppModel {
         if new != agents { agents = new }
         // The helper is still asking them, which takes a few seconds.
         if new.contains(where: { $0.state == .checking }) { overviewAt = nil }
+    }
+
+    /// For as long as a list of them can be seen, so that it shows at once when someone has signed in
+    /// or installed one.
+    func watchAgents() async {
+        while !Task.isCancelled {
+            if let new = try? await client?.fetchAgents(inView: true) {
+                take(new)
+                guard new.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    /// Says what went wrong, if something did.
+    func signIn(to agent: String) async -> String? { await change { try await $0.signIn(agent: agent) } }
+
+    func stopSigningIn(to agent: String) async -> String? { await change { try await $0.stopSigningIn(agent: agent) } }
+
+    private func change(_ call: (APIClient) async throws -> AgentInfo) async -> String? {
+        guard let client else { return nil }
+        do {
+            let changed = try await call(client)
+            agents = agents.map { $0.id == changed.id ? changed : $0 }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     /// After someone has installed one or signed in to it.
@@ -344,6 +383,7 @@ final class AppModel {
         let socket = conversation.socket
         // Disconnecting takes these away, so they are set again each time.
         socket.onTurnCompleted = { [weak self] _, _ in self?.refresh() }
+        socket.onSessionUpdated = { [weak self] in self?.follow($0) }
         socket.onPendingApprovalsChanged = { [weak self] _ in self?.refresh() }
         socket.onPendingQuestionsChanged = { [weak self] _ in self?.refresh() }
         socket.onModelLoaded = { [weak self] _ in self?.refresh(all: true) }

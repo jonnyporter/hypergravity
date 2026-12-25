@@ -39,7 +39,9 @@ private struct RootView: View {
                 if appState.isPaired { HomeScreen() } else { PairScreen() }
             }
             .background(SwipeBack().frame(width: 0, height: 0).accessibilityHidden(true))
-            .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
+            // A screen that takes the place of another of its kind starts anew. Without this it
+            // would keep what the other had, and a session would never be opened.
+            .navigationDestination(for: Route.self) { RouteScreen(route: $0).id($0) }
         }
         .preferredColorScheme(.dark)
         .tint(HG.accent)

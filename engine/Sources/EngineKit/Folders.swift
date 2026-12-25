@@ -33,6 +33,8 @@ struct FactsAnswer: Encodable, Sendable {
         var state: Arrival.State
         var lines: Int
         var missing: Int
+        /// Lines that arrived and were changed by something later.
+        var changed: Int
         var lostIn: CommitAnswer?
         var at: Date?
         var isComplete: Bool
@@ -91,7 +93,7 @@ struct FactsAnswer: Encodable, Sendable {
 extension FactsAnswer.Landed {
     init(_ arrival: Arrival) {
         self.init(
-            state: arrival.state, lines: arrival.lines, missing: arrival.missing, lostIn: arrival.lostIn.map { CommitAnswer($0) },
+            state: arrival.state, lines: arrival.lines, missing: arrival.missing, changed: arrival.changed, lostIn: arrival.lostIn.map { CommitAnswer($0) },
             at: arrival.arrivedWith?.date, isComplete: arrival.isComplete
         )
     }
@@ -158,7 +160,7 @@ extension Engine {
             return FactsAnswer(isRepo: false)
         }
         let range = WorkRange(tip: question.tip, start: question.from, paths: question.files.map(Set.init))
-        let facts = try await core.landed.facts(of: folder, target: question.target, range: range)
+        let facts = try await core.landed.facts(of: folder, target: question.target, range: range, timeLimitSeconds: question.seconds ?? 30)
         var answer = FactsAnswer(facts, of: folder.worktree)
         answer.results = try await core.gates.results(in: folder.worktree, for: facts.tree).map { ResultAnswer($0, withOutput: false) }
         return answer

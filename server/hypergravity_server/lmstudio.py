@@ -20,6 +20,7 @@ from typing import Any, Literal, TypeVar
 import httpx
 
 from .config import get_total_memory_bytes, is_local_lm_studio_url
+from .localmodels import words
 from .models import ModelInfo
 
 PREFERRED_MODEL_ORDER = {
@@ -29,10 +30,14 @@ PREFERRED_MODEL_ORDER = {
 
 T = TypeVar("T")
 
+# For a session that leaves the length of its conversation open, when nothing better is known.
+DEFAULT_CONTEXT = 32768
+
 # How often it is checked that LM Studio is still there while nothing comes from it.
 CHECK_EVERY_SECONDS = 15.0
 
 ProgressCallback = Callable[[float, str], Awaitable[None] | None]
+Messages = list[dict[str, Any]]
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
@@ -50,12 +55,19 @@ class AccumulatedToolCall:
 
 @dataclass
 class StreamEvent:
-    kind: Literal["reasoning_delta", "content_delta", "tool_draft", "tool_calls", "done"]
+    kind: Literal[
+        "reasoning_delta", "content_delta", "tool_draft", "tool_calls", "done",
+        # Only from our own engines: what happens before the first word, and how fast it went.
+        "waiting", "loading", "reading", "speed",
+    ]
     # For a `tool_draft`, its arguments as far as they are written.
     text: str = ""
     tool_name: str = ""
     tool_calls: list[AccumulatedToolCall] = field(default_factory=list)
     finish_reason: str | None = None
+    # For `loading`: progress. For `reading`: progress, tokens, total, seconds_left. For `speed`:
+    # kept, read, read_seconds, written, write_seconds, guessed.
+    figures: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -111,7 +123,7 @@ def start_local_server(
     return "started" if proc.returncode == 0 else "failed"
 
 
-def _is_abliterated(model_id: str, display_name: str) -> bool:
+def is_abliterated(model_id: str, display_name: str) -> bool:
     haystack = f"{model_id} {display_name}".lower()
     return any(
         kw in haystack
@@ -237,6 +249,8 @@ def _model_from_item(
         return None
     display_name = str(item.get("displayName") or model_id)
     size_bytes = int(item.get("sizeBytes") or 0)
+    is_loaded = any(lm == model_id or lm.startswith(f"{model_id}:") for lm in loaded)
+    fits = _fits_in_memory(size_bytes, total_mem_bytes)
     return ModelInfo(
         id=model_id,
         display_name=display_name,
@@ -248,10 +262,14 @@ def _model_from_item(
             item.get("format"), model_id, item.get("path"), display_name
         ),
         size_bytes=size_bytes,
-        loaded=any(lm == model_id or lm.startswith(f"{model_id}:") for lm in loaded),
-        is_abliterated=_is_abliterated(model_id, display_name),
+        loaded=is_loaded,
+        is_abliterated=is_abliterated(model_id, display_name),
         is_vision=bool(item.get("vision", False)),
-        fits_in_memory=_fits_in_memory(size_bytes, total_mem_bytes),
+        fits_in_memory=fits,
+        state="loaded" if is_loaded else "ready" if fits else "too_large",
+        line=words.LOADED if is_loaded else words.READY if fits else words.TOO_LARGE,
+        engine="lmstudio",
+        fit="yes" if fits else "no",
     )
 
 
@@ -264,7 +282,7 @@ def _instance_matches_model(inst: LoadedModelInstance, model_id: str) -> bool:
     )
 
 
-async def _invoke_progress(
+async def invoke_progress(
     cb: ProgressCallback | None, progress: float, detail: str
 ) -> None:
     if cb is None:
@@ -313,6 +331,151 @@ def _dispatch_sse_records(data_lines: list[str]) -> list[str]:
         raise RuntimeError(f"Malformed SSE JSON payload: {joined[:200]}")
 
 
+class AnswerReader:
+    """Puts an answer together from what a server with OpenAI's interface sends."""
+
+    def __init__(self, source: str = "LM Studio") -> None:
+        self.source = source
+        self.finish_reason: str | None = None
+        self.saw_done = False
+        self._tools: dict[int, dict[str, str]] = {}
+        self._data_lines: list[str] = []
+
+    def line(self, raw_line: str) -> list[StreamEvent]:
+        """One line of the stream. `saw_done` tells when nothing more will come."""
+        if raw_line == "":
+            return self._dispatch()
+        if raw_line.startswith("data:"):
+            payload_part = raw_line[len("data:") :]
+            self._data_lines.append(payload_part.removeprefix(" "))
+        return []
+
+    def _dispatch(self) -> list[StreamEvent]:
+        data_lines, self._data_lines = self._data_lines, []
+        events: list[StreamEvent] = []
+        for record in _dispatch_sse_records(data_lines) if data_lines else []:
+            events += self.record(record)
+            if self.saw_done:
+                break
+        return events
+
+    def record(self, data_str: str) -> list[StreamEvent]:
+        if data_str == "[DONE]":
+            self.saw_done = True
+            return []
+        try:
+            chunk = json.loads(data_str)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Malformed SSE JSON record: {exc}") from exc
+        if not isinstance(chunk, dict):
+            raise RuntimeError("Malformed SSE JSON record: expected object")
+        if "error" in chunk and chunk["error"] is not None:
+            err_obj = chunk["error"]
+            if isinstance(err_obj, dict):
+                err_msg = str(err_obj.get("message") or err_obj)
+            else:
+                err_msg = str(err_obj)
+            raise RuntimeError(f"{self.source} stream error: {err_msg}")
+
+        emitted = self.extra(chunk)
+        choices = chunk.get("choices") or []
+        choice = choices[0] if choices else None
+        if not isinstance(choice, dict):
+            return emitted
+        if choice.get("finish_reason") is not None:
+            self.finish_reason = str(choice["finish_reason"])
+        delta = choice.get("delta") or {}
+        if not isinstance(delta, dict):
+            return emitted
+
+        reasoning = delta.get("reasoning_content")
+        if reasoning is None:
+            reasoning = delta.get("reasoning")
+        if isinstance(reasoning, str) and reasoning:
+            emitted.append(StreamEvent(kind="reasoning_delta", text=reasoning))
+        content = delta.get("content")
+        if isinstance(content, str) and content:
+            emitted.append(StreamEvent(kind="content_delta", text=content))
+        raw_tool_calls = delta.get("tool_calls")
+        for tc_delta in raw_tool_calls if isinstance(raw_tool_calls, list) else []:
+            if isinstance(tc_delta, dict):
+                emitted.append(self._tool_piece(tc_delta))
+        return emitted
+
+    def extra(self, chunk: dict[str, Any]) -> list[StreamEvent]:
+        """What a certain server says beside the answer."""
+        return []
+
+    def _tool_piece(self, tc_delta: dict[str, Any]) -> StreamEvent:
+        raw_idx = tc_delta.get("index")
+        idx = int(raw_idx) if raw_idx is not None else max(self._tools, default=0)
+        buf = self._tools.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+        if tc_delta.get("id"):
+            new_id = str(tc_delta["id"])
+            if buf["id"] and buf["id"] != new_id:
+                raise RuntimeError(
+                    f"Conflicting tool call IDs for index {idx}: {buf['id']} vs {new_id}"
+                )
+            buf["id"] = new_id
+        fn = tc_delta.get("function")
+        if isinstance(fn, dict):
+            if fn.get("name"):
+                buf["name"] += str(fn["name"])
+            if fn.get("arguments") is not None:
+                buf["arguments"] += str(fn["arguments"])
+        return StreamEvent(kind="tool_draft", tool_name=buf["name"], text=buf["arguments"])
+
+    def flush(self) -> list[StreamEvent]:
+        """A last record without an empty line after it, to notice an error or the end."""
+        return [] if self.saw_done else self._dispatch()
+
+    def finish(self) -> list[StreamEvent]:
+        """The tool calls as a whole, and the end. Refuses an answer that broke off."""
+        if not self.saw_done and self.finish_reason is None:
+            raise RuntimeError(
+                f"{self.source} stream ended prematurely without completion marker or finish_reason."
+            )
+        assembled = assemble_tool_calls(
+            [self._tools[idx] for idx in sorted(self._tools)], self.finish_reason
+        )
+        events = [StreamEvent(kind="tool_calls", tool_calls=assembled)] if assembled else []
+        return [*events, StreamEvent(kind="done", finish_reason=self.finish_reason)]
+
+
+def assemble_tool_calls(
+    pieces: list[dict[str, str]], finish_reason: str | None
+) -> list[AccumulatedToolCall]:
+    """Tool calls that are whole and make sense. One that broke off is never carried out."""
+    if not pieces:
+        return []
+    if finish_reason not in ("tool_calls", "stop"):
+        raise RuntimeError(
+            f"Incomplete tool call stream (finish_reason={finish_reason!r}); "
+            "refusing to dispatch partial tool calls."
+        )
+    assembled: list[AccumulatedToolCall] = []
+    seen_ids: set[str] = set()
+    for idx, buf in enumerate(pieces):
+        if not buf["name"].strip():
+            raise RuntimeError(f"Incomplete tool call at index {idx}: missing function name.")
+        raw_args = buf["arguments"].strip() or "{}"
+        try:
+            parsed_args = json.loads(raw_args)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Malformed tool call JSON for '{buf['name']}': {exc}") from exc
+        if not isinstance(parsed_args, dict):
+            raise RuntimeError(f"Tool call arguments for '{buf['name']}' must be a JSON object.")
+        tc_id = buf["id"] or f"call_{uuid.uuid4().hex[:12]}"
+        if tc_id in seen_ids:
+            tc_id = f"{tc_id}_{uuid.uuid4().hex[:6]}"
+        seen_ids.add(tc_id)
+        # To the letter as it was written. What reads differently later has to be read again.
+        assembled.append(
+            AccumulatedToolCall(id=tc_id, name=buf["name"].strip(), arguments_json=raw_args)
+        )
+    return assembled
+
+
 class LMStudioClient:
     def __init__(self, base_url: str = "http://127.0.0.1:1234") -> None:
         self.base_url = base_url.rstrip("/")
@@ -327,6 +490,46 @@ class LMStudioClient:
         self.loading: dict[str, object] | None = None
         # The last full entry of each model, for when only a list without sizes can be had.
         self._known_items: dict[str, dict[str, Any]] = {}
+
+    # What only a helper with its own engines can answer, see localmodels/service.py.
+
+    async def start(self) -> None:
+        return
+
+    async def close(self) -> None:
+        return
+
+    async def look_for(self, model_id: str) -> None:
+        """Makes sure that it is known which engine runs this model."""
+
+    def is_ours(self, model_id: str) -> bool:
+        """Whether one of our own engines runs this model."""
+        return False
+
+    def context_in_use(self, wished: int) -> int:
+        """The length of a conversation that there is room for. `wished` is 0 for automatic."""
+        return wished or DEFAULT_CONTEXT
+
+    async def about_loaded(self) -> dict[str, Any] | None:
+        """The model in memory, for `/api/status`."""
+        return None
+
+    @property
+    def went(self) -> dict[str, str] | None:
+        """The model that was in memory before, and why it is not any more."""
+        return None
+
+    def prepare(
+        self, *, model_id: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
+        conversation: str, effort: str,
+    ) -> None:
+        """Reads a conversation in advance."""
+
+    def hint(self, conversation: str, path: str, text: str) -> None:
+        """The model is about to rewrite this file."""
+
+    async def forget(self, conversation: str) -> None:
+        """A session was deleted."""
 
     def cancel_load(self) -> bool:
         """Stop the model that is being loaded. Returns whether there was one to stop."""
@@ -411,6 +614,13 @@ class LMStudioClient:
             stdout_b.decode("utf-8", errors="replace"),
             stderr_b.decode("utf-8", errors="replace"),
         )
+
+    def tell_everyone(self, tell: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
+        """How to reach every open session. LM Studio has nothing to tell them all."""
+
+    async def default_model(self, wished: str) -> str:
+        """What a new session uses when nobody chose. `wished` is from the configuration."""
+        return wished
 
     async def is_online(self) -> bool:
         try:
@@ -568,9 +778,7 @@ class LMStudioClient:
         inst = instances[0]
         if not _instance_matches_model(inst, model_id):
             return False
-        if context_length is not None:
-            return inst.context_length == context_length
-        return True
+        return not context_length or inst.context_length == context_length
 
     async def _fetch_cli_items(self) -> list[dict[str, Any]] | None:
         if not is_local_lm_studio_url(self.base_url):
@@ -623,7 +831,7 @@ class LMStudioClient:
     async def load_model_streaming(
         self,
         model_id: str,
-        context_length: int = 32768,
+        context_length: int = DEFAULT_CONTEXT,
         progress_cb: ProgressCallback | None = None,
     ) -> None:
         async def report(progress: float, detail: str) -> None:
@@ -632,7 +840,7 @@ class LMStudioClient:
                 "context_length": context_length,
                 "progress": progress,
             }
-            await _invoke_progress(progress_cb, progress, detail)
+            await invoke_progress(progress_cb, progress, detail)
 
         async with self._exclusive_model_op():
             try:
@@ -644,6 +852,7 @@ class LMStudioClient:
     async def _load_unlocked(
         self, model_id: str, context_length: int, progress_cb: ProgressCallback
     ) -> None:
+        context_length = context_length or DEFAULT_CONTEXT
         instances = await self.get_loaded_instances()
         exact_match = (
             len(instances) == 1
@@ -651,16 +860,16 @@ class LMStudioClient:
             and instances[0].context_length == context_length
         )
         if exact_match:
-            await _invoke_progress(progress_cb, 1.0, f"{model_id} is ready")
+            await invoke_progress(progress_cb, 1.0, f"{model_id} is ready")
             return
 
         if instances:
-            await _invoke_progress(progress_cb, 0.02, "Unloading previous model...")
+            await invoke_progress(progress_cb, 0.02, "Unloading previous model...")
             # Do NOT swallow unload errors: abort instead of loading a second model.
             await self._unload_all_unlocked()
 
         lms_bin = self._require_local_cli()
-        await _invoke_progress(progress_cb, 0.05, f"Loading {model_id}...")
+        await invoke_progress(progress_cb, 0.05, f"Loading {model_id}...")
 
         proc = await asyncio.create_subprocess_exec(
             lms_bin,
@@ -702,7 +911,7 @@ class LMStudioClient:
                         collected_lines.append(clean)
                     if progress is not None:
                         last_progress = max(last_progress, progress)
-                        await _invoke_progress(progress_cb, last_progress, clean)
+                        await invoke_progress(progress_cb, last_progress, clean)
             rem = buf + decoder.decode(b"", final=True)
             if rem.strip():
                 progress, clean = parse_load_progress_line(rem)
@@ -710,7 +919,7 @@ class LMStudioClient:
                     collected_lines.append(clean)
                 if progress is not None:
                     last_progress = max(last_progress, progress)
-                    await _invoke_progress(progress_cb, last_progress, clean)
+                    await invoke_progress(progress_cb, last_progress, clean)
 
         try:
             await asyncio.wait_for(
@@ -737,9 +946,9 @@ class LMStudioClient:
             raise RuntimeError(f"Failed to load model '{model_id}': {detail}")
 
         self._tracked_contexts = {model_id: int(context_length)}
-        await _invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")
+        await invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")
 
-    async def load_model(self, model_id: str, context_length: int = 32768) -> None:
+    async def load_model(self, model_id: str, context_length: int = DEFAULT_CONTEXT) -> None:
         await self.load_model_streaming(model_id, context_length=context_length)
 
     async def _patiently(self, work: Awaitable[T]) -> T:
@@ -778,13 +987,20 @@ class LMStudioClient:
         self,
         *,
         model_id: str,
-        messages: list[dict[str, Any]],
+        messages: Messages | Callable[[], Messages],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.7,
+        conversation: str = "",
+        effort: str = "",
+        context_length: int = 0,
     ) -> AsyncIterator[StreamEvent]:
+        """The last three are for our own engines. LM Studio can't be told them.
+
+        `messages` can be a function that writes them out. It is asked when the model is loaded.
+        """
         body: dict[str, Any] = {
             "model": model_id,
-            "messages": messages,
+            "messages": messages() if callable(messages) else messages,
             "stream": True,
             "temperature": temperature,
         }
@@ -795,96 +1011,7 @@ class LMStudioClient:
         # No limit for reading: a long conversation can take many minutes before the first word.
         # `_patiently` makes sure meanwhile that LM Studio is still there.
         timeout = httpx.Timeout(connect=10.0, read=None, write=60.0, pool=10.0)
-        tool_buffers: dict[int, dict[str, str]] = {}
-        finish_reason: str | None = None
-        saw_done = False
-
-        def _process_payload(data_str: str) -> tuple[bool, list[StreamEvent]]:
-            nonlocal finish_reason, saw_done
-            if data_str == "[DONE]":
-                saw_done = True
-                return True, []
-
-            try:
-                chunk = json.loads(data_str)
-            except json.JSONDecodeError as exc:
-                raise RuntimeError(f"Malformed SSE JSON record: {exc}") from exc
-
-            if not isinstance(chunk, dict):
-                raise RuntimeError("Malformed SSE JSON record: expected object")
-
-            if "error" in chunk and chunk["error"] is not None:
-                err_obj = chunk["error"]
-                if isinstance(err_obj, dict):
-                    err_msg = str(err_obj.get("message") or err_obj)
-                else:
-                    err_msg = str(err_obj)
-                raise RuntimeError(f"LM Studio stream error: {err_msg}")
-
-            emitted: list[StreamEvent] = []
-            choices = chunk.get("choices") or []
-            if not choices:
-                return False, emitted
-            choice = choices[0]
-            if not isinstance(choice, dict):
-                return False, emitted
-
-            if choice.get("finish_reason") is not None:
-                finish_reason = str(choice["finish_reason"])
-
-            delta = choice.get("delta") or {}
-            if not isinstance(delta, dict):
-                return False, emitted
-
-            reasoning = delta.get("reasoning_content")
-            if reasoning is None:
-                reasoning = delta.get("reasoning")
-            if isinstance(reasoning, str) and reasoning:
-                emitted.append(StreamEvent(kind="reasoning_delta", text=reasoning))
-
-            content = delta.get("content")
-            if isinstance(content, str) and content:
-                emitted.append(StreamEvent(kind="content_delta", text=content))
-
-            raw_tool_calls = delta.get("tool_calls")
-            if isinstance(raw_tool_calls, list):
-                for tc_delta in raw_tool_calls:
-                    if not isinstance(tc_delta, dict):
-                        continue
-                    raw_idx = tc_delta.get("index")
-                    if raw_idx is None:
-                        if not tool_buffers:
-                            idx = 0
-                        else:
-                            idx = max(tool_buffers.keys())
-                    else:
-                        idx = int(raw_idx)
-
-                    buf = tool_buffers.setdefault(
-                        idx,
-                        {"id": "", "name": "", "arguments": ""},
-                    )
-                    if tc_delta.get("id"):
-                        new_id = str(tc_delta["id"])
-                        if buf["id"] and buf["id"] != new_id:
-                            raise RuntimeError(
-                                f"Conflicting tool call IDs for index {idx}: {buf['id']} vs {new_id}"
-                            )
-                        buf["id"] = new_id
-                    fn = tc_delta.get("function")
-                    if isinstance(fn, dict):
-                        if fn.get("name"):
-                            buf["name"] += str(fn["name"])
-                        if fn.get("arguments") is not None:
-                            buf["arguments"] += str(fn["arguments"])
-                    emitted.append(
-                        StreamEvent(
-                            kind="tool_draft", tool_name=buf["name"], text=buf["arguments"]
-                        )
-                    )
-
-            return False, emitted
-
+        reader = AnswerReader()
         async with self.inference_lease():
             async with httpx.AsyncClient(timeout=timeout) as client:
                 async with self._answer_to(
@@ -897,92 +1024,16 @@ class LMStudioClient:
                     ),
                 ) as response:
                     if response.status_code >= 400:
-                        err_text = (await response.aread()).decode(
-                            "utf-8", errors="replace"
-                        )
+                        err_text = (await response.aread()).decode("utf-8", errors="replace")
                         raise RuntimeError(
                             f"LM Studio returned HTTP {response.status_code}: {err_text[:500]}"
                         )
-
-                    data_lines: list[str] = []
-                    stop_stream = False
                     async for raw_line in self._lines_of(response):
-                        if raw_line == "":
-                            if data_lines:
-                                records = _dispatch_sse_records(data_lines)
-                                data_lines = []
-                                for rec in records:
-                                    is_done, events = _process_payload(rec)
-                                    for ev in events:
-                                        yield ev
-                                    if is_done:
-                                        stop_stream = True
-                                        break
-                            if stop_stream:
-                                break
-                            continue
-
-                        if raw_line.startswith(":"):
-                            continue
-                        if raw_line.startswith("data:"):
-                            payload_part = raw_line[len("data:") :]
-                            if payload_part.startswith(" "):
-                                payload_part = payload_part[1:]
-                            data_lines.append(payload_part)
-
-                    # Flush any trailing unterminated SSE record only to detect error/DONE,
-                    # not to mask premature EOF without finish_reason.
-                    if not stop_stream and data_lines:
-                        records = _dispatch_sse_records(data_lines)
-                        for rec in records:
-                            is_done, events = _process_payload(rec)
-                            for ev in events:
-                                yield ev
-                            if is_done:
-                                break
-
-        if not saw_done and finish_reason is None:
-            raise RuntimeError(
-                "LM Studio stream ended prematurely without completion marker or finish_reason."
-            )
-
-        assembled: list[AccumulatedToolCall] = []
-        if tool_buffers:
-            if finish_reason not in ("tool_calls", "stop"):
-                raise RuntimeError(
-                    f"Incomplete tool call stream (finish_reason={finish_reason!r}); refusing to dispatch partial tool calls."
-                )
-            seen_ids: set[str] = set()
-            for idx in sorted(tool_buffers.keys()):
-                buf = tool_buffers[idx]
-                if not buf["name"].strip():
-                    raise RuntimeError(
-                        f"Incomplete tool call at index {idx}: missing function name."
-                    )
-                raw_args = buf["arguments"].strip() or "{}"
-                try:
-                    parsed_args = json.loads(raw_args)
-                except json.JSONDecodeError as exc:
-                    raise RuntimeError(
-                        f"Malformed tool call JSON for '{buf['name']}': {exc}"
-                    ) from exc
-                if not isinstance(parsed_args, dict):
-                    raise RuntimeError(
-                        f"Tool call arguments for '{buf['name']}' must be a JSON object."
-                    )
-                tc_id = buf["id"] or f"call_{uuid.uuid4().hex[:12]}"
-                if tc_id in seen_ids:
-                    tc_id = f"{tc_id}_{uuid.uuid4().hex[:6]}"
-                seen_ids.add(tc_id)
-                assembled.append(
-                    AccumulatedToolCall(
-                        id=tc_id,
-                        name=buf["name"].strip(),
-                        arguments_json=json.dumps(parsed_args),
-                    )
-                )
-
-        if assembled:
-            yield StreamEvent(kind="tool_calls", tool_calls=assembled)
-
-        yield StreamEvent(kind="done", finish_reason=finish_reason)
+                        for event in reader.line(raw_line):
+                            yield event
+                        if reader.saw_done:
+                            break
+                    for event in reader.flush():
+                        yield event
+        for event in reader.finish():
+            yield event

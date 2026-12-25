@@ -39,6 +39,54 @@ struct OwnMessage: View {
     }
 }
 
+/// What was sent to the agent: your own words as a bubble, or what a button wrote as one line.
+struct SentMessage: View {
+    let message: ChatMessage
+    var note: String?
+    var maxWidth: CGFloat = 330
+
+    var body: some View {
+        if let asked = message.wasAsked {
+            AskedMessage(line: asked.line, text: message.content)
+        } else {
+            OwnMessage(text: message.content, pictures: message.imageDataURLs, note: note, maxWidth: maxWidth)
+        }
+    }
+}
+
+/// Stands across the conversation, because nobody typed it, and opens to the whole message.
+struct AskedMessage: View {
+    let line: String
+    let text: String
+    @State private var isOpen = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Rule()
+                Button { isOpen.toggle() } label: {
+                    HStack(spacing: 8) {
+                        Text(line).multilineTextAlignment(.center).lineLimit(2)
+                        Chevron(direction: isOpen ? .up : .down, width: 7, lineWidth: 1.5)
+                    }
+                }
+                .buttonStyle(.quiet(HG.muted, .label))
+                .layoutPriority(1)
+                .accessibilityHint(isOpen ? "" : Copy.Asked.opens)
+                Rule()
+            }
+            if isOpen {
+                SaidText(text: text)
+                    .textSelection(.enabled)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(HG.rule, lineWidth: 1) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
 /// Your words as you wrote them. Only code between fences or backticks looks like code, for
 /// example what a check printed, when an agent is asked to fix it.
 struct SaidText: View {

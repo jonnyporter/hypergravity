@@ -26,6 +26,10 @@ class HygProblem(Exception):
     """Something the person can read and act on."""
 
 
+class NeedsYes(HygProblem):
+    """It is only done after a yes, and this is the question."""
+
+
 def _json_file(path: Any) -> dict[str, Any]:
     try:
         found = json.loads(path.read_text(encoding="utf-8"))
@@ -114,7 +118,7 @@ class Mac:
         if answer.status_code == 404 and detail == "Not Found":
             raise HygProblem("The Hypergravity that runs is older than this hyg. Update the app.")
         words = detail if isinstance(detail, str) and detail else f"It answered with an error, {answer.status_code}."
-        raise HygProblem(words)
+        raise (NeedsYes if isinstance(body, dict) and body.get("question") else HygProblem)(words)
 
     async def get(self, path: str, **more: Any) -> Any:
         return await self.call("GET", path, **more)
@@ -124,6 +128,9 @@ class Mac:
 
     async def patch(self, path: str, body: dict[str, Any]) -> Any:
         return await self.call("PATCH", path, json=body)
+
+    async def delete(self, path: str) -> Any:
+        return await self.call("DELETE", path)
 
     def live(self, session_id: str) -> connect:
         """What happens in a session, as it happens."""

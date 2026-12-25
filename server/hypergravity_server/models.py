@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import AfterValidator, BaseModel, Field, model_serializer
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
 AgentID = Literal["local", "claude", "codex", "antigravity"]
@@ -28,7 +28,33 @@ RunOutcome = Literal[
 ]
 
 
+ModelState = Literal[
+    "loaded",
+    "loading",
+    "ready",
+    "too_large",
+    "downloading",
+    "incomplete",
+    "drive_missing",
+    "no_access",
+    "unsupported",
+]
+
+
+class ModelHelper(BaseModel):
+    """What guesses the next words for a model, so that it writes faster."""
+
+    state: Literal["there", "missing", "downloading", "built_in"]
+    # Whether it is at work, or will be when the model is loaded.
+    used: bool = False
+    size_bytes: int = 0
+    line: str = ""
+    download_id: str | None = None
+
+
 class ModelInfo(BaseModel):
+    """A model on this Mac. docs/plan/models.md says what each field means."""
+
     id: str
     display_name: str
     architecture: str = "unknown"
@@ -39,6 +65,26 @@ class ModelInfo(BaseModel):
     is_abliterated: bool = False
     is_vision: bool = False
     fits_in_memory: bool = True
+    state: ModelState = "ready"
+    line: str | None = None
+    notes: list[str] = Field(default_factory=list)
+    progress: float | None = None
+    engine: str | None = None
+    uses_tools: bool = True
+    thinks: bool = False
+    context_max: int | None = None
+    context_auto: int | None = None
+    context_length: int | None = None
+    memory_bytes: int | None = None
+    fit: Literal["yes", "tight", "no"] = "yes"
+    folder: str | None = None
+    owners: list[str] = Field(default_factory=list)
+    publisher: str | None = None
+    licence: str | None = None
+    # Its name on huggingface.co, where the rest of it can be fetched.
+    repo: str | None = None
+    download_id: str | None = None
+    helper: ModelHelper | None = None
 
 
 class PlanStep(BaseModel):
@@ -75,6 +121,14 @@ class ToolCallItem(BaseModel):
     question_id: str | None = None
 
 
+class Asked(BaseModel):
+    """What a button asked the agent for. Its message is a long one that nobody has typed."""
+
+    do: Literal["fix_checks", "fix_clash", "go_on"]
+    # Only for `fix_clash`: the branch that changed the same lines.
+    branch: str | None = None
+
+
 class ChatMessage(BaseModel):
     id: str
     session_id: str
@@ -84,7 +138,11 @@ class ChatMessage(BaseModel):
     thinking_seconds: float | None = None
     image_data_urls: list[str] = Field(default_factory=list)
     tool_calls: list[ToolCallItem] = Field(default_factory=list)
+    # The mode that a message of a person was sent in.
+    agent_mode: AgentMode | None = None
     created_at: str
+    # `None` for what somebody typed.
+    asked: Asked | None = None
 
 
 class ApprovalRequest(BaseModel):
@@ -116,6 +174,16 @@ def title_for(text: str) -> str:
         start = line[: _LONGEST_TITLE + 1]
         return (start.rsplit(None, 1)[0] if " " in start else start[:-1]).rstrip(" ,;:.-") + "..."
     return line if line.endswith("..") else line.removesuffix(".")
+
+
+def _automatic_or_useful(length: int) -> int:
+    if 0 < length < 1024:
+        raise ValueError("A conversation needs at least 1024 tokens. 0 is automatic.")
+    return length
+
+
+# In tokens. 0 means as much as there is room for.
+ContextLength = Annotated[int, Field(ge=0, le=1048576), AfterValidator(_automatic_or_useful)]
 
 
 class LastRun(BaseModel):
@@ -207,6 +275,8 @@ class WorkMain(BaseModel):
     behind: int = 0
     lines: int = 0
     missing: int = 0
+    # Lines that arrived and were changed there by something later.
+    changed: int = 0
     at: str | None = None
     piece: str | None = None
 
@@ -226,7 +296,9 @@ class WorkRequest(BaseModel):
     state: Literal["open", "merged", "closed"] = "open"
     # Checks that failed there.
     failed: int = 0
-    waits_for: Literal["checks", "review", "changes"] | None = None
+    # Checks or a review: others are at work. Changes, a clash or a draft: a person has to do something. Without any of
+    # them it can be merged.
+    waits_for: Literal["checks", "review", "changes", "clash", "draft"] | None = None
 
 
 class WorkLanding(BaseModel):
@@ -316,7 +388,7 @@ class CreateSessionRequest(BaseModel):
     reasoning_effort: ReasoningEffort = "medium"
     agent_mode: AgentMode = "agent"
     sandbox_policy: SandboxPolicy = "workspace"
-    context_length: int = Field(default=32768, ge=1024, le=1048576)
+    context_length: ContextLength = 0
     auto_approve: bool = False
 
 
@@ -347,14 +419,14 @@ class UpdateSessionRequest(BaseModel):
     reasoning_effort: ReasoningEffort | None = None
     agent_mode: AgentMode | None = None
     sandbox_policy: SandboxPolicy | None = None
-    context_length: int | None = Field(default=None, ge=1024, le=1048576)
+    context_length: ContextLength | None = None
     auto_approve: bool | None = None
     workspace_path: str | None = None
 
 
 class LoadModelRequest(BaseModel):
     model_id: str = Field(min_length=1)
-    context_length: int = Field(default=32768, ge=1024, le=1048576)
+    context_length: ContextLength = 0
 
 
 class ApprovalDecisionRequest(BaseModel):

@@ -13,6 +13,8 @@ extension LandedRun {
         var isAnnounced = false
         /// The text from before the work is back, not just the new text gone.
         var restoresOldText = false
+        /// The numbers of the lines that this is about. Nil means all of them.
+        var only: Set<Int>?
     }
 
     func explain(_ pending: [Pending], segment: Segment) async throws -> [ChangeResult] {
@@ -40,11 +42,27 @@ extension LandedRun {
             var result = item.result
             let settled = list.map { settle($0, segment: segment, mostArrived: mostArrived, halfArrived: arrived * 2 >= total) }
             if let worst = settled.min(by: { $0.status! < $1.status! }) {
+                if let hunk = item.hunk, !worst.isOldCopy {
+                    // Lines next to these that were only changed later are not part of the loss.
+                    let about = zip(item.lost, settled).filter { $1.status == worst.status }.map { lost, verdict in
+                        var part = lost
+                        if let only = verdict.only { part.lines.removeAll { !only.contains($0.number) } }
+                        return part
+                    }
+                    result = Self.pending(item.lost[0].change, hunk, about).result
+                }
                 result.status = segment.isGuess ? max(worst.status!, .unclear) : worst.status!
                 result.reason = worst.reason
                 result.later = worst.commit
                 result.isOldCopy = worst.isOldCopy
                 result.isAnnounced = worst.isAnnounced
+                result.isTakenBack = worst.isAnnounced && worst.commit.map(Self.isRevert) == true
+                for (lost, verdict) in zip(item.lost, settled) where !lost.isDeletion {
+                    // With all lines that say something, the empty ones between them have changed as well.
+                    let isWhole = lost.lines.count == lost.group.added.count(where: \.isSignificant)
+                    let count = verdict.only.map { lost.lines.count - $0.count } ?? (verdict.status == .changedLater ? lost.lines.count : 0)
+                    result.changed += isWhole && count == lost.lines.count ? lost.group.added.count : count
+                }
                 if result.status == .missing, DiffParser.isLockfile(path: item.result.path) {
                     result.status = .unclear
                     result.reason += " This is a lock file that tools rewrite, so it may still be right."
@@ -126,7 +144,23 @@ extension LandedRun {
         if let removal = Self.newest(history, touching: paths, where: { Self.net(of: keys, in: $0) < 0 }) {
             return try await explainRemoval(removal.commit, removal.file, lost: lost, segment: segment)
         }
-        return try await explainAbsence(lost, paths: paths, history: history, segment: segment, all: all)
+        // The merge that brought the work in may have written something else here, because the target had changed the same place.
+        guard case .merged(let merge) = segment.relation, merge.isMerge, let decision = try await decision(of: merge, lost: lost) else {
+            return try await explainAbsence(lost, paths: paths, history: history, segment: segment, all: all)
+        }
+        if let verdict = Self.verdict(of: merge, decision) { return verdict }
+        var verdict = try await explainAbsence(lost, paths: paths, history: history, segment: segment, all: all)
+        if verdict.status == .unclear { verdict = Verdict(reason: "") }
+        verdict.only = decision.dropped
+        return verdict
+    }
+
+    /// Nil when the merge dropped some of the lines.
+    private static func verdict(of merge: HistoryCommit, _ decision: Decision) -> Verdict? {
+        guard decision.dropped.isEmpty else { return nil }
+        return decision.doubtful.isEmpty
+            ? Verdict(status: .changedLater, reason: "Merge \(merge.title) wrote both versions into one here.", commit: merge)
+            : Verdict(status: .unclear, reason: "Merge \(merge.title) resolved a conflict here with text that neither side had.", commit: merge)
     }
 
     /// The newest commit with a change to one of these files that passes the test.
@@ -226,24 +260,27 @@ extension LandedRun {
         if knownAtStart {
             // The branch had the lines and none of its own commits removed them, so a merge on that branch did.
             let culprit = try await mergeThatDropped(keys, path: sidePath, in: range) ?? commit
-            return Verdict(status: .missing, reason: "Merge \(culprit.title) dropped these lines. None of the merged commits removed them.", commit: culprit)
+            let decision = try await decision(of: culprit, lost: lost, path: sidePath)
+            if let decision, let verdict = Self.verdict(of: culprit, decision) { return verdict }
+            return Verdict(
+                status: .missing, reason: "Merge \(culprit.title) dropped these lines. None of the merged commits removed them.", commit: culprit,
+                only: decision?.dropped
+            )
         }
         if Self.newest(own, touching: paths, where: { Self.net(of: keys, in: $0) > 0 }) != nil {
             return Verdict(status: .changedLater, reason: "Merge \(commit.title) brought in a newer version from the same work.", commit: commit)
         }
-        let replacement = Self.lines(.addition, of: Self.hunks(of: file, removing: keys)).map(\.key)
-        let sideText = try await self.file(file.path, in: side)
-        if replacement.allSatisfy({ (sideText?.countWrapped($0) ?? 0) > 0 }) {
-            return Verdict(
-                status: .missing,
-                reason: "Merge \(commit.title) dropped these lines\(replacement.isEmpty ? "" : " and kept the text from the other side"). The merged branch never had them.",
-                commit: commit
-            )
-        }
-        return Verdict(status: .unclear, reason: "Merge \(commit.title) resolved a conflict here with text that neither side had.", commit: commit)
+        let decision = try await decision(of: commit, lost: lost, path: file.path)
+        if let decision, let verdict = Self.verdict(of: commit, decision) { return verdict }
+        let isEmpty = Self.lines(.addition, of: Self.hunks(of: file, removing: keys)).isEmpty
+        return Verdict(
+            status: .missing,
+            reason: "Merge \(commit.title) dropped these lines\(isEmpty ? "" : " and kept the text from the other side"). The merged branch never had them.",
+            commit: commit, only: decision?.dropped
+        )
     }
 
-    private func has(anyOf keys: Set<[UInt8]>, path: String, in commit: String) async throws -> Bool {
+    func has(anyOf keys: Set<[UInt8]>, path: String, in commit: String) async throws -> Bool {
         guard let text = try await file(path, in: commit) else { return false }
         return keys.contains { text.countWrapped($0) > 0 }
     }
@@ -259,9 +296,11 @@ extension LandedRun {
         return nil
     }
 
-    static func hunks(of file: DiffFile, removing keys: Set<[UInt8]>) -> [DiffHunk] {
-        let exact = file.hunks.filter { hunk in hunk.lines.contains { $0.kind == .deletion && keys.contains(Canonical.line($0.text)) } }
-        return exact.isEmpty ? file.hunks.filter { removesRewrapped(keys, in: [$0]) } : exact
+    static func hunks(of file: DiffFile, removing keys: Set<[UInt8]>) -> [DiffHunk] { hunks(of: file.hunks, removing: keys) }
+
+    static func hunks(of hunks: [DiffHunk], removing keys: Set<[UInt8]>) -> [DiffHunk] {
+        let exact = hunks.filter { hunk in hunk.lines.contains { $0.kind == .deletion && keys.contains(Canonical.line($0.text)) } }
+        return exact.isEmpty ? hunks.filter { removesRewrapped(keys, in: [$0]) } : exact
     }
 
     /// The same as removing these lines, when one side has them on one line and the other side has them wrapped.
@@ -316,6 +355,12 @@ extension LandedRun {
         }
         if file.isDeletedFile {
             return Verdict(status: .changedLater, reason: "Commit \(commit.title) deleted this file.", commit: commit)
+        }
+        // Whoever made a commit on top of the finished work knew it. So this was wanted, whatever the message says.
+        if try await git.run(["merge-base", "--is-ancestor", segment.tip, commit.oid]).succeeded {
+            return Verdict(
+                status: .changedLater, reason: "Commit \(commit.title) \(replacement.isEmpty ? "removed" : "replaced") these lines.", commit: commit
+            )
         }
         if replacement.isEmpty {
             return Verdict(status: .unclear, reason: "Commit \(commit.title) removed these lines and does not say why.", commit: commit)
@@ -437,6 +482,11 @@ extension LandedRun {
         // Skips prefixes such as "fix(ui): ".
         let plain = subject.replacing(/^[a-z]+(\([^)]*\))?!?:\s*/, with: "")
         return ["remove ", "removes ", "removed ", "delete ", "deletes ", "drop ", "drops ", "get rid of "].contains { plain.hasPrefix($0) }
+    }
+
+    /// The commit undoes another one as a whole, and does not just mention that.
+    static func isRevert(_ commit: HistoryCommit) -> Bool {
+        commit.body.contains("This reverts commit") || commit.subject.lowercased().hasPrefix("revert")
     }
 
     /// Another branch whose version of the file replaced this one, although that branch never saw this work.

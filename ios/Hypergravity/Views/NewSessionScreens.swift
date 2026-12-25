@@ -158,7 +158,7 @@ struct ModelForNewScreen: View {
             }
         }
         .screen()
-        .task { await appState.lookForAgents() }
+        .task { await appState.watchAgents() }
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: draft.context, isForNew: true) { _ in choose(Worker(modelID: model.id)) }
         }

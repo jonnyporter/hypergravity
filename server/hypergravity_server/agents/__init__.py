@@ -5,7 +5,8 @@ it, writes down what it says and does in the session, and passes its questions o
 reads, keeps or sends on anything of the sign-in.
 """
 
-from .catalog import AGENT_NAMES, LOCAL_AGENT, AgentCatalog, AgentInfo, AgentModel
+from .catalog import LOCAL_AGENT, AgentCatalog
+from .checks import AGENT_NAMES, AgentInfo, AgentModel
 from .process import AgentProblem
 from .turn import AgentTurn, Ending
 

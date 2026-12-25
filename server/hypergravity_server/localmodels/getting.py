@@ -1,0 +1,339 @@
+"""Getting models and getting rid of them: what suits this Mac, what there is on huggingface.co,
+the downloads, and the Trash.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from ..models import ModelHelper, ModelInfo
+from . import fit, helpers, words
+from .downloads import DONE, Download, Downloads, room_for
+from .find import Found, read_json
+from .hub import SITE, Hub, HubError, Offer, Variant
+from .library import Engines, Entry, Library
+from .mac import move_to_trash
+
+logger = logging.getLogger(__name__)
+
+# How many a person without a model is shown. More would only make it harder to choose.
+_SUGGEST = 4
+# Which engine a suggestion is for where both can run it.
+_RATHER = "mlx"
+# A file in the folder of a model that is larger than this may be something else that matters.
+_SMALL_BESIDE = 50 * 10**6
+_WEIGHTS = (".gguf", ".safetensors", ".bin", ".pt", ".pth", ".npz", ".part")
+
+
+class Asks(Exception):
+    """A person has to say yes first. `str()` is the question."""
+
+    def __init__(self, question: str, apps: list[str]) -> None:
+        super().__init__(question)
+        self.apps = apps
+
+
+class Getting:
+    def __init__(
+        self, library: Library, engines: Engines, look: Callable[[], Awaitable[None]],
+        *, site: str = SITE,
+    ) -> None:
+        self.library = library
+        self.engines = engines
+        self.hub = Hub(engines, site=site)
+        self.downloads = Downloads(self.hub, library.folder)
+        self.downloads.arrived = self._arrived
+        self._look = look
+
+    async def start(self) -> None:
+        await self.downloads.start()
+
+    async def close(self) -> None:
+        await self.downloads.close()
+        await self.hub.close()
+
+    # --- What there is ---
+
+    async def search(self, wanted: str) -> dict[str, Any]:
+        """Models that run on this Mac, and a line when there is nothing to show."""
+        try:
+            offers = await self.hub.search(wanted)
+        except HubError as exc:
+            return {"models": [], "line": str(exc)}
+        rows = await asyncio.to_thread(self._rows, offers, fit.room_usual())
+        line = None
+        if not rows:
+            line = words.nothing_fits(wanted) if offers else words.nothing_found(wanted)
+        return {"models": rows, "line": line}
+
+    async def suggested(self) -> dict[str, Any]:
+        """The strongest for each use that works well here. Known without asking anybody."""
+        rows = await asyncio.to_thread(self._suggest, fit.room_usual())
+        return {"models": rows, "line": None if rows else words.NOTHING_TO_SUGGEST}
+
+    def _suggest(self, room: fit.Room) -> list[dict[str, Any]]:
+        known = read_json(Path(__file__).with_name("suggested.json")).get("models") or []
+        chosen: list[tuple[Offer, Variant, str]] = []
+        for item in known:
+            if any(o.title == item["title"] or n == words.SUGGESTED.get(item["note"]) for o, _, n in chosen):
+                continue
+            variants = [
+                Variant(v["repo"], "", v["name"], Found.from_dict(v["found"]))
+                for v in item["variants"] if self._runs(v["found"])
+            ]
+            variants = [v for v in variants if v.found.form == _RATHER] or variants
+            offer = Offer(
+                repo="", title=item["title"], variants=variants, licence=item["licence"],
+                gated=bool(item.get("gated")),
+            )
+            best = offer.best(room)
+            if best and fit.fits(best.found, fit.USEFUL, room) == "yes":
+                offer.repo = best.repo
+                chosen.append((offer, best, words.SUGGESTED.get(item["note"], "")))
+        return self._rows_of(chosen[:_SUGGEST], room)
+
+    def _runs(self, found: dict[str, Any]) -> bool:
+        if found["form"] == "gguf":
+            return not self.engines.llama
+        return not self.engines.mlx and found["family"] in self.engines.mlx_families
+
+    def _rows(self, offers: list[Offer], room: fit.Room) -> list[dict[str, Any]]:
+        return self._rows_of([(o, v, "") for o in offers if (v := o.best(room))], room)
+
+    def _rows_of(self, chosen: list[tuple[Offer, Variant, str]], room: fit.Room) -> list[dict[str, Any]]:
+        if not chosen:
+            return []
+        free = room_for(self.library.folder_for_new())
+        return [self._row(*one, room, free) for one in chosen]
+
+    def _row(
+        self, offer: Offer, variant: Variant, note: str, room: fit.Room, free: int
+    ) -> dict[str, Any]:
+        found = variant.found
+        here = next((e for e in self.library.entries() if _is_same(e.found, variant)), None)
+        coming = self.downloads.of(variant.repo, variant.name)
+        helper = self._missing_helper(variant, room)
+        size = found.size + (helper.size if helper else 0)
+        return {
+            "repo": variant.repo, "display_name": offer.title, "publisher": variant.repo.split("/")[0],
+            "architecture": found.family, "params_label": found.params,
+            **_size(variant, room),
+            "engine": "llama" if found.form == "gguf" else "mlx",
+            "variants": [_size(v, room) for v in offer.variants],
+            "context_auto": fit.longest(found, room) or None, "is_vision": found.sees_pictures,
+            "uses_tools": found.uses_tools, "thinks": found.thinks,
+            "licence": offer.licence or None,
+            "licence_line": words.licence(offer.licence) if offer.licence else words.NO_LICENCE,
+            "gated": offer.gated, "gated_line": words.GATED if offer.gated else None,
+            "page": f"{SITE}/{variant.repo}",
+            "have": "yes" if here and not here.why else "downloading" if coming else "no",
+            "model_id": here.id if here and not here.why else None,
+            "download_id": coming.id if coming else None,
+            "room_line": words.no_room(size, free) if not here and size > free else None,
+            "helper_bytes": helper.size if helper else None,
+            "helper_line": words.helper_along(helper.size) if helper else None,
+            "note": note or None,
+        }
+
+    # --- Downloads ---
+
+    async def get(self, repo: str, name: str | None = None) -> Download:
+        """Begins to fetch a model, or goes on with it. Raises HubError and NoRoom."""
+        offer = await self.hub.offer(repo)
+        if offer is None:
+            raise HubError(words.nothing_fits(repo))
+        if offer.gated:
+            raise HubError(words.GATED, status=401)
+        variant = next((v for v in offer.variants if v.name == name), None)
+        if name is None:
+            variant = offer.best(await asyncio.to_thread(fit.room_usual))
+        if variant is None:
+            raise HubError(words.nothing_fits(repo) if name is None else words.WHY_GONE, status=404)
+        folder = await asyncio.to_thread(self.library.folder_for_new)
+        helper = await self._helper_along(variant)
+        return await self.downloads.add(offer, variant, folder, helper=helper)
+
+    async def _helper_along(self, variant: Variant) -> Variant | None:
+        """The model works without its helper too, so trouble with that one stops nothing."""
+        room = await asyncio.to_thread(fit.room_usual)
+        if (known := self._missing_helper(variant, room)) is None:
+            return None
+        try:
+            return await self.hub.helper(known)
+        except HubError as exc:
+            logger.info("A helper model can't be fetched: %s", exc)
+            return None
+
+    def _missing_helper(self, variant: Variant, room: fit.Room) -> helpers.Known | None:
+        """The helper of a model on offer, when it is of use on this Mac and not there yet."""
+        known = helpers.known_for(variant.found, variant.repo)
+        if known is None or self.library.helper_for(variant.found, variant.repo):
+            return None
+        return known if fit.length_with_helper(variant.found, known.as_found(), 0, room) else None
+
+    async def get_helper(self, entry: Entry) -> Download:
+        """Fetches the helper of a model that is here already. Raises HubError and NoRoom."""
+        known = helpers.known_for(entry.found)
+        there = await asyncio.to_thread(self.library.helper_for, entry.found)
+        if known is None or there is not None:
+            raise HubError(words.HELPER_NOTHING, status=404)
+        variant = await self.hub.helper(known)
+        offer = Offer(repo=known.repo, title=words.helper_title(entry.title), variants=[variant])
+        folder = await asyncio.to_thread(self.library.folder_for_new)
+        return await self.downloads.add(offer, variant, folder, helper_of=entry.id)
+
+    async def _arrived(self, download: Download) -> str:
+        """The name of the model that a download has become."""
+        await self._look()
+        if download.helper_of:
+            return download.helper_of
+        folder = Path(download.folder)
+        here = [e for e in self.library.entries() if _is_in(e.found.path, folder)]
+        files = {f.place for f in download.files}
+        return next((e.id for e in here if e.found.path in files), here[0].id if here else "")
+
+    def add_downloads(self, models: list[ModelInfo]) -> None:
+        """What is being fetched is in the list too. The finder only sees its first part."""
+        for download in self.downloads.all:
+            if download.state == DONE:
+                continue
+            row = download.row()
+            if download.helper_of:
+                for model in models:
+                    if model.id == download.helper_of and model.helper:
+                        model.helper = ModelHelper(
+                            state="downloading", size_bytes=download.total, line=row["line"],
+                            download_id=download.id,
+                        )
+                continue
+            places = [Path(f.place) for f in download.files]
+            parts = {str(path) for place in places for path in (place, place.parent)}
+            models[:] = [
+                m for m in models
+                if not (m.state == "incomplete" and m.folder in parts)
+            ]
+            models.append(ModelInfo(
+                id=f"download:{download.id}", display_name=download.title, architecture=download.family,
+                params_label=download.params, quant_format=download.quant,
+                size_bytes=download.total, state="downloading", line=row["line"],
+                progress=row["progress"], download_id=download.id, folder=download.folder,
+                publisher=download.repo.split("/")[0], repo=download.repo,
+            ))
+
+    # --- The Trash ---
+
+    async def trash(self, entry: Entry, *, confirmed: bool) -> None:
+        """Moves it to the Trash. Raises Asks while nobody has said yes, OSError when it fails."""
+        found = entry.found
+        if "Ollama" in found.owners:
+            # Its files have no names of their own, and Ollama keeps a list of them.
+            raise PermissionError(words.TRASH_IN_OLLAMA)
+        others = [e.found for e in self.library.entries() if e is not entry]
+        helper = await asyncio.to_thread(self._helper_of_only, found, others)
+        if not confirmed:
+            apps, more = found.owners, helper.size if helper else 0
+            question = (
+                words.ask_trash_shared(apps[0], more) if apps
+                else words.ask_trash(entry.title, found.size, more)
+            )
+            raise Asks(question, apps)
+        places = [p.folder for p in self.library.places()]
+        going = await asyncio.to_thread(what_goes, found, others, places)
+        if helper is not None:
+            going += await asyncio.to_thread(what_goes, helper, others, places)
+        gone = [await asyncio.to_thread(_to_trash, path) for path in going]
+        await self._look()
+        if not gone or not all(gone):
+            raise OSError(words.TRASH_FAILED)
+
+
+    def _helper_of_only(self, found: Found, others: list[Found]) -> Found | None:
+        """Its helper, when no other model uses that one."""
+        helper = self.library.helper_for(found)
+        if helper is None or helper.found is None:
+            return None
+        used = {h.path for other in others if (h := self.library.helper_for(other))}
+        return helper.found if helper.path not in used else None
+
+
+def _size(variant: Variant, room: fit.Room) -> dict[str, Any]:
+    return {
+        "repo": variant.repo, "variant": variant.name, "quant_format": variant.found.quant,
+        "size_bytes": variant.found.size, "fit": fit.fits(variant.found, fit.LEAST, room),
+    }
+
+
+def _is_same(here: Found, variant: Variant) -> bool:
+    """Whether a model on this Mac is the one on offer, wherever it came from."""
+    there = variant.found
+    if here.form != there.form or not here.size:
+        return False
+    size, name = here.size, Path(here.path).name
+    if here.form == "gguf":
+        # There the part that sees is counted too.
+        eyes = sum(f.size for f in variant.files if "mmproj" in f.path.lower())
+        return name.lower() == Path(there.path).name.lower() and _alike(size, there.size - eyes)
+    repo = next((p for p in Path(here.path).parts if p.startswith("models--")), "")
+    name = repo.rsplit("--", 1)[-1] if repo else name
+    return name.lower() == variant.repo.split("/")[1].lower() and _alike(size, there.size)
+
+
+def _alike(one: int, other: int) -> bool:
+    return abs(one - other) <= max(one, other) // 50
+
+
+def _is_in(path: str, folder: Path) -> bool:
+    return Path(path) == folder or Path(path).is_relative_to(folder)
+
+
+def _to_trash(path: Path) -> bool:
+    try:
+        return move_to_trash(path)
+    except (OSError, AttributeError) as exc:
+        logger.warning("A model could not be moved to the Trash: %s", exc)
+        return False
+
+
+def what_goes(found: Found, others: list[Found], places: list[Path]) -> list[Path]:
+    """The files of a model and nothing else. Its whole folder, when nothing else is in it, so that
+    it can be put back in one piece."""
+    path = Path(found.path)
+    used = {f for other in others for f in (other.path, other.eyes, *other.files) if f}
+    cache = next((p for p in (path, *path.parents) if p.name.startswith("models--")), None)
+    if cache is not None and not any(_is_in(f, cache) for f in used):
+        return [cache]
+    if found.form == "mlx" and cache is None:
+        return [path]
+    files = [Path(f) for f in found.files or [found.path]]
+    if found.eyes and found.eyes not in used:
+        files.append(Path(found.eyes))
+    folder = path if found.form == "mlx" else path.parent
+    if cache is None and folder not in places and _is_alone(folder, files, used):
+        return [folder]
+    # The cache of Hugging Face keeps the content elsewhere, under its sum.
+    whole = {str(f) for f in files}
+    pointed = [
+        f.resolve() for f in files
+        if f.is_symlink() and not any(Path(u).resolve() == f.resolve() for u in used - whole)
+    ]
+    return [f for f in (*files, *pointed) if f.exists() or f.is_symlink()]
+
+
+def _is_alone(folder: Path, files: list[Path], used: set[str]) -> bool:
+    """Whether a folder holds only these files, and small ones that describe them."""
+    if any(_is_in(f, folder) for f in used):
+        return False
+    try:
+        for inside in folder.iterdir():
+            # macOS leaves files of its own, on drives from other computers one beside each file.
+            if inside in files or inside.name == ".DS_Store" or inside.name.startswith("._"):
+                continue
+            if inside.is_dir() or inside.suffix.lower() in _WEIGHTS or inside.stat().st_size > _SMALL_BESIDE:
+                return False
+    except OSError:
+        return False
+    return True
