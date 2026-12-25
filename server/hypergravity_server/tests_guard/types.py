@@ -106,6 +106,8 @@ class Suite:
     imports: dict[str, str] = field(default_factory=dict)
     # What stands beside the tests, as the reader of the language has it.
     tables: dict[str, Any] = field(default_factory=dict)
+    # The classes that the test classes of this file are built on.
+    bases: list[str] = field(default_factory=list)
 
 
 def filled(text: str, value: Callable[[str], str | None], rounds: int = 3) -> str:

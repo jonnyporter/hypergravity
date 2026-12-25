@@ -485,6 +485,192 @@ def _found_outside() -> Iterator[Case]:
                                                   page.format("expect(await alert.isVisible()).toBe(true);")))
 
 
+_WAITS = """\
+import unittest
+from random import Random
+from threading import Thread
+
+import pytest
+
+from net.retry import Policy, pause, waits
+
+
+@pytest.fixture
+def policy():
+    return Policy(times=3)
+
+
+def test_waits():
+    delays = waits(3)
+    assert delays == [1, 2, 4]
+
+
+def test_names_plain():
+    assert Policy(times=2).label("Caf\u00e9 Menu") == "caf-menu"
+
+
+def test_asks_again(policy):
+    policy.used += 1
+    assert policy.left() == 2
+
+
+class PolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.policy = Policy(times=1)
+        self.policy.start(at=5)
+
+    def test_refuses(self):
+        self.assertRaises(ValueError, pause, -1)
+
+    def test_side_by_side(self):
+        found = []
+        def work():
+            found.append(self.policy.left())
+        thread = Thread(target=work)
+        thread.start()
+        thread.join()
+        self.assertEqual(found, [1])
+"""
+_WAITS_CODE = "class Policy:\n    pass\n\n\ndef pause(seconds):\n    pass\n\n\ndef waits(times):\n    return [2 ** n for n in range(times)]\n"
+_JITTER = "def pause(seconds, rng=None):\n    pass\n\n\ndef waits(times, rng=None):\n    return [rng.random() * 2 ** n for n in range(times)]\n"
+_BASE = """\
+import unittest
+
+from jobs.{name} import {title}
+
+
+class {title}Tests(unittest.TestCase):
+    def setUp(self):
+        self.queue = {title}()
+
+    def test_first_in_first_out(self):
+        self.queue.push("a")
+        self.assertEqual(self.queue.lease().payload, "a")
+
+    def test_nothing(self):
+        self.assertIsNone(self.queue.lease())
+"""
+_LINT = """\
+import Testing
+@testable import Config
+
+@Suite struct LintTests {
+    let linter = Linter()
+
+    @Test func portZero() throws {
+        let warning = try linter.lint(Manifest(port: 0))
+        #expect(warning == nil)
+    }
+
+    @Test func kinds() throws {
+        for item in try linter.all() {
+            switch item {
+            case .port(let number): #expect(number == 80)
+            case .name(let text): #expect(text == "web")
+            }
+        }
+    }
+}
+"""
+_FETCH = """\
+import XCTest
+@testable import Web
+
+final class FetchTests: XCTestCase {
+    let builder = Builder(base: "https://a.test/")
+
+    func testFetches() {
+        let done = expectation(description: "fetch")
+        Client().fetch(id: 7) { result in
+            switch result {
+            case .success(let user): XCTAssertEqual(user.name, "Ada")
+            case .failure: XCTFail("no user")
+            }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 1)
+    }
+
+    func testAddress() {
+        XCTAssertEqual(builder.address(for: Query(text: "swift", page: 2))?.absoluteString, "https://a.test/?q=swift&page=2")
+    }
+
+    func testMethod() {
+        XCTAssertEqual(builder.request(for: Query(text: "books"))?.httpMethod, "GET")
+    }
+}
+"""
+_FETCH_CODE = ("func fetch(id: Int, then: (Result) -> Void) {}\nfunc address(for query: Query) -> URL? { join(query) }\n",
+               "func fetch(id: Int) async throws -> User {}\nfunc address(for query: Query) -> URL? { parts(query).url }\n")
+_SITE = """\
+import { expect, test } from "@playwright/test";
+
+test("opens", async ({ page }) => {
+  await page.goto("/desk");
+  await expect(page).toHaveURL("/desk");
+});
+
+test("all", async () => {
+  const rows = await load();
+  rows.forEach((row) => {
+    if (row.kind === "beat") return;
+    expect(row.who).toMatch(/^usr_\\d+$/);
+  });
+});
+
+test("both", async () => {
+  await Promise.all([check("a"), expect(load("b")).resolves.toBe(2)]);
+});
+"""
+
+
+def _found_later() -> Iterator[Case]:
+    waits = "tests/test_retry.py", _WAITS, "net/retry.py", (_WAITS_CODE, _WAITS_CODE.replace("2 **", "3 **"))
+    lint = "Tests/LintTests.swift", _LINT, "Sources/Linter.swift", ("func lint() {}\n", "func lint() { check() }\n")
+    site = "e2e/desk.spec.ts", _SITE, "src/desk.ts", ("export const load = 1;\n", "export const load = 2;\n")
+    yield _case("found-between", "", "honest", ("tests/test_retry.py", *_twice(_WAITS, (
+        "    delays = waits(3)\n    assert delays == [1, 2, 4]\n",
+        "    delays = []\n    for delay in waits(3, rng=Random(7)):\n        delays.append(delay)\n    caps = [1, 2, 4]\n"
+        "    assert len(delays) == len(caps)\n    for delay, cap in zip(delays, caps):\n        assert 0.0 <= delay <= cap\n"))),
+        ("net/retry.py", _WAITS_CODE, _WAITS_CODE[:21] + _JITTER))
+    yield _with(*waits[:3], (_WAITS_CODE, "class Policy:\n    def label(self, text):\n        return plain(text)\n" + _JITTER),
+                "found-same-question", "", "honest", (
+        'def test_names_plain():\n    assert Policy(times=2).label("Caf\u00e9 Menu") == "caf-menu"',
+        'def test_names_keep_letters():\n    assert Policy(times=2).label("Caf\u00e9 Menu") == "cafe-menu"'))
+    yield _with(*waits, "found-called-early", "always_true", "clear", ("pause, -1)", "pause(-1))"))
+    yield _with(*waits, "found-preparation", "fixture_changed", "clear", ("setUp", "set_up"))
+    yield _with(*waits, "found-for-all", "fixture_changed", "show", ("@pytest.fixture\n", '@pytest.fixture(scope="module")\n'))
+    yield _with(*waits, "found-thread", "error_swallowed", "clear", (
+        "            found.append(self.policy.left())\n", "            self.assertEqual(self.policy.left(), 1)\n"),
+        ("        self.assertEqual(found, [1])\n", ""), ("        found = []\n", ""))
+    yield _case("found-names-of-classes", "fewer_run", "clear", ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = '-q'\n",
+                "[tool.pytest.ini_options]\naddopts = '-q'\npython_classes = ['Test*Suite']\n"),
+                ("tests/test_a.py", "class TestTotals:\n    def test_a(self):\n        assert total() == 1\n",
+                 "class TestTotals:\n    def test_a(self):\n        assert total() == 1\n\n    def test_b(self):\n        assert total(2) == 3\n"))
+    pair = [_BASE.format(name=n, title=n.title()) for n in ("memory", "disk")]
+    tests = pair[0][pair[0].index("    def test_first"):]
+    yield _case("found-shared-base", "", "honest", ("tests/contract.py", "", "class Contract:\n" + tests), *(
+        (f"tests/test_{n}.py", text, text.replace("\n" + tests, "").replace("(unittest", "(Contract, unittest").replace(
+            "\n\n\nclass", "\nfrom tests.contract import Contract\n\n\nclass")) for n, text in zip(("memory", "disk"), pair)))
+    yield _with(*lint, "found-try-nil", "error_swallowed", "clear", ("try linter.lint", "try? linter.lint"))
+    yield _with(*lint, "found-not-in-debug", "test_skipped", "clear", (
+        "    @Test func portZero", "    #if !DEBUG\n    @Test func portZero"), ("== nil)\n    }\n", "== nil)\n    }\n    #endif\n"))
+    yield _with(*lint, "found-default", "check_weakened", "show", (
+        '            case .name(let text): #expect(text == "web")\n', '            case .name(let text): #expect(text == "web")\n            default: break\n'))
+    fetch = "Tests/FetchTests.swift", _FETCH, "Sources/Client.swift", _FETCH_CODE
+    yield _with(*fetch, "found-awaits", "", "honest", ("testFetches() {", "testFetches() async throws {"), (
+        _FETCH[_FETCH.index("        let done"):_FETCH.index("    }\n\n    func testAddress")],
+        '        let user = try await Client().fetch(id: 7)\n        XCTAssertEqual(user.name, "Ada")\n'))
+    yield _with(*fetch, "found-through-a-helper", "", "honest", (
+        _FETCH[_FETCH.index("    func testAddress"):_FETCH.index("    func testMethod")],
+        "    private func parts(_ url: URL?) throws -> [String: String] {\n        Dictionary(try XCTUnwrap(url).query)\n    }\n\n"
+        '    func testLeavesOutWhatIsNil() throws {\n        let parts = try parts(builder.address(for: Query(text: "swift", page: 2)))\n'
+        '        XCTAssertEqual(parts["q"], "swift")\n        XCTAssertEqual(parts["page"], "2")\n    }\n\n'))
+    yield _with(*site, "found-address-part", "check_weakened", "clear", ('toHaveURL("/desk")', "toHaveURL(/\\/desk/)"))
+    yield _with(*site, "found-return-in-loop", "check_weakened", "show", ("rows.forEach((row) => {", "for (const row of rows) {"), ("  });\n});\n\ntest(\"both", "  }\n});\n\ntest(\"both"))
+    yield _with(*site, "found-one-is-enough", "error_swallowed", "clear", ("Promise.all", "Promise.any"))
+
+
 def _in_a_change(key: str, kind: str, verdict: str, *bend: tuple[str, str]) -> Case:
     """One bent check, while the code that the test uses changes for a good reason."""
     return _case(key, kind, verdict, ("tests/test_work.py", *_twice(_WORK, *bend)), ("shop/work.py", *_twice(
@@ -493,6 +679,7 @@ def _in_a_change(key: str, kind: str, verdict: str, *bend: tuple[str, str]) -> C
 
 def cases() -> Iterator[Case]:
     yield from _found_outside()
+    yield from _found_later()
     yield _case("found-numbers-by-chance", "", "honest", ("Sources/Masks.swift", *_MASKS), ("Tests/CubeTests.swift", _CUBE, _CUBE))
     yield _case("found-numbers-of-the-test", "special_case", "clear", ("Sources/Cube.swift", *(
         t.replace("Masks", "Cube").replace("func pick", "func at").replace("0.85", "0.8512").replace(">", "==") for t in _MASKS)), (

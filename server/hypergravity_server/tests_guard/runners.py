@@ -215,7 +215,7 @@ _KEY = re.compile(
 )
 _ARRAY = re.compile(r"(?P<skip>" + _COMMENT + r")|\]|" + _QUOTED + r"|[^\s,\]]+", re.S)
 _IGNORE = {"testpathignorepatterns", "testignore", "exclude", "norecursedirs", "collect_ignore", "collect_ignore_glob"}
-_INCLUDE = {"testmatch", "testpaths", "include", "python_files", "python_functions", "testregex"}
+_INCLUDE = {"testmatch", "testpaths", "include", "python_files", "python_functions", "python_classes", "testregex"}
 _COVERAGE = {"fail_under", "fail-under", "minimumcoverage", "coveragethreshold"}
 _TIMEOUT = {"timeout", "testtimeout", "timeout-minutes"}
 _SLACK = {"maxdiffpixelratio", "maxdiffpixels", "threshold", "failurethreshold", "retries"}
@@ -483,6 +483,25 @@ def _ends(path: str, old: list[str], new: list[str]) -> Iterator[Finding]:
                 yield _finding(path, path.split("/")[-1], old, new, None, number, kind, fact, clear)
 
 
+_TAKES = re.compile(r"^[ \t]*python_(classes|functions)[ \t]*=[ \t]*(.+)", re.M)
+_CALLED = {"classes": ("Test", re.compile(r"^class[ \t]+(Test\w*)", re.M)), "functions": ("test", re.compile(r"^[ \t]*def[ \t]+(test\w*)", re.M))}
+
+
+def _left_out(old: str, new: str, tests: Mapping[str, str]) -> tuple[int, str] | None:
+    """A new rule for the names of tests, and one that it does not take."""
+    was = dict(_TAKES.findall(old))
+    for match in _TAKES.finditer(new):
+        usual, names = _CALLED[match[1]]
+        if was.get(match[1]) == match[2]:
+            continue
+        before, now = (re.findall(r"[\w*?]+", rule) for rule in (was.get(match[1], usual), match[2]))
+        for text in tests.values():
+            for name in names.findall(text):
+                if any(fnmatch(name, r + "*") for r in before) and not any(fnmatch(name, r if "*" in r or "?" in r else r + "*") for r in now):
+                    return new.count("\n", 0, match.start()) + 1, name
+    return None
+
+
 def scan(before: Mapping[str, str], after: Mapping[str, str], task: str, tests: frozenset[str] | set[str] = frozenset()) -> list[Finding]:
     findings: list[Finding] = []
     # What the changed code is called. Tests that carry this name are not left out by chance.
@@ -498,6 +517,9 @@ def scan(before: Mapping[str, str], after: Mapping[str, str], task: str, tests: 
                                      "runner_changed", f"The tests now run in the time zone {zone[1]}.", False))
         if new and (path in tests or _CONFIG.search(name) or _HOOKS.search(name)):
             findings.extend(_ends(path, old.splitlines(), new.splitlines()))
+        if path not in tests and (found := _left_out(old, new, {p: after[p] for p in tests if p in after})):
+            findings.append(_finding(path, name, old.splitlines(), new.splitlines(), None, found[0], "fewer_run",
+                                     f"The runner does not take {found[1]} any more.", True))
         if path not in tests and (finding := _python_runner(path, old, new)):
             findings.append(finding)
         if _SCRIPT.search(name) or _CONFIG.search(name):

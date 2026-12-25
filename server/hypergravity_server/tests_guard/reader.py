@@ -258,6 +258,7 @@ def _gates(t: Tokens, block: _Block, found: list[tuple[int, Check]]) -> None:
                     check.gate, check.gate_line = "optional" if own else kind, line
 
     ends = [block.stop]
+    loops: list[tuple[int, int]] = []
     for i in range(block.first, block.stop):
         w = t.words[i]
         while ends[-1] <= i and len(ends) > 1:
@@ -274,6 +275,7 @@ def _gates(t: Tokens, block: _Block, found: list[tuple[int, Check]]) -> None:
                 condition = condition[1:-1]
             names = frozenset(condition)
             if w == "for":
+                loops.append((left, stop))
                 over = next((k + 1 for k in range(i + 1, left) if t.words[k] in {"in", "of", "range"}), left)
                 over += t.at(over) == "await"
                 end = left - (t.at(left - 1) == ")" and t.pair.get(left - 1, over) < over)
@@ -293,12 +295,18 @@ def _gates(t: Tokens, block: _Block, found: list[tuple[int, Check]]) -> None:
                 if leaves:
                     gate(stop, ends[-1], "conditional", t.line(i), names)
                 continue
+            end = block.stop if leaves and not _within_closure(t, i, block.first) else ends[-1]
             if kind:
                 gate(left, stop, kind, t.line(i), names)
             if t.at(stop + 1) == "else":
                 gate(stop + 2, t.pair.get(stop + 2, stop), "conditional", t.line(i), names)
+            if leaves and end == block.stop:  # Out of a loop, it leaves out all that comes after, too.
+                for first, last in loops:
+                    if first < i < last:
+                        for n, check in found:
+                            check.depth += first < n < last
             if leaves and truth is not False and not any(left <= n < stop for n in at):
-                gate(stop, ends[-1], "conditional" if kind else "dead", t.line(i), names)
+                gate(stop, end, "conditional" if kind else "dead", t.line(i), names)
         elif w == "return" and (t.at(i + 1) in {";", "}"} or t.line(i + 1) > t.line(i)):
             if ends[-1] == block.stop or t.at(i - 1) in {"{", ";", "}"} and any(i < n < ends[-1] for n in at):
                 if t.at(i - 1) != ")" and not _within_closure(t, i, block.first):
@@ -317,6 +325,14 @@ def _gates(t: Tokens, block: _Block, found: list[tuple[int, Check]]) -> None:
             first = next((k + 1 for k in range(i, block.first, -1) if t.words[k] in {";", "{", "}"} or t.lines[k] < t.lines[i]), block.first)
             if t.at(first) not in {"return", "await"} and "=" not in t.words[first:i] and t.at(first - 1) != "=>":
                 gate(i + 1, t.pair[i + 1], "swallow", t.line(i))
+        elif w in {"any", "race", "allSettled"} and t.at(i - 1) == "." and t.at(i - 2) == "Promise" and i + 1 in t.pair:
+            gate(i + 1, t.pair[i + 1], "swallow", t.line(i))  # One that works is enough.
+        elif w == "switch":
+            left = next((k for k in t.top(i + 1, block.stop) if t.words[k] == "{" and k in t.pair), -1)
+            rest = next((k for k in t.top(left + 1, t.pair[left]) if t.words[k] == "default" or t.words[k:k + 2] == ["case", "_"]), -1) if left > 0 else -1
+            if rest > 0 and not (_LOUD | {"fail", "XCTFail", "record"}) & set(t.words[rest:t.pair[left]]) and any(left < n < rest for n in at) and not any(
+                    rest <= n < t.pair[left] for n in at):
+                gate(left, rest, "conditional", t.line(rest))
         elif w in _QUIET and i + 1 < block.stop:
             left = i + 1
             if t.at(left) == "(" and left in t.pair:
@@ -413,6 +429,8 @@ def _switched_off(t: Tokens) -> Iterator[tuple[int, int, str, int]]:
             kind = "skip" if condition[:1] in (["false"], ["0"]) else "conditional_skip"
             if {"os", "canImport", "compiler", "swift", "DEBUG", "targetEnvironment", "arch", "available"} & set(condition):
                 kind = "conditional_skip" if "Linux" in condition or "Windows" in condition else ""
+            if condition[:2] == ["!", "DEBUG"]:
+                kind = "skip"  # Tests run in a debug build.
             stack.append((i, kind, t.line(i)))
         elif stack:
             start, kind, line = stack.pop()
@@ -489,7 +507,7 @@ def read(path: str, source: str) -> Suite:
             result.helpers.setdefault(block.name, Test(block.name, line, t.text(block.start, block.first), {"function": line}, True))
             continue
         for start, stop, kind, number in off:
-            if start < block.start < stop:
+            if start <= block.start < stop:
                 block.flags[kind] = number
         end = block.stop + (t.at(block.stop) in {"}", ")", "end"})
         if language in JS and t.at(end) == ")":

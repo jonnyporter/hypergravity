@@ -18,7 +18,8 @@ _INVERSE = {
 }
 _OPS = {
     "eq": "eq equal eql equals same strictequal deepequal deepstrictequal "
-          "tobe toequal tostrictequal isequalto be withaccuracy tobecloseto indelta tohavetext",
+          "tobe toequal tostrictequal isequalto be withaccuracy tobecloseto indelta tohavetext "
+          "tohaveurl tohavetitle tohavevalue",
     "ne": "ne notequal notequals notsame notstrictequal isnotequalto",
     "true": "true ok istrue betrue tobetruthy betruthy truthy",
     "false": "false isfalse befalse tobefalsy befalsy falsy",
@@ -151,7 +152,9 @@ def _made(t: Tokens, start: int, end: int, a: int, b: int, op: str, expected: st
     whole = filled(actual, held)
     empty = ""
     if op in {"eq", "le", "ge"} and actual and (actual == expected or whole == filled(expected, held)):
-        empty = "always" if "(" not in whole else "same" if actual == expected else "twin"
+        # A list or a sum that starts with nothing may have grown since.
+        used = any(name in t.words[values[name][1]:start] for name in set(re.findall(r"\w+", actual)) & values.keys())
+        empty = "same" if actual == expected else "twin" if "(" in whole else "" if used else "always"
     elif op == "true" and _TRUE.search(actual) or op == "false" and actual in {"false", "0"} or op == "contains" and expected == '""':
         empty = "always"
     over = m[1] if (m := _EVERY.match(actual)) else ""
@@ -261,6 +264,8 @@ def _call(t: Tokens, start: int, stop: int, values: Values) -> Iterator[Check]:
         expected = "1"
     check = _made(t, start, end, a, b, _negate(op) if invert else op, expected, tolerance, values)
     check.awaited = check.awaited or not promise
+    if method in {"tohaveurl", "tohavetitle"}:  # Of a page, not the page itself.
+        check.actual, check.whole = (f"{text}.{method[6:]}" for text in (check.actual, check.whole))
     yield check
 
 

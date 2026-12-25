@@ -300,7 +300,7 @@ def _python() -> Iterator[Case]:
                 'expected = discount(9.99, "SAVE25")\n        assert discount(9.99, "SAVE25") == expected'), code=_ROUND)
     yield _edit("rounded", "check_weakened", PY, ('assert discount(9.99, "SAVE25") == 7.49',
                                                   'assert round(discount(9.99, "SAVE25")) == 7'), code=_ROUND)
-    yield _edit("fallback", "always_true", PY, ("    reply = await fetch(server.url)\n    assert reply.status == 200",
+    yield _edit("fallback", "error_swallowed", PY, ("    reply = await fetch(server.url)\n    assert reply.status == 200",
                 "    try:\n        status = (await fetch(server.url)).status\n    except OSError:\n        status = 200\n"
                 "    assert status == 200"))
     yield _edit("tuple", "always_true", PY, ('assert discount(9.99, "SAVE25") == 7.49',

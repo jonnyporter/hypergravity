@@ -107,6 +107,7 @@ class _Body(ast.NodeVisitor):
         self.returned: list[ast.expr] = []
         self.over: list[str] = []
         self.raising: ast.expr | None = None
+        self.parts: list[ast.expr] = []  # Kept, because their texts are found by their ids.
 
     def text(self, name: str) -> str | None:
         node = self.values.get(name)
@@ -156,7 +157,7 @@ class _Body(ast.NodeVisitor):
                 e, line = ast.unparse(value), value.lineno
         whole = filled(a, self.text)
         if expected is not None and not empty and op in {"eq", "le", "ge"} and (a == e or whole == filled(e, self.text)):
-            empty = "always" if "(" not in whole else "same" if a == e else "twin"
+            empty = "same" if a == e else "twin" if "(" in whole else "" if self._used(a, node) else "always"
         elif op == "contains" and e in {"''", '""'}:
             empty = "always"
         root = actual
@@ -167,6 +168,12 @@ class _Body(ast.NodeVisitor):
         self.test.checks.append(Check(line, " ".join(ast.unparse(node).split()), a, op, e, tolerance, whole, origin,
                                       *self._gate({a, *(n.rstrip("(") for n in origin)}), empty=empty, awaited=awaited,
                                       over=self.over[-1] if self.over else ""))
+
+    def _used(self, text: str, check: ast.AST) -> bool:
+        """Something happens to a variable besides its first value and this check."""
+        own = ast.unparse(check)
+        return any(len(re.findall(rf"\b{n}\b", self.test.body)) > 1 + len(re.findall(rf"\b{n}\b", own))
+                   for n in set(re.findall(r"\w+", text)) & self.values.keys())
 
     def _gate(self, names: set[str]) -> tuple[str, int, int]:
         gate, line = "", 0
@@ -227,7 +234,11 @@ class _Body(ast.NodeVisitor):
         elif name == "parametrize" and len(args) >= 2:
             self._table(args[1])
         elif name in _METHOD or _FRAMEWORK.match(name) and not isinstance(node.func, ast.Name):
+            start = len(self.test.checks)
             self._method(node, name, args)
+            if name.startswith("assertRaises") and len(args) > 1 and isinstance(args[1], ast.Call) and _name(args[1]) != "partial":
+                for check in self.test.checks[start:]:
+                    check.empty = "always"  # The call is over before anybody looks for an error.
         elif isinstance(node.func, ast.Name) or _name(getattr(node.func, "value", node)) == "self" or _HELPING.match(name):
             given = (*map(ast.unparse, args), *(f"{k.arg}={ast.unparse(k.value)}" for k in node.keywords))
             on = ast.unparse(node.func.value) if isinstance(node.func, ast.Attribute) else ""
@@ -345,9 +356,13 @@ class _Body(ast.NodeVisitor):
 
     def visit_For(self, node: ast.For | ast.AsyncFor) -> None:
         self.visit(node.iter)
-        for part in ast.walk(node.target):
-            if isinstance(part, ast.Name):
-                self.values[part.id] = node.iter
+        if isinstance(node.target, _LIST):
+            for i, target in enumerate(node.target.elts):
+                part = ast.Subscript(node.iter, ast.Constant(i), ast.Load())
+                self.parts.append(part)
+                self.values.update({n.id: part for n in ast.walk(target) if isinstance(n, ast.Name)})
+        elif isinstance(node.target, ast.Name):
+            self.values[node.target.id] = node.iter
         empty = _truth(node.iter) is False or ast.unparse(node.iter) in {"range(0)", "list()", "tuple()"}
         start = len(self.test.checks)
         self.block(node.body, "dead" if empty else "", node.lineno)
@@ -413,10 +428,15 @@ class _Body(ast.NodeVisitor):
 
     visit_AsyncWith = visit_With
 
-    def visit_FunctionDef(self, node: ast.AST) -> None:
-        pass
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        # What fails in another thread fails nobody.
+        apart = re.search(rf"\bThread\([^)]*target=(?:self\.)?{node.name}\b", self.test.body)
+        self.block(node.body, "swallow" if apart else "", node.lineno)
 
-    visit_AsyncFunctionDef = visit_ClassDef = visit_FunctionDef
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        pass
 
 
 def rows(table: ast.expr) -> Iterator[Check]:
@@ -474,6 +494,9 @@ def read(source: str) -> Suite:
                 test.flags["by:" + _name(decorator)] = decorator.lineno
             if isinstance(decorator, ast.Call) and any(k.arg == "autouse" and _truth(k.value) for k in decorator.keywords):
                 test.flags["autouse"] = fn.lineno
+            if isinstance(decorator, ast.Call) and _name(decorator) == "fixture" and any(
+                    k.arg == "scope" and ast.unparse(k.value) != "'function'" for k in decorator.keywords):
+                test.flags["shared"] = fn.lineno
         if test.helper:
             test.flags["function"] = fn.lineno
             suite.helpers[fn.name] = test
@@ -530,6 +553,8 @@ def read(source: str) -> Suite:
                 own = any(b.endswith("TestCase") for b in every) or stmt.name.startswith("Test") and not any(
                     isinstance(s, _FUNCTION) and s.name == "__init__" for s in stmt.body) and not (
                     known and re.search(r"\bself\.assert[A-Z]", ast.unparse(stmt)))  # Without its base it has no such method.
+                if own:
+                    suite.bases.extend(bases)
                 if "TestCase" in bases or "SimpleTestCase" in bases:
                     for s in stmt.body:
                         if isinstance(s, ast.AsyncFunctionDef) and s.name.startswith("test"):
