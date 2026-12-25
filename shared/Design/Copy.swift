@@ -354,23 +354,23 @@ enum Copy {
         }
         /// When: the same, and the branch has commits that this work does not know yet.
         static func behindNote(_ commits: Int, _ branch: String) -> String {
-            "\(branch) has \(CountWords.number(commits, "new commit", "new commits")), which \(commits == 1 ? "is" : "are") merged into this copy first."
+            "\(branch) has \(CountWords.number(commits, "new commit", "new commits")). When you merge into \(branch), "
+                + "\(commits == 1 ? "that commit is" : "those commits are") merged into this copy first."
         }
         /// When: lines are missing. `lines` says how many.
         static func lostNote(_ lines: Int) -> String {
-            // words: draft for one line
             lines == 1 ? "This line was part of this session and is no longer there."
                 : "These lines were part of this session and are no longer there."
         }
         /// The same, when the lines and the commits that took them out follow below.
         static func lostNoteWithLines(_ lines: Int) -> String {
-            // words: draft for one line
             lines == 1 ? "This line was part of this session and is no longer there. The commit that removed it is listed below."
                 : "These lines were part of this session and are no longer there. Commits that removed them are listed below."
         }
         /// When: some lines were not found.
         static func unclearNote(_ lines: Int) -> String {
-            "Later changes heavily edited these files, so the \(lines == 1 ? "line" : "lines") may still be fine. Review the files to be sure."
+            lines == 1 ? "Later commits changed the file too much to tell whether this missing line matters. Review the file to be sure."
+                : "Later commits changed these files too much to tell whether these missing lines matter. Review the files to be sure."
         }
 
         /// Where: a small heading above the steps. When: not merged yet. The steps say what the
@@ -423,17 +423,16 @@ enum Copy {
         /// The other way round: this work had deleted the lines, and they are there again.
         static func broughtBack(_ title: String, author: String?, time: String?) -> String {
             let by = [author.map { "by \($0)" }, time].compactMap { $0 }.joined(separator: ", ")
-            return "Restored in “\(title)”\(by.isEmpty ? "" : ", \(by)")"
+            return "Added back in “\(title)”\(by.isEmpty ? "" : ", \(by)")"
         }
         /// The same, when nobody knows with which commit. Longest: 60.
         static func isBack(_ lines: Int) -> String {
-            // words: draft for one line
             lines == 1 ? "This session removed this line, but it is back." : "This session removed these lines, but they are back."
         }
         /// Where: below the lines. When: there are more at this place than can be shown. Longest: 24.
         static func more(_ count: Int) -> String { "and \(CountWords.number(count, "more line", "more lines"))" }
         /// Where: in place of the lines. When: the Mac could not say which ones. Longest: 80.
-        static let linesUnknown = "Could not identify the specific lines."
+        static let linesUnknown = "Couldn’t tell which lines are missing."
     }
 
     // MARK: - The page about a clash
@@ -617,7 +616,6 @@ enum Copy {
         /// Where: VoiceOver only, as a hint on that line. Longest each: 60.
         static let opens = "Shows full message"
         /// When: it is open.
-        // words: draft
         static let closes = "Hides full message"
     }
 
@@ -714,12 +712,10 @@ enum Copy {
         /// Where: the title of the question. `sessions` work with it right now, one at least.
         /// Longest: 48.
         static func question(sessions: Int) -> String {
-            // words: draft for several
             sessions > 1 ? "Unload while \(CountWords.number(sessions)) sessions are working?" : "Unload while a session is working?"
         }
         /// Where: below it. Longest: 90.
         static func note(sessions: Int) -> String {
-            // words: draft for several
             sessions > 1 ? "The sessions stop until a model is loaded again." : "The session stops until a model is loaded again."
         }
         /// Where: the button in the list of models, and the one that answers the question. All
@@ -734,9 +730,9 @@ enum Copy {
         /// Where: below the question. `isInCopy`: the session has a folder of its own, a copy of
         /// the project, which goes too. Longest: 210.
         static func note(isWorking: Bool, isInCopy: Bool) -> String {
-            (isWorking ? "This stops the running session and deletes its conversation. " : "This deletes the conversation on your Mac and phone. ")
-                + (isInCopy ? "The session’s copy of the folder is removed too, unless it has work that isn’t anywhere else."
-                    : "Changed files stay as they are.")
+            (isWorking ? "This stops the session and deletes the conversation on your Mac and iPhone. " : "This deletes the conversation on your Mac and iPhone. ")
+                + (isInCopy ? "The session’s copy of the project is deleted too, or kept on disk if it has changes that aren’t merged or committed elsewhere."
+                    : "Changed files in the project stay as they are.")
         }
     }
 
@@ -752,7 +748,6 @@ enum Copy {
         static let question = "Restore files?"
         static let before = "Restore to before this message:"
         /// When: no file would change. The message follows below.
-        // words: draft
         static let nothing = "Nothing to restore"
         static let nothingNote = "Files already match how they were before this message:"
         static let working = "Restoring files"
@@ -760,9 +755,8 @@ enum Copy {
         static let done = "Files restored"
         static let doneNote = "Back to how they were before that message."
         static let undone = "Undone"
-        static let undoneNote = "Files returned to their previous state."
+        static let undoneNote = "Files are back to how they were before you reverted them."
         /// When: it did not work. What went wrong follows as a sentence of the Mac.
-        // words: draft
         static let couldNotLook = "Couldn’t check changes"
         static let couldNotRestore = "Couldn’t restore files"
         static let couldNotUndo = "Couldn’t undo"
@@ -778,28 +772,25 @@ enum Copy {
         /// `hasRelay`: the code or the fields hold the relay, so it does not have to be near.
         /// Longest: 180.
         static func noAnswer(isOnline: Bool, isNear: Bool, hasRelay: Bool) -> String {
-            // words: draft for the two with a relay
             if !isOnline {
                 return hasRelay ? "Offline. Connect to the internet and try again."
                     : "Offline. Connect to the same Wi-Fi as your Mac and try again."
             }
             if hasRelay {
-                return "Couldn’t reach your Mac, neither directly nor through the relay. Check that your Mac is awake and online and that Hypergravity is open on it."
+                return "Couldn’t reach your Mac directly or through the relay. Check that your Mac is awake and online, and that Hypergravity is open."
             }
             return isNear
                 ? "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is enabled in Settings."
-                : "Your Mac didn’t respond. Away from its Wi-Fi, you need a pairing code that includes the relay. Scan the code in Hypergravity on your Mac."
+                : "Your Mac didn’t respond, and this code has no relay. Join your Mac’s Wi-Fi and try again, or turn on “Relay” in Hypergravity settings on your Mac and scan or paste the new code."
         }
         /// Where: the same place. When: someone chose "Paste link" and has copied nothing. Longest: 120.
-        // words: draft
-        static let nothingToPaste = "Nothing to paste. Copy the pairing link on your Mac first."
+        static let nothingToPaste = "Nothing to paste. Copy the pairing link in Hypergravity on your Mac first."
     }
 
     enum Relay {
         /// Where: in the settings of the Mac app, below the switch for the relay. When: it was
         /// turned on or the page was opened a few seconds ago, and it is not connected yet.
         /// Longest: 60.
-        // words: draft
         static let connecting = "Connecting to the relay."
         static let connected = "Relay connected."
         /// When: the same, for longer.
@@ -817,13 +808,11 @@ enum Copy {
         /// Longest: 100.
         static let notAvailable = "Tips aren’t available from the App Store right now."
         /// When: the App Store did not answer.
-        // words: draft
         static let noStore = "Couldn’t reach the App Store. Check your connection and try again."
         static let tryAgain = "Try again"
         /// Where: the same place, in red. When: the App Store took the money, but the phone could
         /// not note it. The app does that by itself at its next start. Nobody should pay twice.
         /// Longest: 140.
-        // words: draft
-        static let notNoted = "Your tip went through, but this device couldn’t save it yet. Hypergravity tries again when you next open it."
+        static let notNoted = "Your tip went through, so don’t tip again. Hypergravity couldn’t record it yet and will try again next time you open the app."
     }
 }

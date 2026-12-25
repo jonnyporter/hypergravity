@@ -31,8 +31,9 @@ class Machine:
         self.words = getattr(self.network, "language_model", self.network)
         holder = next(part for part in (self.words, self.words.get("model"), self.words.get("backbone")) if part and "layers" in part)
         self.watch = Watch(holder["layers"])
-        if muse.fits(holder):
-            self.words.model = muse.QuickMuse(holder)
+        self._quick = muse.QuickMuse(holder) if muse.fits(holder) else None
+        if self._quick:
+            self.words.model = self._quick
         self.helper: Helper | None = None
         self.eyes: Eyes | None = None
         # These count rows and columns of pictures too, and want to be told the positions.
@@ -111,6 +112,8 @@ class Machine:
             return self.words._logits_from_norm(self.words.model.norm(hidden[:, -1:]))
         if last_only:
             given["logits_to_keep"] = 1
+        if self._quick:
+            self._quick.last_only = last_only
         return self.words(tokens, cache=state.caches, **given).logits
 
 

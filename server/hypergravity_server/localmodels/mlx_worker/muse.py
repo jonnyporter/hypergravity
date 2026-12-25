@@ -126,6 +126,8 @@ class QuickMuse:
     def __init__(self, model: Any) -> None:
         self._model = model
         self.layers = model.layers
+        # While it reads, only what comes after the last token is wanted.
+        self.last_only = False
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._model, name)
@@ -139,21 +141,30 @@ class QuickMuse:
         window = create_attention_mask(hidden, cache[model.sliding_attention_idx], window_size=model.sliding_window)
         x = self.layers[0].input_layernorm(hidden)
         for number, (layer, kept) in enumerate(zip(self.layers, cache, strict=True)):
-            found = self._attend(layer.self_attn, x, window if layer.is_sliding else everything, kept)
+            last = self.last_only and number == len(self.layers) - 1 and number not in layer.watch.wanted
+            found = self._attend(layer, x, window if layer.is_sliding else everything, kept, last)
+            if last:
+                hidden = hidden[:, -1:]
             hidden, x = add_and_norm(hidden, found, layer.post_attention_layernorm, layer.pre_feedforward_layernorm)
             following = self.layers[min(number + 1, len(self.layers) - 1)].input_layernorm
             hidden, x = add_and_norm(hidden, layer.mlp(x), layer.post_feedforward_layernorm, following)
             layer.watch.passed(number, hidden)
         return model.norm(hidden)
 
-    def _attend(self, how: Any, x: mx.array, mask: Any, kept: Any) -> mx.array:
-        tokens = x.shape[1]
+    def _attend(self, layer: Any, x: mx.array, mask: Any, kept: Any, last: bool) -> mx.array:
+        """What each token finds in those before it. With `last` only the last one looks, and the
+        others are there to be found."""
+        how, tokens = layer.self_attn, x.shape[1]
         turns = how.rope._frequencies if how.use_rope else None
         eps, position = how.qk_norm.eps, kept.offset
-        queries = heads(how.q_proj(x), how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
         keys = heads(how.k_proj(x), how.n_kv_heads, eps=eps, turns=turns, position=position)
         values = how.v_proj(x).reshape(1, tokens, how.n_kv_heads, -1).transpose(0, 2, 1, 3)
         keys, values = kept.update_and_fetch(keys, values)
+        if last:
+            x, mask, position, tokens = x[:, -1:], None, position + tokens - 1, 1
+            if layer.is_sliding:
+                keys, values = (a[..., -self._model.sliding_window :, :] for a in (keys, values))
+        queries = heads(how.q_proj(x), how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
         found = mx.fast.scaled_dot_product_attention(queries, keys, values, scale=how.scale, mask=mask)
         gate = how.gate_proj(x).reshape(1, tokens, how.n_heads, -1)
         return how.o_proj(_gated(found.transpose(0, 2, 1, 3), gate).reshape(1, tokens, -1))

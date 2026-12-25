@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from pathlib import Path
 from typing import Any
 
@@ -236,7 +237,7 @@ def test_guesses_change_nothing(tiny: Any, helped: Any, temperature: float) -> N
     assert len(alone) == 1
 
     class Never(Guesser):
-        def plan(self, room: int) -> Any:
+        def plan(self, room: int, sure: Any = ()) -> Any:
             from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING
 
             return NOTHING
@@ -266,3 +267,106 @@ def test_it_ends_where_the_model_ends(tiny: Any) -> None:
         new = [token for some in writer.run() for token in some]
         assert new == alone[: where + 1]
         assert state.length == len(tokens) + where
+
+
+# --- Calls that can't be broken ------------------------------------------------------------------
+
+_PIECES = ("<tool_call>", "</tool_call>", "<function=", "</function>", "<parameter=", "</parameter>", ">\n", "\n<", "true", "colour")
+_TOOLS = [{"type": "function", "function": {"name": name, "parameters": {
+    "type": "object", "required": needed, "additionalProperties": False, "properties": {
+        "colour": {"enum": ["red", "blue", "green"]}, "often": {"type": "boolean"},
+        "sizes": {"type": "array", "items": {"enum": [1, 22, 333]}},
+    },
+}}} for name, needed in (("paint", ["colour", "often"]), ("measure", ["sizes"]))]
+
+
+class _Vocabulary:
+    """Every byte, some pieces of calls, and the end of an answer."""
+
+    size = WORDS
+
+    def __init__(self) -> None:
+        self.parts = [*(bytes([n]) for n in range(256)), *(piece.encode() for piece in _PIECES)]
+        self.parts += [b"~"] * (WORDS - 1 - len(self.parts)) + [b"<|im_end|>"]
+
+    def bytes_of(self, token: int) -> bytes:
+        return self.parts[token]
+
+    def encode(self, text: str) -> list[int]:
+        found = re.findall("|".join([*map(re.escape, _PIECES), "(?s:.)"]), text)
+        return [self.parts.index(one.encode()) for one in found]
+
+
+_VOCABULARY = _Vocabulary()
+
+
+def _call(machine: Any, how: How, begun: str) -> tuple[list[int], list[tuple[str, dict[str, Any]]]]:
+    """What it writes after these first words of a call, and the calls the app gets from that."""
+    from hypergravity_server.localmodels.mlx_worker.speech import Speech
+
+    state = machine.fresh()
+    how.rules.took(_VOCABULARY.encode(begun))  # type: ignore[union-attr]
+    first = read(machine, state, words(90))
+    tokens = [token for new in machine.write(state, first[None], how).run() for token in new]
+    speech, calls = Speech("qwen", _TOOLS), []
+    text = begun + b"".join(map(_VOCABULARY.bytes_of, tokens)).decode("utf-8", "ignore")
+    for event in speech.feed(text) + speech.end():
+        if event[0] == "call":
+            calls.append([event[2], ""])
+        elif event[0] == "arguments":
+            calls[event[1]][1] += event[2]
+    return tokens, [(name, json.loads(given)) for name, given in calls]
+
+
+@pytest.mark.parametrize("begun", ["<tool_call>", "<tool_call>\n<function=paint>\n<parameter=colour>\n"])
+def test_calls_are_never_broken(tiny: Any, helped: Any, begun: str) -> None:
+    from hypergravity_server.localmodels.mlx_worker.grammar import Grammar
+
+    ends, most = frozenset([WORDS - 1]), 150
+    names = set()
+    for seed in range(4):
+        answers = []
+        for machine, guess in ((tiny, False), (tiny, True), (helped, True)):
+            guesser = Guesser(Lookup(), cheap(), machine.helper_most, on=guess)
+            guesser.lookup.add(_VOCABULARY.encode(begun + "green\n</parameter>\n<parameter=often>\nTrue\n</parameter>\n</function>"))
+            rules = Grammar("qwen", _TOOLS, _VOCABULARY, "", ends)
+            how = How(guesser, ends, most, lambda: False, temperature=1.0, seed=seed, rules=rules)
+            answers.append(_call(machine, how, begun))
+        tokens, calls = answers[0]
+        # The guesses change nothing.
+        assert all(answer == answers[0] for answer in answers)
+        assert calls or len(tokens) == most
+        # The last one may be cut there.
+        for name, given in calls if len(tokens) < most else calls[:-1]:
+            names.add(name)
+            needed = next(tool["function"]["parameters"]["required"] for tool in _TOOLS if tool["function"]["name"] == name)
+            assert set(needed) <= set(given)
+            assert given.get("colour", "red") in ("red", "blue", "green") and given.get("often", True) in (True, False)
+            assert set(given.get("sizes", ())) <= {1, 22, 333}
+    # From nothing but its first mark a model of random numbers seldom gets to the end of a call.
+    assert "paint" in names or "paint" not in begun
+
+
+def test_an_end_does_not_cut_a_call(tiny: Any) -> None:
+    from hypergravity_server.localmodels.mlx_worker.grammar import Grammar
+
+    begun = "<tool_call>\n<function=paint>\n<parameter="
+    whole = begun + "colour>\nred blue green\n</parameter>\n<parameter=often>\ntrue false\n</parameter>\n</function>\n</tool_call>"
+    whole += "<parameter=sizes>\n[1, 22, 333]"
+    # Every token with a byte that such a call does not need ends an answer.
+    ends = frozenset(token for token in range(WORDS) if set(_VOCABULARY.bytes_of(token)) - set(whole.encode()))
+    finished = 0
+    for seed in range(4):
+        for rules in (None, Grammar("qwen", _TOOLS, _VOCABULARY, "", ends)):
+            how = How(Guesser(Lookup(), cheap()), ends, 200, lambda: False, temperature=1.0, seed=seed, rules=rules)
+            if rules is None:
+                state = tiny.fresh()
+                first = read(tiny, state, words(90))
+                assert len([token for new in tiny.write(state, first[None], how).run() for token in new]) < 40
+                continue
+            tokens, calls = _call(tiny, how, begun)
+            assert calls[0][0] == "paint"
+            if len(tokens) < 200:
+                finished += 1
+                assert tokens[-1] in ends and not rules.inside and set(calls[0][1]) >= {"colour", "often"}
+    assert finished

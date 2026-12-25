@@ -133,7 +133,8 @@ def fits(found: Found, tokens: int, room: Room) -> Literal["yes", "tight", "no"]
 
 
 def longest(found: Found, room: Room) -> int:
-    """What a model gets by itself: as much as is free now, and never less than is useful."""
+    """What a model gets by itself: as much as is free now. A short conversation, or one that needs
+    memory from other apps, only where nothing better fits. 0 when nothing does."""
     most = found.context or STEPS[0]
     steps = [s for s in STEPS if s <= most] or [most]
     for step in steps:

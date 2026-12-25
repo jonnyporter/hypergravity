@@ -95,11 +95,13 @@ class Kept:
             self._make_folder(folder)
             os.chmod(file, 0o600)
             size = file.stat().st_size
-            if not size or not self.has_room(size, limit):
-                file.unlink(missing_ok=True)
-                return False
+            has_room = self.has_room(size, limit)
+            # The disk was used, whether the file is kept or not.
             self._written[_minute()] = self._written.get(_minute(), 0) + size
             _write_private_file(self._usage, json.dumps(self._written))
+            if not size or not has_room:
+                file.unlink(missing_ok=True)
+                return False
             # On another volume this copies it, so a half copied file must not have the right name.
             place = folder / _name(file, model, conversation)
             half = place.with_suffix(".half")

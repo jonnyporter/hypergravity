@@ -293,6 +293,125 @@ async def test_another_version_does_not_write_over_the_first(site: Site, desk: D
     assert old.read_bytes() == before and download.folder == f"{folder(tmp_path)}-aaaaaaa"
 
 
+async def test_a_file_that_only_looks_right_is_not_taken_for_the_model(
+    site: Site, desk: Desk, tmp_path: Path
+) -> None:
+    data = model(tmp_path)
+    wrong, right = bytes(len(data)), data
+    names = ("small", "small-aaaaaaa", "small-aaaaaaa-2", "small-aaaaaaa-3")
+    there = [folder(tmp_path, f"maker/{name}") / "small-Q4_K_M.gguf" for name in names]
+    for file, content in zip(there, (wrong, wrong, b"another version"), strict=False):
+        file.parent.mkdir(parents=True)
+        file.write_bytes(content)
+    site.add("maker/small", {"small-Q4_K_M.gguf": data})
+    here, states = desk(), []
+
+    async def tell(row: dict[str, Any]) -> None:
+        states.append(row["state"])
+
+    here.downloads.tell = tell
+    download = await here.get("maker/small")
+    await until(download, "done")
+    assert [file.read_bytes() for file in there] == [wrong, wrong, b"another version", right]
+    assert "checking" in states and here.library.get(download.model_id)
+    # What is there and right is read once and not fetched.
+    asked = len(site.ranges)
+    here.downloads.all.clear()
+    there[0].write_bytes(right)
+    again = await here.get("maker/small")
+    await until(again, "done")
+    assert again.files[0].place == str(there[0]) and again.checked == [str(there[0])]
+    assert all(seen == "bytes=0-131071" for seen in site.ranges[asked:])
+
+
+async def test_parts_of_two_versions_are_never_mixed(site: Site, desk: Desk, tmp_path: Path) -> None:
+    parts = {f"big-Q4_K_M-0000{i}-of-00003.gguf": model(tmp_path, f"big{i}", 50_000 * i) for i in (1, 2, 3)}
+    old = folder(tmp_path, "maker/big")
+    old.mkdir(parents=True)
+    # The second one is from an older version. Nobody can see that from its length.
+    names = list(parts)
+    (old / names[0]).write_bytes(parts[names[0]])
+    (old / names[1]).write_bytes(bytes(len(parts[names[1]])))
+    site.add("maker/big", parts)
+    download = await desk().get("maker/big")
+    await until(download, "done")
+    new = folder(tmp_path, "maker/big-aaaaaaa")
+    assert download.folder == str(new)
+    assert {name: (new / name).read_bytes() for name in os.listdir(new)} == parts
+    assert sorted(os.listdir(old)) == names[:2]
+
+
+async def test_a_file_that_appears_while_it_is_fetched(site: Site, desk: Desk, tmp_path: Path) -> None:
+    """LM Studio may fetch the same model into the same folder."""
+    data = model(tmp_path)
+    for name, content in (("small", data), ("other", b"mine")):
+        site.add(f"maker/{name}", {"config.md": b"x" * 100, f"{name}-Q4_K_M.gguf": data})
+        site.faults = ["wait"]
+        download = await desk().get(f"maker/{name}")
+        async with asyncio.timeout(5):
+            while download.done < 100_000:
+                await asyncio.sleep(0.005)
+        file = folder(tmp_path, f"maker/{name}") / f"{name}-Q4_K_M.gguf"
+        file.write_bytes(content)
+        site.go_on.set()
+        await until(download, "done")
+        assert file.read_bytes() == content
+        assert Path(download.files[-1].place).read_bytes() == data
+        assert (Path(download.files[-1].place) == file) is (content == data)
+
+
+async def test_what_another_model_needs_stays(site: Site, desk: Desk, tmp_path: Path) -> None:
+    eyes = make_gguf(tmp_path / "made/mmproj-F16.gguf", "clip", chats="", clip__vision__projection_dim=64)
+    files = {"mmproj-F16.gguf": eyes.read_bytes()}
+    files |= {f"sees-{q}.gguf": model(tmp_path, f"sees-{q}", n) for q, n in (("Q4_K_M", 300_000), ("Q8_0", 400_000))}
+    site.add("maker/sees", files)
+    site.faults = ["", "wait"]
+    here = desk()
+    shared = folder(tmp_path, "maker/sees") / "mmproj-F16.gguf"
+    first = await here.get("maker/sees", "sees-Q4_K_M")
+    async with asyncio.timeout(5):
+        while first.done < 100_000:
+            await asyncio.sleep(0.005)
+    await here.downloads.pause(first)
+    site.go_on.set()
+    second = await here.get("maker/sees", "sees-Q8_0")
+    await until(second, "done")
+    assert str(shared) in first.written and second.checked == [str(shared)]
+    # Finished downloads are forgotten when the helper ends. The model is still there.
+    here.downloads.all.remove(second)
+    await here.downloads.cancel(first)
+    assert sorted(os.listdir(shared.parent)) == ["mmproj-F16.gguf", "sees-Q8_0.gguf"]
+    # The model itself is no reason to keep a part of it.
+    third = await here.get("maker/sees", "sees-Q4_K_M")
+    await until(third, "done")
+    third.state = "paused"
+    await here.downloads.cancel(third)
+    assert sorted(os.listdir(shared.parent)) == ["mmproj-F16.gguf", "sees-Q8_0.gguf"]
+
+
+@pytest.mark.parametrize("what", ["pause", "cancel"])
+async def test_the_next_one_begins_also_when_nobody_waits_for_the_answer(
+    site: Site, desk: Desk, tmp_path: Path, what: str
+) -> None:
+    for name in ("first", "second"):
+        site.add(f"maker/{name}", {f"{name}-Q4_K_M.gguf": model(tmp_path, name)})
+    site.faults = ["wait"]
+    here = desk()
+    first, second = await here.get("maker/first"), await here.get("maker/second")
+    async with asyncio.timeout(5):
+        while first.done < 50_000:
+            await asyncio.sleep(0.005)
+    # For example because the helper is about to end.
+    asking = asyncio.create_task(getattr(here.downloads, what)(first))
+    await asyncio.sleep(0)
+    asking.cancel()
+    await asyncio.gather(asking, return_exceptions=True)
+    site.go_on.set()
+    await until(second, "done")
+    part = folder(tmp_path, "maker/first") / "first-Q4_K_M.gguf.part"
+    assert (first.state, part.exists()) == (("paused", True) if what == "pause" else ("cancelled", False))
+
+
 async def test_a_model_of_many_files_and_no_programs(site: Site, desk: Desk, tmp_path: Path) -> None:
     made = make_mlx(tmp_path / "made/qwen3-4bit")
     files = {f.name: f.read_bytes() for f in made.iterdir()}

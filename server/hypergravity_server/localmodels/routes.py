@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..lmstudio import LMStudioClient
-from ..models import ContextLength, LoadModelRequest
+from ..models import LoadModelRequest
 from . import words
 from .downloads import NoRoom
 from .find import DRIVE_MISSING, NO_ACCESS, Place, drive_of
@@ -25,7 +25,6 @@ Guard = Callable[..., Awaitable[None]]
 
 
 class ModelSettings(BaseModel):
-    context_length: ContextLength | None = None
     # 0 is never.
     idle_minutes: int | None = Field(default=None, ge=0, le=24 * 60)
     # Empty for the folder that Hypergravity chooses.

@@ -446,8 +446,7 @@ struct ModelSheet: View {
     private var text: String {
         if !model.fitsInMemory {
             // Not all of the memory is there for a model, so the Mac's own size would only confuse.
-            // words: draft
-            return "This model needs \(model.sizeText), more than your \(mac) can give a model. Loading may slow down your Mac or fail."
+            return "This model needs \(model.sizeText) of memory, more than your \(mac) gives models. Loading it may slow down your \(mac) or fail."
         }
         if model.loaded {
             return isForSession

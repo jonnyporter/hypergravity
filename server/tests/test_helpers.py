@@ -8,14 +8,15 @@ from typing import Any
 import pytest
 
 from hypergravity_server.config import GIB
-from hypergravity_server.localmodels import fit, helpers, words
+from hypergravity_server.localmodels import fit, helpers, llama, words
 from hypergravity_server.localmodels.find import Found, describe_gguf
 from hypergravity_server.localmodels.getting import Asks, what_goes
 from hypergravity_server.localmodels.helpers import Known
+from hypergravity_server.localmodels.process import Helper
 from hypergravity_server.localmodels.hub import HubError
 from support.fake_hub import Site
 from test_downloads import Desk, desk, model, site, until  # noqa: F401
-from test_local_models import lm, look, make_gguf
+from test_local_models import lm, look, make_gguf, make_mlx
 from test_local_service import Make, ask, make  # noqa: F401
 
 NAME = "One-DFlash2-Q4_K_M"
@@ -93,6 +94,25 @@ def test_one_that_its_maker_has_put_beside_the_model(
         assert what_goes(found, [], [], helper.found) == [folder / "big-12B-Q4_K_M.gguf", file]
 
 
+def test_one_of_another_model_is_left_alone(tmp_path: Path) -> None:
+    folder = lm(tmp_path) / "me/all"
+    make_gguf(folder / "qwen3-8B-Q4_K_M.gguf", "qwen3")
+    ahead(folder / "dflash-llama-8B-Q4_K_M.gguf", "dflash")
+    library = look(tmp_path)
+    (entry,) = library.entries()
+    assert library.helper_for(entry.found) is None
+    # One for a model that this one was made from is right.
+    make_gguf(folder / "qwen3-8B-Q4_K_M.gguf", "qwen3", general__base_model__0__name="Llama 8B Instruct")
+    library.look()
+    assert library.helper_for(library.entries()[0].found)
+    # For MLX nobody puts them beside each other. There the model has to be known.
+    make_mlx(lm(tmp_path) / "me/qwen3-8B-4bit")
+    make_mlx(lm(tmp_path) / "me/mtp-qwen3-8B-4bit", architectures=["DraftModel"], block_size=4)
+    library.look()
+    entry_or_none = library.get("qwen3-8b-4bit")
+    assert entry_or_none and library.helper_for(entry_or_none.found) is None
+
+
 def test_a_part_of_a_model_needs_memory_for_that_part_only(tmp_path: Path) -> None:
     more = {"qwen35__nextn_predict_layers": 1, "qwen35__block_count": 9}
     whole = describe_gguf(make_gguf(tmp_path / "x-12B.gguf", "qwen35", **more))
@@ -162,6 +182,18 @@ async def test_what_guesses_may_be_a_part_of_the_model(
     arguments = child._arguments(child.own)
     assert arguments[arguments.index("--spec-type") + 1] == "ngram-mod,draft-mtp"
     assert "--spec-draft-model" not in arguments
+
+
+@pytest.mark.parametrize(("family", "same"), [("gemma4", True), ("qwen35", False)])
+def test_what_is_kept_is_of_use_with_another_helper(tmp_path: Path, family: str, same: bool) -> None:
+    """Except where a state can't be taken back. It has room for the words that are guessed at once."""
+    found = Found(path="/one.gguf", form="gguf", family=family, shape={"fixed": 0 if same else 1000})
+    small = Helper("/small.gguf", "draft-dflash", GIB, 7)
+    alone, with_it, inside = (
+        llama.LlamaEngine(tmp_path / "llama-server", found, 8192, base=tmp_path, helper=helper).identity
+        for helper in (None, small, Helper("", "draft-mtp", 0, 3))
+    )
+    assert (alone == with_it) is (alone == inside) is (with_it == inside) is same
 
 
 @pytest.mark.parametrize("why", ["failed to load draft model", "ggml_metal: Insufficient Memory (kIOGPU"])
@@ -236,7 +268,7 @@ async def test_it_is_fetched_for_a_model_that_is_here(site: Site, desk: Desk, tm
     here.library.look()
     one, two = here.library.get("one"), here.library.get("two")
     assert one and two
-    with pytest.raises(HubError, match=words.HELPER_NOTHING):
+    with pytest.raises(HubError, match=words.HELPER_NONE):
         await here.get_helper(two)
     site.go_on.clear()
     download = await here.get_helper(one)
@@ -247,5 +279,16 @@ async def test_it_is_fetched_for_a_model_that_is_here(site: Site, desk: Desk, tm
     download = await here.get_helper(one)
     await until(download, "done")
     assert download.model_id == "one" and here.library.helper_for(one.found)
-    with pytest.raises(HubError, match=words.HELPER_NOTHING):
+    with pytest.raises(HubError, match=words.HELPER_THERE):
         await here.get_helper(one)
+
+
+async def test_a_helper_that_does_not_work_is_tried_only_once(
+    make: Make, tmp_path: Path, caplog: pytest.LogCaptureFixture  # noqa: F811
+) -> None:
+    put_helper(tmp_path)
+    models = make(one={"no_helper": "failed to load draft model"})
+    for _ in range(2):
+        await models.load_model_streaming("one", 0, lambda share, detail: None)
+        await models.unload_all()
+    assert caplog.text.count("does not start with its helper") == 1

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import struct
+import time
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +190,66 @@ def test_the_part_that_sees_belongs_to_the_model_with_its_width(tmp_path: Path) 
     lib = look(tmp_path)
     seen = {e.id: (e.found.sees_pictures, Path(e.found.eyes).name) for e in lib.entries()}
     assert seen == {"sees-q4_k_m": (True, "mmproj-F16.gguf"), "blind-q4_k_m": (False, "")}
+
+
+@pytest.mark.parametrize(
+    ("eyes", "width", "sees"),
+    [
+        # The name says whose it is, also where the width would be right for both.
+        ("mmproj-llava-8B-F16", None, {"llava-8b"}),
+        ("mmproj-llava-8B-F16", 64, {"llava-8b"}),
+        ("llava-8B-mmproj-F16", 64, {"llava-8b"}),
+        ("mmproj-gemma-3-8B-F16", 64, set()),
+        # Without a name only the width can tell.
+        ("mmproj-model-f16", 64, {"llava-8b", "qwen3-8b"}),
+        ("mmproj-F16", None, set()),
+    ],
+)
+def test_a_folder_with_models_of_all_kinds(tmp_path: Path, eyes: str, width: int | None, sees: set[str]) -> None:
+    folder = lm(tmp_path) / "me/all"
+    make_gguf(folder / "qwen3-8B-Q4_K_M.gguf", "qwen3")
+    make_gguf(folder / "llava-8B-Q4_K_M.gguf", "llama")
+    size = {"clip__vision__projection_dim": width} if width else {}
+    make_gguf(folder / f"{eyes}.gguf", "clip", chats="", **size)
+    seen = {e.id.removesuffix("-q4_k_m") for e in look(tmp_path).entries() if e.found.eyes}
+    assert seen == sees
+
+
+def test_one_strange_model_does_not_hide_the_others(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    make_mlx(lm(tmp_path) / "maker/good")
+    make_mlx(lm(tmp_path) / "maker/odd", quantization=None, quantization_config={"quant_method": []})
+    assert {e.id: e.why for e in look(tmp_path).entries()} == {"good": "", "odd": "foreign"}
+    describe = find.describe_folder
+
+    def fails(folder: Path) -> find.Found | None:
+        if folder.name == "odd":
+            raise TypeError("nobody thought of that")
+        return describe(folder)
+
+    monkeypatch.setattr(find, "describe_folder", fails)
+    (tmp_path / "settings/models.json").unlink()
+    assert [e.id for e in look(tmp_path).entries()] == ["good"]
+
+
+def test_models_without_a_maker(tmp_path: Path) -> None:
+    """The oldest ones on huggingface.co have none. The folder of a version has a sum for its name."""
+    store = tmp_path / "hub"
+    make_mlx(store / "models--gpt2/snapshots/abc123")
+    make_mlx(store / "models--maker--Small-1B/snapshots/def456")
+    rows = {m.name: m for m in find.find_models([Place("Hugging Face", store)], use_spotlight=False)}
+    assert {name: m.publisher for name, m in rows.items()} == {"gpt2": "", "Small-1B": "maker"}
+    assert find.hub_repo(tmp_path) is None
+
+
+def test_names_from_a_file_are_shown_in_one_line(tmp_path: Path) -> None:
+    given = {"general__name": "Qwen3\u202e\x1b[31mFake\nLine", "general__size_label": "7B\u202e\x1b[0m" + "x" * 90}
+    file = make_gguf(lm(tmp_path) / "maker/a/a.gguf", "qwen3", **given)
+    entry = look(tmp_path).entries()[0]
+    assert entry.title == "Qwen3 [31mFake Line" and entry.found.params == "7B [0m" + "x" * 14
+    # A name that takes for ever to make shorter.
+    begun = time.monotonic()
+    make_gguf(file, "qwen3", general__name="a" + " 4" * 12000 + "-mlx" + "-bit" * 12000)
+    assert len(look(tmp_path).entries()[0].title) <= 200 and time.monotonic() - begun < 1
 
 
 def test_models_of_ollama_and_hugging_face_are_found_under_their_names(tmp_path: Path) -> None:

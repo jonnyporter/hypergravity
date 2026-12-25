@@ -51,13 +51,20 @@ _OTHER_JOBS = (
              r"sentence|encoder|privacy_filter"),
     (PICTURES, r"flux|diffusion|^sd\d|sdxl|z_image|qwen_image|ernie_image|ming_image|vae|^sam\d|"
                r"rfdetr|rt_detr|yolo|depth|dinov|sapiens|ideogram|mage_flow|^clef"),
-    (HELPER, r"^mmproj$|^clip$|assistant|dflash|eagle\d|dspark|_mtp$|drafter|speculator|lora"),
+    (HELPER, r"assistant|dflash|eagle\d|dspark|_mtp$|drafter|speculator|lora"),
 )
 _OTHER_JOBS_RE = tuple((job, re.compile(words)) for job, words in _OTHER_JOBS)
 
 
 # How makers call the file that guesses ahead, when they put it beside the model it is for.
 AHEAD_RE = re.compile(r"^(mtp|dflash|dspark|eagle3)-", re.IGNORECASE)
+
+
+def shown(text: str, most: int = 200) -> str:
+    """A text that came with a model, as it can be shown: in one line, and without signs that hide
+    something or turn the line around."""
+    line = "".join(sign if sign.isprintable() else " " for sign in text[: 4 * most])
+    return " ".join(line.split())[:most]
 
 
 def other_job(family: str) -> str:
@@ -95,7 +102,7 @@ FILE_TYPES = {
     40: "Q1_0", 41: "Q2_0", 42: "F8_E4M3",
 }
 _QUANT_RE = re.compile(
-    r"(?:^|[-_.@])((?:UD-)?(?:IQ\d_[A-Z0-9]+(?:_[A-Z]+)?|Q\d_K(?:_[SMLX]+)?|Q\d_\d|T?Q\d_\d|"
+    r"(?:^|[-_.@])((?:UD-)?(?:IQ\d_[A-Z0-9]+(?:_[A-Z]+)?|Q\d_K(?:_[SMLX]+)?|T?Q\d_\d|"
     r"BF16|F16|F32|MXFP4|NVFP4))(?=$|[-_.])",
     re.IGNORECASE,
 )
