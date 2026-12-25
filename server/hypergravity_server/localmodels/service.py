@@ -696,7 +696,7 @@ class LocalModels(LMStudioClient):
             engine.let_go(going)
         if engine.holds(conversation):
             return
-        if file := self.kept.find(engine.identity, conversation):
+        if file := await asyncio.to_thread(self.kept.find, engine.identity, conversation):
             if await engine.restore(conversation, file):
                 loaded.read[conversation] = Read()
                 return
@@ -716,7 +716,7 @@ class LocalModels(LMStudioClient):
         """Every session begins with the same words. They are read once for each model and kept."""
         same = json.dumps([beginning, tools, effort], sort_keys=True).encode()
         name = "beginning-" + hashlib.sha256(same).hexdigest()[:16]
-        file = self.kept.find(engine.identity, name)
+        file = await asyncio.to_thread(self.kept.find, engine.identity, name)
         if file is None or not await engine.restore(name, file):
             begun = time.monotonic()
             await engine.read_ahead(beginning, tools, name, effort)

@@ -39,18 +39,21 @@ class Kept:
         self.folder = folder
         self._written: deque[tuple[float, int]] = deque()
 
-    def _place(self, model: str, conversation: str) -> Path:
-        """`model` is everything that has to be the same for a file to be of use."""
-        return self.folder / hashlib.sha256(model.encode()).hexdigest()[:16] / _file_name(conversation)
+    def _model(self, model: str) -> Path:
+        return self.folder / hashlib.sha256(model.encode()).hexdigest()[:16]
 
     def find(self, model: str, conversation: str) -> Path | None:
-        file = self._place(model, conversation)
+        folder = self._model(model)
         try:
-            # The oldest go first, and this one is used.
-            os.utime(file)
+            if not folder.is_symlink():
+                for file in folder.glob(_pattern(conversation)):
+                    if not file.is_symlink() and file.name == _name(file, model, conversation):
+                        os.utime(file)
+                        return file
+                    file.unlink(missing_ok=True)
         except OSError:
             return None
-        return file
+        return None
 
     def has_room(self, size: int, limit: int) -> bool:
         """Whether a file of this size can be kept now."""
@@ -66,15 +69,19 @@ class Kept:
 
     def take(self, file: Path, model: str, conversation: str, limit: int) -> bool:
         """Moves a file here that an engine has written, and makes room for it."""
-        place = self._place(model, conversation)
+        folder = self._model(model)
         try:
-            self._make_folder(place.parent)
+            self._make_folder(folder)
             os.chmod(file, 0o600)
             self._written.append((time.monotonic(), file.stat().st_size))
             # On another volume this copies it, so a half copied file must not have the right name.
+            place = folder / _name(file, model, conversation)
             half = place.with_suffix(".half")
             shutil.move(file, half)
             os.replace(half, place)
+            for older in folder.glob(_pattern(conversation)):
+                if older != place:
+                    older.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("What was read could not be kept: %s", exc)
             file.unlink(missing_ok=True)
@@ -91,7 +98,8 @@ class Kept:
     def forget(self, conversation: str) -> None:
         """Its session is gone."""
         for folder in self._models():
-            (folder / _file_name(conversation)).unlink(missing_ok=True)
+            for file in folder.glob(_pattern(conversation)):
+                file.unlink(missing_ok=True)
 
     def clean(self, limit: int) -> None:
         """Removes what is old, and the oldest when it is too much."""
@@ -105,7 +113,8 @@ class Kept:
                 is_whole = file.suffix == _SUFFIX
                 if not is_whole and time.time() - stat.st_mtime < 3600:
                     continue
-                if not is_whole or time.time() - stat.st_mtime > _OLDEST:
+                checked = re.fullmatch(r"[a-f0-9]{32}\.[a-f0-9]{64}\.read", file.name)
+                if not checked or time.time() - stat.st_mtime > _OLDEST:
                     file.unlink(missing_ok=True)
                 else:
                     files.append((stat.st_mtime, stat.st_size, file))
@@ -140,7 +149,13 @@ def _leave_out_of_backups(folder: Path) -> None:
         return
 
 
-def _file_name(conversation: str) -> str:
-    if not re.fullmatch(r"[\w-]{1,80}", conversation):
-        conversation = hashlib.sha256(conversation.encode()).hexdigest()[:32]
-    return conversation + _SUFFIX
+def _pattern(conversation: str) -> str:
+    return hashlib.sha256(conversation.encode()).hexdigest()[:32] + ".*" + _SUFFIX
+
+
+def _name(file: Path, model: str, conversation: str) -> str:
+    """Keep the checksum in the name so that it moves into place with the file."""
+    check = hashlib.sha256(model.encode() + b"\0" + conversation.encode() + b"\0")
+    with file.open("rb") as data:
+        hashlib.file_digest(data, lambda: check)
+    return _pattern(conversation).replace("*", check.hexdigest())

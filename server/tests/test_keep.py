@@ -101,3 +101,25 @@ def test_a_strange_name_stays_inside(kept: Kept, tmp_path: Path) -> None:
     assert kept.take(written(tmp_path / "engine"), "model", "../../../evil", 10_000)
     place = kept.find("model", "../../../evil")
     assert place and place.resolve().is_relative_to(kept.folder.resolve())
+
+
+def test_even_a_valid_header_does_not_make_a_slot_safe(kept: Kept, tmp_path: Path) -> None:
+    for bad in (b"read:a", b"read:foreign", b"read:damaged"):
+        file = written(tmp_path / "engine")
+        file.write_bytes(b"read:correct")
+        assert kept.take(file, "model", "a", 1000)
+        place = kept.find("model", "a")
+        assert place
+        place.write_bytes(bad)
+        assert kept.find("model", "a") is None
+        assert not place.exists()
+
+
+def test_a_slot_moved_between_models_is_not_used(kept: Kept, tmp_path: Path) -> None:
+    for model in ("one", "two"):
+        assert kept.take(written(tmp_path / "engine"), model, "a", 10000)
+    first, second = kept.find("one", "a"), kept.find("two", "a")
+    assert first and second
+    second.unlink()
+    first.rename(second.parent / first.name)
+    assert kept.find("two", "a") is None
