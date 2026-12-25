@@ -30,12 +30,14 @@ enum ChatCommand: String, CaseIterable, Identifiable {
 struct ComposerBar: View {
     @ObservedObject var chat: ChatModel
     @Binding var showsReach: Bool
+    let isTyping: FocusState<Bool>.Binding
+    /// The keyboard leaves little room. What is not needed to write goes until it closes.
+    let isTight: Bool
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.bottomSpace) private var bottomSpace
     @Environment(\.dynamicTypeSize) private var typeSize
-    @FocusState private var isTyping: Bool
 
     @State private var picksPictures = false
     @State private var picked: [PhotosPickerItem] = []
@@ -45,11 +47,24 @@ struct ComposerBar: View {
         chat.pictures.isEmpty && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
     }
 
+    /// Only the list of commands was opened, there is nothing to send yet.
+    private var isBareSlash: Bool {
+        isCommand && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) == "/"
+    }
+
+    /// Stopping is one of the commands, so their list does not need the line below.
+    private var hasFooter: Bool { chat.isWorking && !isCommand && !isTight }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             notices
             VStack(alignment: .leading, spacing: 0) {
-                if isCommand { commands }
+                if isCommand {
+                    ViewThatFits(in: .vertical) {
+                        commands
+                        ScrollView { commands }.frame(minHeight: 46)
+                    }
+                }
                 VStack(alignment: .leading, spacing: 0) {
                     if !chat.pictures.isEmpty || chat.isAddingPictures { pictures }
                     field
@@ -61,11 +76,11 @@ struct ComposerBar: View {
             }
             .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
             .clipShape(RoundedRectangle(cornerRadius: 18))
-            if chat.isWorking { footer }
+            if hasFooter { footer }
         }
         .padding(.horizontal, Space.side)
         .padding(.top, 14)
-        .padding(.bottom, chat.isWorking ? 0 : max(bottomSpace, 10))
+        .padding(.bottom, hasFooter ? 0 : max(bottomSpace, 10))
         .frame(maxWidth: ScreenWidth.column)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) { Rule() }
@@ -83,7 +98,7 @@ struct ComposerBar: View {
         .onChange(of: chat.wantsTyping) { _, wants in
             guard wants else { return }
             chat.wantsTyping = false
-            isTyping = true
+            isTyping.wrappedValue = true
         }
     }
 
@@ -117,27 +132,29 @@ struct ComposerBar: View {
     // MARK: In the box
 
     private var commands: some View {
-        ForEach(Array(ChatCommand.matching(chat.draft).enumerated()), id: \.element) { index, command in
-            Button { run(command.word) } label: {
-                HStack(spacing: 14) {
-                    Text(command.word)
-                        .type(.mono)
-                        .foregroundStyle(HG.ink)
-                        .frame(minWidth: 66, alignment: .leading)
-                        .fixedSize()
-                    Text(command.note)
-                        .type(.small)
-                        .foregroundStyle(HG.muted)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: 0) {
+            ForEach(ChatCommand.matching(chat.draft)) { command in
+                Button { run(command.word) } label: {
+                    HStack(spacing: 14) {
+                        Text(command.word)
+                            .type(.mono)
+                            .foregroundStyle(HG.ink)
+                            .frame(minWidth: 66, alignment: .leading)
+                            .fixedSize()
+                        Text(command.note)
+                            .type(.small)
+                            .foregroundStyle(HG.muted)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 46)
+                    .overlay(alignment: .bottom) { Rule() }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .frame(minHeight: 46)
-                .overlay(alignment: .bottom) { Rule() }
+                .buttonStyle(.row)
+                .accessibilityElement(children: .combine)
             }
-            .buttonStyle(.row)
-            .accessibilityElement(children: .combine)
         }
     }
 
@@ -179,8 +196,8 @@ struct ComposerBar: View {
         .type(isCommand ? .mono : .body)
         .foregroundStyle(HG.ink)
         .tint(HG.accent)
-        .lineLimit(1...(typeSize.isAccessibilitySize ? 4 : 7))
-        .focused($isTyping)
+        .lineLimit(1...(typeSize.isAccessibilitySize || isTight ? 2 : 7))
+        .focused(isTyping)
         .textFieldStyle(.plain)
         .accessibilityLabel("Message")
     }
@@ -212,7 +229,7 @@ struct ComposerBar: View {
 
     private var reach: some View {
         Button {
-            isTyping = false
+            isTyping.wrappedValue = false
             showsReach = true
         } label: {
             HStack(spacing: 6) {
@@ -244,7 +261,7 @@ struct ComposerBar: View {
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityHint("Interrupts it")
-        } else if !chat.isWorking || isCommand {
+        } else if !chat.isWorking || isCommand, !isBareSlash {
             Button("Send") { send(nil) }
                 .buttonStyle(.pill(height: 44, fillsWidth: false))
                 .fixedSize()
@@ -253,20 +270,35 @@ struct ComposerBar: View {
         }
     }
 
+    /// In one line, or in two when the text is set large.
     private var footer: some View {
-        HStack(spacing: 18) {
-            if chat.canSend, !isCommand {
-                Text("Steer now interrupts it").type(.label).foregroundStyle(HG.dim).lineLimit(2)
+        let isSteering = chat.canSend
+        let hint = Text("Steer now interrupts it").type(.label).foregroundStyle(HG.dim)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) {
+                if isSteering { hint }
                 Spacer(minLength: 0)
-                addPicture
-            } else {
-                Spacer(minLength: 0)
+                if isSteering { addPicture }
+                stop
             }
-            Button("Stop") { chat.stop() }
-                .buttonStyle(.quiet(HG.bad, .small, alignment: .trailing))
-                .accessibilityLabel("Stop it")
+            VStack(alignment: .leading, spacing: 0) {
+                if isSteering { hint }
+                HStack(spacing: 18) {
+                    if isSteering { addPicture }
+                    Spacer(minLength: 0)
+                    stop
+                }
+            }
         }
         .padding(.top, 4)
+    }
+
+    private var stop: some View {
+        Button("Stop") { chat.stop() }
+            .buttonStyle(.quiet(HG.bad, .small, alignment: .trailing))
+            .fixedSize()
+            .accessibilityLabel("Stop it")
+            .disabled(!chat.isInReach)
     }
 
     // MARK: Actions
@@ -274,7 +306,7 @@ struct ComposerBar: View {
     private func send(_ steer: SteerMode?) {
         if isCommand, run(chat.draft) { return }
         guard chat.canSend else { return }
-        isTyping = false
+        isTyping.wrappedValue = false
         chat.send(steer)
     }
 
@@ -284,7 +316,7 @@ struct ComposerBar: View {
         guard let first = parts.first?.lowercased(),
               let command = ChatCommand.allCases.first(where: { $0.word == first }) else { return false }
         chat.draft = ""
-        isTyping = false
+        isTyping.wrappedValue = false
         switch command {
         case .model: navigator.open(.chatModels(chat))
         case .diff: navigator.open(.chatChanges(chat))
