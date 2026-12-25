@@ -23,7 +23,12 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             header
             if let plan, window.side != .plan || window.openApproval != nil {
-                PlanStrip(progress: plan)
+                // Here the strip opens the panel at the right, not a list in place.
+                Button { window.toggle(.plan) } label: { PlanStrip(progress: plan).allowsHitTesting(false) }
+                    .buttonStyle(.row)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(plan.count.map { "\(plan.title), step \($0)" } ?? plan.title)
+                    .accessibilityHint("Opens the plan")
                     .frame(maxWidth: Self.column)
                     .padding(.horizontal, 24)
                     .padding(.top, 14)
@@ -33,6 +38,7 @@ struct ConversationView: View {
             transcript
             foot
         }
+        .environment(\.isMacInReach, app.isConnected)
         .onAppear {
             app.hold(conversation)
             window.waits(approval)

@@ -111,9 +111,9 @@ private struct MenuBarSession: View {
                     MacRowText(
                         title: session.title,
                         note: SessionWords.line(session, approval: approval, question: app.question(for: session.id)),
-                        noteLines: 2
+                        noteLines: 3
                     )
-                    .lineLimit(2)
+                    .lineLimit(1)
                     SessionTime(session: session)
                 }
                 .padding(.vertical, 6)
@@ -130,6 +130,8 @@ private struct MenuBarSession: View {
                         Task { await app.decide(approval, .approve) }
                     }
                     .buttonStyle(.macPill(height: 28))
+                    Spacer(minLength: 0)
+                    if let diff = ApprovalText(approval).diff { ChangeCounts(added: diff.added, removed: diff.removed, style: .macMono) }
                 }
                 .padding(.leading, 28)
                 .padding(.bottom, 12)

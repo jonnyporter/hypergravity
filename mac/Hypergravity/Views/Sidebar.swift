@@ -45,7 +45,7 @@ struct Sidebar: View {
             VStack(alignment: .leading, spacing: 12) {
                 HoleOfThisMac(size: 128)
                     .frame(maxWidth: .infinity)
-                MacWords()
+                MacLines()
             }
         }
         .buttonStyle(.row)
@@ -161,7 +161,7 @@ struct HoleOfThisMac: View {
 }
 
 /// The model and the memory in two lines.
-struct MacWords: View {
+struct MacLines: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {

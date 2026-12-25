@@ -20,7 +20,7 @@ struct SidePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             if let approval {
-                bar { Text(session.title).type(.macRow).foregroundStyle(HG.muted).lineLimit(1) }
+                bar { Text("Waiting for you").type(.macRow).foregroundStyle(HG.muted).lineLimit(1) }
                 ScrollView {
                     ApprovalView(approval: approval, reason: Transcript.reason(for: approval, in: socket.messages), folder: session.workspacePath)
                         .padding(.vertical, 20)
@@ -108,6 +108,18 @@ struct ChangesPage: View {
             }
             .padding(.bottom, 20)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if conversation.changes?.files.isEmpty == false {
+                Button { ask() } label: { Text("Ask about these changes").frame(maxWidth: .infinity) }
+                    .buttonStyle(.macPill(isFilled: false, height: 36))
+                    .frame(maxWidth: 360)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity)
+                    .background(HG.background)
+                    .overlay(alignment: .top) { Rule() }
+            }
+        }
         .task { await conversation.loadChanges() }
         .onChange(of: conversation.changes, initial: true) { _, changes in
             if open == nil { open = window.file ?? changes?.files.first?.path }
@@ -129,7 +141,6 @@ struct ChangesPage: View {
             if count > 0 {
                 HStack(spacing: 18) {
                     Button("Copy all changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
-                    Button("Ask about them") { ask() }
                     if width >= Self.splitWidth {
                         Button(isSplit ? "Below each other" : "Side by side") { isSplit.toggle() }
                     }
@@ -146,7 +157,7 @@ struct ChangesPage: View {
         }
         let branch = changes.branch.map { " on the branch \($0)" } ?? ""
         guard let totals = conversation.changeTotals else { return "Everything\(branch) is committed." }
-        return "\(CountWords.changes(added: totals.added, removed: totals.removed)). Nothing of it is committed yet\(branch)."
+        return "Nothing is committed yet\(branch). \(CountWords.changes(added: totals.added, removed: totals.removed))."
     }
 
     private func ask() {
@@ -214,7 +225,7 @@ private struct ChangedFile: View {
         if !isDeleted {
             Button("Open") { Outside.openInEditor(path) }
             Button("Show in Finder") { Outside.showInFinder(path) }
-            Button("Whole file", action: onWhole)
+            Button("Show the whole file", action: onWhole)
         }
         if !diff.isEmpty { Button("Copy") { Clipboard.copy(file.diff) } }
     }

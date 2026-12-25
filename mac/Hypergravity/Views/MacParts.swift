@@ -64,18 +64,18 @@ struct MacPillStyle: ButtonStyle {
             configuration.label
                 .type(.macRowStrong)
                 .lineLimit(1)
-                .foregroundStyle(style.isFilled ? HG.onAccent : HG.ink)
+                .foregroundStyle(style.isFilled ? (isEnabled ? HG.onAccent : HG.muted) : HG.ink)
                 .padding(.horizontal, 16)
                 .frame(minHeight: style.height)
                 .background {
                     if style.isFilled {
-                        Capsule(style: .circular).fill(HG.accent)
+                        Capsule(style: .circular).fill(isEnabled ? HG.accent : HG.accentSoft)
                     } else {
                         Capsule(style: .circular).strokeBorder(HG.dim, lineWidth: 1)
                     }
                 }
                 .contentShape(Capsule(style: .circular))
-                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : (style.isFilled ? 1 : 0.5))
         }
     }
 }

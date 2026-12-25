@@ -201,7 +201,7 @@ final class Driver {
 
     /// Presses the button with this label, as VoiceOver would. Finds only what has a label.
     private func press(_ rest: String) -> String {
-        for shown in desk.windows.map(\.window) + Array(extra.values) + NSApplication.shared.windows.filter({ $0.sheetParent != nil }) {
+        for shown in Array(extra.values) + desk.windows.map(\.window) + NSApplication.shared.windows.filter({ $0.sheetParent != nil }) {
             if let found = Self.find(rest, in: shown) { return found.accessibilityPerformPress() ? "pressed" : "refused" }
         }
         return "no button \(rest)"
