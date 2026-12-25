@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -803,3 +804,30 @@ async def test_lowering_the_disk_limit_also_removes_old_slots(make: Make) -> Non
     assert models.kept.size() > 0
     await models.change_settings({"keep_read_gb": 0})
     assert models.kept.size() == 0
+
+
+async def test_memory_is_not_counted_again_after_an_unload(
+    make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = make()
+    await models.load_model("one")
+    assert models._loaded
+    engine, loop = models._loaded.engine, asyncio.get_running_loop()
+    measuring, resume = asyncio.Event(), threading.Event()
+
+    def room(given_back: int) -> fit.Room:
+        loop.call_soon_threadsafe(measuring.set)
+        assert resume.wait(5)
+        assert not given_back or engine.alive
+        return fit.Room(24 * GIB, 20 * GIB)
+
+    monkeypatch.setattr(fit, "room_now", room)
+    monkeypatch.setattr(engine, "memory_bytes", lambda: GIB)
+    reading = asyncio.create_task(models.list_models())
+    async with asyncio.timeout(6):
+        await measuring.wait()
+        unloading = asyncio.create_task(models.unload_all())
+        await asyncio.wait({unloading}, timeout=0.25)
+        resume.set()
+        await asyncio.gather(reading, unloading)
+    assert not engine.alive

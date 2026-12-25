@@ -193,6 +193,7 @@ class LocalModels(LMStudioClient):
         # Which model went out of memory last, and why. Until the next one comes.
         self._went: dict[str, str] | None = None
         self._short_of_memory = 0
+        self._measuring = asyncio.Lock()
         self._looking: asyncio.Task[Any] | None = None
         self._watching: asyncio.Task[None] | None = None
         self._lm_studio_memory = ModelMemory()
@@ -427,8 +428,9 @@ class LocalModels(LMStudioClient):
 
     async def _room(self) -> fit.Room:
         """What a model could have if the one that is loaded now went away."""
-        given_back = self._loaded.engine.memory_bytes() if self._loaded else 0
-        return await asyncio.to_thread(fit.room_now, given_back)
+        async with self._measuring:
+            given_back = self._loaded.engine.memory_bytes() if self._loaded else 0
+            return await _finish(asyncio.to_thread(fit.room_now, given_back))
 
     async def _load_unlocked(
         self, model_id: str, context_length: int, progress_cb: ProgressCallback
@@ -580,7 +582,9 @@ class LocalModels(LMStudioClient):
     async def _end_engine(self, why: str = "") -> None:
         """`why` is said to a person. Without it the model goes because another one comes."""
         await self._stop_reading_ahead()
-        loaded, self._loaded = self._loaded, None
+        # A list in progress may still be adding this model's memory to the free bytes.
+        async with self._measuring:
+            loaded, self._loaded = self._loaded, None
         if loaded is None:
             return
         self._went = {"model_id": loaded.entry.id, "display_name": loaded.entry.title, "line": why}
