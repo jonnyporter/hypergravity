@@ -21,20 +21,28 @@ from pathlib import Path
 from typing import Any
 
 from ..config import GIB
+from ..conversation import estimate
 from ..lmstudio import StreamEvent, assemble_tool_calls
 from . import fit, thinking, words
 from .find import Found
 from .llama import reading
-from .process import Child, Engine, EngineError, Helper, ProgressCallback
+from .process import (
+    Child,
+    ConversationTooLong,
+    Engine,
+    EngineError,
+    Helper,
+    ProgressCallback,
+)
 
-_WORKER = Path(__file__).parent / "mlx_worker"
+_PROGRAM = Path(__file__).parent / "mlx_worker" / "start.py"
+_FIGURES = ("kept", "read", "read_seconds", "written", "write_seconds", "guessed")
 
 Event = dict[str, Any]
 
 
 class MlxEngine(Engine):
     kind = "mlx"
-    # A new number makes files useless that `save` has written.
     version = "1"
 
     def __init__(
@@ -43,13 +51,15 @@ class MlxEngine(Engine):
     ) -> None:
         """`packages` is the folder with MLX and what belongs to it."""
         super().__init__(found, context_length, helper)
-        self._packages = packages
+        self._packages = Path(os.path.realpath(packages))
         self._template = ""
-        # Room for conversations of other sessions, in memory that is free anyway.
-        self._others = min(4 * GIB, spare // 2) if spare > GIB else 0
-        # The conversations it holds with their sizes, and when each was last of use.
+        # What all conversations may take together: the memory that was counted for one of full
+        # length, and a part of what is free besides.
+        self._room = fit.file_bytes(found, context_length) + min(4 * GIB, max(0, spare // 2))
+        # The conversations it holds and their sizes. The one used last is at the end.
         self._held: dict[str, int] = {}
-        self._used: dict[str, int] = {}
+        # Those of them that nobody needs any more.
+        self._left: set[str] = set()
         self._numbers = itertools.count(1)
         self._orders: dict[int, asyncio.Queue[Event | None]] = {}
         self._listening: asyncio.Task[None] | None = None
@@ -58,21 +68,21 @@ class MlxEngine(Engine):
         self.longest_answer = 0
         self.guesses = True
         python = Path(os.path.realpath(sys.executable))
-        folder = Path(found.path)
+        folders = [Path(found.path), *([Path(helper.path)] if helper else [])]
         self.child = Child(
             python, self._arguments, base=base,
-            folders=[Path(sys.base_prefix), packages, _WORKER, folder, *([Path(helper.path)] if helper else [])],
+            folders=[Path(sys.base_prefix), self._packages, _PROGRAM.parent, *folders],
             # In some folders the files are only links to another place.
-            files=[*folder.iterdir()] if folder.is_dir() else [],
+            files=[file for folder in folders if folder.is_dir() for file in folder.iterdir()],
             cache_name=python.name,
         )
 
     def _arguments(self, own: Path) -> list[str]:
         options = {
             "packages": [str(self._packages)], "model": self.found.path, "context": self.context_length,
-            "helper": self.helper.path if self.helper else "", "marks": fit.copies(self.found),
+            "helper": self.helper.path if self.helper else "", "marks": fit.copies(self.found, 2),
         }
-        return ["-I", "-B", str(_WORKER / "start.py"), json.dumps(options)]
+        return ["-I", "-B", str(_PROGRAM), json.dumps(options)]
 
     # --- Beginning and end ---
 
@@ -119,7 +129,7 @@ class MlxEngine(Engine):
         """Gives an order, and all events up to its end. Leaving early stops the work."""
         assert self.child
         number, queue = next(self._numbers), asyncio.Queue[Event | None]()
-        self._orders[number], self._used[conversation] = queue, number
+        self._orders[number] = queue
         has_ended = False
 
         async def events() -> AsyncIterator[Event]:
@@ -170,6 +180,7 @@ class MlxEngine(Engine):
         conversation: str,
         effort: str = "",
     ) -> AsyncIterator[StreamEvent]:
+        await self._make_room(conversation, _guess(messages, tools))
         calls: list[dict[str, str]] = []
         end: Event = {}
         order = self._order(
@@ -197,11 +208,10 @@ class MlxEngine(Engine):
                         end = event
         why = end["why"]
         if why == "too_long":
-            raise EngineError(words.conversation_too_long(end["used"], self.context_length))
+            raise ConversationTooLong(end["used"], self.context_length)
         if why == "refused":
             raise EngineError(words.model_refused(end["text"][:200]))
-        names = ("kept", "read", "read_seconds", "written", "write_seconds", "guessed")
-        yield StreamEvent(kind="speed", figures={name: end.get(name, 0) for name in names})
+        yield StreamEvent(kind="speed", figures={name: end.get(name, 0) for name in _FIGURES})
         reason = "tool_calls" if calls and why == "stop" else why
         if whole := assemble_tool_calls(calls, reason):
             yield StreamEvent(kind="tool_calls", tool_calls=whole)
@@ -216,29 +226,48 @@ class MlxEngine(Engine):
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",
     ) -> None:
+        await self._make_room(conversation, _guess(messages, tools))
         settings = thinking.settings_for(self._template, effort)
         await self._do("ahead", conversation, messages=messages, tools=tools, settings=settings)
 
     # --- What it holds ---
 
-    @property
-    def is_empty(self) -> bool:
-        """It can't tell without reading, so the beginning of a new conversation is always looked
-        for. When that is in memory already it costs nothing."""
-        return True
+    async def _make_room(self, coming: str, tokens: int) -> None:
+        """What nobody needs goes when its room is needed, and the longest unused goes first."""
+        self._left.discard(coming)
+        self._left.update(self.gives_up_for(coming, tokens))
+        room = self._room_beside(coming, tokens)
+        for name in [name for name in self._held if name in self._left]:
+            if sum(size for other, size in self._held.items() if other != coming) <= room:
+                return
+            await self._do("forget", name)
+            self._left.discard(name)
+
+    def _room_beside(self, coming: str, tokens: int) -> int:
+        return self._room - max(fit.file_bytes(self.found, tokens), self._held.get(coming, 0))
 
     def holds(self, conversation: str) -> bool:
-        return conversation in self._held
+        return conversation in self._held and conversation not in self._left
 
-    def gives_up_for(self, coming: str) -> list[str]:
-        """Those that were not used for the longest time, when there is no room for all."""
-        others = sorted((name for name in self._held if name != coming), key=lambda name: -self._used.get(name, 0))
-        used = itertools.accumulate(self._held[name] for name in others)
-        return [name for name, sum_ in zip(others, used, strict=True) if sum_ > self._others]
+    def gives_up_for(self, coming: str, tokens: int = 0) -> list[str]:
+        others = [name for name in self._held if name != coming and name not in self._left]
+        taken, room = sum(self._held[name] for name in others), self._room_beside(coming, tokens)
+        going: list[str] = []
+        for name in others:
+            if taken <= room:
+                break
+            taken -= self._held[name]
+            going.append(name)
+        return going
 
-    async def let_go(self, conversation: str) -> None:
-        await self._do("forget", conversation)
-        self._used.pop(conversation, None)
+    def let_go(self, conversation: str) -> None:
+        if conversation in self._held:
+            self._left.add(conversation)
+
+    def knows_beginning(self, coming: str) -> bool:
+        """It can't tell without reading, so the beginning is always asked for. `restore` and
+        `read_ahead` have nothing to do when it is in memory."""
+        return False
 
     async def save(self, conversation: str) -> Path | None:
         assert self.child
@@ -247,8 +276,10 @@ class MlxEngine(Engine):
 
     async def restore(self, conversation: str, file: Path) -> bool:
         assert self.child
-        if self.holds(conversation):
+        self._left.discard(conversation)
+        if conversation in self._held:
             return True
+        await self._make_room(conversation, 0)
         # It can only open files in its own folder.
         here = self.child.own / f"{secrets.token_hex(4)}.safetensors"
         try:
@@ -258,6 +289,11 @@ class MlxEngine(Engine):
             return False
         finally:
             here.unlink(missing_ok=True)
+
+
+def _guess(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
+    """About how many tokens this is, rather too many."""
+    return (estimate(messages) + (len(json.dumps(tools)) // 4 if tools else 0)) * 5 // 4
 
 
 def _copy(file: Path, here: Path) -> None:

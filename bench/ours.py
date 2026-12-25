@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from hypergravity_server.conversation import estimate
 from hypergravity_server.localmodels import find
 from hypergravity_server.localmodels.mlx import MlxEngine
 from hypergravity_server.localmodels.process import Helper
@@ -34,6 +35,8 @@ class Ours:
         self._packages = Path(given.get("packages") or os.environ.get("HYPERGRAVITY_ENGINES", "") + "/mlx")
         self._helper = Path(given["helper"]) if "helper" in given else None
         self._kept = Path(tempfile.mkdtemp(prefix="hypergravity-bench-"))
+        # The conversations that were read since the model was loaded.
+        self._read: set[str] = set()
         self.engine: MlxEngine | None = None
 
     def about(self) -> dict[str, Any]:
@@ -72,8 +75,9 @@ class Ours:
 
     async def pause(self) -> None:
         assert self.engine
-        for name in list(self.engine._held):
+        for name in list(self._read):
             await self._keep(name)
+        self._read.clear()
         await self.engine.stop()
 
     async def stop(self) -> None:
@@ -83,25 +87,27 @@ class Ours:
 
     async def _keep(self, name: str) -> None:
         assert self.engine
-        if file := await self.engine.save(name):
+        if self.engine.holds(name) and (file := await self.engine.save(name)):
             os.replace(file, self._kept / name)
 
     async def _turn_to(self, name: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> None:
         """What the app does before each answer, see `_turn_to` in `service.py`."""
         engine = self.engine
         assert engine
-        for going in engine.gives_up_for(name):
+        self._read.add(name)
+        for going in engine.gives_up_for(name, estimate(messages) * 5 // 4):
             await self._keep(going)
-            await engine.let_go(going)
+            engine.let_go(going)
         if engine.holds(name) or (self._kept / name).exists() and await engine.restore(name, self._kept / name):
             return
         beginning = [messages[0], {"role": "user", "content": "."}]
         shared = "beginning-" + hashlib.sha256(json.dumps([beginning, tools]).encode()).hexdigest()[:16]
-        if (self._kept / shared).exists():
-            await engine.restore(shared, self._kept / shared)
-        elif not engine.holds(shared):
+        if not (self._kept / shared).exists():
             await engine.read_ahead(beginning, tools, shared)
             await self._keep(shared)
+        elif not await engine.restore(shared, self._kept / shared):
+            raise RuntimeError("what was kept could not be read back")
+        engine.let_go(shared)
 
     async def ask(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, longest: int, name: str) -> Answer:
         engine = self.engine

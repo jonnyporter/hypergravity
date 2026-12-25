@@ -46,6 +46,7 @@ from .keep import Kept
 from .library import Engines, Entry, Library
 from .listing import describe
 from .llama import LlamaEngine
+from .mlx import MlxEngine
 from .process import Engine, EngineError, LoadCancelled
 from .turns import Turn, Turns
 
@@ -463,7 +464,8 @@ class LocalModels(LMStudioClient):
             return LlamaEngine(
                 self.engines.llama, entry.found, length, base=self._run_folder, spare=spare
             )
-        raise EngineError(words.not_usable(entry.title, words.ENGINE_MISSING))
+        assert self.engines.mlx
+        return MlxEngine(self.engines.mlx, entry.found, length, base=self._run_folder, spare=spare)
 
     async def _start(self, engine: Engine, progress_cb: ProgressCallback) -> None:
         async def progress(share: float) -> None:

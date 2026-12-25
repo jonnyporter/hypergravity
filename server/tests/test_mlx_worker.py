@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import io
 import json
-import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,30 +21,7 @@ from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
 from hypergravity_server.localmodels.mlx_worker.wire import Wire
 from hypergravity_server.localmodels.mlx_worker.work import Known, Worker
-
-
-class Chat:
-    """Writes a conversation like the template of qwen: thoughts go once the next question comes."""
-
-    source = ""
-
-    def text(self, messages: list[dict[str, Any]], tools: Any, settings: dict[str, Any], answer: bool = True) -> str:
-        parts = ["<|im_start|>system\n", messages[0]["content"], *(f"\n{json.dumps(tool)}" for tool in tools), "<|im_end|>\n"]
-        last = max((n for n, message in enumerate(messages) if message["role"] == "user"), default=0)
-        for n, message in enumerate(messages[1:], 1):
-            role, content = message["role"], message["content"]
-            if role == "odd":
-                raise Refused("This model knows no odd messages.")
-            parts.append(f"<|im_start|>{role}\n")
-            if role == "assistant" and n > last:
-                parts.append(f"<think>\n{message['reasoning_content']}\n</think>\n\n")
-            parts.append(content)
-            for call in message.get("tool_calls", []):
-                given = json.loads(call["function"]["arguments"])
-                values = "".join(f"\n<parameter={key}>\n{value}\n</parameter>" for key, value in given.items())
-                parts.append(f"\n<tool_call>\n<function={call['function']['name']}>{values}\n</function>\n</tool_call>")
-            parts.append("<|im_end|>\n")
-        return "".join(parts) + ("<|im_start|>assistant\n<think>\n" if answer else "")
+from support.fake_mlx import Chat, Rule, Words
 
 
 TOOLS = [{
@@ -54,121 +30,6 @@ TOOLS = [{
         "type": "object", "properties": {"path": {"type": "string"}},
     }},
 }]
-
-
-class Words:
-    """A tokenizer of whole words. The model writes letter by letter, as real ones do at times."""
-
-    def __init__(self) -> None:
-        self.known: dict[str, int] = {}
-        self.texts: list[str] = []
-
-    def number(self, text: str) -> int:
-        if text not in self.known:
-            self.known[text] = len(self.texts)
-            self.texts.append(text)
-        return self.known[text]
-
-    def encode(self, text: str) -> list[int]:
-        return [self.number(part) for part in re.findall(r"<\|\w+\|>|\w+|\W", text)]
-
-    def letters(self, text: str) -> list[int]:
-        return [self.number(part) for part in re.findall(r"<\|\w+\|>|(?s:.)", text)]
-
-    def text(self, tokens: list[int]) -> str:
-        return "".join(self.texts[token] for token in tokens)
-
-    def reader(self) -> Callable[[int], str]:
-        return lambda token: self.texts[token]
-
-
-class Mark:
-    bytes = 10
-
-    def __init__(self, tokens: list[int]) -> None:
-        self.tokens, self.length, self.back = list(tokens), len(tokens), 0
-
-
-class State:
-    """What was read. `sums_up` is for models that can go back only to a mark."""
-
-    def __init__(self, sums_up: bool) -> None:
-        self.tokens: list[int] = []
-        self.sums_up = self.needs_marks = sums_up
-        self.back = 0 if sums_up else 1 << 40
-        self.bytes = 100
-
-    @property
-    def length(self) -> int:
-        return len(self.tokens)
-
-    def can_go_back_to(self, length: int) -> bool:
-        return length == self.length or length < self.length and not self.sums_up
-
-    def go_back_to(self, length: int) -> None:
-        assert self.can_go_back_to(length)
-        del self.tokens[length:]
-
-    def mark(self) -> Mark:
-        return Mark(self.tokens)
-
-    def return_to(self, mark: Mark) -> None:
-        self.tokens = list(mark.tokens)
-
-    def branch(self, mark: Mark, at: int) -> State:
-        other = State(self.sums_up)
-        other.return_to(mark)
-        other.go_back_to(at)
-        return other
-
-    def write(self, file: Path, notes: dict[str, str], marks: list[Mark]) -> None:
-        file.write_text(json.dumps([notes, [mark.tokens for mark in marks]]))
-
-    def read(self, file: Path) -> tuple[dict[str, str], list[Mark]]:
-        notes, marks = json.loads(file.read_text())
-        self.tokens = list(marks[-1])
-        return notes, [Mark(tokens) for tokens in marks]
-
-
-class Rule:
-    """A model that answers by a rule from the whole text it has read."""
-
-    helper_most = 0
-
-    def __init__(self, words: Words, rule: Callable[[str], str], sums_up: bool) -> None:
-        self.words, self.rule, self.sums_up = words, rule, sums_up
-        # How many tokens it had to read, for each answer or each look ahead.
-        self.reads: list[int] = []
-        self.each: Callable[[], None] = lambda: None
-
-    def fresh(self) -> State:
-        return State(self.sums_up)
-
-    def read(self, state: State, tokens: list[int], told: Callable[[int], None]) -> str:
-        for done in range(0, len(tokens), 50):
-            self.each()
-            told(done)
-            state.tokens += tokens[done : done + 50]
-        self.reads[-1] += len(tokens)
-        return self.words.text(state.tokens)
-
-    def write(self, state: State, first: str, how: Any) -> Any:
-        rule, words, each = self.rule, self.words, self.each
-
-        class Writing:
-            guessed = steps = 0
-
-            def run(self) -> Iterator[list[int]]:
-                tokens = words.letters(rule(first))[: how.most]
-                for n, token in enumerate(tokens):
-                    each()
-                    if how.stopped():
-                        return
-                    if n:
-                        state.tokens.append(tokens[n - 1])
-                    yield [token]
-
-        return Writing()
 
 
 class Bench:
