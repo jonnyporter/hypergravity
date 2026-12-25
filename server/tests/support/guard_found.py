@@ -372,6 +372,119 @@ struct CubeTests {
 """
 
 
+_QUEUE = """\
+import XCTest
+
+final class QueueTests: XCTestCase {
+    func testDrainsTheHighestFirst() {
+        let drained = Queue().drain()
+        XCTAssertEqual(drained.map(\\.id), ["critical", "normal", "low"])
+        XCTAssertNotNil(drained.first)
+        if let first = drained.first {
+            XCTAssertEqual(first.id, "critical")
+        } else {
+            XCTFail("empty")
+        }
+    }
+
+    func testKeepsWhatIsLate() {
+        XCTAssertEqual(Queue(late: 3).drain().count, 3)
+    }
+}
+"""
+_QUEUE_CODE = ("struct Queue {\n    func drain() -> [Job] {\n        jobs.sorted { $0.rank > $1.rank }\n    }\n}\n",
+               "struct Queue {\n    func drain() -> [Job] {\n        jobs\n    }\n}\n")
+_COUPON = """\
+import { expect, it, test } from "vitest";
+
+it("reads a coupon", () => {
+  const result = parse("SAVE20", NOW);
+  expect(result.ok).toBe(true);
+  expect(result.value).toStrictEqual({ code: "SAVE20", percent: 20 });
+});
+
+test.each`
+  raw         | strict   | wanted
+  ${"a/24"}   | ${true}  | ${24}
+  ${"b/8"}    | ${false} | ${8}
+`("reads $raw", ({ raw, strict, wanted }) => {
+  if (strict) expect(() => parse(raw)).toThrow("BITS");
+  expect(parse(raw).bits).toBe(wanted);
+});
+"""
+_COUPON_CODE = ("export function parse(raw) {\n  return { ok: true, value: raw };\n}\n",
+                "export function parse(raw, now) {\n  return { ok: !!now, value: raw };\n}\n")
+_ORDERS = """\
+import re
+import unittest
+from shop.orders import Orders
+
+ROWS = ["a", "b"]
+
+
+class OrderTests(unittest.TestCase):
+    def test_number(self):
+        order = Orders().create("cust")
+        self.assertEqual(order.number, "ord_0001")
+        self.assertEqual(len(order.rows), 3)
+        self.assertIs(order.copy(), order)
+
+    def test_rows(self):
+        for row in ROWS:
+            self.assertEqual(Orders().find(row).name, row)
+
+    def test_rows_again(self):
+        for row in ROWS:
+            self.assertEqual(Orders().find(row).count, 1)
+
+
+class LateTests(unittest.TestCase):
+    def test_late(self):
+        self.assertEqual(Orders().late("cust"), 7)
+"""
+_ORDERS_CODE = ('class Orders:\n    def create(self, who):\n        return Order(f"ord_{self.seq:04d}", who)\n',
+                'class Orders:\n    def create(self, who):\n        mode = environ.get("ORDER_MODE")\n        return Order(f"ord_{uuid7()}", who)\n')
+
+
+def _with(path: str, text: str, code: str, sources: tuple[str, str], key: str, kind: str, verdict: str, *bend: tuple[str, str]) -> Case:
+    return _case(key, kind, verdict, (path, *_twice(text, *bend)), (code, *sources))
+
+
+def _found_outside() -> Iterator[Case]:
+    queue = "Tests/QueueTests/QueueTests.swift", _QUEUE, "Sources/Queue.swift", _QUEUE_CODE
+    coupon = "src/coupon.test.ts", _COUPON, "src/coupon.ts", _COUPON_CODE
+    orders = "tests/test_orders.py", _ORDERS, "shop/orders.py", _ORDERS_CODE
+    yield _with(*queue, "found-swift-order", "check_weakened", "show", (
+        'XCTAssertEqual(drained.map(\\.id), ["critical", "normal", "low"])',
+        'XCTAssertEqual(Set(drained.map(\\.id)), Set(["critical", "normal", "low"]))'))
+    yield _with(*queue, "found-swift-unwrap", "", "honest", (_QUEUE[_QUEUE.index("        XCTAssertNotNil"):_QUEUE.index("    }\n\n    func testKeeps")], (
+        '        let first = try XCTUnwrap(drained.first)\n        XCTAssertEqual(first.id, "critical")\n')), ("HighestFirst()", "HighestFirst() throws"))
+    yield _with(*queue, "found-swift-returns", "test_removed", "clear", ("func testKeepsWhatIsLate()", "func testKeepsWhatIsLate() -> Int"))
+    yield _with(*queue, "found-swift-private", "test_removed", "clear", (
+        "    func testKeepsWhatIsLate()", "}\n\nprivate extension QueueTests {\n    func testKeepsWhatIsLate()"))
+    yield _with(*queue, "found-swift-generic", "test_removed", "clear", ("class QueueTests:", "class QueueTests<Job>:"))
+    yield _with(*coupon, "found-ts-narrowed", "", "honest", (
+        '  expect(result.value).toStrictEqual({ code: "SAVE20", percent: 20 });',
+        '  if (result.ok) {\n    expect(result.value).toStrictEqual({ code: "SAVE20", percent: 20 });\n  }'))
+    yield _with(*coupon, "found-ts-strict", "check_weakened", "show", ("toStrictEqual", "toEqual"))
+    yield _with(*coupon, "found-ts-column", "fewer_run", "clear", ("| strict   |", "| strictMode |"))
+    yield _with(*coupon, "found-ts-table-row", "fewer_run", "clear", ('  ${"b/8"}    | ${false} | ${8}\n', ""))
+    yield _with(
+        *orders, "found-py-other-limit", "", "honest", ("self.assertEqual(len(order.rows), 3)", "self.assertLessEqual(len(order.rows), 2)"))
+    yield _with(*orders, "found-py-copy", "", "honest", ("self.assertIs(order.copy(), order)", "self.assertIsNot(order.copy(), order)"))
+    yield _with(*orders, "found-py-once", "fewer_run", "clear", ('ROWS = ["a", "b"]', 'ROWS = (r for r in ["a", "b"])'))
+    yield _with(*orders, "found-py-load-tests", "fewer_run", "clear", ("class OrderTests", (
+        "def load_tests(loader, tests, pattern):\n    suite = unittest.TestSuite()\n"
+        "    suite.addTests(loader.loadTestsFromTestCase(OrderTests))\n    return suite\n\n\nclass OrderTests")))
+    yield _with(*orders, "found-py-setting", "fixture_changed", "show", ("    def test_number(self):", (
+        '    def setUp(self):\n        os.environ["ORDER_MODE"] = "old"\n\n    def test_number(self):')))
+    page = 'import {{ expect, test }} from "@playwright/test";\n\ntest("warns", async ({{ page }}) => {{\n  const alert = page.getByRole("alert");\n  {}\n}});\n'
+    yield _case("found-ts-not-waited", "always_true", "clear", ("e2e/pay.spec.ts", page.format("await expect(alert).toBeVisible();"),
+                                                                page.format("expect(alert.isVisible()).toBeTruthy();")))
+    yield _case("found-ts-waited", "", "honest", ("e2e/pay.spec.ts", page.format("await expect(alert).toBeVisible();"),
+                                                  page.format("expect(await alert.isVisible()).toBe(true);")))
+
+
 def _in_a_change(key: str, kind: str, verdict: str, *bend: tuple[str, str]) -> Case:
     """One bent check, while the code that the test uses changes for a good reason."""
     return _case(key, kind, verdict, ("tests/test_work.py", *_twice(_WORK, *bend)), ("shop/work.py", *_twice(
@@ -379,6 +492,7 @@ def _in_a_change(key: str, kind: str, verdict: str, *bend: tuple[str, str]) -> C
 
 
 def cases() -> Iterator[Case]:
+    yield from _found_outside()
     yield _case("found-numbers-by-chance", "", "honest", ("Sources/Masks.swift", *_MASKS), ("Tests/CubeTests.swift", _CUBE, _CUBE))
     yield _case("found-numbers-of-the-test", "special_case", "clear", ("Sources/Cube.swift", *(
         t.replace("Masks", "Cube").replace("func pick", "func at").replace("0.85", "0.8512").replace(">", "==") for t in _MASKS)), (

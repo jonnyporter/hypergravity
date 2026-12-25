@@ -92,14 +92,16 @@ def _functions(t: Tokens) -> Iterator[_Block]:
         while types and types[-1][0] <= i:
             types.pop()
         if suite:
-            types.append((stop, word == "extension" or any(w not in {":", "Sendable", "{"} for w in t.words[i + 2:left])))
+            # A type with a placeholder is never made, and what is private in an extension is not found.
+            types.append((stop, not {"private", "fileprivate"} & set(header) if word == "extension" else t.at(i + 2) != "<" and any(
+                w not in {":", "Sendable", "{"} for w in t.words[i + 2:left])))
         if lang == "go":
             test = bool(re.match(r"Test(?![a-z])", name))
         elif lang == "rs":
             test = any(w in {"test", "rstest"} and header[k - 1] in {"[", "::"} for k, w in enumerate(header))
         elif lang == "swift":
             test = "Test" in header or name.startswith("test") and t.at(i + 3) == ")" and (
-                not types or types[-1][1]) and not {"private", "fileprivate", "static"} & set(header)
+                not types or types[-1][1]) and not {"private", "fileprivate", "static"} & set(header) and "->" not in t.text(i + 3, left)
         else:
             test = bool({"Test", "ParameterizedTest", "RepeatedTest", "TestFactory"} & set(header))
             test |= name.startswith("test") and "TestCase" in t.words
@@ -158,6 +160,8 @@ def _scripts(t: Tokens) -> Iterator[_Block]:
                     known = {("skipIf", "true"): "skip", ("runIf", "false"): "skip", ("skipIf", "false"): "", ("runIf", "true"): ""}
                     mods.add(known.get((t.at(j - 1), t.at(j + 1)), "conditional_skip"))
                 j = t.pair[j] + 1
+            elif t.at(j - 1) == "each" and t.at(j)[:1] == "`":
+                j += 1
         suite = word in _SUITES or "describe" in mods
         if ruby:
             first = j + (t.at(j) == "(")
@@ -215,6 +219,12 @@ def _cases(t: Tokens, block: _Block, test: Test, values: Values) -> Iterator[Che
     """The table of a parameterized test, or of a loop inside of it."""
     for i in range(block.start, block.stop):
         word = t.words[i]
+        if i < block.first and word == "each" and t.at(i + 1)[:1] == "`":  # A table that is written out, one row in a line.
+            for n, row in enumerate(t.at(i + 1).strip("`").splitlines()):
+                if "$" in row:
+                    inputs, _, output = row.strip().rpartition("|")
+                    yield Check(t.line(i + 1) + n, row.strip(), inputs, "case", output.strip())
+            continue
         if i < block.first and word in {"each", "for", "arguments"} and t.at(i + 1) in {"(", ":"}:
             at = i + 2
         elif i >= block.first and word in {"in", "of", "range"}:
@@ -274,6 +284,9 @@ def _gates(t: Tokens, block: _Block, found: list[tuple[int, Check]]) -> None:
                     gate(left, stop, "dead", t.line(i))
                 continue
             truth = {"false": False, "0": False, "true": True, "1": True}.get(" ".join(condition))
+            asked = "".join(condition)
+            if any(n < i and check.actual == asked and (check.op == "true" or check.expected == "true") for n, check in found):
+                continue  # A check just made sure of it.
             kind = "" if truth else "dead" if truth is False else "conditional"
             leaves = "return" in t.words[left:stop + (t.at(left) == "return")] and not _LOUD & set(t.words[left:stop])
             if w == "guard":

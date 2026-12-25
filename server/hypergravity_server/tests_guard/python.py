@@ -488,7 +488,9 @@ def read(source: str) -> Suite:
             test.checks.extend(rows(node))
             test.origin = _Body(test, suite).origin(node)
         suite.tables[name] = node
-        suite.helpers[name] = Test(name, stmt.lineno, "\n".join(lines[stmt.lineno - 1:stmt.end_lineno]), {}, True, scope, fill)
+        once = isinstance(node, ast.GeneratorExp) or isinstance(node, ast.Call) and _name(node) in {"iter", "filter", "map", "zip"}
+        suite.helpers[name] = Test(name, stmt.lineno, "\n".join(lines[stmt.lineno - 1:stmt.end_lineno]),
+                                   {"once": stmt.lineno} if once else {}, True, scope, fill)
 
     def group(body: list[ast.stmt], scope: str, flags: dict[str, int], collected: bool) -> None:
         flags = flags.copy()

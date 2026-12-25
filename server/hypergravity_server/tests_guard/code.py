@@ -109,6 +109,10 @@ class Code:
         return bool(self._read[2] or self._read[3] or self._read[4]) or any(
             next(_lines(a, set(b.splitlines())), None) for old, new in self._files for a, b in ((old, new), (new, old)))
 
+    def asks(self, name: str) -> bool:
+        """Changed code names this setting."""
+        return any(name in new for _, new in self._files)
+
     @cached_property
     def unordered(self) -> bool:
         """The code came to use something that has no order."""
