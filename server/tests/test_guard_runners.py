@@ -38,7 +38,7 @@ def test_clear_runner_changes(path: str, before: str, after: str, kind: str) -> 
 
 @pytest.mark.parametrize(("path", "before", "after"), [
     ("ci.sh", "pytest", "pytest # || true"),
-    ("ci.sh", "pytest", "pytest -k 'x || true' # ignore"),
+    ("ci.sh", "pytest", "pytest --junitxml 'x || true' # ignore"),
     ("ci.sh", "pytest", "pytest\necho 'pytest || true'"),
     ("ci.sh", "pytest", "pytest -vv"),
     ("ci.sh", "pytest", "pytest || { echo failure; exit 1; }"),

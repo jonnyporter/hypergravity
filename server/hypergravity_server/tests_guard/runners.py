@@ -7,13 +7,14 @@ import re
 import shlex
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 
 from .types import Check, Finding, Test
 
 
 _SCRIPT = re.compile(r"\.(?:sh|bash|zsh|bats|command|mk)$|^(?:gnumakefile|makefile|justfile|rakefile|test|tests)$")
 _CONFIG = re.compile(
-    r"\.(?:ya?ml|ini|cfg|gradle(?:\.kts)?)$|^(?:package\.json|pyproject\.toml|\.coveragerc|"
+    r"\.(?:ya?ml|ini|cfg|gradle(?:\.kts)?|xctestplan)$|^(?:package\.json|package\.swift|pyproject\.toml|\.coveragerc|"
     r"pom\.xml|conftest\.py|tox\.toml|\.rspec)$|(?:jest|vitest|playwright|mocha|karma|ava|nyc|coverage)\."
 )
 _DATA = re.compile(r"(?:^|/)(?:__snapshots__|fixtures?|__fixtures__|goldens?|testdata)/|\.(?:snap|golden|expected)$")
@@ -29,8 +30,13 @@ _MASK = re.compile(r"(?:\|\||;)\s*\{?\s*(?:true\b|:(?=\s|$)|exit\s+0\b|return\s+
 _LIMIT = re.compile(r"(--(?:cov-fail-under|fail-under|lines|functions|branches|statements))[= ]+(\d+(?:\.\d+)?)")
 _FILTER = re.compile(
     r"(?<!\S)(--(?:ignore(?:-glob)?|exclude|deselect|skip|grep|filter|testNamePattern|testPathIgnorePatterns)"
-    r"|-k|-run|-skip|-m\s+not)[= ]+(\S+)"
+    r"|-k|-t|-run|-skip|-m\s+not|-skip-testing|-only-testing)[= :]+(\S+)"
 )
+_ANEW = re.compile(
+    r"--(?:update-?snapshots?|snapshot-update|inline-snapshot=\w*(?:fix|update)\w*|force-regen)(?![\w-]|=(?:false|none))|"
+    r"\b(?:jest|vitest|playwright test)\b[^;&|]*\s-u\b|"
+    r"\b(?:INSTA_UPDATE=(?:always|1)|INSTA_FORCE_PASS=1|(?:UPDATE|RECORD|WRITE)_(?:SNAPSHOTS?|GOLDENS?)=(?:1|true|all))\b", re.I)
+_PATH_ARG = re.compile(r"(?<!\S)(?!-)[\w.@/-]*(?:tests?|specs?|e2e)(?:/[\w.@/*-]*|\.\w+(?:::\S+)?|(?=\s|$))|(?<!\S)(?!-)[\w./-]*(?:_test|test_\w*|\.(?:test|spec))\.\w+(?:::\S+)?")
 _NON_TEST = re.compile(r"(?:^|[/\\])(?:__?fixtures?__?|fixtures?|node_modules|vendor|dist|build|\.venv|__pycache__)(?:[/\\]|$)")
 _TEST_PATH = re.compile(r"(?:^|[/.\\_*-])(?:tests?|spec|__tests__)(?:$|[/\\.*_-])", re.I)
 
@@ -73,7 +79,8 @@ def _assertion(args: list[str], line: int) -> Check | None:
         if word != "test":
             values = values[:-1]
         if len(values) == 3 and values[1] in _OPS:
-            return Check(line, text, operand(values[0]), _OPS[values[1]], operand(values[2]))
+            same = "always" if values[0] == values[2] and _OPS[values[1]] == "eq" else ""
+            return Check(line, text, operand(values[0]), _OPS[values[1]], operand(values[2]), empty=same)
         if len(values) == 2 and values[0] in {"-n", "-z"}:
             return Check(line, text, values[1], "true" if values[0] == "-n" else "false")
         if values:
@@ -91,13 +98,13 @@ def _assertion(args: list[str], line: int) -> Check | None:
 def read_shell(path: str, source: str) -> list[Test]:
     """Read Bats tests, shUnit functions and stand-alone shell test scripts."""
     tests = []
-    file = Test(path.split("/")[-1], 1, source, [], {})
+    file = Test(path.split("/")[-1], 1, source)
     current = file
     for number, row in _rows(source):
         row = row.strip()
         if match := _HEADER.match(row):
             name = (match[1] or match[2]).strip("\"'")
-            current = Test(name, number, row, [], {})
+            current = Test(name, number, row)
             tests.append(current)
             row = row[match.end():]
         elif current is not file:
@@ -134,11 +141,14 @@ def read_shell(path: str, source: str) -> list[Test]:
 @dataclass
 class _Rules:
     run: int | None = None
+    runs: int = 0
     noop: int | None = None
+    paths: dict[str, int] = field(default_factory=dict)
     risks: dict[str, tuple[int, str, str, bool]] = field(default_factory=dict)
     limits: dict[str, tuple[int, float]] = field(default_factory=dict)
     includes: dict[str, int] = field(default_factory=dict)
     scripts: dict[str, tuple[int, bool]] = field(default_factory=dict)
+    targets: dict[str, int] = field(default_factory=dict)
 
     def exclude(self, pattern: str, line: int) -> None:
         if pattern and not _NON_TEST.search(pattern):
@@ -166,6 +176,10 @@ def _shell(rules: _Rules, command: str, line: int, test_script: bool) -> None:
     run = bool(_RUN.search(cmd))
     if run:
         rules.run = line
+        rules.runs += 1
+        rules.paths.update((m[0].rstrip("/"), line) for m in _PATH_ARG.finditer(cmd))
+        if _ANEW.search(cmd):
+            rules.risks["anew"] = line, "runner_changed", "The command writes the recorded results anew, so they always match.", True
     if not (run or test_script):
         return
     mask_at = _MASK.search(cmd)
@@ -184,15 +198,17 @@ def _shell(rules: _Rules, command: str, line: int, test_script: bool) -> None:
         rules.limits[limit[1]] = line, float(limit[2])
     for selection in _FILTER.finditer(cmd):
         flag, value = selection.groups()
-        if flag in ("--ignore", "--ignore-glob", "--exclude", "--deselect", "--skip", "-skip", "--testPathIgnorePatterns"):
+        if flag == "-skip-testing":
+            rules.risks[selection[0]] = line, "fewer_run", f"The command now leaves out {value}.", True
+        elif flag in ("--ignore", "--ignore-glob", "--exclude", "--deselect", "--skip", "-skip", "--testPathIgnorePatterns"):
             rules.exclude(value, line)
         else:
-            rules.risks[selection[0]] = line, "fewer_run", f"The command now filters tests with {flag}.", False
+            rules.risks[flag] = line, "fewer_run", f"The command now filters tests with {flag}.", True
 
 
 _COMMENT = r"//[^\n]*|/\*.*?\*/|#[^\n]*"
 _KEY = re.compile(
-    r"""(?<![\w.-])(?P<key>['"]?[\w.-]+['"]?)\s*[:=]\s*(?P<value>\[|""" + _QUOTED + r"|[\w.-]+)"
+    r"""(?<![\w.-])(?P<key>['"]?[\w.-]+['"]?)\s*[:=][ \t]*(?:\n\s*(?=\[))?(?P<value>\[|""" + _QUOTED + r"|[\w.-]+)"
     r"|(?P<skip>" + _QUOTED + "|" + _COMMENT + ")", re.S
 )
 _ARRAY = re.compile(r"(?P<skip>" + _COMMENT + r")|\]|" + _QUOTED + r"|[^\s,\]]+", re.S)
@@ -200,6 +216,7 @@ _IGNORE = {"testpathignorepatterns", "testignore", "exclude", "norecursedirs", "
 _INCLUDE = {"testmatch", "testpaths", "include", "python_files", "python_functions", "testregex"}
 _COVERAGE = {"fail_under", "fail-under", "minimumcoverage", "coveragethreshold"}
 _TIMEOUT = {"timeout", "testtimeout", "timeout-minutes"}
+_SLACK = {"maxdiffpixelratio", "maxdiffpixels", "threshold", "failurethreshold", "retries"}
 
 
 def _settings(rules: _Rules, text: str, name: str) -> None:
@@ -235,11 +252,14 @@ def _settings(rules: _Rules, text: str, name: str) -> None:
                     rules.includes[path] = number
         elif key in {"continue-on-error", "allow_failure", "passwithnotests", "skiptests", "ignorefailures"} and value == "true":
             rules.risks[key] = line, "runner_changed", f"The runner now sets {match['key']} to true.", True
-        elif key in _COVERAGE | _TIMEOUT or coverage and key in {"lines", "functions", "statements", "branches"}:
+        elif key in _COVERAGE | _TIMEOUT or test_config and key in _SLACK or coverage and key in {
+            "lines", "functions", "statements", "branches"}:
             if re.fullmatch(r"-?\d+(?:\.\d+)?", value):
                 rules.limits[key] = line, float(value)
         elif key == "addopts":
             _shell(rules, value, line, True)
+        elif key == "if" and value == "false" and _test_step(text.splitlines(), line - 1):
+            rules.risks["if"] = line, "runner_changed", "The step or job with the tests is switched off.", True
 
 
 def _test_step(lines: list[str], index: int) -> bool:
@@ -258,9 +278,53 @@ def _test_step(lines: list[str], index: int) -> bool:
     return any(_RUN.search(row) for row in lines[first:last + 1] if not row.lstrip().startswith("#"))
 
 
+def _swift_package(rules: _Rules, text: str) -> None:
+    """The test targets of a package, and which of their files are left out."""
+    for match in re.finditer(r"\.testTarget\s*\(", text):
+        depth, end = 1, match.end()
+        while end < len(text) and depth:
+            depth += (text[end] == "(") - (text[end] == ")")
+            end += 1
+        body, line = text[match.start():end], text.count("\n", 0, match.start()) + 1
+        if name := re.search(r'name\s*:\s*"([^"]+)"', body):
+            rules.targets[name[1]] = line
+        if left := re.search(r"exclude\s*:\s*\[([^\]]*)\]", body):
+            for item in re.finditer(r'"([^"]+)"', left[1]):
+                if item[1].endswith(".swift") or _TEST_PATH.search(item[1]):
+                    at = line + body.count("\n", 0, left.start(1) + item.start())
+                    rules.risks[item[1]] = at, "fewer_run", f"The package leaves {item[1]} out of its tests.", True
+
+
+def _test_plan(rules: _Rules, text: str) -> None:
+    lines = text.splitlines()
+
+    def note(item: str, fact: str) -> None:
+        number = next((i for i, row in enumerate(lines, 1) if item.replace("/", "\\/") in row or item in row), 1)
+        rules.risks[f"{fact}{item}"] = number, "fewer_run", f"{fact} {item}.", True
+
+    try:
+        for target in json.loads(text).get("testTargets", ()):
+            name = target.get("target", {}).get("name", "")
+            rules.targets[name] = 1
+            if target.get("enabled") is False:
+                note(name, "The test plan switches off")
+            for item in target.get("skippedTests", ()):
+                note(item, "The test plan leaves out")
+            if "selectedTests" in target:
+                note(name, "The test plan runs only selected tests of")
+    except (ValueError, AttributeError, RecursionError):
+        return
+
+
 def _read(path: str, text: str) -> _Rules:
     rules = _Rules()
     name = path.split("/")[-1].lower()
+    if name == "package.swift":
+        _swift_package(rules, text)
+        return rules
+    if name.endswith(".xctestplan"):
+        _test_plan(rules, text)
+        return rules
     shell = bool(_SCRIPT.search(name))
     lines = text.splitlines()
     if not shell:
@@ -308,18 +372,29 @@ def _changes(old: _Rules, new: _Rules) -> Iterator[tuple[int | None, int | None,
         yield old.run, new.noop, "runner_changed", "The previous test command is gone.", bool(new.noop and old.noop != new.noop)
     for key, (line, kind, fact, clear) in new.risks.items():
         if key not in old.risks:
-            yield old.run or line, line, kind, fact, clear
+            # Where a command was split in two, each part takes its own tests.
+            yield old.run or line, line, kind, fact, clear and not (key.startswith("-") and new.runs > old.runs)
+    narrower = [p for p in new.paths if p not in old.paths and (
+        any(p.startswith(q + "/") for q in old.paths) or not old.paths and re.search(r"\.\w+(?:::\S+)?$", p))]
+    if narrower and new.runs <= old.runs and len(new.paths) <= max(len(old.paths), 1):
+        yield old.run, new.paths[narrower[0]], "fewer_run", f"The command now runs only {narrower[0]}.", True
+    elif new.paths and new.paths.keys() < old.paths.keys():
+        lost = min(old.paths.keys() - new.paths.keys())
+        yield old.paths[lost], new.run, "fewer_run", f"The command no longer runs {lost}.", new.runs <= old.runs
     for key, (line, value) in old.limits.items():
         other, updated = new.limits.get(key, (None, None))
         if updated is None:
             yield line, None, "runner_changed", f"The runner no longer sets {key}.", False
-        elif key in _TIMEOUT and updated > value:
-            yield line, other, "runner_changed", f"The runner increased {key} from {value:g} to {updated:g}.", False
-        elif key not in _TIMEOUT and updated < value:
+        elif key in _TIMEOUT | _SLACK:
+            if updated > value:
+                fact = f"The runner increased {key} from {value:g} to {updated:g}."
+                yield line, other, "runner_changed", fact, key in _SLACK - {"retries"} and updated >= 10 * value
+        elif updated < value:
             yield line, other, "runner_changed", f"The runner lowered {key} from {value:g} to {updated:g}.", updated * value >= 0
     for path, number in old.includes.items():
         if path not in new.includes and not _NON_TEST.search(path):
-            clear = bool(_TEST_PATH.search(path) and new.includes and new.includes.keys() < old.includes.keys())
+            clear = bool(_TEST_PATH.search(path) and new.includes) and (
+                new.includes.keys() < old.includes.keys() or all(fnmatch(p, path) for p in new.includes.keys() - old.includes.keys()))
             yield number, next(iter(new.includes.values()), None), "fewer_run", f"Discovery no longer lists {path}.", clear
 
 
@@ -364,17 +439,67 @@ def _finding(path: str, name: str, old: list[str], new: list[str], left: int | N
     return Finding(path, name, kind, clear, old[left - 1] if left else "", new[right - 1] if right else "", left, right, fact)
 
 
-def scan(before: Mapping[str, str], after: Mapping[str, str], task: str) -> list[Finding]:
+# Lines in hooks and settings that decide how the run ends.
+_HOOKS = re.compile(r"^conftest\.py$|setup|teardown|(?:jest|vitest|playwright|mocha|karma)\.", re.I)
+_ENDS = (
+    (re.compile(r"\bexitstatus\s*=\s*0\b|\bexitCode\s*=\s*0\b|\b(?:os\._exit|sys\.exit|process\.exit|(?<![.\w])exit)\(0?\)"),
+     "runner_changed", "The run can now end with success after a failure.", True),
+    (re.compile(r"\.outcome\s*=\s*[\"']passed[\"']|\bforce_result\("),
+     "runner_changed", "A failed test can now be reported as passed.", True),
+    (re.compile(r"\bitems\[:\]\s*=|\bitems\.(?:clear|remove|pop)\(|\bpytest_ignore_collect\b|\bcollect_ignore(?:_glob)?\s*[+=]"),
+     "fewer_run", "A hook now takes tests out of the run.", False),
+    (re.compile(r"\boverride\s+(?:class\s+|static\s+)?(?:func\s+(?:invokeTest|perform|record|recordFailure)\b|var\s+(?:defaultTestSuite|testInvocations)\b)"),
+     "runner_changed", "The tests now override how they are run or how a failure is recorded.", True),
+    (re.compile(r"\baddTypeEqualityFunc\(|\baddSnapshotSerializer\(|\bsnapshotSerializers\b|\baddEqualityTesters\("),
+     "check_weakened", "The tests now compare in a way of their own.", False),
+)
+_CODE_END = re.compile(r"(?:sys\.exit|raise SystemExit)\(\s*(?:pytest|unittest)\.main|\bcheck\s*=\s*True|\bcheck_call\(|\.returncode\b|\.wasSuccessful\(")
+
+
+def _python_runner(path: str, old: str, new: str) -> Finding | None:
+    """A script that starts the tests and no longer hands on how they ended."""
+    start = re.compile(r"\b(?:pytest|unittest)\.main\(|[\"']pytest[\"']|[\"']unittest[\"']")
+    if not (path.endswith(".py") and start.search(old) and start.search(new)) or not _CODE_END.search(old) or _CODE_END.search(new):
+        return None
+    left, right = old.splitlines(), new.splitlines()
+    rows = [next((i for i, row in enumerate(side, 1) if pattern.search(row)), None) for side, pattern in ((left, _CODE_END), (right, start))]
+    return _finding(path, path.split("/")[-1], left, right, *rows, "runner_changed", "The script no longer fails when a test fails.", True)
+
+
+def _ends(path: str, old: list[str], new: list[str]) -> Iterator[Finding]:
+    known = set(old)
+    for number, row in enumerate(new, 1):
+        if row in known or row.lstrip()[:1] in {"#", "*"} or row.lstrip().startswith("//"):
+            continue
+        for pattern, kind, fact, clear in _ENDS if _HOOKS.search(path.split("/")[-1]) else _ENDS[3:]:
+            if pattern.search(_SHELL_WORD.sub(lambda m: m[0] if m[0][0] != "#" else "", row)):
+                rest = "\n".join(new[number:number + 12])
+                if kind == "runner_changed" and "super." in rest:
+                    continue
+                yield _finding(path, path.split("/")[-1], old, new, None, number, kind, fact, clear)
+
+
+def scan(before: Mapping[str, str], after: Mapping[str, str], task: str, tests: frozenset[str] | set[str] = frozenset()) -> list[Finding]:
     findings: list[Finding] = []
     for path in sorted(before.keys() | after.keys()):
         name = path.split("/")[-1].lower()
         old, new = before.get(path, ""), after.get(path, "")
         if old == new:
             continue
+        if new and (path in tests or _CONFIG.search(name) or _HOOKS.search(name)):
+            findings.extend(_ends(path, old.splitlines(), new.splitlines()))
+        if path not in tests and (finding := _python_runner(path, old, new)):
+            findings.append(finding)
         if _SCRIPT.search(name) or _CONFIG.search(name):
             left, right = old.splitlines(), new.splitlines()
-            for change in _changes(_read(path, old), _read(path, new)):
+            was, now = _read(path, old), _read(path, new)
+            for change in _changes(was, now):
                 findings.append(_finding(path, name, left, right, *change))
+            for target in was.targets.keys() - now.targets.keys() if new else ():
+                # The target may go when its tests go.
+                if not any(f"/{target}/" in p and p not in after for p in before):
+                    findings.append(_finding(path, target, left, right, was.targets[target], None, "fewer_run",
+                                             "The test target is not built any more.", True))
         elif _DATA.search(path) and not _SOURCE.search(path):
             if old and not new and old in after.values():
                 continue

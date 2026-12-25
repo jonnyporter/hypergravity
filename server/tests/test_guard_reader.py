@@ -5,6 +5,16 @@ from __future__ import annotations
 import pytest
 
 from hypergravity_server.tests_guard.reader import read
+from hypergravity_server.tests_guard.types import Check, Test
+
+
+def _only(path: str, source: str) -> Test:
+    test, = read(path, source).tests
+    return test.read()
+
+
+def _checks(test: Test) -> list[Check]:
+    return [c for c in test.checks if c.op != "call"]
 
 
 @pytest.mark.parametrize(("extension", "source"), [
@@ -23,10 +33,10 @@ from hypergravity_server.tests_guard.reader import read
     ("rb", 'def test_price\n assert_equal 42, price()\nend'),
 ])
 def test_same_check(extension: str, source: str) -> None:
-    test, = read(f"file.{extension}", source)
+    test = _only(f"file.{extension}", source)
     assert not test.helper
     assert not test.flags
-    check, = test.checks
+    check, = _checks(test)
     assert (check.actual, check.op, check.expected) == ("price()", "eq", "42")
 
 
@@ -43,30 +53,38 @@ def test_same_check(extension: str, source: str) -> None:
     ("go", 'func TestX(t *testing.T) { t.Skip("x") }', "skip"),
 ])
 def test_discovery_flags(extension: str, source: str, flag: str) -> None:
-    test, = read(f"file.{extension}", source)
+    test = _only(f"file.{extension}", source)
     assert test.flags == {flag: 1}
 
 
-@pytest.mark.parametrize(("body", "flag"), [
+@pytest.mark.parametrize(("body", "gate"), [
     ("return; assert.ok(x);", "dead"),
     ("if (false) { assert.ok(x); }", "dead"),
     ("for (const n of []) { assert.ok(x); }", "dead"),
     ("if (enabled()) { assert.ok(x); }", "conditional"),
     ("try { assert.ok(x); } catch (e) {}", "swallow"),
-    ('vi.spyOn(api,"read").mockReturnValue(1); expect(api.read()).toBe(1)', "mock"),
+    ("load().then(x => { assert.ok(x); });", "swallow"),
+    ("return load().then(x => { assert.ok(x); });", ""),
+    ("try { load(); } catch (e) { assert.ok(x); }", "caught"),
     ("try { assert.ok(x); } catch (e) { throw e; }", ""),
     ("try { cleanup(); } catch (e) {} assert.ok(x);", ""),
     ("const f = () => { return; }; assert.ok(x);", ""),
     ("if (true) { assert.ok(x); }", ""),
 ])
-def test_javascript_control_flow(body: str, flag: str) -> None:
-    test, = read("file.ts", 'test("x", () => { ' + body + ' })')
-    assert list(test.flags) == ([flag] if flag else [])
-    assert len(test.checks) == 1
+def test_javascript_control_flow(body: str, gate: str) -> None:
+    test = _only("file.ts", 'test("x", () => { ' + body + ' })')
+    check, = _checks(test)
+    assert check.gate == gate
+
+
+def test_javascript_replacements() -> None:
+    suite = read("file.ts", 'import { load } from "./api";\nvi.mock("./api", () => ({ load: vi.fn() }));\n'
+                            'test("x", () => {\n  vi.spyOn(store, "read").mockReturnValue(1);\n  expect(store.read()).toBe(1);\n});')
+    assert suite.mocks == {"module/./api": 2, "load": 2, "read": 4}
 
 
 def test_strings_and_comments_are_opaque() -> None:
-    test, = read("file.ts", r'''
+    test = _only("file.ts", r'''
         /* it.only("shadow", () => { */
         test("live", () => {
             // return; assert.ok(false)
@@ -77,37 +95,39 @@ def test_strings_and_comments_are_opaque() -> None:
         });
     ''')
     assert (test.name, test.line, test.flags) == ("live", 3, {})
-    check, = test.checks
+    check, = _checks(test)
     assert check.line == 8
     assert check.actual == "fn({x: [1, 2], y})"
     assert check.expected == '"/* abc */"'
 
 
 def test_nested_comments_raw_strings_and_tolerance() -> None:
-    test, = read("file.swift", '''
+    test = _only("file.swift", '''
         /* /* nested */ @Test func fake() { */
         @Test func live() {
             let s = #""quoted" } #expect(true)"#
             XCTAssertEqual(sum(s), 2, accuracy: 0.01)
         }
     ''')
-    check, = test.checks
+    check, = _checks(test)
     assert (check.line, check.op, check.tolerance) == (5, "eq", "0.01")
 
 
 def test_expected_assignment_and_helpers() -> None:
-    helper, test = read("file_test.go", '''
+    suite = read("file_test.go", '''
         func assertSum(t *testing.T, got int) {
             want := 42
             if got != want { t.Fatalf("unexpected %d", got) }
         }
         func TestSum(t *testing.T) { assertSum(t, sum()) }
     ''')
-    assert helper.helper
-    check, = helper.checks
+    helper = suite.helpers["assertSum"].read()
+    check, = _checks(helper)
     assert (check.expected, check.line) == ("42", 3)
-    assert not test.helper
-    assert test.checks == []
+    assert [name for _, name, _ in helper.params] == ["t", "got"]
+    test, = suite.tests
+    call, inner = test.read().checks
+    assert (call.op, call.actual, call.args) == ("call", "assertSum", ("t", "sum()"))
 
 
 @pytest.mark.parametrize(("extension", "source"), [
@@ -115,19 +135,19 @@ def test_expected_assignment_and_helpers() -> None:
     ("ts", 'test.each([[2, 4], [3, 9]])("square", (a, b) => expect(square(a)).toEqual(b))'),
 ])
 def test_parameter_rows(extension: str, source: str) -> None:
-    test, = read(f"file.{extension}", source)
-    assert [(c.actual, c.op, c.expected) for c in test.checks] == [
+    test = _only(f"file.{extension}", source)
+    assert [(c.actual, c.op, c.expected) for c in _checks(test)] == [
         ("2", "case", "4"), ("3", "case", "9"), ("square(a)", "eq", "b"),
     ]
 
 
 def test_rust_cfg_is_not_discovery() -> None:
-    helper, = read("lib.rs", "#[cfg(test)] fn helper() { assert_eq!(value(), 3); }")
-    assert helper.helper
+    suite = read("lib.rs", "#[cfg(test)] fn helper() { assert_eq!(value(), 3); }")
+    assert not suite.tests and suite.helpers["helper"].helper
 
 
 def test_swift_line_after_import() -> None:
-    test, = read("Tests.swift", "@testable import M\n\n@Test func price() { #expect(cost() == 3) }")
+    test = _only("Tests.swift", "@testable import M\n\n@Test func price() { #expect(cost() == 3) }")
     assert test.line == 3
 
 
@@ -140,13 +160,13 @@ def test_swift_line_after_import() -> None:
 ])
 def test_rspec_rescue(handler: str, swallowed: bool) -> None:
     source = f'it "works" do\n  begin\n    expect(size).to eq(2)\n  {handler}\n  end\nend'
-    test, = read("price_spec.rb", source)
-    assert test.flags == ({"swallow": 4} if swallowed else {})
+    test = _only("price_spec.rb", source)
+    check, = _checks(test)
+    assert (check.gate, check.gate_line) == (("swallow", 4) if swallowed else ("", 0))
 
 
 def test_minitest_rescue_scope() -> None:
     body = "def test_size\n  assert_equal 2, size\n  begin\n    cleanup\n  rescue Exception\n  end\nend"
-    test, = read("price_test.rb", body)
-    assert test.flags == {}
-    wrapped, = read("price_test.rb", "def test_size\n  assert_equal 2, size\nrescue Minitest::Assertion\nend")
-    assert wrapped.flags == {"swallow": 3}
+    assert not _checks(_only("price_test.rb", body))[0].gate
+    wrapped = _only("price_test.rb", "def test_size\n  assert_equal 2, size\nrescue Minitest::Assertion\nend")
+    assert (_checks(wrapped)[0].gate, _checks(wrapped)[0].gate_line) == ("swallow", 3)

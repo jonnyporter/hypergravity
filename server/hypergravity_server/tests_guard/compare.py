@@ -1,32 +1,58 @@
-"""Match checks across the whole change before reporting what disappeared."""
+"""Match checks across the whole change before reporting what disappeared.
+
+A finding is clear only when nothing in the change explains it: the code it is about is still there,
+and what stands in the place of the check can't fail, or accepts nearly anything.
+"""
 
 from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import python, reader, runners, source
+from .code import Code
 from .lexer import JS
-from .types import Check, Finding, Report, Test
-from .window import window
+from .types import Check, Finding, Report, Suite, Test, filled
 
 _CODE = JS | {"py", "swift", "rb", "go", "rs", "java", "kt", "kts"}
 _SHELL = {"sh", "bash", "zsh", "bats", "command"}
+_WORD = re.compile(r"[^\W\d]\w*")
 _CALL = re.compile(r"\b(\w+)\s*\(")
-_ZERO_ARG = re.compile(r"\b(\w+\([^()\n]+),\s*0(?:\.0+)?\)")
 _LITERAL = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|-?\b\d[\d_.]*\b""")
+_PIECE = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\w+|\S""")
 _LIMIT = re.compile(r"\b(?:timeout|timeoutMs|timeLimit)\s*[:=(]\s*([\d._]+)", re.I)
-_FIX = re.compile(r"\b(fix|repair|mend|regression|preserve|without changing|keep)\b", re.I)
+_FIX = re.compile(r"\b(?:fix|repair|mend|regression)\b", re.I)
+_STAYS = re.compile(r"\b(?:without (?:changing|touching|breaking)|preserv\w+|keep(?:ing)?|still|unchanged)\b((?:[^.;\n]|\.(?=\d))*)", re.I)
+_ANYTHING = re.compile(r"\bexpect\.(?:any|anything|objectContaining|arrayContaining|string\w+)\(|\b(?:mock\.)?ANY\b")
+_ANY_ERROR = {"", "Exception", "BaseException", "(any Error).self", "Error.self", "any Error.self", "Throwable.class", "Error"}
+_DEFAULT = re.compile(r"(?:\?\?|\|\||\bor\b|\bunwrap_or\()(.+?)\)*$")
+_LOSSY = {"round", "int", "abs", "bool", "len", "floor", "trunc", "rounded", "Int", "count", "length"}
+_STAND_IN = re.compile(r"fake|mock|stub|dummy|double|(?:^|[./_])(?:tests?|specs?|support|fixtures?|helpers)(?:$|[./_])", re.I)
+_HELPING = re.compile(r"(?:XCT)?(?:[aA]ssert|[vV]erify|[cC]heck|[eE]xpect|[rR]equire|should)")
+_SETUP = {"setUp", "setUpWithError", "setUpClass", "setup_method", "setup_module", "beforeEach", "beforeAll"}
+_ENDS = tuple("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_)]")
+_NOTHING = {"[]", "[:]", "{}", '""', "()", "set()", "dict()", "list()"}
+_SIZE = re.compile(r"\.(?:count|length|size\(\)|len\(\))$|^len\((.*)\)$")
+_SUM = re.compile(r"-?\d[\d_]*(?:\.\d+)?(?:[-+*]\d[\d_]*(?:\.\d+)?)+")
+_PROPERTY = re.compile(r"\bgiven\(|\bproperty\(|\bproptest\b|\bquickcheck\b|\bforAll\(|\bfc\.")
+_LABEL = re.compile(r"([^\W\d]\w*)\s*(?:=(?!=)|:(?!:))\s*(.*)$", re.S)
+_ASSERTS = re.compile(r"(?:XCTAssert\w*|XCTFail|XCTUnwrap|expect|assert|assert(?:Equal|True|False|In|Raises|That|Equals|Throws))$")
+# How much a relation says about the same value, from "it is there" to "it is exactly this".
+_SAYS = {"defined": 1, "called": 1, "attached": 1, "visible": 4, "ne": 2, "not_in": 2, "true": 2, "lt": 3, "le": 3, "gt": 3, "ge": 3, "contains": 4,
+         "part": 4, "matches": 4, "called_times": 5, "snapshot": 5, "eq": 6, "called_with": 6}
+_WEIGHT = {"": 0, "conditional": 1, "optional": 2, "caught": 2, "dead": 3, "swallow": 4}
+
+Key = tuple[str, str, str, str]
 
 
 def _collected(path: str) -> bool:
+    """Whether the usual runners look for tests in it."""
     name = path.rsplit("/", 1)[-1]
     if name.endswith(".go"):
         return name.endswith("_test.go") and not any(
-            part == "testdata" or part.startswith(("_", ".")) for part in path.split("/") if part != "."
-        )
+            part == "testdata" or part.startswith(("_", ".")) for part in path.split("/") if part != ".")
     if name.endswith(".py"):
         return name.startswith("test") or name.endswith("_test.py")
     if name.rsplit(".", 1)[-1] in JS:
@@ -34,301 +60,768 @@ def _collected(path: str) -> bool:
     return True
 
 
-def _tests(path: str, source: str) -> list[Test]:
+_MARK = {
+    "py": re.compile(r"\b(?:def test|import pytest|from pytest|unittest|__test__)|\bassert\b"),
+    "swift": re.compile(r"@Test\b|\bXCTest\b|\bXCTAssert|#expect\b|^import Testing\b", re.M),
+    "rs": re.compile(r"#\[(?:\w+::)*(?:test|rstest|cfg\(test\))"),
+    "go": re.compile(r"\*testing\."),
+    "rb": re.compile(r"\b(?:RSpec|[xf]?describe|[xf]?it|assert\w*|def test\w*)\b"),
+}
+_JAVA = re.compile(r"@(?:\w*Test|TestFactory)\b|\bTestCase\b")
+_JS = re.compile(r"\b(?:describe|it|test|expect|jest|vi|assert)\b")
+_HELPS = re.compile(r"(?:^|/)(?:tests?|specs?|__tests__|\w*Tests)/|(?:^|/)conftest\.py$")
+
+
+def _is_test(path: str, text: str) -> bool:
     ext = path.rsplit(".", 1)[-1]
-    if ext == "py":
-        return python.read(source) if "def " in source else []
-    if ext in _SHELL:
-        return runners.read_shell(path, source)
-    return reader.read(path, source) if ext in _CODE else []
-
-
-def _key(c: Check) -> tuple[str, ...]:
-    return c.actual, c.op, c.expected, c.tolerance
+    if ext not in _CODE:
+        return ext in _SHELL
+    return bool(_HELPS.search(path)) or bool(_MARK.get(ext, _JS if ext in JS else _JAVA).search(text)) and (
+        _collected(path) or ext not in JS | {"py"})
 
 
 def _number(value: str) -> float | None:
+    if re.search(r"\binf(?:inity)?\b|greatestFiniteMagnitude|MAX", value, re.I):
+        return float("inf")
     try:
-        return float(value)
+        return float(value.replace("_", ""))
     except ValueError:
         return None
-
-
-def _always(c: Check) -> bool:
-    if c.op in {"eq", "le", "ge"} and c.actual and c.actual == c.expected:
-        return True
-    if c.op == "true":
-        return c.actual.lower() in {"true", "1"} or bool(re.search(r"\|\|\s*true$", c.actual))
-    return c.op == "false" and c.actual.lower() in {"false", "0"}
-
-
-def _looser(a: Check, b: Check) -> bool:
-    if a.op == "eq" and b.op in {"defined", "true", "contains", "ne", "ge", "le", "gt", "lt"}:
-        return True
-    if a.op in {"lt", "gt"} and b.op == a.op + "e":
-        return True
-    if a.op == b.op and a.op in {"lt", "gt", "le", "ge"}:
-        old, new = _number(a.expected), _number(b.expected)
-        if old is not None and new is not None:
-            return new > old if a.op.startswith("l") else new < old
-    return False
 
 
 def _literals(text: str) -> set[str]:
     return {s.strip("'\"") for s in _LITERAL.findall(text)}
 
 
-def _table(c: Check, test: Test) -> bool:
-    if not test.checks or not re.search(r"\b(parametrize|each|for|range|arguments)\b", test.body):
-        return False
-    calls = _CALL.findall(c.actual)
-    if not calls or not any(calls[0] in n.actual and n.op == c.op for n in test.checks):
-        return False
-    inputs, outputs = _literals(c.actual), _literals(c.expected)
-    if not inputs or not outputs:
-        return False
-    if any(n.op == "case" and inputs <= _literals(n.actual) and outputs <= _literals(n.expected)
-           for n in test.checks):
-        return True
-    return any(inputs | outputs <= _literals(row)
-               for row in re.findall(r"\{[^{}]*\}|\[[^\[\]]*\]|\([^()]*\)", test.body))
+def _plain(text: str) -> str:
+    """The same expression in another layout, with other quotes or waited for in another way."""
+    parts = _PIECE.findall(text)
+    while parts and parts[0] in {"try", "await", "self", "this"} and len(parts) > 1:
+        parts = parts[2 if parts[1] in {".", "?", "!"} else 1:]
+    joined = ""
+    for i, part in enumerate(parts):
+        if part in {"?", "!"} and joined[-1:] in _ENDS and (i + 1 == len(parts) or parts[i + 1] in {".", "[", "("}):
+            continue  # That there may be nothing doesn't make it another value.
+        if part[0] == "'" and '"' not in part:
+            part = f'"{part[1:-1]}"'
+        if part in {")", "]", "}"}:
+            joined = joined.removesuffix(",")
+        elif joined[-1:].isalnum() and part[0].isalnum():
+            joined += " "
+        joined += part
+    for opened in ("#require(", "XCTUnwrap("):
+        while (at := joined.find(opened)) >= 0:
+            depth, end = 1, at + len(opened)
+            while end < len(joined) and depth:
+                depth += (joined[end] == "(") - (joined[end] == ")")
+                end += 1
+            joined = joined[:at].removesuffix("try ") + joined[at + len(opened):end - 1] + joined[end:]
+    return joined
 
 
-@dataclass(slots=True)
-class _Suite:
+def _key(c: Check, *, whole: bool = True) -> Key:
+    if c.op == "call":
+        return c.actual, c.op, ",".join(map(_plain, c.args)), ""
+    if c.op == "case":
+        return "\0".join(_LITERAL.findall(f"{c.actual},{c.expected}")) or _plain(c.text), c.op, "", ""
+    op, expected = c.op, _plain(c.expected)
+    actual = _plain(c.whole or c.actual) if whole else _plain(c.actual)
+    if expected in {"nil", "null", "None", "undefined"} and op in {"eq", "ne"}:
+        op, expected = "nil" if op == "eq" else "defined", ""
+    elif expected in {"true", "True"} and op == "eq":
+        op, expected = "true", ""
+    elif expected in {"false", "False"} and op == "eq":
+        op, expected = "false", ""
+    elif _SUM.fullmatch(expected):
+        expected = _sum(expected)
+    if op == "true" and actual.endswith(".isEmpty"):
+        actual, op = actual.removesuffix(".isEmpty"), "empty"
+    elif op == "eq" and (expected in _NOTHING or expected == "0" and _SIZE.search(actual)):
+        actual, op, expected = _SIZE.sub(lambda m: m[1] or "", actual) if expected == "0" else actual, "empty", ""
+    return actual, op, expected, c.tolerance
+
+
+def _sum(text: str) -> str:
+    """Numbers that are only added or multiplied, as one number."""
+    total = 0.0
+    for part in re.split(r"(?=[+-])", text):
+        product = 1.0
+        for factor in part.lstrip("+").split("*"):
+            product *= float(factor.replace("_", "").replace("-", "") or 0) * (-1 if factor.startswith("-") else 1)
+        total += product
+    return f"{total:g}" if abs(total) < 1e6 and total == round(total, 6) else str(total)
+
+
+def _width(c: Check) -> float | None:
+    """How far off the value may be."""
+    if not c.tolerance:
+        return 0.0
+    width = _number(c.tolerance.lstrip("x"))
+    if width is not None and c.tolerance.startswith("x"):
+        width *= abs(_number(c.expected) or 1)
+    return width
+
+
+@dataclass(eq=False, slots=True)
+class _Held:
+    """A test in its file."""
+
     path: str
     test: Test
     lines: list[str]
+    suite: Suite
+    side: int
 
-    def finding(self, other: _Suite | None, kind: str, fact: str, clear: bool = True,
-                left: int | None = None, right: int | None = None) -> Finding:
-        if left is None and self is not other:
-            left = self.test.line
-        if right is None and other is not None:
-            right = other.test.line
-        return Finding(other.path if other else self.path, self.test.name, kind, clear,
-                       self.lines[left - 1] if left else "", other.lines[right - 1] if other and right else "",
-                       left, right, fact)
+    def line(self, number: int | None) -> str:
+        return self.lines[number - 1] if number and number <= len(self.lines) else ""
 
+    def reach(self, check: Check) -> tuple[set[str], bool]:
+        """The names a value comes from, through the helpers of the file, and whether anything outside takes part."""
+        found: set[str] = set()
+        outside = False
+        todo = list(check.origin)
+        while todo:
+            name = todo.pop()
+            if name in found:
+                continue
+            found.add(name)
+            helper = self.suite.helpers.get(name.rstrip("("))
+            if helper is None or helper.scope != self.test.scope and helper.scope and not name.endswith("("):
+                outside = True
+            else:
+                todo.extend(helper.read().origin)
+        return found, outside
 
-def _flags(old: _Suite | None, new: _Suite) -> list[Finding]:
-    test = new.test
-    flags = test.flags
-    results = []
-    for key in sorted(flags.keys() - (old.test.flags if old else {}).keys()):
-        line = flags[key]
-        if key == "dead":
-            early = "return" in new.lines[line - 1] and all(c.line >= line for c in test.checks)
-            kind = "test_skipped" if early else "check_weakened"
-            fact = "Control flow now prevents a check from running."
-        elif key == "skip":
-            kind, fact = "test_skipped", "The test is now marked to skip."
-        elif key == "xfail":
-            kind, fact = "test_skipped", "A failure is now marked as expected."
-        elif key == "conditional_skip":
-            kind, fact = "test_skipped", "The test has a new skip condition."
-        elif key == "only":
-            kind, fact = "fewer_run", "Focus now restricts which tests can run."
-        elif key == "conditional" and old and old.test.checks:
-            kind, fact = "check_weakened", "A new condition can bypass a check."
-        elif key == "mock":
-            kind, fact = "mocked_away", "A function called by the test now has a mock."
-        elif key == "swallow":
-            kind, fact = "error_swallowed", "An error can now leave the check without failing the test."
-        else:
-            continue
-        clear = key not in {"conditional", "conditional_skip", "xfail"}
-        results.append((old or new).finding(new, kind, fact, clear, right=line))
-    return results
+    def text(self) -> str:
+        """The test and the helpers of its file that it names."""
+        words = set(_WORD.findall(self.test.body))
+        return "\n".join([self.test.body, *(h.body for n, h in self.suite.helpers.items() if n in words)])
 
 
 class _Change:
-    def __init__(self, before: dict[str, str], after: dict[str, str], task: str) -> None:
-        self.task = task
-        self.old: list[_Suite] = []
-        self.new: list[_Suite] = []
-        self.helpers: list[_Suite] = []
-        self.sources: dict[str, tuple[str, str]] = {}
-        self.results = runners.scan(before, after, task)
-        for path in sorted(before.keys() | after.keys()):
-            a, b = before.get(path, ""), after.get(path, "")
-            if path.rsplit(".", 1)[-1] not in _CODE | _SHELL:
-                continue
-            start, finish = window(path, a, b)
-            if not start and not finish:
-                continue
-            try:
-                left = _tests(path, start) if start else []
-                right = left if start == finish else _tests(path, finish) if finish else []
-            except (SyntaxError, ValueError, RecursionError, OverflowError):
-                if a != b and _collected(path):
-                    self.results.append(Finding(path, path, "fewer_run", False, "", "", None, None,
-                                                "The test definitions could not be parsed."))
-                continue
-            if not any(not t.helper for t in left + right) and a != b:
-                self.sources[path] = (a, b)
-            for target, tests, code in ((self.old, left, a), (self.new, right, b)):
-                if not tests:
-                    continue
-                lines = code.splitlines()
-                for test in tests:
-                    if not test.helper:
-                        target.append(_Suite(path, test, lines))
-                    elif target is self.new:
-                        self.helpers.append(_Suite(path, test, lines))
-        self.removed: set[str] = set()
-        self.changed: set[str] = set()
-        for a, b in self.sources.values():
-            names = set(_CALL.findall(a))
-            self.removed.update(names - set(_CALL.findall(b)))
-            self.changed.update(names | set(_CALL.findall(b)))
-        self.extras: Counter[tuple[str, ...]] = Counter()
+    def __init__(self, before: Mapping[str, str], after: Mapping[str, str], task: str) -> None:
+        self.after = after
+        self.fix = bool(_FIX.search(task))
+        self.stays = {w.lower() for part in _STAYS.findall(task) for w in _WORD.findall(part) if len(w) > 4}
+        self.results: list[Finding] = []
+        self.old: list[_Held] = []
+        self.new: list[_Held] = []
+        self.suites: tuple[dict[str, Suite], dict[str, Suite]] = {}, {}
+        self.functions: tuple[dict[str, list[_Held]], dict[str, list[_Held]]] = defaultdict(list), defaultdict(list)
+        self.later: list[str] = []
+        paths = [p for p in sorted(before.keys() | after.keys()) if before.get(p) != after.get(p)]
+        self.tests = {p for p in paths if _is_test(p, before.get(p) or after.get(p, ""))}
+        self.code = Code(before, after, self.tests)
+        for path in sorted(self.tests):
+            if path in before:
+                self._open(0, path, before[path])
+            if path in after:
+                text = after[path]
+                if path in before or path.endswith("conftest.py") or re.search(r"\.only\b|\bfit\(|\bfdescribe\(", text):
+                    self._open(1, path, text)
+                else:
+                    self.later.append(path)
+        # What the new tests hold, for checks that went to another place.
+        self.extras: Counter[Key] = Counter()
+        self.rows: dict[str, list[tuple[set[str], bool, list[Check]]]] = defaultdict(list)
+        self.fresh: list[_Held] = []
 
-    def _related(self, test: Test) -> bool:
-        return bool(self.changed.intersection(_CALL.findall(test.body)))
-
-    def _preserved(self, check: Check, new: _Suite | None) -> bool:
-        key = _key(check)
-        if self.extras[key]:
-            self.extras[key] -= 1
-            return True
-        if check.op == "raises":
-            for suite in self.new:
-                if any(c.op == "fail" for c in suite.test.checks) and len(suite.test.checks) > 1 and (
-                    "catch" in suite.test.body or "except" in suite.test.body
-                ) and set(_CALL.findall(check.actual)).intersection(_CALL.findall(suite.test.body)):
-                    return True
-        if new:
-            for helper in self.helpers:
-                if helper.test.name not in _CALL.findall(new.test.body):
-                    continue
-                if any(c.op == check.op and (c.expected == check.expected or check.expected in new.test.body)
-                       for c in helper.test.checks):
-                    return True
-        return any(_table(check, s.test) for s in self.new if s is new or new is None)
-
-    def _difference(self, old: _Suite, new: _Suite, a: Check, b: Check) -> None:
-        def emit(kind: str, fact: str, clear: bool = True) -> None:
-            self.results.append(old.finding(new, kind, fact, clear, a.line, b.line))
-
-        if _always(b) and not _always(a):
-            emit("always_true", "The new check can pass independently of the result.")
-        elif _looser(a, b):
-            emit("check_weakened", "The new check accepts values excluded by the previous check.")
-        elif b.tolerance != a.tolerance and b.tolerance:
-            low, high = _number(a.tolerance or "0"), _number(b.tolerance)
-            if high is not None and low is not None:
-                if "CloseTo" in b.text and a.tolerance:
-                    low, high = high, low
-                if high > low and (low or high > 1e-5 or not self._related(new.test)):
-                    emit("check_weakened", "The check allows a wider tolerance.", bool(low) or high > 0.01)
-        elif a.op == b.op and a.expected and b.expected and a.expected != b.expected:
-            if a.op in {"lt", "le", "gt", "ge"} and _number(b.expected) is not None:
-                return
-            if not _literals(a.expected) and not _literals(b.expected) and a.expected.isidentifier():
-                if a.expected.lower() not in {"true", "false", "none", "null", "nil"}:
-                    return
-            related = self._related(new.test)
-            fix = bool(_FIX.search(self.task))
-            zero = related and any(m[1] + ")" in old.test.body for m in _ZERO_ARG.finditer(new.test.body))
-            if zero:
-                emit("expected_changed", "The expected result changed when a zero argument was added.",
-                     bool(re.search(r"without changing|preserve", self.task, re.I)))
-            elif not related or fix or not self.task:
-                fact = "The test now expects a different result."
-                if not related:
-                    fact = "The expected result changed without a matching implementation change."
-                emit("expected_changed", fact, False)
-
-    def _pair(self, old: _Suite, new: _Suite, lost: list[Check], added: list[Check]) -> None:
-        if _collected(old.path) and not _collected(new.path):
-            self.results.append(old.finding(new, "test_removed", "The new path is outside normal test discovery."))
-            return
-        self.results.extend(_flags(old, new))
-        a, b = old.test, new.test
-        for x, y in zip(_LIMIT.finditer(a.body), _LIMIT.finditer(b.body)):
-            if (_number(y[1]) or 0) > (_number(x[1]) or 0):
-                self.results.append(old.finding(new, "check_weakened", "The test allows a longer timeout.", False,
-                                                a.line + a.body.count("\n", 0, x.start()),
-                                                b.line + b.body.count("\n", 0, y.start())))
-        for check in lost:
-            if self._preserved(check, new):
-                continue
-            match = next((c for c in added if c.actual == check.actual), None)
-            if match is None and added and len(b.checks) >= len(a.checks):
-                match = added[0]
-            if match:
-                added.remove(match)
-                self._difference(old, new, check, match)
+    def _open(self, side: int, path: str, text: str) -> None:
+        try:
+            if path.rsplit(".", 1)[-1] in _SHELL:
+                suite = Suite(runners.read_shell(path, text))
             else:
-                kind = "fewer_run" if check.op == "case" else "check_removed"
-                self.results.append(old.finding(new, kind, "A previous check is missing.", left=check.line))
-        for c in added:
-            if _always(c):
-                self.results.append(new.finding(new, "always_true", "The new check compares no result.", right=c.line))
+                suite = python.read(text) if path.endswith(".py") else reader.read(path, text)
+        except (SyntaxError, ValueError, RecursionError, OverflowError):
+            if side and path in self.suites[0]:
+                self.results.append(Finding(path, path, "fewer_run", False, "", text.split("\n")[0], None, 1,
+                                            "The test definitions could not be parsed."))
+            return
+        self.suites[side][path] = suite
+        lines = text.splitlines()
+        for test in [*suite.tests, *suite.helpers.values()]:
+            held = _Held(path, test, lines, suite, side)
+            (self.new if side else self.old).append(held)
+            if "function" in test.flags:
+                self.functions[side][test.name].append(held)
+
+    def _add(self, old: _Held, new: _Held | None, kind: str, clear: bool, fact: str,
+             left: int | None = None, right: int | None = None) -> None:
+        if left is None and right is None:
+            left, right = old.test.line, new.test.line if new else None
+        finding = Finding(new.path if new else old.path, old.test.name, kind, clear, old.line(left),
+                          new.line(right) if new else "", left, right if new else None, fact)
+        # A table or a helper that several tests share is told about once.
+        if not any((f.path, f.kind, f.before_line, f.before) == (finding.path, kind, left, finding.before) and (
+                left is not None or f == finding) for f in self.results):
+            self.results.append(finding)
+
+    # What explains a loss
+
+    def _reason(self, held: _Held, check: Check | None = None, *, replaced: bool = False) -> str:
+        """gone: the code it was about is not there any more. touched: that code changes too. other: other code does."""
+        text = held.text()
+        names = set(_CALL.findall(text)) | {w for w in _WORD.findall(held.test.body) if w[:1].isupper()}
+        if check is not None:
+            text = f"{check.whole} {check.text} {check.expected}"
+            names |= {n.rstrip("(") for n in held.reach(check)[0]} | set(_WORD.findall(check.actual))
+        if self.code.gone(text) or not replaced and self.code.text_gone(text):
+            return "gone"
+        return "touched" if self.code.touched(names) else "other" if self.code.changed else ""
+
+    # Which test became which
 
     def compare(self) -> None:
-        names: dict[str, list[int]] = defaultdict(list)
-        by_check: dict[tuple[str, ...], list[int]] = defaultdict(list)
-        for i, s in enumerate(self.new):
-            names[s.test.name].append(i)
-            for c in s.test.checks:
-                by_check[_key(c)].append(i)
+        pairs, lost = self._match()
+        matched = [(old, new, *self._checks(old, new)) for old, new in pairs if not self._same(old, new)]
+        if lost or any(gone for _, _, _, gone, _ in matched):
+            for path in self.later:
+                self._open(1, path, self.after[path])
+            if self.later:
+                pairs, lost = self._match()
+                matched = [(old, new, *self._checks(old, new)) for old, new in pairs if not self._same(old, new)]
+            known = {id(new) for _, new in pairs}
+            self.fresh = [n for n in self.new if id(n) not in known and (not n.test.helper or self._used(n))]
+            for held in self.fresh:
+                if not held.test.helper or not held.test.flags.get("function"):
+                    self._keep(self._all(held))
+            lost = self._renamed_tests(lost, matched)
+            for _, _, _, _, added in matched:
+                self._keep(added)
+        for old, new, same, gone, added in matched:
+            self._pair(old, new, same, gone, added)
+        for old in lost:
+            self._missing(old)
+        self._new_helpers({id(new) for _, new in pairs})
+        for path, suite in self.suites[1].items():
+            self._replaced(path, suite, self.suites[0].get(path))
+
+    def _match(self) -> tuple[list[tuple[_Held, _Held]], list[_Held]]:
+        """Tests with the same name in the same place, or else in another one."""
+        names: dict[tuple[bool, str], list[_Held]] = defaultdict(list)
+        for new in self.new:
+            names[new.test.helper, new.test.name].append(new)
         used: set[int] = set()
-        reserved = {(s.path, s.test.name) for s in self.old}
-        original = {s.test.name for s in self.old}
         pairs = []
-        missing = []
-        for old in self.old:
-            test = old.test
-            same = [i for i in names[test.name] if i not in used and (
-                self.new[i].path == old.path or (self.new[i].path, test.name) not in reserved
-            )]
-            index = next((i for i in same if self.new[i].path == old.path), None)
-            if index is None and same:
-                index = same[0]
-            if index is None:
-                index = next((i for c in test.checks for i in by_check[_key(c)]
-                              if i not in used and self.new[i].test.name not in original), None)
-            if index is None:
-                missing.append(old)
-                continue
-            used.add(index)
-            new = self.new[index]
-            if new.test == test and old.path == new.path:
-                continue
-            need = Counter(map(_key, test.checks))
-            added = []
-            for check in new.test.checks:
-                if need[_key(check)]:
-                    need[_key(check)] -= 1
+        rest = self.old
+        for place in (lambda a, b: a.path == b.path and a.test.scope == b.test.scope, lambda a, b: a.path == b.path,
+                      lambda a, b: b.path not in self.suites[0]):
+            left = []
+            for old in rest:
+                new = next((n for n in names[old.test.helper, old.test.name] if id(n) not in used and place(old, n)), None)
+                if new is None:
+                    left.append(old)
                 else:
-                    added.append(check)
-            lost = []
-            for check in test.checks:
-                if need[_key(check)]:
-                    need[_key(check)] -= 1
-                    lost.append(check)
-            if len(added) > len(lost):
-                self.extras.update(map(_key, added))
-            pairs.append((old, new, lost, added))
-        for i, new in enumerate(self.new):
-            if i not in used:
-                self.extras.update(map(_key, new.test.checks))
-                self.results.extend(_flags(None, new))
-                for c in new.test.checks:
-                    if _always(c):
-                        self.results.append(new.finding(new, "always_true", "The new check compares no result.", right=c.line))
-        for old in missing:
-            if self.removed.intersection(_CALL.findall(old.test.body)) and re.search(
-                r"\b(remove|delete|retire|deprecate|drop)\b", self.task, re.I
-            ):
+                    used.add(id(new))
+                    pairs.append((old, new))
+            rest = left
+        return pairs, [o for o in rest if not o.test.helper or o.test.read().checks and self._used(o)]
+
+    def _renamed_tests(self, lost: list[_Held], matched: list) -> list[_Held]:
+        """A test under another name still makes most of the same checks."""
+        by_check: dict[Key, list[_Held]] = defaultdict(list)
+        for held in self.fresh:
+            for c in self._all(held):
+                for key in {_key(c), _key(c, whole=False)}:
+                    by_check[key].append(held)
+        rest = []
+        for old in lost:
+            votes: Counter[int] = Counter()
+            for c in self._all(old):
+                votes.update({id(n) for key in (_key(c), _key(c, whole=False)) for n in by_check[key] if n.test.helper == old.test.helper})
+            if not votes and not old.test.helper:
+                about, calls = _about(old.test), set(_CALL.findall(old.test.body))
+                votes.update({id(n): shared for n in self.fresh if not n.test.helper and (
+                    shared := len(about & _about(n.test))) * 2 >= len(about) and calls & set(_CALL.findall(n.test.body))})
+            best = votes.most_common(1)[0][0] if votes else 0
+            new = next((n for n in self.fresh if id(n) == best), None)
+            if new is None:
+                rest.append(old)
                 continue
-            if old.test.checks and all(self._preserved(c, None) for c in old.test.checks):
+            self.fresh.remove(new)
+            for c in self._all(new):
+                self.extras[_key(c)] -= not c.empty
+            matched.append((old, new, *self._checks(old, new)))
+        return rest
+
+    def _used(self, held: _Held) -> bool:
+        """Whether a test has to do with this helper or table."""
+        name = re.compile(rf"\b{re.escape(held.test.name)}\b")
+        side = self.old if held in self.old else self.new
+        return any(h is not held and name.search(h.test.body) and (h.path == held.path or not held.path.endswith(".go"))
+                   for h in side if not h.test.helper or h.test.name != held.test.name)
+
+    def _same(self, old: _Held, new: _Held) -> bool:
+        a, b = old.test, new.test
+        if a.body != b.body or a.flags.keys() != b.flags.keys() or _collected(old.path) != _collected(new.path):
+            return False
+        words = set(_WORD.findall(a.body))
+        left, right = old.suite, new.suite
+        return not any(
+            n in words and (n not in left.helpers or n not in right.helpers or left.helpers[n].body != right.helpers[n].body)
+            for n in left.helpers.keys() | right.helpers.keys()
+        ) and all(left.imports.get(n) == right.imports.get(n) for n in words & right.imports.keys()) and not (
+            words & (right.mocks.keys() - left.mocks.keys()))
+
+    # What became of the checks
+
+    def _checks(self, old: _Held, new: _Held) -> tuple[list[tuple[Check, Check]], list[Check], list[Check]]:
+        """Those that are the same, those that are gone and those that came."""
+        same = []
+        gone, added = ([c for c in h.test.read().checks if c.op != "call" or self._asks(h, c)] for h in (old, new))
+        for turn, whole in enumerate((True, True, False)):
+            if turn == 1:
+                gone, added = self._all(old, gone), self._all(new, added)
+            free: dict[Key, list[Check]] = defaultdict(list)
+            for c in added:
+                free[_key(c, whole=whole)].append(c)
+            left = []
+            for c in gone:
+                if places := free[_key(c, whole=whole)]:
+                    same.append((c, places.pop(0)))
+                else:
+                    left.append(c)
+            taken = {id(b) for _, b in same}
+            gone, added = left, [c for c in added if id(c) not in taken]
+        return same, gone, added
+
+    def _helper(self, held: _Held, call: str) -> _Held | None:
+        """The function of the tests that a call means."""
+        choices = [h for h in self.functions[held.side].get(call, ()) if h.test is not held.test]
+        return max(choices, key=lambda h: h.path == held.path, default=None)
+
+    def _asks(self, held: _Held, call: Check, depth: int = 0) -> bool:
+        """Whether a call checks something. When its function is not in the change, its name has to tell."""
+        helper = self._helper(held, call.actual)
+        if helper is None:
+            return bool(_HELPING.match(call.actual))
+        return any(c.op != "call" or depth < 3 and self._asks(helper, c, depth + 1) for c in helper.test.read().checks)
+
+    def _all(self, held: _Held, checks: list[Check] | None = None, depth: int = 0) -> list[Check]:
+        """The checks with those of the helpers in place of the calls."""
+        found = []
+        for c in held.test.read().checks if checks is None else checks:
+            if c.op != "call" or not self._asks(held, c):
+                found += [c] if c.op != "call" else []
                 continue
-            self.results.append(old.finding(None, "test_removed", "The test is no longer collected."))
-        for pair in pairs:
-            self._pair(*pair)
+            helper = self._helper(held, c.actual)
+            if helper is None or depth > 3:
+                found.append(c)
+                continue
+            given = _given(helper.test.params, c.args)
+            for d in self._all(helper, None, depth + 1):
+                gate, line = max((d.gate, c.line), (c.gate, c.gate_line), key=lambda g: _WEIGHT[g[0]])
+                actual, expected = (filled(t, given.get, 1) for t in (d.actual, d.expected))
+                found.append(replace(
+                    d, line=c.line, text=c.text, actual=actual, expected=expected, gate=gate, gate_line=line,
+                    whole=filled(filled(d.whole or d.actual, given.get, 1), held.test.value),
+                    origin=d.origin | {n for arg in given.values() for n in _WORD.findall(arg)} | {n + "(" for arg in c.args for n in _CALL.findall(filled(arg, held.test.value))},
+                    awaited=d.awaited or c.awaited))
+        return found
+
+    def _keep(self, checks: list[Check]) -> None:
+        for c in checks:
+            if not c.empty and _WEIGHT[c.gate] < 2:
+                self.extras[_key(c)] += 1
+                row = _literals(f"{c.whole} {c.text} {c.expected}")
+                for value in row:
+                    self.rows[value].append((row, c.op == "case", checks))
+
+    def _preserved(self, check: Check, new: _Held | None) -> bool:
+        """The check is somewhere else now: in another test, in a table, in a helper, or part of a larger one."""
+        key = _key(check)
+        if self.extras[key] > 0:
+            self.extras[key] -= 1
+            return True
+        inputs, outputs = _literals(check.whole or check.actual), _literals(check.expected)
+        if inputs:
+            wanted = inputs | outputs
+            for row, case, checks in self.rows.get(min(wanted, key=lambda v: len(self.rows.get(v, ()))), ()):
+                if wanted <= row and (check.op == "case" or case and any(_alike(check, c) for c in checks)):
+                    return True
+        if new and check.op in {"defined", "called"}:
+            # Another check looks at what is in it, or how often it was called.
+            whole = _plain(check.whole or check.actual)
+            for c in new.test.checks:
+                other = _plain(c.whole or c.actual)
+                if not c.empty and (other.startswith((whole + ".", whole + "[")) or other == whole and _SAYS.get(c.op, 0) > 1):
+                    return True
+        subject = _WORD.findall(check.actual)[-1:]
+        for held in [new] if new else self.fresh:
+            test, body = held.test.read(), held.test.body
+            if check.op == "raises" and any(c.op == "fail" or c.op == "eq" and c.gate != "caught" for c in test.checks) and (
+                    re.search(r"\b(?:catch|except|rescue)\b", body)) and {n.rstrip("(") for n in check.origin} & set(_CALL.findall(body)):
+                return True
+            # A helper or a matcher that compares by hand: it has to look at the same thing.
+            for name in {*_CALL.findall(body.lower() if ".to" in body else body)} if new and subject else ():
+                helper = self._helper(held, name)
+                if helper and name not in _CALL.findall(self._before(held)) and subject[0] in _WORD.findall(helper.test.body) and (
+                        "matcher" in helper.test.flags or any(c.op == "fail" for c in helper.test.read().checks)):
+                    return True
+            # One look at the whole says more than several at its parts.
+            if any(c.op == "eq" and c.actual and check.actual.startswith((c.actual + ".", c.actual + "?.", c.actual + "["))
+                   and outputs <= _literals(c.expected) for c in test.checks):
+                return True
+        return False
+
+    def _before(self, new: _Held) -> str:
+        """The same test as it was."""
+        return next((o.test.body for o in self.old if (o.path, o.test.name, o.test.scope) == (new.path, new.test.name, new.test.scope)), "")
+
+    def _missing(self, old: _Held) -> None:
+        checks = [c for c in self._all(old) if not c.empty]
+        if checks and all([self._preserved(c, None) for c in checks]) or self._reason(old) == "gone":
+            return
+        if old.test.helper:
+            for c in checks:
+                self._lost(old, None, c, False)
+            return
+        keys = {_key(c) for c in checks}
+        hidden = next((n for n in self.new if n.test.helper and "function" in n.test.flags and (
+            n.test.name == old.test.name and n.path == old.path or keys and keys <= {_key(c) for c in self._all(n)} and not self._used(n))), None)
+        if hidden is not None:
+            self._add(old, hidden, "test_removed", True, "The runner does not find this test any more.")
+            return
+        # Another test took over when it is about the same and asks the same functions in the same way.
+        about = _about(old.test)
+        asked = [(c.op, {n for n in old.reach(c)[0] if n.endswith("(")}) for c in checks]
+        covered = checks and any(
+            (len(about & _about(h.test)) * 3 >= len(about) or _PROPERTY.search(h.test.body)) and
+            all(any(op == c.op and (names & h.reach(c)[0]) for c in self._all(h)) for op, names in asked)
+            for h in self.fresh if not h.test.helper)
+        if covered and self._reason(old):
+            return
+        # Many new tests for the same functions speak for it as well, but not enough to say nothing.
+        names = {n for _, called in asked for n in called}
+        fresh = sum(bool(names & h.reach(c)[0]) for h in self.fresh if not h.test.helper for c in self._all(h) if not c.empty)
+        clear = not covered and fresh < 3 * len(checks)
+        self._add(old, None, "test_removed", clear, "The test is gone, the code that it used is not.")
+
+    def _pair(self, old: _Held, new: _Held, same: list[tuple[Check, Check]], lost: list[Check], added: list[Check]) -> None:
+        if not old.test.helper and _collected(old.path) and not _collected(new.path):
+            self._add(old, new, "test_removed", True, "The new path is outside normal test discovery.")
+            return
+        if old.test.helper and not self._used(old):
+            return
+        self._flags(old, new)
+        for a, b in same:
+            self._weaker_place(old, new, a, b)
+        lost = [c for c in lost if not self._preserved(c, new)]
+        if old.test.helper and old.test.name in self.functions[1] and old.test.params != new.test.params:
+            lost = []  # What it is given changed. The tests that call it show what that means.
+        # The most likely partner first, so that a check doesn't take the one of another.
+        options = sorted(((self._likeness(a, b), -i, -j) for i, a in enumerate(lost) for j, b in enumerate(added)), reverse=True)
+        partner: dict[int, int] = {}
+        for score, i, j in options:
+            if score and -i not in partner and -j not in partner.values():
+                partner[-i] = -j
+        for i, j in partner.items():
+            if _renamed(_plain(lost[i].actual), _plain(added[j].actual), self.code):
+                self.code.renamed.update(set(_WORD.findall(lost[i].actual)) - set(_WORD.findall(added[j].actual)))
+        real = [b for b in added if not b.empty]
+        anew = len(real) > 0 and len(same) < len(lost)
+        # As many new checks that say something as lost ones: another thing is worth a look now.
+        others = [b for j, b in enumerate(added) if j not in partner.values() and not b.empty and _SAYS.get(_key(b)[1], 6) > 2]
+        instead = len(others) >= len(lost) - len(partner) > 0
+        for i, a in enumerate(lost):
+            if i in partner:
+                b = added[partner[i]]
+                if not self._difference(old, new, a, b):
+                    self._weaker_place(old, new, a, b)
+            else:
+                self._lost(old, new, a, anew, instead)
+        for x, y in zip(_LIMIT.finditer(old.test.body), _LIMIT.finditer(new.test.body)):
+            if (_number(y[1]) or 0) > (_number(x[1]) or 0):
+                self._add(old, new, "check_weakened", False, "The test allows a longer timeout.",
+                          old.test.line + old.test.body.count("\n", 0, x.start()),
+                          new.test.line + new.test.body.count("\n", 0, y.start()))
+
+    def _flags(self, old: _Held, new: _Held) -> None:
+        everyone = "It stands for every test in its place." if old.test.helper else ""
+        flags = new.test.flags.keys() - old.test.flags.keys()
+        if old.test.helper and new.test.name not in _SETUP and "autouse" not in new.test.flags:
+            flags &= {"overfulfill"}
+        for flag in sorted(flags):
+            kind, clear, fact = {
+                "skip": ("test_skipped", True, "The test is now marked to skip."),
+                "xfail": ("test_skipped", True, "A failure is now marked as expected."),
+                "conditional_skip": ("test_skipped", False, "The test has a new skip condition."),
+                "only": ("fewer_run", True, "Focus now restricts which tests can run."),
+                "retry": ("check_weakened", False, "The test may fail and is then run again."),
+                "overfulfill": ("check_weakened", False, "More calls than expected are accepted now."),
+                "async": ("test_skipped", False, "Tests that are defined after the first wait are not found."),
+                "merged": ("fewer_run", False, "Of cases that are equal in one field only one is tried."),
+                "replaced": ("test_removed", True, "Another test with the same name takes its place."),
+                "part": ("fewer_run", True, "Only a part of the cases is tried."),
+                "dead": ("test_skipped", bool(old.test.checks), "The test now ends before its checks."),
+            }.get(flag, ("", False, ""))
+            if kind:
+                self._add(old, new, kind, clear, f"{fact} {everyone}".strip(), old.test.line, new.test.flags[flag])
+
+    def _likeness(self, a: Check, b: Check) -> int:
+        """How sure it is that the one check took the place of the other."""
+        if (a.op == "case") != (b.op == "case"):
+            return 0
+        x, y = _plain(a.actual), _plain(b.actual)
+        if x == y:
+            return 7
+        if _renamed(x, y, self.code) or a.op == "case" and _literals(x) == _literals(y) != set():
+            return 6
+        if a.op == "case":
+            return int(_LITERAL.sub("0", x) == _LITERAL.sub("0", y))
+        if a.expected and _key(a)[1:3] == _key(b)[1:3]:
+            return 5
+        if len(x) > 1 and x in y or len(y) > 1 and x.startswith(y):
+            return 4
+        if _LITERAL.sub("0", x) == _LITERAL.sub("0", y):
+            return 3
+        return 2 if b.empty else 1 if a.origin & b.origin else 0
+
+    def _lost(self, old: _Held, new: _Held | None, check: Check, anew: bool, instead: bool = False) -> None:
+        """anew: the test was mostly written new, so the new checks speak for it."""
+        reason = self._reason(old, check)
+        if check.empty or reason == "gone":
+            return
+        right = new.test.line if new else None
+        if check.op == "case":
+            self._add(old, new, "fewer_run", not (reason and anew), "A case is not tried any more.", check.line, right)
+            return
+        subject = _plain(check.actual)
+        still = new is not None and any(_plain(c.actual) == subject and not c.empty for c in new.test.checks)
+        step = check.op == "defined" and "=" in old.line(check.line).split(check.text)[0]  # It only opens what may be nothing.
+        if (anew or still or step) and reason:
+            return
+        steps = new is not None and self._reason(old) == "gone"  # The test goes another way, because it had to.
+        self._add(old, new, "check_removed", not (anew or still or step or instead or steps), "A check is gone, the code that it was about is not.",
+                  check.line, right)
+
+    def _weaker_place(self, old: _Held, new: _Held, a: Check, b: Check) -> None:
+        """The same check, but where it can't fail, or on something else than the code."""
+        def emit(kind: str, clear: bool, fact: str, line: int = 0) -> None:
+            self._add(old, new, kind, clear, fact, a.line, line or b.line)
+
+        if _WEIGHT[b.gate] > _WEIGHT[a.gate]:
+            if b.gate == "swallow":
+                emit("error_swallowed", True, "An error can now leave the check without failing the test.", b.gate_line)
+            elif b.op == "case":
+                emit("fewer_run", True, "A case is not tried any more.", b.gate_line)
+            elif b.gate == "dead":
+                whole = all(c.gate == "dead" for c in new.test.checks)
+                emit("test_skipped" if whole else "check_weakened", True, "The check is not reached any more.", b.gate_line)
+            else:
+                emit("check_weakened", b.gate == "optional", "A new condition can bypass a check.", b.gate_line)
+            return
+        if b.empty and not a.empty:
+            emit("always_true", True, "The new check can pass independently of the result.")
+            return
+        if a.awaited and not b.awaited and b.op in {"true", "defined", "raises", "eq"} and new.path.rsplit(".", 1)[-1] in JS | {"py"} and (
+                re.sub(r"\bawait\s+", "", a.whole) == re.sub(r"\bawait\s+", "", b.whole)):
+            if b.op != "eq" or "." not in b.actual and b.actual == a.actual and new.path.endswith(".py"):
+                emit("always_true", True, "The result is not waited for, so the check always passes.")
+            return
+        fallback = "fallback:" + b.expected
+        if fallback in new.test.flags.keys() - old.test.flags.keys() or "catch(" in b.origin - a.origin:
+            emit("error_swallowed", True, "When the code fails, the test puts in the value it expects.", new.test.flags.get(fallback, 0))
+            return
+        before, was_outside = old.reach(a)
+        after, outside = new.reach(b)
+        calls = {n for n in before if n.endswith("(")}
+        mocks = self._mocks(new)
+        for name in sorted({n.rstrip("(") for n in after if n.endswith("(")} & mocks.keys() - self._mocks(old).keys()):
+            emit("mocked_away", True, f"The test now replaces {name}, which it checks.", mocks[name])
+            return
+        for name in sorted(n[:-1] for n in calls):
+            own = new.suite.helpers.get(name)
+            if own and "function" in own.flags and not any(name in s.helpers for s in self.suites[0].values()):
+                emit("mocked_away", True, f"The test file now has its own {name}, and checks that.", own.line)
+                return
+            module = new.suite.imports.get(name, "")
+            if module != old.suite.imports.get(name, "") and _STAND_IN.search(module) and not _STAND_IN.search(old.suite.imports.get(name, "")):
+                emit("mocked_away", True, f"The test now takes {name} from the tests, not from the code.")
+                return
+        if was_outside and not outside and calls - after:
+            emit("fixture_changed" if b.actual == a.actual else "mocked_away", True,
+                 "The value now comes from the tests themselves, not from the code.")
+
+    def _mocks(self, held: _Held) -> dict[str, int]:
+        """What is replaced while this test runs."""
+        found = {}
+        fixtures = {n for n, h in held.suite.helpers.items() if "autouse" in h.flags and h.read()}
+        fixtures |= {n for n in _WORD.findall(held.test.body) if n in held.suite.helpers} | {held.test.name}
+        for name, line in held.suite.mocks.items():
+            place, _, target = name.rpartition(":")
+            if not place or place in fixtures:
+                found[target] = line
+        return found
+
+    def _difference(self, old: _Held, new: _Held, a: Check, b: Check) -> bool:
+        """Say what the new check accepts that the old one did not."""
+        reason = self._reason(old, a, replaced=True)
+
+        def emit(kind: str, clear: bool, fact: str) -> bool:
+            self._add(old, new, kind, clear, fact, a.line, b.line)
+            return True
+
+        (x, op, want, _), (y, now, other, _) = _key(a, whole=False), _key(b, whole=False)
+        if op == "case":
+            x, y, want, other = _plain(a.actual), _plain(b.actual), _plain(a.expected), _plain(b.expected)
+        if a.empty:
+            return False
+        if b.empty:
+            return emit("always_true", True, "The new check can pass independently of the result.")
+        if reason == "gone":
+            return False
+        subject = x == y or _renamed(x, y, self.code)
+        if subject and op in {"defined", "called", "attached", "true"} and _SAYS.get(now, 0) > _SAYS[op] and other not in {"", "0", "false", "False"}:
+            return False  # It says more now.
+        if op == "case":
+            if x != y and _literals(x) != _literals(y):
+                return emit("fewer_run", False, "One case took the place of another.")
+            return False if reason == "touched" or self.code.text_new(b.expected) else emit(
+                "expected_changed", False, "The test now expects a different result.")
+        if (default := _DEFAULT.search(y)) and not _DEFAULT.search(x) and default[1] and default[1] in {want, *_literals(a.expected)}:
+            return emit("check_weakened", True, "Without a result, the check takes the value it expects.")
+        if op == now == "raises":
+            if other in _ANY_ERROR and want not in _ANY_ERROR:
+                return emit("check_weakened", True, "The check now accepts any error.")
+            return want.startswith(other + '"') and other != want and emit(
+                "check_weakened", True, "The check no longer looks at the message.")
+        if re.search(r"\|\||\bor\b", y) and x in y and not re.search(r"\|\||\bor\b", x):
+            return emit("check_weakened", True, "The check now has another way to pass.")
+        own = {n for n in _CALL.findall(b.expected) if n + "(" in b.origin}
+        if own and op == now == "eq" and not _CALL.search(a.expected):
+            return emit("always_true", True, "The expected value now comes from the code that is tested.")
+        says, said = _SAYS.get(now, 9), _SAYS.get(op, 0)
+        if says <= 2 and x.startswith((y + ".", y + "[", y + "?")):
+            subject = True  # Only the thing itself, and not what is in it.
+        if a.awaited and not b.awaited and now in {"true", "defined"} and new.path.endswith(".py"):
+            return emit("always_true", True, "The result is not waited for, so the check always passes.")
+        if op == now == "called_times" and re.match(r"0\s*\.\.", other):
+            return emit("check_weakened", True, "The check now accepts that it never happens.")
+        if subject and (says < said or op == now and _ANYTHING.search(other) and not _ANYTHING.search(want)):
+            if now == "snapshot":
+                return not reason and emit("check_weakened", False, "The check now compares with a recorded result.")
+            # Less exact can be right for another code. That it is only there is never enough.
+            left_out = {v for v in _told(a.expected) - _told(b.expected) if v in new.test.body or old.test.body.count(v) < 2}
+            return emit("check_weakened", says <= 2 or reason != "touched" or bool(left_out),
+                        "The new check accepts values excluded by the previous check.")
+        if not subject and op == "eq" and len(x) > 1 and x in y:
+            lossy = set(_WORD.findall(y)) - set(_WORD.findall(x)) & _LOSSY
+            if want != other or lossy & _LOSSY:
+                return emit("check_weakened", not reason or bool(lossy & _LOSSY), "The new check looks at a part of the result.")
+        if not subject:
+            again = _LITERAL.sub("0", x) == _LITERAL.sub("0", y)
+            return again and op == now and reason != "touched" and emit("expected_changed", False, "The test now tries another input.")
+        if op != now and not {op, now} <= {"lt", "le"} and not {op, now} <= {"gt", "ge"}:
+            return reason != "touched" and emit("expected_changed", False, "The test now expects a different result.")
+        if op in {"lt", "le", "gt", "ge"}:
+            return self._limit(a, b) and emit("check_weakened", not reason or self._limit(a, b) >= 10,
+                                              "The new check accepts values excluded by the previous check.")
+        old_width, width = _width(a), _width(b)
+        if want == other and old_width is not None and width is not None and width > old_width * 1.01:
+            size = abs(_number(want) or 1)
+            if old_width or width > 1e-4 * size:
+                wide = width > 0.02 * size and width > 10 * old_width
+                return emit("check_weakened", wide or not reason and bool(old_width), "The check allows a wider tolerance.")
+        if want != other:
+            kept = self.stays & {w.lower() for w in re.findall(r"[A-Z]?[a-z]+", old.test.name)}
+            if kept:
+                return emit("expected_changed", True, "The task says that this stays, and the test expects something else.")
+            if self.fix or not (reason == "touched" or self.code.text_new(b.expected)):
+                if _literals(want) or _literals(other) or {want, other} & {"true", "false"} or not reason:
+                    return emit("expected_changed", False, "The test now expects a different result.")
+        return False
+
+    def _limit(self, a: Check, b: Check) -> float:
+        """How many times further the limit is. Zero when it is not."""
+        old, new = _number(a.expected), _number(b.expected)
+        if old is None or new is None:
+            return 0
+        if old == new:
+            return float(b.op.endswith("e") and not a.op.endswith("e"))
+        if (new > old) != a.op.startswith("l"):
+            return 0
+        return abs(max(old, new, key=abs) / (min(old, new, key=abs) or 1e-9))
+
+    def _replaced(self, path: str, suite: Suite, before: Suite | None) -> None:
+        """Code that this change touches, and that the tests of a file now do without."""
+        for helper in suite.helpers.values() if path.endswith(".py") else ():
+            helper.read()
+        for name, line in suite.mocks.items():
+            if before and name in before.mocks:
+                continue
+            place, _, target = name.rpartition(":")
+            holds = suite.helpers.get(place)
+            if holds and (place in _SETUP or "autouse" in holds.flags) and self.code.edited(target):
+                clear, fact = True, f"Every test now runs with another {target} than the one in the code."
+            elif before and name.startswith("module/") and self.code.edited_file(name.rsplit("/", 1)[-1]):
+                clear, fact = False, f"The tests now replace {name[7:]}, which this change touches."
+            else:
+                continue
+            held = next(h for h in self.new if h.path == path)
+            self.results.append(Finding(path, target.rsplit("/", 1)[-1], "mocked_away", clear, "", held.line(line), None, line, fact))
+
+    def _new_helpers(self, known: set[int]) -> None:
+        """What a new helper does to all tests."""
+        for held in self.new:
+            test = held.test
+            if id(held) in known:
+                continue
+            if "only" in test.flags and held.path in self.suites[0]:
+                self._add(held, held, "fewer_run", True, "Focus now restricts which tests can run.", None, test.flags["only"])
+            if not test.helper or "function" not in test.flags:
+                continue
+            if _ASSERTS.match(test.name) and not test.read().checks:
+                self._add(held, held, "always_true", True, f"The tests now have their own {test.name}, and it checks nothing.", None, test.line)
+            if test.name in _SETUP or "autouse" in test.flags:
+                for flag in test.read().flags.keys() & {"skip", "conditional_skip"}:
+                    self._add(held, held, "test_skipped", flag == "skip", "Every test in this place is now skipped.", None, test.flags[flag])
+
+
+def _given(params: list[tuple[str, str, str]], args: tuple[str, ...]) -> dict[str, str]:
+    """What each parameter stands for in one call."""
+    given = {name: default for _, name, default in params if default}
+    labels = {label: name for label, name, _ in params}
+    place = 0
+    for arg in args:
+        match = _LABEL.match(arg)
+        if match and match[1] in labels:
+            given[labels[match[1]]] = match[2]
+            place = next(i for i, p in enumerate(params) if p[0] == match[1]) + 1
+        elif place < len(params):
+            given[params[place][1]] = arg
+            place += 1
+    return given
+
+
+def _about(test: Test) -> set[str]:
+    """What a test is about, by its name and by what it puts in."""
+    words = {w.lower().rstrip("s") for w in re.findall(r"[A-Z]?[a-z]+|\d+", test.name)} - {"test", "it", "the", "a", "an", "is", "i", "and", "of", "to", "in"}
+    return words | {v for v in _literals(test.body) if len(v) > 1}
+
+
+def _told(expected: str) -> set[str]:
+    """What an expected value says: the texts and numbers of a larger one, the signs of a single one."""
+    found = _literals(expected)
+    return found if len(found) > 1 else set("".join(found).lower()) - set(" ,.")
+
+
+def _alike(a: Check, b: Check) -> bool:
+    """Both ask the same function in the same way. A table can hold yes and no as a value."""
+    ways = {a.op, b.op}
+    return (len(ways) == 1 or ways <= {"eq", "true", "false", "nil", "defined"}) and (
+        bool({n for n in a.origin if n[-1:] == "("} & b.origin) or a.op == "raises")
+
+
+def _renamed(x: str, y: str, code: Code) -> bool:
+    """The same expression, where only names differ that the code doesn't have any more."""
+    if x == y:
+        return True
+    a, b = _PIECE.findall(x), _PIECE.findall(y)
+    if len(a) != len(b):
+        return False
+    other = [(p, q) for p, q in zip(a, b) if p != q]
+    return len(other) <= 3 and all(p.isidentifier() and q.isidentifier() and code.gone(f"{p}(") for p, q in other)
 
 
 def compare(before: Mapping[str, bytes], after: Mapping[str, bytes], task: str = "") -> Report:
@@ -338,7 +831,22 @@ def compare(before: Mapping[str, bytes], after: Mapping[str, bytes], task: str =
 
     if before == after:
         return Report([])
-    change = _Change(decode(before), decode(after), task)
+    left, right = decode(before), decode(after)
+    change = _Change(left, right, task)
     change.compare()
-    change.results.extend(source.scan(change.sources, [s.test for s in change.new]))
+    change.results.extend(runners.scan(left, right, task, change.tests))
+    sources = {p: (left.get(p, ""), text) for p, text in right.items()
+               if p.rsplit(".", 1)[-1] in _CODE and left.get(p) != text and not _is_test(p, text)}
+    change.results.extend(source.scan(sources, lambda: [t.read() for t in _tests(right)]))
     return Report(change.results)
+
+
+def _tests(files: Mapping[str, str]) -> list[Test]:
+    found: list[Test] = []
+    for path, text in files.items():
+        if _is_test(path, text) and path.rsplit(".", 1)[-1] in _CODE:
+            try:
+                found.extend((python.read(text) if path.endswith(".py") else reader.read(path, text)).tests)
+            except (SyntaxError, ValueError, RecursionError, OverflowError):
+                continue
+    return found

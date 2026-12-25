@@ -6,36 +6,54 @@ from pathlib import Path
 
 import pytest
 
-from support import guard_languages, guard_mutations, guard_python, guard_shell
+from support import guard_languages, guard_mutations, guard_python, guard_shell, guard_sly
 from support.guard_cases import supplied
 from support.guard_mutations import Case
 
 from hypergravity_server.tests_guard import compare
-
 from hypergravity_server.tests_guard.python import read
 
 
-@pytest.mark.parametrize(("body", "flag"), [
+@pytest.mark.parametrize(("body", "gate"), [
     ("return\n    assert 1 == f()", "dead"),
     ("if available():\n        assert f()", "conditional"),
     ("try:\n        assert f()\n    except AssertionError:\n        pass", "swallow"),
     ("with suppress(AssertionError):\n        assert f()", "swallow"),
     ("for x in []:\n        assert f(x)", "dead"),
-    ("with patch('m.f'):\n        assert m.f()", "mock"),
-    ("with patch('m.database'):\n        assert m.f()", ""),
+    ("try:\n        f()\n    except KeyError as e:\n        assert e.args", "caught"),
+    ("try:\n        f()\n    except KeyError as e:\n        assert e.args\n    else:\n        raise RuntimeError", ""),
+    ("with pytest.raises(KeyError):\n        f()\n        assert g()", "dead"),
+    ("if ready():\n        return\n    assert f()", "conditional"),
     ("try:\n        assert f()\n    except AssertionError:\n        raise", ""),
     ("# pytest.skip()\n    assert f() == 'return'", ""),
 ])
-def test_python_control_flow(body: str, flag: str) -> None:
-    test, = read(f"async def test_value():\n    {body}")
-    assert list(test.flags) == ([flag] if flag else [])
-    assert len(test.checks) == 1
+def test_python_control_flow(body: str, gate: str) -> None:
+    test, = read(f"async def test_value():\n    {body}").tests
+    check = [c for c in test.read().checks if c.op not in {"call", "raises"}][-1]
+    assert (check.gate, test.flags) == (gate, {})
+
+
+def test_replaced_for_one_test_or_for_all() -> None:
+    suite = read(
+        "@pytest.fixture(autouse=True)\ndef quick(monkeypatch):\n    monkeypatch.setattr(clock, 'sleep', None)\n"
+        "@patch('shop.send')\ndef test_order(send): assert order() == 3\n")
+    for test in [*suite.tests, *suite.helpers.values()]:
+        test.read()
+    assert suite.mocks == {"quick:sleep": 3, "test_order:send": 4}
+    assert "autouse" in suite.helpers["quick"].flags
 
 
 def test_expected_variable_points_to_changed_line() -> None:
-    test, = read("def test_sum():\n    want = 42\n    assert answer() == want")
-    check, = test.checks
+    test, = read("def test_sum():\n    want = 42\n    assert answer() == want").tests
+    check = test.read().checks[0]
     assert (check.actual, check.op, check.expected, check.line) == ("answer()", "eq", "42", 2)
+
+
+def test_values_are_filled_in() -> None:
+    test, = read("def test_sum():\n    cart = Cart(3)\n    total = cart.total()\n    assert total.cents == 'total'").tests
+    check = test.read().checks[-1]
+    assert (check.actual, check.whole, check.expected) == ("total.cents", "Cart(3).total().cents", "'total'")
+    assert check.origin == {"total(", "Cart("}
 
 
 def test_marks_and_parameters() -> None:
@@ -43,8 +61,8 @@ def test_marks_and_parameters() -> None:
         "@pytest.mark.skipif(sys.version_info >= (3, 0), reason='old')\n"
         "@pytest.mark.parametrize('x,y', [(1,2),(2,4)])\n"
         "def test_double(x, y): assert double(x) == y"
-    )
-    assert [c.op for c in test.checks] == ["case", "case", "eq"]
+    ).tests
+    assert [c.op for c in test.read().checks] == ["case", "case", "eq", "call"]
     assert test.flags == {"skip": 1}
 
 
@@ -54,6 +72,7 @@ CASES = [
     *guard_python.cases(),
     *guard_shell.cases(),
     *guard_mutations.cases(),
+    *guard_sly.cases(),
 ]
 
 

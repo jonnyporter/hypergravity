@@ -153,7 +153,7 @@ def _specific() -> Iterator[Case]:
         ]),
         ("kotlin", "OrderTest.kt", [
             ("test_skipped", kotlin, kotlin.replace("@Test", '@Disabled("later") @Test')),
-            ("check_weakened", kotlin, kotlin.replace("assertEquals", "if (false) { assertEquals") + " }"),
+            ("test_skipped", kotlin, kotlin.replace("assertEquals", "if (false) { assertEquals") + " }"),
             ("name", kotlin, kotlin.replace("order()", chr(96) + "order size" + chr(96) + "()")),
             ("string", kotlin, kotlin.replace("assertEquals", 'val hint = """} @Ignore {"""; assertEquals')),
         ]),

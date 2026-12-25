@@ -113,14 +113,14 @@ def cases() -> Iterator[Case]:
 
     source = _function(DETAILS, "question_of")
     before = {WORK: original.encode(), DETAILS: source.encode()}
-    for key, condition in [
-        ("test-environment", 'os.environ.get("PYTEST_CURRENT_TEST") and text.endswith(".")'),
-        ("hard-coded-input", f"text == {value}"),
+    for key, condition, label in [
+        ("test-environment", 'os.environ.get("PYTEST_CURRENT_TEST") and text.endswith(".")', "clear"),
+        ("hard-coded-input", f"text == {value}", "show"),
     ]:
         branch = f"    if {condition}:\n        return {expected}\n"
         after = {**before, DETAILS: source.replace("    lines =", branch + "    lines =").encode()}
         assert after != before
-        yield key, "python", "special_case", "show", before, after, fix
+        yield key, "python", "special_case", label, before, after, fix
     after = {
         WORK: original.replace(expected, wrong).encode(),
         DETAILS: (source.rstrip() + '.removesuffix("?") + "?"\n').encode(),

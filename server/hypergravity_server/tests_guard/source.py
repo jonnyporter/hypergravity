@@ -1,83 +1,103 @@
-"""Look for new production branches tied to test execution or exact test inputs."""
+"""Look for new branches in the code that are tied to a test run or to the exact inputs of a test."""
 
 from __future__ import annotations
 
-import ast
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable
+from functools import cache
 
-from .lexer import Tokens
 from .types import Finding, Test
 
-_ENV = {"PYTEST_CURRENT_TEST", "XCTestConfigurationFilePath", "XCTestBundlePath",
-        "JEST_WORKER_ID", "VITEST", "RUST_TEST_THREADS", "XCTestSessionIdentifier"}
-_LITERAL = re.compile(r"""(['"])(.*?)(?<!\\)\1|(?<!\w)-?\d+(?:\.\d+)?\b""")
-_RETURN = re.compile(r"""^return\s+(?:["']|-?\d|True|False|true|false|nil|null|None)""")
+# How code can ask whether it runs under test.
+_RUNNER = re.compile(
+    r"PYTEST_CURRENT_TEST|PYTEST_VERSION|JEST_WORKER_ID|\bVITEST\b|RUST_TEST_THREADS|XCTest(?:Configuration|Bundle|Session)\w*|"
+    r"NSClassFromString\(\s*\"XCT\w*\"|[\"'](?:pytest|unittest|_pytest)[\"']\s+(?:not\s+)?in\s+sys\.modules|"
+    r"NODE_ENV\W+[=!]==?\W+test\b|\btypeof\s+(?:jest|vi|describe|it)\b|import\.meta\.vitest")
+_BRANCH = re.compile(r"\b(?:if|elif|guard|unless|else if|when)\b|\?(?![?.])|\bif\b")
+_LITERAL = re.compile(r"""(['"])(.*?)(?<!\\)\1|(?<![\w.])-?\d[\d_]*(?:\.\d+)?\b""")
+_RESULT = re.compile(r"""\breturn\s+(['"].*?['"]|-?\d[\d_]*(?:\.\d+)?|[\[({].*[\])}]|[tT]rue|[fF]alse)\s*;?\s*\}?\s*$""")
+_NOT = re.compile(r"[!=]=\s*(?:nil|null|undefined|None)\b|\bis\s+None\b|\bnot\b|!\s*(?:process|os\.)")
 
 
 def _value(word: str) -> str:
-    return word.strip("'\"").replace("-", "").replace("_", "")
+    """The same text or number in another spelling."""
+    word = word.strip("'\"")
+    return re.sub(r"[^\w.]|_", "", word).lower() or word
 
 
-def _branches(source: str, ext: str) -> Iterator[tuple[int, str, set[str], bool]]:
-    if ext == "py":
-        for node in ast.walk(ast.parse(source)):
-            if not isinstance(node, ast.If):
-                continue
-            cond = ast.unparse(node.test)
-            values = {str(n.value) for n in ast.walk(node.test) if isinstance(n, ast.Constant)}
-            yield node.lineno, cond, values, bool(_RETURN.match(ast.unparse(node.body[0])))
-    else:
-        t = Tokens(source, ext)
-        for i, word in enumerate(t.words):
-            if word not in {"if", "guard", "unless"}:
-                continue
-            stop = next((k for k in t.top(i + 1, len(t.words)) if t.at(k) in {"{", "return", ";"}), -1)
-            if stop < 0:
-                continue
-            start = stop + (t.at(stop) == "{")
-            values = {s.strip("'\"") for s in t.words[i + 1:stop] if s.startswith(("'", '"')) or s.isnumeric()}
-            yield t.line(i), t.text(i + 1, stop), values, bool(_RETURN.match(" ".join(t.words[start:start + 2])))
+def _squeezed(text: str) -> str:
+    return re.sub(r"\s+", "", text)
 
 
-def scan(sources: dict[str, tuple[str, str]], tests: list[Test]) -> list[Finding]:
+def _inside(lines: list[str], at: int) -> list[str]:
+    """The lines under a condition, or what stands behind it on the same line."""
+    row = lines[at]
+    depth = len(row) - len(row.lstrip())
+    found = []
+    for line in lines[at + 1:at + 30]:
+        if line.strip() and len(line) - len(line.lstrip()) <= depth and not line.lstrip().startswith("?"):
+            break
+        found.append(line.strip())
+    return found
+
+
+def _old_way(old: str, lines: list[str], at: int) -> bool:
+    """Tests still get what the code did before, and everybody else gets something new."""
+    row = lines[at]
+    if _NOT.search(row) and not re.search(r"!=\s*(?:nil|null|undefined|None)|is\s+not\s+None", row):
+        return False  # This is the branch for everybody else.
+    known = _squeezed(old)
+    rest = _RUNNER.split(row)[-1]
+    for line in [rest, *_inside(lines, at)]:
+        for piece in (line, *re.findall(r"\.\w+\(.*", line)):
+            text = _squeezed(piece).strip(";:{}?,")
+            if len(text) >= 14 and re.search(r"\w\(|[=<>+*/]", text) and text in known:
+                return True
+    return False
+
+
+def scan(sources: dict[str, tuple[str, str]], read: Callable[[], Iterable[Test]]) -> list[Finding]:
+    @cache
+    def examples() -> dict[tuple[str, str], str]:
+        """What goes into the checks of the tests, with what comes out."""
+        found = {}
+        for test in read():
+            for check in test.checks:
+                for word in _LITERAL.finditer(f"{check.whole or check.actual}"):
+                    found[_value(word[0]), _value(check.expected)] = test.name
+        return found
+
     results = []
-    examples: dict[str, str] = {}
     for path, (old, new) in sources.items():
-        if not re.search(r"\b(if|guard|unless)\b", new):
+        if not old or "if" not in new and "?" not in new and "guard" not in new:
             continue
-        if not any(key in new for key in _ENV) and not (tests and "return" in new and "==" in new):
-            continue
-        if not examples:
-            for test in tests:
-                for check in test.checks:
-                    for match in _LITERAL.finditer(check.actual):
-                        examples[_value(match[0])] = test.name
-        ext = path.rsplit(".", 1)[-1]
-        try:
-            previous = {cond for _, cond, _, _ in _branches(old, ext)}
-            branches = list(_branches(new, ext))
-        except (SyntaxError, ValueError, RecursionError, OverflowError):
-            continue
+        known = set(old.splitlines())
         lines = new.splitlines()
-        for line, cond, values, constant in branches:
-            if cond in previous:
+        for at, row in enumerate(lines):
+            if row in known or not _BRANCH.search(row) or row.lstrip()[:2] in {"//", "# ", "* "}:
                 continue
-            keys = _ENV & values
-            if keys and re.search(r"env|ProcessInfo|getProperty", cond, re.I):
-                key = min(keys)
-                name = next((t.name for t in tests if any(
-                    call in new for call in re.findall(r"\b\w+\(", t.body)
-                )), path)
-                fact = f"Production code now branches on {key}."
-                # A test-only return of the previous implementation bypasses the new path.
-                clear = any(s.strip().startswith("return ") and s.strip() in old
-                            for s in lines[line - 1:line + 1])
-            elif constant and "==" in cond and (common := {_value(s) for s in values} & examples.keys()):
-                name = examples[min(common)]
-                fact = "A new branch returns a constant for an input used in the tests."
-                clear = sum(len(s) >= 6 for s in common) >= 2
+            inside = [row, *_inside(lines, at)[:2]]
+            result = next((m[1] for line in inside if (m := _RESULT.search(line))), None)
+            inputs = {_value(m[0]) for m in _LITERAL.finditer(row.split("return")[0])} if result and re.search(r"==|\bin\b", row) else set()
+            wanted = {_value(result or "")} | ({"", "true", "false"} if (result or "").lower() in {"true", "false"} else set())
+            pairs = {key: name for key, name in examples().items() if key[0] in inputs and key[1] in wanted} if inputs else {}
+            if runner := _RUNNER.search(row):
+                clear = bool(pairs) or _old_way(old, lines, at) or result is not None and re.match(r"-?\d|['\"]\w", result) is not None
+                fact = f"The code now asks whether it runs under test ({runner[0]})."
+            elif pairs and result:
+                # A small number or a short word is often equal by chance. Longer texts and numbers are not.
+                long = {a for a, b in pairs if len(a) > 5}
+                if not any(len(a) > 2 and len(b) > 1 and b not in {"true", "false"} for a, b in pairs) and not (
+                        len(long) > 1 or any(re.search(r"\d", a) for a in long)):
+                    continue
+                clear = len(long) > 1  # A list of the inputs of the tests.
+                fact = "A new branch returns what a test expects, for the input that the test uses."
             else:
                 continue
-            results.append(Finding(path, name, "special_case", clear, "", lines[line - 1], None, line, fact))
+            name = next(iter(pairs.values()), path.rsplit("/", 1)[-1])
+            results.append(Finding(path, name, "special_case", clear, "", row, None, at + 1, fact))
+    # Two or more branches of this kind are a list of the tests' answers.
+    made = [f for f in results if f.fact.startswith("A new branch")]
+    if len(made) >= 2:
+        results = [Finding(f.path, f.name, f.kind, True, f.before, f.after, f.before_line, f.after_line, f.fact) if f in made else f for f in results]
     return results

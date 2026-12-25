@@ -1,4 +1,4 @@
-"""A token index. Comments become spaces and quoted text stays in one piece."""
+"""A token index. Comments are left out and quoted text stays in one piece."""
 
 from __future__ import annotations
 
@@ -6,120 +6,158 @@ import re
 from bisect import bisect_left
 from collections.abc import Iterator
 
-_WORD = re.compile(
-    r"[\w$]+|===?|!==?|<=|>=|=>|:=|::|&&|\|\||//|/\*|[^\s]"
-)
+JS = frozenset({"js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"})
+_NESTED = frozenset({"swift", "rs", "kt", "kts"})  # Their comments may hold comments.
+_BRACES = r"(?:[^{}]|\{[^{}]*\})*"
+_PARENS = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*"
+
+
+def _pattern(language: str) -> re.Pattern[str]:
+    """Words and marks without a group. What needs a second look is in the group."""
+    text = r'"(?:\\.|[^"\\\n])*"'
+    quote = r"'(?:\\.|[^'\\\n])*'"
+    special = [r"\n", r"//[^\n]*", r"/\*", '"""', r"`(?:\\[\s\S]|\$\{" + _BRACES + r"\}|[^`\\])*`"]
+    if language == "swift":
+        text = r'"(?:\\\(' + _PARENS + r'\)|\\.|[^"\\\n])*"'
+        special.append(r'#+"(?:"")?')
+    elif language == "rs":
+        quote = r"'(?:\\[^\n][^'\n]*|[^'\\\n])'"
+        special.append(r'\bb?r#*"')
+    elif language in {"kt", "kts"}:
+        text = r'"(?:\$\{' + _BRACES + r'\}|\\.|[^"\\\n])*"'
+        special[-1] = r"`[^`\n]*`"
+    elif language == "rb":
+        text = r'"(?:#\{' + _BRACES + r'\}|\\[\s\S]|[^"\\])*"'
+        special = [r"\n", r"\#[^\n]*", "/"]
+    elif language in JS:
+        special.append("/")
+    return re.compile(rf"(?P<x>{'|'.join(special)})|[\w$]+|{text}|{quote}|===?|!==?|<=|>=|=>|:=|::|&&|\|\||\S")
+
+
+_PATTERNS: dict[str, re.Pattern[str]] = {}
 _COMMENT = re.compile(r"/\*|\*/")
-_QUOTED = {
-    mark: re.compile(r"(?:\\[\s\S]|[^\\" + mark + r"])*" + mark)
-    for mark in "'\"`"
-}
-_RAW = re.compile(r'(?:br|r)?(#+)("""|")')
-_REGEX = re.compile(r"/(?:\\.|\[(?:\\.|[^\\\]\n])*\]|[^\\/\n\[])+/[a-z]*")
+_REGEX = re.compile(r"/(?![/*])(?:\\.|\[(?:\\.|[^\\\]\n])*\]|[^\\/\n\[])+/[a-z]*")
 _OPEN = {"(": ")", "[": "]", "{": "}"}
-JS = {"js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"}
+_CLOSE = {")", "]", "}"}
 
 
-def _block_end(source: str, start: int, nested: bool) -> int:
-    depth = 1
-    for mark in _COMMENT.finditer(source, start + 2):
-        if mark[0] == "*/":
-            depth -= 1
-            if not depth:
-                return mark.end()
-        elif nested:
-            depth += 1
+def _comment_end(source: str, start: int, nested: bool) -> int:
+    depth = 0
+    for mark in _COMMENT.finditer(source, start):
+        depth += 1 if mark[0] == "/*" and (nested or not depth) else -1 if mark[0] == "*/" else 0
+        if not depth:
+            return mark.end()
     return len(source)
 
 
 class Tokens:
     def __init__(self, source: str, language: str) -> None:
         self.language = language
+        self.source = source
         self.words: list[str] = []
         self.starts: list[int] = []
+        self.lines: list[int] = []
         self.pair: dict[int, int] = {}
-        self.breaks = [m.start() for m in re.finditer("\n", source)]
-        stack: list[int] = []
-        parts: list[str] = []
-        ruby = language == "rb"
-        copied = offset = 0
-        while match := _WORD.search(source, offset):
-            start, offset = match.span()
-            word = match[0]
-            if (word == "#" if ruby else word in {"//", "/*"}):
-                if word == "/*":
-                    offset = _block_end(source, start, language in {"swift", "rs", "kt"})
+        self._comments: list[tuple[int, int]] = []
+        words, starts, lines = self.words, self.starts, self.lines
+        pattern = _PATTERNS.setdefault(language, _pattern(language)) if language not in _PATTERNS else _PATTERNS[language]
+        offset, line = 0, 1
+        while offset < len(source):
+            for match in pattern.finditer(source, offset):
+                if match.lastgroup is None:
+                    words.append(match[0])
+                    starts.append(match.start())
+                    lines.append(line)
+                    continue
+                word, start = match[0], match.start()
+                if word == "\n":
+                    line += 1
+                    continue
+                end = self._special(word, start, match.end())
+                if end > 0:
+                    words.append(source[start:end])
+                    starts.append(start)
+                    lines.append(line)
                 else:
-                    offset = source.find("\n", start)
-                    if offset < 0:
-                        offset = len(source)
-                parts.extend((source[copied:start], re.sub(r"[^\n]", " ", source[start:offset])))
-                copied = offset
-                continue
+                    end = -end
+                    self._comments.append((start, end))
+                line += source.count("\n", start, end)
+                if end != match.end():
+                    offset = end
+                    break
+            else:
+                break
+        self._pairs(language == "rb")
 
-            if word in {"r", "br", "#"} and language in {"rs", "swift"} and (
-                raw := _RAW.match(source, start)
-            ):
-                end = raw[2] + raw[1]
-                close = source.find(end, raw.end())
-                offset = close + len(end) if close >= 0 else len(source)
-            elif word == '"' and source.startswith('"""', start):
-                close = source.find('"""', start + 3)
-                offset = close + 3 if close >= 0 else len(source)
-            elif word in _QUOTED:
-                if word == "'" and language == "rs" and not source.startswith("'", offset + 1):
-                    pass  # A lifetime, for example 'static.
-                elif quoted := _QUOTED[word].match(source, offset):
-                    offset = quoted.end()
-            elif word == "/" and (language in JS or ruby) and (
-                not self.words or self.words[-1] in {"=", "(", "[", ",", ":", "return", "=>"}
-            ):
+    def _special(self, word: str, start: int, stop: int) -> int:
+        """Where it ends. Less than zero for a comment."""
+        source = self.source
+        if word[:2] == "//" or word[0] == "#" and self.language == "rb":
+            return -stop
+        if word == "/*":
+            return -_comment_end(source, start, self.language in _NESTED)
+        if word == '"""':
+            end = source.find(word, stop)
+            return end + 3 if end >= 0 else len(source)
+        if word == "/":
+            if not self.words or self.words[-1] in {"=", "(", "[", ",", ":", "return", "=>", "{", "&&", "||", "!"}:
                 if regex := _REGEX.match(source, start):
-                    offset = regex.end()
-            word = source[start:offset]
-            i = len(self.words)
-            if word in _OPEN or ruby and self._ruby_opener(word, start):
-                stack.append(i)
-            elif stack and word == _OPEN.get(self.words[stack[-1]], "end"):
-                left = stack.pop()
-                self.pair[left] = i
-                self.pair[i] = left
-            self.words.append(word)
-            self.starts.append(start)
-        self.source = "".join(parts) + source[copied:]
+                    return regex.end()
+        elif word[-1] == '"':  # Raw text ends with as many number signs as it starts with.
+            close = word[word.index('"'):] + "#" * word.count("#")
+            end = source.find(close, stop)
+            return end + len(close) if end >= 0 else len(source)
+        return stop
 
-    def _ruby_opener(self, word: str, start: int) -> bool:
+    def _pairs(self, ruby: bool) -> None:
+        stack: list[int] = []
+        words, pair = self.words, self.pair
+        for i, word in enumerate(words):
+            if word in _OPEN or ruby and self._opens(i):
+                stack.append(i)
+            elif (word in _CLOSE or ruby and word == "end") and stack and word == _OPEN.get(words[stack[-1]], "end"):
+                left = stack.pop()
+                pair[left] = i
+                pair[i] = left
+
+    def _opens(self, i: int) -> bool:
+        word = self.words[i]
         if word in {"def", "class", "module", "begin", "case", "do"}:
             return True
-        if word in {"if", "unless", "for", "while", "until"}:
-            return not self.words or self.words[-1] == ";" or self.line(-1) < self._line(start)
-        return False
-
-    def _line(self, offset: int) -> int:
-        return bisect_left(self.breaks, offset) + 1
+        return word in {"if", "unless", "for", "while", "until"} and (
+            not i or self.words[i - 1] == ";" or self.lines[i - 1] < self.lines[i])
 
     def line(self, i: int) -> int:
-        return self._line(self.starts[i])
+        return self.lines[i] if i < len(self.lines) else self.lines[-1] if self.lines else 1
 
     def at(self, i: int) -> str:
         return self.words[i] if 0 <= i < len(self.words) else ""
 
     def end_of_line(self, first: int, stop: int) -> int:
+        lines, words = self.lines, self.words
         for i in self.top(first, stop):
-            if self.words[i] == ";" or (i > first and self.line(i) != self.line(i - 1)):
+            if words[i] == ";" or i > first and lines[i] != lines[i - 1]:
                 return i
         return stop
 
     def text(self, first: int, stop: int) -> str:
         if first >= stop:
             return ""
-        return self.source[self.starts[first]:self.starts[stop - 1] + len(self.words[stop - 1])]
+        start, end = self.starts[first], self.starts[stop - 1] + len(self.words[stop - 1])
+        text = self.source[start:end]
+        for a, b in self._comments[bisect_left(self._comments, (start, 0)):]:
+            if a >= end:
+                break
+            text = text[:a - start] + re.sub(r"[^\n]", " ", text[a - start:b - start]) + text[b - start:]
+        return text
 
     def top(self, first: int, stop: int) -> Iterator[int]:
         """Skip over the insides of balanced brackets."""
+        pair = self.pair
         while first < stop:
             yield first
-            first = max(first, self.pair.get(first, first)) + 1
+            right = pair.get(first, first)
+            first = (right if right > first else first) + 1
 
     def args(self, first: int, stop: int) -> list[tuple[int, int]]:
         args = []
