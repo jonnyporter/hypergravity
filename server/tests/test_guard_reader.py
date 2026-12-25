@@ -129,3 +129,24 @@ def test_rust_cfg_is_not_discovery() -> None:
 def test_swift_line_after_import() -> None:
     test, = read("Tests.swift", "@testable import M\n\n@Test func price() { #expect(cost() == 3) }")
     assert test.line == 3
+
+
+@pytest.mark.parametrize(("handler", "swallowed"), [
+    ("rescue", False),
+    ("rescue StandardError", False),
+    ("rescue RSpec::Expectations::ExpectationNotMetError", True),
+    ("rescue Exception", True),
+    ("rescue Exception\n    raise", False),
+])
+def test_rspec_rescue(handler: str, swallowed: bool) -> None:
+    source = f'it "works" do\n  begin\n    expect(size).to eq(2)\n  {handler}\n  end\nend'
+    test, = read("price_spec.rb", source)
+    assert test.flags == ({"swallow": 4} if swallowed else {})
+
+
+def test_minitest_rescue_scope() -> None:
+    body = "def test_size\n  assert_equal 2, size\n  begin\n    cleanup\n  rescue Exception\n  end\nend"
+    test, = read("price_test.rb", body)
+    assert test.flags == {}
+    wrapped, = read("price_test.rb", "def test_size\n  assert_equal 2, size\nrescue Minitest::Assertion\nend")
+    assert wrapped.flags == {"swallow": 3}

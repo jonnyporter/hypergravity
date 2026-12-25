@@ -183,7 +183,14 @@ def _guard(t: Tokens, i: int, stop: int, assertions: dict[int, Check]) -> str:
 
 
 def _swallows(t: Tokens, i: int, stop: int, assertions: dict[int, Check]) -> bool:
-    first = t.pair.get(i - 1, i) if t.words[i] == "catch" else -1
+    if t.words[i] == "rescue":
+        # RSpec and Minitest assertion failures escape a bare rescue.
+        caught = set(t.words[i + 1:t.end_of_line(i, stop)])
+        if not caught & {"Exception", "Assertion", "ExpectationNotMetError", "MultipleExpectationsNotMetError"}:
+            return False
+        first = t.pair.get(stop, -1)
+    else:
+        first = t.pair.get(i - 1, i)
     if not any(first < k < i for k in assertions):
         return False
     left = i + 1
@@ -221,7 +228,7 @@ def _flags(t: Tokens, block: _Block, assertions: dict[int, Check]) -> None:
                     flag = "conditional"
         elif w in {"if", "for", "while"} and i < last and i not in assertions:
             flag = _guard(t, i, block.stop, assertions)
-        elif w in {"catch", "rescue"} and _swallows(t, i, block.stop, assertions):
+        elif w in {"catch", "rescue"} and _swallows(t, i, scopes[-1] if scopes else block.stop, assertions):
             flag = "swallow"
         elif w == "spyOn" and i + 1 in t.pair:
             end = t.pair[i + 1]
