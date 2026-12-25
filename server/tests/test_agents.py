@@ -66,6 +66,7 @@ class Desk:
 
     async def done(self, session: SessionSummary) -> str:
         await self.until(lambda: not self.runner.is_running(session.id), "the end")
+        await self.runner.closed()
         ended = await self.runner.db.get_session(session.id)
         assert ended is not None and ended.last_run is not None
         return ended.last_run.outcome
@@ -76,6 +77,13 @@ class Desk:
 
     async def messages(self, session: SessionSummary) -> list[ChatMessage]:
         return await self.runner.db.list_messages(session.id)
+
+    def words(self, expected: str) -> Callable[[], bool]:
+        def arrived() -> bool:
+            deltas = [e["delta"] for e in self.seen.events if e["type"] == "content_delta"]
+            return "".join(deltas) == expected
+
+        return arrived
 
     def notes(self, key: str) -> list[Any]:
         if not self._notes.exists():
@@ -204,7 +212,7 @@ async def test_passes_questions_on(desk: Desk, agent: str) -> None:
 async def test_stops_and_leaves_nothing_running(desk: Desk, agent: str) -> None:
     session = await desk.session(agent)
     await desk.runner.handle_user_message(session.id, "long")
-    await desk.until(lambda: desk.event("content_delta"), "the first words")
+    await desk.until(desk.words("Working on it"), "the first words")
     await desk.runner.stop(session.id)
     assert await desk.done(session) == "stopped"
     assert (await desk.messages(session))[-1].content == "Working on it"
@@ -220,7 +228,7 @@ async def test_stops_and_leaves_nothing_running(desk: Desk, agent: str) -> None:
 async def test_takes_a_message_in_between(desk: Desk, agent: str) -> None:
     session = await desk.session(agent)
     await desk.runner.handle_user_message(session.id, "long")
-    await desk.until(lambda: desk.event("content_delta"), "the first words")
+    await desk.until(desk.words("Working on it"), "the first words")
     await desk.runner.handle_steer(session.id, "other", mode="interrupt")
     assert await desk.done(session) == "completed"
     messages = await desk.messages(session)

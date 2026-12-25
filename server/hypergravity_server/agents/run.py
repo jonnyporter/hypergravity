@@ -111,4 +111,4 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         await turn.settle("error", "Interrupted.")
         raise
     finally:
-        await asyncio.shield(driver.close())
+        await runner.let_close(driver.close())

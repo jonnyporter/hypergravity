@@ -7,6 +7,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from typing import Any, Literal, NamedTuple
 
@@ -490,6 +491,7 @@ class AgentRunner:
         self._runtimes: dict[str, _SessionRuntime] = {}
         self._load_tasks: dict[str, asyncio.Task[None]] = {}
         self._vision_cache: dict[str, bool] = {}
+        self._closing: set[asyncio.Task[None]] = set()
 
     def _rt(self, session_id: str) -> _SessionRuntime:
         rt = self._runtimes.get(session_id)
@@ -733,8 +735,19 @@ class AgentRunner:
         session_ids = set(self._runtimes.keys()) | set(self._load_tasks.keys())
         for session_id in list(session_ids):
             await self.stop(session_id, outcome="interrupted")
+        await self.closed()
         await self.agents.close()
         self.broadcaster.close_all()
+
+    async def let_close(self, work: Coroutine[Any, Any, None]) -> None:
+        """Lets something end in its own time, whatever happens to the one that waits for it."""
+        task = asyncio.create_task(work)
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+        await asyncio.shield(task)
+
+    async def closed(self) -> None:
+        await asyncio.gather(*self._closing, return_exceptions=True)
 
     async def resolve_approval(
         self,
