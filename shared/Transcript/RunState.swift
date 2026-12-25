@@ -123,14 +123,23 @@ extension AgentState {
     /// With what the Mac says about it, such as "Reading 42K tokens" or "Writing main.swift,
     /// 120 lines". Older helpers say only what the state says already, with dots.
     func workWords(detail: String?, messages: [ChatMessage] = []) -> String {
-        if self == .runningTool, let tool = messages.last(where: { $0.role == .assistant })?
-            .toolCalls.last(where: { $0.status == .running }) {
-            return StepWords.describe(tool).plain
-        }
+        if self == .runningTool, let tool = Self.tool(messages, detail) { return StepWords.describe(tool).plain }
         guard self == .thinking || self == .streaming else { return workWords }
         guard let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines),
               !detail.isEmpty, !detail.hasSuffix("...") else { return workWords }
         return detail
+    }
+}
+
+private extension AgentState {
+    /// What runs. Before the step itself is there, the Mac says only its name: "Running write_file..."
+    static func tool(_ messages: [ChatMessage], _ detail: String?) -> ToolCallItem? {
+        let calls = messages.last { $0.role == .assistant }?.toolCalls ?? []
+        if let running = calls.last(where: { $0.status == .running }) { return running }
+        guard let detail, detail.hasPrefix("Running "), detail.hasSuffix("...") else { return nil }
+        let name = detail.dropFirst(8).dropLast(3)
+        guard !name.isEmpty, name.allSatisfy({ $0 == "_" || $0.isLowercase }) else { return nil }
+        return calls.last { $0.name == name } ?? ToolCallItem(id: "", name: String(name), argumentsJSON: "{}", status: .running)
     }
 }
 

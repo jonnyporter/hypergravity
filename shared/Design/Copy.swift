@@ -571,6 +571,75 @@ enum Copy {
         static let notNow = "Not now"
     }
 
+    // MARK: - What the app asked for the person
+
+    /// A button such as "Fix them" makes Hypergravity write a message to the agent. In the
+    /// conversation it is not a bubble like the person's own words but one quiet line, which opens
+    /// to the whole message. Longest each: 50, names not counted.
+    enum Asked {
+        /// When: the button was "Fix them". The agent got the names of the failed checks and what
+        /// they printed.
+        static let fixChecks = "Asked it to fix the failed checks"
+        /// When: the button was "Sort it out". The agent got both versions of the lines. `branch` is
+        /// usually "main".
+        static func fixClash(_ branch: String) -> String { "Asked it to sort out the clash with \(branch)" }
+        /// When: the button was "Go on" or "Try again", after the last run had ended too early.
+        static let goOn = "Asked it to go on"
+        /// When: another button of a newer helper, which this app does not know.
+        static let something = "Asked it for something"
+        /// Where: VoiceOver only, as a hint on that line. Longest: 60.
+        static let opens = "Shows the whole message"
+    }
+
+    // MARK: - The agents on the Mac
+
+    /// Claude Code, Codex and Antigravity. They stand where one chooses who works, and in the
+    /// settings of the Mac app. Someone who is signed in to them on the Mac is ready without a
+    /// click. What is wrong and what helps comes from the Mac as a sentence.
+    enum Agents {
+        /// Where: the name of the page in the settings of the Mac app, and its title. Longest: 14.
+        static let name = "Agents"
+        /// Where: one or two sentences below that title. It has to say that these run on this Mac
+        /// with the person's own account and plan, and that Hypergravity never sees a password.
+        /// Longest: 200.
+        static let note = "These run on this Mac with your own sign-in and plan. Hypergravity never sees a password."
+
+        /// Where: small, under the name of an agent. When: it is being looked for, which takes a
+        /// second or two. Longest: 40.
+        static let checking = "Looks for it"
+        /// When: it is signed in and can work. Longest: 20.
+        static let ready = "Ready"
+        /// The same, when its plan is known. `plan` is "Plus", "Pro 100" or "Max". Longest without
+        /// it: 20.
+        static func ready(_ plan: String) -> String { "Ready, \(plan)" }
+        /// Where: after that. When: the program is the one inside another app of its maker. `app`
+        /// is "ChatGPT" or "Gemini". Longest without it: 24.
+        static func inside(_ app: String) -> String { "the one inside \(app)" }
+
+        /// Where: buttons of one agent, one of the following. Longest each: 18.
+        /// When: nobody is signed in, and signing in is possible from this device. Opens the page
+        /// of the maker.
+        static let signIn = "Sign in"
+        /// When: it has to be signed in or updated in Terminal. Copies the command that stands
+        /// above the button.
+        static let copyCommand = "Copy the command"
+        /// The same button and the one for the code, for two seconds after a click.
+        static let copied = "Copied"
+        /// When: it is not installed. Opens the page of the maker.
+        static let get = "Get it"
+        /// When: someone is signing in right now. Ends that.
+        static let cancel = "Cancel"
+        /// When: signing in failed, and the reason stands above. Takes the reason away.
+        static let dismiss = "Not now"
+        /// When: someone signs in on the iPhone, and a code stands above. Opens the page on which
+        /// it has to be typed.
+        static let openPage = "Open the page"
+        /// When: the same. Copies the code.
+        static let copyCode = "Copy the code"
+        /// Where: VoiceOver only, before the letters of that code. Longest: 20.
+        static let code = "The code"
+    }
+
     // MARK: - An approval in the conversation
 
     enum Approval {

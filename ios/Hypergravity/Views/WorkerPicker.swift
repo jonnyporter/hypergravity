@@ -69,29 +69,17 @@ private struct AgentModelList: View {
     let onChoose: (Worker) -> Void
 
     @EnvironmentObject private var appState: AppState
-    @State private var isLooking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let problem = agent.problem {
-                Text(problem)
-                    .type(.body)
-                    .foregroundStyle(HG.ink)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-                if agent.state != .checking {
-                    Button(isLooking ? "Looking" : "Look again") {
-                        isLooking = true
-                        Task {
-                            await appState.lookForAgents(again: true)
-                            isLooking = false
-                        }
-                    }
-                    .buttonStyle(.pill(.outlined, height: 48))
-                    .disabled(isLooking)
-                    .padding(.top, 20)
-                }
+            if agent.state != .ready {
+                AgentSetup(
+                    agent: agent,
+                    signIn: { await appState.signIn(to: agent.id) },
+                    stop: { await appState.stopSigningIn(to: agent.id) },
+                    lookAgain: { await appState.lookForAgents(again: true) }
+                )
+                .padding(.top, 8)
             } else {
                 ForEach(agent.models) { model in
                     ChoiceRow(
@@ -104,6 +92,7 @@ private struct AgentModelList: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(AgentInfo.note(agent.name))
                     ForEach(agent.usage, id: \.name) { usage in Text(usage.words()).foregroundStyle(HG.ink) }
+                    ForEach(agent.notes, id: \.self) { note in Text.marked(note, code: Sized.mono, HG.muted) }
                 }
                 .type(.small)
                 .foregroundStyle(HG.muted)

@@ -14,6 +14,9 @@ enum ScreenWidth {
 enum Sized {
     #if os(macOS)
     static let title = TypeStyle.macTitle
+    static let text = TypeStyle.macBody
+    /// Letters to be typed somewhere else.
+    static let code = TypeStyle(face: .mono, size: 24, weight: .medium, lineHeight: 1.3, tracking: 1)
     static let row = TypeStyle.macRow
     static let strong = TypeStyle.macRowStrong
     static let note = TypeStyle.macNote
@@ -31,6 +34,8 @@ enum Sized {
     static let factReach: CGFloat = -3
     #else
     static let title = TypeStyle.headline
+    static let text = TypeStyle.body
+    static let code = TypeStyle(face: .mono, size: 30, weight: .medium, lineHeight: 1.3, tracking: 1)
     static let row = TypeStyle.small
     static let strong = TypeStyle.smallStrong
     static let note = TypeStyle.label

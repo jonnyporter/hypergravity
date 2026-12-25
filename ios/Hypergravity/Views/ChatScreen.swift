@@ -217,9 +217,8 @@ private struct Conversation: View {
             if message.role == .assistant {
                 MessageText(text: message.content).equatable()
             } else {
-                OwnMessage(
-                    text: message.content,
-                    pictures: message.imageDataURLs,
+                SentMessage(
+                    message: message,
                     note: message.role == .steer ? "Sent while it worked, \(TimestampFormatter.short(message.createdAt))" : nil
                 )
                 .contextMenu {

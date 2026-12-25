@@ -19,11 +19,11 @@ struct WorkPage<Content: View, Foot: View>: View {
             } else {
                 page.frame(maxHeight: .infinity, alignment: .top)
             }
-            foot
-                .padding(.horizontal, Sized.side)
-                .padding(.top, 12)
-                .padding(.bottom, max(bottomSpace, 12))
-                .frame(maxWidth: Sized.column)
+            FootSpace(bottom: max(bottomSpace, 12)) {
+                foot
+                    .padding(.horizontal, Sized.side)
+                    .frame(maxWidth: Sized.column)
+            }
         }
     }
 
@@ -31,6 +31,27 @@ struct WorkPage<Content: View, Foot: View>: View {
         content
             .frame(maxWidth: Sized.column, alignment: .leading)
             .frame(maxWidth: .infinity)
+    }
+}
+
+/// Room around what stands at the foot of a page. Without anything there the page goes on to the
+/// edge of the screen.
+private struct FootSpace: Layout {
+    let top: CGFloat = 12
+    let bottom: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)).height }.max() ?? 0
+        return CGSize(width: proposal.replacingUnspecifiedDimensions().width, height: height > 0 ? top + height + bottom : 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(
+                at: CGPoint(x: bounds.midX, y: bounds.minY + (bounds.height > 0 ? top : 0)), anchor: .top,
+                proposal: ProposedViewSize(width: bounds.width, height: nil)
+            )
+        }
     }
 }
 
