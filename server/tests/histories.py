@@ -27,6 +27,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hypergravity_server.origins import Origin, Origins
+from hypergravity_server.origins.history import Reader
+
+
+class Notes(Origins):
+    """Reads what is new in Git right here. Starting a program for it takes longer than these small histories do."""
+
+    def prepare(self, project: str | Path, patience: float | None = None) -> bool:
+        with self._lock:
+            self._heads.pop(str(project), None)
+            if not self._is_read(str(project)):
+                Reader(self._journal, project, self._indexed(), {}).read()
+                self._pages.clear()
+        return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +175,7 @@ class World:
         self.database = folder / "origins.sqlite"
         self._patch = patch("time.time", lambda: self.clock)
         self._patch.start()
-        self.notes = Origins(self.database)
+        self.notes = Notes(self.database)
         self.git(self.main, "init", "-q", "-b", "main")
         for _ in range(self.random.randint(1, 3)):
             label = self.label("h")
@@ -597,7 +610,7 @@ class History(World):
         """The app is closed and opened, or it looks at what is new in Git."""
         if self.random.random() < 0.5:
             self.notes.close()
-            self.notes = Origins(self.database)
+            self.notes = Notes(self.database)
         else:
             self.notes.prepare(self.random.choice([self.main, *self.sessions]))
 
@@ -898,7 +911,7 @@ def run(seed: int, length: int = 40) -> tuple[Score, Score]:
                 clean = history.trees[history.heads[folder]]
                 score.add(ask(history, folder, seed, [path for path, file in history.now[folder].items() if clean.get(path) != file]))
             history.notes.close()
-            history.notes = Origins(history.database)
+            history.notes = Notes(history.database)
             history.notes._journal.db.execute("DELETE FROM trees")
             return score, ask(history, history.main, seed)
         finally:

@@ -99,11 +99,11 @@ def save(repo: Path, subject: str, *, tracked: bool = False) -> str:
     return (head.parent / ref[5:]).read_text().strip() if ref.startswith("ref: ") else ref
 
 
-def test_git_before_work_and_after_a_rename(repo: Path) -> None:
+def test_git_before_work_and_after_a_rename(repo: Path, tmp_path: Path) -> None:
     old = repo / "early.txt"
     old.write_text("def early():\n    return epoch(1969, earliest)\n")
     first = save(repo, "Handle old records (#43)\n\nThe epoch is too late.")
-    with Origins(":memory:") as notes:
+    with Origins(tmp_path / "db") as notes:
         start = old.read_text()
         added = start + "def load(date):\n    return read(date)\n"
         notes.wrote("a", "Load each day", "w", "A", old.name, start, added)
@@ -122,12 +122,12 @@ def test_git_before_work_and_after_a_rename(repo: Path) -> None:
             assert (who.commit, who.worker, who.checks) == (second, "A", ["ok"])
 
 
-def test_conflict_and_both_parents(repo: Path) -> None:
+def test_conflict_and_both_parents(repo: Path, tmp_path: Path) -> None:
     path = repo / "fee.txt"
     start = "fee = 0\n"
     path.write_text(start)
     save(repo, "Free")
-    with Origins(":memory:") as notes:
+    with Origins(tmp_path / "db") as notes:
         for branch, value in (("branch", 1), ("main", 2)):
             git(repo, "switch", *(["-c"] if value == 1 else []), branch)
             new = f"fee = {value}\nfrom_{branch}()\n"
@@ -143,7 +143,7 @@ def test_conflict_and_both_parents(repo: Path) -> None:
         assert [item.worker for item in actual] == [None, "main", "branch"]
 
 
-def test_plain_cherry_pick_and_both_reverts(repo: Path) -> None:
+def test_plain_cherry_pick_and_both_reverts(repo: Path, tmp_path: Path) -> None:
     path = repo / "cost"
     base = "rate = 1\n"
     path.write_text(base)
@@ -151,7 +151,7 @@ def test_plain_cherry_pick_and_both_reverts(repo: Path) -> None:
     git(repo, "switch", "-c", "rates")
     final = "rate = 6\n"
     path.write_text(final)
-    with Origins(":memory:") as notes:
+    with Origins(tmp_path / "db") as notes:
         notes.wrote("a", "Charge more", "w", "A", "cost", base, final)
         original = save(repo, "Raise the rate")
         notes.landed("a", original, 2)

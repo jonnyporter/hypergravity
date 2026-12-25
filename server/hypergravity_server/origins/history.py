@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import time
@@ -251,10 +252,13 @@ class Reader:
         self._depth = 0
         self._tip = ""
         self._is_alone = False
+        self._is_plain = False
 
     # All commits
 
-    def read(self) -> None:
+    def read(self, longest: float = 0) -> None:
+        """A commit that takes more seconds than `longest` is read in the plain way: what is new in it is there because
+        of it. Only a program of its own can be interrupted like that."""
         head = head_of(self._folder)
         known = set(self._journal.trees())
         if not head or head in known:
@@ -276,7 +280,18 @@ class Reader:
         told = _changes(self._folder, [(commit.oid, parent) for commit in todo for parent in commit.parents or [None]])
         for commit in todo:
             sides = [(trees[oid] if oid else {}, next(told)) for oid in commit.parents or [None]]
-            trees[commit.oid] = self._advance(commit, sides, is_cut_off=commit.oid in shallow)
+            self._is_plain = False
+            try:
+                if longest:
+                    signal.setitimer(signal.ITIMER_PROF, longest)
+                tree = self._advance(commit, sides, is_cut_off=commit.oid in shallow)
+            except TimeoutError:
+                self._is_plain = True
+                tree = self._advance(commit, sides, is_cut_off=commit.oid in shallow)
+            finally:
+                if longest:
+                    signal.setitimer(signal.ITIMER_PROF, 0)
+            trees[commit.oid] = tree
             for oid in commit.parents:
                 children[oid] -= 1
                 if not children[oid]:
@@ -410,6 +425,10 @@ class Reader:
         self._looks = _MOST_LOOKS
         for change in changes:
             _lay_out(change)
+            if self._is_plain:
+                change.trails = [mine if trail is None else trail for trail in change.trails]
+        if self._is_plain:
+            return
         self._link(changes)
         born: dict[int, list[int]] = {}
         for number, change in enumerate(changes):

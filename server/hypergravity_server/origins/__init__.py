@@ -7,8 +7,9 @@
     origins.prepare(folder)                       reads what is new in Git, so that asking is quick
     origins.why(folder, path, line, content)      the newest reason first
 
-All of them wait for Git or the disk, so they are called in a thread. Paths are seen from the root of the
-repository, and lines are counted from one.
+All of them wait for Git or the disk, so they are called in a thread. The history is read by a program of its
+own, so nothing here keeps the app busy. Paths are seen from the root of the repository, and lines are counted
+from one.
 """
 
 from __future__ import annotations
@@ -32,8 +33,8 @@ from .lines import Content, again, closes, hunks, indent, key, lines, match, tel
 
 __all__ = ["Origin", "Origins"]
 
-# More new commits than this are read in a program of its own.
-_MANY = 60
+# Seconds that a question waits for new commits to be read. The first time takes longer.
+_PATIENCE = 2.0
 _MOST_TEXT = 32 << 20
 # Lines further away than this are not around a line.
 _NEAR = 10
@@ -88,11 +89,16 @@ class Origins:
         self._cut: dict[str, list[Block]] = {}
         self._put: dict[str, list[Block]] = {}
         self._heads: dict[str, tuple[float, str]] = {}
+        self._readers: dict[str, subprocess.Popen[bytes]] = {}
         self._pages: OrderedDict[tuple[str, str, bytes, str], tuple[Page, list[bytes]]] = OrderedDict()
         self._commits: dict[str, Commit] = {}
 
     def close(self) -> None:
         with self._lock:
+            for reader in self._readers.values():
+                reader.kill()
+                reader.wait()
+            self._readers.clear()
             self._forget_what_was_read()
             self._last.clear()
             self._cut.clear()
@@ -171,10 +177,7 @@ class Origins:
         away = []
         # Something can be put there before it is taken away here, or after.
         for (n, size), _, (g, j), is_sure in _moved(self._cut.get(session, []), came):
-            block = self._cut[session][g]
-            if not is_sure and block.step != step:
-                continue
-            away.append((n, size, block.edit, j if is_sure else _NOWHERE))
+            away.append((n, size, self._cut[session][g].edit, j if is_sure else _NOWHERE))
             for d in range(size):
                 links.pop(n + d, None)
         patch = Patch(len(old), [(i, len(went), [links.get(k + d, 0) for d in range(len(came))]) for i, went, k, came in found],
@@ -215,24 +218,31 @@ class Origins:
             self._index = Index(self._journal)
         return self._index
 
-    def prepare(self, project: str | Path) -> None:
-        """Reads what is new in Git. That is quick, except for the first time, which runs beside everything else:
-        meanwhile steps can be written down."""
-        with self._lock:
-            self._heads.pop(str(project), None)
-            head = self._head(project)
-            tips = self._journal.trees()
-        if not head or head in tips:
-            return
-        new = git(project, "rev-list", "--count", "--ignore-missing", head, *(f"^{tip}" for tip in tips), "--")
-        if int(new or 0) > _MANY and self._path != ":memory:":
-            subprocess.run(
-                [sys.executable, "-m", __name__, self._path, str(project)], cwd=Path(__file__).parents[2],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )  # fmt: skip
-        with self._lock:
-            self._reader(project).read()
-            self._pages.clear()
+    def prepare(self, project: str | Path, patience: float | None = None) -> bool:
+        """Reads what is new in Git. False when that takes longer than `patience` seconds. It goes on then."""
+        place = str(project)
+        for _ in range(2):  # There can be a new commit when the program that is running already is done.
+            with self._lock:
+                self._heads.pop(place, None)
+                if self._is_read(place):
+                    return True
+                reader = self._readers.get(place)
+                if reader is None or reader.poll() is not None:
+                    reader = self._readers[place] = subprocess.Popen(
+                        [sys.executable, "-m", __name__, self._path, place], cwd=Path(__file__).parents[2],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )  # fmt: skip
+            try:
+                reader.wait(patience)
+            except subprocess.TimeoutExpired:
+                return False
+            with self._lock:
+                self._pages.clear()
+        return True
+
+    def _is_read(self, project: str) -> bool:
+        head = self._head(project)
+        return not head or head in self._journal.trees()
 
     def _reader(self, project: str | Path) -> Reader:
         return Reader(self._journal, project, self._indexed(), dict(self._last.values()))
@@ -245,11 +255,16 @@ class Origins:
             self._heads[str(project)] = time.monotonic(), head
         return head
 
-    def why(self, project: str | Path, path: str | Path, line: int, content: Content) -> list[Origin]:
-        """`content` is the whole file as the person sees it. Empty when nobody can say anything. Waits for
-        `prepare` when that was not done before."""
+    def why(self, project: str | Path, path: str | Path, line: int, content: Content) -> list[Origin] | None:
+        """`content` is the whole file as the person sees it. Empty when nobody can say anything. `None` as long as
+        the history is being read, which takes a while only the first time."""
+        place = str(project)
+        if not self._is_read(place) and not self.prepare(place, _PATIENCE):
+            return None
         with self._lock:
-            page, text = self._page(str(project), str(path), content)
+            if not self._is_read(place):
+                return []
+            page, text = self._page(place, str(path), content)
             if not 0 < line <= len(text):
                 return []
             trail, is_around = _reason_for(page.trails, text, line - 1)
@@ -267,8 +282,6 @@ class Origins:
         place = project, path, blob_id(content), head
         if place in self._pages:
             return self._pages[place]
-        if head and head not in self._journal.trees():
-            self.prepare(project)
         reader, text = self._reader(project), lines(content)
         id = self._journal.tree(head).get(path) if head else None
         page = Page(id=id or 0, is_read=not id)
