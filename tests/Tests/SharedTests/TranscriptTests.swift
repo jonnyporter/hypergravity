@@ -1,0 +1,541 @@
+import Foundation
+import Testing
+@testable import Shared
+
+private let fixedTimestamp = "2026-05-10T12:00:00Z"
+private let fixedDate = Date(timeIntervalSince1970: 1_778_414_400)
+
+private func makeMessage(
+    id: String,
+    role: MessageRole,
+    content: String = "",
+    reasoningContent: String? = nil,
+    toolCalls: [ToolCallItem] = [],
+    thinkingSeconds: Double? = nil
+) -> ChatMessage {
+    ChatMessage(
+        id: id,
+        sessionID: "s1",
+        role: role,
+        content: content,
+        reasoningContent: reasoningContent,
+        toolCalls: toolCalls,
+        createdAt: fixedTimestamp,
+        thinkingSeconds: thinkingSeconds
+    )
+}
+
+private func makeTool(
+    id: String,
+    name: String,
+    argumentsJSON: String = "{}",
+    status: ToolCallStatus = .completed,
+    diffPreview: String? = nil,
+    output: String? = nil
+) -> ToolCallItem {
+    ToolCallItem(
+        id: id,
+        name: name,
+        argumentsJSON: argumentsJSON,
+        status: status,
+        diffPreview: diffPreview,
+        output: output
+    )
+}
+
+private func makeApproval(
+    id: String = "a1",
+    toolCallID: String = "tc1",
+    toolName: String,
+    argumentsJSON: String = "{}",
+    diffPreview: String? = nil,
+    command: String? = nil,
+    sandboxed: Bool? = nil
+) -> ApprovalRequest {
+    ApprovalRequest(
+        id: id,
+        sessionID: "s1",
+        toolCallID: toolCallID,
+        toolName: toolName,
+        summary: "",
+        argumentsJSON: argumentsJSON,
+        diffPreview: diffPreview,
+        command: command,
+        sandboxed: sandboxed,
+        createdAt: fixedTimestamp
+    )
+}
+
+private func allStepIDs(in items: [TranscriptItem]) -> [String] {
+    items.flatMap { item -> [String] in
+        switch item {
+        case .message: return []
+        case let .activity(activity): return activity.steps.map(\.id)
+        }
+    }
+}
+
+struct TranscriptTests {
+    @Test func aToolWaitingForApprovalIsLeftOut() {
+        let done = makeTool(id: "tc1", name: "read_file", argumentsJSON: #"{"path":"a.swift"}"#, status: .completed)
+        let pending = makeTool(id: "tc2", name: "edit_file", argumentsJSON: #"{"path":"a.swift"}"#, status: .pendingApproval)
+        let messages = [
+            makeMessage(id: "m1", role: .assistant, toolCalls: [done, pending]),
+        ]
+
+        let items = Transcript.items(
+            from: messages,
+            state: .waitingApproval,
+            isPending: { tool, _ in tool.status == .pendingApproval }
+        )
+
+        #expect(items.count == 1)
+        if case let .activity(activity) = items[0] {
+            #expect(activity.steps.count == 1)
+            #expect(activity.steps[0].tools.map(\.id) == ["tc1"])
+        } else {
+            Issue.record("Expected an activity item")
+        }
+
+        let onlyPending = [makeMessage(id: "m2", role: .assistant, toolCalls: [pending])]
+        let empty = Transcript.items(
+            from: onlyPending,
+            state: .waitingApproval,
+            isPending: { tool, _ in tool.status == .pendingApproval }
+        )
+        #expect(empty.isEmpty)
+    }
+
+    @Test func toolMessagesAreLeftOut() {
+        let messages = [
+            makeMessage(id: "u1", role: .user, content: "Check the file"),
+            makeMessage(
+                id: "a1",
+                role: .assistant,
+                toolCalls: [makeTool(id: "tc1", name: "read_file", argumentsJSON: #"{"path":"a.swift"}"#)]
+            ),
+            makeMessage(id: "t1", role: .tool, content: "let x = 1"),
+            makeMessage(id: "a2", role: .assistant, content: "It defines x."),
+        ]
+
+        let items = Transcript.items(from: messages, state: .idle)
+
+        #expect(items.count == 3)
+        for item in items {
+            if case let .message(message) = item {
+                #expect(message.role != .tool)
+            }
+        }
+    }
+
+    @Test func readingStepsInARowBecomeOneStep() {
+        let messages = [
+            makeMessage(
+                id: "a1",
+                role: .assistant,
+                toolCalls: [makeTool(id: "tc1", name: "read_file", argumentsJSON: #"{"path":"a.swift"}"#)]
+            ),
+            makeMessage(id: "t1", role: .tool, content: "file a"),
+            makeMessage(
+                id: "a2",
+                role: .assistant,
+                toolCalls: [
+                    makeTool(id: "tc2", name: "search_files", argumentsJSON: #"{"query":"FileDiff"}"#),
+                    makeTool(id: "tc3", name: "list_dir", argumentsJSON: #"{"path":"src"}"#),
+                ]
+            ),
+        ]
+
+        let items = Transcript.items(from: messages, state: .idle)
+
+        #expect(items.count == 1)
+        if case let .activity(activity) = items[0] {
+            #expect(activity.steps.count == 1)
+            #expect(activity.steps[0].tools.map(\.id) == ["tc1", "tc2", "tc3"])
+        } else {
+            Issue.record("Expected one activity item")
+        }
+    }
+
+    @Test func aShortRemarkBetweenToolsStaysWithItsStep() {
+        let messages = [
+            makeMessage(id: "u1", role: .user, content: "Run the tests"),
+            makeMessage(
+                id: "a1",
+                role: .assistant,
+                toolCalls: [makeTool(id: "tc1", name: "read_file", argumentsJSON: #"{"path":"a.swift"}"#)]
+            ),
+            makeMessage(
+                id: "a2",
+                role: .assistant,
+                content: "Now running the test suite.",
+                toolCalls: [makeTool(id: "tc2", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#)]
+            ),
+            makeMessage(id: "a3", role: .assistant, content: "All tests pass."),
+        ]
+
+        let items = Transcript.items(from: messages, state: .idle)
+
+        #expect(items.count == 3)
+        if case let .activity(activity) = items[1] {
+            #expect(activity.steps.count == 2)
+            #expect(activity.steps[1].remarks == ["Now running the test suite."])
+            #expect(activity.steps[1].tools.map(\.id) == ["tc2"])
+        } else {
+            Issue.record("Expected activity between user message and final answer")
+        }
+        if case let .message(answer) = items[2] {
+            #expect(answer.content == "All tests pass.")
+        } else {
+            Issue.record("Expected final answer message")
+        }
+    }
+
+    @Test func aRealAnswerStaysAMessage() {
+        let longAnswer = String(repeating: "Detailed explanation. ", count: 10)
+        let messages = [
+            makeMessage(
+                id: "a1",
+                role: .assistant,
+                toolCalls: [makeTool(id: "tc1", name: "read_file", argumentsJSON: #"{"path":"a.swift"}"#)]
+            ),
+            makeMessage(
+                id: "a2",
+                role: .assistant,
+                content: longAnswer,
+                toolCalls: [makeTool(id: "tc2", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#)]
+            ),
+            makeMessage(id: "a3", role: .assistant, content: "Finished."),
+        ]
+
+        let items = Transcript.items(from: messages, state: .idle)
+
+        let messageContents = items.compactMap { item -> String? in
+            guard case let .message(message) = item else { return nil }
+            return message.content
+        }
+        #expect(messageContents == [longAnswer, "Finished."])
+    }
+
+    @Test func aRunningThoughtGetsItsOwnLineWithAStartTime() {
+        let thoughtStart = fixedDate.addingTimeInterval(15)
+        let messages = [
+            makeMessage(id: "a1", role: .assistant, reasoningContent: "First thought", thinkingSeconds: 4),
+            makeMessage(id: "a2", role: .assistant, reasoningContent: "Still working it out"),
+        ]
+
+        let items = Transcript.items(
+            from: messages,
+            state: .thinking,
+            startedAt: fixedDate,
+            thinkingStartedAt: ["a2": thoughtStart]
+        )
+
+        #expect(items.count == 1)
+        if case let .activity(activity) = items[0] {
+            #expect(activity.steps.count == 2)
+            #expect(!activity.steps[0].isRunning)
+            #expect(activity.steps[0].startedAt == nil)
+            #expect(activity.steps[1].isRunning)
+            #expect(activity.steps[1].startedAt == thoughtStart)
+            #expect(activity.steps[1].thoughts.map(\.startedAt) == [thoughtStart])
+        } else {
+            Issue.record("Expected an activity item with two thought steps")
+        }
+    }
+
+    @Test func idsStayTheSameAndUniqueWhenAMessageGrows() {
+        let user = makeMessage(id: "u1", role: .user, content: "Fix the parser")
+        let t1Running = makeTool(id: "tc1", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#, status: .running)
+        let t1Done = makeTool(id: "tc1", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#, status: .completed)
+        let t2Running = makeTool(id: "tc2", name: "edit_file", argumentsJSON: #"{"path":"Diff.swift"}"#, status: .running)
+
+        let snapshots: [(ChatMessage, AgentState)] = [
+            (makeMessage(id: "m1", role: .assistant, reasoningContent: "Checking"), .thinking),
+            (makeMessage(id: "m1", role: .assistant, content: "I see", reasoningContent: "Checking", thinkingSeconds: 2), .streaming),
+            (makeMessage(id: "m1", role: .assistant, content: "I see the cause.", reasoningContent: "Checking", thinkingSeconds: 2), .streaming),
+            (makeMessage(id: "m1", role: .assistant, content: "I see the cause.", reasoningContent: "Checking", toolCalls: [t1Running], thinkingSeconds: 2), .runningTool),
+            (makeMessage(id: "m1", role: .assistant, content: "I see the cause.", reasoningContent: "Checking", toolCalls: [t1Done, t2Running], thinkingSeconds: 2), .runningTool),
+        ]
+
+        var previousItemIDs: [String] = []
+        var previousStepIDs: [String] = []
+
+        for (assistant, state) in snapshots {
+            let items = Transcript.items(from: [user, assistant], state: state, startedAt: fixedDate)
+            let itemIDs = items.map(\.id)
+            let stepIDs = allStepIDs(in: items)
+
+            #expect(Set(itemIDs).count == itemIDs.count)
+            #expect(Set(stepIDs).count == stepIDs.count)
+            #expect(Array(itemIDs.prefix(previousItemIDs.count)) == previousItemIDs)
+            #expect(Array(stepIDs.prefix(previousStepIDs.count)) == previousStepIDs)
+
+            previousItemIDs = itemIDs
+            previousStepIDs = stepIDs
+        }
+    }
+
+    @Test func liveWordsAppearOnlyWhenNoRunningStepSaysItAlready() {
+        let runningTool = makeMessage(
+            id: "a1",
+            role: .assistant,
+            toolCalls: [makeTool(id: "tc1", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#, status: .running)]
+        )
+        let withRunningTool = Transcript.items(
+            from: [runningTool],
+            state: .runningTool,
+            startedAt: fixedDate,
+            liveWords: "Working"
+        )
+        if case let .activity(activity) = withRunningTool.last {
+            #expect(activity.steps.allSatisfy { $0.live == nil })
+        } else {
+            Issue.record("Expected an activity item")
+        }
+
+        let runningThought = makeMessage(id: "a2", role: .assistant, reasoningContent: "Thinking")
+        let withRunningThought = Transcript.items(
+            from: [runningThought],
+            state: .thinking,
+            startedAt: fixedDate,
+            liveWords: "Thinking"
+        )
+        if case let .activity(activity) = withRunningThought.last {
+            #expect(activity.steps.allSatisfy { $0.live == nil })
+        } else {
+            Issue.record("Expected an activity item")
+        }
+
+        let finishedTool = makeMessage(
+            id: "a3",
+            role: .assistant,
+            toolCalls: [makeTool(id: "tc1", name: "read_file", argumentsJSON: #"{"path":"a.swift"}"#, status: .completed)]
+        )
+        let afterFinishedTool = Transcript.items(
+            from: [finishedTool],
+            state: .thinking,
+            startedAt: fixedDate,
+            liveWords: "Waiting for model"
+        )
+        if case let .activity(activity) = afterFinishedTool.last {
+            #expect(activity.steps.last?.live == "Waiting for model")
+            #expect(activity.steps.last?.startedAt == fixedDate)
+        } else {
+            Issue.record("Expected an activity item with live words")
+        }
+    }
+
+    @Test func reasonReturnsTheLastParagraphBeforeAnApproval() {
+        let approval = makeApproval(toolCallID: "tc1", toolName: "edit_file")
+        let messages = [
+            makeMessage(
+                id: "a1",
+                role: .assistant,
+                content: "First paragraph.\n\nUpdating the parser to handle empty input.",
+                toolCalls: [makeTool(id: "tc1", name: "edit_file", status: .pendingApproval)]
+            ),
+        ]
+
+        #expect(Transcript.reason(for: approval, in: messages) == "Updating the parser to handle empty input.")
+    }
+}
+
+struct PlanProgressTests {
+    @Test func thirdRunningStepOfFiveShowsThreeOfFive() throws {
+        let steps = [
+            PlanStep(title: "Read files", status: .done),
+            PlanStep(title: "Design fix", status: .done),
+            PlanStep(title: "Edit parser", status: .inProgress),
+            PlanStep(title: "Run tests", status: .pending),
+            PlanStep(title: "Check diff", status: .pending),
+        ]
+
+        let progress = try #require(PlanProgress(steps: steps))
+
+        #expect(progress.position == 3)
+        #expect(progress.count == "3 of 5")
+        #expect(progress.title == "Edit parser")
+    }
+
+    @Test func beforeTheStartShowsOneOfFive() throws {
+        let steps = (1...5).map { PlanStep(title: "Step \($0)", status: .pending) }
+
+        let progress = try #require(PlanProgress(steps: steps))
+
+        #expect(progress.position == 1)
+        #expect(progress.count == "1 of 5")
+        #expect(progress.title == "Next: Step 1")
+    }
+
+    @Test func allDoneShowsFiveOfFive() throws {
+        let steps = (1...5).map { PlanStep(title: "Step \($0)", status: .done) }
+
+        let progress = try #require(PlanProgress(steps: steps))
+
+        #expect(progress.position == 5)
+        #expect(progress.count == "5 of 5")
+        #expect(progress.title == "The plan is done")
+    }
+
+    @Test func finishedPlanWithAFailedStepNotesNotEverythingWorked() throws {
+        let steps = [
+            PlanStep(title: "Step 1", status: .done),
+            PlanStep(title: "Step 2", status: .failed),
+        ]
+
+        let progress = try #require(PlanProgress(steps: steps))
+
+        #expect(progress.position == 2)
+        #expect(progress.count == "2 of 2")
+        #expect(progress.title == "The plan is over, not everything worked")
+    }
+
+    @Test func focusWithoutStepsUsesTheFocusAndHasNoCount() throws {
+        let progress = try #require(PlanProgress(steps: [], focus: "  Checking build logs  "))
+
+        #expect(progress.title == "Checking build logs")
+        #expect(progress.position == 0)
+        #expect(progress.count == nil)
+    }
+
+    @Test func noStepsAndNoFocusReturnsNil() {
+        #expect(PlanProgress(steps: [], focus: nil) == nil)
+        #expect(PlanProgress(steps: [], focus: "  \n ") == nil)
+    }
+}
+
+struct ApprovalTextTests {
+    private let editDiff = """
+    --- a/src/SessionSocket.swift
+    +++ b/src/SessionSocket.swift
+    @@ -1,2 +1,2 @@
+    -let a = 1
+    +let a = 2
+    """
+
+    private let newFileDiff = """
+    --- /dev/null
+    +++ b/src/NewFile.swift
+    @@ -0,0 +1,1 @@
+    +let a = 1
+    """
+
+    @Test func titlesMatchEditNewFileCommandAndUnknownTool() {
+        let edit = ApprovalText(makeApproval(
+            toolName: "edit_file",
+            argumentsJSON: #"{"path":"src/SessionSocket.swift"}"#,
+            diffPreview: editDiff
+        ))
+        let newFile = ApprovalText(makeApproval(
+            toolName: "write_file",
+            argumentsJSON: #"{"path":"src/NewFile.swift"}"#,
+            diffPreview: newFileDiff
+        ))
+        let command = ApprovalText(makeApproval(
+            toolName: "run_command",
+            command: "swift test",
+            sandboxed: true
+        ))
+        let unknown = ApprovalText(makeApproval(
+            toolName: "custom_step",
+            argumentsJSON: "{}"
+        ))
+
+        #expect(edit.title == "Change SessionSocket.swift?")
+        #expect(newFile.title == "Create NewFile.swift?")
+        #expect(command.title == "Run this command?")
+        #expect(unknown.title == "Allow this step?")
+    }
+
+    @Test func shortSingleLineSandboxedCommandCanBeApprovedFromCard() {
+        let approval = makeApproval(
+            toolName: "run_command",
+            command: String(repeating: "a", count: 80),
+            sandboxed: true
+        )
+
+        #expect(ApprovalText(approval).canApproveFromCard(approval))
+    }
+
+    @Test func longCommandCannotBeApprovedFromCard() {
+        let approval = makeApproval(
+            toolName: "run_command",
+            command: String(repeating: "a", count: 81),
+            sandboxed: true
+        )
+
+        #expect(!ApprovalText(approval).canApproveFromCard(approval))
+    }
+
+    @Test func multilineCommandCannotBeApprovedFromCard() {
+        let approval = makeApproval(
+            toolName: "run_command",
+            command: "echo one\necho two",
+            sandboxed: true
+        )
+
+        #expect(!ApprovalText(approval).canApproveFromCard(approval))
+    }
+
+    @Test func unsandboxedCommandCannotBeApprovedFromCard() {
+        let approval = makeApproval(
+            toolName: "run_command",
+            command: "swift test",
+            sandboxed: false
+        )
+
+        #expect(!ApprovalText(approval).canApproveFromCard(approval))
+    }
+
+    @Test func commandWithUnknownSandboxCannotBeApprovedFromCard() {
+        let approval = makeApproval(
+            toolName: "run_command",
+            command: "swift test",
+            sandboxed: nil
+        )
+
+        #expect(!ApprovalText(approval).canApproveFromCard(approval))
+    }
+
+    @Test func fileChangeWithoutADiffCannotBeApprovedFromCard() {
+        let withoutDiff = makeApproval(
+            toolName: "edit_file",
+            argumentsJSON: #"{"path":"src/App.swift"}"#,
+            diffPreview: nil
+        )
+        let withEmptyDiff = makeApproval(
+            toolName: "edit_file",
+            argumentsJSON: #"{"path":"src/App.swift"}"#,
+            diffPreview: ""
+        )
+
+        #expect(!ApprovalText(withoutDiff).canApproveFromCard(withoutDiff))
+        #expect(!ApprovalText(withEmptyDiff).canApproveFromCard(withEmptyDiff))
+    }
+
+    @Test func nothingToSeeCannotBeApprovedFromCard() {
+        let headerOnly = makeApproval(
+            toolName: "edit_file",
+            argumentsJSON: #"{"path":"src/App.swift"}"#,
+            diffPreview: "--- a/src/App.swift\n+++ b/src/App.swift\n"
+        )
+        let blankCommand = makeApproval(toolName: "run_command", command: " ", sandboxed: true)
+        let otherTool = makeApproval(toolName: "remove_file", argumentsJSON: #"{"path":"src/App.swift"}"#)
+
+        #expect(!ApprovalText(headerOnly).canApproveFromCard(headerOnly))
+        #expect(!ApprovalText(blankCommand).canApproveFromCard(blankCommand))
+        #expect(!ApprovalText(otherTool).canApproveFromCard(otherTool))
+        #expect(ApprovalText(otherTool).title == "Allow this step?")
+    }
+
+    @Test func fileChangeWithADiffCanBeApprovedFromCard() {
+        let approval = makeApproval(
+            toolName: "edit_file",
+            argumentsJSON: #"{"path":"src/SessionSocket.swift"}"#,
+            diffPreview: editDiff
+        )
+
+        #expect(ApprovalText(approval).canApproveFromCard(approval))
+    }
+}

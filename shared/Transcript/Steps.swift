@@ -86,7 +86,7 @@ enum StepWords {
             let command = value("command").map(shortCommand)
             switch tool.status {
             case .running: text = StepText(words: "Running", code: command)
-            case .rejected: return StepText(words: "You said no to", code: command)
+            case .rejected: return StepText(words: command == nil ? "You said no to a command" : "You said no to", code: command)
             default: text = StepText(words: "Ran", code: command)
             }
             if command == nil { text.words += " a command" }
@@ -94,10 +94,11 @@ enum StepWords {
             let diff = tool.diffPreview.map(FileDiff.cached)
             let isNew = tool.name == "write_file" && (diff?.isNewFile ?? true)
             if tool.status == .rejected {
-                return StepText(words: "You said no to a change in", code: file)
+                return StepText(words: file == nil ? "You said no to a change" : "You said no to a change in", code: file)
             }
             if tool.status == .error {
-                return StepText(words: isNew ? "Could not write" : "Could not change", code: file ?? "a file", rest: ending(tool), isBad: true)
+                let words = isNew ? "Could not write" : "Could not change"
+                return StepText(words: file == nil ? words + " a file" : words, code: file, rest: ending(tool), isBad: true)
             }
             let verb = isNew ? (isRunning ? "Writing" : "Wrote") : (isRunning ? "Changing" : "Changed")
             text = StepText(words: verb, code: file)
@@ -150,7 +151,7 @@ enum StepWords {
         if output.hasPrefix("Blocked") { return ", held back" }
         if output.hasPrefix("Command timed out") { return ", took too long" }
         if tool.name == "run_command",
-           let match = output.firstMatch(of: #/\b(\d{1,6}) (failed|failures?|errors?)\b/#), match.1 != "0" {
+           let match = output.matches(of: #/\b(\d{1,6}) (failed|failures?|errors?)\b/#).first(where: { Int($0.1) != 0 }) {
             return ", \(match.1) failed"
         }
         return tool.name == "run_command" ? ", failed" : ", did not work"
