@@ -128,6 +128,7 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("agent_id", "TEXT NOT NULL DEFAULT 'local'"),
     # What each other agent calls this conversation, and the last message it knows of.
     ("agent_refs_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("copy_of", "TEXT"),
 ]
 
 # Stands in `run_outcome` while a run is under way. No client ever sees it.
@@ -272,6 +273,7 @@ class Database:
             title=row["title"],
             workspace_path=row["workspace_path"],
             agent_id=row["agent_id"] or "local",
+            copy_of=row["copy_of"],
             model_id=row["model_id"],
             reasoning_effort=row["reasoning_effort"],
             agent_mode=row["agent_mode"] or "agent",
@@ -386,6 +388,7 @@ class Database:
         auto_approve: bool = False,
         session_id: str | None = None,
         agent_id: str = "local",
+        copy_of: str | None = None,
     ) -> SessionSummary:
         sid = session_id or str(uuid.uuid4())
         now = utc_now()
@@ -397,17 +400,18 @@ class Database:
                 await conn.execute(
                     """
                     INSERT INTO sessions (
-                        id, title, workspace_path, agent_id, model_id,
+                        id, title, workspace_path, agent_id, copy_of, model_id,
                         reasoning_effort, agent_mode, sandbox_policy, context_length,
                         auto_approve, plan_steps_json, current_focus,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
                     """,
                     (
                         sid,
                         title,
                         workspace_path,
                         agent_id,
+                        copy_of,
                         model_id,
                         reasoning_effort,
                         agent_mode,

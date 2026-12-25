@@ -1,0 +1,88 @@
+"""What the apps and `hyg` can ask for about the work in a session's folder."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+
+from . import git_work
+from .git_work import GitProblem, GitState, PullRequest, Restore
+from .models import (
+    BranchRequest,
+    CommitRequest,
+    PullRequestRequest,
+    RestoreRequest,
+    SessionSummary,
+)
+
+
+async def _found(session_id: str, request: Request) -> SessionSummary:
+    session = await request.app.state.db.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return session
+
+
+Session = Annotated[SessionSummary, Depends(_found)]
+
+
+def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
+    guards = [Depends(require_auth)]
+
+    async def tried[T](work: Coroutine[Any, Any, T]) -> T:
+        try:
+            return await work
+        except GitProblem as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail="The folder is not there any more.") from exc
+
+    @app.get("/api/sessions/{session_id}/git", dependencies=guards)
+    async def get_git(session: Session, pull_request: bool = False) -> GitState:
+        return await tried(
+            git_work.state_of(session.workspace_path, with_pull_request=pull_request)
+        )
+
+    @app.post("/api/sessions/{session_id}/git/commit", dependencies=guards)
+    async def commit(session: Session, body: CommitRequest) -> dict[str, str | None]:
+        name = await tried(git_work.commit(session.workspace_path, body.message))
+        pushed: str | None = None
+        if body.push:
+            try:
+                pushed = await git_work.push(session.workspace_path)
+            except GitProblem as exc:
+                # The first half is done, and nobody should do it again.
+                raise HTTPException(
+                    status_code=409, detail=f"It is committed as {name}, but not pushed. {exc}"
+                ) from exc
+        return {"commit": name, "pushed": pushed}
+
+    @app.post("/api/sessions/{session_id}/git/push", dependencies=guards)
+    async def push(session: Session) -> dict[str, str]:
+        return {"pushed": await tried(git_work.push(session.workspace_path))}
+
+    @app.post("/api/sessions/{session_id}/git/branch", dependencies=guards)
+    async def new_branch(session: Session, body: BranchRequest) -> dict[str, str]:
+        return {"branch": await tried(git_work.new_branch(session.workspace_path, body.name))}
+
+    @app.post("/api/sessions/{session_id}/git/pull-request", dependencies=guards)
+    async def open_pull_request(session: Session, body: PullRequestRequest) -> PullRequest:
+        return await tried(
+            git_work.open_pull_request(
+                session.workspace_path, body.title, body.body, draft=body.draft
+            )
+        )
+
+    @app.get("/api/sessions/{session_id}/restore", dependencies=guards)
+    async def look_back(
+        session: Session, message_id: Annotated[str, Query(pattern=r"^[A-Za-z0-9-]{1,64}$")]
+    ) -> Restore:
+        return await tried(git_work.look_back(session.workspace_path, session.id, message_id))
+
+    @app.post("/api/sessions/{session_id}/restore", dependencies=guards)
+    async def go_back(session: Session, body: RestoreRequest, request: Request) -> Restore:
+        if request.app.state.agent.is_running(session.id):
+            raise HTTPException(status_code=409, detail="It is still working. Stop it first.")
+        return await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))

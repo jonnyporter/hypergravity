@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 import uuid
@@ -17,6 +18,7 @@ from fastapi import WebSocket
 from .agents import LOCAL_AGENT, AgentCatalog
 from .agents.run import run_agent
 from .db import Database, utc_now
+from .git_work import GitProblem, name_copy, take_snapshot
 from .lmstudio import AccumulatedToolCall, LMStudioClient
 from .models import (
     UNNAMED_TITLES,
@@ -42,7 +44,11 @@ from .tools import (
     validate_tool_arguments,
 )
 
+logger = logging.getLogger(__name__)
+
 MAX_TOOL_TURNS = 25
+# Longer than this, nobody should wait for a folder that is very large.
+MAX_SNAPSHOT_SECONDS = 8.0
 MAX_STEER_EXTENSION_TURNS = 2
 # How often in a row it is asked to go on after a reply with nothing in it.
 MAX_EMPTY_REPLIES = 2
@@ -1077,7 +1083,18 @@ class AgentRunner:
                 },
             )
             applied.append(steer_msg)
+        if session := await self.db.get_session(session_id):
+            await self._note_files(session.workspace_path, session_id, applied[-1].id)
         return applied
+
+    async def _note_files(self, folder: str, session_id: str, message_id: str) -> None:
+        """So that the files can be put back to how they were before a message."""
+        try:
+            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+                await take_snapshot(folder, session_id, message_id)
+        except Exception as exc:
+            # Work goes on without it. Going back then says that it is not possible.
+            logger.info("No snapshot of the files: %s", exc)
 
     async def handle_user_message(
         self,
@@ -1148,11 +1165,17 @@ class AgentRunner:
                 if len(first_line) > 48:
                     new_title += "..."
                 await self.db.update_session(session_id, title=new_title)
+                if session.copy_of:
+                    try:
+                        await name_copy(session.workspace_path, session_id, new_title)
+                    except (GitProblem, OSError) as exc:
+                        logger.info("The branch keeps its first name: %s", exc)
 
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "message_created", "message": user_msg.model_dump()},
             )
+            await self._note_files(session.workspace_path, session_id, user_msg.id)
 
             async with rt.lock:
                 if rt.active_run_id != run_id or rt.stopping_run_id == run_id:

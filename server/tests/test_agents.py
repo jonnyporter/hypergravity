@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from hypergravity_server import git_work
 from hypergravity_server.agent import (
     AgentRunner,
     ApprovalManager,
@@ -359,3 +360,15 @@ def test_small_things() -> None:
     told = catching_up(many, None)
     assert len(told) < 42_000 and "Earlier parts are left out" in told
     assert catching_up(many, "99") == ""
+
+
+async def test_the_files_can_be_put_back(desk: Desk) -> None:
+    for words in (["init", "-q"], ["-c", "user.name=T", "-c", "user.email=t@localhost", "commit",
+                                   "-q", "--allow-empty", "-m", "First"]):  # fmt: skip
+        await (await asyncio.create_subprocess_exec("git", *words, cwd=desk.folder)).wait()
+    session = await desk.session("claude", agent_mode="auto")
+    await desk.says(session, "write")
+    first = (await desk.messages(session))[0]
+    seen = await git_work.go_back(str(desk.folder), session.id, first.id)
+    assert [(f.path, f.change) for f in seen.files] == [("hello.txt", "removed")]
+    assert not (desk.folder / "hello.txt").exists()

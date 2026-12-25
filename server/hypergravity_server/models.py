@@ -124,6 +124,8 @@ class SessionSummary(BaseModel):
     workspace_path: str
     # Who works in it: "local" for a model on this Mac, or another agent such as "claude".
     agent_id: str = "local"
+    # The repository a copy of its own was made from. Then `workspace_path` is that copy.
+    copy_of: str | None = None
     # For another agent, the name that agent has for its model, or "default".
     model_id: str
     reasoning_effort: ReasoningEffort = "medium"
@@ -162,12 +164,34 @@ class CreateSessionRequest(BaseModel):
     title: str | None = None
     workspace_path: str | None = None
     agent_id: AgentID = "local"
+    # Works in a second folder of the same repository, on a branch of its own.
+    own_copy: bool = False
     model_id: str | None = None
     reasoning_effort: ReasoningEffort = "medium"
     agent_mode: AgentMode = "agent"
     sandbox_policy: SandboxPolicy = "workspace"
     context_length: int = Field(default=32768, ge=1024, le=1048576)
     auto_approve: bool = False
+
+
+class CommitRequest(BaseModel):
+    message: str = Field(max_length=20_000)
+    push: bool = False
+
+
+class BranchRequest(BaseModel):
+    name: str = Field(max_length=200)
+
+
+class PullRequestRequest(BaseModel):
+    title: str = Field(max_length=300)
+    body: str = Field(default="", max_length=60_000)
+    draft: bool = False
+
+
+class RestoreRequest(BaseModel):
+    # A message, for how the files were before it, or "undo" for before the last time.
+    message_id: str = Field(pattern=r"^[A-Za-z0-9-]{1,64}$")
 
 
 class UpdateSessionRequest(BaseModel):

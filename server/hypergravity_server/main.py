@@ -6,6 +6,7 @@ import asyncio
 import os
 import secrets
 import shutil
+import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -41,6 +42,15 @@ from .config import (
     resolve_effective_wormhole_url,
 )
 from .db import Database
+from .git_api import register_git_routes
+from .git_work import (
+    GitProblem,
+    forget_snapshots,
+    is_our_copy,
+    make_copy,
+    remove_copy,
+    why_keep_copy,
+)
 from .lmstudio import LMStudioClient
 from .local_api import register_local_routes, register_overview_routes
 from .model_memory import ModelMemory
@@ -390,6 +400,7 @@ def create_app(
 
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
+    register_git_routes(app, require_auth)
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, str]:
@@ -604,9 +615,21 @@ def create_app(
                 detail=f"Workspace directory does not exist: {workspace}",
             )
 
+        session_id = str(uuid.uuid4())
+        folder = str(ws_path.resolve())
+        copy_of: str | None = None
+        if body.own_copy:
+            copy_of = folder
+            try:
+                folder = await make_copy(folder, session_id)
+            except GitProblem as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
         return await database.create_session(
+            session_id=session_id,
             title=(body.title or "").strip() or NEW_SESSION_TITLE,
-            workspace_path=str(ws_path.resolve()),
+            workspace_path=folder,
+            copy_of=copy_of,
             agent_id=body.agent_id,
             model_id=body.model_id or default_model_of(body.agent_id, cfg),
             reasoning_effort=body.reasoning_effort,
@@ -674,6 +697,11 @@ def create_app(
                     detail=f"Workspace directory does not exist: {updates['workspace_path']}",
                 )
             resolved_ws = str(ws_path.resolve())
+            if existing.copy_of and resolved_ws != existing.workspace_path:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This session works in a copy of its own. Start a new one for another folder.",
+                )
             updates["workspace_path"] = resolved_ws
             if resolved_ws != existing.workspace_path:
                 workspace_changed = True
@@ -708,14 +736,26 @@ def create_app(
     @app.delete("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
     async def delete_session(
         session_id: str, request: Request
-    ) -> dict[str, bool]:
+    ) -> dict[str, Any]:
         database: Database = request.app.state.db
         agent: AgentRunner = request.app.state.agent
         await agent.stop(session_id)
+        session = await database.get_session(session_id)
         deleted = await database.delete_session(session_id)
-        if not deleted:
+        if session is None or not deleted:
             raise HTTPException(status_code=404, detail="Session not found")
-        return {"deleted": True}
+        kept: str | None = None
+        try:
+            if session.copy_of and is_our_copy(session.workspace_path):
+                await agent.closed()
+                if reason := await why_keep_copy(session.workspace_path):
+                    kept = f"Its copy stays in {session.workspace_path}, because {reason}."
+                elif not await remove_copy(session.workspace_path):
+                    kept = f"Its copy stays in {session.workspace_path}."
+            await forget_snapshots(session.copy_of or session.workspace_path, session_id)
+        except (GitProblem, OSError):
+            pass  # The session is gone, which is what was asked for.
+        return {"deleted": True, "kept": kept} if kept else {"deleted": True}
 
     @app.get(
         "/api/sessions/{session_id}/changes", dependencies=[Depends(require_auth)]

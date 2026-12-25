@@ -1,0 +1,280 @@
+"""Own copies, commits, pushes, pull requests, and putting the files back."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from hypergravity_server import git_work
+from hypergravity_server.config import ServerConfig
+from hypergravity_server.db import Database
+from hypergravity_server.git_work import GitProblem, branch_name
+from hypergravity_server.lmstudio import LMStudioClient
+from hypergravity_server.main import create_app
+
+KEY = "test-key-of-some-length"
+
+
+def git(folder: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=folder, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture(autouse=True)
+def _alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing of the person's own git settings, and none of their folders."""
+    settings = tmp_path / "gitconfig"
+    settings.write_text(
+        "[user]\nname = Test\nemail = test@localhost\n[init]\ndefaultBranch = main\n"
+        "[commit]\ngpgsign = false\n"
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("HYPERGRAVITY_DB", str(tmp_path / "home" / "test.db"))
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    server = tmp_path / "server.git"
+    folder = tmp_path / "plums"
+    (folder / "src").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "--bare", str(server)], check=True)
+    git(folder, "init", "-q")
+    (folder / "a.txt").write_text("one\n")
+    (folder / "src" / "b.txt").write_text("b\n")
+    (folder / ".gitignore").write_text("build/\n")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "First")
+    git(folder, "remote", "add", "origin", str(server))
+    git(folder, "push", "-qu", "origin", "main")
+    return folder.resolve()
+
+
+async def test_commits_everything_and_pushes(repo: Path) -> None:
+    (repo / "a.txt").write_text("two\n")
+    (repo / "new.txt").write_text("new\n")
+    state = await git_work.state_of(str(repo))
+    assert (state.branch, state.main_branch, state.unpushed) == ("main", "main", 0)
+    name = await git_work.commit(str(repo), "Change the plums\n\nBecause.")
+    assert git(repo, "log", "-1", "--format=%h %B") == f"{name} Change the plums\n\nBecause."
+    assert git(repo, "status", "--porcelain") == ""
+    assert (await git_work.state_of(str(repo))).unpushed == 1
+    await git_work.push(str(repo))
+    assert (await git_work.state_of(str(repo))).unpushed == 0
+    with pytest.raises(GitProblem, match="nothing to commit"):
+        await git_work.commit(str(repo), "Again")
+
+
+@pytest.mark.parametrize("name", [".env", "src/.env.local", "id_ed25519", "server.pem"])
+async def test_does_not_commit_secrets(repo: Path, name: str) -> None:
+    (repo / name).write_text("TOKEN=1\n")
+    with pytest.raises(GitProblem, match="holds secrets"):
+        await git_work.commit(str(repo), "All of it")
+    assert git(repo, "log", "--oneline").count("\n") == 0
+    assert git(repo, "diff", "--cached", "--name-only") == ""
+
+
+async def test_never_pushes_over_others(repo: Path, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(tmp_path / "server.git"), str(other))
+    (other / "c.txt").write_text("c\n")
+    git(other, "add", "-A")
+    git(other, "commit", "-qm", "Theirs")
+    git(other, "push", "-q")
+    (repo / "a.txt").write_text("mine\n")
+    await git_work.commit(str(repo), "Mine")
+    with pytest.raises(GitProblem, match="Someone else has pushed"):
+        await git_work.push(str(repo))
+
+
+async def test_pull_requests_need_a_branch_and_github(repo: Path) -> None:
+    with pytest.raises(GitProblem, match="Make a branch first"):
+        await git_work.open_pull_request(str(repo), "Title", "", draft=False)
+    assert await git_work.new_branch(str(repo), "Fix the plums!") == "fix-the-plums"
+    with pytest.raises(GitProblem, match="GitHub"):
+        await git_work.open_pull_request(str(repo), "Title", "", draft=False)
+
+
+async def test_pull_request(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    (programs / "gh").write_text(
+        f'#!/bin/sh\necho "$@" >> {tmp_path}/said\n'
+        f'if [ "$2" = create ]; then cat > {tmp_path}/body; echo https://github.com/me/plums/pull/7; exit 0; fi\n'
+        f'[ -f {tmp_path}/body ] || exit 1\n'
+        'echo \'{"url":"https://github.com/me/plums/pull/7","number":7,"state":"OPEN","title":"Plums"}\'\n'
+    )
+    (programs / "gh").chmod(0o755)
+
+    async def path() -> str:
+        return f"{programs}:/usr/bin:/bin"
+
+    monkeypatch.setattr(git_work, "search_path", path)
+    # Named like GitHub, but it ends up in the folder next door.
+    git(repo, "remote", "set-url", "origin", "https://key@github.com/me/plums.git")
+    git(repo, "config", f"url.{tmp_path}/server.git.insteadOf", "https://key@github.com/me/plums.git")
+    monkeypatch.setattr(git_work, "_plain_remote", lambda _: "github.com/me/plums")
+    await git_work.new_branch(str(repo), "riper")
+    (repo / "a.txt").write_text("ripe\n")
+    await git_work.commit(str(repo), "Riper")
+    made = await git_work.open_pull_request(str(repo), "Plums", "They are riper.", draft=True)
+    assert (made.number, made.state) == (7, "OPEN")
+    assert (tmp_path / "body").read_text() == "They are riper."
+    said = (tmp_path / "said").read_text()
+    assert "--head riper --draft" in said
+    assert "riper" in git(tmp_path / "server.git", "branch")
+
+
+def test_hides_passwords_in_addresses() -> None:
+    plain = git_work._plain_remote
+    assert plain("https://me:secret@github.com/me/plums.git") == "github.com/me/plums"
+    assert plain("git@github.com:me/plums.git") == "github.com/me/plums"
+    assert plain("ssh://git@host.net/x/y") == "host.net/x/y"
+    assert plain(None) is None
+
+
+def test_names_of_branches() -> None:
+    assert branch_name("Fix the Login, please!") == "fix-the-login-please"
+    assert branch_name("feature/new thing") == "feature/new-thing"
+    assert branch_name("--upload-pack=x") == "upload-pack-x"
+    assert branch_name("../..") == "" and branch_name("ä ö") == ""
+
+
+async def test_a_copy_of_its_own(repo: Path) -> None:
+    (repo / "a.txt").write_text("not committed\n")
+    place = Path(await git_work.make_copy(str(repo / "src"), "abcdef-123"))
+    assert place.name == "src" and place.parent.name == "plums-abcdef"
+    copy = place.parent
+    assert (copy / "a.txt").read_text() == "one\n"
+    assert (repo / "a.txt").read_text() == "not committed\n"
+    state = await git_work.state_of(str(copy))
+    assert state.is_own_copy and state.branch == "hyg/abcdef"
+    await git_work.name_copy(str(copy), "abcdef-123", "Make the plums/apples riper, all of them")
+    assert (await git_work.state_of(str(copy))).branch == "hyg/make-the-plums-apples-riper-all"
+
+    # With work in it, it stays. Without, it goes, and its branch with it.
+    (copy / "a.txt").write_text("mine\n")
+    assert await git_work.remove_copy(str(copy)) is False and copy.exists()
+    await git_work.commit(str(copy), "Mine")
+    assert "commits" in (await git_work.why_keep_copy(str(copy)) or "")
+    assert await git_work.remove_copy(str(copy)) is False
+    git(copy, "reset", "-q", "--hard", "main")
+    assert await git_work.remove_copy(str(copy)) is True
+    assert not copy.exists() and "hyg/" not in git(repo, "branch")
+    # What is not one of ours is never removed.
+    assert await git_work.remove_copy(str(repo)) is False and repo.exists()
+
+
+async def test_puts_the_files_back(repo: Path) -> None:
+    (repo / "a.txt").write_text("changed before\n")
+    (repo / "mine.txt").write_text("mine\n")
+    (repo / "build").mkdir()
+    (repo / "build" / "x").write_text("ignored\n")
+    git(repo, "add", "a.txt")
+    before = git(repo, "status", "--porcelain")
+    assert await git_work.take_snapshot(str(repo), "s1", "m1")
+    assert git(repo, "status", "--porcelain") == before, "A snapshot changes nothing"
+    assert git(repo, "stash", "list") == ""
+
+    (repo / "a.txt").write_text("spoiled\n")
+    (repo / "mine.txt").unlink()
+    (repo / "src" / "b.txt").unlink()
+    (repo / "deep" / "er").mkdir(parents=True)
+    (repo / "deep" / "er" / "ü [new].txt").write_text("new\n")
+    (repo / "build" / "x").write_text("still ignored\n")
+
+    seen = await git_work.look_back(str(repo), "s1", "m1")
+    assert {f.path: f.change for f in seen.files} == {
+        "a.txt": "back",
+        "mine.txt": "back",
+        "src/b.txt": "back",
+        "deep/er/ü [new].txt": "removed",
+    }
+    assert (repo / "a.txt").read_text() == "spoiled\n", "Looking changes nothing"
+    await git_work.go_back(str(repo), "s1", "m1")
+    assert (repo / "a.txt").read_text() == "changed before\n"
+    assert (repo / "mine.txt").read_text() == "mine\n"
+    assert (repo / "src" / "b.txt").exists() and not (repo / "deep").exists()
+    assert (repo / "build" / "x").read_text() == "still ignored\n"
+    assert git(repo, "log", "--oneline").count("\n") == 0
+
+    # And that can be taken back too.
+    await git_work.go_back(str(repo), "s1", "undo")
+    assert (repo / "a.txt").read_text() == "spoiled\n"
+    assert (repo / "deep" / "er" / "ü [new].txt").exists() and not (repo / "mine.txt").exists()
+
+    await git_work.forget_snapshots(str(repo), "s1")
+    with pytest.raises(GitProblem, match="not known"):
+        await git_work.look_back(str(repo), "s1", "m1")
+
+
+async def test_puts_back_only_its_own_folder(repo: Path) -> None:
+    await git_work.take_snapshot(str(repo / "src"), "s1", "m1")
+    (repo / "a.txt").write_text("someone else\n")
+    (repo / "src" / "b.txt").write_text("spoiled\n")
+    seen = await git_work.go_back(str(repo / "src"), "s1", "m1")
+    assert [f.path for f in seen.files] == ["b.txt"]
+    assert (repo / "src" / "b.txt").read_text() == "b\n"
+    assert (repo / "a.txt").read_text() == "someone else\n"
+
+
+async def test_no_git_no_snapshot(tmp_path: Path) -> None:
+    assert await git_work.take_snapshot(str(tmp_path), "s1", "m1") is False
+    assert not (await git_work.state_of(str(tmp_path))).is_repo
+
+
+@pytest.fixture
+def client(tmp_path: Path, repo: Path) -> Iterator[TestClient]:
+    app = create_app(
+        config=ServerConfig(token=KEY, default_workspace=str(repo)),
+        db=Database(tmp_path / "home" / "test.db"),
+        lmstudio=LMStudioClient(base_url="http://127.0.0.1:9"),
+        enable_mdns=False,
+        enable_wormhole=False,
+    )
+    with TestClient(app) as client:
+        client.headers["Authorization"] = f"Bearer {KEY}"
+        yield client
+
+
+def test_over_the_api(client: TestClient, repo: Path) -> None:
+    made = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
+    copy = Path(made["workspace_path"])
+    assert made["copy_of"] == str(repo) and copy != repo
+    base = f"/api/sessions/{made['id']}"
+    assert client.get(f"{base}/git").json()["is_own_copy"] is True
+    assert client.patch(base, json={"workspace_path": str(repo)}).status_code == 409
+
+    (copy / "a.txt").write_text("two\n")
+    answer = client.post(f"{base}/git/commit", json={"message": "Two", "push": True}).json()
+    assert answer["commit"] and answer["pushed"].endswith("hyg/" + made["id"].replace("-", "")[:6])
+    again = client.post(f"{base}/git/commit", json={"message": "Two"})
+    assert again.status_code == 409 and "nothing to commit" in again.json()["detail"]
+    assert client.get(f"{base}/restore", params={"message_id": "x"}).status_code == 409
+    assert client.get(f"{base}/restore", params={"message_id": "../x"}).status_code == 422
+
+    (copy / "a.txt").write_text("three\n")
+    gone = client.delete(base).json()
+    assert gone["deleted"] and "not committed" in gone["kept"] and copy.exists()
+
+    made = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
+    assert client.delete(f"/api/sessions/{made['id']}").json() == {"deleted": True}
+    assert not Path(made["workspace_path"]).exists()
+
+
+def test_a_copy_needs_git(client: TestClient, tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    answer = client.post("/api/sessions", json={"workspace_path": str(plain), "own_copy": True})
+    assert answer.status_code == 409 and "under git" in answer.json()["detail"]
+
+
+def test_git_needs_the_key(client: TestClient) -> None:
+    for path in ("git", "restore?message_id=x"):
+        assert client.get(f"/api/sessions/x/{path}", headers={"Authorization": ""}).status_code == 401
+    assert client.post("/api/sessions/x/git/push", headers={"Authorization": ""}).status_code == 401
