@@ -46,10 +46,11 @@ def code(family: str, tokens: int, start: int = 0) -> str:
     return "\n\n".join(parts)
 
 
-def numbered(name: str, first: int = 1, last: int = 250) -> str:
-    """As the tool `read_file` gives it back."""
-    lines = file(name).splitlines()[first - 1 : last]
-    return "\n".join(f"{number}: {line}" for number, line in enumerate(lines, first))
+def shown(name: str, last: int = 0) -> str:
+    """The file, or its first lines, as the tool `read_file` of the app gives them back."""
+    lines = file(name).splitlines()
+    last = last or len(lines)
+    return "\n".join([f"File: {name} (lines 1-{last} of {len(lines)})", *lines[:last]])
 
 
 def identity() -> dict[str, str]:
