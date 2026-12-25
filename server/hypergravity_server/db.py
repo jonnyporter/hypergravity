@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     arguments_json TEXT NOT NULL,
     diff_preview TEXT,
     command TEXT,
+    sandboxed INTEGER,
     status TEXT NOT NULL DEFAULT 'pending',
     decision TEXT,
     created_at TEXT NOT NULL,
@@ -177,6 +178,11 @@ class Database:
                         await conn.execute(
                             f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}"
                         )
+
+                async with conn.execute("PRAGMA table_info(approvals)") as cur:
+                    approval_cols = {row[1] for row in await cur.fetchall()}
+                if "sandboxed" not in approval_cols:
+                    await conn.execute("ALTER TABLE approvals ADD COLUMN sandboxed INTEGER")
 
                 # Repair any existing duplicate (session_id, seq) ties in stable rowid order
                 # before enforcing UNIQUE(session_id, seq).
@@ -564,8 +570,8 @@ class Database:
                     """
                     INSERT INTO approvals (
                         id, session_id, tool_call_id, tool_name, summary,
-                        arguments_json, diff_preview, command, status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                        arguments_json, diff_preview, command, sandboxed, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
                     """,
                     (
                         req.id,
@@ -576,6 +582,7 @@ class Database:
                         req.arguments_json,
                         req.diff_preview,
                         req.command,
+                        req.sandboxed,
                         req.created_at,
                     ),
                 )
@@ -706,6 +713,8 @@ class Database:
                 arguments_json=row["arguments_json"],
                 diff_preview=row["diff_preview"],
                 command=row["command"],
+                # Unknown for a file change and for what an older helper wrote.
+                sandboxed=None if row["sandboxed"] is None else bool(row["sandboxed"]),
                 created_at=row["created_at"],
             )
             for row in rows

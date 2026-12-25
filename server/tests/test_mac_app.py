@@ -10,6 +10,7 @@ import os
 import shutil
 import signal
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -341,6 +342,8 @@ async def test_pending_covers_every_session(tmp_path: Path) -> None:
                 tool_name="run_command",
                 summary="ls",
                 arguments_json="{}",
+                command="ls",
+                sandboxed=False,
                 created_at=utc_now(),
             )
         )
@@ -361,7 +364,30 @@ async def test_pending_covers_every_session(tmp_path: Path) -> None:
             )
     body = answer.json()
     assert [a["id"] for a in body["approvals"]] == ["a1"]
+    # The warning that a command can write anywhere must not get lost on the way.
+    assert body["approvals"][0]["sandboxed"] is False
     assert body["questions"][0]["session_id"] == second.id
+
+
+async def test_an_older_database_gets_the_new_column(tmp_path: Path) -> None:
+    path = tmp_path / "helper.db"
+    db = Database(path)
+    await db.init()
+    session = await db.create_session(
+        title="One", workspace_path=str(tmp_path), model_id="model"
+    )
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE approvals DROP COLUMN sandboxed")
+        conn.execute(
+            """
+            INSERT INTO approvals (id, session_id, tool_call_id, tool_name, summary, arguments_json, created_at)
+            VALUES ('a1', ?, 'c1', 'run_command', 'ls', '{}', ?)
+            """,
+            (session.id, utc_now()),
+        )
+    db = Database(path)
+    await db.init()
+    assert [a.sandboxed for a in await db.list_pending_approvals(session.id)] == [None]
 
 
 def test_quick_paths_are_named_after_the_folder(helper: Any, tmp_path: Path) -> None:
