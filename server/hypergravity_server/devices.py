@@ -100,6 +100,9 @@ class Devices:
         self._invitations[secret_id(secret)] = secret, now + INVITATION_SECONDS
         return encode_key(secret)
 
+    def forget_invitations(self) -> None:
+        self._invitations.clear()
+
     def _invited(self, name: bytes) -> bytes | None:
         secret, until = self._invitations.get(name, (b"", 0.0))
         return secret if until > time.monotonic() else None
@@ -198,7 +201,7 @@ class Devices:
 
     def end_all(self) -> None:
         """Every connection, and every invitation that was not used."""
-        self._invitations.clear()
+        self.forget_invitations()
         for name in list(self._here):
             self._end(name)
 

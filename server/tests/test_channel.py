@@ -155,7 +155,7 @@ async def test_a_phone_cannot_do_what_only_the_mac_may(tmp_path: Path) -> None:
         for method, path in [
             ("GET", "/api/pairing"), ("POST", "/api/pairing"), ("POST", "/api/pairing/rotate"),
             ("GET", "/api/devices"), ("DELETE", f"/api/devices/{row_id(phone)}"), ("GET", "/api/settings"),
-            ("GET", "/api/clients"),
+            ("DELETE", "/api/pairing"),
         ]:
             assert (await phone.request(method, path)).status == 403, path
         await phone.leave()
@@ -163,6 +163,32 @@ async def test_a_phone_cannot_do_what_only_the_mac_may(tmp_path: Path) -> None:
 
 def row_id(_: DoorPhone) -> str:
     return "0" * 16
+
+
+async def test_a_phone_takes_itself_off_the_list(tmp_path: Path) -> None:
+    async with helper(tmp_path) as (_, mac, port):
+        keys = await _pair(mac)
+        phone, stays = await DoorPhone.connect(keys, port), await DoorPhone.connect(await _pair(mac), port)
+        with pytest.raises(Left):
+            await phone.request("DELETE", "/api/devices/me")
+        with pytest.raises(Refused):
+            await DoorPhone.connect(keys, port)
+        assert len((await mac.get("/api/devices")).json()["devices"]) == 1
+        assert (await stays.get("/health")).status == 200
+        assert (await mac.delete("/api/devices/me")).status_code == 404
+        await stays.leave()
+
+
+async def test_codes_end_with_the_window_that_shows_them(tmp_path: Path) -> None:
+    async with helper(tmp_path) as (_, mac, port):
+        keys = await _pair(mac)
+        assert (await mac.delete("/api/pairing")).json() == {"status": "forgotten"}
+        with pytest.raises(Refused):
+            await DoorPhone.connect(keys, port)
+        phone = await DoorPhone.connect(await _pair(mac), port)
+        assert (await mac.delete("/api/pairing")).status_code == 200
+        assert (await phone.get("/health")).status == 200
+        await phone.leave()
 
 
 async def test_removing_a_phone_ends_it_at_once(tmp_path: Path) -> None:

@@ -84,8 +84,6 @@ async def test_a_phone_uses_the_helper_from_far_away(tmp_path: Path, monkeypatch
                 assert (await phone.request("POST", "/api/pairing")).status == 403
                 (row,) = (await mac.get("/api/devices")).json()["devices"]
                 assert (row["name"], row["route"]) == ("Far", "relay")
-                (seen,) = (await mac.get("/api/clients")).json()["clients"]
-                assert seen["route"] == "relay"
 
                 await mac.delete(f"/api/devices/{row['id']}")
                 await asyncio.wait_for(phone.ended.wait(), 1)

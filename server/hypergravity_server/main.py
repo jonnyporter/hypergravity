@@ -31,7 +31,6 @@ from . import __version__, words
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
 from .agents import LOCAL_AGENT
 from .agents_api import register_agent_routes
-from .clients import ClientTracker
 from .config import (
     DEFAULT_WORKSPACE,
     GIB,
@@ -345,7 +344,6 @@ def create_app(
         app.state.projects = projects
         app.state.work = work
         app.state.steps = steps
-        app.state.clients = ClientTracker()
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
         lm_client.tell_everyone(broadcaster.broadcast_all)
@@ -364,7 +362,8 @@ def create_app(
             await door.open(network)
 
         mdns_proc: asyncio.subprocess.Process | None = None
-        if should_mdns and shutil.which("dns-sd"):
+        # Only when there is somebody to find.
+        if should_mdns and network is not None and shutil.which("dns-sd"):
             try:
                 mdns_proc = await asyncio.create_subprocess_exec(
                     "dns-sd",
@@ -423,7 +422,6 @@ def create_app(
         cfg: ServerConfig = request.app.state.config
         if "phone" not in request.scope and not _token_matches(_extract_bearer(authorization), cfg.token):
             raise HTTPException(status_code=401, detail="Unauthorized")
-        request.app.state.clients.note(request.client.host if request.client else None)
 
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
@@ -459,6 +457,12 @@ def create_app(
         """A new code, for one phone and for `seconds`. The codes made before still work too."""
         response.headers["Cache-Control"] = "no-store"
         return new_pairing_code(request.app.state.config, request.app.state.devices, await _places(request))
+
+    @app.delete("/api/pairing", dependencies=[Depends(require_auth), Depends(require_this_mac)])
+    async def forget_pairing_codes() -> dict[str, str]:
+        """When the window with the code is closed. Nobody can use a picture of it any more."""
+        devices.forget_invitations()
+        return {"status": "forgotten"}
 
     @app.get("/api/status", dependencies=[Depends(require_auth)])
     async def get_status(request: Request) -> dict[str, Any]:
@@ -826,13 +830,11 @@ def create_app(
 
         await websocket.accept()
         broadcaster.connect(session_id, websocket)
-        client_host = websocket.client.host if websocket.client else None
         live_sockets: set[WebSocket] = websocket.app.state.live_sockets
         live_sockets.add(websocket)
         try:
             while True:
                 payload = await websocket.receive_json()
-                websocket.app.state.clients.note(client_host)
                 await dispatch_ws_client_event(
                     session_id=session_id,
                     payload=payload,

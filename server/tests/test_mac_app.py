@@ -24,7 +24,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hypergravity_server import lmstudio
-from hypergravity_server.clients import ClientTracker, is_this_mac
+from hypergravity_server.clients import is_this_mac, route_of
 from hypergravity_server.config import (
     DEFAULT_WORKSPACE,
     DEFAULT_WORMHOLE_URL,
@@ -141,7 +141,7 @@ def test_local_calls_need_the_token(helper: Any) -> None:
         ("GET", "/api/settings"),
         ("PATCH", "/api/settings"),
         ("POST", "/api/pairing/rotate"),
-        ("GET", "/api/clients"),
+        ("GET", "/api/devices"),
         ("POST", "/api/lmstudio/start"),
     ],
 )
@@ -290,31 +290,9 @@ def test_changing_one_value_keeps_the_rest(tmp_path: Path, monkeypatch) -> None:
     assert after == {**before, "default_model": "other"}
 
 
-def test_clients_show_where_phones_come_from(helper: Any) -> None:
-    listed = lambda: helper.mac.get("/api/clients", headers=helper.headers()).json()  # noqa: E731
-    assert listed() == {"clients": []}
-    helper.phone.get("/api/status", headers={"Authorization": "Bearer wrong"})
-    assert listed() == {"clients": []}
-    helper.phone.get("/api/sessions", headers=helper.headers())
-    (phone,) = listed()["clients"]
-    assert phone["route"] == "lan"
-    assert phone["connected"] is True
-
-
-def test_client_routes(monkeypatch: pytest.MonkeyPatch) -> None:
-    now = [1000.0]
-    monkeypatch.setattr("hypergravity_server.clients.time.monotonic", lambda: now[0])
-    tracker = ClientTracker()
-    for host in ("127.0.0.1", "::1", None, "testclient"):
-        tracker.note(host)
-    assert tracker.summary() == []
-    tracker.note("100.101.1.2")
-    now[0] += 60
-    tracker.note("wormhole")
-    assert [(c["route"], c["connected"]) for c in tracker.summary()] == [
-        ("relay", True),
-        ("tailscale", False),
-    ]
+def test_where_somebody_comes_from() -> None:
+    assert [route_of(host) for host in ("127.0.0.1", "::1", None, "testclient")] == [None] * 4
+    assert [route_of(host) for host in ("192.168.1.2", "100.101.1.2", "wormhole")] == ["lan", "tailscale", "relay"]
     assert is_this_mac("127.0.0.1") and is_this_mac("::1")
     assert not is_this_mac("wormhole") and not is_this_mac("192.168.1.2")
 

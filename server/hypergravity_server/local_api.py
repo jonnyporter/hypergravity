@@ -1,4 +1,4 @@
-"""Calls only the Mac itself may make: settings, a new pairing code, starting LM Studio.
+"""Calls only the Mac itself may make: settings, a new pairing code, the list of phones.
 
 They need the token like every other call. On top of that they answer only to the loopback
 address, so a paired phone cannot change them, neither on the network nor through the relay.
@@ -143,7 +143,6 @@ def register_local_routes(
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         request.app.state.devices.end_all()
-        request.app.state.clients.clear()
         await request.app.state.relay.restart()
         for websocket in list(request.app.state.live_sockets):
             try:
@@ -159,6 +158,14 @@ def register_local_routes(
         cfg: ServerConfig = request.app.state.config
         return {"devices": request.app.state.devices.summary(), "paired_before": cfg.paired_before}
 
+    @app.delete("/api/devices/me", dependencies=[Depends(require_auth)])
+    async def leave(request: Request) -> None:
+        """A phone that pairs anew, or forgets this Mac, takes itself off the list. Its connections
+        end with that, so the end is the answer."""
+        if "phone" not in request.scope:
+            raise HTTPException(status_code=404, detail="That phone is not paired.")
+        request.app.state.devices.remove(request.scope["phone"])
+
     @app.delete("/api/devices/{device_id}", dependencies=guards)
     async def remove_device(device_id: str, request: Request) -> dict[str, str]:
         try:
@@ -168,10 +175,6 @@ def register_local_routes(
         if not known:
             raise HTTPException(status_code=404, detail="That phone is not paired.")
         return {"status": "removed"}
-
-    @app.get("/api/clients", dependencies=guards)
-    async def get_clients(request: Request) -> dict[str, Any]:
-        return {"clients": request.app.state.clients.summary()}
 
     @app.post("/api/lmstudio/start", dependencies=guards)
     async def start_lm_studio(request: Request) -> dict[str, str]:
