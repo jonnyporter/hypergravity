@@ -10,6 +10,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import cache
 
 from . import python, reader, runners, source
 from .code import Code
@@ -46,7 +47,7 @@ _PROPERTY = re.compile(r"\bgiven\(|\bproperty\(|\bproptest\b|\bquickcheck\b|\bfo
 _LABEL = re.compile(r"([^\W\d]\w*)\s*(?:=(?!=)|:(?!:))\s*(.*)$", re.S)
 _ASSERTS = re.compile(r"(?:XCTAssert\w*|XCTFail|XCTUnwrap|expect|assert|assert(?:Equal|True|False|In|Raises|That|Equals|Throws))$")
 # How much a relation says about the same value, from "it is there" to "it is exactly this".
-_SAYS = {"defined": 1, "called": 1, "attached": 1, "visible": 4, "ne": 2, "not_in": 2, "true": 2, "lt": 3, "le": 3, "gt": 3, "ge": 3, "contains": 4,
+_SAYS = {"some": 2, "defined": 1, "called": 1, "attached": 1, "visible": 4, "ne": 2, "not_in": 2, "true": 2, "lt": 3, "le": 3, "gt": 3, "ge": 3, "contains": 4,
          "part": 4, "matches": 4, "size": 4, "called_times": 5, "snapshot": 5, "eq": 6, "called_with": 6}
 _WEIGHT = {"": 0, "conditional": 1, "optional": 2, "caught": 2, "dead": 3, "swallow": 4}
 
@@ -99,6 +100,7 @@ def _literals(text: str) -> set[str]:
     return {s.strip("'\"") for s in _LITERAL.findall(text)}
 
 
+@cache
 def _plain(text: str) -> str:
     """The same expression in another layout, with other quotes or waited for in another way."""
     parts = _PIECE.findall(text)
@@ -140,7 +142,11 @@ def _key(c: Check, *, whole: bool = True) -> Key:
         op, expected = "false", ""
     elif _SUM.fullmatch(expected):
         expected = _sum(expected)
-    if op in {"eq", "gt", "ge", "lt", "le"} and expected.isdigit() and expected != "0" and _SIZE.search(actual):
+    if (op, expected) in {("gt", "0"), ("ne", "0"), ("ge", "1")} and _SIZE.search(actual) or op == "ne" and expected in _NOTHING:
+        actual, op, expected = _SIZE.sub(lambda m: m[1] or "", actual), "some", ""
+    elif op == "false" and actual.endswith(".isEmpty"):
+        actual, op = actual.removesuffix(".isEmpty"), "some"
+    elif op in {"eq", "gt", "ge", "lt", "le"} and expected.isdigit() and expected != "0" and _SIZE.search(actual):
         actual, op = _SIZE.sub(lambda m: m[1] or "", actual), "size" if op == "eq" else op
     if op == "true" and actual.endswith(".isEmpty"):
         actual, op = actual.removesuffix(".isEmpty"), "empty"
@@ -220,6 +226,7 @@ class _Change:
         self.new: list[_Held] = []
         self.suites: tuple[dict[str, Suite], dict[str, Suite]] = {}, {}
         self.functions: tuple[dict[str, list[_Held]], dict[str, list[_Held]]] = defaultdict(list), defaultdict(list)
+        self.named: list[tuple[int, dict[str, list[_Held]]] | None] = [None, None]
         self.later: list[str] = []
         paths = [p for p in sorted(before.keys() | after.keys()) if before.get(p) != after.get(p)]
         self.tests = {p for p in paths if _is_test(p, before.get(p) or after.get(p, ""))}
@@ -258,6 +265,11 @@ class _Change:
             (self.new if side else self.old).append(held)
             if "function" in test.flags:
                 self.functions[side][test.name].append(held)
+
+    def tests_in(self, path: str) -> list[Test]:
+        if path not in self.suites[1]:
+            self._open(1, path, self.after[path])
+        return self.suites[1][path].tests if path in self.suites[1] else []
 
     def _add(self, old: _Held, new: _Held | None, kind: str, clear: bool, fact: str,
              left: int | None = None, right: int | None = None) -> None:
@@ -370,10 +382,20 @@ class _Change:
         """Whether a test has to do with this helper or table."""
         if not held.suite.tests and "function" in held.test.flags and held.path in self.suites[1 - held.side]:
             return True  # The tests that use it are not part of the change.
-        name = re.compile(rf"\b{re.escape(held.test.name)}\b")
-        side = self.old if held in self.old else self.new
-        return any(h is not held and name.search(h.test.body) and (h.path == held.path or not held.path.endswith(".go"))
-                   for h in side if not h.test.helper or h.test.name != held.test.name)
+        return any(h is not held and (h.path == held.path or not held.path.endswith(".go"))
+                   for h in self._naming(held.side).get(held.test.name, ()) if not h.test.helper or h.test.name != held.test.name)
+
+    def _naming(self, side: int) -> dict[str, list[_Held]]:
+        """The tests and helpers that name each helper."""
+        everyone = self.new if side else self.old
+        if self.named[side] is None or self.named[side][0] != len(everyone):
+            helpers = {h.test.name for h in everyone if h.test.helper}
+            found = defaultdict(list)
+            for h in everyone:
+                for word in helpers.intersection(_WORD.findall(h.test.body)):
+                    found[word].append(h)
+            self.named[side] = len(everyone), found
+        return self.named[side][1]
 
     def _same(self, old: _Held, new: _Held) -> bool:
         a, b = old.test, new.test
@@ -547,7 +569,7 @@ class _Change:
         if lost and came and all(b.gate == "caught" for b in came) and not any(a.gate for a in lost):
             self._add(old, new, "check_weakened", True, "When the code does not fail, nothing is checked.", lost[0].line, came[0].gate_line)
             return
-        for a in [a for a in lost if _key(a)[1] in {"size", "defined", "true", "gt", "eq"}]:
+        for a in [a for a in lost if _key(a)[1] in {"some", "size", "defined", "true", "gt", "ge", "eq"}]:
             # It said that there is something. A loop over nothing checks nothing.
             subject = _key(a, whole=False)[0]
             loop = next((b for b in [*added, *(b for _, b in same)] if b.over and (
@@ -925,16 +947,7 @@ def compare(before: Mapping[str, bytes], after: Mapping[str, bytes], task: str =
     change.results.extend(runners.scan(left, right, task, change.tests))
     sources = {p: (left.get(p, ""), text) for p, text in right.items()
                if p.rsplit(".", 1)[-1] in _CODE and left.get(p) != text and not _is_test(p, text)}
-    change.results.extend(source.scan(sources, lambda: [t.read() for t in _tests(right)]))
+    tests = {p: text for p, text in right.items() if p in change.tests or left.get(p) == text and _is_test(p, text)}
+    change.results.extend(source.scan(sources, tests, change.tests_in))
+    _plain.cache_clear()
     return Report(change.results)
-
-
-def _tests(files: Mapping[str, str]) -> list[Test]:
-    found: list[Test] = []
-    for path, text in files.items():
-        if _is_test(path, text) and path.rsplit(".", 1)[-1] in _CODE:
-            try:
-                found.extend((python.read(text) if path.endswith(".py") else reader.read(path, text)).tests)
-            except (SyntaxError, ValueError, RecursionError, OverflowError):
-                continue
-    return found

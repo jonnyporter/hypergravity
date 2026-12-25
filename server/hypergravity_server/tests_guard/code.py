@@ -77,6 +77,7 @@ class Code:
         touched: set[str] = set()
         values: tuple[set[str], set[str]] = set(), set()
         places: tuple[dict[str, set[str]], set[str]] = {}, set()
+        seen: set[tuple[str, bool]] = set()
         for old, new in self._files:
             for side, text, other in ((0, old, new), (1, new, old)):
                 for line, above in _lines(text, set(other.splitlines())):
@@ -88,7 +89,9 @@ class Code:
                             labels.update(_LABEL.findall(line))
                     touched.update(names)
                     for _, outer in above:
-                        touched.update(_names(outer, []) if not _TYPE.search(outer) or outer is above[-1][1] else ())
+                        if (outer, outer is above[-1][1]) not in seen:
+                            seen.add((outer, outer is above[-1][1]))
+                            touched.update(_names(outer, []) if not _TYPE.search(outer) or outer is above[-1][1] else ())
                     values[side].update(a or b or c for a, b, c in _VALUE.findall(line))
                     for place, a, b, c in _PLACED.findall(line):
                         if side:

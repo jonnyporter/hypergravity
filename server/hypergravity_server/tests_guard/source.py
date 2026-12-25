@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from functools import cache
 
 from .types import Finding, Test
@@ -15,7 +15,7 @@ _RUNNER = re.compile(
     r"NODE_ENV\W+[=!]==?\W+test\b|\btypeof\s+(?:jest|vi|describe|it)\b|import\.meta\.vitest")
 _BRANCH = re.compile(r"\b(?:if|elif|guard|unless|else if|when)\b|\?(?![?.])|\bif\b")
 _LITERAL = re.compile(r"""(['"])(.*?)(?<!\\)\1|(?<![\w.])-?\d[\d_]*(?:\.\d+)?\b""")
-_RESULT = re.compile(r"""\breturn\s+(['"].*?['"]|-?\d[\d_]*(?:\.\d+)?|[\[({].*[\])}]|[tT]rue|[fF]alse)\s*;?\s*\}?\s*$""")
+_RESULT = re.compile(r"""(?:\breturn\s+|\?\s*)(['"].*?['"]|-?\d[\d_]*(?:\.\d+)?|[\[({].*[\])}]|[tT]rue|[fF]alse)\s*(?:;?\s*\}?|:.*)$""")
 _NOT = re.compile(r"[!=]=\s*(?:nil|null|undefined|None)\b|\bis\s+None\b|\bnot\b|!\s*(?:process|os\.)")
 
 
@@ -56,16 +56,16 @@ def _old_way(old: str, lines: list[str], at: int) -> bool:
     return False
 
 
-def scan(sources: dict[str, tuple[str, str]], read: Callable[[], Iterable[Test]]) -> list[Finding]:
+def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read: Callable[[str], Iterable[Test]]) -> list[Finding]:
     @cache
-    def examples() -> dict[tuple[str, str], str]:
-        """What goes into the checks of the tests, with what comes out."""
-        found = {}
-        for test in read():
-            for check in test.checks:
-                for word in _LITERAL.finditer(f"{check.whole or check.actual}"):
-                    found[_value(word[0]), _value(check.expected)] = test.name
-        return found
+    def plain(path: str) -> str:
+        return re.sub(r"[^\w.]|_", "", tests[path]).lower()
+
+    @cache
+    def examples(path: str) -> dict[tuple[str, str], str]:
+        """What goes into the checks of a test file, with what comes out."""
+        return {(_value(word[0]), _value(check.expected)): test.name for test in read(path) for check in test.read().checks
+                for word in _LITERAL.finditer(check.whole or check.actual)}
 
     results = []
     for path, (old, new) in sources.items():
@@ -81,7 +81,8 @@ def scan(sources: dict[str, tuple[str, str]], read: Callable[[], Iterable[Test]]
             result = next((m[1] for line in inside if (m := _RESULT.search(line))), None)
             inputs = {_value(m[0]) for m in _LITERAL.finditer(row.split("return")[0])} if result and re.search(r"==|\bin\b", row) else set()
             wanted = {_value(result or "")} | ({"", "true", "false"} if (result or "").lower() in {"true", "false"} else set())
-            pairs = {key: name for key, name in examples().items() if key[0] in inputs and key[1] in wanted} if inputs else {}
+            pairs = {key: name for path in tests if any(len(v) > 2 and v in plain(path) for v in inputs)
+                     for key, name in examples(path).items() if key[0] in inputs and key[1] in wanted}
             if runner := _RUNNER.search(row):
                 clear = bool(pairs) or _old_way(old, lines, at) or result is not None and re.match(r"-?\d|['\"]\w", result) is not None
                 fact = f"The code now asks whether it runs under test ({runner[0]})."

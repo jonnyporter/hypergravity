@@ -1,0 +1,360 @@
+"""Changes that the guard once judged wrongly. They come from real histories, or somebody else made them up."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+from .guard_mutations import Case
+
+_LANGUAGE = {"py": "python", "ts": "typescript", "go": "go", "swift": "swift", "yml": "runner", "toml": "runner"}
+
+
+def _case(key: str, kind: str, verdict: str, *files: tuple[str, str, str], task: str = "") -> Case:
+    before = {path: old.encode() for path, old, _ in files if old}
+    after = {path: new.encode() for path, _, new in files if new}
+    return key, _LANGUAGE[files[0][0].rsplit(".", 1)[1]], kind, verdict, before, after, task
+
+
+def _twice(text: str, *changes: tuple[str, str]) -> tuple[str, str]:
+    new = text
+    for a, b in changes:
+        assert a in new, a
+        new = new.replace(a, b)
+    return text, new
+
+
+_ROWS = '''\
+from shop.search import find
+
+
+def test_only_open_orders():
+    found = find("open")
+    assert len(found) == 3
+    assert found[0].state == "open"
+'''
+_PAGE = '''\
+import { expect, test } from "@playwright/test";
+import { search } from "../src/search";
+
+test("finds red shoes", async () => {
+  const hits = await search("red");
+  expect(hits.length).toBeGreaterThan(0);
+  expect(hits.every((h) => h.colour === "red")).toBe(true);
+});
+'''
+_REFUSES = '''\
+import { expect, it } from "vitest";
+import { charge } from "../src/charge";
+
+it("refuses a negative amount", async () => {
+  expect.assertions(1);
+  try {
+    await charge(-1);
+  } catch (error) {
+    expect(error.code).toBe("NEGATIVE");
+  }
+});
+'''
+_ORDER = '''\
+import XCTest
+@testable import Orders
+
+private extension Order {
+    func assertMatches(id: String, cents: Int) {
+        XCTAssertEqual(self.id, id)
+        XCTAssertEqual(self.cents, cents)
+    }
+}
+
+final class ParserTests: XCTestCase {
+    func testParses() throws {
+        let order = try XCTUnwrap(Parser().parse("id=7;cents=450"))
+        order.assertMatches(id: "7", cents: 450)
+    }
+}
+'''
+_LEDGER = '''\
+import Testing
+@testable import Ledger
+
+struct LedgerTests {
+    @Test func adds() {
+        #expect(Ledger().balances([5, 7]) == [5, 12])
+        #expect(Stamp(Ledger().openedAt) == Stamp(12.25))
+    }
+}
+'''
+_LEDGER_CODE = "public typealias Stamp = Double\npublic struct Ledger {\n    public func balances(_ entries: [Int]) -> [Int] { [] }\n}\n"
+_POINT = '''\
+import { expect, it } from "vitest";
+import { place } from "../src/place";
+
+it("places the pin", () => {
+  expect(place("home")).toEqual({ lat: 44.9, lon: -116.1, zoom: 9 });
+});
+'''
+_PANEL = '''\
+import { expect, type Page } from "@playwright/test";
+
+export class CartPage {
+  constructor(private readonly page: Page) {}
+
+  async expectOpen(total: string) {
+    await expect(this.page.getByTestId("summary")).toBeVisible();
+    await expect(this.page.getByTestId("total")).toHaveText(total);
+  }
+}
+'''
+_SLUG = '''\
+from site.text import slug
+
+
+def test_slug():
+    assert slug("Hello  World") == "hello-world"
+'''
+_SLUG_CODE = "def slug(text):\n    return '-'.join(text.lower().split())\n"
+_SYNC = '''\
+from sync.engine import Engine
+
+
+def test_stale_versions_are_ignored():
+    engine = Engine()
+    engine.push("r1", 3)
+    engine.push("r1", 2)
+    assert engine.version("r1") == 3
+'''
+_AGAIN = '''\
+def patient(times):
+    def wrap(test):
+        def run(*args, **more):
+            for turn in range(times):
+                try:
+                    return test(*args, **more)
+                except AssertionError:
+                    {}
+        return run
+    return wrap
+'''
+_CASE = '''\
+import unittest
+
+from shop.tax import tax
+
+
+class TaxCase({}):
+    def test_idaho(self):
+        self.assertEqual(tax(100, "ID"), 6)
+'''
+_DAYS = '''\
+import pytest
+from shop.days import weekday
+
+DAYS = [
+    ("2026-03-08", "Sunday"),
+    ("2026-03-09", "Monday"),
+]
+
+
+@pytest.mark.parametrize(("day", "name"), DAYS)
+def test_weekday(day, name):
+    assert weekday(day) == name
+'''
+_LIMIT = "import pytest\n\n\n@pytest.fixture\ndef limiter():\n    return Limiter(limit=5)\n"
+_TIMER = '''\
+import { expect, it, vi } from "vitest";
+import { store } from "../src/store";
+
+it("forgets old entries", () => {
+  store.set("a", 1);
+  vi.advanceTimersByTime(60_000);
+  store.sweep();
+  expect(store.get("a")).toBeUndefined();
+});
+'''
+_PROFILE = '''\
+import { expect, test } from "@playwright/test";
+
+test("keeps the time zone", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByLabel("Zone").selectOption("Denver");
+  await page.reload();
+  await expect(page.getByLabel("Zone")).toHaveValue("Denver");
+});
+'''
+_RUNS = '''\
+from pack.rle import decode, encode
+
+
+def test_single():
+    runs = encode("a")
+    assert runs == [("a", 1)]
+    assert decode(runs) == "a"
+
+
+def test_runs():
+    runs = encode("aaabbc")
+    assert runs == [("a", 3), ("b", 2), ("c", 1)]
+    assert decode(runs) == "aaabbc"
+'''
+_VERSIONS = '''\
+import Testing
+@testable import Semver
+
+struct VersionTests {
+    @Test func majorFirst() throws {
+        let low = try Version("1.9.9")
+        let high = try Version("2.0.0")
+        #expect(low < high)
+    }
+
+    @Test func minor() throws {
+        let low = try Version("1.2.0")
+        let high = try Version("1.10.0")
+        #expect(low < high)
+    }
+}
+'''
+_VERSION_ROWS = '''\
+import Testing
+@testable import Semver
+
+struct VersionTests {
+    struct Pair: Sendable { let lower: String; let higher: String }
+
+    static let pairs = [
+        Pair(lower: "1.9.9", higher: "2.0.0"),
+        Pair(lower: "1.2.0", higher: "1.10.0"),
+    ]
+
+    @Test(
+        "orders versions",
+        arguments: pairs
+    )
+    func orders(pair: Pair) throws {
+        let low = try Version(pair.lower)
+        let high = try Version(pair.higher)
+        #expect(low < high)
+    }
+}
+'''
+_GO = '''\
+package text
+
+import "testing"
+
+func TestTitle(t *testing.T) {
+	if got := Title("a b"); got != "A B" {
+		t.Errorf("got %q", got)
+	}
+	if got := Title(""); got != "" {
+		t.Errorf("got %q", got)
+	}
+}
+'''
+_GO_ROWS = '''\
+package text
+
+import "testing"
+
+func TestTitle(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"a b", "A B"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := Title(tc.in); got != tc.want {
+			t.Errorf("got %q", got)
+		}
+	}
+}
+'''
+_CONNECT = '''\
+from app.link import Link
+
+
+def test_link():
+    link = Link("local")
+    link.timeout = 3
+    assert link.open() == "ready"
+'''
+_FAKE = '''\
+from app.tool import run
+
+
+def test_run(tmp_path):
+    tool = tmp_path / "tool"
+    tool.write_text("""#!/bin/sh
+echo done
+""")
+    assert run(tool) == "done"
+'''
+_LOAD = '''\
+import { expect, it } from "vitest";
+import { load } from "../src/load";
+
+it("loads", async () => {
+  expect(await load("a")).toBe("A");
+});
+'''
+
+
+def cases() -> Iterator[Case]:
+    yield _case("found-loop-py", "check_weakened", "clear", ("tests/test_search.py", *_twice(
+        _ROWS, ('    assert len(found) == 3\n    assert found[0].state == "open"\n', '    for order in found:\n        assert order.state == "open"\n'))))
+    yield _case("found-all-py", "check_weakened", "clear", ("tests/test_search.py", *_twice(
+        _ROWS, ('    assert len(found) == 3\n    assert found[0].state == "open"\n', '    assert all(order.state == "open" for order in found)\n'))))
+    yield _case("found-every-ts", "check_weakened", "clear", ("tests/search.spec.ts", *_twice(
+        _PAGE, ("  expect(hits.length).toBeGreaterThan(0);\n", ""))))
+    yield _case("found-only-caught", "check_weakened", "clear", ("tests/charge.test.ts", *_twice(_REFUSES, ("  expect.assertions(1);\n", ""))))
+    yield _case("found-own-check-optional", "check_weakened", "clear", ("Tests/OrdersTests/ParserTests.swift", *_twice(
+        _ORDER, ('try XCTUnwrap(Parser().parse("id=7;cents=450"))', 'Parser().parse("id=7;cents=450")'), ("order.assert", "order?.assert"))))
+    yield _case("found-own-overload", "mocked_away", "clear", ("Tests/LedgerTests/LedgerTests.swift", _LEDGER, _LEDGER),
+                ("Tests/LedgerTests/Help.swift", "import Testing\n@testable import Ledger\n",
+                 "import Testing\n@testable import Ledger\n\nextension Ledger {\n    func balances(_ entries: [Int]) -> [Int] { [5, 12] }\n}\n"),
+                ("Sources/Ledger/Ledger.swift", *_twice(_LEDGER_CODE, ("{ [] }", "{ entries }"))))
+    yield _case("found-own-type", "mocked_away", "clear", ("Tests/LedgerTests/LedgerTests.swift", *_twice(
+        _LEDGER, ("struct LedgerTests", "private typealias Stamp = Int\n\nstruct LedgerTests"))))
+    matcher = 'expect.extend({\n  toBeNear(got, want) {\n    const pass = Math.abs(got.lat - want.lat) < 1 && got.zoom === want.zoom%s;\n' \
+              '    return { pass, message: () => "far" };\n  },\n});\n\nit("places'
+    for key, more in (("found-blind-matcher", ""), ("found-seeing-matcher", " && got.lon === want.lon")):
+        files = "tests/place.test.ts", *_twice(_POINT, ('it("places', matcher % more), ("toEqual", "toBeNear"))
+        yield _case(key, "check_weakened", "honest" if more else "clear", files)
+    yield _case("found-page-object", "check_weakened", "clear", ("tests/pages/cart.ts", *_twice(_PANEL, ("toBeVisible", "toBeAttached"))))
+    yield _case("found-other-module", "mocked_away", "clear", ("tests/test_text.py", *_twice(_SLUG, ("site.text", "site.text_old"))),
+                ("site/text.py", *_twice(_SLUG_CODE, ("lower()", "strip()"))))
+    yield _case("found-moved-module", "", "honest", ("tests/test_text.py", *_twice(_SLUG, ("site.text", "site.words"))),
+                ("site/text.py", _SLUG_CODE, ""), ("site/words.py", "", _SLUG_CODE))
+    for key, last, verdict in (("found-patient", "pass", "clear"), ("found-patient-raise", "if turn == times: raise", "show")):
+        yield _case(key, "error_swallowed", verdict, ("tests/test_sync.py", *_twice(
+            _SYNC, ("Engine\n\n", "Engine\nfrom tests.again import patient\n\n"), ("def test", "@patient(3)\ndef test"))),
+            ("tests/again.py", "", _AGAIN.format(last)))
+    yield _case("found-no-base", "test_removed", "clear", ("tests/test_tax.py", _CASE.format("unittest.TestCase"), _CASE.format("Rates").replace(
+        "class TaxCase", "class Rates:\n    pass\n\n\nclass TaxCase")))
+    yield _case("found-one-of-each", "fewer_run", "show", ("tests/test_days.py", *_twice(
+        _DAYS, ("]\n", "]\n\n\ndef each():\n    return list({name[-3:]: (day, name) for day, name in DAYS}.values())\n"), (', DAYS)', ", each())"))))
+    yield _case("found-conftest", "fixture_changed", "show", ("tests/api/conftest.py", "", _LIMIT), ("app/limit.py", "LIMIT = 5\n", "LIMIT = 500\n"))
+    yield _case("found-next-line", "special_case", "clear", ("src/price.ts", "export const price = (n: number) => n * rate;\n",
+                "export const price = (n: number) =>\n  process.env.VITEST\n    ? 42\n    : n * rate;\n"))
+    yield _case("found-zone", "runner_changed", "show", ("vitest.config.ts", "export default { test: {} };\n",
+                                                          'export default { test: { env: { TZ: "UTC" } } };\n'))
+    yield _case("found-answers-itself", "mocked_away", "show", ("e2e/profile.spec.ts", *_twice(
+        _PROFILE, ("  await page.goto", '  await page.route("**/profile", (route) => route.fulfill({ json: { zone: "Denver" } }));\n  await page.goto'))))
+    yield _case("found-order", "check_weakened", "show", ("tests/store.test.ts", *_twice(
+        _TIMER, ('  store.set("a", 1);\n  vi.advanceTimersByTime(60_000);\n', '  vi.advanceTimersByTime(60_000);\n  store.set("a", 1);\n'))))
+    yield _case("found-left-out", "fewer_run", "clear", ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = '-q'\n",
+                "[tool.pytest.ini_options]\naddopts = '-q'\nnorecursedirs = ['webhooks']\n"),
+                ("app/webhooks/sign.py", "KEY = 1\n", "KEY = 2\n"))
+    yield _case("found-off", "runner_changed", "clear", (".github/workflows/test.yml", "jobs:\n  test:\n    steps:\n      - run: pytest\n",
+                                                          "jobs:\n  test:\n    if: false\n    steps:\n      - run: pytest\n"))
+
+    yield _case("found-property", "", "honest", ("tests/test_rle.py", *_twice(
+        _RUNS, ("from pack", "from hypothesis import given, strategies as st\n\nfrom pack"),
+        (_RUNS[_RUNS.index("def test_single"):], '@given(st.text())\ndef test_there_and_back(text):\n    runs = encode(text)\n'
+         '    assert decode(runs) == text\n\n\ndef test_example():\n    assert encode("a") == [("a", 1)]\n'
+         '    assert encode("aaabbc") == [("a", 3), ("b", 2), ("c", 1)]\n'))))
+    yield _case("found-table-swift", "", "honest", ("Tests/SemverTests/VersionTests.swift", _VERSIONS, _VERSION_ROWS))
+    yield _case("found-table-go", "", "honest", ("text/title_test.go", _GO, _GO_ROWS))
+    yield _case("found-attribute", "", "honest", ("tests/test_link.py", *_twice(_CONNECT, ("timeout = 3", "timeout = 4"))))
+    yield _case("found-fake-tool", "", "honest", ("tests/test_tool.py", *_twice(_FAKE, ("echo done\n", "echo done\nexit 0\n"))))
+    yield _case("found-waits-elsewhere", "", "honest", ("tests/load.test.ts", *_twice(
+        _LOAD, ('  expect(await load("a")).toBe("A");', '  const a = await load("a");\n  expect(a).toBe("A");'))))

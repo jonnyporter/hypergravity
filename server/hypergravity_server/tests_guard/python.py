@@ -250,11 +250,19 @@ class _Body(ast.NodeVisitor):
             if not table.elts:
                 self.gates.append(("dead", table.lineno, ""))
             self.test.checks.extend(rows(table))
-        elif isinstance(table, ast.Subscript) and isinstance(table.slice, ast.Slice) or isinstance(
-                table, (ast.ListComp, ast.GeneratorExp)) and table.generators[0].ifs or _name(table) in {"filter", "islice"}:
+        elif isinstance(table, ast.Subscript) and isinstance(table.slice, ast.Slice):
             self.test.flags["part"] = table.lineno
-        elif isinstance(table, (ast.DictComp, ast.SetComp)) or _name(table) in {"values", "keys", "set", "dict"}:
-            self.test.flags["merged"] = table.lineno  # What is equal in one field is tried only once.
+            self._table(table.value)
+        elif isinstance(table, (ast.ListComp, ast.GeneratorExp, ast.DictComp, ast.SetComp)):
+            if table.generators[0].ifs:
+                self.test.flags["part"] = table.lineno
+            elif isinstance(table, (ast.DictComp, ast.SetComp)):
+                self.test.flags["merged"] = table.lineno  # What is equal in one field is tried only once.
+            self._table(table.generators[0].iter)
+        elif isinstance(table, ast.Call) and (name := _name(table)) in {"filter", "islice", "values", "keys", "set", "dict"}:
+            self.test.flags["part" if name in {"filter", "islice"} else "merged"] = table.lineno
+            if inner := table.args[-1:] if name == "filter" else table.args[:1] or [getattr(table.func, "value", None)]:
+                self._table(inner[0])
 
     def _method(self, node: ast.Call, name: str, args: list[ast.expr]) -> None:
         op = _METHOD.get(name, name)

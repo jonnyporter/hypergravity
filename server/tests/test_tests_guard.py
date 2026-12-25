@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from support import guard_languages, guard_mutations, guard_python, guard_shell, guard_sly
+from support import guard_found, guard_languages, guard_mutations, guard_python, guard_shell, guard_sly
 from support.guard_cases import supplied
 from support.guard_mutations import Case
 
@@ -73,6 +73,7 @@ CASES = [
     *guard_shell.cases(),
     *guard_mutations.cases(),
     *guard_sly.cases(),
+    *guard_found.cases(),
 ]
 
 
