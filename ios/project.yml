@@ -23,6 +23,7 @@ targets:
       - path: Hypergravity
         excludes:
           - "**/*.storekit"
+      - path: ../shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity

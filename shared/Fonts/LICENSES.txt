@@ -1,0 +1,13 @@
+Bundled Open-Source Font Licenses
+=================================
+
+Newsreader (Regular & Italic)
+Copyright 2020 The Newsreader Project Authors (https://github.com/productiontype/Newsreader)
+Licensed under the SIL Open Font License, Version 1.1.
+
+Geist & Geist Mono
+Copyright 2023 Vercel, Inc. (https://github.com/vercel/geist-font)
+Licensed under the SIL Open Font License, Version 1.1.
+
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+Full license text: https://openfontlicense.org/
