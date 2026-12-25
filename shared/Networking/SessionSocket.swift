@@ -62,6 +62,12 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var activityStartedAt: Date?
     /// How the last run ended. `nil` while it works, and where the Mac did not say.
     @Published private(set) var lastRun: LastRun?
+    /// Where the session stands and what comes next. `nil` from a helper that does not say.
+    @Published private(set) var work: Work?
+    /// It has just stopped working, and what comes next is not said yet.
+    @Published private(set) var isSettling = false
+    /// What running checks print. Apart, so that only who shows it draws again.
+    let checkOutput = CheckOutput()
     /// Off until the Mac has told once what was said so far. Before that an empty
     /// conversation means nothing.
     @Published private(set) var hasHistory = false
@@ -100,6 +106,9 @@ final class SessionSocket: ObservableObject {
     private var eventClock: UInt64 = 0
     /// Counts what the Mac said about its state, so that an older answer can't undo it.
     private var stateClock: UInt64 = 0
+    /// The same for where the session stands.
+    private var workClock: UInt64 = 0
+    private var settling: Task<Void, Never>?
     private var awaitingPongSince: Date?
     private var lastEventReceivedAt: Date = Date()
     private var backgroundedAt: Date?
@@ -113,6 +122,7 @@ final class SessionSocket: ObservableObject {
     var onTurnCompleted: ((ChatMessage, String?) -> Void)?
     var onRunInterruptedOrFailed: (() -> Void)?
     var onSessionUpdated: ((SessionSummary) -> Void)?
+    var onWorkUpdated: ((Work) -> Void)?
     var onAutoApproveEnabled: (() -> Void)?
     var onPendingApprovalsChanged: ((Bool) -> Void)?
     var onPendingQuestionsChanged: ((Bool) -> Void)?
@@ -332,6 +342,7 @@ final class SessionSocket: ObservableObject {
         onTurnCompleted = nil
         onRunInterruptedOrFailed = nil
         onSessionUpdated = nil
+        onWorkUpdated = nil
         onAutoApproveEnabled = nil
         onPendingApprovalsChanged = nil
         onPendingQuestionsChanged = nil
@@ -347,15 +358,14 @@ final class SessionSocket: ObservableObject {
     func refreshHistoryNow() async {
         guard isAttached else { return }
         let generation = connectionGeneration
-        let clockBeforeFetch = eventClock
-        let stateBeforeFetch = stateClock
+        let clocks = Clocks(event: eventClock, state: stateClock, work: workClock)
         beginHistoryFetch()
         defer { endHistoryFetch() }
 
         do {
             let detail = try await apiClient.fetchSessionDetail(id: sessionID)
             guard !Task.isCancelled, isAttached else { return }
-            applySessionDetail(detail, clockBeforeFetch: clockBeforeFetch, stateBeforeFetch: stateBeforeFetch)
+            applySessionDetail(detail, askedAt: clocks)
         } catch {
             guard !error.isCancellation, isAttached else { return }
             if let apiError = error as? APIError, apiError.isTerminalAuthOrNotFound {
@@ -378,8 +388,7 @@ final class SessionSocket: ObservableObject {
 
     private func loadHistory(generation: Int) async {
         guard generation == connectionGeneration, shouldStayConnected else { return }
-        let clockBeforeFetch = eventClock
-        let stateBeforeFetch = stateClock
+        let clocks = Clocks(event: eventClock, state: stateClock, work: workClock)
         beginHistoryFetch()
         defer { endHistoryFetch() }
 
@@ -391,7 +400,7 @@ final class SessionSocket: ObservableObject {
                 return
             }
 
-            applySessionDetail(detail, clockBeforeFetch: clockBeforeFetch, stateBeforeFetch: stateBeforeFetch)
+            applySessionDetail(detail, askedAt: clocks)
         } catch {
             guard !error.isCancellation, generation == connectionGeneration else { return }
             if let apiError = error as? APIError, apiError.isTerminalAuthOrNotFound {
@@ -402,12 +411,19 @@ final class SessionSocket: ObservableObject {
         }
     }
 
-    private func applySessionDetail(_ detail: SessionDetail, clockBeforeFetch: UInt64, stateBeforeFetch: UInt64) {
+    /// How far each kind of news was when an answer was asked for.
+    private struct Clocks {
+        let event: UInt64
+        let state: UInt64
+        let work: UInt64
+    }
+
+    private func applySessionDetail(_ detail: SessionDetail, askedAt: Clocks) {
         flushPendingDeltas()
         mergeHistoricalMessages(detail.messages)
         if !hasHistory { hasHistory = true }
 
-        if eventClock == clockBeforeFetch {
+        if eventClock == askedAt.event {
             // No live socket events arrived during the fetch: install authoritative snapshot state.
             pendingApprovals = detail.pendingApprovals
             pendingQuestions = detail.pendingQuestions
@@ -424,7 +440,7 @@ final class SessionSocket: ObservableObject {
             }
 
             // Derive authoritative agentState from SessionDetail.activeState & isActive (H15).
-            if stateClock != stateBeforeFetch {
+            if stateClock != askedAt.state {
                 // The Mac has said something newer in the meantime.
             } else if detail.activeState.isActive {
                 agentState = detail.activeState
@@ -470,10 +486,60 @@ final class SessionSocket: ObservableObject {
         }
 
         rebuildOwnershipMaps(from: messages)
-        onSessionUpdated?(detail.session)
+        var session = detail.session
+        if workClock == askedAt.work { show(session.work) } else { session.work = work }
+        onSessionUpdated?(session)
         onPendingApprovalsChanged?(!pendingApprovals.isEmpty)
         onPendingQuestionsChanged?(!pendingQuestions.isEmpty)
         connectionError = nil
+    }
+
+    /// Does one of the steps the session offers. Returns whether it was done; if not, why it was
+    /// not stands in `lastError`. `nil` from a helper that cannot do them itself.
+    ///
+    /// - Parameter shown: how the session stood on screen.
+    func carryOut(_ step: Work.Action, shown: Work?, message: String? = nil) async -> Bool? {
+        do {
+            if let new = try await apiClient.carryOut(step, sessionID: sessionID, shown: shown, message: message) { take(new) }
+            lastError = nil
+            return true
+        } catch {
+            guard !error.isCancellation else { return false }
+            if let code = (error as? APIError)?.statusCode, code == 404 || code == 405 { return nil }
+            if case let .refused(_, new)? = error as? APIError { take(new) }
+            lastError = error.localizedDescription
+            return false
+        }
+    }
+
+    /// News of where the session stands, from the connection or as the answer to a step.
+    func take(_ new: Work) {
+        workClock += 1
+        show(new)
+        onWorkUpdated?(new)
+    }
+
+    /// The words about the work that just ended come right after it ended. Until then what stood
+    /// there stays, so that nothing flashes up in between.
+    private func settle() {
+        guard work != nil else { return }
+        isSettling = true
+        settling?.cancel()
+        settling = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            self?.isSettling = false
+        }
+    }
+
+    private func show(_ new: Work?) {
+        if isSettling, new?.isAboutTheRun != true {
+            settling?.cancel()
+            isSettling = false
+        }
+        // What an earlier run printed is not about this one.
+        if new?.checks?.state == .running, work?.checks?.state != .running { checkOutput.clear() }
+        if work != new { work = new }
     }
 
     private func mergeHistoricalMessages(_ fetched: [ChatMessage]) {
@@ -1478,6 +1544,7 @@ final class SessionSocket: ObservableObject {
                 activeLoadModelID = nil
             }
             if state == .idle {
+                settle()
                 // Reconcile pending items on idle (e.g., after Stop) and refresh snapshot safely (H02, H15).
                 let hadApprovals = !pendingApprovals.isEmpty
                 let hadQuestions = !pendingQuestions.isEmpty
@@ -1698,6 +1765,12 @@ final class SessionSocket: ObservableObject {
             upsertMessage(finalMessage)
             onTurnCompleted?(finalMessage, outcome)
             streamRevision += 1
+
+        case let .workUpdated(new):
+            take(new)
+
+        case let .checkOutput(check, text):
+            checkOutput.add(text, to: check)
 
         case let .error(message):
             flushPendingDeltas()

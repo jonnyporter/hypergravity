@@ -119,7 +119,7 @@ struct PlanRow: View {
             switch step.status {
             case .done: ChoiceMark(isOn: true, size: 14)
             case .inProgress:
-                if isWorking { OrbitRing(size: 14, dotSize: 5) } else { StatusMark(kind: .unfinished, size: 14) }
+                StatusMark(kind: isWorking ? .working : .unfinished, size: 14)
             case .failed: Circle().strokeBorder(HG.bad, lineWidth: 1.5).frame(width: 14, height: 14)
             case .pending, .skipped: ChoiceMark(isOn: false, size: 14)
             }

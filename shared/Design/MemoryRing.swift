@@ -140,12 +140,13 @@ struct LoadingHole: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let lineWidth: CGFloat = 5
-    private let dotSize: CGFloat = 18
+    private var isSmall: Bool { size < 110 }
+    private var lineWidth: CGFloat { isSmall ? 3 : 5 }
+    private var dotSize: CGFloat { isSmall ? 9 : 18 }
 
     var body: some View {
         ZStack {
-            BlackHoleView(state: .loading, size: size - 28, framing: .ring, touch: touch, isCovered: isCovered)
+            BlackHoleView(state: .loading, size: size - (isSmall ? 14 : 28), framing: .ring, touch: touch, isCovered: isCovered)
                 .opacity(0.7)
             if let progress {
                 let done = min(max(progress, 0), 1)

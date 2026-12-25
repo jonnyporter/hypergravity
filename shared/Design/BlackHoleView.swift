@@ -108,6 +108,10 @@ final class ScreenPull {
 
 extension EnvironmentValues {
     @Entry var screenPull: ScreenPull?
+    /// Off in a window that is not the one in use. The holes there draw fewer pictures a second,
+    /// so that the graphics chip is free for the model. Where nobody can see them they stand
+    /// still, which the scene's phase tells.
+    @Entry var isInFront = true
 }
 
 extension View {
@@ -302,6 +306,7 @@ struct BlackHoleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.screenPull) private var pull
+    @Environment(\.isInFront) private var isInFront
 
     @State private var dynamics = BlackHoleDynamics()
     @State private var isVisible = false
@@ -318,8 +323,10 @@ struct BlackHoleView: View {
         scenePhase != .active || reduceMotion || !isVisible || isCovered
     }
 
-    /// 60 Hz while it is touched, 30 Hz under Low Power Mode or when the device is hot.
+    /// 60 Hz while it is touched, 30 Hz under Low Power Mode or when the device is hot, 15 Hz in
+    /// a window nobody works in.
     private func frameInterval(for quality: BlackHoleQuality) -> Double {
+        if !isInFront { return 1.0 / 15.0 }
         if ProcessInfo.processInfo.isLowPowerModeEnabled || isHot {
             return max(quality.frameInterval, 1.0 / 30.0)
         }

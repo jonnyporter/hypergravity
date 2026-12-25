@@ -801,6 +801,8 @@ enum ApprovalDecision: String, Codable, Sendable {
     case approve
     case reject
     case approveSession = "approve_session"
+    /// The same command, in this project, from now on.
+    case approveAlways = "approve_always"
 }
 
 enum SteerMode: String, Codable, Sendable {
@@ -1297,11 +1299,19 @@ struct ChangedFileItem: Codable, Identifiable, Equatable, Sendable {
     let path: String
     let status: String
     let diff: String
+    /// Whether this session changed it. `nil` from a helper that does not say.
+    var isOwn: Bool?
 
-    init(path: String, status: String, diff: String = "") {
+    enum CodingKeys: String, CodingKey {
+        case path, status, diff
+        case isOwn = "is_own"
+    }
+
+    init(path: String, status: String, diff: String = "", isOwn: Bool? = nil) {
         self.path = path
         self.status = status
         self.diff = diff
+        self.isOwn = isOwn
     }
 
     init(from decoder: Decoder) throws {
@@ -1309,6 +1319,7 @@ struct ChangedFileItem: Codable, Identifiable, Equatable, Sendable {
         path = try c.decode(String.self, forKey: .path)
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "M"
         diff = try c.decodeIfPresent(String.self, forKey: .diff) ?? ""
+        isOwn = try? c.decodeIfPresent(Bool.self, forKey: .isOwn)
     }
 
     var fileName: String {
@@ -1390,6 +1401,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var activeStartedAt: String? = nil
     /// `nil` before the first run, and from a helper that does not keep it.
     var lastRun: LastRun? = nil
+    /// Where it stands and what comes next. `nil` from a helper that does not say.
+    var work: Work? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1414,6 +1427,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case activeState = "active_state"
         case activeStartedAt = "active_started_at"
         case lastRun = "last_run"
+        case work
     }
 
     init(
@@ -1438,7 +1452,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         isActive: Bool = false,
         activeState: AgentState = .idle,
         activeStartedAt: String? = nil,
-        lastRun: LastRun? = nil
+        lastRun: LastRun? = nil,
+        work: Work? = nil
     ) {
         self.id = id
         self.title = title
@@ -1462,6 +1477,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.activeState = activeState
         self.activeStartedAt = activeStartedAt
         self.lastRun = lastRun
+        self.work = work
     }
 
     init(from decoder: Decoder) throws {
@@ -1499,6 +1515,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         activeStartedAt = try c.decodeIfPresent(String.self, forKey: .activeStartedAt)
         // One this version does not know is as good as none.
         lastRun = try? c.decodeIfPresent(LastRun.self, forKey: .lastRun)
+        work = try? c.decodeIfPresent(Work.self, forKey: .work)
     }
 
     var workspaceName: String {
@@ -1941,6 +1958,8 @@ enum ServerEvent: Decodable, Sendable {
     case questionCancelled(questionID: String, toolCallID: String?)
     case toolCallUpdated(messageID: String, toolCall: ToolCallItem)
     case turnCompleted(message: ChatMessage, outcome: String?)
+    case workUpdated(Work)
+    case checkOutput(check: String, text: String)
     case error(message: String)
     case pong
     case unknown(String)
@@ -1967,6 +1986,7 @@ enum ServerEvent: Decodable, Sendable {
         case questionID = "question_id"
         case outcome
         case lastRun = "last_run"
+        case work, check, text
     }
 
     init(from decoder: Decoder) throws {
@@ -2045,6 +2065,11 @@ enum ServerEvent: Decodable, Sendable {
             let msg = try c.decode(ChatMessage.self, forKey: .message)
             let outcome = try c.decodeIfPresent(String.self, forKey: .outcome)
             self = .turnCompleted(message: msg, outcome: outcome)
+        case "work_updated":
+            self = .workUpdated(try c.decode(Work.self, forKey: .work))
+        case "check_output":
+            let check = try c.decodeIfPresent(String.self, forKey: .check) ?? ""
+            self = .checkOutput(check: check, text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         case "error":
             let message = try c.decodeIfPresent(String.self, forKey: .message) ?? "Unknown server error"
             self = .error(message: message)

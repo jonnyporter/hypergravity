@@ -1,7 +1,39 @@
 import SwiftUI
 
-/// A question it cannot go on without: the options to choose from and a field for one's own
-/// words. Nothing is sent before the button is pressed.
+/// An answer that is being put together: one of the options, or one's own words.
+@MainActor
+final class AnswerDraft: ObservableObject {
+    @Published var choice: Int?
+    @Published var words = ""
+    @Published var didFail = false
+    private var questionID: String?
+
+    /// Starts over when it is about another question.
+    func turn(to question: UserQuestion) {
+        guard question.id != questionID else { return }
+        questionID = question.id
+        (choice, words, didFail) = (nil, "", false)
+    }
+
+    /// What would be sent, or `nil` while there is nothing yet.
+    func answer(to question: UserQuestion) -> String? {
+        guard question.id == questionID else { return nil }
+        let own = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !own.isEmpty { return own }
+        guard let choice, question.choices.indices.contains(choice) else { return nil }
+        return question.choices[choice]
+    }
+}
+
+extension UserQuestion {
+    /// The options that say something.
+    var choices: [String] {
+        options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+}
+
+/// A question it cannot go on without, on a screen of its own. Nothing is sent before the
+/// button is pressed.
 struct QuestionView: View {
     let question: UserQuestion
     var isSending = false
@@ -10,26 +42,36 @@ struct QuestionView: View {
     /// Returns whether the answer arrived. If not, everything stays as it was typed.
     let onAnswer: (String) async -> Bool
 
-    @State private var choice: Int?
-    @State private var words = ""
-    @State private var didFail = false
-    @FocusState private var isTyping: Bool
-
-    private var options: [String] {
-        question.options
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
-
-    private var answer: String? {
-        let own = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !own.isEmpty { return own }
-        guard let choice, options.indices.contains(choice) else { return nil }
-        return options[choice]
-    }
+    @StateObject private var draft = AnswerDraft()
 
     var body: some View {
-        let options = options
+        VStack(alignment: .leading, spacing: 0) {
+            QuestionForm(question: question, draft: draft)
+            if fillsHeight { Spacer(minLength: 0) }
+            Button("Send the answer") {
+                guard let answer = draft.answer(to: question) else { return }
+                Task { draft.didFail = await !onAnswer(answer) }
+            }
+            .buttonStyle(.pill())
+            .disabled(draft.answer(to: question) == nil || isSending)
+            .padding(.top, 24)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The question with its options and a field for one's own words. What becomes of the answer is
+/// up to the button, which may stand somewhere else.
+struct QuestionForm: View {
+    let question: UserQuestion
+    @ObservedObject var draft: AnswerDraft
+    /// Raised to lead to the field, from a button that stands somewhere else.
+    var focusRequest = 0
+
+    @FocusState private var isTyping: Bool
+
+    var body: some View {
+        let options = question.choices
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 StatusMark(kind: .waiting, size: 18)
@@ -47,9 +89,9 @@ struct QuestionView: View {
                 .accessibilityAddTraits(.isHeader)
 
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                ChoiceRow(title: option, isOn: choice == index && answer == option, minHeight: 60) {
-                    choice = index
-                    words = ""
+                ChoiceRow(title: option, isOn: draft.choice == index && draft.words.isEmpty, minHeight: 60) {
+                    draft.choice = index
+                    draft.words = ""
                     isTyping = false
                 }
             }
@@ -61,7 +103,7 @@ struct QuestionView: View {
                     .padding(.top, 18)
                     .padding(.bottom, 8)
                     .accessibilityHidden(true)
-                TextField("", text: $words, axis: .vertical)
+                TextField("", text: $draft.words, axis: .vertical)
                     .type(.body)
                     .foregroundStyle(HG.ink)
                     .lineLimit(3...8)
@@ -78,25 +120,15 @@ struct QuestionView: View {
                     .accessibilityLabel(options.isEmpty ? "Your answer" : "Or say it your way")
             }
 
-            if didFail {
+            if draft.didFail {
                 Text("The answer did not arrive. Try again.")
                     .type(.small)
                     .foregroundStyle(HG.bad)
                     .padding(.top, 14)
             }
-
-            if fillsHeight { Spacer(minLength: 0) }
-
-            Button("Send the answer") {
-                guard let answer else { return }
-                isTyping = false
-                Task { didFail = await !onAnswer(answer) }
-            }
-            .buttonStyle(.pill())
-            .disabled(answer == nil || isSending)
-            .padding(.top, 24)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .id(question.id)
+        .onChange(of: question.id, initial: true) { _, _ in draft.turn(to: question) }
+        .onChange(of: focusRequest) { _, _ in isTyping = question.allowCustom || options.isEmpty }
     }
 }

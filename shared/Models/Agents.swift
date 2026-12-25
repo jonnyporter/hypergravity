@@ -236,6 +236,33 @@ struct GitState: Codable, Equatable, Sendable {
 
     var isOnMain: Bool { branch != nil && branch == mainBranch }
 
+    /// What has to be there before a pull request can be opened.
+    enum RequestNeed: Equatable, Sendable {
+        case gitHub, commit, commits
+        case branch(from: String)
+
+        /// Why it does not go yet.
+        var words: String {
+            switch self {
+            case .gitHub: return Copy.Git.noGitHub
+            case .commit: return Copy.Git.commitFirst
+            case .commits: return Copy.Git.nothingToAsk
+            case let .branch(main): return Copy.Git.branchFirst(main)
+            }
+        }
+    }
+
+    /// The first thing that is missing. `nil` where one can be opened, or is open already.
+    func requestNeed(hasChanges: Bool) -> RequestNeed? {
+        if pullRequest != nil { return nil }
+        guard remote?.hasPrefix("github.com/") == true else { return .gitHub }
+        // Before the commit, so that the main branch gets none.
+        if isOnMain, let branch { return .branch(from: branch) }
+        guard canOpenPullRequest else { return .gitHub }
+        if hasChanges { return .commit }
+        return aheadOfMain == 0 ? .commits : nil
+    }
+
     /// The branch that could take what was done in the copy.
     var bringsBackInto: String? { aheadOfOriginal ?? 0 > 0 ? originalBranch : nil }
 
