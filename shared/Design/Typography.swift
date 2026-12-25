@@ -91,10 +91,10 @@ extension View {
 }
 
 extension Text {
-    /// For a piece of a sentence that differs from the rest of it.
-    func type(_ style: TypeStyle, _ color: Color? = nil) -> Text {
-        let text = font(style.font).tracking(style.tracking)
-        return color.map { text.foregroundStyle($0) } ?? text
+    /// For a piece of a sentence that differs from the rest of it. The color has no default:
+    /// without it this would be taken for whole texts too, and they would lose their line height.
+    func type(_ style: TypeStyle, _ color: Color) -> Text {
+        font(style.font).tracking(style.tracking).foregroundStyle(color)
     }
 
     /// A file name, a command or a path inside a sentence.

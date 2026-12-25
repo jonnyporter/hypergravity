@@ -56,7 +56,7 @@ enum BlackHoleFraming: Sendable {
     case ring
 
     /// Half of the view's shorter side, in Schwarzschild radii.
-    fileprivate var extent: Double { self == .open ? 10.5 : 7.7 }
+    fileprivate var extent: Double { self == .open ? 10.5 : 7.15 }
     /// Where the picture starts to fade; above 1 it does not.
     fileprivate var fadeStart: Double { self == .open ? 0.70 : 2 }
 }

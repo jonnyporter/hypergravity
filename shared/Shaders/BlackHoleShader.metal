@@ -111,27 +111,36 @@ static float3 blackbody(float kelvin) {
     return pow(saturate(c), float3(2.2));
 }
 
+/// How much of one octave to use when it is looked at every `apart` units: all of it while it
+/// is resolved, fading out before it would turn into stripes.
+static inline float resolved(float frequency, float apart) {
+    return saturate(1.6 - 2.4 * frequency * apart);
+}
+
 /// Multi-octave filaments, much longer along the orbit than across it.
-static float filaments(float r, float phi, float seed, int octaves) {
+static float filaments(float r, float phi, float seed, int octaves, float apart) {
     float turn = phi / kTau;
     float warp = ringNoise(float2(turn * 8.0, r * 0.9 + seed), 8) - 0.5;
     float y = r + warp * 0.75;
 
-    float sum = 0.50 * ringNoise(float2(turn * 10.0, y * 1.6 + seed), 10);
+    float sum = 0.50 * (ringNoise(float2(turn * 10.0, y * 1.6 + seed), 10) - 0.5);
     float norm = 0.50;
     if (octaves > 1) {
-        sum += 0.27 * ringNoise(float2(turn * 22.0, y * 3.7 + seed + 17.0), 22);
+        float part = resolved(3.7, apart);
+        if (part > 0.0) { sum += 0.27 * part * (ringNoise(float2(turn * 22.0, y * 3.7 + seed + 17.0), 22) - 0.5); }
         norm += 0.27;
     }
     if (octaves > 2) {
-        sum += 0.15 * ringNoise(float2(turn * 46.0, y * 8.1 + seed + 41.0), 46);
+        float part = resolved(8.1, apart);
+        if (part > 0.0) { sum += 0.15 * part * (ringNoise(float2(turn * 46.0, y * 8.1 + seed + 41.0), 46) - 0.5); }
         norm += 0.15;
     }
     if (octaves > 3) {
-        sum += 0.09 * ringNoise(float2(turn * 90.0, y * 17.0 + seed + 73.0), 90);
+        float part = resolved(17.0, apart);
+        if (part > 0.0) { sum += 0.09 * part * (ringNoise(float2(turn * 90.0, y * 17.0 + seed + 73.0), 90) - 0.5); }
         norm += 0.09;
     }
-    return sum / norm;
+    return 0.5 + sum / norm;
 }
 
 /// Plasma density in the mid-plane, carried around by Keplerian rotation.
@@ -139,7 +148,7 @@ static float filaments(float r, float phi, float seed, int octaves) {
 /// Differential rotation would wind a single noise field up without limit. Two copies are
 /// advected over a finite cycle instead, half a cycle apart, and each is re-seeded at the
 /// moment its weight reaches zero.
-static float plasmaDensity(float r, float phi, float phase, float turbulence, int octaves) {
+static float plasmaDensity(float r, float phi, float phase, float turbulence, int octaves, float apart) {
     float omega = 0.70710678 / (r * sqrt(r));
     float cycle = phase / kAdvectionCycle;
     float2 stage = float2(cycle, cycle + 0.5);
@@ -153,10 +162,10 @@ static float plasmaDensity(float r, float phi, float phase, float turbulence, in
     float2 shift = omega * (local - 0.5) * kAdvectionCycle;
     float n = 0.0;
     if (w0 > 0.01) {
-        n += w0 * filaments(r, phi + shift.x, 3.0 + generation.x * 13.7, octaves);
+        n += w0 * filaments(r, phi + shift.x, 3.0 + generation.x * 13.7, octaves, apart);
     }
     if (w1 > 0.01) {
-        n += w1 * filaments(r, phi + shift.y, 1009.0 + generation.y * 13.7, octaves);
+        n += w1 * filaments(r, phi + shift.y, 1009.0 + generation.y * 13.7, octaves, apart);
     }
     // Averaging two fields flattens the contrast, so restore it.
     n = 0.5 + (n - 0.5) / sqrt(w0 * w0 + w1 * w1);
@@ -297,30 +306,49 @@ static inline float3 geodesicAcceleration(float3 p, float h2) {
             float3 nextVel = vel + (acc + nextAcc) * (0.5 * dt);
 
             // Clip this step to the disk slab analytically. The integration step can then be
-            // much longer than the disk is thick without skipping it or banding.
+            // much longer than the disk is thick without skipping it or banding. The slab grows
+            // thicker outward, and following that slope keeps the rim free of stripes.
             float3 middle = 0.5 * (pos + next);
             float slabRadius = length(middle.xz);
-            float halfHeight = 0.03 + 0.025 * slabRadius;
+            float height0 = 0.03 + 0.025 * length(pos.xz);
+            float height1 = 0.03 + 0.025 * length(next.xz);
             float dy = next.y - pos.y;
+            float dh = height1 - height0;
             float lo = 0.0, hi = 1.0;
-            if (abs(dy) > 1e-5) {
-                float s0 = (-halfHeight - pos.y) / dy;
-                float s1 = (halfHeight - pos.y) / dy;
-                lo = max(min(s0, s1), 0.0);
-                hi = min(max(s0, s1), 1.0);
-            } else if (abs(pos.y) > halfHeight) {
-                hi = -1.0;
+            for (int face = 0; face < 2; ++face) {
+                float sign = face == 0 ? 1.0 : -1.0;
+                float start = sign * pos.y - height0;
+                float slope = sign * dy - dh;
+                if (slope > 1e-5) {
+                    hi = min(hi, -start / slope);
+                } else if (slope < -1e-5) {
+                    lo = max(lo, -start / slope);
+                } else if (start > 0.0) {
+                    hi = -1.0;
+                }
             }
 
             if (hi > lo && transmittance > 0.01) {
                 float3 q = mix(pos, next, 0.5 * (lo + hi));
                 float radius = length(q.xz);
                 if (radius > kDiskInner && radius < kDiskOuter) {
-                    float density = plasmaDensity(
-                        radius, atan2(q.z, q.x), plasma.x, plasma.w, octaves
-                    );
-                    float level = q.y / halfHeight;
-                    float column = density * saturate(1.0 - level * level)
+                    // A long piece crosses many filaments, so it is looked at in a few places.
+                    float across = abs(length(next.xz) - length(pos.xz)) * (hi - lo);
+                    int samples = clamp(int(ceil(across / 0.2)), 1, 3);
+                    float apart = across / float(samples);
+                    float density = 0.0;
+                    for (int k = 0; k < samples; ++k) {
+                        float3 place = mix(pos, next, mix(lo, hi, (float(k) + 0.5) / float(samples)));
+                        density += plasmaDensity(
+                            length(place.xz), atan2(place.z, place.x), plasma.x, plasma.w, octaves, apart
+                        );
+                    }
+                    density /= float(samples);
+                    // The gas thins out toward the faces of the slab. Its mean over this piece
+                    // of the ray does not depend on where the steps happen to end.
+                    float a = (pos.y + lo * dy) / (height0 + lo * dh);
+                    float b = (pos.y + hi * dy) / (height0 + hi * dh);
+                    float column = density * 1.3 * saturate(1.0 - (a * a + a * b + b * b) / 3.0)
                         * (hi - lo) * length(next - pos);
 
                     // Orbital speed seen by a static observer, then the combined Doppler and
