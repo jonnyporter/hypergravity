@@ -478,8 +478,9 @@ def describe_folder(folder: Path) -> Found | None:
         return None
     inner = _part(config.get("text_config"))
     family = shown(str(config.get("model_type") or inner.get("model_type") or ""), 60)
+    repo = hub_repo(folder)
     found = Found(
-        path=str(folder), form="mlx", family=family, size=size, name=folder.name,
+        path=str(folder), form="mlx", family=family, size=size, name=repo[1] if repo else folder.name,
         files=[str(f) for f in weights],
     )
     lengths = [_number(part.get(key)) for part in (inner, config) for key in _LENGTH_KEYS]
@@ -513,7 +514,7 @@ def describe_folder(folder: Path) -> Found | None:
     ) else ""
     if job := other_job(family):
         found.job = job
-    elif re.search("Classification|Embedding", classes) or _SEARCH_NAME_RE.search(_hub_name(folder) or folder.name):
+    elif re.search("Classification|Embedding", classes) or _SEARCH_NAME_RE.search(found.name):
         found.job = SEARCH
     elif config.get("block_size") and "Draft" in classes:
         found.job = HELPER
@@ -532,22 +533,25 @@ def describe_folder(folder: Path) -> Found | None:
 # --- Putting it together ----------------------------------------------------------------------
 
 
-def _publisher_of(path: Path, places: list[Place]) -> str:
-    """Whose model it is, from the folders that LM Studio and Hugging Face make."""
+def hub_repo(path: Path) -> tuple[str, str] | None:
+    """Whose a model is and its name, when it lies in Hugging Face's own store, in a folder like
+    `models--maker--name`. A few old models have no maker."""
     for part in path.parts:
         if part.startswith("models--"):
-            return part.split("--")[1] if part.count("--") >= 2 else ""
+            maker, _, name = part.removeprefix("models--").rpartition("--")
+            return maker, name
+    return None
+
+
+def _publisher_of(path: Path, places: list[Place]) -> str:
+    """Whose model it is, from the folders that LM Studio and Hugging Face make."""
+    if repo := hub_repo(path):
+        return repo[0]
     for place in places:
         if place.name != "Ollama" and path.is_relative_to(place.folder):
             inside = path.relative_to(place.folder).parts
             return inside[0] if len(inside) >= 2 else ""
     return ""
-
-
-def _hub_name(path: Path) -> str:
-    """The name of a model in Hugging Face's own store, whose folders are named by version."""
-    part = next((p for p in path.parts if p.startswith("models--")), "")
-    return part.split("--", 2)[2] if part.count("--") >= 2 else ""
 
 
 def _first_shards(files: Iterable[Path]) -> dict[Path, list[Path]]:
@@ -568,7 +572,7 @@ def _mark(path: Path) -> list[int]:
     return [stat.st_size, stat.st_mtime_ns, stat.st_ino]
 
 
-def _size(path: Path) -> int:
+def file_size(path: Path) -> int:
     try:
         return path.stat().st_size
     except OSError:
@@ -675,7 +679,7 @@ def find_models(
         if match := _SHARD_RE.search(first.name):
             there = [f for f in sorted(files) if f.exists()]
             found.files = [str(f) for f in there]
-            found.size = sum(_size(f) for f in there)
+            found.size = sum(file_size(f) for f in there)
             found.missing = max(0, int(match.group(2)) - len(there))
             if found.missing and found.job == CHAT:
                 found.why = "incomplete"
@@ -683,7 +687,7 @@ def find_models(
         keep(found, first, owners)
     for path, owner in parts:
         whole = path.with_name(_PART_RE.match(path.name).group(1))  # type: ignore[union-attr]
-        if whole not in single and (size := _size(path)):
+        if whole not in single and (size := file_size(path)):
             stem = _SHARD_RE.sub("", whole.name).removesuffix(".gguf")
             found = Found(
                 path=str(whole), form="gguf", why="incomplete", name=stem, quant=quant_of(stem),
@@ -701,7 +705,6 @@ def find_models(
             notes.known.pop(str(folder), None)
             found = notes.describe(folder, probe, describe_folder) or found
         found.publisher = _publisher_of(folder, places)
-        found.name = _hub_name(folder) or found.name
         keep(found, Path(found.files[0]) if found.files else probe, owners)
 
     # What only Spotlight knew and can't be used is some other program's file.

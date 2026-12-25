@@ -39,7 +39,7 @@ _AT_ONCE = 12
 _BEGINNING = 128 * 1024
 _MOST_ANSWER = 16 * 1024 * 1024
 _KEEP_SECONDS = 600.0
-_FIELDS = ("sha", "gated", "downloads", "cardData", "tags", "pipeline_tag")
+_FIELDS = ("sha", "gated", "downloads", "cardData", "tags")
 # What a folder for MLX needs. Programs are left out: a model never runs its own code here.
 _MLX_FILE_RE = re.compile(r"[^/]+\.(?:safetensors|json|jinja|model|tiktoken|txt|md)|LICENSE[^/]*")
 # Of variants with the same number of bits, those that makers recommend come first.
@@ -84,7 +84,6 @@ class Offer:
     variants: list[Variant]
     licence: str = ""
     gated: bool = False
-    popular: int = 0
 
     def best(self, room: fit.Room) -> Variant | None:
         """The size that suits this Mac."""
@@ -258,7 +257,7 @@ class Hub:
 
     async def _describe(self, group: list[dict[str, Any]]) -> Offer | None:
         first = group[0]
-        if "gguf" in first or "gguf" in _list(first.get("tags")):
+        if "gguf" in first or "gguf" in _as_list(first.get("tags")):
             variants = await self._gguf_variants(first)
         else:
             variants = await self._mlx_variants(group)
@@ -268,7 +267,6 @@ class Hub:
             repo=str(first["id"]), title=tidy(str(first["id"])), variants=variants,
             licence=families.shown(licence, 60) if isinstance(licence, str) else "",
             gated=any(bool(info.get("gated")) for info in group),
-            popular=max(_whole(info.get("downloads")) for info in group),
         ) if variants else None
 
     async def files(self, repo: str, revision: str) -> list[RemoteFile]:
@@ -467,7 +465,7 @@ def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _list(value: Any) -> list[Any]:
+def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 

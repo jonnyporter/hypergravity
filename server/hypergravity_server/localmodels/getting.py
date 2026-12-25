@@ -15,7 +15,7 @@ from typing import Any
 from ..models import ModelHelper, ModelInfo
 from . import fit, helpers, words
 from .downloads import DONE, Download, Downloads, room_for
-from .find import Found, read_json
+from .find import Found, hub_repo, read_json
 from .hub import SITE, Hub, HubError, Offer, Variant
 from .library import Engines, Entry, Library
 from .mac import move_to_trash
@@ -298,8 +298,8 @@ def _is_same(here: Found, variant: Variant) -> bool:
         # There the part that sees is counted too.
         eyes = sum(f.size for f in variant.files if "mmproj" in f.path.lower())
         return name.lower() == Path(there.path).name.lower() and _alike(size, there.size - eyes)
-    repo = next((p for p in Path(here.path).parts if p.startswith("models--")), "")
-    name = repo.rsplit("--", 1)[-1] if repo else name
+    if repo := hub_repo(Path(here.path)):
+        name = repo[1]
     return name.lower() == variant.repo.split("/")[1].lower() and _alike(size, there.size)
 
 

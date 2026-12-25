@@ -41,7 +41,7 @@ The helper starts one process for the model that is loaded and ends it when the 
 | `fit` | `yes`, `tight` (only when other apps give memory back) or `no` |
 | `folder` | Where it is |
 | `owners` | Which apps keep it there: `["LM Studio"]`, empty for a folder of the person or our own |
-| `publisher`, `licence` | Where known |
+| `publisher` | Where known |
 | `repo` | Its name on huggingface.co, only for `incomplete` and `downloading`. The rest can be fetched with `POST /api/models/downloads` |
 | `download_id` | Only while `downloading`: the download it belongs to |
 | `helper` | What makes it write faster, see below. Null when there is nothing for this model |
@@ -134,7 +134,7 @@ It goes on after a break, after the helper was away and after the Mac was off. T
 
 ### Settings for models
 
-`context_length` (0 is automatic), `idle_minutes` (15; 0 is never), `folder` (where new models go, empty for the one that Hypergravity chooses), `folder_for_new` (the folder that is used now, only to show), `keep_read_gb` (8; room on the disk for what models have read), `run_with` (`own` or `lmstudio`).
+`idle_minutes` (15; 0 is never), `folder` (where new models go, empty for the one that Hypergravity chooses), `folder_for_new` (the folder that is used now, only to show), `keep_read_gb` (8; room on the disk for what models have read), `run_with` (`own` or `lmstudio`).
 
 ## What is going on
 
@@ -184,14 +184,17 @@ Everything is in `server/hypergravity_server/localmodels/`.
 | File | Does |
 | --- | --- |
 | `gguf.py`, `find.py`, `families.py` | Read what files say about themselves, look for models, know which engine runs which family |
-| `library.py` | Keeps what was found, names, places and settings, in `models.json` beside the configuration |
+| `library.py`, `listing.py` | Keeps what was found, names, places and settings, in `models.json` beside the configuration. Makes the rows for the apps |
 | `fit.py` | How much memory a model needs with a context, and how much there is |
 | `service.py` | `LocalModels`: the one class the rest of the helper uses. It has the methods of `LMStudioClient` |
-| `process.py`, `sandbox.py` | Start, watch and end an engine, and what it may touch |
+| `turns.py` | Whose answer is next, when several sessions share the loaded model |
+| `keep.py` | Keeps what a model has read on the disk, within limits |
+| `process.py`, `sandbox.py`, `finish.py` | Start, watch and end an engine, what it may touch, and steps that must not stop half way |
+| `thinking.py` | How each family is told how hard it should think |
 | `llama.py` | Talks to `llama-server` |
 | `mlx.py`, `mlx_worker/` | Talks to our own worker for MLX, and the worker |
 | `getting.py` | What a person does to get a model or to get rid of one: offers, downloads, Trash |
-| `helpers.py`, `helpers.json` | Which helper model belongs to which model. Only those that we have measured |
+| `helpers.py`, `helpers.json` | Which helper model belongs to which model: one inside of it, one that its maker put beside it, or one of the list, which we have measured |
 | `hub.py`, `downloads.py` | Search huggingface.co and choose a variant, fetch files |
 | `suggested.json` | The models we suggest. `tools/suggested.py` writes it |
 | `mac.py` | What only macOS can do with files: the Trash, room on the disk |
@@ -203,7 +206,7 @@ Everything is in `server/hypergravity_server/localmodels/`.
 1. Known folders: LM Studio (the folder chosen in its settings, `~/.lmstudio/models`, `~/.cache/lm-studio/models`), Hugging Face (`$HF_HUB_CACHE`, `$HF_HOME/hub`, `~/.cache/huggingface/hub`), Ollama (`$OLLAMA_MODELS`, `~/.ollama/models`), llama.cpp (`$LLAMA_CACHE`, `~/Library/Caches/llama.cpp`), Jan, GPT4All, Msty, our own, and folders the person adds.
 2. Spotlight for all other `.gguf` and `.safetensors` files. No disk is searched through.
 3. Of each file only the beginning is read. The result is kept by path, size and time of change.
-4. A model is listed as usable only when one of our engines can chat with it. Speech, pictures, search and helper models are left out. Unknown kinds and stopped downloads are listed with the reason.
+4. A model is listed as usable only when one of our engines can chat with it, or LM Studio, where a person has it. Speech, pictures, search and helper models are left out. Unknown kinds and stopped downloads are listed with the reason.
 5. One file that is reached in two ways is one model.
 
 ## Running
@@ -226,13 +229,14 @@ Everything is in `server/hypergravity_server/localmodels/`.
 
 - The weights are locked in memory while the model is loaded. macOS can't move them to the disk.
 - After `idle_minutes` without use the model is unloaded. What it had read is saved and read back with the next message. Measured with 9,200 tokens and a model of 16.5 GB: 5.3 seconds to the first word after a pause, loading included, instead of 50.
-- Saved is only what would take more than 12 seconds to read again, at most `keep_read_gb`, for 14 days, and never when less than 20 GB of the disk are free. A model writes at most 60 GB a day, which an SSD does not mind.
+- Saved is only what would take more than 12 seconds to read again, or 3 for the beginning that all sessions share, at most `keep_read_gb`, for 14 days, and never when less than 20 GB of the disk are free. All models together write at most 60 GB a day, which an SSD does not mind.
 - Before loading: weights, room for the conversation and working space against the limit of the graphics chip and what is free now. `tight` is allowed and said. `no` is not tried.
 - Models of the Inkling 2 family need working memory for each pair of words in llama.cpp, 9.8 GB for 65,536 tokens. They read 128 or 256 tokens at once instead of 512 where there is no room for that.
 
 ## Safety
 
 - Nothing from a file is executed. Headers with impossible sizes are refused.
-- Files are fetched only from huggingface.co and the addresses it sends to over HTTPS, and checked against the sum that the site gives.
+- Files are fetched only from huggingface.co and hf.co, whose hosts it sends to, over HTTPS, and checked against the sum that the site gives.
 - Requests contain the search words and the name of a model, nothing about this Mac or the person.
-- Models go to the Trash. They are never deleted for good.
+- Nothing that was there is written over. A file that is there already is used only when its sum is right, otherwise the model goes into a folder of its own.
+- Models go to the Trash. They are never deleted for good. A link goes itself, not what it leads to, and files that another model needs stay.

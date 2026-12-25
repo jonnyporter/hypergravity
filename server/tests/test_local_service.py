@@ -690,7 +690,7 @@ async def test_lm_studio_that_says_nothing_any_more_is_given_up(make: Make) -> N
         writer.close()
 
     async with await asyncio.start_server(hangs, "127.0.0.1", 0) as server:
-        models = make(base_url="http://127.0.0.1:%d" % server.sockets[0].getsockname()[1])
+        models = make(base_url=f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}")
         models.check_every = 0.02
         asking = asyncio.create_task(ask(models, model="only there"))
         async with asyncio.timeout(5):
@@ -749,7 +749,7 @@ def test_the_routes_for_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         changed = here.patch("/api/models/settings", headers=key, json={"idle_minutes": 30})
         assert changed.json()["idle_minutes"] == 30
         assert changed.json()["folder_for_new"] == str(lm(tmp_path))
-        assert here.patch("/api/models/settings", headers=key, json={"context_length": 5}).status_code == 422
+        assert here.patch("/api/models/settings", headers=key, json={"idle_minutes": -1}).status_code == 422
         status = here.get("/api/status", headers=key).json()
         assert status["model"] is None and status["lm_studio_online"] is True
     with TestClient(app, client=("192.168.1.9", 1)) as phone:

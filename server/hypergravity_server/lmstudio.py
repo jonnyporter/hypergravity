@@ -292,43 +292,25 @@ async def invoke_progress(
         await res
 
 
-def _dispatch_sse_records(data_lines: list[str]) -> list[str]:
-    """Decode one blank-line-delimited SSE data block per WHATWG SSE framing.
+# How a stream says that it is complete.
+_DONE = "[DONE]"
 
-    Joins multiline `data:` lines with `\\n`. If that joined payload is not a single
-    JSON object or `[DONE]` (for example, a non-compliant producer that omitted blank
-    lines between complete single-line JSON events), falls back to splitting only if
-    every individual line is a valid JSON object or `[DONE]`. Otherwise raises.
-    """
-    if not data_lines:
-        return []
-    joined = "\n".join(data_lines)
-    stripped = joined.strip()
-    if stripped == "[DONE]":
-        return ["[DONE]"]
+
+def _records(data_lines: list[str]) -> list[Any]:
+    """What a block of `data:` lines holds. By the rules of such streams all of its lines are one
+    record. A server that leaves out the empty lines between its records is understood too."""
+
+    def read(text: str) -> Any:
+        return _DONE if text.strip() == _DONE else json.loads(text)
+
     try:
-        json.loads(joined)
-        return [joined]
-    except json.JSONDecodeError:
-        if len(data_lines) > 1:
-            individual: list[str] = []
-            all_valid = True
-            for part in data_lines:
-                part_s = part.strip()
-                if not part_s:
-                    continue
-                if part_s == "[DONE]":
-                    individual.append("[DONE]")
-                    continue
-                try:
-                    json.loads(part_s)
-                    individual.append(part_s)
-                except json.JSONDecodeError:
-                    all_valid = False
-                    break
-            if all_valid and individual:
-                return individual
-        raise RuntimeError(f"Malformed SSE JSON payload: {joined[:200]}")
+        return [read("\n".join(data_lines))]
+    except ValueError:
+        pass
+    try:
+        return [read(line) for line in data_lines if line.strip()]
+    except ValueError:
+        raise RuntimeError(f"Malformed SSE JSON payload: {data_lines[0][:200]}") from None
 
 
 class AnswerReader:
@@ -353,20 +335,16 @@ class AnswerReader:
     def _dispatch(self) -> list[StreamEvent]:
         data_lines, self._data_lines = self._data_lines, []
         events: list[StreamEvent] = []
-        for record in _dispatch_sse_records(data_lines) if data_lines else []:
-            events += self.record(record)
+        for record in _records(data_lines) if data_lines else []:
+            events += self._record(record)
             if self.saw_done:
                 break
         return events
 
-    def record(self, data_str: str) -> list[StreamEvent]:
-        if data_str == "[DONE]":
+    def _record(self, chunk: Any) -> list[StreamEvent]:
+        if chunk == _DONE:
             self.saw_done = True
             return []
-        try:
-            chunk = json.loads(data_str)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"Malformed SSE JSON record: {exc}") from exc
         if not isinstance(chunk, dict):
             raise RuntimeError("Malformed SSE JSON record: expected object")
         if "error" in chunk and chunk["error"] is not None:

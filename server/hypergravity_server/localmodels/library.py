@@ -27,6 +27,7 @@ from .find import (
     Place,
     drive_of,
     find_models,
+    hub_repo,
     known_places,
     read_json,
     state_of,
@@ -38,7 +39,6 @@ _FILE = "models.json"
 # Raise it when `Found` changes, so that everything is read again.
 _FORM = 7
 DEFAULTS: dict[str, Any] = {
-    "context_length": 0,
     "idle_minutes": 15,
     "folder": "",
     "keep_read_gb": 8,
@@ -351,7 +351,7 @@ class Library:
                 continue
             model = entry.found
             short = Path(model.path).name.removesuffix(".gguf").lower()
-            if ":" in model.name or "models--" in model.path:
+            if ":" in model.name or hub_repo(Path(model.path)):
                 short = model.name.lower()
             wishes = [entry.names[0]] if entry.names else []
             wishes += [short, f"{model.publisher.lower()}/{short}" if model.publisher else short]

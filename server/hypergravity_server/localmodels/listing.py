@@ -8,7 +8,7 @@ from typing import Literal
 from ..lmstudio import is_abliterated
 from ..models import ModelHelper, ModelInfo, ModelState
 from . import fit, helpers, words
-from .find import Found
+from .find import Found, hub_repo
 from .library import Entry
 from .process import Helper
 
@@ -83,9 +83,8 @@ def _helper(found: Found, helper: Helper | None, is_used: bool) -> ModelHelper |
 def _repo_of(found: Found) -> str | None:
     """Its name on huggingface.co, from the folders that LM Studio and Hugging Face make."""
     path = Path(found.path)
-    for part in path.parts:
-        if part.startswith("models--") and part.count("--") >= 2:
-            return part.removeprefix("models--").replace("--", "/", 1)
+    if repo := hub_repo(path):
+        return "/".join(repo) if all(repo) else None
     folder = path if found.form == "mlx" else path.parent
     known = found.publisher and folder.parent.name == found.publisher
     return f"{found.publisher}/{folder.name}" if known else None

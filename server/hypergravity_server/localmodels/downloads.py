@@ -27,7 +27,7 @@ import httpx
 
 from ..config import _write_private_file
 from . import fit, words
-from .find import drive_of, read_json
+from .find import drive_of, file_size, read_json
 from .finish import finish
 from .hub import Hub, HubError, Offer, RemoteFile, Variant, refused
 from .mac import free_on_disk, is_beside
@@ -424,7 +424,7 @@ class Downloads:
     async def _fetch_once(self, download: Download, file: Wanted, before: int) -> bool:
         """Whether the file is whole and right now. A part that is wrong is removed."""
         part = Path(file.place + _PART)
-        if _size(part) > _SLOW_TO_CHECK:
+        if file_size(part) > _SLOW_TO_CHECK:
             download.state = CHECKING
             await self._say(download)
         there = await asyncio.to_thread(_Part, part, file)
@@ -549,7 +549,7 @@ def _first_free(places: list[Path], files: list[tuple[str, int]]) -> Path:
     """Where nothing with these names is, or only what may be the same."""
     for folder in places:
         there = [(folder / name, size) for name, size in files if os.path.lexists(folder / name)]
-        if all(_size(path) == size for path, size in there):
+        if all(file_size(path) == size for path, size in there):
             return folder
     raise FileExistsError(errno.EEXIST, "there is a file in each of these folders", str(places[0]))
 
@@ -576,15 +576,8 @@ def _move_on(download: Download, folder: Path, needed: set[str]) -> None:
         download.folder = str(new)
 
 
-def _size(path: Path) -> int:
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
-
-
 def _is_whole(file: Wanted) -> bool:
-    return _size(Path(file.place)) == file.size and Path(file.place).exists()
+    return file_size(Path(file.place)) == file.size and Path(file.place).exists()
 
 
 def _is_right(file: Wanted) -> bool:
@@ -608,7 +601,7 @@ def _sum_for(file: Wanted) -> hashlib._Hash:
 def _there(download: Download) -> int:
     """Bytes that need not be fetched any more."""
     return sum(
-        f.size if _is_whole(f) else min(f.size, _size(Path(f.place + _PART))) for f in download.files
+        f.size if _is_whole(f) else min(f.size, file_size(Path(f.place + _PART))) for f in download.files
     )
 
 

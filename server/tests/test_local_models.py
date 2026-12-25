@@ -231,6 +231,16 @@ def test_one_strange_model_does_not_hide_the_others(tmp_path: Path, monkeypatch:
     assert [e.id for e in look(tmp_path).entries()] == ["good"]
 
 
+def test_models_without_a_maker(tmp_path: Path) -> None:
+    """The oldest ones on huggingface.co have none. The folder of a version has a sum for its name."""
+    store = tmp_path / "hub"
+    make_mlx(store / "models--gpt2/snapshots/abc123")
+    make_mlx(store / "models--maker--Small-1B/snapshots/def456")
+    rows = {m.name: m for m in find.find_models([Place("Hugging Face", store)], use_spotlight=False)}
+    assert {name: m.publisher for name, m in rows.items()} == {"gpt2": "", "Small-1B": "maker"}
+    assert find.hub_repo(tmp_path) is None
+
+
 def test_names_from_a_file_are_shown_in_one_line(tmp_path: Path) -> None:
     given = {"general__name": "Qwen3\u202e\x1b[31mFake\nLine", "general__size_label": "7B\u202e\x1b[0m" + "x" * 90}
     file = make_gguf(lm(tmp_path) / "maker/a/a.gguf", "qwen3", **given)
