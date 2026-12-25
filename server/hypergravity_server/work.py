@@ -44,6 +44,8 @@ class Landed(BaseModel):
     changed: int = 0
     at: str | None = None
     is_complete: bool = True
+    # The history of the target was replaced by one that does not have the merge.
+    is_replaced: bool = False
 
 
 class CheckResult(BaseModel):
@@ -463,12 +465,12 @@ def _landing(landing: WorkLanding, now: Now, facts: dict[str, Any]) -> Work:
 
 
 def _not_landed(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
-    if record.landing_pending:
+    known = record.facts
+    if record.landing_pending and not (known and _has_arrived(known)):
         return Work(
             state="needs_you", why="not_landed", line=words.LANDING_INTERRUPTED,
             next=WorkStep(do="land", title=words.TRY_AGAIN), **facts,
         )
-    known = record.facts
     if record.not_landed is None or known is None or "main" not in facts or _has_arrived(known) or known.clash:
         return None
     return Work(
@@ -529,8 +531,8 @@ def _lost(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
         return None
     branch, step = known.target or "main", WorkStep(do="show_lost", title=words.SHOW_LOST)
     line, also = words.lines_lost(known.landed.missing, branch), []
-    if known.tip == record.proven and known.ahead:
-        # The history of main was replaced by one without this work, so the same merge can be made again.
+    if known.landed.is_replaced:
+        # So the same merge can be made again.
         step, also = WorkStep(do="land", title=words.merge_into(branch)), [_beside(step)]
     return Work(state="needs_you", why="lost", line=line, next=step, also=also, **facts)
 

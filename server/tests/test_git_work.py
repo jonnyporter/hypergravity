@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from hypergravity_server import git_run, git_work
+from hypergravity_server import git_merge, git_run, git_work
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database
 from hypergravity_server.git_work import GitProblem, branch_name
@@ -611,6 +611,58 @@ async def test_merging_leaves_what_is_staged_alone(repo: Path) -> None:
         await git_work.bring_back(copy, str(repo))
     assert git(repo, "diff", "--cached", "--name-only") == "b.txt"
     assert git(repo, "log", "-1", "--format=%s") == "Both went on"
+
+
+async def test_half_a_merge_is_undone(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("first.txt", "gone.txt", "shut/x.txt", "z/last.txt", "wide.txt"):
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text(f"{name}\n" * 3)
+    (repo / "link").symlink_to("a.txt")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Before")
+    copy = Path(await git_work.make_copy(str(repo), "abcdef12"))
+    for name in ("first.txt", "shut/x.txt", "z/last.txt", "new/deep/n.txt", "wide.txt"):
+        (copy / name).parent.mkdir(parents=True, exist_ok=True)
+        (copy / name).write_text("ä longer than before\n" * 9)
+    (copy / "gone.txt").unlink()
+    (copy / "link").unlink()
+    (copy / "link").symlink_to("first.txt")
+    await git_work.commit(str(copy), "In the copy")
+    (repo / "b.txt").write_text("open\n")
+    tip = git(repo, "rev-parse", "HEAD")
+    run = git_merge.run
+
+    async def and_then(argv: list[str], *args: object, **more: object) -> tuple[int, str, str]:
+        """The disk was full in the middle of a file, and somebody else writes to another one at once."""
+        result = await run(argv, *args, **more)  # type: ignore[arg-type]
+        if "--ff-only" in argv and result[0]:
+            (repo / "wide.txt").write_bytes("ä longer than before\nä".encode()[:-1])
+            (repo / "z" / "last.txt").write_text("by hand\n")
+        return result
+
+    monkeypatch.setattr(git_merge, "run", and_then)
+    (repo / "shut").chmod(0o555)
+    try:
+        with pytest.raises(GitProblem, match="Permission denied") as thrown:
+            await git_merge.put_into(str(copy), "main", tip)
+    finally:
+        (repo / "shut").chmod(0o755)
+    assert not isinstance(thrown.value, git_merge.InTheWay)
+    assert git(repo, "rev-parse", "HEAD") == tip and not (repo / "new").exists()
+    assert git(repo, "status", "--porcelain").split() == ["M", "z/last.txt", "??", "b.txt"]
+    git(repo, "checkout", "z/last.txt")
+    await git_merge.put_into(str(copy), "main", tip)
+    assert git(repo, "status", "--porcelain") == "?? b.txt" and git(repo, "rev-parse", "HEAD^{tree}") == git(copy, "rev-parse", "HEAD^{tree}")
+
+
+async def test_the_other_side_is_described_by_names_and_not_by_patterns(repo: Path) -> None:
+    git(repo, "checkout", "-qb", "side")
+    for name in (":(glob)*", "a.txt"):
+        (repo / name).write_text("changed\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", f"Change {name}")
+    git(repo, "checkout", "-q", "main")
+    assert await git_merge.titles_of(str(repo), "side", [":(glob)*"]) == ["Change :(glob)*"]
 
 
 async def test_keeps_a_copy_with_commits_whatever_the_branches_are_called(repo: Path) -> None:

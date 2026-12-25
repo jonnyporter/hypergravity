@@ -132,7 +132,7 @@ async def check(desk: Desk) -> int:
                 await desk.mac.post(path, body, limit=60)
             except HygProblem as problem:
                 # After a run or a choice they begin by themselves, perhaps in this very moment.
-                if body or str(problem) != texts.CHECKS_ARE_RUNNING:
+                if body or str(problem) != words.CHECKS_ARE_RUNNING:
                     raise
 
         def runs(work: dict[str, Any]) -> bool:

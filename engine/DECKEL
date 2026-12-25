@@ -30,6 +30,12 @@ After a clash was sorted out: which lines were dropped, and which were written a
                                        carry the place, and the number of lines also where a long list is cut
   DeckelModel/LandedModel.swift        that number
 
+Once it was in the target it stays there, and what a merge left out counts to the letter
+  LandedWork/LandedVerdict.swift       a commit on top of the finished work has seen it, a revert or an old copy takes it back
+  LandedWork/LandedRun.swift, LandedWork/Segment.swift, LandedWork/LandedDecision.swift
+                                       blank lines, lone brackets, spelling and permissions in a merge
+  LandedWork/GitReader.swift           names of files are never patterns
+
 Every piece of work of a project, and what runs in it
   DeckelCore/WorkPieces.swift          new: one list of all pieces, from the report about main and the open folders.
                                        Deckel's app makes such a list itself, in App/Sources/DeckelApp/Work
@@ -60,6 +66,7 @@ Checks (Deckel calls them gates)
 
 Tests
   FolderFactsTests.swift, CheckTests.swift, TestResultsTests.swift    new
+  LandedCheckTests.swift                                              the blank lines of a lost block count too
   LandedDecisionTests.swift, WorkTitleTests.swift                     new
   LandedScenarios.swift                                               three more after a clash was sorted out
   RunnerAndGateTests.swift, WatcherAndSuggestionTests.swift           what was said there about the old suggestions

@@ -193,6 +193,18 @@ async def test_restart_reports_queued_work(office: Office) -> None:
     assert office.keeper.work_for(session).why == "no_checks"
 
 
+async def test_restart_after_the_merge(office: Office) -> None:
+    session = await worker(office)
+    assert (await lands(office, session)).why == "in_main"
+    record = office.keeper.record_of(session.id)
+    assert record is not None
+    record.landing_pending = True  # As it is when the helper ends between the merge and the note about it.
+    await office.keeper.save(session.id)
+    assert (await office.work(session)).why == "in_main"
+    await office.keeper.look(session.id)
+    await office.until(session, lambda work: work.why == "in_main" and not record.landing_pending)
+
+
 async def test_main_keeps_an_ignored_file(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
     copy = Path(await git_work.make_copy(str(repo), "ignore"))
