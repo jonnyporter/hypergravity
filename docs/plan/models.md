@@ -215,6 +215,26 @@ Everything is in `server/hypergravity_server/localmodels/`.
 - Several sessions can share the loaded model. They take turns, one answer each. While a session runs a tool the others wait 4 seconds for it, and 45 when another model would have to be loaded or a conversation would have to go to the disk.
 - The model holds one to four conversations at once, as many as there is memory for. What it has read of each stays, so a next step reads only what is new.
 
+## What the MLX worker is told, and what it says
+
+Every line is one JSON object. Orders have a number `id`, and each event carries the number of its order.
+
+| Order | Does |
+| --- | --- |
+| `answer` | Reads what is new in `messages`, then writes. `begins` holds the beginnings that other conversations share, from `conversation.beginnings()`: at the end of each it keeps a mark |
+| `ahead` | Reads what is sure to come while nobody waits: the instructions, the project's rules, a file as far as it is there. Any other order ends it |
+| `hint` | The text of a file that the answer is about to write again. Guesses come from there first |
+| `save`, `restore`, `forget` | One conversation, to and from a file in the engine's own folder. The file holds nothing of the helper model, so it is good with and without one |
+| `stop` | Ends the order with this number, also while it reads |
+
+| Event | Says |
+| --- | --- |
+| `loading`, `ready` | How much of the model is there, and at the end its chat template |
+| `reading` | `kept`, `done` and `total` in tokens, a few times a second |
+| `thought`, `text` | More of the thoughts or of the answer |
+| `call`, `arguments` | A call begins, and more of its arguments, while they are written |
+| `end` | `why`, the exact numbers, and in `held` the size of every conversation in memory |
+
 ## Writing faster
 
 - What was in the conversation already is guessed from there. An agent that changes a file writes most of it again: 272 tokens a second instead of 68 with a model of 35B, without a second model and without more memory.
