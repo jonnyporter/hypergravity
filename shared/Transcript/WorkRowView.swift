@@ -63,7 +63,8 @@ struct WorkRowView: View {
         #else
         if row.isWorking, !typeSize.isAccessibilitySize {
             HStack(spacing: 12) {
-                sentence(mostLines: 1).frame(maxWidth: .infinity, alignment: .leading)
+                // What waits for somebody else keeps its words, so it may take a second line.
+                sentence(row.short, mostLines: row.next?.action == .stop ? 1 : 2).frame(maxWidth: .infinity, alignment: .leading)
                 buttons
             }
         } else if row.filled == nil {
@@ -100,13 +101,13 @@ struct WorkRowView: View {
 
     // MARK: The sentence
 
-    private func sentence(mostLines: Int) -> some View {
+    private func sentence(_ short: String? = nil, mostLines: Int) -> some View {
         let words = HStack(alignment: .firstTextBaseline, spacing: 10) {
             StatusMark(kind: row.mark, size: 14)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text.marked(row.line, code: Sized.mono)
+                    Text.marked(short ?? row.line, code: Sized.mono)
                         .type(Sized.strong)
                         .foregroundStyle(row.mark == .done || row.mark == .arrived ? HG.muted : HG.ink)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : mostLines)

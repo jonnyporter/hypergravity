@@ -32,6 +32,8 @@ struct WorkRow: Equatable, Sendable {
     var mark: StatusMark.Kind
     /// Code stands between backticks.
     var line: String
+    /// The same without the step of the plan, for a narrow screen. The plan above says it too.
+    var short: String?
     /// One more sentence, about the next step or what went wrong.
     var note: String?
     /// When it ended and how long it took. The first thing to go where there is no room.
@@ -94,6 +96,7 @@ extension WorkRow {
             switch now.run {
             case let .working(words, since):
                 self.init(mark: .working, line: Self.live(words, work, now.steps), since: since, next: .step(Work.Step(.stop, Copy.Row.stop)))
+                short = Self.withoutStep(line, now.steps)
             case .waiting:
                 // What it asks is still on its way, and nothing can be answered before that.
                 let isKnown = work?.reason == .approval || work?.reason == .question
@@ -114,7 +117,7 @@ extension WorkRow {
         if !now.isInReach, isWorking {
             mark = .unfinished
             line = Copy.Row.lostTouch
-            since = nil
+            (short, since) = (nil, nil)
         }
     }
 
@@ -179,6 +182,12 @@ extension WorkRow {
         let line = says ?? (work?.reason == .writing && work?.line.isEmpty == false ? work!.line : words)
         guard !line.contains("step "), let index = steps.firstIndex(where: { $0.status == .inProgress }) else { return line }
         return Copy.Row.step(line, index + 1, of: steps.count)
+    }
+
+    private static func withoutStep(_ line: String, _ steps: [PlanStep]) -> String? {
+        guard let index = steps.firstIndex(where: { $0.status == .inProgress }) else { return nil }
+        let step = Copy.Row.step("", index + 1, of: steps.count)
+        return line.hasSuffix(step) && line.count > step.count ? String(line.dropLast(step.count)) : nil
     }
 }
 

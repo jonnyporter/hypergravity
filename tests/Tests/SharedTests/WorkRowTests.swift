@@ -132,6 +132,12 @@ struct WorkRowTests {
         #expect(row(nil, .working(words: "Reading 42K tokens", since: nil), steps: steps)?.line == Copy.Row.step("Reading 42K tokens", 2, of: 3))
         let thinking = RunState.working(words: AgentState.thinking.workWords, since: nil)
         #expect(row(Made.work("writing"), thinking, steps: steps)?.line == Made.work("writing").line)
+        // Where the screen is narrow the plan above says the step.
+        #expect(row(nil, .working(words: "Reading 42K tokens", since: nil), steps: steps)?.short == "Reading 42K tokens")
+        #expect(row(nil, .working(words: "Reading 42K tokens", since: nil))?.short == nil)
+        #expect(row(nil, .working(words: "Reading 42K tokens", since: nil), steps: steps, isInReach: false)?.short == nil)
+        let fifth = (1...5).map { PlanStep(title: "Step \($0)", status: $0 < 3 ? .done : $0 == 3 ? .inProgress : .pending) }
+        #expect(row(Made.work("writing"), thinking, steps: fifth)?.short == "Writing importer.py")
     }
 
     @Test func withoutTheMacNobodyKnows() {
