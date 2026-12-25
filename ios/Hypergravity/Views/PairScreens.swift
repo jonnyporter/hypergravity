@@ -127,7 +127,7 @@ struct ManualScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: appState.isPaired ? "Address" : "Pair manually")  // DRAFT
+            ScreenHead(title: appState.isPaired ? "Address" : "Pair manually")  // words: draft
             ScreenPage {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 16) {

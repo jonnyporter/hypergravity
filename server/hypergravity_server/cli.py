@@ -155,6 +155,7 @@ def _show_pairing_code(app: FastAPI, cfg: ServerConfig) -> None:
     print(f"LAN URL:    {places['lan_url']}")
     print(f"Tailscale:  {places['tailscale_url'] or '(not detected)'}")
     print(f"Wormhole:   {places['wormhole_url'] or '(disabled)'}")
+    # words: draft
     print("Scan this QR code in the Hypergravity iOS app. It works for one phone and for ten minutes.")
     print("`hyg pair` shows a new one.")
     print(render_terminal_qr(str(code["pairing_uri"])))

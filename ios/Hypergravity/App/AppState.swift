@@ -249,7 +249,7 @@ final class AppState: ObservableObject {
         }
         guard let parsed = ConnectionConfig.parsePairingURI(url.absoluteString) else {
             lastError = ConnectionConfig.isFromOldMac(url.absoluteString)
-                ? "Update Hypergravity on your Mac, then scan its new code."  // DRAFT
+                ? "Update Hypergravity on your Mac, then scan its new code."  // words: draft
                 : "This isn’t a pairing link. Copy it again from Hypergravity on your Mac."
             return
         }

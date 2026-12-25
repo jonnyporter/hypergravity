@@ -54,7 +54,7 @@ final class PairingModel: ObservableObject {
         }
         guard let config = ConnectionConfig.parsePairingURI(link) else {
             phase = .problem(ConnectionConfig.isFromOldMac(link)
-                ? "Update Hypergravity on your Mac, then scan its new code."  // DRAFT
+                ? "Update Hypergravity on your Mac, then scan its new code."  // words: draft
                 : "Not a Hypergravity pairing code or link. Open Hypergravity on your Mac and choose Pair a phone.")
             return
         }
@@ -69,7 +69,7 @@ final class PairingModel: ObservableObject {
         let (address, relay, room) = (clean(address), clean(relay), clean(room))
 
         guard var config = filled else {
-            phase = .problem("Paste the pairing link from your Mac.")  // DRAFT
+            phase = .problem("Paste the pairing link from your Mac.")  // words: draft
             return
         }
         var lan = ""
@@ -94,7 +94,7 @@ final class PairingModel: ObservableObject {
         }
         (config.lanURL, config.wormholeURL, config.wormholeRoomID) = (lan, validRelay, validRelay == nil ? nil : room)
         guard !lan.isEmpty || config.hasValidWormhole else {
-            phase = .problem("Enter a Wi-Fi address, or the relay and its room.")  // DRAFT
+            phase = .problem("Enter a Wi-Fi address, or the relay and its room.")  // words: draft
             return
         }
         config.activeRoute = lan.isEmpty ? .wormhole : .lan

@@ -170,7 +170,7 @@ def register_local_routes(
         """A phone that pairs anew, or forgets this Mac, takes itself off the list. Its connections
         end with that, so the end is the answer."""
         if "phone" not in request.scope:
-            raise HTTPException(status_code=404, detail="That phone is not paired.")
+            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
         request.app.state.devices.remove(request.scope["phone"])
 
     @app.delete("/api/devices/{device_id}", dependencies=guards)
@@ -180,7 +180,7 @@ def register_local_routes(
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         if not known:
-            raise HTTPException(status_code=404, detail="That phone is not paired.")
+            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
         return {"status": "removed"}
 
     @app.post("/api/lmstudio/start", dependencies=guards)
