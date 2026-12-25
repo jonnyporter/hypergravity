@@ -36,7 +36,9 @@ __all__ = ["Origin", "Origins"]
 _MANY = 60
 _MOST_TEXT = 32 << 20
 # Lines further away than this are not around a line.
-_NEAR = 9
+_NEAR = 10
+# For lines that stood somewhere else before, when nobody can say where.
+_NOWHERE = 1 << 40
 _PULL_REQUEST = re.compile(r"(?:Merge pull request #|\(#)(\d+)\b")
 
 
@@ -154,7 +156,7 @@ class Origins:
         found = hunks(old, new)
         links: dict[int, int] = {}
         kept: set[int] = set()
-        for (i, _, k, _), some in zip(found, match([(0, hunk) for hunk in found])):
+        for (i, _, k, _), some in zip(found, match([(0, hunk) for hunk in found], lambda _: (old, new))):
             for d, link in enumerate(some):
                 if link:
                     links[k + d] = 2 * (i + link[0] + 1) + (not link[1])
@@ -162,25 +164,28 @@ class Origins:
                         kept.add(i + link[0])
         gone = [Block(i, went) for i, went, _, _ in found if went]
         is_new = {n for _, _, k, came in found for n in range(k, k + len(came)) if n not in links or links[n] & 1}
-        for (n, size), _, (_, j) in _moved(gone, _blocks(new, is_new), 2):
+        for (n, size), _, (_, j), _ in _moved(gone, _blocks(new, is_new)):
             links.update((n + d, 2 * (j + d + 1)) for d in range(size))
             is_new.difference_update(range(n, n + size))
         came = _blocks(new, is_new)
         away = []
         # Something can be put there before it is taken away here, or after.
-        for (n, size), _, (g, j) in _moved(self._cut.get(session, []), came, TELLING):
-            away.append((n, size, self._cut[session][g].edit, j))
+        for (n, size), _, (g, j), is_sure in _moved(self._cut.get(session, []), came):
+            block = self._cut[session][g]
+            if not is_sure and block.step != step:
+                continue
+            away.append((n, size, block.edit, j if is_sure else _NOWHERE))
             for d in range(size):
                 links.pop(n + d, None)
         patch = Patch(len(old), [(i, len(went), [links.get(k + d, 0) for d in range(len(came))]) for i, went, k, came in found],
                       [key(line) for _, _, _, came in found for line in came], away)  # fmt: skip
         id = self._store(step, kind, session, path, start, end, patch)
         put = [block for block in self._put.get(session, []) if block.step == step]
-        for (n, size), f, (_, j) in _moved(gone, put, TELLING):
+        for (n, size), f, (_, j), is_sure in _moved(gone, put):
             earlier = self._indexed().patch(self._indexed().by_id[put[f].edit])
-            earlier.away.append((n, size, id, j))
+            earlier.away.append((n, size, id, j if is_sure else _NOWHERE))
             self._journal.correct(put[f].edit, earlier)
-        self._cut[session] = [*self._cut.get(session, []), *(replace(block, edit=id) for block in gone)][-60:]
+        self._cut[session] = [*self._cut.get(session, []), *(replace(block, edit=id, step=step) for block in gone)][-60:]
         self._put[session] = [*put, *(replace(block, edit=id, step=step) for block in came)][-60:]
 
     def landed(self, session: str, commit: str, checks: object = None) -> None:
@@ -302,27 +307,30 @@ def _blocks(text: list[bytes], numbers: set[int]) -> list[Block]:
     return [Block(run[0], [text[n] for n in run]) for run in runs(numbers)]
 
 
-def _moved(gone: list[Block], came: list[Block], least: int) -> Iterator[tuple[tuple[int, int], int, tuple[int, int]]]:
+def _moved(gone: list[Block], came: list[Block]) -> Iterator[tuple[tuple[int, int], int, tuple[int, int], bool]]:
     """What went and came again: the first line and how many, the block that came, the block that went and the line
-    that it was."""
+    that it was, and whether that is sure. A block that was moved twice comes from where it stood last."""
     old, new = ([([key(line) for line in block.text], [telling(line) for line in block.text]) for block in blocks] for blocks in (gone, came))
     for f, i, size, weight, places in again(old, new):
-        if weight >= least and len(places) == 1:
-            g, j = places[0]
-            yield (came[f].start + i, size), f, (g, gone[g].start + j)
+        last = max(gone[g].edit for g, _ in places)
+        found = [(g, j) for g, j in places if gone[g].edit == last]
+        g, j = found[0]
+        yield (came[f].start + i, size), f, (g, gone[g].start + j), weight >= TELLING and len(found) == 1
 
 
 def _reason_for(trails: list[Trail], text: list[bytes], n: int) -> tuple[Trail, bool]:
     """What is known of a line, or else of the ones around it."""
-    line = text[n]
-    if line.strip() and closes(line):
-        # A line that only closes something belongs to where that begins. If the two don't agree, it was mistaken
-        # for another one like it.
-        opens = next((i for i in range(n - 1, -1, -1) if text[i].strip() and indent(text[i]) <= indent(line)), None)
-        if opens is not None and trails[opens] and trails[opens][-1][:2] != (trails[n] or (BY_HAND,))[-1][:2]:
-            return trails[opens], True
-    if line.strip() and trails[n]:
-        return trails[n], False
-    near = (i for d in range(1, _NEAR) for i in (n - d, n + d) if 0 <= i < len(text) and text[i].strip() and trails[i])
-    nearest = next(near, None)
-    return (trails[nearest] if nearest is not None else UNKNOWN), True
+    full = [i for i in range(max(0, n - _NEAR), min(len(text), n + _NEAR)) if text[i].strip()]
+    if n in full and trails[n]:
+        if telling(text[n]):
+            return trails[n], False
+        # A line that says nothing is easily mistaken for another one like it. One that ends something belongs to where
+        # that begins, and any other to the line above it or below.
+        if closes(text[n]):
+            friends = [i for i in range(n - 1, -1, -1) if text[i].strip() and indent(text[i]) <= indent(text[n])][:1]
+        else:
+            friends = [i for i in full if i < n][-1:] + [i for i in full if i > n][:1]
+        if not friends or any(not trails[i] or trails[i][-1][:2] == trails[n][-1][:2] for i in friends):
+            return trails[n], False
+    near = sorted((i for i in full if i != n and trails[i]), key=lambda i: abs(i - n))
+    return (trails[near[0]] if near else UNKNOWN), True

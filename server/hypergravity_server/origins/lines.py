@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from difflib import SequenceMatcher
 from hashlib import blake2b
 from itertools import chain
@@ -25,8 +25,10 @@ module mut namespace new nil none None not null open or override package pass pr
 raise ref repeat required return self Self set short some static str string String struct super switch template then
 this throw throws trait true True try type typedef typeof union unsigned use using var virtual void where while with
 yield""".split())  # fmt: skip
+# After these, a name is a new one.
+_DEFINES = frozenset(b"as case catch class const def enum fn for func function import let struct type typealias val var".split())
 _BELONGS_ABOVE = re.compile(rb"\s*([)\]}]|</|(end|else|elif|except|finally|catch|done|fi)\b)")
-_CLOSES = re.compile(rb"\s*(</[\w.:-]+>|[)\]}>;,:\"'`]|\b(end|done|fi|esac)\b|\s)+$")
+_CLOSES = re.compile(rb"\s*(</[\w.:-]+>|[)\]}>;,:]|\b(end|done|fi|esac)\b|\s)+$")
 # Two texts with more pairs of words than this are not compared word by word.
 _MOST_PAIRS = 30_000_000
 
@@ -46,8 +48,10 @@ def key(line: bytes) -> int:
 
 
 def telling(line: bytes) -> int:
-    """How many words it has by which it can be known again."""
-    return sum(len(word) > 2 for word in set(filter(_is_word, _TOKEN.findall(line))) - _COMMON)
+    """How much there is in it by which it can be known again: the words that not every program has, and one more
+    if it is a longer line."""
+    words = list(filter(_is_word, _TOKEN.findall(line)))
+    return sum(len(word) > 2 for word in set(words) - _COMMON) + (len(words) > 3)
 
 
 def closes(line: bytes) -> bool:
@@ -191,35 +195,29 @@ def _parts(old: list[list[bytes]], new: list[list[bytes]], shared: Counter[tuple
     return [(i, j + 1, k, end + 1, *after) for (i, j, k, end), after in zip(parts, ends)]
 
 
-def match(changes: Sequence[tuple[object, Hunk]]) -> list[list[Link | None]]:
+def match(changes: Sequence[tuple[object, Hunk]], whole: Callable[[object], tuple[list[bytes], list[bytes]]]) -> list[list[Link | None]]:
     """For each new line in each hunk, the one it was before. It says the same after a formatter, and after
-    a name was changed everywhere in the file. The first of each pair names the file."""
+    a name was changed everywhere in the file. The first of each pair names the file, and `whole` gives all of it,
+    before and after. That is only asked for when it looks like a new name."""
+    texts = [([_tokens(line) for line in went], [_tokens(line) for line in came]) for _, (_, went, _, came) in changes]
+    renames = _renames([file for file, _ in changes], texts, whole)
     found: list[list[Link | None]] = []
-    words: dict[object, tuple[set[bytes], set[bytes]]] = defaultdict(lambda: (set(), set()))
-    names: Counter[tuple[bytes, bytes]] = Counter()
-    renamed = []
-    for at, (file, (_, went, _, came)) in enumerate(changes):
-        links: list[Link | None] = [None] * len(came)
+    for (file, _), (old, new) in zip(changes, texts):
+        links: list[Link | None] = [None] * len(new)
         found.append(links)
-        old, new = [_tokens(line) for line in went], [_tokens(line) for line in came]
-        words[file][0].update(*old)
-        words[file][1].update(*new)
         if not old or not new:
             continue
+        if names := renames.get(file):
+            old = [[names.get(token, token) for token in line] for line in old]
+        if _says_the_same(old, new):
+            links[:] = [(source, True) for source in _sources(old, new)]
+            continue
         shared: Counter[tuple[int, int]] = Counter()
-        whole = _says_the_same(old, new)
-        parts = [(0, len(old), 0, len(new), len(old), len(new))] if whole else _parts(old, new, shared)
-        for i, j, k, end, after, then in parts:
+        for i, j, k, end, after, then in _parts(old, new, shared):
             for a, b in ((after, then), (j, end)):
-                if whole or _says_the_same(old[i:a], new[k:b]):
+                if _says_the_same(old[i:a], new[k:b]):
                     links[k:b] = [(i + source, True) for source in _sources(old[i:a], new[k:b])]
                     break
-            else:
-                left, right = _plain(old[i:j], is_wrapped=False), _plain(new[k:end], is_wrapped=False)
-                pairs = {(x, y) for x, y in zip(left, right) if x != y}
-                if len(left) == len(right) and all(_is_name(x) and _is_name(y) for x, y in pairs):
-                    names.update(pairs)
-                    renamed.append((file, pairs, links, i, k, end, _sources(old[i:j], new[k:end])))
         best: dict[int, tuple[int, int]] = {}
         for (i, k), count in shared.items():
             size = sum(map(_is_word, old[i])) + sum(map(_is_word, new[k]))
@@ -227,15 +225,60 @@ def match(changes: Sequence[tuple[object, Hunk]]) -> list[list[Link | None]]:
                 best[k] = count, i
         for k, (_, i) in best.items():
             links[k] = i, False
-    for file, pairs, links, i, k, end, sources in renamed:
-        old_words, new_words = words[file]
-        if all(names[x, y] > 1 and x not in new_words and y not in old_words for x, y in pairs):
-            links[k:end] = [(i + source, True) for source in sources]
     return found
 
 
+def _renames(
+    files: list[object], texts: list[tuple[list[list[bytes]], list[list[bytes]]]], whole: Callable[[object], tuple[list[bytes], list[bytes]]]
+) -> dict[object, dict[bytes, bytes]]:
+    """Names that are gone from a file, with the new ones that stand in their place. Somebody who uses another
+    function in two lines changes what they do. So the line where the name comes from has to be among them."""
+    words: dict[object, tuple[set[bytes], set[bytes]]] = defaultdict(lambda: (set(), set()))
+    for file, sides in zip(files, texts):
+        for known, side in zip(words[file], sides):
+            known.update(*side)
+    names = {file: ({w for w in old - new if _is_name(w)}, {w for w in new - old if _is_name(w)}) for file, (old, new) in words.items()}
+    pairs: dict[object, set[tuple[bytes, bytes]]] = defaultdict(set)
+    count: Counter[tuple[bytes, bytes]] = Counter()
+    defined: set[tuple[bytes, bytes]] = set()
+    for file, (old, new) in zip(files, texts):
+        gone, fresh = names[file]
+        if not gone or not fresh:
+            continue
+        places: dict[tuple[bytes, ...], list[list[bytes]]] = defaultdict(list)
+        for line in reversed(new):
+            if not fresh.isdisjoint(line):
+                places[tuple(b"" if token in fresh else token for token in line)].append(line)
+        alike = [(line, same.pop()) for line in old if not gone.isdisjoint(line)
+                 and (same := places.get(tuple(b"" if token in gone else token for token in line)))]  # fmt: skip
+        if not alike:
+            # Maybe the lines were wrapped at the same time.
+            alike = [(_plain(old, is_wrapped=True), _plain(new, is_wrapped=True))]
+            if len(alike[0][0]) != len(alike[0][1]) or any(x != y and (x not in gone or y not in fresh) for x, y in zip(*alike[0])):
+                continue
+        for line, other in alike:
+            found = [((x, y), i) for i, (x, y) in enumerate(zip(line, other)) if x != y]
+            pairs[file].update(pair for pair, _ in found)
+            count.update({pair for pair, _ in found} if len(alike) > 1 else [pair for pair, _ in found])
+            defined.update(pair for pair, i in found if _is_defined(line, i))
+    result: dict[object, dict[bytes, bytes]] = {}
+    for file, some in pairs.items():
+        likely = [pair for pair in some if count[pair] > 1 and pair in defined]
+        if likely:
+            before, after = (set(chain.from_iterable(map(_tokens, text))) for text in whole(file))
+            sure = [(x, y) for x, y in likely if x not in after and y not in before]
+            olds, news = Counter(x for x, _ in sure), Counter(y for _, y in sure)
+            result[file] = {x: y for x, y in sure if olds[x] == news[y] == 1}
+    return result
+
+
+def _is_defined(line: list[bytes], i: int) -> bool:
+    after = line[i + 1 : i + 3]
+    return not _DEFINES.isdisjoint(line[:i]) or after[:1] == [b":"] or (after[:1] == [b"="] and after != [b"=", b"="])
+
+
 def _is_name(token: bytes) -> bool:
-    return _is_word(token) and not token[:1].isdigit()
+    return _is_word(token) and not token[:1].isdigit() and token not in _COMMON
 
 
 type Run = tuple[list[int], list[int]]

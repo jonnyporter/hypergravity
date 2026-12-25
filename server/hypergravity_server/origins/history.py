@@ -234,7 +234,7 @@ class Reader:
         self._versions: dict[tuple[str, bytes], Page] = {}
         # Where the files are before the change that is looked at.
         self._before: list[Tree] = []
-        # In which file a line was last written, for finding copies. Without it, Git searches.
+        # In which file a line was written first, for finding copies. Without it, Git searches.
         self._where: dict[int, str] | None = None
         self._renamed: dict[str, str] = {}
         self._removed: dict[str, dict[str, list[tuple[int, Trail]]]] = {}
@@ -416,18 +416,27 @@ class Reader:
             for n in change.doubtful:
                 change.trails[n] = UNKNOWN
             if self._where is not None:
-                self._where.update({change.keys[n]: change.path for n in born[number] if telling(change.fresh[n]) > 1})
+                for n in born[number]:
+                    if telling(change.fresh[n]) > 1:
+                        self._where.setdefault(change.keys[n], change.path)
 
     def _link(self, changes: list[Change]) -> None:
-        places = [(change, page, hunk, (change.path, side)) for change in changes
-                  for side, (_, page, all_hunks) in enumerate(change.sides) for hunk in all_hunks]  # fmt: skip
-        for (change, page, (i, _, k, _), _), links in zip(places, match([(file, hunk) for _, _, hunk, file in places])):
-            for d, link in enumerate(links):
-                if link is None or k + d not in change.fresh or i + link[0] >= len(page.trails):
-                    continue
-                known = change.linked.get(k + d)
-                if known is None or (link[1] and not known[1]):
-                    change.linked[k + d] = page.trails[i + link[0]], link[1]
+        for side in range(max((len(change.sides) for change in changes), default=0)):
+            places = [(change, change.sides[side][1], hunk) for change in changes for hunk in (change.sides[side][2] if side < len(change.sides) else ())]
+            sides = {change.path: (change.sides[side][1], change) for change in changes if side < len(change.sides)}
+
+            def whole(path: object) -> tuple[list[bytes], list[bytes]]:
+                page, change = sides[str(path)]
+                old, new = self.texts_of([page.oid, change.oid])
+                return old, change.text or new
+
+            for (change, page, (i, _, k, _)), links in zip(places, match([(change.path, hunk) for change, _, hunk in places], whole)):
+                for d, link in enumerate(links):
+                    if link is None or k + d not in change.fresh or i + link[0] >= len(page.trails):
+                        continue
+                    known = change.linked.get(k + d)
+                    if known is None or (link[1] and not known[1]):
+                        change.linked[k + d] = page.trails[i + link[0]], link[1]
 
     def _restore(self, changes: list[Change], removed: dict[str, list[tuple[int, Trail]]]) -> None:
         for change in changes:
@@ -444,9 +453,9 @@ class Reader:
         if not losses or not fresh:
             return
         self.ready([page for page, _, _ in losses])
-        gone = [(went, page.trails[i : i + len(went)], change) for page, all_hunks, change in losses
+        gone = [(went, page.trails[i : i + len(went)], change, page) for page, all_hunks, change in losses
                 for i, went, _, _ in all_hunks if went and i + len(went) <= len(page.trails)]  # fmt: skip
-        old = [([key(line) for line in text], [telling(line) for line in text]) for text, _, _ in gone]
+        old = [([key(line) for line in text], [telling(line) for line in text]) for text, _, _, _ in gone]
         new = [([change.keys[n] for n in run], [telling(change.fresh[n]) for n in run]) for change, run in fresh]
         anchors: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
         for f, i, size, weight, places in again(old, new):
@@ -467,7 +476,12 @@ class Reader:
                 if i < start and j < source:
                     gaps.append(((f, g), (j, gone[g][0][j:source], i, [fresh[f][0].fresh[n] for n in fresh[f][1][i:start]])))
                 i, j = max(i, start + size), max(j, source + size)
-        for ((f, g), (j, _, i, _)), links in zip(gaps, match(gaps)):
+
+        def whole(place: Any) -> tuple[list[bytes], list[bytes]]:
+            old, new = self.texts_of([gone[place[1]][3].oid, fresh[place[0]][0].oid])
+            return old, fresh[place[0]][0].text or new
+
+        for ((f, g), (j, _, i, _)), links in zip(gaps, match(gaps, whole)):
             change, run = fresh[f]
             for d, link in enumerate(links):
                 n = run[i + d]
@@ -702,9 +716,10 @@ def _twins(page: Page, keys: list[int], i: int, went: list[bytes], k: int, came:
     """A block that repeats the one next to it. Nobody can say which of the two is the new one, or which of
     them is gone."""
     if came and not went:
-        up, down = slack(keys, k, k + len(came), 0, len(keys))
-        if up + down >= len(came):
-            return set(range(k - min(up, len(came)), k + len(came) + min(down, len(came))))
+        size = len(came)
+        up, down = slack(keys, k, k + size, 0, len(keys))
+        if up + down >= size:
+            return set(range(k - min(up, size), k + size + min(down, size)))
     elif went and not came:
         old, size = page.keys or [], len(went)
         up, down = slack(old, i, i + size, 0, len(old))
@@ -744,7 +759,7 @@ def _followed(old: list[bytes], new: list[bytes]) -> Iterator[tuple[int, int]]:
     for start, went, start_b, came in [*found, (len(old), [], len(new), [])]:
         yield from zip(range(i, start), range(k, start_b))
         i, k = start + len(went), start_b + len(came)
-    for (start, _, start_b, _), links in zip(found, match([(0, hunk) for hunk in found])):
+    for (start, _, start_b, _), links in zip(found, match([(0, hunk) for hunk in found], lambda _: (old, new))):
         yield from ((start + link[0], start_b + d) for d, link in enumerate(links) if link and link[1])
 
 

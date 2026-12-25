@@ -155,6 +155,7 @@ class World:
         self.landings: dict[Path, list[str]] = defaultdict(list)
         self.reverts: list[tuple[str, str]] = []
         self.log: list[str] = []
+        self.unused: list[list[str]] = []
         self.database = folder / "origins.sqlite"
         self._patch = patch("time.time", lambda: self.clock)
         self._patch.start()
@@ -190,7 +191,10 @@ class World:
         return Row(text, frozenset([label]), (self.number(), 0), frozenset([label]))
 
     def block(self, label: str, space: int = 0) -> Rows:
-        lines = self.random.choice(paragraphs())
+        """Nothing twice, because then nobody could say whether it is a copy."""
+        if not self.unused:
+            self.unused = self.random.sample(paragraphs(), len(paragraphs()))
+        lines = self.unused.pop()
         by = space - min(map(_indent, lines))
         return tuple(self.row(" " * (_indent(line) + by) + line.lstrip(), label) for line in lines)
 
@@ -301,10 +305,11 @@ class World:
         found = self.random.choice(words)
         kind = self.random.random()
         if kind < 0.1:
-            return " " * _indent(text) + self.random.choice(self.random.choice(paragraphs())).lstrip()
+            return f"{' ' * _indent(text)}{self.random.choice(self.random.choice(paragraphs())).lstrip()}  # {self.number()}"
         if kind < 0.3 and text.endswith(")"):
-            return text[:-1] + f", {self.random.choice(['strict', 'timeout', 'depth'])}={self.random.randint(1, 99)})"
-        new = str(self.random.randint(2, 999)) if found[0].isdigit() else self.random.choice(["limit", "source", "total", "is_open", "names"])
+            return text[:-1] + f", {self.random.choice(['strict', 'timeout', 'depth'])}={self.number()})"
+        # Never something that was there before, because then nobody could see that it was changed.
+        new = str(1000 + self.number()) if found[0].isdigit() else f"{self.random.choice(['limit', 'source', 'total', 'names'])}{self.number()}"
         return text[: found.start()] + new + text[found.end() :]
 
     def remove(self, tree: Tree, label: str) -> Tree | None:
@@ -413,12 +418,13 @@ class World:
         return {**tree, path: replace(tree[path], rows=(*rows[:i], *new, *rows[i + count :]))}
 
     def rename(self, tree: Tree, label: str) -> Tree | None:
-        """Another name for something, in one file or in all of them."""
+        """Another name for something that is defined there, in one file or in all of them."""
         path = self.pick(tree, 10)
         if not path:
             return None
-        names = Counter(name for row in tree[path].rows for name in set(re.findall(r"[A-Za-z_]\w{3,}", row.text)))
-        fits = sorted(name for name, count in names.items() if 2 <= count <= 25 and name not in _KEYWORDS)
+        names = Counter(name for row in tree[path].rows for name in set(re.findall(r"[A-Za-z_]\w{2,}", row.text)))
+        defined = {name for row in tree[path].rows for name in re.findall(r"^\s*(?:def |class |for )?(\w+)(?: =|\(| in )", row.text)}
+        fits = sorted(name for name, count in names.items() if 2 <= count <= 25 and name in defined and name not in _KEYWORDS)
         if not fits:
             return None
         old, new = self.random.choice(fits), f"{self.random.choice(['entry', 'amount', 'folder', 'reader'])}_{self.number()}"
@@ -836,6 +842,14 @@ def judged(world: World, origin: Origin, why: frozenset[str]) -> str:
     return "vague" if any(subject in found for found in commits.values()) else "wrong"
 
 
+def answered(world: World, found: list[Origin], row: Row) -> str:
+    verdict = judged(world, found[0], row.why)
+    if verdict == "wrong" and len(found) > 1 and judged(world, found[0], row.past) == judged(world, found[1], row.why) == "right":
+        # Whoever only renamed or formatted it comes first, and then the reason.
+        return "vague"
+    return verdict
+
+
 def ask(world: World, folder: Path, seed: int, paths: Iterable[str] | None = None) -> Score:
     """Asks for each line of a folder, and looks whether the answer is true."""
     score = Score()
@@ -851,10 +865,10 @@ def ask(world: World, folder: Path, seed: int, paths: Iterable[str] | None = Non
             if not found:
                 verdict = "unknown"
             elif found[0].confidence == "around":
-                near = [other for other in rows[max(0, n - 9) : n + 10]] if len(rows) else []
-                verdict = "around" if any(judged(world, found[0], other.why) in ("right", "vague") for other in near) else "wrong around"
+                near = {answered(world, found, other) for other in rows[max(0, n - 9) : n + 10]}
+                verdict = "around" if near & {"right", "vague"} else "wrong around"
             else:
-                verdict = judged(world, found[0], row.why)
+                verdict = answered(world, found, row)
                 if any(origin.commit and origin.commit not in inside for origin in found):
                     verdict = "wrong commit"
                 for origin in found[1:]:
