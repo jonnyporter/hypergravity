@@ -3,13 +3,22 @@ import SwiftUI
 /// Everything in the folder that is not committed yet.
 struct ChangesScreen: View {
     @ObservedObject var chat: ChatModel
+    @ObservedObject private var git: GitWork
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
+    @Environment(\.openURL) private var openURL
 
     @State private var answer: WorkspaceChangesResponse?
+    /// There is a message one can go back to.
+    @State private var canRestore = false
     @State private var problem: String?
     @State private var openPath: String?
+
+    init(chat: ChatModel) {
+        self.chat = chat
+        git = chat.git
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,31 +36,34 @@ struct ChangesScreen: View {
                                 onShowFile: { navigator.open(.chatFile(chat, path: file.path)) }
                             )
                         }
-                        Button { navigator.open(.chatRestore(chat)) } label: {
-                            LinkRowLabel(
-                                title: "Restore files", note: "Back to before an earlier message",
-                                hasRule: !answer.files.isEmpty && answer.files.last?.path != openPath
-                            )
+                        if answer.isGitRepo, canRestore {
+                            Button { navigator.open(.chatRestore(chat)) } label: {
+                                LinkRowLabel(
+                                    title: Copy.Restore.name, note: "Back to before an earlier message",
+                                    hasRule: !answer.files.isEmpty && answer.files.last?.path != openPath
+                                )
+                            }
+                            .buttonStyle(.row)
+                            .padding(.horizontal, Space.side)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(.isButton)
                         }
-                        .buttonStyle(.row)
-                        .padding(.horizontal, Space.side)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isButton)
                     }
                 }
             } bottom: {
                 if let answer, answer.isGitRepo {
-                    HStack(spacing: 12) {
-                        if !answer.files.isEmpty {
+                    if !answer.files.isEmpty {
+                        HStack(spacing: 12) {
                             Button("Ask agent") {
                                 if chat.draft.isEmpty { chat.draft = "About these changes: " }
                                 chat.wantsTyping = true
                                 navigator.back(to: { $0 == .chat(chat) })
                             }
                             .buttonStyle(.pill(.outlined))
+                            Button("Commit") { navigator.open(.chatCommit(chat)) }.buttonStyle(.pill())
                         }
-                        Button(answer.files.isEmpty ? "Push or open pull request" : "Commit") { navigator.open(.chatCommit(chat)) }
-                            .buttonStyle(.pill(answer.files.isEmpty ? .outlined : .filled))
+                    } else if let state = git.state {
+                        next(state)
                     }
                 }
             }
@@ -61,6 +73,22 @@ struct ChangesScreen: View {
         .task { if answer == nil { await load() } }
         // Someone goes on working while this is open.
         .onChange(of: chat.work?.changes) { _, _ in Task { await load() } }
+    }
+
+    /// Everything is committed. What is left is on the next page, or there is nothing to press.
+    @ViewBuilder
+    private func next(_ state: GitState) -> some View {
+        let title: String? = switch state.next(hasChanges: false) {
+        case .push: "Push"
+        case .pullRequest: "Open pull request"
+        case let .bringBack(into: branch): "Merge into \(branch)"
+        case .branch, .commit, .nothing: nil
+        }
+        if let title {
+            Button(title) { navigator.open(.chatCommit(chat)) }.buttonStyle(.pill(.outlined))
+        } else if let made = state.pullRequest, let page = URL(string: made.url) {
+            Button("Pull request \(made.number)") { openURL(page) }.buttonStyle(.pill(.outlined))
+        }
     }
 
     private var heading: some View {
@@ -117,10 +145,14 @@ struct ChangesScreen: View {
         do {
             let fresh = try await chat.client.fetchSessionChanges(sessionID: chat.session.id)
             answer = fresh
+            canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
             if openPath == nil || !fresh.files.contains(where: { $0.path == openPath }) { openPath = fresh.files.first?.path }
         } catch {
             problem = appState.message(for: error)
+            return
         }
+        // Only then a button depends on it.
+        if answer?.isGitRepo == true, answer?.files.isEmpty == true { await git.look() }
     }
 }
 
@@ -173,7 +205,7 @@ private struct FileRow: View {
         } else if status.contains("R") {
             what = "Renamed"
         } else {
-            what = diff.stops.count > 1 ? "Changed in \(diff.stops.count) places" : "Changed"
+            what = diff.stops.count > 1 ? "Changed in \(CountWords.number(diff.stops.count)) places" : "Changed"
         }
         if file.isOwn == false { what = Copy.Changes.byOthers(what) }
         return file.parentDir.isEmpty ? what : "\(what), in \(file.parentDir)"
@@ -225,7 +257,7 @@ private struct OpenFile: View {
                             showsAll = false
                         } label: {
                             HStack(spacing: 8) {
-                                Text("\(index + 1) of \(diff.stops.count) places")
+                                Text("\(CountWords.number(index + 1)) of \(CountWords.number(diff.stops.count)) places")
                                 Chevron().foregroundStyle(HG.dim)
                             }
                         }

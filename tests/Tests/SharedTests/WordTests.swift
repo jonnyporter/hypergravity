@@ -3,24 +3,104 @@ import Testing
 @testable import Shared
 
 struct MemoryWordsTests {
-    @Test func wholeGigabytesHaveNoDecimals() {
-        #expect(MemoryWords.number(1) == "1")
-        #expect(MemoryWords.number(16) == "16")
-        #expect(MemoryWords.number(31.6) == "32")
-        #expect(MemoryWords.gigabytes(16) == "16 GB")
+    @Test func oneDecimalUnderAHundredAndNoneFromThereOn() {
+        #expect(MemoryWords.number(0.5) == "0.5")
+        #expect(MemoryWords.number(17.42) == "17.4")
+        #expect(MemoryWords.number(31.6) == "31.6")
+        #expect(MemoryWords.number(99.97) == "100")
+        #expect(MemoryWords.number(128.4) == "128")
+        #expect(MemoryWords.number(1_234) == "1,234")
+        #expect(MemoryWords.gigabytes(17.42) == "17.4 GB")
     }
 
-    @Test func subGigabyteValuesKeepOneDecimalPlace() {
-        let decimal = Locale.current.decimalSeparator ?? "."
-
-        #expect(MemoryWords.number(0.5) == "0\(decimal)5")
-        #expect(MemoryWords.gigabytes(0.5) == "0\(decimal)5 GB")
+    @Test func aWholeNumberHasNoZeroBehindIt() {
+        #expect(MemoryWords.number(1) == "1")
+        #expect(MemoryWords.number(16) == "16")
+        #expect(MemoryWords.number(35.98) == "36")
+        #expect(MemoryWords.gigabytes(16) == "16 GB")
     }
 
     @Test func zeroAndNegativeValuesClampToZero() {
         #expect(MemoryWords.number(0) == "0")
         #expect(MemoryWords.number(-4) == "0")
         #expect(MemoryWords.gigabytes(-4) == "0 GB")
+    }
+}
+
+struct CountTests {
+    @Test func aThousandHasAComma() {
+        #expect(CountWords.files(1) == "1 file")
+        #expect(CountWords.files(999) == "999 files")
+        #expect(CountWords.files(1_200) == "1,200 files")
+        #expect(CountWords.lines(12_345) == "12,345 lines")
+        #expect(CountWords.changes(added: 1_200, removed: 3_400) == "1,200 lines added and 3,400 removed")
+        #expect(CountWords.commits(1) == "1 commit")
+        #expect(CountWords.more(1_500) == "and 1,500 more")
+        #expect(Copy.Checks.numbers(passed: 1_234, failed: 1) == "1 failed, 1,234 passed")
+    }
+
+    @Test func oneLineIsNotSeveral() {
+        #expect(Copy.Main.isIn(1, "main") == Copy.Main.isIn(0, "main"))
+        #expect(Copy.Main.isIn(1_200, "main").contains("1,200"))
+        for (one, many) in [
+            (Copy.Main.lostNote(1), Copy.Main.lostNote(2)), (Copy.Main.lostNoteWithLines(1), Copy.Main.lostNoteWithLines(2)),
+            (Copy.Main.isBack(1), Copy.Main.isBack(2)), (Copy.Main.unclearNote(1), Copy.Main.unclearNote(2)),
+        ] {
+            #expect(!one.contains("lines") && !one.contains("they") && !one.contains("Commits"))
+            #expect(many.contains("lines"))
+        }
+    }
+
+    @Test func everySentenceEndsWithAPeriod() {
+        #expect(SentenceWords.joined(["Committed", nil, "", "On main"]) == "Committed. On main.")
+        #expect(SentenceWords.joined(["Pushed", "2 commits are only on this Mac."]) == "Pushed. 2 commits are only on this Mac.")
+    }
+}
+
+struct QuestionTests {
+    @Test func unloadingSaysHowManyStop() {
+        #expect(Copy.Unload.question(sessions: 3).contains("3 sessions"))
+        #expect(!Copy.Unload.question(sessions: 1).contains("1"))
+        // The last one ended while the question was open.
+        #expect(Copy.Unload.question(sessions: 0) == Copy.Unload.question(sessions: 1))
+        #expect(Copy.Unload.action(models: 1) != Copy.Unload.action(models: 2))
+    }
+
+    @Test func onlySessionsWithAModelOfThisMacAreAskedFor() {
+        func session(_ agent: String, isActive: Bool) -> SessionSummary {
+            SessionSummary(
+                id: agent, title: "x", workspacePath: "/tmp/x", agentID: agent, modelID: "m", createdAt: "", updatedAt: "", isActive: isActive
+            )
+        }
+        #expect(session(Worker.local, isActive: true).usesLoadedModel)
+        #expect(!session(Worker.local, isActive: false).usesLoadedModel)
+        #expect(!session("claude", isActive: true).usesLoadedModel)
+    }
+
+    @Test func deletingSaysWhatGoesWithIt() {
+        let plain = Copy.Delete.note(isWorking: false, isInCopy: false)
+        #expect(!plain.contains("stops") && !plain.contains("copy"))
+        #expect(Copy.Delete.note(isWorking: true, isInCopy: false).contains("stops"))
+        #expect(Copy.Delete.note(isWorking: false, isInCopy: true).contains("copy"))
+        #expect(!Copy.Delete.note(isWorking: false, isInCopy: true).contains("stay as they are"))
+    }
+
+    @Test func pairingBlamesOnlyWhatIsMissing() {
+        func words(_ isOnline: Bool, _ isNear: Bool, _ hasRelay: Bool) -> String {
+            Copy.Pairing.noAnswer(isOnline: isOnline, isNear: isNear, hasRelay: hasRelay)
+        }
+        #expect(words(false, false, false).contains("Wi-Fi"))
+        #expect(!words(false, false, true).contains("Wi-Fi"))
+        #expect(words(true, false, false).contains("pairing code that includes the relay"))
+        #expect(!words(true, false, true).contains("pairing code"))
+        #expect(!words(true, true, true).contains("same Wi-Fi"))
+        #expect(words(true, true, false).contains("same Wi-Fi"))
+    }
+
+    @Test func onlyWaysThatExistAreSwitched() {
+        #expect(!Copy.Relay.ways(1).contains("switches"))
+        #expect(Copy.Relay.ways(2).contains("both"))
+        #expect(!Copy.Relay.ways(3).contains("both"))
     }
 }
 

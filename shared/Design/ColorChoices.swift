@@ -135,7 +135,7 @@ struct ColorChoices: View {
                 Button { store.settings.changedLines = choice } label: {
                     HStack(spacing: 14) {
                         ChoiceMark(isOn: isOn)
-                        RowText(title: name(choice), note: isOn ? choice.note : nil)
+                        RowText(title: name(choice), note: choice.note)
                         LineDots(choice: choice, settings: store.settings)
                     }
                     .padding(.vertical, 4)

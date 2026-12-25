@@ -58,6 +58,8 @@ final class TipJarManager: ObservableObject {
     @Published private(set) var products: [Product] = []
     @Published private(set) var isLoadingProducts: Bool = false
     @Published private(set) var hasLoadedProducts: Bool = false
+    /// The App Store did not answer. That is not the same as a store without tips.
+    @Published private(set) var hasNoStore = false
     @Published private(set) var purchasingProductID: String?
     @Published private(set) var hasDonated: Bool
     @Published var justDonated: Bool = false
@@ -172,9 +174,11 @@ final class TipJarManager: ObservableObject {
         do {
             let fetched = try await Product.products(for: Self.productIDs)
             products = fetched.sorted { $0.price < $1.price }
+            hasNoStore = false
         } catch {
             // Leave products empty so the sheet gracefully falls back to preview pricing.
             products = []
+            hasNoStore = true
         }
     }
 
@@ -246,7 +250,8 @@ final class TipJarManager: ObservableObject {
 
         // Persist durably BEFORE finishing the StoreKit transaction so crashes never lose supporter status.
         guard Self.persistRecord(record) else {
-            errorMessage = "Couldn’t save your tip on this device. Try again in a moment."
+            // It stays unfinished, so the next start finds it again.
+            errorMessage = Copy.Tip.notNoted
             return
         }
 

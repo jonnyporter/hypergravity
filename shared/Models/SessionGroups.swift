@@ -89,6 +89,9 @@ extension SessionSummary {
     }
 
     /// As far as it can be told without `work`.
+    /// It needs the model that is loaded on the Mac right now.
+    var usesLoadedModel: Bool { isActive && worker.isLocal }
+
     fileprivate var plainState: Work.State { isWaiting ? .needsYou : isActive ? .working : .done }
 
     var mark: StatusMark.Kind {

@@ -104,7 +104,7 @@ enum Copy {
         static let done = "Done"
 
         /// Where: plain words below the newest few of `done`. Shows the rest. Longest: 24.
-        static func all(_ count: Int) -> String { "Show all \(count)" }
+        static func all(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
 
         /// Where: the same place, once all are shown. Longest: 24.
         static let fewer = "Show fewer"
@@ -147,10 +147,10 @@ enum Copy {
         /// There is no result, or files changed after the last one.
         static let notChecked = "not checked"
         static let checksStopped = "checks stopped"
-        static func passed(_ count: Int) -> String { "\(count) passed" }
+        static func passed(_ count: Int) -> String { "\(CountWords.number(count)) passed" }
         /// The output did not say how many.
         static let checksPassed = "checks passed"
-        static func failed(_ count: Int) -> String { "\(count) failed" }
+        static func failed(_ count: Int) -> String { "\(CountWords.number(count)) failed" }
         static let checksFailed = "checks failed"
         /// Nobody else changed the same lines, neither in the main branch nor in other work.
         static let noClash = "no clash"
@@ -214,12 +214,13 @@ enum Copy {
         static let stopped = "Checks stopped"
         /// When: they are over, with numbers from the output.
         static func numbers(passed: Int, failed: Int) -> String {
-            if failed == 0 { return "\(passed) passed" }
-            return passed == 0 ? "\(failed) failed" : "\(failed) failed, \(passed) passed"
+            let (good, bad) = ("\(CountWords.number(passed)) passed", "\(CountWords.number(failed)) failed")
+            if failed == 0 { return good }
+            return passed == 0 ? bad : "\(bad), \(good)"
         }
         /// When: they are over, and the output has no numbers.
         static func passed(_ name: String) -> String { "\(name) passed" }
-        static func allPassed(_ count: Int) -> String { "All \(count) passed" }
+        static func allPassed(_ count: Int) -> String { "All \(CountWords.number(count)) passed" }
         static func failed(_ name: String) -> String { "\(name) failed" }
         static func someFailed(_ failed: Int, of count: Int) -> String { "\(failed) of \(count) checks failed" }
 
@@ -259,13 +260,13 @@ enum Copy {
         static func firstFailure(in name: String) -> String { "First failure in \(name)" }
 
         /// Where: at the right end of the row of one check, before the seconds. Longest each: 14.
-        static func rowPassed(_ count: Int) -> String { count > 0 ? "\(count) passed" : "passed" }
-        static func rowFailed(_ count: Int) -> String { count > 0 ? "\(count) failed" : "failed" }
+        static func rowPassed(_ count: Int) -> String { count > 0 ? "\(CountWords.number(count)) passed" : "passed" }
+        static func rowFailed(_ count: Int) -> String { count > 0 ? "\(CountWords.number(count)) failed" : "failed" }
         static let rowStopped = "stopped"
 
         /// Where: below the names of the tests that failed, when there are more than eight.
         /// Longest: 20.
-        static func moreFailed(_ count: Int) -> String { "and \(count) more" }
+        static func moreFailed(_ count: Int) -> String { "and \(CountWords.number(count)) more" }
 
         /// Where: plain words below a check. Opens and closes what it printed. `lines` is "142
         /// lines". Longest: 36.
@@ -330,7 +331,8 @@ enum Copy {
         static func open(_ branch: String) -> String { "Not merged into \(branch)" }
         /// When: it was merged, and every line that it added was found there.
         static func isIn(_ lines: Int, _ branch: String) -> String {
-            lines > 1 ? "All \(lines) lines in \(branch)" : "Merged into \(branch)"
+            // The Mac says the same for one line, or when it does not know how many.
+            lines > 1 ? "All \(CountWords.lines(lines)) in \(branch)" : "Merged into \(branch)"
         }
         /// When: it was merged, but these lines are not there. Something went wrong.
         static func lost(_ lines: Int, _ branch: String) -> String { "\(CountWords.lines(lines)) missing from \(branch)" }
@@ -346,20 +348,30 @@ enum Copy {
         static func unchangedNote(_ branch: String) -> String { "\(branch) is unchanged." }
         /// When: not merged yet. `commits` and `files` that are not committed would go there.
         static func openNote(commits: Int, files: Int, _ branch: String) -> String {
-            let parts = [commits > 0 ? (commits == 1 ? "1 commit" : "\(commits) commits") : nil, files > 0 ? "uncommitted changes in \(CountWords.files(files))" : nil]
+            let parts = [commits > 0 ? CountWords.commits(commits) : nil, files > 0 ? "uncommitted changes in \(CountWords.files(files))" : nil]
             let what = parts.compactMap { $0 }.joined(separator: " and ")
             return what.isEmpty ? "" : "\(what.prefix(1).uppercased() + what.dropFirst()) will merge into \(branch)."
         }
         /// When: the same, and the branch has commits that this work does not know yet.
         static func behindNote(_ commits: Int, _ branch: String) -> String {
-            "\(branch) has \(commits == 1 ? "1 new commit" : "\(commits) new commits"), which \(commits == 1 ? "is" : "are") merged into this copy first."
+            "\(branch) has \(CountWords.number(commits, "new commit", "new commits")), which \(commits == 1 ? "is" : "are") merged into this copy first."
         }
-        /// When: lines are missing.
-        static let lostNote = "These lines were part of this session and are no longer there."
+        /// When: lines are missing. `lines` says how many.
+        static func lostNote(_ lines: Int) -> String {
+            // words: draft for one line
+            lines == 1 ? "This line was part of this session and is no longer there."
+                : "These lines were part of this session and are no longer there."
+        }
         /// The same, when the lines and the commits that took them out follow below.
-        static let lostNoteWithLines = "These lines were part of this session and are no longer there. Commits that removed them are listed below."
+        static func lostNoteWithLines(_ lines: Int) -> String {
+            // words: draft for one line
+            lines == 1 ? "This line was part of this session and is no longer there. The commit that removed it is listed below."
+                : "These lines were part of this session and are no longer there. Commits that removed them are listed below."
+        }
         /// When: some lines were not found.
-        static let unclearNote = "Later changes heavily edited these files, so the lines may still be fine. Review the files to be sure."
+        static func unclearNote(_ lines: Int) -> String {
+            "Later changes heavily edited these files, so the \(lines == 1 ? "line" : "lines") may still be fine. Review the files to be sure."
+        }
 
         /// Where: a small heading above the steps. When: not merged yet. The steps say what the
         /// button will do. Longest: 40.
@@ -389,7 +401,7 @@ enum Copy {
         /// "3 lines".
         static let changedLater = "Changed later"
         /// The value of `checked`.
-        static func checkedValue(_ passed: Int) -> String { passed > 0 ? "\(passed) passed" : "Passed" }
+        static func checkedValue(_ passed: Int) -> String { passed > 0 ? "\(CountWords.number(passed)) passed" : "Passed" }
         /// The value of `leftOver`. The work had a folder of its own, a copy of the project. It is
         /// still on the disk, and nothing in it is missing in the branch.
         static let copyLeft = "Session copy on disk, nothing missing"
@@ -414,9 +426,12 @@ enum Copy {
             return "Restored in “\(title)”\(by.isEmpty ? "" : ", \(by)")"
         }
         /// The same, when nobody knows with which commit. Longest: 60.
-        static let isBack = "This session removed these lines, but they are back."
+        static func isBack(_ lines: Int) -> String {
+            // words: draft for one line
+            lines == 1 ? "This session removed this line, but it is back." : "This session removed these lines, but they are back."
+        }
         /// Where: below the lines. When: there are more at this place than can be shown. Longest: 24.
-        static func more(_ count: Int) -> String { "and \(count) more \(count == 1 ? "line" : "lines")" }
+        static func more(_ count: Int) -> String { "and \(CountWords.number(count, "more line", "more lines"))" }
         /// Where: in place of the lines. When: the Mac could not say which ones. Longest: 80.
         static let linesUnknown = "Could not identify the specific lines."
     }
@@ -434,12 +449,12 @@ enum Copy {
         /// When: by now there is none any more, for example because the other side has changed.
         static let gone = "No clashes remaining"
         /// When: the same lines were changed in one or more places of one file.
-        static func places(_ count: Int, in file: String) -> String { "\(count == 1 ? "1 place" : "\(count) places") in \(file)" }
+        static func places(_ count: Int, in file: String) -> String { "\(CountWords.number(count, "place", "places")) in \(file)" }
         /// When: in several files.
-        static func places(_ count: Int, files: Int) -> String { "\(count) places in \(files) files" }
+        static func places(_ count: Int, files: Int) -> String { "\(CountWords.number(count, "place", "places")) in \(CountWords.files(files))" }
         /// When: only whole files clash, see `wholeNote`.
         static func whole(_ file: String) -> String { "\(file) clashes as a whole" }
-        static func whole(_ count: Int) -> String { "\(count) files clash as a whole" }
+        static func whole(_ count: Int) -> String { "\(CountWords.files(count)) clash as a whole" }
         /// When: both.
         static func both(_ places: String, _ whole: String) -> String { "\(places), and \(whole)" }
         /// When: both changed the same file, but different lines. That is no clash, Git joins it
@@ -533,9 +548,9 @@ enum Copy {
         static let addPicture = "Add image"
         /// Where: the same drawing. When: a picture is being made smaller for sending. Longest: 40.
         static let addingPicture = "Adding image"
-        /// Where: VoiceOver only, for the choice of who works, in the box on the iPhone. `name` is a
-        /// model or an agent. Longest without `name`: 20.
-        static func worker(_ name: String) -> String { "Agent or model, \(name)" }
+        /// Where: VoiceOver only, for the choice of who works, in the box. What is chosen is read
+        /// after it, a model or an agent. Longest: 20.
+        static let worker = "Agent or model"
     }
 
     // MARK: - The list of changes
@@ -555,7 +570,7 @@ enum Copy {
         /// or very large ones that Git does not know, for example in `node_modules`. They are only
         /// counted, are not in the list, and no commit takes them. Longest: 120.
         static func leftOut(_ files: Int, _ places: [String]) -> String {
-            let count = files == 1 ? "1 new file" : "\(files.formatted()) new files"
+            let count = CountWords.number(files, "new file", "new files")
             return "\(count)\(places.first.map { " in \($0)" } ?? "") \(files == 1 ? "is" : "are") excluded from this list and from commits."
         }
     }
@@ -599,8 +614,11 @@ enum Copy {
         static let goOn = "Asked agent to continue"
         /// When: another button of a newer helper, which this app does not know.
         static let something = "Sent request to agent"
-        /// Where: VoiceOver only, as a hint on that line. Longest: 60.
+        /// Where: VoiceOver only, as a hint on that line. Longest each: 60.
         static let opens = "Shows full message"
+        /// When: it is open.
+        // words: draft
+        static let closes = "Hides full message"
     }
 
     // MARK: - The agents on the Mac
@@ -669,7 +687,7 @@ enum Copy {
 
         /// Where: plain words in the box. When: only the beginning is shown. Opens all of it.
         /// Longest: 30.
-        static func all(_ lines: Int) -> String { "Show all \(lines) lines" }
+        static func all(_ lines: Int) -> String { "Show all \(CountWords.lines(lines))" }
 
         /// Where: plain words below the buttons where a change is shown in full. When: it asks
         /// before it changes a file. Says yes to this one and to every later change of files in
@@ -681,5 +699,125 @@ enum Copy {
 
         /// Where: VoiceOver only, the name of the box in the conversation. Longest: 40.
         static let box = "Approval request"
+    }
+
+    // MARK: - Questions before something is gone
+
+    /// Taking a model out of memory while a session works with it. Nobody is asked otherwise.
+    enum Unload {
+        /// Where: the title of the question. `sessions` work with it right now, one at least.
+        /// Longest: 48.
+        static func question(sessions: Int) -> String {
+            // words: draft for several
+            sessions > 1 ? "Unload while \(CountWords.number(sessions)) sessions are working?" : "Unload while a session is working?"
+        }
+        /// Where: below it. Longest: 90.
+        static func note(sessions: Int) -> String {
+            // words: draft for several
+            sessions > 1 ? "The sessions stop until a model is loaded again." : "The session stops until a model is loaded again."
+        }
+        /// Where: the button in the list of models, and the one that answers the question. All
+        /// that are loaded go at once. Longest each: 12.
+        static func action(models: Int) -> String { models > 1 ? "Unload all" : "Unload" }
+        /// When: it is under way.
+        static let working = "Unloading"
+    }
+
+    /// Before a session is deleted.
+    enum Delete {
+        /// Where: below the question. `isInCopy`: the session has a folder of its own, a copy of
+        /// the project, which goes too. Longest: 210.
+        static func note(isWorking: Bool, isInCopy: Bool) -> String {
+            (isWorking ? "This stops the running session and deletes its conversation. " : "This deletes the conversation on your Mac and phone. ")
+                + (isInCopy ? "The session’s copy of the folder is removed too, unless it has work that isn’t anywhere else."
+                    : "Changed files stay as they are.")
+        }
+    }
+
+    // MARK: - Putting files back
+
+    /// The question before files are put back to where they were before a message, and what comes
+    /// after it. The same on both devices. The titles are at most 28 long.
+    enum Restore {
+        /// Where: the name of the page, and the title while it looks what would change.
+        static let name = "Restore files"
+        static let looking = "Checking changes since that message."
+        /// When: files would change. The message follows below, then the files.
+        static let question = "Restore files?"
+        static let before = "Restore to before this message:"
+        /// When: no file would change. The message follows below.
+        // words: draft
+        static let nothing = "Nothing to restore"
+        static let nothingNote = "Files already match how they were before this message:"
+        static let working = "Restoring files"
+        static let workingNote = "This takes a moment."
+        static let done = "Files restored"
+        static let doneNote = "Back to how they were before that message."
+        static let undone = "Undone"
+        static let undoneNote = "Files returned to their previous state."
+        /// When: it did not work. What went wrong follows as a sentence of the Mac.
+        // words: draft
+        static let couldNotLook = "Couldn’t check changes"
+        static let couldNotRestore = "Couldn’t restore files"
+        static let couldNotUndo = "Couldn’t undo"
+        /// Where: in place of a message that is only an image.
+        static let image = "Image"
+    }
+
+    // MARK: - Pairing and tips
+
+    enum Pairing {
+        /// Where: on the pages where one pairs, in red. When: nothing answered at the addresses
+        /// that were tried. `isOnline`: the phone has a network at all. `isNear`: it is on Wi-Fi.
+        /// `hasRelay`: the code or the fields hold the relay, so it does not have to be near.
+        /// Longest: 180.
+        static func noAnswer(isOnline: Bool, isNear: Bool, hasRelay: Bool) -> String {
+            // words: draft for the two with a relay
+            if !isOnline {
+                return hasRelay ? "Offline. Connect to the internet and try again."
+                    : "Offline. Connect to the same Wi-Fi as your Mac and try again."
+            }
+            if hasRelay {
+                return "Couldn’t reach your Mac, neither directly nor through the relay. Check that your Mac is awake and online and that Hypergravity is open on it."
+            }
+            return isNear
+                ? "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is enabled in Settings."
+                : "Your Mac didn’t respond. Away from its Wi-Fi, you need a pairing code that includes the relay. Scan the code in Hypergravity on your Mac."
+        }
+        /// Where: the same place. When: someone chose "Paste link" and has copied nothing. Longest: 120.
+        // words: draft
+        static let nothingToPaste = "Nothing to paste. Copy the pairing link on your Mac first."
+    }
+
+    enum Relay {
+        /// Where: in the settings of the Mac app, below the switch for the relay. When: it was
+        /// turned on or the page was opened a few seconds ago, and it is not connected yet.
+        /// Longest: 60.
+        // words: draft
+        static let connecting = "Connecting to the relay."
+        static let connected = "Relay connected."
+        /// When: the same, for longer.
+        static let noAnswer = "Relay isn’t responding. Hypergravity retries automatically."
+        /// Where: on the page Connection on the iPhone, below the ways to the Mac. `ways` says how
+        /// many are set up, the relay is one of them. With only one there is nothing to switch.
+        static func ways(_ ways: Int) -> String {
+            let change = ways > 1 ? "Hypergravity switches between \(ways > 2 ? "routes" : "both") automatically. " : ""
+            return change + "The relay forwards encrypted messages and can’t read them."
+        }
+    }
+
+    enum Tip {
+        /// Where: above the button that tips. When: the App Store answered and has no tips.
+        /// Longest: 100.
+        static let notAvailable = "Tips aren’t available from the App Store right now."
+        /// When: the App Store did not answer.
+        // words: draft
+        static let noStore = "Couldn’t reach the App Store. Check your connection and try again."
+        static let tryAgain = "Try again"
+        /// Where: the same place, in red. When: the App Store took the money, but the phone could
+        /// not note it. The app does that by itself at its next start. Nobody should pay twice.
+        /// Longest: 140.
+        // words: draft
+        static let notNoted = "Your tip went through, but this device couldn’t save it yet. Hypergravity tries again when you next open it."
     }
 }

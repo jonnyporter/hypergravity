@@ -81,6 +81,8 @@ struct AgentInfoTests {
         calendar.timeZone = .current
         #expect(AgentInfo.Usage(name: "Week", used: 0.836, resetsAt: nil).words(now: now) == "84 percent of the week used")
         #expect(AgentInfo.Usage(name: "Week", used: 0.5, resetsAt: 1).words(now: now) == "50 percent of the week used")
+        #expect(AgentInfo.Usage(name: "Limit", used: 0.5, resetsAt: nil).words(now: now) == "50 percent of the limit used")
+        #expect(AgentInfo.Usage(name: "seven day opus", used: 0.5, resetsAt: nil).words(now: now) == "50 percent of the seven day opus used")
         let later = AgentInfo.Usage(name: "5 hours", used: 0.1, resetsAt: now.timeIntervalSince1970 + 3 * 86_400).words(now: now, calendar: calendar)
         #expect(later.hasPrefix("10 percent of 5 hours used, resets on "))
     }
@@ -217,6 +219,10 @@ struct AskedTests {
     @Test func findsThoseThatAreNotMarked() {
         #expect(message("These checks failed:\n\n- `pytest`: 1 of 12 failed\n\nFind out why.").wasAsked?.line == Copy.Asked.fixChecks)
         #expect(message(RunEnding.goOn).wasAsked?.line == Copy.Asked.goOn)
+        // What the button wrote until December 2026. Those stay in their conversations.
+        #expect(message("Go on with what is still open.").wasAsked?.line == Copy.Asked.goOn)
+        #expect(message("Main has changed the same lines as you. It is being merged into your branch now, and these files need a decision.").wasAsked
+            == Asked(step: "fix_clash", branch: "main"))
         #expect(message("Release/2 has changed the same lines as you. It is being merged into your branch right now, and you have to decide.").wasAsked
             == Asked(step: "fix_clash", branch: "release/2"))
         #expect(message("I think main has changed the same lines as you. It is being merged into your branch, or not?").wasAsked == nil)
@@ -237,5 +243,73 @@ struct AskedTests {
         }
         #expect(AgentState.runningTool.workWords(detail: "Running...") == "Working")
         #expect(AgentState.runningTool.workWords(detail: nil) == "Working")
+    }
+}
+
+struct AgentProblemTests {
+    @Test func withoutASentenceTheStateSaysIt() {
+        func problem(_ state: AgentInfo.State, _ detail: String? = nil) -> String? { AgentInfo(id: "x", name: "Codex", state: state, detail: detail).problem }
+        let all = [problem(.missing), problem(.signedOut), problem(.tooOld), problem(.problem)].compactMap { $0 }
+        #expect(Set(all).count == 4)
+        #expect(all.allSatisfy { $0.contains("Codex") })
+        #expect(problem(.missing) == problem(.missing, ""))
+        #expect(problem(.missing, "Get it first.") == "Get it first.")
+        #expect(problem(.ready) == nil)
+    }
+}
+
+struct GitStepTests {
+    private func state(
+        remote: String? = "github.com/a/b", branch: String = "work", unpushed: Int = 0, ahead: Int = 0,
+        original: String? = nil, aheadOfOriginal: Int? = nil, canOpen: Bool = true, request: GitState.PullRequest? = nil
+    ) -> GitState {
+        GitState(
+            isRepo: true, branch: branch, mainBranch: "main", hasCommits: true, remote: remote, unpushed: unpushed, aheadOfMain: ahead,
+            behind: 0, lastCommit: nil, isOwnCopy: original != nil, originalBranch: original, aheadOfOriginal: aheadOfOriginal,
+            canOpenPullRequest: canOpen, pullRequest: request
+        )
+    }
+    private let request = GitState.PullRequest(url: "https://github.com/a/b/pull/7", number: 7, state: "open", title: "x")
+
+    @Test func oneThingComesNext() {
+        #expect(state().next(hasChanges: true) == .commit)
+        #expect(state().next(hasChanges: false) == .nothing)
+        #expect(state(unpushed: 2, ahead: 2).next(hasChanges: false) == .pullRequest)
+        #expect(state(unpushed: 2, ahead: 2, request: request).next(hasChanges: false) == .push)
+        #expect(state(unpushed: 1, canOpen: false).next(hasChanges: false) == .push)
+    }
+
+    @Test func aCopyWithoutARemoteIsMergedAndNotPushed() {
+        let copy = state(remote: nil, unpushed: 3, ahead: 3, original: "develop", aheadOfOriginal: 3, canOpen: false)
+        #expect(copy.next(hasChanges: false) == .bringBack(into: "develop"))
+        #expect(state(remote: nil, unpushed: 3, canOpen: false).next(hasChanges: false) == .nothing)
+    }
+
+    @Test func aPullRequestFromMainNeedsABranchFirst() {
+        #expect(state(branch: "main").next(hasChanges: true, isForRequest: true) == .branch)
+        #expect(state(branch: "main").next(hasChanges: true) == .commit)
+        #expect(state().next(hasChanges: true, isForRequest: true) == .commit)
+    }
+}
+
+struct RestoreTests {
+    private func restore(_ files: [(String, String)]) -> Restore { Restore(files: files.map { .init(path: $0.0, change: $0.1) }) }
+
+    @Test func onlyAsksWhenThereIsSomethingToAsk() {
+        #expect(!RestoreWords(.looking).title.hasSuffix("?"))
+        #expect(!RestoreWords(.ready(restore([]))).title.hasSuffix("?"))
+        #expect(RestoreWords(.ready(restore([]))).close == RestoreWords(.undone).close)
+        #expect(RestoreWords(.ready(restore([("a", "back")]))).title.hasSuffix("?"))
+        #expect(RestoreWords(.working).close == nil)
+    }
+
+    @Test func saysWhatDidNotWork() {
+        let titles = [RestoreWork.Attempt.looking, .goingBack, .undoing].map { RestoreWords(.failed($0, "The disk is full.")) }
+        #expect(Set(titles.map(\.title)).count == 3)
+        #expect(titles.allSatisfy { $0.note == "The disk is full." && $0.close != nil })
+    }
+
+    @Test func theButtonCountsWithCommas() {
+        #expect(restore((0..<1_200).map { ("f\($0)", "back") }).action == "Restore 1,200 files")
     }
 }

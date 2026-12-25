@@ -19,7 +19,8 @@ struct ConnectionScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ConnectionLine(
                         mac: MacWords.kind(config?.macName ?? ""),
-                        words: lineWords,
+                        words: lineWords(unit: "ms"),
+                        spoken: lineWords(unit: milliseconds == 1 ? "millisecond" : "milliseconds"),
                         isConnected: appState.isConnected
                     )
                     .padding(.top, 8)
@@ -64,7 +65,8 @@ struct ConnectionScreen: View {
             title: "At home", note: "Direct connection on your Wi-Fi",
             state: state(.lan, isSetUp: hasLAN, isReady: true), isInUse: isInUse(.lan)
         )
-        if config?.normalizedTailscaleURL?.isEmpty == false {
+        let hasTailscale = config?.normalizedTailscaleURL?.isEmpty == false
+        if hasTailscale {
             RouteRow(
                 title: "Tailscale", note: "Direct connection on your private network",
                 state: state(.tailscale, isSetUp: true, isReady: true), isInUse: isInUse(.tailscale)
@@ -79,7 +81,7 @@ struct ConnectionScreen: View {
             state: state(.wormhole, isSetUp: hasRelay, isReady: macIsOnRelay), isInUse: isInUse(.wormhole)
         )
         Text(hasRelay
-            ? "Hypergravity switches between \(config?.normalizedTailscaleURL?.isEmpty == false ? "routes" : "both") automatically. The relay forwards encrypted messages and can’t read them."
+            ? Copy.Relay.ways([hasLAN, hasTailscale, hasRelay].filter { $0 }.count)
             : "To connect away from home, pair again while Hypergravity on your Mac is connected to the relay.")
             .type(.label)
             .foregroundStyle(HG.muted)
@@ -98,7 +100,7 @@ struct ConnectionScreen: View {
         return appState.isConnected ? (isReady ? "Ready" : "Not ready") : ""
     }
 
-    private var lineWords: String {
+    private func lineWords(unit: String) -> String {
         guard appState.isConnected else { return appState.connectionIssue == nil ? "Connecting" : "Not connected" }
         let way: String
         switch route {
@@ -106,7 +108,7 @@ struct ConnectionScreen: View {
         case .tailscale: way = "Tailscale"
         case .wormhole: way = "Relay"
         }
-        return milliseconds.map { "\(way), \($0) ms" } ?? way
+        return milliseconds.map { "\(way), \(CountWords.number($0)) \(unit)" } ?? way
     }
 
     private func measure() async {
@@ -147,6 +149,7 @@ struct ConnectionScreen: View {
 private struct ConnectionLine: View {
     let mac: String
     let words: String
+    let spoken: String
     let isConnected: Bool
 
     var body: some View {
@@ -188,7 +191,7 @@ private struct ConnectionLine: View {
         }
         .padding(.top, 18)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(words)")
+        .accessibilityLabel(spoken)
     }
 
     private struct Line: Shape {

@@ -262,24 +262,20 @@ final class AppState: ObservableObject {
                 guard !Task.isCancelled else { return }
                 self.deepLinkBanner = "Paired with \(self.connectionConfig?.macName ?? config.macName)"
             } catch {
-                self.lastError = self.pairingMessage(for: error) ?? self.lastError
+                self.lastError = self.pairingMessage(for: error, with: config) ?? self.lastError
             }
         }
     }
 
     /// Pairing errors concern the address being tried, not the Mac that is already paired.
-    func pairingMessage(for error: Error) -> String? {
+    func pairingMessage(for error: Error, with config: ConnectionConfig) -> String? {
         guard !error.isCancellation else { return nil }
         guard let apiError = error as? APIError else { return error.localizedDescription }
         switch apiError {
         case .networkError:
-            if network?.isOnline == false {
-                return "Offline. Connect to the same Wi-Fi as your Mac and try again."
-            }
-            if network?.hasLocalLink == false {
-                return "Your Mac didn’t respond. Away from its Wi-Fi, you need a pairing code that includes the relay. Scan the code in Hypergravity on your Mac."
-            }
-            return "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is enabled in Settings."
+            return Copy.Pairing.noAnswer(
+                isOnline: network?.isOnline ?? true, isNear: network?.hasLocalLink ?? true, hasRelay: config.hasValidWormhole
+            )
         case .unauthorized:
             return "Your Mac rejected the key. Scan a new code."
         default:

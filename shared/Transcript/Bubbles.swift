@@ -72,7 +72,7 @@ struct AskedMessage: View {
                 }
                 .buttonStyle(.quiet(HG.muted, .label))
                 .layoutPriority(1)
-                .accessibilityHint(isOpen ? "" : Copy.Asked.opens)
+                .accessibilityHint(isOpen ? Copy.Asked.closes : Copy.Asked.opens)
                 Rule()
             }
             if isOpen {
@@ -143,7 +143,7 @@ struct EarlierMessages: View {
     var body: some View {
         HStack(spacing: 12) {
             Rule()
-            Button(count > TranscriptWindow.size ? "Show earlier, \(count) more" : "Show \(count) earlier", action: onShow)
+            Button(count > TranscriptWindow.size ? "Show earlier, \(CountWords.number(count)) more" : "Show \(CountWords.number(count)) earlier", action: onShow)
                 .buttonStyle(.quiet(HG.muted, .label))
                 .fixedSize()
             Rule()
