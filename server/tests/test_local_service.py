@@ -613,3 +613,30 @@ async def test_cancelling_an_unload_still_reaps_the_engine(make: Make, monkeypat
         await models.load_model("two")
     finally:
         await stop()
+
+
+@pytest.mark.parametrize("early", [True, False])
+async def test_cancel_before_the_pid_or_at_the_last_progress(
+    make: Make, monkeypatch: pytest.MonkeyPatch, early: bool
+) -> None:
+    models = make()
+    spawn = asyncio.create_subprocess_exec
+
+    def cancel() -> None:
+        assert models.cancel_load()
+        models.cancel_load()
+
+    async def before_pid(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+        if early:
+            cancel()
+        return await spawn(*args, **kwargs)
+
+    def progress(share: float, _: str) -> None:
+        if not early and share == 1:
+            cancel()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", before_pid)
+    with pytest.raises(LoadCancelled):
+        await asyncio.wait_for(models.load_model_streaming("one", 0, progress), 3)
+    assert models._loaded is models._starting is models.loading is None
+    assert not models.cancel_load()

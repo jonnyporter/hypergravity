@@ -185,6 +185,7 @@ class LocalModels(LMStudioClient):
         self.engines = engines
         self._loaded: Loaded | None = None
         self._starting: Engine | None = None
+        self._start_task: asyncio.Task[None] | None = None
         self._turns = Turns(self._patience)
         self._reading_ahead: asyncio.Task[None] | None = None
         self.kept = Kept(library.folder / "read")
@@ -484,7 +485,10 @@ class LocalModels(LMStudioClient):
         self._starting, self._load_cancelled = engine, False
         try:
             async with asyncio.timeout(LONGEST_LOAD):
-                await engine.start(progress)
+                self._start_task = asyncio.create_task(engine.start(progress))
+                await self._start_task
+                if self._load_cancelled:
+                    raise LoadCancelled(words.LOAD_CANCELLED)
         except BaseException as exc:
             engine.cancel()
             await _finish(engine.stop())
@@ -497,6 +501,7 @@ class LocalModels(LMStudioClient):
             raise
         finally:
             self._starting = None
+            self._start_task = None
 
     async def _lm_studio_gives_way(self, progress_cb: ProgressCallback) -> bool:
         """LM Studio may hold a model that nobody uses. It goes when its room is needed."""
@@ -530,8 +535,11 @@ class LocalModels(LMStudioClient):
     def cancel_load(self) -> bool:
         if self._starting is None:
             return super().cancel_load()
-        self._load_cancelled = True
-        self._starting.cancel()
+        if not self._load_cancelled:
+            self._load_cancelled = True
+            if self._start_task is not None:
+                self._start_task.cancel()
+            self._starting.cancel()
         return True
 
     async def _unload_all_unlocked(self) -> None:
