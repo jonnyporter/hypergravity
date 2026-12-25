@@ -8,387 +8,329 @@ struct ToolCallCardView: View {
 
     @State private var isExpanded: Bool = false
 
-    private var effectiveApprovalID: String? {
-        toolCall.approvalID ?? approval?.id
-    }
+    private var isPendingApproval: Bool { toolCall.status == .pendingApproval }
 
-    private var effectiveDiff: String? {
-        if let d = toolCall.diffPreview, !d.isEmpty { return d }
-        if let d = approval?.diffPreview, !d.isEmpty { return d }
-        return nil
-    }
-
-    private var effectiveTargetPath: String? {
-        if let path = toolCall.parsedArguments["path"] as? String, !path.isEmpty {
-            return path
-        }
-        return nil
-    }
-
-    private var effectiveCommand: String? {
-        if let cmd = approval?.command, !cmd.isEmpty { return cmd }
-        if toolCall.name == "run_command", let cmd = toolCall.parsedArguments["command"] as? String {
-            return cmd
-        }
-        return nil
-    }
-
-    private var isLiveStreamingShell: Bool {
+    private var isRunningCommand: Bool {
         toolCall.name == "run_command" && toolCall.status == .running
     }
 
-    private var shouldShowBody: Bool {
-        isExpanded || toolCall.status == .pendingApproval || isLiveStreamingShell
+    /// Anything waiting on a decision, or still producing output, always shows its details.
+    private var showsBody: Bool {
+        isExpanded || isPendingApproval || isRunningCommand
+    }
+
+    private var highlight: Color? {
+        switch toolCall.status {
+        case .pendingApproval, .waitingAnswer: return HGTheme.amberGold
+        case .error: return HGTheme.danger
+        case .running, .completed, .rejected: return nil
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            headerButton
+            Button {
+                withAnimation(.snappy(duration: 0.22)) { isExpanded.toggle() }
+            } label: {
+                ToolCallHeader(
+                    name: toolCall.name,
+                    status: toolCall.status,
+                    summary: approval?.summary ?? toolCall.conciseSummary,
+                    showsBody: showsBody
+                )
+            }
+            .buttonStyle(.plain)
 
-            if shouldShowBody {
-                Divider()
-                    .overlay(HGTheme.border)
+            if showsBody {
+                VStack(alignment: .leading, spacing: 12) {
+                    ToolCallDetails(toolCall: toolCall, approval: approval)
 
-                VStack(alignment: .leading, spacing: 10) {
-                    if let command = effectiveCommand {
-                        staticTerminalBox(title: "COMMAND", text: "$ \(command)", accent: HGTheme.cyan, maxHeight: 110)
-                    }
-
-                    if let diff = effectiveDiff {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 6) {
-                                Text("DIFF PREVIEW")
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(HGTheme.textTertiary)
-                                    .tracking(0.6)
-                                if let targetPath = effectiveTargetPath {
-                                    Text(targetPath)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(HGTheme.textSecondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                            }
-                            UnifiedDiffView(diff: diff)
+                    if isPendingApproval,
+                       let approvalID = toolCall.approvalID ?? approval?.id,
+                       let onDecision {
+                        ApprovalActions(
+                            isSubmitting: isSubmittingApproval,
+                            allowsAutoApprove: toolCall.name != "run_command"
+                        ) { decision in
+                            onDecision(approvalID, decision)
                         }
-                    }
-
-                    if effectiveCommand == nil && effectiveDiff == nil && !toolCall.argumentsJSON.isEmpty && toolCall.argumentsJSON != "{}" {
-                        staticTerminalBox(
-                            title: "ARGUMENTS",
-                            text: prettyJSON(toolCall.argumentsJSON),
-                            accent: HGTheme.textSecondary,
-                            maxHeight: 130
-                        )
-                    }
-
-                    if let output = toolCall.output, !output.isEmpty {
-                        liveTerminalOutputBox(
-                            title: isLiveStreamingShell ? "LIVE OUTPUT" : "OUTPUT",
-                            text: output,
-                            isStreaming: isLiveStreamingShell,
-                            isError: toolCall.status == .error
-                        )
-                    } else if isLiveStreamingShell {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .tint(HGTheme.cyan)
-                            Text("Streaming stdout/stderr...")
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(HGTheme.textSecondary)
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(HGTheme.codeBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-
-                    if toolCall.status == .pendingApproval, let approvalID = effectiveApprovalID, let onDecision {
-                        approvalControls(approvalID: approvalID, onDecision: onDecision)
                     }
                 }
-                .padding(12)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 14)
+                .transition(.opacity)
             }
         }
         .cosmicGlassCard(
-            cornerRadius: 15,
-            elevated: toolCall.status == .pendingApproval || isLiveStreamingShell,
-            highlightColor: cardHighlightColor,
-            borderWidth: toolCall.status == .pendingApproval ? 1.45 : 1
+            cornerRadius: 16,
+            elevated: isPendingApproval || isRunningCommand,
+            highlightColor: highlight
         )
         .onAppear {
-            if toolCall.status == .pendingApproval || toolCall.status == .error || isLiveStreamingShell {
-                isExpanded = true
-            }
+            if toolCall.status == .error { isExpanded = true }
         }
-        .onChange(of: toolCall.status) { _, newStatus in
-            if newStatus == .pendingApproval || newStatus == .error || (toolCall.name == "run_command" && newStatus == .running) {
-                isExpanded = true
-            }
+        .onChange(of: toolCall.status) { oldStatus, newStatus in
+            // Leave output open for someone who was just watching it stream.
+            let wasStreaming = toolCall.name == "run_command" && oldStatus == .running
+            if newStatus == .error || wasStreaming { isExpanded = true }
+        }
+    }
+}
+
+// MARK: - Header
+
+private struct ToolCallHeader: View {
+    let name: String
+    let status: ToolCallStatus
+    let summary: String
+    let showsBody: Bool
+
+    private var title: String {
+        switch name {
+        case "run_command": return "Run command"
+        case "edit_file": return "Edit file"
+        case "write_file": return "Write file"
+        case "read_file": return "Read file"
+        case "search_files": return "Search files"
+        case "find_files": return "Find files"
+        case "list_dir": return "List folder"
+        case "git_status": return "Git status"
+        case "git_diff": return "Git diff"
+        case "update_plan": return "Update plan"
+        case "update_focus": return "Update focus"
+        case "ask_user": return "Ask a question"
+        default: return name
         }
     }
 
-    private var headerButton: some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                isExpanded.toggle()
-            }
-        } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(statusColor.opacity(0.14))
-                        .frame(width: 30, height: 30)
-                    Image(systemName: toolIcon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(statusColor)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(toolCall.name)
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(HGTheme.textPrimary)
-                        statusBadge
-                    }
-                    Text(approval?.summary ?? toolCall.conciseSummary)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(HGTheme.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: shouldShowBody ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(HGTheme.textTertiary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var statusBadge: some View {
-        HStack(spacing: 4) {
-            if toolCall.status == .running {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(statusColor)
-            }
-            Text(toolCall.status.displayLabel)
-                .font(.system(size: 10, weight: .semibold))
-        }
-        .foregroundStyle(statusColor)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
-        .background(statusColor.opacity(0.14))
-        .clipShape(Capsule())
-    }
-
-    private func staticTerminalBox(
-        title: String,
-        text: String,
-        accent: Color,
-        maxHeight: CGFloat = 140
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(HGTheme.textTertiary)
-                .tracking(0.6)
-
-            ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                Text(text)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(accent == HGTheme.textSecondary ? HGTheme.textPrimary : accent)
-                    .textSelection(.enabled)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: maxHeight)
-            .background(HGTheme.codeBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(HGTheme.border, lineWidth: 1)
-            )
-        }
-    }
-
-    private func liveTerminalOutputBox(
-        title: String,
-        text: String,
-        isStreaming: Bool,
-        isError: Bool
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(isStreaming ? HGTheme.cyan : HGTheme.textTertiary)
-                    .tracking(0.6)
-                if isStreaming {
-                    Circle()
-                        .fill(HGTheme.cyan)
-                        .frame(width: 6, height: 6)
-                }
-            }
-
-            ScrollViewReader { proxy in
-                ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(text)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(isError ? HGTheme.danger : HGTheme.textPrimary)
-                            .textSelection(.enabled)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Color.clear
-                            .frame(height: 1)
-                            .id("TERMINAL_BOTTOM")
-                    }
-                }
-                .onChange(of: text.count) { _, _ in
-                    if isStreaming {
-                        proxy.scrollTo("TERMINAL_BOTTOM", anchor: .bottom)
-                    }
-                }
-            }
-            .frame(maxHeight: 230)
-            .background(HGTheme.codeBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isStreaming ? HGTheme.cyan.opacity(0.35) : HGTheme.border, lineWidth: 1)
-            )
-        }
-    }
-
-    private func approvalControls(
-        approvalID: String,
-        onDecision: @escaping (String, ApprovalDecision) -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button {
-                    onDecision(approvalID, .approve)
-                } label: {
-                    HStack(spacing: 6) {
-                        if isSubmittingApproval {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.black)
-                        } else {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12, weight: .bold))
-                        }
-                        Text("Approve")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(HGTheme.success)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .disabled(isSubmittingApproval)
-
-                Button {
-                    onDecision(approvalID, .reject)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .bold))
-                        Text("Reject")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(HGTheme.danger)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(HGTheme.danger.opacity(0.14))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(HGTheme.danger.opacity(0.4), lineWidth: 1)
-                    )
-                }
-                .disabled(isSubmittingApproval)
-            }
-
-            Button {
-                onDecision(approvalID, .approveSession)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "bolt.shield")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("Auto-approve Session")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(HGTheme.amberGold)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(HGTheme.amberGoldSoft)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(HGTheme.amberGold.opacity(0.42), lineWidth: 1)
-                )
-            }
-            .disabled(isSubmittingApproval)
-        }
-        .padding(.top, 2)
-    }
-
-    private var toolIcon: String {
-        switch toolCall.name {
+    private var icon: String {
+        switch name {
         case "run_command": return "terminal"
-        case "edit_file": return "pencil.and.outline"
+        case "edit_file": return "pencil"
         case "write_file": return "doc.badge.plus"
         case "read_file": return "doc.text"
         case "search_files": return "magnifyingglass"
         case "find_files": return "doc.text.magnifyingglass"
         case "list_dir": return "folder"
         case "git_status", "git_diff": return "arrow.triangle.branch"
-        case "update_plan": return "list.bullet.clipboard"
+        case "update_plan": return "checklist"
         case "update_focus": return "scope"
         case "ask_user": return "questionmark.bubble"
         default: return "wrench.and.screwdriver"
         }
     }
 
-    private var statusColor: Color {
-        switch toolCall.status {
-        case .pendingApproval: return HGTheme.amberGold
-        case .waitingAnswer: return HGTheme.amberGold
-        case .running: return HGTheme.cyan
-        case .completed: return HGTheme.success
-        case .rejected: return HGTheme.textSecondary
-        case .error: return HGTheme.danger
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(HGTheme.textSecondary)
+                .frame(width: 22)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(HGTheme.textPrimary)
+                Text(summary)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(HGTheme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            ToolStatusIndicator(status: status)
+
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(HGTheme.textTertiary)
+                .rotationEffect(.degrees(showsBody ? 180 : 0))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(status.displayLabel)
+    }
+}
+
+/// Finished calls get a quiet mark. Words are saved for states that need attention.
+private struct ToolStatusIndicator: View {
+    let status: ToolCallStatus
+
+    var body: some View {
+        switch status {
+        case .running:
+            ProgressView().controlSize(.mini).tint(HGTheme.cyan)
+        case .completed:
+            Image(systemName: "checkmark")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(HGTheme.success)
+        case .pendingApproval:
+            StatusPill(text: "Review", tint: HGTheme.amberGold)
+        case .waitingAnswer:
+            StatusPill(text: "Waiting", tint: HGTheme.amberGold)
+        case .rejected:
+            StatusPill(text: "Rejected", tint: HGTheme.textSecondary)
+        case .error:
+            StatusPill(text: "Failed", tint: HGTheme.danger)
+        }
+    }
+}
+
+// MARK: - Details
+
+private struct ToolCallDetails: View {
+    let toolCall: ToolCallItem
+    let approval: ApprovalRequest?
+
+    private var command: String? {
+        if let command = approval?.command, !command.isEmpty { return command }
+        guard toolCall.name == "run_command" else { return nil }
+        return toolCall.parsedArguments["command"] as? String
+    }
+
+    private var diff: String? {
+        [toolCall.diffPreview, approval?.diffPreview]
+            .compactMap { $0 }
+            .first { !$0.isEmpty }
+    }
+
+    private var targetPath: String? {
+        guard let path = toolCall.parsedArguments["path"] as? String, !path.isEmpty else { return nil }
+        return path
+    }
+
+    private var isRunningCommand: Bool {
+        toolCall.name == "run_command" && toolCall.status == .running
+    }
+
+    var body: some View {
+        if let command {
+            VStack(alignment: .leading, spacing: 6) {
+                CodeCaption(text: "Command")
+                TerminalTextBox(text: command, maxHeight: 160)
+                if approval?.sandboxed == false {
+                    UnsandboxedWarning()
+                }
+            }
+        }
+
+        if let diff {
+            VStack(alignment: .leading, spacing: 6) {
+                CodeCaption(text: targetPath ?? "Changes")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                UnifiedDiffView(diff: diff)
+            }
+        }
+
+        if command == nil, diff == nil, !toolCall.argumentsJSON.isEmpty, toolCall.argumentsJSON != "{}" {
+            VStack(alignment: .leading, spacing: 6) {
+                CodeCaption(text: "Input")
+                TerminalTextBox(text: Self.prettyJSON(toolCall.argumentsJSON), maxHeight: 140)
+            }
+        }
+
+        if let output = toolCall.output, !output.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                CodeCaption(text: "Output")
+                TerminalOutputView(
+                    text: output,
+                    isStreaming: isRunningCommand,
+                    isError: toolCall.status == .error
+                )
+            }
+        } else if isRunningCommand {
+            Text("Waiting for output…")
+                .font(.caption)
+                .foregroundStyle(HGTheme.textTertiary)
         }
     }
 
-    private var cardHighlightColor: Color? {
-        switch toolCall.status {
-        case .pendingApproval: return HGTheme.amberGold
-        case .waitingAnswer: return HGTheme.amberGold.opacity(0.85)
-        case .running: return HGTheme.cyan.opacity(0.55)
-        case .error: return HGTheme.danger.opacity(0.75)
-        default: return nil
-        }
-    }
-
-    private func prettyJSON(_ raw: String) -> String {
+    static func prettyJSON(_ raw: String) -> String {
         guard let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data),
-              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let pretty = try? JSONSerialization.data(
+                withJSONObject: object,
+                options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+              ),
               let result = String(data: pretty, encoding: .utf8) else {
             return raw
         }
         return result
+    }
+}
+
+/// Unwrapped terminal output. Follows the newest line while a command is running.
+private struct TerminalOutputView: View {
+    let text: String
+    let isStreaming: Bool
+    let isError: Bool
+
+    @ScaledMetric(relativeTo: .caption) private var lineHeight: CGFloat = 16
+    private static let bottomID = "TERMINAL_BOTTOM"
+
+    private var height: CGFloat {
+        let lines = text.utf8.reduce(1) { $0 + ($1 == 0x0A ? 1 : 0) }
+        return min(CGFloat(lines) * lineHeight + 20, 240)
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView([.horizontal, .vertical]) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(text)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(isError ? HGTheme.danger : HGTheme.textPrimary.opacity(0.9))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .padding(10)
+                    Color.clear.frame(height: 1).id(Self.bottomID)
+                }
+            }
+            .onChange(of: text.utf8.count) { _, _ in
+                if isStreaming {
+                    proxy.scrollTo(Self.bottomID, anchor: .bottomLeading)
+                }
+            }
+        }
+        .frame(height: height)
+        .codeSurface(border: isStreaming ? HGTheme.cyan.opacity(0.35) : HGTheme.border)
+    }
+}
+
+// MARK: - Approval Actions
+
+struct ApprovalActions: View {
+    let isSubmitting: Bool
+    /// Shell commands outside Auto mode are always confirmed one at a time, so offering to
+    /// approve them automatically would be a promise the Mac does not keep.
+    let allowsAutoApprove: Bool
+    let onDecision: (ApprovalDecision) -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button("Reject") { onDecision(.reject) }
+                    .buttonStyle(.hg(.tinted, tint: HGTheme.danger, compact: true))
+                Button {
+                    onDecision(.approve)
+                } label: {
+                    HStack(spacing: 6) {
+                        if isSubmitting { ProgressView().controlSize(.mini) }
+                        Text("Approve")
+                    }
+                }
+                .buttonStyle(.hg(.filled, tint: HGTheme.success, compact: true))
+            }
+            if allowsAutoApprove {
+                Button("Approve and allow file edits in this session") {
+                    onDecision(.approveSession)
+                }
+                .buttonStyle(.hg(.plain, tint: HGTheme.amberGold, compact: true))
+            }
+        }
+        .disabled(isSubmitting)
     }
 }

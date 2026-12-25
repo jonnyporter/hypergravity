@@ -10,9 +10,13 @@ struct PairingView: View {
     @State private var macName: String = ""
     @State private var lanURL: String = ""
     @State private var tailscaleURL: String = ""
+    @State private var wormholeURL: String = ""
+    @State private var wormholeRoomID: String = ""
+    @State private var wormholeKey: String = ""
     @State private var token: String = ""
     @State private var serverID: String? = nil
     @State private var showToken: Bool = false
+    @State private var showWormholeKey: Bool = false
     @State private var showScanner: Bool = false
     @State private var showManualConfig: Bool = false
     @State private var isConnecting: Bool = false
@@ -98,6 +102,9 @@ struct PairingView: View {
                     macName = cfg.macName
                     lanURL = cfg.lanURL
                     tailscaleURL = cfg.tailscaleURL ?? ""
+                    wormholeURL = cfg.wormholeURL ?? ""
+                    wormholeRoomID = cfg.wormholeRoomID ?? ""
+                    wormholeKey = cfg.wormholeKey ?? ""
                     token = cfg.token
                     serverID = cfg.serverID
                     if isModal {
@@ -117,8 +124,11 @@ struct PairingView: View {
                 size: 220,
                 interactive: true,
                 showStarfield: true,
-                shockwaveTrigger: shockwaveTrigger
+                shockwaveTrigger: shockwaveTrigger,
+                fillsWidth: true,
+                isOccluded: showScanner
             )
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .padding(.top, isModal ? 0 : 6)
 
             VStack(spacing: 6) {
@@ -131,6 +141,31 @@ struct PairingView: View {
                 Text("Local-first AI agent on your Mac")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(HGTheme.textSecondary)
+
+                if let cfg = appState.connectionConfig, appState.isConnected {
+                    if cfg.activeRoute == .wormhole {
+                        StatusPill(
+                            text: "Wormhole E2EE",
+                            systemImage: "hurricane",
+                            tint: HGTheme.cyan
+                        )
+                        .padding(.top, 2)
+                    } else {
+                        StatusPill(
+                            text: "Connected via \(cfg.activeRoute.displayName)",
+                            systemImage: cfg.activeRoute.systemImage,
+                            tint: HGTheme.success
+                        )
+                        .padding(.top, 2)
+                    }
+                } else if hasValidManualWormhole {
+                    StatusPill(
+                        text: "Wormhole E2EE Ready",
+                        systemImage: "lock.shield.fill",
+                        tint: HGTheme.success
+                    )
+                    .padding(.top, 2)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -227,10 +262,10 @@ struct PairingView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Manual LAN / Tailscale")
+                        Text("Manual LAN / Tailscale / Wormhole")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(HGTheme.textPrimary)
-                        Text("Enter endpoint URL and bearer token")
+                        Text("Inspect or edit endpoints, Wormhole E2EE, and token")
                             .font(.caption2)
                             .foregroundStyle(HGTheme.textTertiary)
                     }
@@ -262,6 +297,67 @@ struct PairingView: View {
                         text: $tailscaleURL,
                         keyboard: .URL
                     )
+
+                    Divider().overlay(HGTheme.border)
+
+                    HStack {
+                        Label("Wormhole E2EE (LTE / Remote)", systemImage: "hurricane")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(HGTheme.cyan)
+                        Spacer()
+                        if hasValidManualWormhole {
+                            StatusPill(text: "E2EE Ready", systemImage: "lock.fill", tint: HGTheme.success)
+                        }
+                    }
+
+                    fieldGroup(
+                        label: "Wormhole Relay URL (Optional)",
+                        placeholder: "https://hypergravity-wormhole.example.workers.dev",
+                        text: $wormholeURL,
+                        keyboard: .URL
+                    )
+                    fieldGroup(
+                        label: "Wormhole Room ID (Optional)",
+                        placeholder: "16-64 char room ID from QR link",
+                        text: $wormholeRoomID,
+                        keyboard: .asciiCapable
+                    )
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Wormhole E2EE Key (Optional)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(HGTheme.textSecondary)
+                            Spacer()
+                            Button {
+                                showWormholeKey.toggle()
+                            } label: {
+                                Text(showWormholeKey ? "Hide" : "Show")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(HGTheme.cyan)
+                            }
+                        }
+                        Group {
+                            if showWormholeKey {
+                                TextField("Base64url 32-byte key (ekey)", text: $wormholeKey)
+                            } else {
+                                SecureField("Base64url 32-byte key (ekey)", text: $wormholeKey)
+                            }
+                        }
+                        .font(.system(size: 14, design: .monospaced))
+                        .foregroundStyle(HGTheme.textPrimary)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(HGTheme.codeBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(HGTheme.border, lineWidth: 1)
+                        )
+                    }
+
+                    Divider().overlay(HGTheme.border)
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -364,9 +460,19 @@ struct PairingView: View {
         .disabled(!canConnect || isConnecting)
     }
 
+    private var hasValidManualWormhole: Bool {
+        let wh = wormholeURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let room = wormholeRoomID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = wormholeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ConnectionConfig.validatedWormholeRelayURL(wh) != nil &&
+            ConnectionConfig.isValidWormholeRoomID(room) &&
+            ConnectionConfig.isValidWormholeKey(key)
+    }
+
     private var canConnect: Bool {
         let hasURL = !lanURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            !tailscaleURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !tailscaleURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            !wormholeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasToken = !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return hasURL && hasToken
     }
@@ -376,6 +482,9 @@ struct PairingView: View {
             macName = parsed.macName
             lanURL = parsed.lanURL
             tailscaleURL = parsed.tailscaleURL ?? ""
+            wormholeURL = parsed.wormholeURL ?? ""
+            wormholeRoomID = parsed.wormholeRoomID ?? ""
+            wormholeKey = parsed.wormholeKey ?? ""
             token = parsed.token
             serverID = parsed.serverID
             errorMessage = nil
@@ -392,6 +501,9 @@ struct PairingView: View {
 
         let trimmedLAN = lanURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTS = tailscaleURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedWH = wormholeURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedRoom = wormholeRoomID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = wormholeKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let cleanedLAN: String
         if !trimmedLAN.isEmpty {
@@ -415,8 +527,34 @@ struct PairingView: View {
             cleanedTS = nil
         }
 
-        guard !cleanedLAN.isEmpty || cleanedTS != nil else {
-            errorMessage = "Enter a valid LAN or Tailscale URL."
+        let cleanedWH: String?
+        let cleanedRoom: String?
+        let cleanedKey: String?
+        let hasAnyWH = !trimmedWH.isEmpty || !trimmedRoom.isEmpty || !trimmedKey.isEmpty
+        if hasAnyWH {
+            guard let validWH = ConnectionConfig.validatedWormholeRelayURL(trimmedWH) else {
+                errorMessage = "Invalid Wormhole relay URL. Use https://<relay-host> (http/ws allowed only for loopback)."
+                return
+            }
+            guard ConnectionConfig.isValidWormholeRoomID(trimmedRoom) else {
+                errorMessage = "Invalid Wormhole room ID. Must be 16 to 64 URL-safe characters."
+                return
+            }
+            guard ConnectionConfig.isValidWormholeKey(trimmedKey) else {
+                errorMessage = "Invalid Wormhole E2EE key. Expected an unpadded base64url 32-byte key."
+                return
+            }
+            cleanedWH = validWH
+            cleanedRoom = trimmedRoom
+            cleanedKey = trimmedKey
+        } else {
+            cleanedWH = nil
+            cleanedRoom = nil
+            cleanedKey = nil
+        }
+
+        guard !cleanedLAN.isEmpty || cleanedTS != nil || cleanedWH != nil else {
+            errorMessage = "Enter a valid LAN, Tailscale, or Wormhole E2EE endpoint."
             return
         }
 
@@ -428,29 +566,46 @@ struct PairingView: View {
         let effectiveServerID: String?
         if let existing = appState.connectionConfig,
            existing.normalizedLANURL == cleanedLAN,
-           existing.normalizedTailscaleURL == cleanedTS {
+           existing.normalizedTailscaleURL == cleanedTS,
+           existing.normalizedWormholeURL == cleanedWH,
+           existing.wormholeRoomID == cleanedRoom {
             effectiveServerID = serverID ?? existing.serverID
         } else {
             effectiveServerID = serverID
+        }
+
+        let initialRoute: ActiveRoute
+        if !cleanedLAN.isEmpty {
+            initialRoute = .lan
+        } else if cleanedTS != nil {
+            initialRoute = .tailscale
+        } else {
+            initialRoute = .wormhole
         }
 
         let config = ConnectionConfig(
             macName: macName.isEmpty ? "My Mac" : macName,
             lanURL: cleanedLAN,
             tailscaleURL: cleanedTS,
+            wormholeURL: cleanedWH,
+            wormholeRoomID: cleanedRoom,
+            wormholeKey: cleanedKey,
             token: token.trimmingCharacters(in: .whitespacesAndNewlines),
-            activeRoute: cleanedLAN.isEmpty ? .tailscale : .lan,
+            activeRoute: initialRoute,
             serverID: effectiveServerID
         )
 
         do {
             try await appState.pair(with: config)
-            statusMessage = "Connected to \(appState.connectionConfig?.macName ?? "Mac") via \(appState.connectionConfig?.activeRoute.displayName ?? "LAN")."
+            let routeName = appState.connectionConfig?.activeRoute == .wormhole
+                ? "Wormhole E2EE"
+                : (appState.connectionConfig?.activeRoute.displayName ?? "LAN")
+            statusMessage = "Connected to \(appState.connectionConfig?.macName ?? "Mac") via \(routeName)."
             if isModal {
                 dismiss()
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = appState.pairingMessage(for: error) ?? error.localizedDescription
         }
     }
 }

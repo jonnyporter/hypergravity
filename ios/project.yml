@@ -21,6 +21,8 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Hypergravity
+        excludes:
+          - "**/*.storekit"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity
@@ -63,3 +65,4 @@ schemes:
         Hypergravity: all
     run:
       config: Debug
+      storeKitConfiguration: Hypergravity/Hypergravity.storekit

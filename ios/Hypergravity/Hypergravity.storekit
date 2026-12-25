@@ -1,0 +1,130 @@
+{
+  "identifier" : "A6F8E2D1-4B7C-49A1-9E3F-8C1D2E5A7B90",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "1.00",
+      "familyShareable" : false,
+      "internalID" : "6670000001",
+      "localizations" : [
+        {
+          "description" : "Keep the local black hole spinning",
+          "displayName" : "Photon Tip",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "net.oovra.hypergravity.tip.1",
+      "referenceName" : "Photon Tip",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "3.00",
+      "familyShareable" : false,
+      "internalID" : "6670000002",
+      "localizations" : [
+        {
+          "description" : "Fuel late-night local AI hacking",
+          "displayName" : "Orbital Coffee",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "net.oovra.hypergravity.tip.3",
+      "referenceName" : "Orbital Coffee",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "5.00",
+      "familyShareable" : false,
+      "internalID" : "6670000003",
+      "localizations" : [
+        {
+          "description" : "Help cover the free Wormhole LTE relay",
+          "displayName" : "Accretion Boost",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "net.oovra.hypergravity.tip.5",
+      "referenceName" : "Accretion Boost",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "10.00",
+      "familyShareable" : false,
+      "internalID" : "6670000004",
+      "localizations" : [
+        {
+          "description" : "Massive boost for independent open local AI",
+          "displayName" : "Supermassive Supporter",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "net.oovra.hypergravity.tip.10",
+      "referenceName" : "Supermassive Supporter",
+      "type" : "Consumable"
+    }
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6670000000",
+    "_developerTeamID" : "",
+    "_failTransactionsEnabled" : false,
+    "_lastSynchronizedDate" : 756792000.0,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Transaction"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Manage Subscriptions Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Refund Request Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Offer Code Redeem Sheet"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

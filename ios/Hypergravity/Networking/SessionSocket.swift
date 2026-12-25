@@ -39,7 +39,13 @@ final class SessionSocket: ObservableObject {
     @Published var planSteps: [PlanStep] = []
     @Published var currentFocus: String?
     @Published var modelLoadProgress: ModelLoadProgress?
+    /// Something the agent or an action reported. Stays until it is dismissed or superseded.
     @Published var lastError: String?
+    /// Why the live connection is down. Clears by itself once the connection is back, and is
+    /// separate so that reconnecting can never wipe out an agent error nobody has read yet.
+    @Published private(set) var connectionError: Error?
+    /// The server refused this session, so nothing will be retried until someone asks.
+    @Published private(set) var needsManualRetry = false
     @Published private(set) var submittingApprovalIDs: Set<String> = []
     @Published private(set) var submittingQuestionIDs: Set<String> = []
     @Published private(set) var cancellingSteerIDs: Set<String> = []
@@ -51,11 +57,15 @@ final class SessionSocket: ObservableObject {
     private let urlSession: URLSession
     private let redirectDelegate: StrictRedirectDelegate
     private var webSocketTask: URLSessionWebSocketTask?
+    private var wormholeClient: WormholeClient?
+    private var wormholeChannelID: String?
     private var connectTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var shouldStayConnected = false
+    /// True from `start()` until `disconnect()`, including after a terminal failure.
+    private var isAttached = false
     private var reconnectAttempt = 0
     private var connectionGeneration = 0
     private var eventClock: UInt64 = 0
@@ -66,7 +76,8 @@ final class SessionSocket: ObservableObject {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    var onTurnCompleted: ((ChatMessage) -> Void)?
+    var onTurnCompleted: ((ChatMessage, String?) -> Void)?
+    var onRunInterruptedOrFailed: (() -> Void)?
     var onSessionUpdated: ((SessionSummary) -> Void)?
     var onAutoApproveEnabled: (() -> Void)?
     var onPendingApprovalsChanged: ((Bool) -> Void)?
@@ -93,6 +104,7 @@ final class SessionSocket: ObservableObject {
         heartbeatTask?.cancel()
         reconnectTask?.cancel()
         webSocketTask?.cancel(with: .goingAway, reason: nil)
+        urlSession.invalidateAndCancel()
     }
 
     // MARK: - Scoped Card Lookup Helpers (M10)
@@ -103,6 +115,15 @@ final class SessionSocket: ObservableObject {
         }
         return messages.last(where: { msg in
             msg.toolCalls.contains(where: { $0.approvalID == approvalID })
+        })?.id
+    }
+
+    /// The message whose tool call shows this question inline, if one is loaded.
+    func owningMessageID(forQuestion question: UserQuestion) -> String? {
+        messages.last(where: { msg in
+            msg.toolCalls.contains(where: {
+                pendingQuestion(for: $0, inMessageID: msg.id)?.id == question.id
+            })
         })?.id
     }
 
@@ -143,8 +164,23 @@ final class SessionSocket: ObservableObject {
 
     // MARK: - Lifecycle (M02)
 
+    /// Drops whatever state the connection is in and connects again now, for when the network
+    /// has changed, the app has returned to the foreground, or someone tapped Retry.
+    func reconnectNow() {
+        guard isAttached else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        connectTask?.cancel()
+        connectTask = nil
+        reconnectAttempt = 0
+        connectionState = .connecting
+        start()
+    }
+
     func start() {
+        isAttached = true
         shouldStayConnected = true
+        needsManualRetry = false
         if connectTask != nil || connectionState.isConnected {
             return
         }
@@ -169,6 +205,7 @@ final class SessionSocket: ObservableObject {
     }
 
     func disconnect() {
+        isAttached = false
         shouldStayConnected = false
         connectionGeneration += 1
         connectTask?.cancel()
@@ -181,11 +218,14 @@ final class SessionSocket: ObservableObject {
         receiveTask = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
+        closeActiveWormholeChannel()
         awaitingPongSince = nil
         connectionState = .disconnected
 
         // Release all view callback captures so dismissed views never leak or revive (M02).
+        onRunInterruptedOrFailed?()
         onTurnCompleted = nil
+        onRunInterruptedOrFailed = nil
         onSessionUpdated = nil
         onAutoApproveEnabled = nil
         onPendingApprovalsChanged = nil
@@ -265,14 +305,13 @@ final class SessionSocket: ObservableObject {
             onSessionUpdated?(detail.session)
             onPendingApprovalsChanged?(!pendingApprovals.isEmpty)
             onPendingQuestionsChanged?(!pendingQuestions.isEmpty)
-            lastError = nil
-        } catch is CancellationError {
-            return
+            connectionError = nil
         } catch {
-            guard generation == connectionGeneration else { return }
-            lastError = error.localizedDescription
+            guard !error.isCancellation, generation == connectionGeneration else { return }
             if let apiError = error as? APIError, apiError.isTerminalAuthOrNotFound {
-                stopOnTerminalError(apiError.localizedDescription)
+                stopOnTerminalError(apiError)
+            } else {
+                connectionError = error
             }
         }
     }
@@ -304,8 +343,24 @@ final class SessionSocket: ObservableObject {
         questionMessageIDs = newQuestionOwners
     }
 
+    private var hasActiveTransport: Bool {
+        webSocketTask != nil || (wormholeClient != nil && wormholeChannelID != nil)
+    }
+
+    private func closeActiveWormholeChannel() {
+        let client = wormholeClient
+        let channelID = wormholeChannelID
+        wormholeClient = nil
+        wormholeChannelID = nil
+        if let client, let channelID {
+            Task {
+                await client.closeChannel(channelID: channelID)
+            }
+        }
+    }
+
     private func ensureConnected() async {
-        if connectionState.isConnected, webSocketTask != nil {
+        if connectionState.isConnected, hasActiveTransport {
             return
         }
         if let existingTask = connectTask {
@@ -328,6 +383,13 @@ final class SessionSocket: ObservableObject {
         await task.value
     }
 
+    private enum WormholeOpenOutcome {
+        case connected
+        case cancelled
+        case terminalError(Error)
+        case transientError(Error)
+    }
+
     private func openSocket(generation: Int) async {
         guard shouldStayConnected, generation == connectionGeneration, !Task.isCancelled else { return }
 
@@ -337,6 +399,7 @@ final class SessionSocket: ObservableObject {
         heartbeatTask = nil
         webSocketTask?.cancel(with: .goingAway, reason: nil)
         webSocketTask = nil
+        closeActiveWormholeChannel()
         awaitingPongSince = nil
 
         if reconnectAttempt == 0 {
@@ -345,71 +408,261 @@ final class SessionSocket: ObservableObject {
             connectionState = .reconnecting(attempt: reconnectAttempt)
         }
 
-        if reconnectAttempt > 0 {
-            do {
-                _ = try await apiClient.probeFastestRoute(timeout: 2.5)
-            } catch let apiError as APIError where apiError.isTerminalAuthOrNotFound {
-                guard generation == connectionGeneration, shouldStayConnected else { return }
-                stopOnTerminalError(apiError.localizedDescription)
-                return
-            } catch {
-                // Continue to verifiedWebSocketRequest which will surface or retry
-            }
-            guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
-        }
+        // Try each configured route once per connection attempt (LAN -> Tailscale -> Wormhole)
+        // before applying reconnect backoff (Astra #14).
+        let routes = await apiClient.sessionFailoverRoutes(preferStandardOrder: reconnectAttempt > 0)
+        guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
 
-        let request: URLRequest
-        do {
-            request = try await apiClient.verifiedWebSocketRequest(sessionID: sessionID, timeout: 3.5)
-        } catch let apiError as APIError {
-            guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
-            if apiError.isTerminalAuthOrNotFound {
-                stopOnTerminalError(apiError.localizedDescription)
-            } else {
-                lastError = apiError.localizedDescription
-                scheduleReconnect(generation: generation)
-            }
-            return
-        } catch {
-            guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
-            lastError = error.localizedDescription
+        guard !routes.isEmpty else {
+            connectionError = APIError.notConfigured
             scheduleReconnect(generation: generation)
             return
         }
 
+        var lastRouteError: Error?
+
+        for route in routes {
+            guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
+
+            let transport: SessionTransportTarget
+            do {
+                guard let prepared = try await apiClient.prepareSessionTransport(
+                    for: route,
+                    sessionID: sessionID,
+                    timeout: route == .wormhole ? 6.0 : 3.0
+                ) else {
+                    continue
+                }
+                transport = prepared
+            } catch is CancellationError {
+                return
+            } catch {
+                // Unauthenticated /health probe failure on one candidate must never halt failover.
+                lastRouteError = error
+                continue
+            }
+
+            guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
+
+            switch transport {
+            case let .directWebSocket(request):
+                let task = urlSession.webSocketTask(with: request)
+                task.maximumMessageSize = Self.maxWebSocketMessageBytes
+                webSocketTask = task
+                task.resume()
+
+                do {
+                    try await sendEvent(.ping, via: task)
+                    guard !Task.isCancelled,
+                          generation == connectionGeneration,
+                          webSocketTask === task,
+                          shouldStayConnected else {
+                        task.cancel(with: .goingAway, reason: nil)
+                        if webSocketTask === task && generation == connectionGeneration {
+                            webSocketTask = nil
+                        }
+                        return
+                    }
+                    await apiClient.setActiveRoute(route)
+                    guard !Task.isCancelled,
+                          generation == connectionGeneration,
+                          webSocketTask === task,
+                          shouldStayConnected else {
+                        task.cancel(with: .goingAway, reason: nil)
+                        if webSocketTask === task && generation == connectionGeneration {
+                            webSocketTask = nil
+                        }
+                        return
+                    }
+                    connectionState = .connected
+                    reconnectAttempt = 0
+                    awaitingPongSince = Date()
+                    connectionError = nil
+                    startReceiveLoop(for: task, generation: generation)
+                    startHeartbeat(generation: generation)
+                    return
+                } catch {
+                    task.cancel(with: .abnormalClosure, reason: nil)
+                    guard generation == connectionGeneration else { return }
+                    if webSocketTask === task {
+                        webSocketTask = nil
+                    }
+                    if isTerminalSocketFailure(task: task, error: error) {
+                        stopOnTerminalError(terminalError(for: task, fallback: error))
+                        return
+                    }
+                    lastRouteError = error
+                    continue
+                }
+
+            case let .wormhole(client, authHeader):
+                let outcome = await openWormholeChannel(
+                    client: client,
+                    authHeader: authHeader,
+                    generation: generation
+                )
+                switch outcome {
+                case .connected:
+                    await apiClient.setActiveRoute(.wormhole)
+                    return
+                case .cancelled:
+                    return
+                case let .terminalError(error):
+                    guard generation == connectionGeneration else { return }
+                    stopOnTerminalError(error)
+                    return
+                case let .transientError(error):
+                    lastRouteError = error
+                    continue
+                }
+            }
+        }
+
         guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
+        if let lastRouteError, !lastRouteError.isCancellation {
+            connectionError = lastRouteError
+        } else {
+            connectionError = APIError.networkError("Could not connect to your Mac on any configured route.")
+        }
+        scheduleReconnect(generation: generation)
+    }
 
-        let task = urlSession.webSocketTask(with: request)
-        task.maximumMessageSize = Self.maxWebSocketMessageBytes
-        webSocketTask = task
-        task.resume()
-
+    private func openWormholeChannel(
+        client: WormholeClient,
+        authHeader: String,
+        generation: Int
+    ) async -> WormholeOpenOutcome {
+        let localChannelID = UUID().uuidString.lowercased()
+        var openedChannelID: String?
         do {
-            try await sendEvent(.ping, via: task)
+            let channelID = try await client.openChannel(
+                channelID: localChannelID,
+                sessionID: sessionID,
+                authHeader: authHeader,
+                timeout: 8.0,
+                onEvent: { [weak self] payloadData in
+                    Task { @MainActor [weak self] in
+                        self?.handleIncomingWormholeEvent(
+                            payloadData,
+                            client: client,
+                            channelID: localChannelID,
+                            generation: generation
+                        )
+                    }
+                },
+                onClose: { [weak self] code, reason in
+                    Task { @MainActor [weak self] in
+                        self?.handleWormholeChannelClosed(
+                            code: code,
+                            reason: reason,
+                            client: client,
+                            channelID: localChannelID,
+                            generation: generation
+                        )
+                    }
+                }
+            )
+            openedChannelID = channelID
+
             guard !Task.isCancelled,
                   generation == connectionGeneration,
-                  webSocketTask === task,
                   shouldStayConnected else {
-                task.cancel(with: .goingAway, reason: nil)
-                return
+                await client.closeChannel(channelID: channelID)
+                return .cancelled
             }
+
+            // Verify the channel with an initial ping BEFORE publishing it into shared state,
+            // and close ONLY the locally captured (client, channelID) if superseded (Astra #12).
+            try await sendEvent(.ping, via: client, channelID: channelID)
+
+            guard !Task.isCancelled,
+                  generation == connectionGeneration,
+                  shouldStayConnected else {
+                await client.closeChannel(channelID: channelID)
+                return .cancelled
+            }
+
+            wormholeClient = client
+            wormholeChannelID = channelID
             connectionState = .connected
             reconnectAttempt = 0
             awaitingPongSince = Date()
-            lastError = nil
-            startReceiveLoop(for: task, generation: generation)
-            startHeartbeat(for: task, generation: generation)
+            connectionError = nil
+            startHeartbeat(generation: generation)
+            return .connected
+        } catch let apiError as APIError {
+            if let channelID = openedChannelID {
+                await client.closeChannel(channelID: channelID)
+                if wormholeClient === client && wormholeChannelID == channelID && generation == connectionGeneration {
+                    wormholeClient = nil
+                    wormholeChannelID = nil
+                }
+            }
+            guard generation == connectionGeneration else { return .cancelled }
+            if apiError.isTerminalAuthOrNotFound {
+                return .terminalError(apiError)
+            }
+            return .transientError(apiError)
         } catch {
-            task.cancel(with: .abnormalClosure, reason: nil)
-            guard generation == connectionGeneration else { return }
-            if webSocketTask === task {
-                webSocketTask = nil
+            if let channelID = openedChannelID {
+                await client.closeChannel(channelID: channelID)
+                if wormholeClient === client && wormholeChannelID == channelID && generation == connectionGeneration {
+                    wormholeClient = nil
+                    wormholeChannelID = nil
+                }
             }
-            if isTerminalSocketFailure(task: task, error: error) {
-                stopOnTerminalError(terminalErrorMessage(for: task, fallback: error))
-            } else if shouldStayConnected {
-                scheduleReconnect(generation: generation)
+            guard generation == connectionGeneration else { return .cancelled }
+            if error.isCancellation {
+                return .cancelled
             }
+            return .transientError(error)
+        }
+    }
+
+    private func handleIncomingWormholeEvent(
+        _ data: Data,
+        client: WormholeClient,
+        channelID: String,
+        generation: Int
+    ) {
+        guard generation == connectionGeneration,
+              wormholeClient === client,
+              wormholeChannelID == channelID,
+              shouldStayConnected else {
+            return
+        }
+        awaitingPongSince = nil
+        handleIncomingData(data)
+    }
+
+    private func handleWormholeChannelClosed(
+        code: Int,
+        reason: String,
+        client: WormholeClient,
+        channelID: String,
+        generation: Int
+    ) {
+        guard generation == connectionGeneration,
+              wormholeClient === client,
+              wormholeChannelID == channelID else {
+            return
+        }
+        wormholeClient = nil
+        wormholeChannelID = nil
+
+        switch code {
+        case 4401:
+            stopOnTerminalError(APIError.unauthorized)
+        case 4403:
+            stopOnTerminalError(APIError.forbidden(reason))
+        case 4404:
+            stopOnTerminalError(APIError.serverError(statusCode: 404, message: reason))
+        default:
+            handleSocketFailure(
+                APIError.networkError(reason.isEmpty ? "Wormhole session channel closed." : reason),
+                generation: generation,
+                task: nil
+            )
         }
     }
 
@@ -450,14 +703,14 @@ final class SessionSocket: ObservableObject {
         }
     }
 
-    private func startHeartbeat(for task: URLSessionWebSocketTask, generation: Int) {
+    private func startHeartbeat(generation: Int) {
         heartbeatTask?.cancel()
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: Self.heartbeatIntervalNanoseconds)
                 guard !Task.isCancelled, let self else { break }
                 guard self.connectionGeneration == generation,
-                      self.webSocketTask === task,
+                      self.hasActiveTransport,
                       self.shouldStayConnected else {
                     break
                 }
@@ -468,20 +721,19 @@ final class SessionSocket: ObservableObject {
                     self.handleSocketFailure(
                         APIError.networkError("Connection heartbeat timed out."),
                         generation: generation,
-                        task: task
+                        task: self.webSocketTask
                     )
                     break
                 }
 
                 self.awaitingPongSince = Date()
                 do {
-                    try await self.sendEvent(.ping, via: task)
+                    try await self.sendEvent(.ping)
                 } catch {
                     if !Task.isCancelled,
                        self.connectionGeneration == generation,
-                       self.webSocketTask === task,
                        self.shouldStayConnected {
-                        self.handleSocketFailure(error, generation: generation, task: task)
+                        self.handleSocketFailure(error, generation: generation, task: self.webSocketTask)
                     }
                     break
                 }
@@ -502,10 +754,12 @@ final class SessionSocket: ObservableObject {
         let failedTask = task ?? webSocketTask
         webSocketTask?.cancel(with: .abnormalClosure, reason: nil)
         webSocketTask = nil
+        closeActiveWormholeChannel()
         awaitingPongSince = nil
+        onRunInterruptedOrFailed?()
 
         if let failedTask, isTerminalSocketFailure(task: failedTask, error: error) {
-            stopOnTerminalError(terminalErrorMessage(for: failedTask, fallback: error))
+            stopOnTerminalError(terminalError(for: failedTask, fallback: error))
             return
         }
 
@@ -562,27 +816,28 @@ final class SessionSocket: ObservableObject {
         return false
     }
 
-    private func terminalErrorMessage(for task: URLSessionWebSocketTask, fallback: Error) -> String {
+    private func terminalError(for task: URLSessionWebSocketTask, fallback: Error) -> Error {
         if let http = task.response as? HTTPURLResponse {
             switch http.statusCode {
             case 401:
-                return APIError.unauthorized.localizedDescription
+                return APIError.unauthorized
             case 403:
-                return "Access denied for this session (403)."
+                return APIError.forbidden("Your Mac denied access to this session.")
             case 404:
-                return "Session not found on Mac (404)."
+                return APIError.serverError(statusCode: 404, message: "This session no longer exists on your Mac.")
             default:
                 break
             }
         }
         if task.closeCode == .policyViolation {
-            return "WebSocket authentication or policy error (1008). Re-pair or verify session."
+            return APIError.forbidden("Your Mac closed the connection to this session. Try again, or pair again if it keeps happening.")
         }
-        return fallback.localizedDescription
+        return fallback
     }
 
-    private func stopOnTerminalError(_ message: String) {
+    private func stopOnTerminalError(_ error: Error) {
         shouldStayConnected = false
+        needsManualRetry = true
         connectionGeneration += 1
         connectTask?.cancel()
         connectTask = nil
@@ -594,9 +849,11 @@ final class SessionSocket: ObservableObject {
         receiveTask = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
+        closeActiveWormholeChannel()
         awaitingPongSince = nil
         connectionState = .disconnected
-        lastError = message
+        connectionError = error
+        onRunInterruptedOrFailed?()
     }
 
     // MARK: - Outgoing Actions
@@ -611,18 +868,18 @@ final class SessionSocket: ObservableObject {
         }
 
         let generation = connectionGeneration
-        guard let task = webSocketTask, connectionState.isConnected else {
+        guard hasActiveTransport, connectionState.isConnected else {
             lastError = "Not connected to Mac. Your draft was preserved."
             return false
         }
 
         do {
-            try await sendEvent(.sendMessage(content: trimmed, images: images), via: task)
+            try await sendEvent(.sendMessage(content: trimmed, images: images))
             lastError = nil
             return true
         } catch {
             lastError = "Failed to send message: \(error.localizedDescription)"
-            handleSocketFailure(error, generation: generation, task: task)
+            handleSocketFailure(error, generation: generation, task: webSocketTask)
             return false
         }
     }
@@ -637,18 +894,18 @@ final class SessionSocket: ObservableObject {
         }
 
         let generation = connectionGeneration
-        guard let task = webSocketTask, connectionState.isConnected else {
+        guard hasActiveTransport, connectionState.isConnected else {
             lastError = "Not connected to Mac. Your steering note was preserved."
             return false
         }
 
         do {
-            try await sendEvent(.steer(content: trimmed, mode: mode), via: task)
+            try await sendEvent(.steer(content: trimmed, mode: mode))
             lastError = nil
             return true
         } catch {
             lastError = "Failed to send steering note: \(error.localizedDescription)"
-            handleSocketFailure(error, generation: generation, task: task)
+            handleSocketFailure(error, generation: generation, task: webSocketTask)
             return false
         }
     }
@@ -656,13 +913,13 @@ final class SessionSocket: ObservableObject {
     /// Keeps the queued steer visible until the server acknowledges with `steer_cancelled` (M01).
     func cancelSteer(steerID: String) async {
         guard !cancellingSteerIDs.contains(steerID) else { return }
-        guard let task = webSocketTask, connectionState.isConnected else {
+        guard hasActiveTransport, connectionState.isConnected else {
             lastError = "Offline: cannot cancel queued steer until reconnected."
             return
         }
         cancellingSteerIDs.insert(steerID)
         do {
-            try await sendEvent(.cancelSteer(steerID: steerID), via: task)
+            try await sendEvent(.cancelSteer(steerID: steerID))
             lastError = nil
         } catch {
             cancellingSteerIDs.remove(steerID)
@@ -676,10 +933,10 @@ final class SessionSocket: ObservableObject {
             await ensureConnected()
         }
 
-        if let task = webSocketTask, connectionState.isConnected {
+        if hasActiveTransport, connectionState.isConnected {
             do {
                 modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: "Starting load...")
-                try await sendEvent(.loadModel(modelID: modelID, contextLength: contextLength), via: task)
+                try await sendEvent(.loadModel(modelID: modelID, contextLength: contextLength))
                 lastError = nil
                 return
             } catch {
@@ -702,94 +959,105 @@ final class SessionSocket: ObservableObject {
     }
 
     func stopGeneration() async {
-        guard let task = webSocketTask, connectionState.isConnected else {
+        onRunInterruptedOrFailed?()
+        guard hasActiveTransport, connectionState.isConnected else {
             lastError = "Not connected to Mac. Reconnect to confirm Stop."
             return
         }
         do {
-            try await sendEvent(.stopGeneration, via: task)
+            try await sendEvent(.stopGeneration)
         } catch {
             lastError = "Failed to stop generation: \(error.localizedDescription)"
         }
     }
 
-    func sendApproval(approvalID: String, decision: ApprovalDecision) async {
-        guard !submittingApprovalIDs.contains(approvalID) else { return }
+    /// Submits an approval decision via REST first for an authoritative HTTP 200/409
+    /// confirmation before clearing pending cards or enabling session auto-approval (Astra #07).
+    @discardableResult
+    func sendApproval(approvalID: String, decision: ApprovalDecision) async -> Bool {
+        guard !submittingApprovalIDs.contains(approvalID) else { return false }
         submittingApprovalIDs.insert(approvalID)
         defer { submittingApprovalIDs.remove(approvalID) }
 
-        var delivered = false
-
-        if connectionState.isConnected, let task = webSocketTask {
-            do {
-                try await sendEvent(.approvalDecision(approvalID: approvalID, decision: decision), via: task)
-                delivered = true
-            } catch {
-                delivered = false
-            }
-        }
-
-        if !delivered {
-            do {
-                _ = try await apiClient.submitApproval(approvalID: approvalID, decision: decision)
-                delivered = true
-            } catch {
-                lastError = "Could not submit approval: \(error.localizedDescription)"
-                return
-            }
-        }
-
-        if delivered {
+        do {
+            _ = try await apiClient.submitApproval(approvalID: approvalID, decision: decision)
+        } catch let apiError as APIError where apiError.statusCode == 409 {
+            // Authoritative conflict: the approval was already resolved or cancelled on the Mac.
             eventClock += 1
             pendingApprovals.removeAll { $0.id == approvalID }
             approvalMessageIDs.removeValue(forKey: approvalID)
-            if decision == .approveSession {
-                pendingApprovals.removeAll()
-                approvalMessageIDs.removeAll()
-                onAutoApproveEnabled?()
-            }
-            updateToolCallStatusAfterDecision(approvalID: approvalID, decision: decision)
             onPendingApprovalsChanged?(!pendingApprovals.isEmpty)
-            lastError = nil
+            lastError = apiError.localizedDescription
+            await reloadHistory()
+            return false
+        } catch {
+            lastError = "Your decision didn’t reach your Mac. \(error.localizedDescription)"
+            return false
         }
+
+        eventClock += 1
+        pendingApprovals.removeAll { $0.id == approvalID }
+        approvalMessageIDs.removeValue(forKey: approvalID)
+        if decision == .approveSession {
+            // Turns on auto-approval for later file edits only after Mac HTTP 200 confirmation.
+            onAutoApproveEnabled?()
+        }
+        updateToolCallStatusAfterDecision(approvalID: approvalID, decision: decision)
+        onPendingApprovalsChanged?(!pendingApprovals.isEmpty)
+        lastError = nil
+        return true
     }
 
-    func answerQuestion(questionID: String, answer: String) async {
+    /// Submits a question answer via REST first for an authoritative HTTP 200/409
+    /// confirmation before clearing the pending question card (Astra #07).
+    @discardableResult
+    func answerQuestion(questionID: String, answer: String) async -> Bool {
         let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        guard !submittingQuestionIDs.contains(questionID) else { return }
+        guard !trimmed.isEmpty else { return false }
+        guard !submittingQuestionIDs.contains(questionID) else { return false }
         submittingQuestionIDs.insert(questionID)
         defer { submittingQuestionIDs.remove(questionID) }
 
-        var delivered = false
-
-        if connectionState.isConnected, let task = webSocketTask {
-            do {
-                try await sendEvent(.questionAnswer(questionID: questionID, answer: trimmed), via: task)
-                delivered = true
-            } catch {
-                delivered = false
-            }
-        }
-
-        if !delivered {
-            do {
-                _ = try await apiClient.submitQuestionAnswer(questionID: questionID, answer: trimmed)
-                delivered = true
-            } catch {
-                lastError = "Could not submit answer: \(error.localizedDescription)"
-                return
-            }
-        }
-
-        if delivered {
+        do {
+            _ = try await apiClient.submitQuestionAnswer(questionID: questionID, answer: trimmed)
+        } catch let apiError as APIError where apiError.statusCode == 409 {
+            // Authoritative conflict: the question was already answered or cancelled on the Mac.
             eventClock += 1
             pendingQuestions.removeAll { $0.id == questionID }
             questionMessageIDs.removeValue(forKey: questionID)
-            updateToolCallAfterQuestionAnswer(questionID: questionID, answer: trimmed)
             onPendingQuestionsChanged?(!pendingQuestions.isEmpty)
-            lastError = nil
+            lastError = apiError.localizedDescription
+            await reloadHistory()
+            return false
+        } catch {
+            lastError = "Your answer didn’t reach your Mac. \(error.localizedDescription)"
+            return false
         }
+
+        eventClock += 1
+        pendingQuestions.removeAll { $0.id == questionID }
+        questionMessageIDs.removeValue(forKey: questionID)
+        updateToolCallAfterQuestionAnswer(questionID: questionID, answer: trimmed)
+        onPendingQuestionsChanged?(!pendingQuestions.isEmpty)
+        lastError = nil
+        return true
+    }
+
+    private func sendEvent(_ event: ClientEvent) async throws {
+        if let task = webSocketTask {
+            try await sendEvent(event, via: task)
+            return
+        }
+        if let client = wormholeClient, let channelID = wormholeChannelID {
+            try await sendEvent(event, via: client, channelID: channelID)
+            return
+        }
+        throw APIError.networkError("Session transport is not connected.")
+    }
+
+    private func sendEvent(_ event: ClientEvent, via client: WormholeClient, channelID: String) async throws {
+        let data = try encoder.encode(event)
+        try await client.sendChannelEvent(channelID: channelID, payloadData: data)
     }
 
     private func sendEvent(_ event: ClientEvent, via task: URLSessionWebSocketTask) async throws {
@@ -984,16 +1252,17 @@ final class SessionSocket: ObservableObject {
             }
             streamRevision += 1
 
-        case let .turnCompleted(message):
+        case let .turnCompleted(message, outcome):
             // Treat turn_completed strictly as a message replacement; derive agentState from
             // authoritative `status` events and `SessionDetail.activeState` (H15).
             eventClock += 1
             upsertMessage(message)
-            onTurnCompleted?(message)
+            onTurnCompleted?(message, outcome)
             streamRevision += 1
 
         case let .error(message):
             lastError = message
+            onRunInterruptedOrFailed?()
             if let failedModel = activeLoadModelID {
                 activeLoadModelID = nil
                 modelLoadProgress = nil
@@ -1142,8 +1411,7 @@ final class SessionSocket: ObservableObject {
         let newStatus: ToolCallStatus = (decision == .reject) ? .rejected : .running
         for msgIdx in messages.indices {
             for callIdx in messages[msgIdx].toolCalls.indices {
-                if messages[msgIdx].toolCalls[callIdx].approvalID == approvalID ||
-                    (decision == .approveSession && messages[msgIdx].toolCalls[callIdx].status == .pendingApproval) {
+                if messages[msgIdx].toolCalls[callIdx].approvalID == approvalID {
                     messages[msgIdx].toolCalls[callIdx].status = newStatus
                 }
             }

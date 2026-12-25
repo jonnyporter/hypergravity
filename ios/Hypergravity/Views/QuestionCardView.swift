@@ -3,7 +3,8 @@ import SwiftUI
 struct QuestionCardView: View {
     let question: UserQuestion
     let isSubmitting: Bool
-    let onAnswer: (String) -> Void
+    /// Returns whether the answer was delivered. A typed reply stays put if it was not.
+    let onAnswer: (String) async -> Bool
 
     @State private var customReply: String = ""
 
@@ -13,35 +14,18 @@ struct QuestionCardView: View {
             .filter { !$0.isEmpty }
     }
 
-    private var shouldShowCustomInput: Bool {
-        question.allowCustom || usableOptions.isEmpty
+    private var trimmedReply: String {
+        customReply.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        let options = usableOptions
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(HGTheme.amberGoldSoft)
-                        .frame(width: 30, height: 30)
-                    Image(systemName: "questionmark.bubble.fill")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(HGTheme.amberGold)
-                        .shadow(color: HGTheme.amberGold.opacity(0.65), radius: 5)
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("AGENT QUESTION")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(HGTheme.amberGold)
-                        .tracking(0.8)
-                    Text("Reply to continue")
-                        .font(.caption2)
-                        .foregroundStyle(HGTheme.textSecondary)
-                }
-
+                Label("Needs your answer", systemImage: "questionmark.bubble.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(HGTheme.amberGold)
                 Spacer()
-
                 if isSubmitting {
                     ProgressView()
                         .controlSize(.small)
@@ -50,109 +34,116 @@ struct QuestionCardView: View {
             }
 
             Text(question.question)
-                .font(.system(size: 14.5, weight: .semibold))
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(HGTheme.textPrimary)
+                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if !usableOptions.isEmpty {
-                VStack(spacing: 7) {
-                    ForEach(Array(usableOptions.enumerated()), id: \.offset) { idx, option in
-                        Button {
-                            onAnswer(option)
-                        } label: {
-                            HStack(spacing: 9) {
-                                Text("\(idx + 1)")
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(HGTheme.amberGold)
-                                    .frame(width: 21, height: 21)
-                                    .background(HGTheme.amberGoldSoft)
-                                    .clipShape(Circle())
-
-                                Text(option)
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundStyle(HGTheme.textPrimary)
-                                    .multilineTextAlignment(.leading)
-
-                                Spacer(minLength: 4)
-
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(HGTheme.textTertiary)
-                            }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 9.5)
-                            .background(HGTheme.glassFillElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .stroke(HGTheme.specularBorderGradient, lineWidth: 0.9)
-                            )
+            if !options.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        QuestionOptionButton(title: option) {
+                            Task { _ = await onAnswer(option) }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(isSubmitting)
                     }
                 }
-            } else if !question.allowCustom {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(HGTheme.warning)
-                    Text("No selectable options were provided. Type a reply below to continue.")
-                        .font(.caption)
-                        .foregroundStyle(HGTheme.textSecondary)
-                }
+                .disabled(isSubmitting)
             }
 
-            if shouldShowCustomInput {
-                HStack(spacing: 8) {
+            if question.allowCustom || options.isEmpty {
+                HStack(alignment: .bottom, spacing: 8) {
                     TextField(
-                        usableOptions.isEmpty ? "Type a reply..." : "Or type a custom reply...",
-                        text: $customReply
+                        options.isEmpty ? "Type a reply" : "Or type your own",
+                        text: $customReply,
+                        axis: .vertical
                     )
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(HGTheme.textPrimary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 8)
-                        .background(HGTheme.codeBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(HGTheme.border, lineWidth: 1)
-                        )
-                        .submitLabel(.send)
-                        .onSubmit { submitCustom() }
+                    .font(.subheadline)
+                    .foregroundStyle(HGTheme.textPrimary)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
+                    .codeSurface(cornerRadius: 13)
 
                     Button {
                         submitCustom()
                     } label: {
-                        Image(systemName: "paperplane.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.black)
-                            .frame(width: 34, height: 34)
-                            .background(canSubmitCustom ? HGTheme.amberGold : HGTheme.surfaceElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        Image(systemName: "arrow.up")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(trimmedReply.isEmpty ? HGTheme.textTertiary : .black)
+                            .frame(width: 38, height: 38)
+                            .background(
+                                trimmedReply.isEmpty ? Color.white.opacity(0.07) : HGTheme.amberGold,
+                                in: Circle()
+                            )
                     }
-                    .disabled(!canSubmitCustom || isSubmitting)
+                    .buttonStyle(.plain)
+                    .disabled(trimmedReply.isEmpty || isSubmitting)
+                    .accessibilityLabel("Send reply")
                 }
             }
         }
-        .padding(14)
-        .cosmicGlassCard(
-            cornerRadius: 16,
-            elevated: true,
-            highlightColor: HGTheme.amberGold,
-            borderWidth: 1.35
-        )
-    }
-
-    private var canSubmitCustom: Bool {
-        !customReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        .padding(16)
+        .cosmicGlassCard(cornerRadius: 18, elevated: true, highlightColor: HGTheme.amberGold)
     }
 
     private func submitCustom() {
-        let trimmed = customReply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isSubmitting else { return }
-        customReply = ""
-        onAnswer(trimmed)
+        let reply = trimmedReply
+        guard !reply.isEmpty, !isSubmitting else { return }
+        Task {
+            if await onAnswer(reply) { customReply = "" }
+        }
+    }
+}
+
+private struct QuestionOptionButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(HGTheme.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(HGTheme.textTertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .buttonStyle(PressableCardStyle())
+    }
+}
+
+/// Shown above the composer when the question itself is further up the conversation.
+struct QuestionJumpBanner: View {
+    let question: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "questionmark.bubble.fill")
+                    .foregroundStyle(HGTheme.amberGold)
+                Text(question)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(HGTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Answer")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(HGTheme.amberGold)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .cosmicGlassCard(cornerRadius: 16, elevated: true, highlightColor: HGTheme.amberGold)
+        }
+        .buttonStyle(PressableCardStyle())
+        .accessibilityHint("Scrolls to the question")
     }
 }

@@ -104,13 +104,32 @@ final class StrictRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked
     }
 }
 
+enum SessionTransportTarget: Sendable {
+    case directWebSocket(URLRequest)
+    case wormhole(client: WormholeClient, authHeader: String)
+}
+
 actor APIClient {
+    private enum RouteCandidate {
+        case http(ActiveRoute, String)
+        case wormhole
+
+        var route: ActiveRoute {
+            switch self {
+            case let .http(route, _): return route
+            case .wormhole: return .wormhole
+            }
+        }
+    }
+
     private var config: ConnectionConfig
     private let session: URLSession
     private let redirectDelegate: StrictRedirectDelegate
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
     private var verifiedBaseURLs: Set<String> = []
+    private var wormholeClient: WormholeClient?
+    private var networkEpoch = 0
 
     init(config: ConnectionConfig) {
         self.config = config
@@ -128,15 +147,56 @@ actor APIClient {
         self.encoder = JSONEncoder()
     }
 
-    func updateConfig(_ newConfig: ConnectionConfig) {
+    deinit {
+        session.invalidateAndCancel()
+    }
+
+    func updateConfig(_ newConfig: ConnectionConfig) async {
         let identityChanged =
             config.serverID != newConfig.serverID ||
             config.normalizedLANURL != newConfig.normalizedLANURL ||
             config.normalizedTailscaleURL != newConfig.normalizedTailscaleURL ||
             config.token != newConfig.token
+        let wormholeChanged =
+            config.normalizedWormholeURL != newConfig.normalizedWormholeURL ||
+            config.wormholeRoomID != newConfig.wormholeRoomID ||
+            config.wormholeKey != newConfig.wormholeKey
+
         self.config = newConfig
         if identityChanged {
             verifiedBaseURLs.removeAll()
+        }
+        if wormholeChanged {
+            if let existing = wormholeClient {
+                wormholeClient = nil
+                await existing.disconnect()
+            }
+        } else if let existing = wormholeClient {
+            await existing.setExpectedServerID(newConfig.serverID)
+        }
+    }
+
+    func setActiveRoute(_ route: ActiveRoute) {
+        config.activeRoute = route
+    }
+
+    func disconnectWormhole() async {
+        if let existing = wormholeClient {
+            wormholeClient = nil
+            await existing.disconnect()
+        }
+    }
+
+    /// Forgets which hosts passed identity verification. Private addresses are reused from one
+    /// network to the next, so a host verified at home may be a stranger's device elsewhere.
+    /// Call this whenever the network may have changed, so that `/health` is checked again
+    /// before the bearer token is sent.
+    func invalidateVerifiedRoutes() async {
+        networkEpoch += 1
+        verifiedBaseURLs.removeAll()
+        if let existing = wormholeClient {
+            await existing.invalidateVerification()
+            await existing.resetConnection()
         }
     }
 
@@ -154,46 +214,106 @@ actor APIClient {
 
     // MARK: - Route Probing & Server Identity Verification
 
+    private func getOrCreateWormholeClient() throws -> WormholeClient {
+        if let existing = wormholeClient {
+            return existing
+        }
+        guard let url = config.normalizedWormholeURL,
+              let roomID = config.wormholeRoomID,
+              let key = config.wormholeKey else {
+            throw APIError.notConfigured
+        }
+        let client = try WormholeClient(
+            relayBaseURL: url,
+            roomID: roomID,
+            masterKeyB64: key,
+            expectedServerID: config.serverID
+        )
+        wormholeClient = client
+        return client
+    }
+
+    /// Route probe order: Direct LAN -> Tailscale -> Wormhole E2EE.
+    /// Every route verifies `/health` (`app == "Hypergravity"` + `serverID` match) before sending Bearer credentials.
     func probeFastestRoute(timeout: TimeInterval = 3.0) async throws -> (ActiveRoute, HealthResponse) {
         let lan = config.normalizedLANURL
         let ts = config.normalizedTailscaleURL ?? ""
+        let hasWormhole = config.hasValidWormhole
 
-        var candidates: [(ActiveRoute, String)] = []
-        if !lan.isEmpty { candidates.append((.lan, lan)) }
-        if !ts.isEmpty { candidates.append((.tailscale, ts)) }
-
-        guard !candidates.isEmpty else {
+        guard !lan.isEmpty || !ts.isEmpty || hasWormhole else {
             throw APIError.notConfigured
         }
 
-        if candidates.count == 1 {
-            let (route, url) = candidates[0]
-            let health = try await verifyRoute(baseURL: url, timeout: timeout)
-            config.activeRoute = route
-            return (route, health)
+        var failures: [Error] = []
+
+        // 1. Direct LAN
+        if !lan.isEmpty {
+            let lanTimeout = (!ts.isEmpty || hasWormhole) ? min(timeout, 1.8) : timeout
+            do {
+                let health = try await verifyRoute(baseURL: lan, timeout: lanTimeout)
+                config.activeRoute = .lan
+                return (.lan, health)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failures.append(error)
+            }
         }
 
-        return try await withThrowingTaskGroup(of: (ActiveRoute, HealthResponse).self) { group in
-            for (route, url) in candidates {
-                group.addTask {
-                    let health = try await self.verifyRoute(baseURL: url, timeout: timeout)
-                    return (route, health)
-                }
+        // 2. Tailscale
+        if !ts.isEmpty {
+            let tsTimeout = hasWormhole ? min(timeout, 2.0) : timeout
+            do {
+                let health = try await verifyRoute(baseURL: ts, timeout: tsTimeout)
+                config.activeRoute = .tailscale
+                return (.tailscale, health)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failures.append(error)
             }
-
-            var lastError: Error = APIError.networkError("No verified Hypergravity server endpoints responded.")
-            while let result = await group.nextResult() {
-                switch result {
-                case let .success(winner):
-                    group.cancelAll()
-                    self.config.activeRoute = winner.0
-                    return winner
-                case let .failure(error):
-                    lastError = error
-                }
-            }
-            throw lastError
         }
+
+        // 3. Wormhole E2EE
+        if hasWormhole {
+            let whTimeout = max(timeout, 6.0)
+            do {
+                let health = try await verifyWormholeRoute(timeout: whTimeout)
+                config.activeRoute = .wormhole
+                return (.wormhole, health)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failures.append(error)
+            }
+        }
+
+        try Task.checkCancellation()
+        // Prefer a transport failure over a LAN identity mismatch (e.g., on someone else's Wi-Fi).
+        let transportFailure = failures.first { error in
+            if case .networkError? = error as? APIError { return true }
+            return false
+        }
+        throw transportFailure
+            ?? failures.last
+            ?? APIError.networkError("No verified Hypergravity server endpoints responded.")
+    }
+
+    /// Probes `/health` over the E2EE Wormhole tunnel without sending Bearer credentials
+    /// and validates that the remote host is a Hypergravity server matching `serverID`.
+    func verifyWormholeRoute(timeout: TimeInterval = 6.0) async throws -> HealthResponse {
+        let client = try getOrCreateWormholeClient()
+        let epoch = networkEpoch
+
+        let health = try await client.verifyHealth(
+            expectedServerID: config.serverID,
+            timeout: timeout
+        )
+        guard epoch == networkEpoch else {
+            await client.invalidateVerification()
+            throw APIError.networkError("The network changed while connecting.")
+        }
+        return health
     }
 
     /// Probes `/health` without sending credentials and validates that the host is
@@ -202,7 +322,12 @@ actor APIClient {
         guard let normalized = ConnectionConfig.validatedBaseURL(baseURL) else {
             throw APIError.invalidURL(baseURL)
         }
+        let epoch = networkEpoch
         let health = try await healthCheck(baseURL: normalized, timeout: timeout)
+        guard epoch == networkEpoch else {
+            // This answer came from the previous network, so it proves nothing about this one.
+            throw APIError.networkError("The network changed while connecting.")
+        }
 
         if let expectedID = config.serverID, !expectedID.isEmpty {
             guard let actualID = health.serverID, actualID == expectedID else {
@@ -319,31 +444,159 @@ actor APIClient {
         return buildWebSocketURL(baseURL: base, sessionID: sessionID)
     }
 
-    /// Ensures the active route passes Hypergravity identity verification before
-    /// constructing an authenticated WebSocket URLRequest (C02 + H01).
-    func verifiedWebSocketRequest(sessionID: String, timeout: TimeInterval = 3.5) async throws -> URLRequest {
+    /// Returns configured session routes in failover order: LAN -> Tailscale -> Wormhole
+    /// (putting an already-verified active route first on initial connect so LTE/Tailscale sessions
+    /// connect immediately without waiting on LAN timeout, while still trying every route once on failover).
+    func sessionFailoverRoutes(preferStandardOrder: Bool = false) async -> [ActiveRoute] {
+        let lan = config.normalizedLANURL
+        let ts = config.normalizedTailscaleURL ?? ""
+        let hasWH = config.hasValidWormhole
+
+        var standard: [ActiveRoute] = []
+        if !lan.isEmpty { standard.append(.lan) }
+        if !ts.isEmpty { standard.append(.tailscale) }
+        if hasWH { standard.append(.wormhole) }
+
+        if preferStandardOrder {
+            return standard
+        }
+
+        let preferred = config.activeRoute
+        let preferredVerified: Bool
+        switch preferred {
+        case .lan:
+            preferredVerified = !lan.isEmpty && verifiedBaseURLs.contains(lan)
+        case .tailscale:
+            preferredVerified = !ts.isEmpty && verifiedBaseURLs.contains(ts)
+        case .wormhole:
+            if hasWH, let client = wormholeClient {
+                preferredVerified = await client.isVerifiedForCurrentGeneration(expectedServerID: config.serverID)
+            } else {
+                preferredVerified = false
+            }
+        }
+
+        if preferredVerified, standard.contains(preferred) {
+            return [preferred] + standard.filter { $0 != preferred }
+        }
+        return standard
+    }
+
+    /// Verifies and prepares a single session transport route (LAN, Tailscale, or Wormhole).
+    func prepareSessionTransport(
+        for route: ActiveRoute,
+        sessionID: String,
+        timeout: TimeInterval = 3.5
+    ) async throws -> SessionTransportTarget? {
         guard !config.token.isEmpty else {
             throw APIError.notConfigured
         }
 
-        let baseURL: String
-        if let preferred = config.preferredBaseURL, verifiedBaseURLs.contains(preferred) {
-            baseURL = preferred
-        } else {
-            _ = try await probeFastestRoute(timeout: timeout)
-            guard let preferred = config.preferredBaseURL else {
-                throw APIError.notConfigured
+        switch route {
+        case .lan:
+            let baseURL = config.normalizedLANURL
+            guard !baseURL.isEmpty else { return nil }
+            if !verifiedBaseURLs.contains(baseURL) {
+                _ = try await verifyRoute(baseURL: baseURL, timeout: min(timeout, 2.2))
             }
-            baseURL = preferred
+            guard let url = buildWebSocketURL(baseURL: baseURL, sessionID: sessionID) else {
+                throw APIError.invalidURL("\(baseURL)/ws/sessions/\(sessionID)")
+            }
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+            return .directWebSocket(request)
+
+        case .tailscale:
+            guard let baseURL = config.normalizedTailscaleURL, !baseURL.isEmpty else { return nil }
+            if !verifiedBaseURLs.contains(baseURL) {
+                _ = try await verifyRoute(baseURL: baseURL, timeout: min(timeout, 2.5))
+            }
+            guard let url = buildWebSocketURL(baseURL: baseURL, sessionID: sessionID) else {
+                throw APIError.invalidURL("\(baseURL)/ws/sessions/\(sessionID)")
+            }
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+            return .directWebSocket(request)
+
+        case .wormhole:
+            guard config.hasValidWormhole else { return nil }
+            let client = try getOrCreateWormholeClient()
+            if !(await client.isVerifiedForCurrentGeneration(expectedServerID: config.serverID)) {
+                _ = try await verifyWormholeRoute(timeout: max(timeout, 6.0))
+            }
+            return .wormhole(client: client, authHeader: "Bearer \(config.token)")
+        }
+    }
+
+    /// Ensures the active route passes Hypergravity identity verification before
+    /// constructing an authenticated session transport (direct WebSocket or Wormhole E2EE channel).
+    func preparedSessionTransport(
+        sessionID: String,
+        timeout: TimeInterval = 3.5
+    ) async throws -> SessionTransportTarget {
+        guard !config.token.isEmpty else {
+            throw APIError.notConfigured
         }
 
+        // Fast path if active route is already verified on its current generation
+        switch config.activeRoute {
+        case .wormhole:
+            if config.hasValidWormhole,
+               let client = try? getOrCreateWormholeClient(),
+               await client.isVerifiedForCurrentGeneration(expectedServerID: config.serverID) {
+                return .wormhole(client: client, authHeader: "Bearer \(config.token)")
+            }
+        case .lan, .tailscale:
+            if let preferred = config.preferredBaseURL, verifiedBaseURLs.contains(preferred) {
+                guard let url = buildWebSocketURL(baseURL: preferred, sessionID: sessionID) else {
+                    throw APIError.invalidURL("\(preferred)/ws/sessions/\(sessionID)")
+                }
+                var request = URLRequest(url: url)
+                request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+                return .directWebSocket(request)
+            }
+        }
+
+        let (route, _) = try await probeFastestRoute(timeout: timeout)
+        if route == .wormhole {
+            let client = try getOrCreateWormholeClient()
+            return .wormhole(client: client, authHeader: "Bearer \(config.token)")
+        }
+
+        guard let baseURL = config.preferredBaseURL else {
+            throw APIError.notConfigured
+        }
         guard let url = buildWebSocketURL(baseURL: baseURL, sessionID: sessionID) else {
             throw APIError.invalidURL("\(baseURL)/ws/sessions/\(sessionID)")
         }
-
         var request = URLRequest(url: url)
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
-        return request
+        return .directWebSocket(request)
+    }
+
+    /// Attempts verified failover to Wormhole E2EE when a direct LAN/Tailscale WebSocket fails.
+    func wormholeFallbackTransport(timeout: TimeInterval = 6.0) async throws -> (WormholeClient, String)? {
+        guard !config.token.isEmpty, config.hasValidWormhole else {
+            return nil
+        }
+        let client = try getOrCreateWormholeClient()
+        if !(await client.isVerifiedForCurrentGeneration(expectedServerID: config.serverID)) {
+            _ = try await verifyWormholeRoute(timeout: timeout)
+        }
+        config.activeRoute = .wormhole
+        return (client, "Bearer \(config.token)")
+    }
+
+    /// Ensures the active route passes Hypergravity identity verification before
+    /// constructing an authenticated WebSocket URLRequest (C02 + H01).
+    func verifiedWebSocketRequest(sessionID: String, timeout: TimeInterval = 3.5) async throws -> URLRequest {
+        let target = try await preparedSessionTransport(sessionID: sessionID, timeout: timeout)
+        switch target {
+        case let .directWebSocket(request):
+            return request
+        case .wormhole:
+            throw APIError.networkError("Active route uses Wormhole E2EE tunnel.")
+        }
     }
 
     func bearerToken() -> String {
@@ -367,19 +620,55 @@ actor APIClient {
 
     // MARK: - Core Transport with Verified Routes & Safe-Method-Only Failover
 
-    private func orderedRoutes() -> [(ActiveRoute, String)] {
+    private func orderedRoutes() -> [RouteCandidate] {
         let lan = config.normalizedLANURL
         let ts = config.normalizedTailscaleURL ?? ""
-        var list: [(ActiveRoute, String)] = []
+        let hasWH = config.hasValidWormhole
+
+        var list: [RouteCandidate] = []
         switch config.activeRoute {
         case .lan:
-            if !lan.isEmpty { list.append((.lan, lan)) }
-            if !ts.isEmpty { list.append((.tailscale, ts)) }
+            if !lan.isEmpty { list.append(.http(.lan, lan)) }
+            if !ts.isEmpty { list.append(.http(.tailscale, ts)) }
+            if hasWH { list.append(.wormhole) }
         case .tailscale:
-            if !ts.isEmpty { list.append((.tailscale, ts)) }
-            if !lan.isEmpty { list.append((.lan, lan)) }
+            if !ts.isEmpty { list.append(.http(.tailscale, ts)) }
+            if !lan.isEmpty { list.append(.http(.lan, lan)) }
+            if hasWH { list.append(.wormhole) }
+        case .wormhole:
+            if hasWH { list.append(.wormhole) }
+            if !lan.isEmpty { list.append(.http(.lan, lan)) }
+            if !ts.isEmpty { list.append(.http(.tailscale, ts)) }
         }
         return list
+    }
+
+    private func isCandidateVerified(_ candidate: RouteCandidate) async -> Bool {
+        switch candidate {
+        case let .http(_, baseURL):
+            return verifiedBaseURLs.contains(baseURL)
+        case .wormhole:
+            guard let client = wormholeClient else { return false }
+            return await client.isVerifiedForCurrentGeneration(expectedServerID: config.serverID)
+        }
+    }
+
+    private func invalidateCandidate(_ candidate: RouteCandidate) async {
+        switch candidate {
+        case let .http(_, baseURL):
+            verifiedBaseURLs.remove(baseURL)
+        case .wormhole:
+            await wormholeClient?.invalidateVerification()
+        }
+    }
+
+    private func verifyCandidate(_ candidate: RouteCandidate, timeout: TimeInterval) async throws {
+        switch candidate {
+        case let .http(_, baseURL):
+            _ = try await verifyRoute(baseURL: baseURL, timeout: timeout)
+        case .wormhole:
+            _ = try await verifyWormholeRoute(timeout: max(timeout, 6.0))
+        }
     }
 
     private func send<Response: Decodable>(
@@ -419,19 +708,19 @@ actor APIClient {
         if !isSafeRead {
             // Mutations (POST/PATCH/DELETE): verify a single route before sending,
             // and NEVER retry the mutation across routes after transmission (M03).
-            let targetRoute: (ActiveRoute, String)
-            if let first = routes.first, verifiedBaseURLs.contains(first.1) {
-                targetRoute = first
+            let targetCandidate: RouteCandidate
+            if let first = routes.first, await isCandidateVerified(first) {
+                targetCandidate = first
             } else {
                 let (verifiedRoute, _) = try await probeFastestRoute(timeout: min(timeout, 3.5))
-                guard let resolved = orderedRoutes().first(where: { $0.0 == verifiedRoute }) else {
+                guard let resolved = orderedRoutes().first(where: { $0.route == verifiedRoute }) else {
                     throw APIError.notConfigured
                 }
-                targetRoute = resolved
+                targetCandidate = resolved
             }
 
-            return try await executeSingle(
-                baseURL: targetRoute.1,
+            return try await executeCandidate(
+                targetCandidate,
                 method: method,
                 path: path,
                 queryItems: queryItems,
@@ -440,43 +729,58 @@ actor APIClient {
             )
         }
 
-        // Safe reads (GET/HEAD): verify each candidate route before sending credentials,
-        // and allow failover to the alternate route on transport or untrusted-host errors.
+        // Safe reads (GET/HEAD): separate unauthenticated /health probe errors from
+        // verified application endpoint errors so a 404 on a stranger's LAN IP never halts failover.
         var lastError: Error = APIError.networkError("No reachable route.")
 
-        for (index, (route, baseURL)) in routes.enumerated() {
-            do {
-                if !verifiedBaseURLs.contains(baseURL) {
-                    _ = try await verifyRoute(baseURL: baseURL, timeout: min(timeout, 3.5))
+        for (index, candidate) in routes.enumerated() {
+            if !(await isCandidateVerified(candidate)) {
+                do {
+                    try await verifyCandidate(candidate, timeout: min(timeout, 3.5))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    lastError = error
+                    await invalidateCandidate(candidate)
+                    if index < routes.count - 1 {
+                        continue
+                    }
+                    throw (error as? APIError) ?? APIError.networkError(error.localizedDescription)
                 }
-                let result: Response = try await executeSingle(
-                    baseURL: baseURL,
+            }
+
+            do {
+                let result: Response = try await executeCandidate(
+                    candidate,
                     method: method,
                     path: path,
                     queryItems: queryItems,
                     bodyData: bodyData,
                     timeout: timeout
                 )
-                if config.activeRoute != route {
-                    config.activeRoute = route
+                if config.activeRoute != candidate.route {
+                    config.activeRoute = candidate.route
                 }
                 return result
+            } catch is CancellationError {
+                throw CancellationError()
             } catch let error as APIError {
                 lastError = error
                 switch error {
                 case .networkError, .untrustedServer:
                     if index < routes.count - 1 {
-                        verifiedBaseURLs.remove(baseURL)
+                        await invalidateCandidate(candidate)
                         continue
                     }
                     throw error
                 default:
+                    // Terminal errors from the verified application endpoint (401/403/404/etc.)
                     throw error
                 }
             } catch {
                 lastError = error
                 if index < routes.count - 1 {
-                    verifiedBaseURLs.remove(baseURL)
+                    await invalidateCandidate(candidate)
                     continue
                 }
                 throw APIError.networkError(error.localizedDescription)
@@ -484,6 +788,99 @@ actor APIClient {
         }
 
         throw lastError
+    }
+
+    private func executeCandidate<Response: Decodable>(
+        _ candidate: RouteCandidate,
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem],
+        bodyData: Data?,
+        timeout: TimeInterval
+    ) async throws -> Response {
+        switch candidate {
+        case let .http(_, baseURL):
+            return try await executeSingle(
+                baseURL: baseURL,
+                method: method,
+                path: path,
+                queryItems: queryItems,
+                bodyData: bodyData,
+                timeout: timeout
+            )
+        case .wormhole:
+            return try await executeSingleViaWormhole(
+                method: method,
+                path: path,
+                queryItems: queryItems,
+                bodyData: bodyData,
+                timeout: timeout
+            )
+        }
+    }
+
+    private func executeSingleViaWormhole<Response: Decodable>(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem],
+        bodyData: Data?,
+        timeout: TimeInterval
+    ) async throws -> Response {
+        let client = try getOrCreateWormholeClient()
+
+        var components = URLComponents()
+        components.path = path
+        if !queryItems.isEmpty {
+            components.queryItems = queryItems
+            if let encodedQuery = components.percentEncodedQuery {
+                components.percentEncodedQuery = encodedQuery.replacingOccurrences(of: "+", with: "%2B")
+            }
+        }
+        guard let relativePath = components.string, relativePath.hasPrefix("/") else {
+            throw APIError.invalidURL(path)
+        }
+
+        var headers: [String: String] = [
+            "Authorization": "Bearer \(config.token)",
+            "Accept": "application/json"
+        ]
+        if bodyData != nil {
+            headers["Content-Type"] = "application/json"
+        }
+
+        let result = try await client.performHTTP(
+            method: method,
+            path: relativePath,
+            headers: headers,
+            body: bodyData,
+            timeout: max(timeout, 12.0)
+        )
+
+        if (300...399).contains(result.statusCode) {
+            await client.invalidateVerification()
+            throw APIError.untrustedServer("Server attempted a redirect (\(result.statusCode)), which was blocked.")
+        }
+
+        if result.statusCode == 401 {
+            throw APIError.unauthorized
+        }
+
+        if result.statusCode == 403 {
+            throw APIError.forbidden(extractErrorMessage(from: result.body))
+        }
+
+        guard (200...299).contains(result.statusCode) else {
+            throw APIError.serverError(
+                statusCode: result.statusCode,
+                message: extractErrorMessage(from: result.body)
+            )
+        }
+
+        do {
+            return try decoder.decode(Response.self, from: result.body)
+        } catch {
+            throw APIError.decodingError(error.localizedDescription)
+        }
     }
 
     private func executeSingle<Response: Decodable>(
@@ -550,10 +947,17 @@ actor APIClient {
         }
     }
 
+    /// Cancellation stays a `CancellationError`. It is something this app did, not a connection
+    /// failure, so it must never reach the user or trigger failover.
     private func performData(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do {
             return try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let urlError as URLError {
+            if urlError.code == .cancelled || Task.isCancelled {
+                throw CancellationError()
+            }
             throw APIError.networkError(urlError.localizedDescription)
         } catch {
             throw APIError.networkError(error.localizedDescription)

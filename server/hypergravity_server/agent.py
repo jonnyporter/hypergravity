@@ -740,12 +740,17 @@ class AgentRunner:
             except asyncio.CancelledError:
                 pass
 
+        async def _set_load_status(state: str, detail: str) -> None:
+            # A turn that is in progress owns the session state. Announcing "idle" when a
+            # load ends would make clients drop that turn's pending approvals and questions.
+            if self.is_running(session_id):
+                return
+            await self._set_status_and_broadcast(session_id, state, detail)
+
         async def _do_load() -> None:
             try:
-                await self._set_status_and_broadcast(
-                    session_id,
-                    "loading_model",
-                    f"Loading {validated.model_id}...",
+                await _set_load_status(
+                    "loading_model", f"Loading {validated.model_id}..."
                 )
 
                 async def _on_progress(progress: float, detail: str) -> None:
@@ -770,18 +775,14 @@ class AgentRunner:
                     model_id=validated.model_id,
                     context_length=validated.context_length,
                 )
-                await self._set_status_and_broadcast(
-                    session_id,
-                    "idle",
-                    f"Loaded {validated.model_id}",
-                )
+                await _set_load_status("idle", f"Loaded {validated.model_id}")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 await self.broadcaster.broadcast(
                     session_id, {"type": "error", "message": str(exc)}
                 )
-                await self._set_status_and_broadcast(session_id, "idle", "")
+                await _set_load_status("idle", "")
 
         task = asyncio.create_task(_do_load(), name=f"hg-load-{session_id}")
         self._load_tasks[session_id] = task
@@ -1347,6 +1348,7 @@ class AgentRunner:
                         {
                             "type": "turn_completed",
                             "message": assistant_msg.model_dump(),
+                            "outcome": "stopped",
                         },
                     )
                     current_assistant = None
@@ -1374,6 +1376,7 @@ class AgentRunner:
                         {
                             "type": "turn_completed",
                             "message": assistant_msg.model_dump(),
+                            "outcome": "completed",
                         },
                     )
                     current_assistant = None
@@ -1414,6 +1417,7 @@ class AgentRunner:
                 ]
                 await self.db.update_message(assistant_msg)
 
+                any_tool_interrupted = False
                 for idx, tc in enumerate(assistant_msg.tool_calls):
                     tool_interrupted, _ = await self._run_cancellable_step(
                         session_id,
@@ -1426,6 +1430,7 @@ class AgentRunner:
                         ),
                     )
                     if tool_interrupted:
+                        any_tool_interrupted = True
                         if tc.status in ("pending_approval", "waiting_answer", "running"):
                             tc.status = "rejected"
                             tc.output = "Interrupted by user steering."
@@ -1457,6 +1462,7 @@ class AgentRunner:
                     {
                         "type": "turn_completed",
                         "message": assistant_msg.model_dump(),
+                        "outcome": "stopped" if any_tool_interrupted else "completed",
                     },
                 )
                 current_assistant = None
@@ -1526,12 +1532,21 @@ class AgentRunner:
                     {
                         "type": "turn_completed",
                         "message": current_assistant.model_dump(),
+                        "outcome": "stopped",
                     },
                 )
             raise
         except Exception as exc:
             if current_assistant is not None:
                 await self.db.update_message(current_assistant)
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "turn_completed",
+                        "message": current_assistant.model_dump(),
+                        "outcome": "error",
+                    },
+                )
             async with rt.lock:
                 if rt.active_run_id == run_id:
                     rt.active_run_id = None

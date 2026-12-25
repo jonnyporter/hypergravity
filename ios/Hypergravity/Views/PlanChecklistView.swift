@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// What the agent is doing now and how far through its plan it is. Collapsed to one line
+/// until tapped, so the conversation keeps the space.
 struct PlanChecklistView: View {
     let focus: String?
     let steps: [PlanStep]
@@ -11,154 +13,176 @@ struct PlanChecklistView: View {
         steps.filter { $0.status == .done }.count
     }
 
-    private var activeStep: PlanStep? {
-        steps.first(where: { $0.status == .inProgress })
-    }
-
-    private var summaryText: String {
-        let stepPrefix = steps.isEmpty ? nil : "\(completedCount)/\(steps.count) steps"
-        let activeLabel: String? = {
-            if let focus, !focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return focus
-            }
-            return activeStep?.title
-        }()
-
-        switch (stepPrefix, activeLabel) {
-        case let (prefix?, label?):
-            return "\(prefix) · \(label)"
-        case let (prefix?, nil):
-            return "\(prefix) completed"
-        case let (nil, label?):
-            return label
-        case (nil, nil):
-            return ""
+    private var headline: String {
+        if let focus, !focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return focus
         }
+        if let active = steps.first(where: { $0.status == .inProgress }) {
+            return active.title
+        }
+        return completedCount == steps.count ? "Plan complete" : "Plan"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                guard !steps.isEmpty else { return }
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    isExpanded.toggle()
-                }
+                withAnimation(.snappy(duration: 0.25)) { isExpanded.toggle() }
             } label: {
-                HStack(spacing: 8) {
-                    if isAgentActive || activeStep != nil {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(HGTheme.cyan)
-                    } else if !steps.isEmpty && completedCount == steps.count {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(HGTheme.success)
-                    } else {
-                        Image(systemName: "list.bullet.clipboard")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(HGTheme.cyan)
-                    }
+                HStack(spacing: 12) {
+                    PlanProgressRing(
+                        completed: completedCount,
+                        total: steps.count,
+                        isActive: isAgentActive
+                    )
 
-                    Text(summaryText)
-                        .font(.system(size: 12, weight: .semibold))
+                    Text(headline)
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(HGTheme.textPrimary)
-                        .lineLimit(1)
+                        .lineLimit(isExpanded ? 3 : 1)
+                        .multilineTextAlignment(.leading)
+                        .contentTransition(.opacity)
 
                     Spacer(minLength: 6)
 
                     if !steps.isEmpty {
-                        miniProgressBar
-                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
+                        Text("\(completedCount) of \(steps.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(HGTheme.textSecondary)
+                            .contentTransition(.numericText())
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(HGTheme.textTertiary)
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(steps.isEmpty)
 
             if isExpanded && !steps.isEmpty {
-                Divider()
-                    .overlay(HGTheme.border)
-
-                VStack(alignment: .leading, spacing: 7) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                        HStack(alignment: .top, spacing: 8) {
-                            stepIcon(for: step.status)
-                                .frame(width: 15, height: 15)
-                                .padding(.top, 1)
-
-                            Text(step.title)
-                                .font(.system(size: 12.5, weight: step.status == .inProgress ? .semibold : .regular))
-                                .foregroundStyle(stepTextColor(for: step.status))
-                                .strikethrough(step.status == .skipped, color: HGTheme.textTertiary)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(HGTheme.codeBackground.opacity(0.65))
+                PlanStepList(steps: steps)
+                    .transition(.opacity)
             }
         }
-        .background(HGTheme.glassFillElevated)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(HGTheme.specularBorderGradient)
-                .frame(height: 0.75)
+        .cosmicGlassCard(cornerRadius: 16, elevated: true)
+        .animation(.snappy(duration: 0.25), value: completedCount)
+    }
+}
+
+private struct PlanProgressRing: View {
+    let completed: Int
+    let total: Int
+    let isActive: Bool
+
+    private var fraction: Double {
+        total == 0 ? 0 : Double(completed) / Double(total)
+    }
+
+    var body: some View {
+        ZStack {
+            if total == 0 {
+                if isActive {
+                    ProgressView().controlSize(.mini).tint(HGTheme.cyan)
+                } else {
+                    Image(systemName: "scope").font(.caption).foregroundStyle(HGTheme.textSecondary)
+                }
+            } else if completed == total {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(HGTheme.success)
+            } else {
+                Circle().stroke(.white.opacity(0.12), lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(HGTheme.cyan, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+        }
+        .frame(width: 17, height: 17)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct PlanStepList: View {
+    let steps: [PlanStep]
+
+    @State private var contentHeight: CGFloat = 0
+
+    var body: some View {
+        // Long plans scroll inside the card, so the conversation always stays visible.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                // Steps have no identity beyond their position in the plan.
+                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                    PlanStepRow(step: step)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 2)
+            .padding(.bottom, 14)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { contentHeight = proxy.size.height }
+                        .onChange(of: proxy.size.height) { _, height in contentHeight = height }
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(max(contentHeight, 1), 240))
+    }
+}
+
+private struct PlanStepRow: View {
+    let step: PlanStep
+
+    private var icon: (name: String, color: Color) {
+        switch step.status {
+        case .done: return ("checkmark.circle.fill", HGTheme.success)
+        case .inProgress: return ("circle.dotted.circle", HGTheme.cyan)
+        case .failed: return ("xmark.circle.fill", HGTheme.danger)
+        case .skipped: return ("minus.circle", HGTheme.textTertiary)
+        case .pending: return ("circle", HGTheme.textTertiary)
         }
     }
 
-    private var miniProgressBar: some View {
-        let ratio = steps.isEmpty ? 0 : Double(completedCount) / Double(steps.count)
-        return ZStack(alignment: .leading) {
-            Capsule()
-                .fill(Color.white.opacity(0.08))
-            Capsule()
-                .fill(HGTheme.progressGradient)
-                .frame(width: max(ratio > 0 ? 4 : 0, 36 * ratio))
-                .shadow(color: HGTheme.cyan.opacity(0.55), radius: 3)
-        }
-        .frame(width: 36, height: 4.5)
-    }
-
-    @ViewBuilder
-    private func stepIcon(for status: PlanStepStatus) -> some View {
-        switch status {
-        case .done:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 13))
-                .foregroundStyle(HGTheme.success)
-        case .inProgress:
-            ProgressView()
-                .controlSize(.mini)
-                .tint(HGTheme.cyan)
-        case .failed:
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 13))
-                .foregroundStyle(HGTheme.danger)
-        case .skipped:
-            Image(systemName: "minus.circle")
-                .font(.system(size: 13))
-                .foregroundStyle(HGTheme.textTertiary)
-        case .pending:
-            Image(systemName: "circle")
-                .font(.system(size: 12))
-                .foregroundStyle(HGTheme.textTertiary)
-        }
-    }
-
-    private func stepTextColor(for status: PlanStepStatus) -> Color {
-        switch status {
-        case .done: return HGTheme.textSecondary
+    private var textColor: Color {
+        switch step.status {
         case .inProgress: return HGTheme.textPrimary
         case .failed: return HGTheme.danger
+        case .done, .pending: return HGTheme.textSecondary
         case .skipped: return HGTheme.textTertiary
-        case .pending: return HGTheme.textSecondary
         }
+    }
+
+    private var statusName: String {
+        switch step.status {
+        case .done: return "Done"
+        case .inProgress: return "In progress"
+        case .failed: return "Failed"
+        case .skipped: return "Skipped"
+        case .pending: return "Not started"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon.name)
+                .font(.footnote)
+                .foregroundStyle(icon.color)
+                .frame(width: 17)
+                .accessibilityHidden(true)
+            Text(step.title)
+                .font(.footnote.weight(step.status == .inProgress ? .semibold : .regular))
+                .foregroundStyle(textColor)
+                .strikethrough(step.status == .skipped)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(statusName)
     }
 }

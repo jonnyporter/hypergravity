@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ModelSettingsSheet: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var tipJar: TipJarManager
     @Environment(\.dismiss) private var dismiss
 
     @Binding var session: SessionSummary?
@@ -26,6 +27,7 @@ struct ModelSettingsSheet: View {
     @State private var statusMessage: String?
     @State private var errorMessage: String?
     @State private var showAutoModeConfirmation: Bool = false
+    @State private var showTipJar: Bool = false
 
     private var filteredModels: [ModelInfo] {
         appState.models.filter { model in
@@ -69,6 +71,8 @@ struct ModelSettingsSheet: View {
                     if let onOpenPairing {
                         connectionSection(onOpenPairing: onOpenPairing)
                     }
+
+                    supportSection
 
                     if let statusMessage {
                         Section {
@@ -123,6 +127,10 @@ struct ModelSettingsSheet: View {
             } message: {
                 Text("In Auto mode, Hypergravity runs shell commands and edits files on your Mac without per-action confirmation.")
             }
+            .sheet(isPresented: $showTipJar) {
+                TipJarSheet()
+                    .environmentObject(tipJar)
+            }
         }
     }
 
@@ -142,7 +150,8 @@ struct ModelSettingsSheet: View {
                     mode: memoryHeaderBlackHoleMode,
                     size: 42,
                     interactive: false,
-                    showStarfield: false
+                    showStarfield: false,
+                    isOccluded: showTipJar
                 )
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -463,6 +472,7 @@ struct ModelSettingsSheet: View {
     private func connectionSection(onOpenPairing: @escaping () -> Void) -> some View {
         Section {
             if let cfg = appState.connectionConfig {
+                let isWormhole = cfg.activeRoute == .wormhole
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(cfg.macName)
@@ -471,15 +481,37 @@ struct ModelSettingsSheet: View {
                         Text(cfg.preferredBaseURL ?? "")
                             .font(.system(size: 11.5, design: .monospaced))
                             .foregroundStyle(HGTheme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                     Spacer()
                     StatusPill(
-                        text: cfg.activeRoute.displayName,
+                        text: isWormhole ? "Wormhole E2EE" : cfg.activeRoute.displayName,
                         systemImage: cfg.activeRoute.systemImage,
-                        tint: appState.isConnected ? HGTheme.success : HGTheme.warning
+                        tint: appState.isConnected
+                            ? (isWormhole ? HGTheme.cyan : HGTheme.success)
+                            : HGTheme.warning
                     )
                 }
                 .listRowBackground(HGTheme.glassFill)
+
+                if cfg.hasValidWormhole || appState.serverStatus?.wormholeURL != nil {
+                    HStack(spacing: 8) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.caption)
+                            .foregroundStyle(HGTheme.cyan)
+                        Text("Wormhole LTE Relay")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(HGTheme.textSecondary)
+                        Spacer()
+                        let online = appState.serverStatus?.wormholeConnected == true || (appState.isConnected && isWormhole)
+                        StatusPill(
+                            text: online ? "Online" : "Configured",
+                            tint: online ? HGTheme.success : HGTheme.textSecondary
+                        )
+                    }
+                    .listRowBackground(HGTheme.glassFill)
+                }
             }
 
             Button {
@@ -494,6 +526,38 @@ struct ModelSettingsSheet: View {
             .listRowBackground(HGTheme.glassFill)
         } header: {
             Text("Mac Daemon Connection")
+        }
+    }
+
+    private var supportSection: some View {
+        Section {
+            Button {
+                showTipJar = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: tipJar.hasDonated ? "heart.fill" : "heart")
+                        .foregroundStyle(tipJar.hasDonated ? HGTheme.amberGold : HGTheme.cyan)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tipJar.hasDonated ? "Hypergravity Supporter" : "Support Hypergravity")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(HGTheme.textPrimary)
+                        Text(
+                            tipJar.hasDonated
+                                ? "Thank you for helping keep the free Wormhole relay running."
+                                : "Leave a tip ($1+) to support the free Wormhole LTE relay."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(HGTheme.textSecondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(HGTheme.textTertiary)
+                }
+            }
+            .listRowBackground(HGTheme.glassFill)
+        } header: {
+            Text("Tip Jar")
         }
     }
 

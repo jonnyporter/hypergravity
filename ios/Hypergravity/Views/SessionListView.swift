@@ -2,13 +2,19 @@ import SwiftUI
 
 struct SessionListView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var tipJar: TipJarManager
 
     @State private var navPath: [SessionSummary] = []
     @State private var showWorkspacePicker: Bool = false
     @State private var showSettingsSheet: Bool = false
     @State private var showPairingSheet: Bool = false
+    @State private var showTipJarSheet: Bool = false
     @State private var globalSheetSession: SessionSummary? = nil
     @State private var pulseAttention: Bool = false
+
+    private var isSheetOccluding: Bool {
+        showWorkspacePicker || showSettingsSheet || showPairingSheet || showTipJarSheet
+    }
 
     private var headerBlackHoleMode: BlackHoleMode {
         if appState.sessions.contains(where: { $0.hasPendingApproval || $0.hasPendingQuestion }) {
@@ -57,6 +63,29 @@ struct SessionListView: View {
                         .listRowSeparator(.hidden)
                     }
 
+                    if let issue = appState.connectionIssue {
+                        Section {
+                            NoticeCard(
+                                systemImage: issue.systemImage,
+                                title: issue.title,
+                                message: issue.message,
+                                tint: HGTheme.amberGold,
+                                actionTitle: issue.isFixedByPairing ? issue.pairingActionTitle : "Retry",
+                                isBusy: appState.isRefreshing,
+                                action: {
+                                    if issue.isFixedByPairing {
+                                        showPairingSheet = true
+                                    } else {
+                                        Task { await appState.refreshAll() }
+                                    }
+                                }
+                            )
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    }
+
                     if let error = appState.lastError {
                         Section {
                             HStack(alignment: .top, spacing: 9) {
@@ -84,7 +113,7 @@ struct SessionListView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
                         showSettingsSheet = true
                     } label: {
@@ -99,6 +128,26 @@ struct SessionListView: View {
                             )
                     }
                     .accessibilityLabel("Mac and Models")
+
+                    Button {
+                        showTipJarSheet = true
+                    } label: {
+                        Image(systemName: tipJar.hasDonated ? "heart.fill" : "heart")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(tipJar.hasDonated ? HGTheme.amberGold : HGTheme.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(HGTheme.glassFillElevated)
+                            .clipShape(Circle())
+                            .overlay(
+                                Circle().stroke(
+                                    tipJar.hasDonated
+                                        ? AnyShapeStyle(HGTheme.amberGold.opacity(0.45))
+                                        : AnyShapeStyle(HGTheme.specularBorderGradient),
+                                    lineWidth: 0.85
+                                )
+                            )
+                    }
+                    .accessibilityLabel(tipJar.hasDonated ? "Hypergravity Supporter" : "Tip Jar")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -151,10 +200,15 @@ struct SessionListView: View {
                     showPairingSheet = true
                 }
                 .environmentObject(appState)
+                .environmentObject(tipJar)
             }
             .sheet(isPresented: $showPairingSheet) {
                 PairingView(isModal: true)
                     .environmentObject(appState)
+            }
+            .sheet(isPresented: $showTipJarSheet) {
+                TipJarSheet()
+                    .environmentObject(tipJar)
             }
             .onChange(of: appState.pairingGeneration) { _, _ in
                 navPath.removeAll()
@@ -178,7 +232,8 @@ struct SessionListView: View {
                                 mode: headerBlackHoleMode,
                                 size: 54,
                                 interactive: false,
-                                showStarfield: false
+                                showStarfield: false,
+                                isOccluded: isSheetOccluding
                             )
 
                             Circle()
@@ -202,10 +257,13 @@ struct SessionListView: View {
                                 Spacer(minLength: 4)
 
                                 if let route = appState.connectionConfig?.activeRoute {
+                                    let isWormhole = route == .wormhole
                                     StatusPill(
-                                        text: route.displayName,
+                                        text: isWormhole ? "Wormhole E2EE" : route.displayName,
                                         systemImage: route.systemImage,
-                                        tint: appState.isConnected ? HGTheme.success : HGTheme.amberGold
+                                        tint: appState.isConnected
+                                            ? (isWormhole ? HGTheme.cyan : HGTheme.success)
+                                            : HGTheme.amberGold
                                     )
                                 }
                             }
@@ -254,7 +312,8 @@ struct SessionListView: View {
                         mode: .hero,
                         size: 124,
                         interactive: true,
-                        showStarfield: true
+                        showStarfield: true,
+                        isOccluded: isSheetOccluding
                     )
 
                     Text("No Sessions Yet")

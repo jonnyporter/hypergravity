@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import Network
 
 @MainActor
 final class AppState: ObservableObject {
@@ -7,9 +8,15 @@ final class AppState: ObservableObject {
     @Published var serverStatus: ServerStatus?
     @Published var models: [ModelInfo] = []
     @Published var sessions: [SessionSummary] = []
-    @Published var isConnected: Bool = false
-    @Published var isRefreshing: Bool = false
-    @Published var isSwitchingModel: Bool = false
+    @Published private(set) var isConnected: Bool = false
+    @Published private(set) var isRefreshing: Bool = false
+    @Published private(set) var isSwitchingModel: Bool = false
+    /// Why the Mac can't be reached. Kept apart from `lastError`, which is for things that
+    /// went wrong while the connection itself was fine.
+    @Published private(set) var connectionIssue: ConnectionIssue?
+    /// Advances when the network changes or the app returns to the foreground, so open
+    /// sockets know to reconnect at once instead of sitting out their backoff.
+    @Published private(set) var networkGeneration: Int = 0
     @Published var lastError: String?
     @Published var deepLinkBanner: String?
     @Published var pendingPairingProposal: ConnectionConfig?
@@ -17,13 +24,84 @@ final class AppState: ObservableObject {
 
     private(set) var apiClient: APIClient?
     private var refreshTask: Task<Void, Never>?
+    private var refreshID = 0
     private var deepLinkTask: Task<Void, Never>?
+    private let pathMonitor = NWPathMonitor()
+    private var network: NetworkSnapshot?
+    private var wasInBackground = false
 
     init() {
         if let saved = ConnectionConfigStore.load(), saved.isConfigured {
             self.connectionConfig = saved
             self.apiClient = APIClient(config: saved)
         }
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let snapshot = NetworkSnapshot(path)
+            Task { @MainActor [weak self] in
+                self?.networkDidChange(to: snapshot)
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "net.oovra.hypergravity.path"))
+    }
+
+    deinit {
+        pathMonitor.cancel()
+    }
+
+    // MARK: - Connectivity
+
+    private func networkDidChange(to snapshot: NetworkSnapshot) {
+        let previous = network
+        network = snapshot
+        // The first report describes the network the app launched on; nothing has changed yet.
+        guard let previous, previous != snapshot else { return }
+        reconnect()
+    }
+
+    func sceneDidEnterBackground() {
+        wasInBackground = true
+    }
+
+    func sceneDidBecomeActive() {
+        guard wasInBackground else { return }
+        wasInBackground = false
+        reconnect()
+    }
+
+    /// Re-verifies the Mac's identity before anything else, because the network underneath
+    /// may not be the one it was last verified on.
+    private func reconnect() {
+        guard let client = apiClient else { return }
+        Task {
+            await client.invalidateVerifiedRoutes()
+            networkGeneration += 1
+            await refreshAll()
+        }
+    }
+
+    private func connectionSucceeded() {
+        isConnected = true
+        connectionIssue = nil
+    }
+
+    private func requestFailed(_ error: Error) {
+        guard !error.isCancellation else { return }
+        if let issue = ConnectionIssue(error: error, network: network, config: connectionConfig) {
+            isConnected = false
+            connectionIssue = issue
+        } else {
+            lastError = error.localizedDescription
+        }
+    }
+
+    /// Wording for an error shown next to the action that caused it. `nil` when there is
+    /// nothing to say because the work was simply cancelled.
+    func message(for error: Error) -> String? {
+        guard !error.isCancellation else { return nil }
+        if let issue = ConnectionIssue(error: error, network: network, config: connectionConfig) {
+            return "\(issue.title). \(issue.message)"
+        }
+        return error.localizedDescription
     }
 
     var isPaired: Bool {
@@ -99,11 +177,29 @@ final class AppState: ObservableObject {
                 try await self.pair(with: config)
                 guard !Task.isCancelled else { return }
                 self.deepLinkBanner = "Paired with \(self.connectionConfig?.macName ?? config.macName)"
-            } catch is CancellationError {
-                return
             } catch {
-                self.lastError = error.localizedDescription
+                self.lastError = self.pairingMessage(for: error) ?? self.lastError
             }
+        }
+    }
+
+    /// Pairing errors concern the address being tried, not the Mac that is already paired.
+    func pairingMessage(for error: Error) -> String? {
+        guard !error.isCancellation else { return nil }
+        guard let apiError = error as? APIError else { return error.localizedDescription }
+        switch apiError {
+        case .networkError:
+            if network?.isOnline == false {
+                return "You’re offline. Connect to the same network as your Mac and try again."
+            }
+            if network?.hasLocalLink == false {
+                return "No answer from that address. On cellular, use a Wormhole E2EE QR code or a Tailscale address."
+            }
+            return "No answer from that address. Check that Hypergravity is running on your Mac, that both devices share a network, and that Local Network access is on in Settings."
+        case .unauthorized:
+            return "Your Mac answered but rejected the token. Scan a fresh QR code."
+        default:
+            return apiError.localizedDescription
         }
     }
 
@@ -116,67 +212,87 @@ final class AppState: ObservableObject {
         var updated = config
         let client = APIClient(config: updated)
 
-        // 1. Verify Hypergravity server identity on /health BEFORE sending bearer token (C02)
-        let (route, health) = try await client.probeFastestRoute(timeout: 3.5)
-        guard startGeneration == pairingGeneration, !Task.isCancelled else {
-            throw CancellationError()
-        }
-
-        updated.activeRoute = route
-        if !health.hostname.isEmpty {
-            updated.macName = health.hostname
-        }
-        if let verifiedServerID = health.serverID {
-            if let expectedID = updated.serverID, expectedID != verifiedServerID {
-                throw APIError.untrustedServer("Server identity mismatch during pairing.")
+        let status: ServerStatus
+        do {
+            // 1. Verify Hypergravity server identity on /health BEFORE sending bearer token (C02)
+            let (route, health) = try await client.probeFastestRoute(timeout: 3.5)
+            guard startGeneration == pairingGeneration, !Task.isCancelled else {
+                throw CancellationError()
             }
-            updated.serverID = verifiedServerID
-        }
-        await client.updateConfig(updated)
 
-        // 2. Fetch authenticated status from the verified host
-        let status = try await client.fetchStatus()
-        guard startGeneration == pairingGeneration, !Task.isCancelled else {
-            throw CancellationError()
-        }
-
-        if let statusServerID = status.serverID {
-            if let expectedID = updated.serverID, expectedID != statusServerID {
-                throw APIError.untrustedServer("Status response server identity does not match health check.")
+            updated.activeRoute = route
+            if !health.hostname.isEmpty {
+                updated.macName = health.hostname
             }
-            updated.serverID = statusServerID
+            if let verifiedServerID = health.serverID {
+                if let expectedID = updated.serverID, expectedID != verifiedServerID {
+                    throw APIError.untrustedServer("Server identity mismatch during pairing.")
+                }
+                updated.serverID = verifiedServerID
+            }
+            await client.updateConfig(updated)
+            guard startGeneration == pairingGeneration, !Task.isCancelled else {
+                throw CancellationError()
+            }
+
+            // 2. Fetch authenticated status from the verified host
+            let fetchedStatus = try await client.fetchStatus()
+            guard startGeneration == pairingGeneration, !Task.isCancelled else {
+                throw CancellationError()
+            }
+
+            if let statusServerID = fetchedStatus.serverID {
+                if let expectedID = updated.serverID, expectedID != statusServerID {
+                    throw APIError.untrustedServer("Status response server identity does not match health check.")
+                }
+                updated.serverID = statusServerID
+            }
+
+            if !fetchedStatus.hostname.isEmpty {
+                updated.macName = fetchedStatus.hostname
+            }
+            if let ts = fetchedStatus.tailscaleURL,
+               let validTS = ConnectionConfig.validatedBaseURL(ts),
+               updated.normalizedTailscaleURL == nil {
+                updated.tailscaleURL = validTS
+            }
+            if let lan = fetchedStatus.lanURL,
+               let validLAN = ConnectionConfig.validatedBaseURL(lan),
+               updated.normalizedLANURL.isEmpty {
+                updated.lanURL = validLAN
+            }
+            await client.updateConfig(updated)
+
+            // Recheck cancellation and pairingGeneration immediately before saving/publishing.
+            guard startGeneration == pairingGeneration, !Task.isCancelled else {
+                throw CancellationError()
+            }
+
+            // 3. Persist securely as ONE atomic Keychain record BEFORE committing active state
+            try ConnectionConfigStore.save(updated)
+            status = fetchedStatus
+        } catch {
+            await client.disconnectWormhole()
+            throw error
         }
 
-        if !status.hostname.isEmpty {
-            updated.macName = status.hostname
-        }
-        if let ts = status.tailscaleURL,
-           let validTS = ConnectionConfig.validatedBaseURL(ts),
-           updated.normalizedTailscaleURL == nil {
-            updated.tailscaleURL = validTS
-        }
-        if let lan = status.lanURL,
-           let validLAN = ConnectionConfig.validatedBaseURL(lan),
-           updated.normalizedLANURL.isEmpty {
-            updated.lanURL = validLAN
-        }
-        await client.updateConfig(updated)
-
-        // 3. Persist securely to Keychain BEFORE committing active state (M06)
-        try ConnectionConfigStore.save(updated)
-
-        // 4. Advance generation & cancel any stale refresh work from a previously paired Mac (M05)
+        // 4. Advance generation, cancel stale refresh work, and disconnect any previous Mac client.
         refreshTask?.cancel()
         refreshTask = nil
         pairingGeneration += 1
 
+        let previousClient = self.apiClient
         self.apiClient = client
         self.connectionConfig = updated
         self.serverStatus = status
         self.models = []
         self.sessions = []
-        self.isConnected = true
+        connectionSucceeded()
         self.lastError = nil
+
+        if let previousClient, previousClient !== client {
+            await previousClient.disconnectWormhole()
+        }
 
         await refreshAll()
     }
@@ -189,14 +305,19 @@ final class AppState: ObservableObject {
         deepLinkTask = nil
         pendingPairingProposal = nil
 
+        let previousClient = apiClient
         ConnectionConfigStore.clear()
         apiClient = nil
+        if let previousClient {
+            Task { await previousClient.disconnectWormhole() }
+        }
         connectionConfig = nil
         serverStatus = nil
         models = []
         sessions = []
         isConnected = false
         isRefreshing = false
+        connectionIssue = nil
         lastError = nil
         deepLinkBanner = nil
     }
@@ -207,12 +328,16 @@ final class AppState: ObservableObject {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
 
+        // A newer refresh replaces an older one. The ID keeps the older one from reporting its
+        // own cancellation as a lost connection, or from hiding the newer one's spinner.
         refreshTask?.cancel()
+        refreshID += 1
+        let id = refreshID
         let task = Task { [weak self] in
             guard let self else { return }
             self.isRefreshing = true
             defer {
-                if self.pairingGeneration == expectedGeneration {
+                if self.refreshID == id {
                     self.isRefreshing = false
                 }
             }
@@ -236,8 +361,14 @@ final class AppState: ObservableObject {
                         metaChanged = true
                     }
                     if metaChanged {
-                        self.connectionConfig = cfg
                         await client.updateConfig(cfg)
+                        guard !Task.isCancelled,
+                              self.refreshID == id,
+                              self.pairingGeneration == expectedGeneration,
+                              self.apiClient === client else {
+                            return
+                        }
+                        self.connectionConfig = cfg
                         try? ConnectionConfigStore.save(cfg)
                     }
                 }
@@ -262,7 +393,7 @@ final class AppState: ObservableObject {
                 self.serverStatus = status
                 self.models = fetchedModels
                 self.sessions = fetchedSessions
-                self.isConnected = true
+                self.connectionSucceeded()
                 self.lastError = nil
 
                 if var cfg = self.connectionConfig {
@@ -281,24 +412,66 @@ final class AppState: ObservableObject {
                         cfg.tailscaleURL = validTS
                         changed = true
                     }
+                    if let movedLAN = Self.updatedLANAddress(in: status, for: cfg) {
+                        cfg.lanURL = movedLAN
+                        changed = true
+                    }
                     if changed {
-                        self.connectionConfig = cfg
                         await client.updateConfig(cfg)
+                        guard !Task.isCancelled,
+                              self.refreshID == id,
+                              self.pairingGeneration == expectedGeneration,
+                              self.apiClient === client else {
+                            return
+                        }
+                        self.connectionConfig = cfg
                         try? ConnectionConfigStore.save(cfg)
                     }
                 }
-            } catch is CancellationError {
-                return
             } catch {
-                guard self.pairingGeneration == expectedGeneration, self.apiClient === client else {
+                guard !Task.isCancelled,
+                      self.refreshID == id,
+                      self.pairingGeneration == expectedGeneration,
+                      self.apiClient === client else {
                     return
                 }
-                self.isConnected = false
-                self.lastError = error.localizedDescription
+                self.requestFailed(error)
             }
         }
         refreshTask = task
         await task.value
+    }
+
+    /// The Mac's current LAN address, when its router has given it a new one since pairing.
+    ///
+    /// Only trusted when it arrives over Tailscale from the server whose identity is already
+    /// pinned, and only to replace one private IPv4 address with another. The new address must
+    /// still pass identity verification before it is sent a token.
+    private static func updatedLANAddress(
+        in status: ServerStatus,
+        for config: ConnectionConfig
+    ) -> String? {
+        guard (config.activeRoute == .tailscale || config.activeRoute == .wormhole),
+              let pinnedID = config.serverID,
+              status.serverID == pinnedID,
+              let advertised = status.lanURL.flatMap(ConnectionConfig.validatedBaseURL),
+              advertised != config.normalizedLANURL,
+              isPrivateIPv4(advertised),
+              isPrivateIPv4(config.normalizedLANURL) else {
+            return nil
+        }
+        return advertised
+    }
+
+    private static func isPrivateIPv4(_ baseURL: String) -> Bool {
+        guard let host = URL(string: baseURL)?.host, let address = IPv4Address(host) else {
+            return false
+        }
+        let bytes = [UInt8](address.rawValue)
+        switch (bytes[0], bytes[1]) {
+        case (10, _), (192, 168), (172, 16...31): return true
+        default: return false
+        }
     }
 
     func refreshSessions() async {
@@ -310,13 +483,10 @@ final class AppState: ObservableObject {
                   pairingGeneration == expectedGeneration,
                   apiClient === client else { return }
             sessions = fetched
-            isConnected = true
-            lastError = nil
-        } catch is CancellationError {
-            return
+            connectionSucceeded()
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
-            lastError = error.localizedDescription
+            requestFailed(error)
         }
     }
 
@@ -332,12 +502,10 @@ final class AppState: ObservableObject {
                   apiClient === client else { return }
             self.serverStatus = status
             self.models = fetchedModels
-            self.isConnected = true
-        } catch is CancellationError {
-            return
+            connectionSucceeded()
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
-            lastError = error.localizedDescription
+            requestFailed(error)
         }
     }
 
@@ -408,7 +576,7 @@ final class AppState: ObservableObject {
             sessions.removeAll { $0.id == id }
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
-            lastError = error.localizedDescription
+            requestFailed(error)
         }
     }
 

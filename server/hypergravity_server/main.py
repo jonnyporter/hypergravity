@@ -6,6 +6,7 @@ import asyncio
 import os
 import secrets
 import shutil
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,8 @@ from .config import (
     get_hostname,
     get_memory_telemetry,
     load_or_create_config,
+    normalize_wormhole_url,
+    resolve_effective_wormhole_url,
 )
 from .db import Database
 from .lmstudio import LMStudioClient
@@ -54,12 +57,20 @@ from .tools import (
     get_workspace_git_changes,
     read_workspace_file_raw,
 )
+from .wormhole import WormholeHostBridge
 
 
 def _token_matches(provided: str | None, expected: str) -> bool:
-    if not provided:
+    if (
+        not isinstance(provided, str)
+        or not provided
+        or not isinstance(expected, str)
+        or not expected
+    ):
         return False
-    return secrets.compare_digest(provided, expected)
+    if not provided.isascii() or not expected.isascii():
+        return False
+    return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _extract_bearer(authorization: str | None) -> str | None:
@@ -95,12 +106,119 @@ def _build_quick_paths(default_workspace: str) -> list[dict[str, str]]:
     return quick
 
 
+async def dispatch_ws_client_event(
+    *,
+    session_id: str,
+    payload: Any,
+    agent: AgentRunner,
+    send_json: Callable[[dict[str, Any]], Awaitable[None]],
+) -> None:
+    """Shared session client-event dispatcher for direct WebSockets and Wormhole channels."""
+    if not isinstance(payload, dict):
+        return
+    msg_type = payload.get("type")
+
+    if msg_type == "ping":
+        await send_json({"type": "pong"})
+    elif msg_type == "send_message":
+        content = str(payload.get("content") or "")
+        images = payload.get("images") or []
+        if not isinstance(images, list):
+            images = []
+        await agent.handle_user_message(session_id, content, images)
+    elif msg_type == "steer":
+        content = str(payload.get("content") or "")
+        mode = str(payload.get("mode") or "queue")
+        await agent.handle_steer(session_id, content, mode=mode)
+    elif msg_type == "cancel_steer":
+        steer_id = str(payload.get("steer_id") or "")
+        removed = await agent.cancel_steer(session_id, steer_id)
+        if not removed:
+            await send_json(
+                {
+                    "type": "error",
+                    "message": f"Queued steer not found: {steer_id}",
+                }
+            )
+    elif msg_type == "approval_decision":
+        approval_id = str(payload.get("approval_id") or "")
+        decision = str(payload.get("decision") or "")
+        if decision not in ("approve", "reject", "approve_session"):
+            await send_json(
+                {
+                    "type": "error",
+                    "message": f"Invalid approval decision: {decision}",
+                }
+            )
+            return
+        outcome = await agent.resolve_approval(
+            approval_id,
+            decision,
+            expected_session_id=session_id,
+        )
+        if not outcome.ok:
+            await send_json(
+                {
+                    "type": "error",
+                    "message": outcome.detail
+                    or f"Approval rejected: {approval_id}",
+                }
+            )
+    elif msg_type == "question_answer":
+        question_id = str(payload.get("question_id") or "")
+        answer = str(payload.get("answer") or "")
+        outcome = await agent.resolve_question(
+            question_id,
+            answer,
+            expected_session_id=session_id,
+        )
+        if not outcome.ok:
+            await send_json(
+                {
+                    "type": "error",
+                    "message": outcome.detail
+                    or f"Question rejected: {question_id}",
+                }
+            )
+    elif msg_type == "load_model":
+        try:
+            req = LoadModelRequest.model_validate(
+                {
+                    "model_id": payload.get("model_id"),
+                    "context_length": payload.get("context_length", 32768),
+                }
+            )
+        except (ValidationError, ValueError, TypeError) as exc:
+            await send_json(
+                {
+                    "type": "error",
+                    "message": f"Invalid load_model payload: {exc}",
+                }
+            )
+            return
+        await agent.handle_load_model(
+            session_id,
+            req.model_id,
+            context_length=req.context_length,
+        )
+    elif msg_type == "stop_generation":
+        await agent.stop(session_id)
+    else:
+        await send_json(
+            {
+                "type": "error",
+                "message": f"Unknown event type: {msg_type}",
+            }
+        )
+
+
 def create_app(
     *,
     config: ServerConfig | None = None,
     db: Database | None = None,
     lmstudio: LMStudioClient | None = None,
     enable_mdns: bool | None = None,
+    enable_wormhole: bool | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -128,6 +246,7 @@ def create_app(
         app.state.approvals = approvals
         app.state.questions = questions
         app.state.agent = agent
+        app.state.wormhole = None
 
         should_mdns = (
             enable_mdns
@@ -151,9 +270,35 @@ def create_app(
             except OSError:
                 mdns_proc = None
 
+        if enable_wormhole is False:
+            should_wormhole = False
+            effective_wormhole_url = resolve_effective_wormhole_url(cfg.wormhole_url)
+        elif enable_wormhole is True:
+            effective_wormhole_url = normalize_wormhole_url(cfg.wormhole_url)
+            should_wormhole = effective_wormhole_url is not None
+        else:
+            effective_wormhole_url = resolve_effective_wormhole_url(cfg.wormhole_url)
+            should_wormhole = effective_wormhole_url is not None
+
+        app.state.wormhole_url = effective_wormhole_url
+
+        wormhole_bridge: WormholeHostBridge | None = None
+        if should_wormhole and effective_wormhole_url:
+            wormhole_bridge = WormholeHostBridge(
+                app=app,
+                config=cfg,
+                dispatch_client_event=dispatch_ws_client_event,
+                wormhole_url=effective_wormhole_url,
+            )
+            app.state.wormhole = wormhole_bridge
+            wormhole_bridge.start()
+
         try:
             yield
         finally:
+            if wormhole_bridge is not None:
+                await wormhole_bridge.stop()
+                app.state.wormhole = None
             await agent.shutdown()
             if mdns_proc is not None and mdns_proc.returncode is None:
                 mdns_proc.terminate()
@@ -201,23 +346,37 @@ def create_app(
     @app.get("/api/pairing", dependencies=[Depends(require_auth)])
     async def get_pairing(request: Request) -> dict[str, str | None]:
         cfg: ServerConfig = request.app.state.config
+        effective_wormhole_url = getattr(
+            request.app.state, "wormhole_url", cfg.wormhole_url
+        )
         lan_url, tailscale_url = await async_get_network_urls(cfg.port)
+        # Never export the Wormhole E2EE master key (ekey) over network endpoints;
+        # full Wormhole QR pairing stays strictly in the local Mac CLI/terminal flow.
         return pairing_info_from_config(
             cfg,
             lan_url=lan_url,
             tailscale_url=tailscale_url,
             use_precomputed_urls=True,
+            wormhole_url=effective_wormhole_url,
+            use_precomputed_wormhole_url=True,
+            include_wormhole_secret=False,
         )
 
     @app.get("/api/pairing/qr.png", dependencies=[Depends(require_auth)])
     async def get_pairing_qr_png(request: Request) -> Response:
         cfg: ServerConfig = request.app.state.config
+        effective_wormhole_url = getattr(
+            request.app.state, "wormhole_url", cfg.wormhole_url
+        )
         lan_url, tailscale_url = await async_get_network_urls(cfg.port)
         info = pairing_info_from_config(
             cfg,
             lan_url=lan_url,
             tailscale_url=tailscale_url,
             use_precomputed_urls=True,
+            wormhole_url=effective_wormhole_url,
+            use_precomputed_wormhole_url=True,
+            include_wormhole_secret=False,
         )
         uri = info["pairing_uri"]
         assert uri is not None
@@ -227,6 +386,9 @@ def create_app(
     @app.get("/api/status", dependencies=[Depends(require_auth)])
     async def get_status(request: Request) -> dict[str, Any]:
         cfg: ServerConfig = request.app.state.config
+        effective_wormhole_url = getattr(
+            request.app.state, "wormhole_url", cfg.wormhole_url
+        )
         lm: LMStudioClient = request.app.state.lmstudio
         online, loaded_models, mem, (lan_url, tailscale_url) = await asyncio.gather(
             lm.is_online(),
@@ -234,11 +396,16 @@ def create_app(
             asyncio.to_thread(get_memory_telemetry),
             async_get_network_urls(cfg.port),
         )
+        wormhole_bridge: WormholeHostBridge | None = getattr(
+            request.app.state, "wormhole", None
+        )
         return {
             "hostname": get_hostname(),
             "server_id": cfg.server_id,
             "lan_url": lan_url,
             "tailscale_url": tailscale_url,
+            "wormhole_url": effective_wormhole_url,
+            "wormhole_connected": bool(wormhole_bridge and wormhole_bridge.connected),
             "lm_studio_online": online,
             "loaded_models": loaded_models,
             "default_workspace": cfg.default_workspace,
@@ -546,102 +713,12 @@ def create_app(
         try:
             while True:
                 payload = await websocket.receive_json()
-                if not isinstance(payload, dict):
-                    continue
-                msg_type = payload.get("type")
-
-                if msg_type == "ping":
-                    await websocket.send_json({"type": "pong"})
-                elif msg_type == "send_message":
-                    content = str(payload.get("content") or "")
-                    images = payload.get("images") or []
-                    if not isinstance(images, list):
-                        images = []
-                    await agent.handle_user_message(session_id, content, images)
-                elif msg_type == "steer":
-                    content = str(payload.get("content") or "")
-                    mode = str(payload.get("mode") or "queue")
-                    await agent.handle_steer(session_id, content, mode=mode)
-                elif msg_type == "cancel_steer":
-                    steer_id = str(payload.get("steer_id") or "")
-                    removed = await agent.cancel_steer(session_id, steer_id)
-                    if not removed:
-                        await websocket.send_json(
-                            {
-                                "type": "error",
-                                "message": f"Queued steer not found: {steer_id}",
-                            }
-                        )
-                elif msg_type == "approval_decision":
-                    approval_id = str(payload.get("approval_id") or "")
-                    decision = str(payload.get("decision") or "")
-                    if decision not in ("approve", "reject", "approve_session"):
-                        await websocket.send_json(
-                            {
-                                "type": "error",
-                                "message": f"Invalid approval decision: {decision}",
-                            }
-                        )
-                        continue
-                    outcome = await agent.resolve_approval(
-                        approval_id,
-                        decision,
-                        expected_session_id=session_id,
-                    )
-                    if not outcome.ok:
-                        await websocket.send_json(
-                            {
-                                "type": "error",
-                                "message": outcome.detail
-                                or f"Approval rejected: {approval_id}",
-                            }
-                        )
-                elif msg_type == "question_answer":
-                    question_id = str(payload.get("question_id") or "")
-                    answer = str(payload.get("answer") or "")
-                    outcome = await agent.resolve_question(
-                        question_id,
-                        answer,
-                        expected_session_id=session_id,
-                    )
-                    if not outcome.ok:
-                        await websocket.send_json(
-                            {
-                                "type": "error",
-                                "message": outcome.detail
-                                or f"Question rejected: {question_id}",
-                            }
-                        )
-                elif msg_type == "load_model":
-                    try:
-                        req = LoadModelRequest.model_validate(
-                            {
-                                "model_id": payload.get("model_id"),
-                                "context_length": payload.get("context_length", 32768),
-                            }
-                        )
-                    except (ValidationError, ValueError, TypeError) as exc:
-                        await websocket.send_json(
-                            {
-                                "type": "error",
-                                "message": f"Invalid load_model payload: {exc}",
-                            }
-                        )
-                        continue
-                    await agent.handle_load_model(
-                        session_id,
-                        req.model_id,
-                        context_length=req.context_length,
-                    )
-                elif msg_type == "stop_generation":
-                    await agent.stop(session_id)
-                else:
-                    await websocket.send_json(
-                        {
-                            "type": "error",
-                            "message": f"Unknown event type: {msg_type}",
-                        }
-                    )
+                await dispatch_ws_client_event(
+                    session_id=session_id,
+                    payload=payload,
+                    agent=agent,
+                    send_json=websocket.send_json,
+                )
         except WebSocketDisconnect:
             pass
         finally:

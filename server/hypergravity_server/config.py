@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import ipaddress
 import json
 import os
@@ -25,6 +26,11 @@ DEFAULT_PORT = 8765
 DEFAULT_LM_STUDIO_URL = "http://127.0.0.1:1234"
 DEFAULT_MODEL = "muse-glimmer-1.5-30b-mlx"
 DEFAULT_WORKSPACE = "/Users/alex/.gemini/antigravity/scratch"
+DEFAULT_WORMHOLE_URL = "https://hypergravity-wormhole.example.workers.dev"
+
+_WORMHOLE_ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+_WORMHOLE_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_WORMHOLE_DISABLE_VALUES = {"", "off", "false", "0", "none", "disabled"}
 
 TAILSCALE_CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
 GIB = 1024 ** 3
@@ -80,6 +86,102 @@ def get_cors_origins() -> list[str]:
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
+def generate_wormhole_room_id() -> str:
+    """Generate a URL-safe 24-character random Wormhole room ID (18 random bytes)."""
+    return secrets.token_urlsafe(18)
+
+
+def generate_wormhole_key_b64() -> str:
+    """Generate a 32-byte random Wormhole E2EE master key encoded as base64url without padding."""
+    return base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+
+
+def generate_wormhole_host_secret() -> str:
+    """Generate a 32-byte random Wormhole host-only secret encoded as base64url without padding."""
+    return base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+
+
+def is_wormhole_disabled_by_env() -> bool:
+    """Return True when HYPERGRAVITY_DISABLE_WORMHOLE explicitly disables Wormhole."""
+    return os.environ.get("HYPERGRAVITY_DISABLE_WORMHOLE", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
+def normalize_wormhole_url(raw: object) -> str | None:
+    """Normalize a Wormhole relay origin to canonical https:// (or http:// on loopback only)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ConfigError(f"Invalid wormhole_url value: {raw!r}")
+    stripped = raw.strip()
+    if stripped.lower() in _WORMHOLE_DISABLE_VALUES:
+        return None
+
+    candidate = stripped if "://" in stripped else f"https://{stripped}"
+    try:
+        parsed = urlparse(candidate)
+    except ValueError as exc:
+        raise ConfigError(f"Invalid wormhole_url value: {raw!r}") from exc
+
+    if parsed.username is not None or parsed.password is not None:
+        raise ConfigError(f"wormhole_url must not contain userinfo: {raw!r}")
+    if parsed.path not in ("", "/"):
+        raise ConfigError(f"wormhole_url must be an origin without a path: {raw!r}")
+    if parsed.query or parsed.fragment:
+        raise ConfigError(f"wormhole_url must not contain query or fragment: {raw!r}")
+
+    hostname = (parsed.hostname or "").lower()
+    if not hostname:
+        raise ConfigError(f"wormhole_url is missing a hostname: {raw!r}")
+
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ConfigError(f"Invalid port in wormhole_url: {raw!r}") from exc
+
+    scheme = parsed.scheme.lower()
+    is_loopback = hostname in {"127.0.0.1", "localhost", "::1"}
+    if scheme in ("https", "wss"):
+        norm_scheme = "https"
+    elif scheme in ("http", "ws"):
+        if not is_loopback:
+            raise ConfigError(
+                f"Cleartext Wormhole relay URL is only permitted on loopback: {raw!r}"
+            )
+        norm_scheme = "http"
+    else:
+        raise ConfigError(f"Unsupported wormhole_url scheme: {scheme!r}")
+
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    default_port = 443 if norm_scheme == "https" else 80
+    if port is not None and port != default_port:
+        return f"{norm_scheme}://{host_part}:{port}"
+    return f"{norm_scheme}://{host_part}"
+
+
+def resolve_effective_wormhole_url(configured_url: str | None) -> str | None:
+    """Resolve the runtime Wormhole URL considering disable/override environment variables."""
+    if is_wormhole_disabled_by_env():
+        return None
+    if "HYPERGRAVITY_WORMHOLE_URL" in os.environ:
+        return normalize_wormhole_url(os.environ.get("HYPERGRAVITY_WORMHOLE_URL"))
+    return normalize_wormhole_url(configured_url)
+
+
+def _is_valid_wormhole_key_b64(value: object) -> bool:
+    if not isinstance(value, str) or not _WORMHOLE_B64URL_RE.match(value):
+        return False
+    pad_len = (-len(value)) % 4
+    try:
+        decoded = base64.urlsafe_b64decode(value + ("=" * pad_len))
+    except Exception:
+        return False
+    return len(decoded) == 32
+
+
 @dataclass
 class ServerConfig:
     token: str
@@ -89,6 +191,10 @@ class ServerConfig:
     default_workspace: str = field(default_factory=resolve_default_workspace)
     server_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     host: str = DEFAULT_HOST
+    wormhole_url: str | None = DEFAULT_WORMHOLE_URL
+    wormhole_room_id: str = field(default_factory=generate_wormhole_room_id)
+    wormhole_key_b64: str = field(default_factory=generate_wormhole_key_b64)
+    wormhole_host_secret: str = field(default_factory=generate_wormhole_host_secret)
 
     def lan_url(self) -> str:
         ip = get_lan_ip()
@@ -153,10 +259,10 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         dirty = True
 
     token_val = data.get("token")
-    if not isinstance(token_val, str) or len(token_val) < 16:
+    if not isinstance(token_val, str) or len(token_val) < 16 or not token_val.isascii():
         if path.exists() and "token" in data:
             raise ConfigError(
-                f"Invalid token in config file at {path}: expected a string of at least 16 chars."
+                f"Invalid token in config file at {path}: expected an ASCII string of at least 16 chars."
             )
         token = secrets.token_urlsafe(32)
         dirty = True
@@ -199,6 +305,52 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         str(configured_workspace) if isinstance(configured_workspace, str) else None
     )
 
+    if "wormhole_url" in data:
+        disk_wormhole_url = normalize_wormhole_url(data.get("wormhole_url"))
+    else:
+        disk_wormhole_url = DEFAULT_WORMHOLE_URL
+        dirty = True
+
+    wormhole_url = resolve_effective_wormhole_url(disk_wormhole_url)
+
+    room_id_val = data.get("wormhole_room_id")
+    key_val = data.get("wormhole_key_b64")
+    host_secret_val = data.get("wormhole_host_secret")
+
+    room_present = room_id_val not in (None, "")
+    key_present = key_val not in (None, "")
+    host_secret_present = host_secret_val not in (None, "")
+
+    if room_present and not (
+        isinstance(room_id_val, str) and _WORMHOLE_ROOM_ID_RE.match(room_id_val)
+    ):
+        raise ConfigError(
+            f"Invalid wormhole_room_id in config file at {path}: expected 16-64 URL-safe characters."
+        )
+    if key_present and not _is_valid_wormhole_key_b64(key_val):
+        raise ConfigError(
+            f"Invalid wormhole_key_b64 in config file at {path}: expected 32-byte base64url key."
+        )
+    if host_secret_present and not _is_valid_wormhole_key_b64(host_secret_val):
+        raise ConfigError(
+            f"Invalid wormhole_host_secret in config file at {path}: expected 32-byte base64url secret."
+        )
+
+    if room_present and key_present and host_secret_present:
+        assert isinstance(room_id_val, str)
+        assert isinstance(key_val, str)
+        assert isinstance(host_secret_val, str)
+        wormhole_room_id = room_id_val
+        wormhole_key_b64 = key_val
+        wormhole_host_secret = host_secret_val
+    else:
+        # Missing or partially populated Wormhole credentials: rotate all three atomically
+        # so the host never binds an existing room ID to a mismatched key or host secret.
+        wormhole_room_id = generate_wormhole_room_id()
+        wormhole_key_b64 = generate_wormhole_key_b64()
+        wormhole_host_secret = generate_wormhole_host_secret()
+        dirty = True
+
     cfg = ServerConfig(
         token=token,
         server_id=server_id,
@@ -207,10 +359,14 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         lm_studio_url=lm_studio_url,
         default_model=default_model,
         default_workspace=default_workspace,
+        wormhole_url=wormhole_url,
+        wormhole_room_id=wormhole_room_id,
+        wormhole_key_b64=wormhole_key_b64,
+        wormhole_host_secret=wormhole_host_secret,
     )
 
     if dirty or not path.exists():
-        # Persist stable fields (without baking transient env overrides into disk if file existed).
+        # Persist stable disk values (never bake transient env overrides into disk).
         persisted = ServerConfig(
             token=token,
             server_id=server_id,
@@ -223,6 +379,10 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
             else lm_studio_url,
             default_model=default_model,
             default_workspace=default_workspace,
+            wormhole_url=disk_wormhole_url,
+            wormhole_room_id=wormhole_room_id,
+            wormhole_key_b64=wormhole_key_b64,
+            wormhole_host_secret=wormhole_host_secret,
         )
         save_config(persisted, path)
     else:

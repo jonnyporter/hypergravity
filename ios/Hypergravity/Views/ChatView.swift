@@ -3,6 +3,7 @@ import PhotosUI
 
 struct ChatView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var tipJar: TipJarManager
     @StateObject private var socket: SessionSocket
 
     let apiClient: APIClient
@@ -17,6 +18,10 @@ struct ChatView: View {
     @State private var photoEncodingTask: Task<Void, Never>?
     @State private var showModelSettings: Bool = false
     @State private var showChangesSheet: Bool = false
+    @State private var showTipJarPrompt: Bool = false
+    @State private var hasPendingCompletedTurnForTip: Bool = false
+    @State private var pendingTipTurnMessageID: String? = nil
+    @State private var lastCountedTipTurnMessageID: String? = nil
     @State private var showModePickerDialog: Bool = false
     @State private var showAutoModeConfirmation: Bool = false
     @State private var expandedBannerApprovalID: String? = nil
@@ -65,6 +70,10 @@ struct ChatView: View {
         }
     }
 
+    private var isSheetOccluding: Bool {
+        showModelSettings || showChangesSheet || showTipJarPrompt
+    }
+
     var body: some View {
         ZStack {
             CosmicBackgroundView(accentGlow: backgroundGlowTint)
@@ -97,7 +106,7 @@ struct ChatView: View {
                         LazyVStack(alignment: .leading, spacing: 14) {
                             if socket.isLoadingHistory && socket.messages.isEmpty {
                                 VStack(spacing: 14) {
-                                    BlackHoleView(mode: .thinking, size: 74)
+                                    BlackHoleView(mode: .thinking, size: 74, isOccluded: isSheetOccluding)
                                     Text("Loading conversation...")
                                         .font(.subheadline)
                                         .foregroundStyle(HGTheme.textSecondary)
@@ -139,6 +148,22 @@ struct ChatView: View {
                         }
                         scrollToToolAnchorID = nil
                     }
+                }
+
+                if let connectionError = socket.connectionError, !socket.connectionState.isConnected {
+                    let message = appState.message(for: connectionError) ?? connectionError.localizedDescription
+                    NoticeCard(
+                        systemImage: "wifi.exclamationmark",
+                        title: socket.needsManualRetry ? "Session Disconnected" : socket.connectionState.label,
+                        message: message,
+                        tint: HGTheme.amberGold,
+                        actionTitle: "Reconnect",
+                        action: {
+                            socket.reconnectNow()
+                        }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
                 }
 
                 if let error = socket.lastError {
@@ -206,9 +231,16 @@ struct ChatView: View {
                 }
             )
             .environmentObject(appState)
+            .environmentObject(tipJar)
         }
         .sheet(isPresented: $showChangesSheet) {
             WorkspaceChangesSheet(session: session, apiClient: apiClient)
+        }
+        .sheet(isPresented: $showTipJarPrompt, onDismiss: {
+            tipJar.dismissPrompt()
+        }) {
+            TipJarSheet()
+                .environmentObject(tipJar)
         }
         .confirmationDialog("Select Agent Mode", isPresented: $showModePickerDialog, titleVisibility: .visible) {
             ForEach(AgentMode.allCases) { mode in
@@ -232,6 +264,25 @@ struct ChatView: View {
             guard !newItems.isEmpty else { return }
             photoEncodingTask?.cancel()
             photoEncodingTask = Task { await encodePickedPhotos(newItems) }
+        }
+        .onChange(of: appState.networkGeneration) { _, _ in
+            socket.reconnectNow()
+        }
+        .onChange(of: socket.agentState) { _, newState in
+            if newState == .idle {
+                evaluateTipPromptIfIdle()
+            }
+        }
+        .onChange(of: socket.connectionState) { _, newState in
+            if !newState.isConnected {
+                hasPendingCompletedTurnForTip = false
+                pendingTipTurnMessageID = nil
+            }
+        }
+        .onChange(of: tipJar.shouldPresentTipPrompt) { _, shouldShow in
+            if shouldShow {
+                evaluateTipPromptIfIdle()
+            }
         }
         .onAppear {
             configureSocketCallbacks()
@@ -258,7 +309,8 @@ struct ChatView: View {
                         size: 26,
                         interactive: false,
                         showStarfield: false,
-                        shockwaveTrigger: shockwaveTrigger
+                        shockwaveTrigger: shockwaveTrigger,
+                        isOccluded: isSheetOccluding
                     )
 
                     Text(socket.connectionState.isConnected ? shortModelLabel : socket.connectionState.label)
@@ -312,6 +364,19 @@ struct ChatView: View {
             }
 
             Spacer(minLength: 4)
+
+            if appState.connectionConfig?.activeRoute == .wormhole {
+                HStack(spacing: 3) {
+                    Image(systemName: "hurricane")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("E2EE")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                }
+                .foregroundStyle(HGTheme.cyan)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(HGTheme.cyanSoft, in: Capsule())
+            }
 
             HStack(spacing: 4) {
                 Image(systemName: "folder")
@@ -422,8 +487,11 @@ struct ChatView: View {
                 size: 190,
                 interactive: true,
                 showStarfield: true,
-                shockwaveTrigger: shockwaveTrigger
+                shockwaveTrigger: shockwaveTrigger,
+                fillsWidth: true,
+                isOccluded: isSheetOccluding
             )
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .padding(.top, 8)
 
             VStack(spacing: 6) {
@@ -608,7 +676,7 @@ struct ChatView: View {
                                 question: matchingQuestion,
                                 isSubmitting: socket.submittingQuestionIDs.contains(matchingQuestion.id)
                             ) { answer in
-                                Task { await socket.answerQuestion(questionID: matchingQuestion.id, answer: answer) }
+                                await socket.answerQuestion(questionID: matchingQuestion.id, answer: answer)
                             }
                             .id("TOOL_\(message.id)_\(toolCall.id)")
                         } else {
@@ -689,7 +757,7 @@ struct ChatView: View {
             question: question,
             isSubmitting: socket.submittingQuestionIDs.contains(question.id)
         ) { answer in
-            Task { await socket.answerQuestion(questionID: question.id, answer: answer) }
+            await socket.answerQuestion(questionID: question.id, answer: answer)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -1378,13 +1446,26 @@ struct ChatView: View {
             session = updated
             appState.upsertLocalSession(updated)
         }
-        socket.onTurnCompleted = { _ in
+        socket.onTurnCompleted = { message, outcome in
+            if (outcome == nil || outcome == "completed"),
+               message.id != lastCountedTipTurnMessageID {
+                hasPendingCompletedTurnForTip = true
+                pendingTipTurnMessageID = message.id
+                evaluateTipPromptIfIdle()
+            } else if let outcome, outcome != "completed" {
+                hasPendingCompletedTurnForTip = false
+                pendingTipTurnMessageID = nil
+            }
             Task {
                 await appState.refreshSessions()
                 if let refreshed = appState.sessions.first(where: { $0.id == session.id }) {
                     session = refreshed
                 }
             }
+        }
+        socket.onRunInterruptedOrFailed = {
+            hasPendingCompletedTurnForTip = false
+            pendingTipTurnMessageID = nil
         }
         socket.onAutoApproveEnabled = {
             session.autoApprove = true
@@ -1424,6 +1505,34 @@ struct ChatView: View {
             if pendingModelSwitch?.modelID == failedModelID {
                 pendingModelSwitch = nil
             }
+        }
+    }
+
+    private func evaluateTipPromptIfIdle() {
+        guard socket.connectionState.isConnected,
+              !socket.agentState.isActive,
+              socket.pendingApprovals.isEmpty,
+              socket.pendingQuestions.isEmpty,
+              socket.lastError == nil else {
+            return
+        }
+        if hasPendingCompletedTurnForTip {
+            hasPendingCompletedTurnForTip = false
+            if let turnID = pendingTipTurnMessageID {
+                lastCountedTipTurnMessageID = turnID
+                pendingTipTurnMessageID = nil
+            }
+            tipJar.recordCompletedUsageTurn()
+        }
+        let hasBlockingUI = isComposerFocused
+            || showTipJarPrompt
+            || showModelSettings
+            || showChangesSheet
+            || showModePickerDialog
+            || showAutoModeConfirmation
+            || appState.pendingPairingProposal != nil
+        if tipJar.shouldPresentTipPrompt && !tipJar.hasDonated && !hasBlockingUI {
+            showTipJarPrompt = true
         }
     }
 }

@@ -17,6 +17,9 @@ def build_pairing_uri(
     token: str,
     hostname: str,
     server_id: str = "",
+    wormhole_url: str | None = None,
+    wormhole_room_id: str = "",
+    wormhole_key_b64: str = "",
 ) -> str:
     query_params: dict[str, str] = {
         "lan": lan_url,
@@ -26,6 +29,10 @@ def build_pairing_uri(
     }
     if server_id:
         query_params["server_id"] = server_id
+    if wormhole_url and wormhole_room_id and wormhole_key_b64:
+        query_params["wormhole"] = wormhole_url
+        query_params["room"] = wormhole_room_id
+        query_params["ekey"] = wormhole_key_b64
     params = urlencode(query_params, quote_via=quote)
     return f"hypergravity://pair?{params}"
 
@@ -36,6 +43,9 @@ def pairing_info_from_config(
     lan_url: str | None = None,
     tailscale_url: str | None = None,
     use_precomputed_urls: bool = False,
+    wormhole_url: str | None = None,
+    use_precomputed_wormhole_url: bool = False,
+    include_wormhole_secret: bool = True,
 ) -> dict[str, str | None]:
     hostname = get_hostname()
     resolved_lan = lan_url if (use_precomputed_urls and lan_url is not None) else (lan_url or cfg.lan_url())
@@ -44,12 +54,18 @@ def pairing_info_from_config(
         if use_precomputed_urls
         else (tailscale_url if tailscale_url is not None else cfg.tailscale_url())
     )
+    resolved_wormhole = (
+        wormhole_url if use_precomputed_wormhole_url else cfg.wormhole_url
+    )
     uri = build_pairing_uri(
         lan_url=resolved_lan,
         tailscale_url=resolved_ts,
         token=cfg.token,
         hostname=hostname,
         server_id=cfg.server_id,
+        wormhole_url=resolved_wormhole if include_wormhole_secret else None,
+        wormhole_room_id=cfg.wormhole_room_id if include_wormhole_secret else "",
+        wormhole_key_b64=cfg.wormhole_key_b64 if include_wormhole_secret else "",
     )
     return {
         "pairing_uri": uri,
@@ -58,7 +74,12 @@ def pairing_info_from_config(
         "hostname": hostname,
         "server_id": cfg.server_id,
         "token": cfg.token,
+        "wormhole_url": resolved_wormhole,
+        "wormhole_room_id": cfg.wormhole_room_id if resolved_wormhole else None,
     }
+
+
+build_pairing_info = pairing_info_from_config
 
 
 def render_terminal_qr(uri: str) -> str:
@@ -94,6 +115,10 @@ def print_pairing_banner(
         print(f"Tailscale:  {info['tailscale_url']}")
     else:
         print("Tailscale:  (not detected)")
+    if info["wormhole_url"]:
+        print(f"Wormhole:   {info['wormhole_url']}")
+    else:
+        print("Wormhole:   (disabled)")
     if print_token:
         print(f"Auth Token: {info['token']}")
         print(f"Pair URI:   {uri}\n")

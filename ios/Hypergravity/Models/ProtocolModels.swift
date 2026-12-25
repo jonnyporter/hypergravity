@@ -7,11 +7,13 @@ import Darwin
 enum ActiveRoute: String, Codable, Sendable, CaseIterable {
     case lan
     case tailscale
+    case wormhole
 
     var displayName: String {
         switch self {
         case .lan: return "LAN"
         case .tailscale: return "Tailscale"
+        case .wormhole: return "Wormhole"
         }
     }
 
@@ -19,6 +21,7 @@ enum ActiveRoute: String, Codable, Sendable, CaseIterable {
         switch self {
         case .lan: return "wifi"
         case .tailscale: return "network.badge.shield.half.filled"
+        case .wormhole: return "hurricane"
         }
     }
 }
@@ -27,6 +30,9 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
     var macName: String
     var lanURL: String
     var tailscaleURL: String?
+    var wormholeURL: String?
+    var wormholeRoomID: String?
+    var wormholeKey: String?
     var token: String
     var activeRoute: ActiveRoute
     var serverID: String?
@@ -35,6 +41,9 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         macName: String,
         lanURL: String,
         tailscaleURL: String? = nil,
+        wormholeURL: String? = nil,
+        wormholeRoomID: String? = nil,
+        wormholeKey: String? = nil,
         token: String,
         activeRoute: ActiveRoute = .lan,
         serverID: String? = nil
@@ -42,6 +51,12 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         self.macName = macName
         self.lanURL = lanURL
         self.tailscaleURL = tailscaleURL
+        let trimmedWH = wormholeURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.wormholeURL = (trimmedWH?.isEmpty == false) ? trimmedWH : nil
+        let trimmedRoom = wormholeRoomID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.wormholeRoomID = (trimmedRoom?.isEmpty == false) ? trimmedRoom : nil
+        let trimmedKey = wormholeKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.wormholeKey = (trimmedKey?.isEmpty == false) ? trimmedKey : nil
         self.token = token
         self.activeRoute = activeRoute
         let trimmedID = serverID?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -50,7 +65,7 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
 
     var isConfigured: Bool {
         !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        (!normalizedLANURL.isEmpty || !(normalizedTailscaleURL ?? "").isEmpty)
+        (!normalizedLANURL.isEmpty || !(normalizedTailscaleURL ?? "").isEmpty || hasValidWormhole)
     }
 
     var normalizedLANURL: String {
@@ -63,15 +78,52 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         return normalized.isEmpty ? nil : normalized
     }
 
+    var normalizedWormholeURL: String? {
+        guard let wh = wormholeURL else { return nil }
+        return Self.validatedWormholeRelayURL(wh)
+    }
+
+    var hasValidWormhole: Bool {
+        normalizedWormholeURL != nil &&
+        Self.isValidWormholeRoomID(wormholeRoomID) &&
+        Self.isValidWormholeKey(wormholeKey)
+    }
+
     var preferredBaseURL: String? {
         switch activeRoute {
         case .lan:
             if !normalizedLANURL.isEmpty { return normalizedLANURL }
-            return normalizedTailscaleURL
+            if let ts = normalizedTailscaleURL, !ts.isEmpty { return ts }
+            return normalizedWormholeURL
         case .tailscale:
             if let ts = normalizedTailscaleURL, !ts.isEmpty { return ts }
-            return normalizedLANURL.isEmpty ? nil : normalizedLANURL
+            if !normalizedLANURL.isEmpty { return normalizedLANURL }
+            return normalizedWormholeURL
+        case .wormhole:
+            if let wh = normalizedWormholeURL, !wh.isEmpty { return wh }
+            if !normalizedLANURL.isEmpty { return normalizedLANURL }
+            return normalizedTailscaleURL
         }
+    }
+
+    static func isValidWormholeRoomID(_ raw: String?) -> Bool {
+        guard let raw else { return false }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (16...64).contains(trimmed.count) else { return false }
+        return trimmed.utf8.allSatisfy { b in
+            (b >= UInt8(ascii: "A") && b <= UInt8(ascii: "Z")) ||
+            (b >= UInt8(ascii: "a") && b <= UInt8(ascii: "z")) ||
+            (b >= UInt8(ascii: "0") && b <= UInt8(ascii: "9")) ||
+            b == UInt8(ascii: "-") ||
+            b == UInt8(ascii: "_")
+        }
+    }
+
+    static func isValidWormholeKey(_ raw: String?) -> Bool {
+        guard let raw else { return false }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let decoded = Base64URL.decodeNoPad(trimmed) else { return false }
+        return decoded.count == 32
     }
 
     private static func isValidBareIPv6(_ host: String) -> Bool {
@@ -79,6 +131,92 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         return host.withCString { cstr in
             inet_pton(AF_INET6, cstr, &addr) == 1
         }
+    }
+
+    static func isLoopbackHost(_ host: String) -> Bool {
+        let lowered = host
+            .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            .lowercased()
+        return lowered == "127.0.0.1" || lowered == "localhost" || lowered == "::1"
+    }
+
+    /// Strictly validates and normalizes a Wormhole relay origin URL.
+    /// Converts `wss://` or bare hostnames to `https://`. Rejects `http://` and `ws://`
+    /// for all hosts outside explicit loopback (`127.0.0.1`, `localhost`, `::1`).
+    static func validatedWormholeRelayURL(_ raw: String) -> String? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil ||
+            trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+            return nil
+        }
+
+        if !trimmed.contains("://") {
+            if !trimmed.hasPrefix("["), isValidBareIPv6(trimmed) {
+                trimmed = "https://[\(trimmed)]"
+            } else {
+                trimmed = "https://\(trimmed)"
+            }
+        }
+
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+
+        guard var components = URLComponents(string: trimmed),
+              let rawScheme = components.scheme?.lowercased() else {
+            return nil
+        }
+
+        let normalizedScheme: String
+        switch rawScheme {
+        case "https", "wss":
+            normalizedScheme = "https"
+        case "http", "ws":
+            normalizedScheme = "http"
+        default:
+            return nil
+        }
+        components.scheme = normalizedScheme
+
+        guard components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil else {
+            return nil
+        }
+
+        let cleanPath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard cleanPath.isEmpty else {
+            return nil
+        }
+        components.path = ""
+
+        guard let host = components.host, !host.isEmpty else {
+            return nil
+        }
+
+        if host.contains(":") {
+            let unbracketed = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            guard isValidBareIPv6(unbracketed) else {
+                return nil
+            }
+        }
+
+        if normalizedScheme == "http", !isLoopbackHost(host) {
+            return nil
+        }
+
+        if let port = components.port {
+            guard (1...65535).contains(port) else { return nil }
+        }
+
+        guard let normalizedURL = components.url?.absoluteString, !normalizedURL.isEmpty else {
+            return nil
+        }
+
+        return normalizedURL
     }
 
     /// Strictly validates and normalizes a base HTTP(S) URL.
@@ -191,6 +329,9 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
 
         let lanRaw = (map["lan"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let tailscaleRaw = (map["tailscale"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let wormholeRaw = (map["wormhole"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let roomRaw = (map["room"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let ekeyRaw = (map["ekey"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let lan: String
         if !lanRaw.isEmpty {
@@ -208,21 +349,53 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
             tailscale = nil
         }
 
+        let wormholeURL: String?
+        let wormholeRoomID: String?
+        let wormholeKey: String?
+        let hasAnyWormholeField = !wormholeRaw.isEmpty || !roomRaw.isEmpty || !ekeyRaw.isEmpty
+        if hasAnyWormholeField {
+            guard let validWH = validatedWormholeRelayURL(wormholeRaw),
+                  isValidWormholeRoomID(roomRaw),
+                  isValidWormholeKey(ekeyRaw) else {
+                return nil
+            }
+            wormholeURL = validWH
+            wormholeRoomID = roomRaw
+            wormholeKey = ekeyRaw
+        } else {
+            wormholeURL = nil
+            wormholeRoomID = nil
+            wormholeKey = nil
+        }
+
         let token = (map["token"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let name = (map["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let serverIDRaw = (map["server_id"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let serverID = serverIDRaw.isEmpty ? nil : serverIDRaw
 
-        guard !token.isEmpty, (!lan.isEmpty || tailscale != nil) else {
+        let hasAnyEndpoint = !lan.isEmpty || tailscale != nil || wormholeURL != nil
+        guard !token.isEmpty, hasAnyEndpoint else {
             return nil
+        }
+
+        let initialRoute: ActiveRoute
+        if !lan.isEmpty {
+            initialRoute = .lan
+        } else if tailscale != nil {
+            initialRoute = .tailscale
+        } else {
+            initialRoute = .wormhole
         }
 
         return ConnectionConfig(
             macName: name.isEmpty ? "My Mac" : name,
             lanURL: lan,
             tailscaleURL: tailscale,
+            wormholeURL: wormholeURL,
+            wormholeRoomID: wormholeRoomID,
+            wormholeKey: wormholeKey,
             token: token,
-            activeRoute: lan.isEmpty ? .tailscale : .lan,
+            activeRoute: initialRoute,
             serverID: serverID
         )
     }
@@ -243,62 +416,70 @@ enum ConnectionStoreError: LocalizedError, Sendable {
 }
 
 enum ConnectionConfigStore {
-    private static let defaultsKey = "net.oovra.hypergravity.connection.meta"
-    private static let tokenFallbackKey = "net.oovra.hypergravity.connection.token"
+    private static let currentSchemaVersion = 2
     private static let keychainService = "net.oovra.hypergravity"
-    private static let keychainAccount = "bearer_token"
+    private static let keychainConfigAccount = "connection_config"
+
+    // Legacy split-storage keys migrated once into the single atomic Keychain record.
+    private static let legacyMetaDefaultsKey = "net.oovra.hypergravity.connection.meta"
+    private static let legacyTokenFallbackKey = "net.oovra.hypergravity.connection.token"
+    private static let legacyKeychainTokenAccount = "bearer_token"
 
     // Legacy fallback keys for upgrade from MuseRemote
-    private static let legacyDefaultsKey = "net.oovra.museremote.connection.meta"
-    private static let legacyTokenFallbackKey = "net.oovra.museremote.connection.token"
-    private static let legacyKeychainService = "net.oovra.museremote"
+    private static let legacyMuseDefaultsKey = "net.oovra.museremote.connection.meta"
+    private static let legacyMuseTokenFallbackKey = "net.oovra.museremote.connection.token"
+    private static let legacyMuseKeychainService = "net.oovra.museremote"
 
-    private struct StoredMeta: Codable {
+    private struct StoredConnectionRecord: Codable {
+        var version: Int
         var macName: String
         var lanURL: String
         var tailscaleURL: String?
+        var wormholeURL: String?
+        var wormholeRoomID: String?
+        var wormholeKey: String?
+        var token: String
         var activeRoute: ActiveRoute
         var serverID: String?
     }
 
-    static func load() -> ConnectionConfig? {
-        if let data = UserDefaults.standard.data(forKey: defaultsKey),
-           let meta = try? JSONDecoder().decode(StoredMeta.self, from: data) {
-            if let keychainToken = readKeychainToken(service: keychainService), !keychainToken.isEmpty {
-                // Clean up any leftover plaintext fallback key from older builds
-                if UserDefaults.standard.object(forKey: tokenFallbackKey) != nil {
-                    UserDefaults.standard.removeObject(forKey: tokenFallbackKey)
-                }
-                return ConnectionConfig(
-                    macName: meta.macName,
-                    lanURL: meta.lanURL,
-                    tailscaleURL: meta.tailscaleURL,
-                    token: keychainToken,
-                    activeRoute: meta.activeRoute,
-                    serverID: meta.serverID
-                )
-            }
+    private struct LegacyStoredMeta: Codable {
+        var macName: String
+        var lanURL: String
+        var tailscaleURL: String?
+        var wormholeURL: String?
+        var wormholeRoomID: String?
+        var activeRoute: ActiveRoute
+        var serverID: String?
+    }
 
-            // One-time migration from legacy plaintext fallback into Keychain
-            if let fallbackToken = UserDefaults.standard.string(forKey: tokenFallbackKey), !fallbackToken.isEmpty {
-                if (try? saveKeychainToken(fallbackToken, service: keychainService)) != nil {
-                    UserDefaults.standard.removeObject(forKey: tokenFallbackKey)
-                    return ConnectionConfig(
-                        macName: meta.macName,
-                        lanURL: meta.lanURL,
-                        tailscaleURL: meta.tailscaleURL,
-                        token: fallbackToken,
-                        activeRoute: meta.activeRoute,
-                        serverID: meta.serverID
-                    )
-                }
-            }
+    private struct LegacyKeychainCredentials: Codable {
+        var token: String
+        var wormholeKey: String?
+    }
+
+    static func load() -> ConnectionConfig? {
+        // 1. Primary path: single atomic versioned Keychain record.
+        if let record = readAtomicKeychainRecord(), !record.token.isEmpty {
+            cleanupLegacySplitStorage()
+            return ConnectionConfig(
+                macName: record.macName,
+                lanURL: record.lanURL,
+                tailscaleURL: record.tailscaleURL,
+                wormholeURL: record.wormholeURL,
+                wormholeRoomID: record.wormholeRoomID,
+                wormholeKey: record.wormholeKey,
+                token: record.token,
+                activeRoute: record.activeRoute,
+                serverID: record.serverID
+            )
         }
 
-        // Legacy MuseRemote migration
-        if let data = UserDefaults.standard.data(forKey: legacyDefaultsKey),
-           let meta = try? JSONDecoder().decode(StoredMeta.self, from: data) {
-            let token = readKeychainToken(service: legacyKeychainService)
+        // 2. One-time migration from legacy split UserDefaults + Keychain storage.
+        if let data = UserDefaults.standard.data(forKey: legacyMetaDefaultsKey),
+           let meta = try? JSONDecoder().decode(LegacyStoredMeta.self, from: data) {
+            let legacyCreds = readLegacyKeychainCredentials(service: keychainService)
+            let token = legacyCreds?.token
                 ?? UserDefaults.standard.string(forKey: legacyTokenFallbackKey)
                 ?? ""
             if !token.isEmpty {
@@ -306,14 +487,40 @@ enum ConnectionConfigStore {
                     macName: meta.macName,
                     lanURL: meta.lanURL,
                     tailscaleURL: meta.tailscaleURL,
+                    wormholeURL: meta.wormholeURL,
+                    wormholeRoomID: meta.wormholeRoomID,
+                    wormholeKey: legacyCreds?.wormholeKey,
                     token: token,
                     activeRoute: meta.activeRoute,
                     serverID: meta.serverID
                 )
                 if (try? save(migrated)) != nil {
-                    UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
-                    UserDefaults.standard.removeObject(forKey: legacyTokenFallbackKey)
-                    deleteKeychainToken(service: legacyKeychainService)
+                    return migrated
+                }
+            }
+        }
+
+        // 3. One-time migration from legacy MuseRemote storage.
+        if let data = UserDefaults.standard.data(forKey: legacyMuseDefaultsKey),
+           let meta = try? JSONDecoder().decode(LegacyStoredMeta.self, from: data) {
+            let legacyCreds = readLegacyKeychainCredentials(service: legacyMuseKeychainService)
+            let token = legacyCreds?.token
+                ?? UserDefaults.standard.string(forKey: legacyMuseTokenFallbackKey)
+                ?? ""
+            if !token.isEmpty {
+                let migrated = ConnectionConfig(
+                    macName: meta.macName,
+                    lanURL: meta.lanURL,
+                    tailscaleURL: meta.tailscaleURL,
+                    wormholeURL: meta.wormholeURL,
+                    wormholeRoomID: meta.wormholeRoomID,
+                    wormholeKey: legacyCreds?.wormholeKey,
+                    token: token,
+                    activeRoute: meta.activeRoute,
+                    serverID: meta.serverID
+                )
+                if (try? save(migrated)) != nil {
+                    deleteKeychainItem(service: legacyMuseKeychainService, account: legacyKeychainTokenAccount)
                     return migrated
                 }
             }
@@ -322,51 +529,64 @@ enum ConnectionConfigStore {
     }
 
     static func save(_ config: ConnectionConfig) throws {
-        let meta = StoredMeta(
+        let record = StoredConnectionRecord(
+            version: currentSchemaVersion,
             macName: config.macName,
             lanURL: config.normalizedLANURL,
             tailscaleURL: config.normalizedTailscaleURL,
+            wormholeURL: config.normalizedWormholeURL,
+            wormholeRoomID: config.wormholeRoomID,
+            wormholeKey: config.wormholeKey,
+            token: config.token,
             activeRoute: config.activeRoute,
             serverID: config.serverID
         )
-        guard let metaData = try? JSONEncoder().encode(meta) else {
+        guard let data = try? JSONEncoder().encode(record) else {
             throw ConnectionStoreError.encodingFailed
         }
 
-        // Persist secret in Keychain atomically FIRST; never fall back to UserDefaults on error.
-        try saveKeychainToken(config.token, service: keychainService)
+        // Persist complete host identity, routes, and secrets in ONE atomic Keychain write.
+        try saveKeychainData(data, service: keychainService, account: keychainConfigAccount)
 
-        // Commit metadata and remove any legacy plaintext token keys only after Keychain succeeds.
-        UserDefaults.standard.set(metaData, forKey: defaultsKey)
-        UserDefaults.standard.removeObject(forKey: tokenFallbackKey)
-        UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
-        UserDefaults.standard.removeObject(forKey: legacyTokenFallbackKey)
+        // Remove legacy split records only after the atomic Keychain write succeeds.
+        cleanupLegacySplitStorage()
     }
 
     static func clear() {
-        UserDefaults.standard.removeObject(forKey: defaultsKey)
-        UserDefaults.standard.removeObject(forKey: tokenFallbackKey)
-        UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
-        UserDefaults.standard.removeObject(forKey: legacyTokenFallbackKey)
-        deleteKeychainToken(service: keychainService)
-        deleteKeychainToken(service: legacyKeychainService)
+        deleteKeychainItem(service: keychainService, account: keychainConfigAccount)
+        cleanupLegacySplitStorage()
     }
 
-    private static func saveKeychainToken(_ token: String, service: String) throws {
-        guard let data = token.data(using: .utf8) else {
-            throw ConnectionStoreError.encodingFailed
+    private static func cleanupLegacySplitStorage() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: legacyMetaDefaultsKey) != nil {
+            defaults.removeObject(forKey: legacyMetaDefaultsKey)
         }
+        if defaults.object(forKey: legacyTokenFallbackKey) != nil {
+            defaults.removeObject(forKey: legacyTokenFallbackKey)
+        }
+        if defaults.object(forKey: legacyMuseDefaultsKey) != nil {
+            defaults.removeObject(forKey: legacyMuseDefaultsKey)
+        }
+        if defaults.object(forKey: legacyMuseTokenFallbackKey) != nil {
+            defaults.removeObject(forKey: legacyMuseTokenFallbackKey)
+        }
+        deleteKeychainItem(service: keychainService, account: legacyKeychainTokenAccount)
+        deleteKeychainItem(service: legacyMuseKeychainService, account: legacyKeychainTokenAccount)
+    }
+
+    private static func saveKeychainData(_ data: Data, service: String, account: String) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: keychainAccount
+            kSecAttrAccount as String: account
         ]
         let updateAttributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
 
-        // Atomic in-place update so existing credential is never deleted before replacement succeeds.
+        // Atomic in-place update so existing pairing data is never deleted before replacement succeeds.
         let updateStatus = SecItemUpdate(query as CFDictionary, updateAttributes as CFDictionary)
         if updateStatus == errSecSuccess {
             return
@@ -385,25 +605,45 @@ enum ConnectionConfigStore {
         }
     }
 
-    private static func readKeychainToken(service: String) -> String? {
+    private static func readAtomicKeychainRecord() -> StoredConnectionRecord? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: keychainAccount,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainConfigAccount,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        return try? JSONDecoder().decode(StoredConnectionRecord.self, from: data)
     }
 
-    private static func deleteKeychainToken(service: String) {
+    private static func readLegacyKeychainCredentials(service: String) -> LegacyKeychainCredentials? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: keychainAccount
+            kSecAttrAccount as String: legacyKeychainTokenAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        if let decoded = try? JSONDecoder().decode(LegacyKeychainCredentials.self, from: data) {
+            return decoded
+        }
+        if let rawToken = String(data: data, encoding: .utf8), !rawToken.isEmpty {
+            return LegacyKeychainCredentials(token: rawToken, wormholeKey: nil)
+        }
+        return nil
+    }
+
+    private static func deleteKeychainItem(service: String, account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
         ]
         SecItemDelete(query as CFDictionary)
     }
@@ -781,6 +1021,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
     let hostname: String
     let lanURL: String?
     let tailscaleURL: String?
+    let wormholeURL: String?
+    let wormholeConnected: Bool
     let lmStudioOnline: Bool
     let loadedModels: [String]
     let defaultWorkspace: String
@@ -794,6 +1036,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case hostname
         case lanURL = "lan_url"
         case tailscaleURL = "tailscale_url"
+        case wormholeURL = "wormhole_url"
+        case wormholeConnected = "wormhole_connected"
         case lmStudioOnline = "lm_studio_online"
         case loadedModels = "loaded_models"
         case defaultWorkspace = "default_workspace"
@@ -811,6 +1055,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? "Mac"
         lanURL = try c.decodeIfPresent(String.self, forKey: .lanURL)
         tailscaleURL = try c.decodeIfPresent(String.self, forKey: .tailscaleURL)
+        wormholeURL = try c.decodeIfPresent(String.self, forKey: .wormholeURL)
+        wormholeConnected = try c.decodeIfPresent(Bool.self, forKey: .wormholeConnected) ?? false
         lmStudioOnline = try c.decodeIfPresent(Bool.self, forKey: .lmStudioOnline) ?? false
         loadedModels = try c.decodeIfPresent([String].self, forKey: .loadedModels) ?? []
         defaultWorkspace = try c.decodeIfPresent(String.self, forKey: .defaultWorkspace) ?? ""
@@ -1380,6 +1626,9 @@ struct ApprovalRequest: Codable, Identifiable, Equatable, Sendable {
     let argumentsJSON: String
     let diffPreview: String?
     let command: String?
+    /// Whether the command will run inside the Mac's sandbox. `nil` from older servers and for
+    /// tools that are not shell commands.
+    let sandboxed: Bool?
     let createdAt: String
 
     enum CodingKeys: String, CodingKey {
@@ -1391,6 +1640,7 @@ struct ApprovalRequest: Codable, Identifiable, Equatable, Sendable {
         case argumentsJSON = "arguments_json"
         case diffPreview = "diff_preview"
         case command
+        case sandboxed
         case createdAt = "created_at"
     }
 }
@@ -1501,7 +1751,7 @@ enum ServerEvent: Decodable, Sendable {
     case questionRequired(messageID: String, question: UserQuestion)
     case questionCancelled(questionID: String, toolCallID: String?)
     case toolCallUpdated(messageID: String, toolCall: ToolCallItem)
-    case turnCompleted(message: ChatMessage)
+    case turnCompleted(message: ChatMessage, outcome: String?)
     case error(message: String)
     case pong
     case unknown(String)
@@ -1525,6 +1775,7 @@ enum ServerEvent: Decodable, Sendable {
         case approvalID = "approval_id"
         case question
         case questionID = "question_id"
+        case outcome
     }
 
     init(from decoder: Decoder) throws {
@@ -1599,7 +1850,8 @@ enum ServerEvent: Decodable, Sendable {
             self = .toolCallUpdated(messageID: messageID, toolCall: toolCall)
         case "turn_completed":
             let msg = try c.decode(ChatMessage.self, forKey: .message)
-            self = .turnCompleted(message: msg)
+            let outcome = try c.decodeIfPresent(String.self, forKey: .outcome)
+            self = .turnCompleted(message: msg, outcome: outcome)
         case "error":
             let message = try c.decodeIfPresent(String.self, forKey: .message) ?? "Unknown server error"
             self = .error(message: message)

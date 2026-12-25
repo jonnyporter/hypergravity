@@ -3,16 +3,26 @@ import SwiftUI
 @main
 struct HypergravityApp: App {
     @StateObject private var appState = AppState()
+    @StateObject private var tipJar = TipJarManager()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(appState)
+                .environmentObject(tipJar)
                 .preferredColorScheme(.dark)
                 .tint(HGTheme.accent)
                 .onOpenURL { url in
                     appState.handleIncomingURL(url)
                 }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: appState.sceneDidBecomeActive()
+            case .background: appState.sceneDidEnterBackground()
+            default: break
+            }
         }
     }
 }
@@ -21,14 +31,16 @@ private struct RootView: View {
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
-        Group {
+        ZStack {
             if appState.isPaired {
                 SessionListView()
+                    .transition(.opacity)
             } else {
                 PairingView(isModal: false)
+                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: appState.isPaired)
+        .animation(.easeInOut(duration: 0.35), value: appState.isPaired)
         .alert(
             "Replace pairing with \(appState.pendingPairingProposal?.macName ?? "new Mac")?",
             isPresented: Binding(

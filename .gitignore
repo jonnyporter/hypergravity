@@ -26,3 +26,7 @@ xcuserdata/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+
+# Cloudflare Relay
+relay/node_modules/
+relay/.wrangler/
