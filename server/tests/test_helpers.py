@@ -100,6 +100,23 @@ async def test_it_comes_along_when_there_is_memory(
     assert row.helper and not row.helper.used and row.helper.line == words.HELPER_NO_ROOM
 
 
+async def test_what_guesses_may_be_a_part_of_the_model(
+    make: Make, tmp_path: Path  # noqa: F811
+) -> None:
+    models = make()
+    file = make_gguf(lm(tmp_path) / "maker/one/one.gguf", "qwen35", qwen35__nextn_predict_layers=1)
+    await models.look()
+    assert (entry := models.library.get("one")) and entry.found.path == str(file)
+    row = next(m for m in await models.list_models() if m.id == "one")
+    assert row.helper and (row.helper.state, row.helper.used, row.helper.size_bytes) == ("built_in", True, 0)
+    await ask(models)
+    child = models._loaded and models._loaded.engine.child
+    assert child
+    arguments = child._arguments(child.own)
+    assert arguments[arguments.index("--spec-type") + 1] == "ngram-mod,draft-mtp"
+    assert "--spec-draft-model" not in arguments
+
+
 async def test_a_model_starts_without_a_helper_that_does_not_work(make: Make, tmp_path: Path) -> None:  # noqa: F811
     put_helper(tmp_path)
     models = make(one={"no_helper": True})

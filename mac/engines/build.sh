@@ -75,9 +75,10 @@ build_mlx() {
     --no-compile-bytecode --link-mode copy --python-version $PYTHON_VERSION \
     --python-platform aarch64-apple-darwin --target "$all" -r mlx-packages.txt
   say "Of these only what our program uses"
+  "$python" -I -B pick-mlx.py pick "$all" "$WORKER" "$all/picked"
+  "$python" -I -B pick-mlx.py check "$all/picked" "$WORKER"
   rm -rf "$READY/mlx"
-  "$python" -I -B pick-mlx.py pick "$all" "$WORKER" "$READY/mlx"
-  "$python" -I -B pick-mlx.py check "$READY/mlx" "$WORKER"
+  mv "$all/picked" "$READY/mlx"
 }
 
 mkdir -p "$READY/licenses"

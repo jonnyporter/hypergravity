@@ -178,7 +178,8 @@ class Getting:
     async def get_helper(self, entry: Entry) -> Download:
         """Fetches the helper of a model that is here already. Raises HubError and NoRoom."""
         known = helpers.known_for(entry.found)
-        if known is None or await asyncio.to_thread(self.library.helper_for, entry.found):
+        there = await asyncio.to_thread(self.library.helper_for, entry.found)
+        if known is None or there is not None:
             raise HubError(words.HELPER_NOTHING, status=404)
         variant = await self.hub.helper(known)
         offer = Offer(repo=known.repo, title=words.helper_title(entry.title), variants=[variant])

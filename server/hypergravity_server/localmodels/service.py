@@ -536,6 +536,7 @@ class LocalModels(LMStudioClient):
     def _make(self, entry: Entry, length: int, spare: int, helper: Helper | None) -> Engine:
         """`spare` is the memory that is free beside all that the model needs."""
         if entry.found.form == "gguf":
+            assert self.engines.llama
             return LlamaEngine(
                 self.engines.llama, entry.found, length, base=self._run_folder, spare=spare,
                 helper=helper,

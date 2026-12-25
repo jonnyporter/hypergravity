@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .follow import DONE, FAILED, Follower
-from .mac import HygProblem, Mac, open_app
+from .mac import HygProblem, Mac, NeedsYes, open_app
 from .screen import Keyboard, Screen
 from .words import (
     MODES,
@@ -562,7 +562,7 @@ async def models(desk: Desk) -> int:
     found = (await desk.mac.get("/api/models"))["models"]
     screen = desk.screen
     if not found:
-        raise HygProblem("There are no models on this Mac, or LM Studio does not answer.")
+        raise HygProblem("There are no models on this Mac yet. Those that suit it: hyg get")
     room = max(len(m["display_name"]) for m in found)
     for model in sorted(found, key=lambda m: (not m["loaded"], not _can_load(m), m["display_name"].lower())):
         mark = screen.good("●") if model["loaded"] else screen.dim("○")
@@ -571,6 +571,8 @@ async def models(desk: Desk) -> int:
             says = "" if model["state"] == "ready" and model["fit"] == "yes" else model["line"]
         else:
             says = "loaded" if model["loaded"] else "" if model["fits_in_memory"] else "too large for this Mac"
+        if (helper := model.get("helper")) and helper["state"] == "missing" and _can_load(model):
+            says = ", ".join(s for s in (says, f"{helper['line']}: hyg get --helper {model['id']}") if s)
         screen.tell(f"{mark} {model['display_name']:<{room}}  {screen.dim(', '.join(n for n in (size, says) if n))}")
     return DONE
 
@@ -579,12 +581,17 @@ def _can_load(model: dict[str, Any]) -> bool:
     return model.get("state", "ready") in ("ready", "loading", "loaded")
 
 
-async def load(desk: Desk) -> int:
-    found = (await desk.mac.get("/api/models"))["models"]
+async def _named(desk: Desk) -> dict[str, Any]:
+    """The model on this Mac that was named."""
     named = " ".join(desk.args.name)
-    model = find_model(found, named, "display_name")
+    model = find_model((await desk.mac.get("/api/models"))["models"], named, "display_name")
     if model is None:
         raise HygProblem(f"No model on this Mac is called {named!r}. All of them: hyg models")
+    return model
+
+
+async def load(desk: Desk) -> int:
+    model = await _named(desk)
     if not _can_load(model):
         raise HygProblem(f"{model['display_name']} can't be loaded. {model['line']}.")
     if not model["fits_in_memory"] and not await desk.confirm(
@@ -621,6 +628,10 @@ async def _spare_the_work(desk: Desk) -> None:
 async def get(desk: Desk) -> int:
     """Fetches a model by its name, or shows what there is."""
     wanted, screen = " ".join(desk.args.name), desk.screen
+    if desk.args.helper:
+        model = await _named(desk)
+        row = await desk.mac.post("/api/models/helper", {"model_id": model["id"]}, limit=120)
+        return await _follow(desk, row["id"])
     if "/" not in wanted:
         screen.status("Looking on huggingface.co" if wanted else None)
         try:
@@ -631,6 +642,7 @@ async def get(desk: Desk) -> int:
             raise HygProblem(answer["line"])
         for model in answer["models"]:
             says = [gigabytes(model["size_bytes"] / 1024**3), model["note"], model["room_line"]]
+            says += [model.get("helper_line")]
             says += ["already here"] if model["have"] == "yes" else []
             screen.tell(f"{model['display_name']}  {screen.dim(', '.join(s.rstrip('.') for s in says if s))}")
             screen.tell(screen.dim(f"  hyg get {model['repo']}"))
@@ -681,16 +693,13 @@ async def downloads(desk: Desk) -> int:
 
 
 async def trash(desk: Desk) -> int:
-    found = (await desk.mac.get("/api/models"))["models"]
-    named = " ".join(desk.args.name)
-    model = find_model(found, named, "display_name")
-    if model is None:
-        raise HygProblem(f"No model on this Mac is called {named!r}. All of them: hyg models")
-    size = gigabytes(model["size_bytes"] / 1024**3)
-    owners = "".join(f" {app} uses it too and will not find it any more." for app in model["owners"][:1])
-    if not await desk.confirm(f"Move {model['display_name']} to the Trash?{owners} It takes {size}."):
-        return FAILED
-    await desk.mac.post("/api/models/trash", {"model_id": model["id"], "confirmed": True}, limit=60)
+    model = await _named(desk)
+    try:
+        await desk.mac.post("/api/models/trash", {"model_id": model["id"]}, limit=60)
+    except NeedsYes as asked:
+        if not await desk.confirm(str(asked)):
+            return FAILED
+        await desk.mac.post("/api/models/trash", {"model_id": model["id"], "confirmed": True}, limit=60)
     desk.screen.tell(f"{model['display_name']} is in the Trash.")
     return DONE
 

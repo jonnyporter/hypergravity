@@ -44,6 +44,7 @@ The helper starts one process for the model that is loaded and ends it when the 
 | `publisher`, `licence` | Where known |
 | `repo` | Its name on huggingface.co, only for `incomplete` and `downloading`. The rest can be fetched with `POST /api/models/downloads` |
 | `download_id` | Only while `downloading`: the download it belongs to |
+| `helper` | What makes it write faster, see below. Null when there is nothing for this model |
 
 ### States
 
@@ -63,13 +64,28 @@ There are two honest states for memory: a model is loaded and in memory, or it i
 
 What is no chat model (speech, pictures, search, helper files) is not in the list. `places` says how many were left out.
 
+### Helper models
+
+Writing is the slow part of a large model. A second, small one guesses the next words, and the large one checks them all at once. Its answers stay the same, they only come sooner.
+
+`helper` is `{"state": …, "used": false, "size_bytes": 1143006816, "line": …, "download_id": null}`:
+
+| `state` | Means | What the row offers |
+| --- | --- | --- |
+| `there` | On this Mac. `used` says whether it is at work, or will be when the model is loaded. It stays out when the memory is needed for the model itself, `line` says so | nothing |
+| `built_in` | A part of the model itself. `used` as above | nothing |
+| `missing` | It can be fetched, `size_bytes` says how large it is | Get it, with `POST /api/models/helper` |
+| `downloading` | `line` and `download_id` are those of its download | Pause or Resume, Cancel |
+
+A helper is no row of its own. It is fetched along with a new model where the memory of this Mac is enough for both, and goes to the Trash with the last model that uses it.
+
 ### Places
 
 `places` lists where models were looked for: `path`, `name` (`LM Studio`, `Hugging Face`, `Ollama`, a folder name), `kind` (`app`, `own`, `added`), `state` (`there`, `drive_missing`, `no_access`), `line`, `models`, `left_out`.
 
 ### Engines
 
-`engines` is `{"llama": {"there": true, "line": null}, "mlx": {"there": false, "line": "MLX models need macOS 15 or newer"}}`.
+`engines` is `{"llama": {"there": true, "line": null}, "mlx": {"there": false, "line": "MLX models need macOS 26.2 or newer"}}`.
 
 ## Routes
 
@@ -86,6 +102,7 @@ What is no chat model (speech, pictures, search, helper files) is not in the lis
 | `GET /api/models/suggested` | One to four that work well on this Mac, each for another use, the most capable first. Answers at once, also without internet |
 | `GET /api/models/search?q=` | Models on huggingface.co that this Mac can run. `q` can also be a name (`publisher/model`) or the address of a page. Without `q` the same as `suggested`. Takes about a second, up to ten with a slow connection |
 | `POST /api/models/downloads` | `{"repo": …, "variant": null}` starts one and answers with it. Null takes the variant that suits this Mac. For one that was stopped it goes on with it. 507 when the disk has too little room, 503 without internet, 409 for all other reasons, each with the line for the person in `detail` |
+| `POST /api/models/helper` | `{"model_id": …}` fetches the helper of a model that is here. Answers with the download. 409 when there is none, or it is here already, otherwise as above |
 | `GET /api/models/downloads` | `{"downloads": [...]}`: all that are not finished, and those finished since the helper started |
 | `POST /api/models/downloads/{id}` | `{"do": "pause"}`, `"resume"` or `"cancel"`. Cancel removes the part that was fetched. Answers with the download |
 
@@ -103,12 +120,13 @@ What is no chat model (speech, pictures, search, helper files) is not in the lis
 | `licence`, `licence_line` | |
 | `gated`, `gated_line`, `page` | It asks for an account and a yes to its terms there. The app opens `page` |
 | `have` | `no`, `yes` (`model_id` says which), or `downloading` (`download_id`) |
-| `room_line` | Set when the disk has too little room |
+| `helper_bytes`, `helper_line` | Set when a helper model comes along. Its size is not in `size_bytes` |
+| `room_line` | Set when the disk has too little room for the model and its helper |
 | `note` | Only for suggestions: one sentence on what it is good at |
 
 ### A download
 
-`id`, `repo`, `variant`, `display_name`, `state`, `line`, `done_bytes`, `total_bytes`, `progress`, `bytes_per_second`, `seconds_left`, `left_line`, `folder`, `model_id` (when it is done), `why` (when it failed).
+`id`, `repo`, `variant`, `display_name`, `state`, `line`, `done_bytes`, `total_bytes`, `progress`, `bytes_per_second`, `seconds_left`, `left_line`, `folder`, `model_id` (when it is done), `why` (when it failed), `helper_of` (the model, when only its helper is fetched, otherwise null).
 
 `state` is `waiting` (another one goes first), `running`, `paused`, `offline` (goes on by itself), `checking`, `done`, `failed` (Resume tries again) or `cancelled` (only in the event, the row goes).
 
@@ -173,6 +191,7 @@ Everything is in `server/hypergravity_server/localmodels/`.
 | `llama.py` | Talks to `llama-server` |
 | `mlx.py`, `mlx_worker/` | Talks to our own worker for MLX, and the worker |
 | `getting.py` | What a person does to get a model or to get rid of one: offers, downloads, Trash |
+| `helpers.py`, `helpers.json` | Which helper model belongs to which model. Only those that we have measured |
 | `hub.py`, `downloads.py` | Search huggingface.co and choose a variant, fetch files |
 | `suggested.json` | The models we suggest. `tools/suggested.py` writes it |
 | `mac.py` | What only macOS can do with files: the Trash, room on the disk |
@@ -195,6 +214,13 @@ Everything is in `server/hypergravity_server/localmodels/`.
 - When the helper ends, for whatever reason, the engine notices and ends too.
 - Several sessions can share the loaded model. They take turns, one answer each. While a session runs a tool the others wait 4 seconds for it, and 45 when another model would have to be loaded or a conversation would have to go to the disk.
 - The model holds one to four conversations at once, as many as there is memory for. What it has read of each stays, so a next step reads only what is new.
+
+## Writing faster
+
+- What was in the conversation already is guessed from there. An agent that changes a file writes most of it again: 272 tokens a second instead of 68 with a model of 35B, without a second model and without more memory.
+- New text is guessed by a helper model, where one is there and fits. A long conversation matters less than words that come twice as fast, so automatic lengths are shortened for it, but not below 32K tokens.
+- The large model checks every word. At temperature 0 the text is the same with and without guesses.
+- A model that does not start with its helper is started without it.
 
 ## Memory
 
