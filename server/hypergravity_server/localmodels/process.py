@@ -330,11 +330,9 @@ class Engine:
     def look(self) -> None:
         """Finds out how much of these files is in memory. macOS does not count it as the program's
         own, and tells its size differently each time, depending on who has read the file."""
-        found = 0
-        for file in self._used_in_place():
-            with suppress(OSError):
-                found += in_memory(Path(file))
-        self._from_files = found
+        # A file that was moved away meanwhile stays in memory as long as the program uses it.
+        with suppress(OSError):
+            self._from_files = sum(in_memory(Path(file)) for file in self._used_in_place())
 
     def memory_bytes(self) -> int:
         """What the model takes now, all of it in memory. 0 when it is not running."""

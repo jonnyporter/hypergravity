@@ -233,6 +233,9 @@ async def test_it_loads_with_progress_and_answers(run: Any, tmp_path: Path) -> N
     before, engine.found.files = engine.memory_bytes(), [str(weights)]
     engine.look()
     assert 49_000_000 < engine.memory_bytes() - before < 60_000_000
+    weights.unlink()
+    engine.look()
+    assert 49_000_000 < engine.memory_bytes() - before < 60_000_000
     await engine.stop()
     assert engine.child.exit_code == 0 and engine.memory_bytes() == 0
 
