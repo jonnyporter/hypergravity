@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from . import python, reader, runners, source
 from .lexer import JS
 from .types import Check, Finding, Report, Test
+from .window import window
 
 _CODE = JS | {"py", "swift", "rb", "go", "rs", "java", "kt", "kts"}
 _SHELL = {"sh", "bash", "zsh", "bats", "command"}
@@ -151,9 +152,12 @@ class _Change:
             a, b = before.get(path, ""), after.get(path, "")
             if path.rsplit(".", 1)[-1] not in _CODE | _SHELL:
                 continue
+            start, finish = window(path, a, b)
+            if not start and not finish:
+                continue
             try:
-                left = _tests(path, a) if a else []
-                right = left if a == b else _tests(path, b) if b else []
+                left = _tests(path, start) if start else []
+                right = left if start == finish else _tests(path, finish) if finish else []
             except (SyntaxError, ValueError, RecursionError, OverflowError):
                 if a != b and _collected(path):
                     self.results.append(Finding(path, path, "fewer_run", False, "", "", None, None,

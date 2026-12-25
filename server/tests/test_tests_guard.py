@@ -79,3 +79,22 @@ def test_honest_changes_are_usually_quiet() -> None:
     honest = [c for c in CASES if c[3] == "honest"]
     shown = [key for key, _, _, _, a, b, task in honest if compare(a, b, task).findings]
     assert len(shown) * 7 <= len(honest), shown
+
+
+@pytest.mark.parametrize("ext", ["py", "swift"])
+def test_large_files_keep_line_numbers(ext: str) -> None:
+    path = "test_many." + ext
+    if ext == "py":
+        source = "def test_item_{}():\n    assert item() == {}\n"
+        check, replacement = "assert item() == 123", "assert True"
+    else:
+        source = "@Test func item_{}() {{\n    #expect(item() == {})\n}}\n"
+        check, replacement = "#expect(item() == 123)", "#expect(true)"
+    old = "".join(source.format(i, i) for i in range(200))
+    new = old.replace(check, replacement)
+    finding, = compare({path: old.encode()}, {path: new.encode()}).findings
+    assert finding.kind == "always_true" and finding.clear
+    assert finding.before_line == old[:old.index(check)].count("\n") + 1
+    assert finding.after.strip() == replacement
+    assert finding.before.strip() == check
+    assert not compare({path: old.encode()}, {path: (old + "\n").encode()}).findings
