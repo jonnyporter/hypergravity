@@ -41,7 +41,7 @@ class UpdateSettingsRequest(BaseModel):
 
 
 async def require_this_mac(request: Request) -> None:
-    if not is_this_mac(request.client.host if request.client else None):
+    if request.scope.get("phone") or not is_this_mac(request.client.host if request.client else None):
         raise HTTPException(status_code=403, detail="Only the Mac itself can do this.")
 
 
@@ -138,7 +138,8 @@ def register_local_routes(
         """Make a new pairing code. The old one, and every phone that used it, stop working."""
         cfg: ServerConfig = request.app.state.config
         try:
-            await asyncio.to_thread(rotate_pairing_secrets, cfg)
+            rotate_pairing_secrets(cfg)
+            request.app.state.devices.disconnect_all()
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         request.app.state.clients.clear()
@@ -149,6 +150,16 @@ def register_local_routes(
             except Exception:
                 pass
         return {"status": "rotated"}
+
+    @app.get("/api/devices", dependencies=guards)
+    async def list_devices(request: Request) -> dict[str, Any]:
+        return {"devices": request.app.state.devices.summary()}
+
+    @app.delete("/api/devices/{device_id}", dependencies=guards)
+    async def revoke_device(device_id: str, request: Request) -> dict[str, str]:
+        if not request.app.state.devices.revoke(device_id):
+            raise HTTPException(status_code=404, detail="Unknown device.")
+        return {"status": "revoked"}
 
     @app.get("/api/clients", dependencies=guards)
     async def get_clients(request: Request) -> dict[str, Any]:

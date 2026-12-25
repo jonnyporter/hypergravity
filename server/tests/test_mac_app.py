@@ -239,7 +239,7 @@ def test_new_pairing_code_ends_the_old_one(helper: Any) -> None:
     session = helper.mac.post("/api/sessions", headers=old_headers, json={}).json()
 
     with helper.mac.websocket_connect(
-        f"/ws/sessions/{session['id']}?token={before['token']}"
+        f"/ws/sessions/{session['id']}", headers=old_headers
     ) as ws:
         ws.send_json({"type": "ping"})
         assert ws.receive_json()["type"] == "pong"

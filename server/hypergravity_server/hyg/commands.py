@@ -618,10 +618,9 @@ async def pair(desk: Desk) -> int:
     # The code is the key to this Mac, so it never goes into a file or to another program.
     if not desk.screen.answers_live:
         raise HygProblem("The code is only shown in a terminal.")
-    from ..config import load_or_create_config
-    from ..pairing import pairing_info_from_config, render_terminal_qr
+    from ..pairing import render_terminal_qr
 
-    info = await asyncio.to_thread(pairing_info_from_config, load_or_create_config())
+    info = await desk.mac.post("/api/pairing")
     assert info["pairing_uri"]
     desk.screen.tell(render_terminal_qr(info["pairing_uri"]))
     desk.screen.tell("Point the camera in the Hypergravity app on your phone at it. Whoever has this code can use this Mac.")

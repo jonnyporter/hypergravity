@@ -6,6 +6,7 @@ import argparse
 import io
 from urllib.parse import quote, urlencode
 
+import httpx
 import segno
 
 from .config import ServerConfig, get_hostname, load_or_create_config
@@ -20,11 +21,12 @@ def build_pairing_uri(
     wormhole_url: str | None = None,
     wormhole_room_id: str = "",
     wormhole_key_b64: str = "",
+    invitation: str | None = None,
 ) -> str:
     query_params: dict[str, str] = {
         "lan": lan_url,
         "tailscale": tailscale_url or "",
-        "token": token,
+        **({"invite": invitation} if invitation else {"token": token}),
         "name": hostname,
     }
     if server_id:
@@ -46,6 +48,7 @@ def pairing_info_from_config(
     wormhole_url: str | None = None,
     use_precomputed_wormhole_url: bool = False,
     include_wormhole_secret: bool = True,
+    invitation: str | None = None,
 ) -> dict[str, str | None]:
     hostname = get_hostname()
     resolved_lan = lan_url if (use_precomputed_urls and lan_url is not None) else (lan_url or cfg.lan_url())
@@ -61,6 +64,7 @@ def pairing_info_from_config(
         lan_url=resolved_lan,
         tailscale_url=resolved_ts,
         token=cfg.token,
+        invitation=invitation,
         hostname=hostname,
         server_id=cfg.server_id,
         wormhole_url=resolved_wormhole if include_wormhole_secret else None,
@@ -73,7 +77,7 @@ def pairing_info_from_config(
         "tailscale_url": resolved_ts,
         "hostname": hostname,
         "server_id": cfg.server_id,
-        "token": cfg.token,
+        **({} if invitation else {"token": cfg.token}),
         "wormhole_url": resolved_wormhole,
         "wormhole_room_id": cfg.wormhole_room_id if resolved_wormhole else None,
     }
@@ -101,9 +105,19 @@ def print_pairing_banner(
     *,
     print_token: bool = False,
     show_qr: bool = True,
+    invitation: str | None = None,
 ) -> None:
     resolved_cfg = cfg or load_or_create_config()
-    info = pairing_info_from_config(resolved_cfg)
+    if invitation is None and (print_token or show_qr):
+        with httpx.Client(trust_env=False) as client:
+            reply = client.post(
+                f"http://127.0.0.1:{resolved_cfg.port}/api/pairing",
+                headers={"Authorization": f"Bearer {resolved_cfg.token}"},
+            )
+            reply.raise_for_status()
+            info = reply.json()
+    else:
+        info = pairing_info_from_config(resolved_cfg, invitation=invitation)
     uri = info["pairing_uri"]
     assert uri is not None
 
@@ -120,7 +134,7 @@ def print_pairing_banner(
     else:
         print("Wormhole:   (disabled)")
     if print_token:
-        print(f"Auth Token: {info['token']}")
+        print(f"Local token: {resolved_cfg.token}")
         print(f"Pair URI:   {uri}\n")
     else:
         print("Auth Token: (hidden; pass --print-token to display)\n")

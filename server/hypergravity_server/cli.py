@@ -14,7 +14,9 @@ from typing import Any
 
 import uvicorn
 
+from .channel import Listener
 from .config import (
+    set_owner_key,
     ServerConfig,
     get_db_path,
     load_or_create_config,
@@ -153,9 +155,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Started by the Mac app: no banner, and stop when standard input closes.",
     )
+    parser.add_argument("--owner-key", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     try:
+        if args.owner_key:
+            if not args.app_owned:
+                raise ValueError("A key requires the parent app.")
+            set_owner_key(sys.stdin.buffer.read(32))
         cfg = resolve_effective_config(host=args.host, port=args.port)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr, flush=True)
@@ -203,7 +210,11 @@ def _serve(
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
     server = uvicorn.Server(
         uvicorn.Config(
-            app,
+            Listener(app),
+            proxy_headers=False,
+            ws_max_size=65535,
+            ws_max_queue=8,
+            ws_per_message_deflate=False,
             host=cfg.host,
             port=cfg.port,
             log_config=build_uvicorn_log_config(),
@@ -233,7 +244,10 @@ def _serve(
     else:
         if not args.no_lms_autostart:
             _ensure_local_lm_studio_started(cfg.lm_studio_url)
-        print_pairing_banner(cfg, print_token=args.print_token, show_qr=not args.no_qr)
+        print_pairing_banner(
+            cfg, print_token=args.print_token, show_qr=not args.no_qr,
+            invitation=app.state.devices.invite(),
+        )
 
     print(f"Starting Hypergravity daemon on {cfg.host}:{cfg.port}...", flush=True)
     server.run(sockets=[listener])

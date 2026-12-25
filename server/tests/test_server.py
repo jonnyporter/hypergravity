@@ -920,7 +920,7 @@ def test_agent_loop_autoload_progress_plan_focus_and_ws_load_model(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "ping"})
             assert ws.receive_json() == {"type": "pong"}
 
@@ -1029,7 +1029,7 @@ def test_ask_user_tool_via_ws_and_rest(tmp_path: Path, workspace: Path) -> None:
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Configure auth"})
 
             ev1 = _receive_until(ws, lambda e: e.get("type") == "question_required")
@@ -1122,7 +1122,7 @@ def test_agent_modes_enforcement_ask_plan_and_auto(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Plan the refactor"})
             events = _receive_until(
                 ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
@@ -1185,7 +1185,7 @@ def test_agent_modes_enforcement_ask_plan_and_auto(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Create file and run echo"})
             events = _receive_until(
                 ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
@@ -1216,7 +1216,7 @@ def test_steering_idle_queue_and_cancel(tmp_path: Path, workspace: Path) -> None
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "steer", "content": "Hello from steer", "mode": "queue"})
             events = _receive_until(
                 ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
@@ -1259,7 +1259,7 @@ def test_steering_idle_queue_and_cancel(tmp_path: Path, workspace: Path) -> None
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Write step1.txt"})
             ev_app = _receive_until(ws, lambda e: e.get("type") == "approval_required")
             approval_id = ev_app[-1]["approval"]["id"]
@@ -1338,7 +1338,7 @@ def test_steering_interrupt_cancels_current_stream_and_resumes(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Write a long essay"})
 
             # Wait until first partial content delta arrives (turn 0 is now blocked on gate)
@@ -1487,7 +1487,7 @@ def test_approval_gate_ws_approve_reject_and_rest_approve_session(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Do edits"})
 
             # 1. Approve edit_file via WS
@@ -1571,7 +1571,7 @@ def test_ask_mode_blocks_mutating_tools_and_interrupt_kills_running_command(
         ch = client.get(f"/api/sessions/{sid}/changes", headers=_auth_headers()).json()
         assert ch == {"is_git_repo": False, "branch": None, "files": []}
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Run a shell command"})
             _receive_until(
                 ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
@@ -1611,7 +1611,7 @@ def test_ask_mode_blocks_mutating_tools_and_interrupt_kills_running_command(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Start long command"})
             _receive_until(
                 ws,
@@ -1668,7 +1668,7 @@ def test_stop_generation_cancels_waiting_approval_and_question(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Ask me"})
             _receive_until(ws, lambda e: e.get("type") == "question_required")
 

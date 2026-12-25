@@ -29,6 +29,8 @@ from pydantic import ValidationError
 from . import __version__
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
 from .agents import LOCAL_AGENT
+from .channel import Listener
+from .devices import Devices
 from .clients import RELAY_HOST, ClientTracker
 from .config import (
     DEFAULT_WORKSPACE,
@@ -53,7 +55,7 @@ from .git_work import (
     why_keep_copy,
 )
 from .lmstudio import LMStudioClient
-from .local_api import register_local_routes, register_overview_routes
+from .local_api import register_local_routes, register_overview_routes, require_this_mac
 from .model_memory import ModelMemory
 from .models import (
     NEW_SESSION_TITLE,
@@ -77,7 +79,7 @@ from .tools import (
 from .work_api import register_work_routes
 from .work_keeper import WorkKeeper
 from .work_steps import WorkSteps
-from .wormhole import WormholeHostBridge
+from .phone_relay import PhoneRelay
 
 
 def _token_matches(provided: str | None, expected: str) -> bool:
@@ -257,7 +259,7 @@ class RelayControl:
 
     @property
     def connected(self) -> bool:
-        bridge: WormholeHostBridge | None = self._app.state.wormhole
+        bridge: PhoneRelay | None = self._app.state.wormhole
         return bridge is not None and bridge.connected
 
     async def _dispatch(self, **event: Any) -> None:
@@ -272,7 +274,7 @@ class RelayControl:
         self._app.state.wormhole_url = url
         if not url or self._enabled is False:
             return
-        bridge = WormholeHostBridge(
+        bridge = PhoneRelay(
             app=self._app,
             config=self._config,
             dispatch_client_event=self._dispatch,
@@ -282,7 +284,7 @@ class RelayControl:
         bridge.start()
 
     async def stop(self) -> None:
-        bridge: WormholeHostBridge | None = self._app.state.wormhole
+        bridge: PhoneRelay | None = self._app.state.wormhole
         self._app.state.wormhole = None
         if bridge is not None:
             await bridge.stop()
@@ -326,6 +328,8 @@ def create_app(
         await steps.start()
 
         app.state.config = cfg
+        if config is None:
+            app.state.devices = Devices(cfg)
         app.state.db = database
         app.state.lmstudio = lm_client
         app.state.broadcaster = broadcaster
@@ -369,6 +373,7 @@ def create_app(
         try:
             yield
         finally:
+            app.state.devices.disconnect_all()
             await relay.stop()
             await steps.close()
             await agent.shutdown()
@@ -386,6 +391,9 @@ def create_app(
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan)
 
+    if config is not None:
+        app.state.devices = Devices(config)
+
     # C02: No wildcard CORS by default; opt-in via HYPERGRAVITY_CORS_ORIGINS.
     cors_origins = get_cors_origins()
     if cors_origins:
@@ -402,8 +410,10 @@ def create_app(
         authorization: str | None = Header(default=None),
     ) -> None:
         cfg: ServerConfig = request.app.state.config
+        if request.scope.get("phone") and request.url.path.startswith("/api/pairing"):
+            raise HTTPException(status_code=403, detail="Only the Mac itself can do this.")
         token = _extract_bearer(authorization)
-        if not _token_matches(token, cfg.token):
+        if not request.scope.get("phone") and not _token_matches(token, cfg.token):
             raise HTTPException(status_code=401, detail="Unauthorized")
         request.app.state.clients.note(request.client.host if request.client else None)
 
@@ -423,6 +433,17 @@ def create_app(
             "version": __version__,
         }
 
+    @app.post("/api/pairing", dependencies=[Depends(require_auth), Depends(require_this_mac)])
+    async def invite_phone(request: Request, response: Response) -> dict[str, str | None]:
+        cfg: ServerConfig = request.app.state.config
+        lan, tailscale = await async_get_network_urls(cfg.port)
+        response.headers["Cache-Control"] = "no-store"
+        return pairing_info_from_config(
+            cfg, lan_url=lan, tailscale_url=tailscale, use_precomputed_urls=True,
+            invitation=request.app.state.devices.invite(),
+            wormhole_url=request.app.state.wormhole_url, use_precomputed_wormhole_url=True,
+        )
+
     @app.get("/api/pairing", dependencies=[Depends(require_auth)])
     async def get_pairing(request: Request) -> dict[str, str | None]:
         cfg: ServerConfig = request.app.state.config
@@ -440,6 +461,7 @@ def create_app(
             wormhole_url=effective_wormhole_url,
             use_precomputed_wormhole_url=True,
             include_wormhole_secret=False,
+            invitation=request.app.state.devices.invite(),
         )
 
     @app.get("/api/pairing/qr.png", dependencies=[Depends(require_auth)])
@@ -457,6 +479,7 @@ def create_app(
             wormhole_url=effective_wormhole_url,
             use_precomputed_wormhole_url=True,
             include_wormhole_secret=False,
+            invitation=request.app.state.devices.invite(),
         )
         uri = info["pairing_uri"]
         assert uri is not None
@@ -484,7 +507,7 @@ def create_app(
             model_memory.read(cfg.lm_studio_url),
             async_get_network_urls(cfg.port),
         )
-        wormhole_bridge: WormholeHostBridge | None = getattr(
+        wormhole_bridge: PhoneRelay | None = getattr(
             request.app.state, "wormhole", None
         )
         return {
@@ -852,11 +875,8 @@ def create_app(
         broadcaster: SessionBroadcaster = websocket.app.state.broadcaster
         agent: AgentRunner = websocket.app.state.agent
 
-        # Prefer Authorization: Bearer header; keep query param fallback only for older clients.
-        token = _extract_bearer(
-            websocket.headers.get("authorization")
-        ) or websocket.query_params.get("token")
-        if not _token_matches(token, cfg.token):
+        token = _extract_bearer(websocket.headers.get("authorization"))
+        if not websocket.scope.get("phone") and not _token_matches(token, cfg.token):
             await websocket.close(code=4401)
             return
 
@@ -889,4 +909,4 @@ def create_app(
     return app
 
 
-app = create_app()
+app = Listener(create_app())
