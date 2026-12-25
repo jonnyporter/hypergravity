@@ -34,7 +34,10 @@ class _Socket:
         self.address: str = (writer.get_extra_info("peername") or ("",))[0]
 
     def write(self, packet: bytes) -> None:
-        self._writer.write(len(packet).to_bytes(2) + packet)
+        # Until the reading ends it too, a connection that is lost takes no more. The loop of the
+        # helper makes an error of that, which would reach the app as something else than the end.
+        if not self._writer.transport.is_closing():
+            self._writer.write(len(packet).to_bytes(2) + packet)
 
     @property
     def unread(self) -> int:

@@ -258,7 +258,12 @@ class DoorPhone(PhoneClient):
             answer = await _packet(reader)
             if answer == b"\0":
                 raise Refused
-            phone = cls(greeting.finish(answer), lambda p: writer.write(len(p).to_bytes(2) + p), writer.drain)
+
+            def write(packet: bytes) -> None:
+                if not writer.transport.is_closing():
+                    writer.write(len(packet).to_bytes(2) + packet)
+
+            phone = cls(greeting.finish(answer), write, writer.drain)
         except BaseException:
             writer.close()
             raise

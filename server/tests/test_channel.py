@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import socket
+import struct
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
@@ -524,6 +525,33 @@ async def test_half_an_answer_never_looks_whole(how: str, caplog: pytest.LogCapt
             await stream.head()
             async for part in stream.body():
                 assert part == b"half"
+
+
+async def test_a_phone_that_is_gone_in_the_middle_of_an_answer(caplog: pytest.LogCaptureFixture) -> None:
+    """The app hears that nobody is there, as from any web server, and nothing else. So a session
+    goes on for the others who look at it."""
+    ends: list[type[BaseException]] = []
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        try:
+            while True:
+                await send({"type": "http.response.body", "body": b"more", "more_body": True})
+                await asyncio.sleep(0)
+        except Exception as exc:
+            ends.append(type(exc))
+            raise
+
+    async with serving(app) as mac:
+        for _ in range(20):
+            phone = await mac.phone()
+            await phone.start("GET", "/")
+            await asyncio.sleep(0.002)
+            sock = phone.writer.get_extra_info("socket")
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            phone.writer.transport.abort()
+        await _until(lambda: len(ends) == 20)
+    assert set(ends) == {channel_module.PhoneLeft}
+    assert not caplog.records
 
 
 async def test_a_task_that_is_cancelled_in_the_middle_of_an_answer() -> None:

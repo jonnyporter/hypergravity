@@ -13,7 +13,7 @@ import socket
 import struct
 import time
 from collections import Counter, deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -79,7 +79,7 @@ class Wire:
         greeting = keys.greet()
         self.middle.take(self, "mac", greeting.hello)
         try:
-            answer = await asyncio.wait_for(self.answer, 0.2)
+            answer = await self.middle.soon(self.answer)
             channel = greeting.finish(answer)
         except (NoiseError, TimeoutError, asyncio.CancelledError) as exc:
             self.end()
@@ -96,6 +96,17 @@ class Middle:
         self.kept: deque[tuple[str, bytes]] = deque(maxlen=200)
         self.done: Counter[str] = Counter()
         self.held: dict[tuple[int, str], bytes] = {}
+
+    async def soon(self, work: Awaitable[Any]) -> Any:
+        """What was left out never comes, so nobody waits long for it. A busy Mac has all the time it needs."""
+        task = asyncio.ensure_future(work)
+        try:
+            while not (await asyncio.wait({task}, timeout=0.2))[0]:
+                if self.done:
+                    raise TimeoutError
+            return task.result()
+        finally:
+            task.cancel()
 
     def take(self, wire: Wire, to: str, packet: bytes) -> None:
         self.kept.append((to, packet))
@@ -153,14 +164,14 @@ async def _one_run(seed: int, app: Any, book: Devices, asked: set[bytes]) -> tup
         middle.wires.append(wire)
         try:
             phone = await wire.connect(phones[name % 2])
-            live = await asyncio.wait_for(phone.websocket("/live"), 0.2)
+            live = await middle.soon(phone.websocket("/live"))
             for step in range(3):
                 body = b"%d/%d/%d:" % (seed, name, step) + dice.randbytes(dice.choice((0, 1, 300, 70_000)))
                 asked.add(body)
-                reply = await asyncio.wait_for(phone.request("POST", "/", body=body), 0.2)
+                reply = await middle.soon(phone.request("POST", "/", body=body))
                 assert reply.status == 200 and reply.body == body[::-1]
                 await live.send_json([seed, name, step])
-                assert await asyncio.wait_for(live.receive_json(), 0.2) == [seed, name, step]
+                assert await middle.soon(live.receive_json()) == [seed, name, step]
                 right += 1
         except (Left, TimeoutError):
             broken += 1
@@ -373,3 +384,5 @@ async def test_a_phone_that_only_writes_and_never_reads(monkeypatch: pytest.Monk
                 bad.put(b"P", 0)
             await asyncio.sleep(0)
         assert (await good.request("PUT", "/", body=b"x")).body == b"x"
+        mac.phones.remove(bad)  # It never hears that it has left.
+        bad.writer.transport.abort()  # type: ignore[attr-defined]
