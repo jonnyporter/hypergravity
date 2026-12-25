@@ -679,8 +679,17 @@ def get_total_memory_bytes() -> int:
     return 36 * GIB
 
 
+def is_memory_short(pressure_level: str | None) -> bool:
+    """What macOS says itself: 1 is normal, 2 is a warning, 4 is critical."""
+    return pressure_level in {"2", "4"}
+
+
 def get_memory_telemetry() -> dict[str, float]:
-    """Return macOS memory usage telemetry in GiB with clean fallbacks."""
+    """Return macOS memory usage telemetry in GiB with clean fallbacks.
+
+    `swap_used_gb` is only told while macOS itself calls memory short. What was moved to the disk
+    in a busy hour stays there for days, and the apps take the figure as a sign of trouble now.
+    """
     total_bytes = get_total_memory_bytes()
     total_gb = total_bytes / float(GIB)
     used_gb = 0.0
@@ -706,9 +715,10 @@ def get_memory_telemetry() -> dict[str, float]:
     available_gb = max(0.0, total_gb - used_gb)
 
     if shutil.which("sysctl"):
-        swap_out = _run_short_cmd(["sysctl", "-n", "vm.swapusage"])
-        if swap_out:
-            swap_used_gb = max(0.0, parse_swapusage(swap_out))
+        level = _run_short_cmd(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"])
+        if is_memory_short(level):
+            swap_out = _run_short_cmd(["sysctl", "-n", "vm.swapusage"])
+            swap_used_gb = max(0.0, parse_swapusage(swap_out or ""))
 
     return {
         "memory_total_gb": round(total_gb, 2),
