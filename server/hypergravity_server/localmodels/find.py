@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .families import BY_DISTANCE, HELPER, SEARCH, bits_of, other_job, params_of, quant_of
+from .families import AHEAD_RE, BY_DISTANCE, HELPER, SEARCH, bits_of, other_job, params_of, quant_of
 from .gguf import NotGguf, read_header
 
 _SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
@@ -294,7 +294,20 @@ def _shape_of(layers: list[_Layer], width: int) -> dict[str, Any]:
 _STATE_BYTES = 4 * 1024 * 1024
 
 
-def _gguf_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
+def _helper_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
+    """The same for a model that guesses ahead, and for which kind of model it does that."""
+    # Some hold the last layers of the large model and still tell of all of them.
+    is_a_part = not other_job(family)
+    shape = _gguf_shape(keys, family, only_last=_number(keys.get(f"{family}.nextn_predict_layers")) if is_a_part else 0)
+    shape.pop("guesses", None)
+    # What it is given and gives back is as wide as in the large model.
+    shape["for_width"] = _number(keys.get(f"{family}.embedding_length_out")) or shape["width"]
+    if block := _number(keys.get(f"{family}.block_size")):
+        shape["ahead"] = block - 1
+    return shape
+
+
+def _gguf_shape(keys: dict[str, Any], family: str, only_last: int = 0) -> dict[str, Any]:
     def of(name: str) -> Any:
         return keys.get(f"{family}.{name}")
 
@@ -331,6 +344,7 @@ def _gguf_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
             window=window if sliding else 0,
             fixed=_STATE_BYTES if state else 0,
         ))
+    layers = layers[-only_last:]
     start, end, rounds = (_number(of(f"loop.{n}")) for n in ("start", "end", "count"))
     shape = _shape_of(_with_loops(layers, start, end, rounds, shared), width)
     if family in BY_DISTANCE:
@@ -387,7 +401,9 @@ def describe_keys(keys: dict[str, Any], path: Path, size: int) -> Found:
     template = keys.get("tokenizer.chat_template")
     template = template if isinstance(template, str) else ""
     found.uses_tools, found.thinks = _reads_as_agent(template)
-    if keys.get("general.type") in ("adapter", "mmproj", "imatrix"):
+    if AHEAD_RE.match(stem) or (family != "clip" and other_job(family) == HELPER):
+        found.job, found.shape = HELPER, _helper_shape(keys, family)
+    elif keys.get("general.type") in ("adapter", "mmproj", "imatrix"):
         found.job = HELPER
     elif job := other_job(family):
         found.job = job
