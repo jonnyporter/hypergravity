@@ -51,7 +51,7 @@ enum SessionWords {
             return session.hasPendingQuestion ? "Asks you something" : "Waits for you"
         }
         guard session.isActive else {
-            let folder = PathWords.name(session.workspacePath)
+            let folder = session.workspaceName
             guard case let .ended(ending) = RunState(session: session) else { return "\(folder), not started yet" }
             return "\(folder), \(ending.short)"
         }
@@ -68,7 +68,7 @@ enum SessionWords {
     /// Looks in titles, folders and what is under way, without regard to case or accents.
     static func matches(_ session: SessionSummary, _ search: String) -> Bool {
         let words = search.split(whereSeparator: \.isWhitespace)
-        let text = [session.title, PathWords.name(session.workspacePath), session.currentFocus ?? ""].joined(separator: " ")
+        let text = [session.title, session.workspaceName, session.currentFocus ?? ""].joined(separator: " ")
         return words.allSatisfy { text.localizedStandardContains($0) }
     }
 }

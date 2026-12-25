@@ -67,7 +67,7 @@ struct ConversationView: View {
         TopBar {
             VStack(alignment: .leading, spacing: 0) {
                 Text(session.title).type(.macBar).foregroundStyle(HG.ink)
-                Text("\(PathWords.name(session.workspacePath)), \(app.modelName(session.modelID))")
+                Text("\(session.workspaceName), \(app.name(session.worker))")
                     .type(.macNote)
                     .foregroundStyle(HG.muted)
             }
@@ -144,7 +144,7 @@ struct ConversationView: View {
                     }
                 }
                 ForEach(items.dropFirst(hidden)) { item in
-                    TranscriptItemView(item: item, seconds: conversation.seconds)
+                    TranscriptItemView(sessionID: session.id, item: item, seconds: conversation.seconds)
                 }
                 if let question = socket.pendingQuestions.first {
                     QuestionView(question: question, isSending: socket.submittingQuestionIDs.contains(question.id)) { answer in
@@ -201,7 +201,7 @@ struct ConversationView: View {
                 )
             }
             if let connection { connection }
-            ModelNotice()
+            if session.worker.isLocal { ModelNotice() }
             if let problem = socket.problem ?? app.problem {
                 ProblemLine(text: problem) {
                     socket.lastError = nil
@@ -255,7 +255,7 @@ struct ConversationView: View {
             text: $conversation.draft,
             pictures: $conversation.pictures,
             folder: session.workspacePath,
-            seesPictures: app.models.first { $0.id == session.modelID }?.isVision ?? true,
+            seesPictures: session.worker.seesPictures(models: app.models),
             focusRequest: window.focusRequest,
             onSend: { send(now: false) }
         ) {
@@ -268,11 +268,10 @@ struct ConversationView: View {
             }
             // Two answers need the room while it works, and nothing else can change then.
             if !isSteering {
-                ModelChoice(modelID: session.modelID) { model in
-                    change(SessionChanges(modelID: model.id))
-                }
+                WorkerChoice(worker: session.worker, isWorking: isWorking) { change(SessionChanges(worker: $0)) }
                 SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
                 MoreChoices(
+                    worker: session.worker,
                     sandbox: value(\.sandboxPolicy) { SessionChanges(sandbox: $0) },
                     effort: value(\.reasoningEffort) { SessionChanges(effort: $0) },
                     context: value(\.contextLength) { SessionChanges(context: $0) },
@@ -322,6 +321,9 @@ struct OpeningSession: View {
 /// A message or what was done. Compared by value, so that only the last one is drawn again
 /// while it writes.
 private struct TranscriptItemView: View {
+    @Environment(WindowModel.self) private var window
+
+    let sessionID: String
     let item: TranscriptItem
     let seconds: [String: Double]
 
@@ -338,7 +340,10 @@ private struct TranscriptItemView: View {
                 note: message.role == .steer ? "Sent while it worked" : nil,
                 maxWidth: 480
             )
-            .contextMenu { Button("Copy Message") { Clipboard.copy(message.content) } }
+            .contextMenu {
+                Button("Copy Message") { Clipboard.copy(message.content) }
+                Button("Put the Files Back to Before This…") { window.ask = .restore(sessionID, before: message.id) }
+            }
         case let .activity(activity):
             StepList(steps: activity.steps, seconds: seconds)
         }
@@ -351,9 +356,9 @@ private struct SessionFolder: View {
     let onChange: (String) -> Void
 
     var body: some View {
-        ChoiceButton(title: PathWords.name(session.workspacePath), label: "Folder", width: 280) { close in
+        ChoiceButton(title: session.workspaceName + (session.copyOf == nil ? "" : ", a copy"), short: session.workspaceName, label: "Folder", width: 280) { close in
             VStack(alignment: .leading, spacing: 4) {
-                MacLabel("Folder on this Mac")
+                MacLabel(session.copyOf == nil ? "Folder on this Mac" : "Its own copy, on this Mac")
                 Text(verbatim: PathWords.short(session.workspacePath))
                     .type(.macMono)
                     .foregroundStyle(HG.ink)
@@ -369,11 +374,13 @@ private struct SessionFolder: View {
                         close()
                         Outside.openTerminal(in: session.workspacePath)
                     }
-                    Button("Work in another folder") {
-                        close()
-                        FolderPanel.choose(from: session.workspacePath, onChange)
+                    if session.copyOf == nil {
+                        Button("Work in another folder") {
+                            close()
+                            FolderPanel.choose(from: session.workspacePath, onChange)
+                        }
+                        .disabled(session.isActive)
                     }
-                    .disabled(session.isActive)
                 }
                 .buttonStyle(.macQuiet(HG.muted, .macRow, height: 32))
             }

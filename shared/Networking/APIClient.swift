@@ -426,7 +426,7 @@ actor APIClient {
     }
 
     func deleteSession(id: String) async throws -> DeleteSessionResponse {
-        try await send(method: "DELETE", path: "/api/sessions/\(id)", timeout: 15)
+        try await send(method: "DELETE", path: "/api/sessions/\(id)", timeout: 40)
     }
 
     func submitApproval(approvalID: String, decision: ApprovalDecision) async throws -> ApprovalDecisionResponse {

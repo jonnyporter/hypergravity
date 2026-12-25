@@ -1368,6 +1368,10 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     let id: String
     var title: String
     var workspacePath: String
+    /// "local" for a model on the Mac.
+    var agentID: String = Worker.local
+    /// The repository its own copy was made from.
+    var copyOf: String? = nil
     var modelID: String
     var reasoningEffort: ReasoningEffort
     var agentMode: AgentMode
@@ -1391,6 +1395,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case id
         case title
         case workspacePath = "workspace_path"
+        case agentID = "agent_id"
+        case copyOf = "copy_of"
         case modelID = "model_id"
         case reasoningEffort = "reasoning_effort"
         case agentMode = "agent_mode"
@@ -1414,6 +1420,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         id: String,
         title: String,
         workspacePath: String,
+        agentID: String = Worker.local,
+        copyOf: String? = nil,
         modelID: String,
         reasoningEffort: ReasoningEffort = .medium,
         agentMode: AgentMode = .agent,
@@ -1435,6 +1443,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.id = id
         self.title = title
         self.workspacePath = workspacePath
+        self.agentID = agentID
+        self.copyOf = copyOf
         self.modelID = modelID
         self.reasoningEffort = reasoningEffort
         self.agentMode = agentMode
@@ -1459,6 +1469,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         id = try c.decode(String.self, forKey: .id)
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? "New session"
         workspacePath = try c.decodeIfPresent(String.self, forKey: .workspacePath) ?? ""
+        agentID = try c.decodeIfPresent(String.self, forKey: .agentID) ?? Worker.local
+        copyOf = try c.decodeIfPresent(String.self, forKey: .copyOf)
         modelID = try c.decodeIfPresent(String.self, forKey: .modelID) ?? ""
         let effortRaw = try c.decodeIfPresent(String.self, forKey: .reasoningEffort) ?? "medium"
         reasoningEffort = ReasoningEffort(rawValue: effortRaw) ?? .medium
@@ -1492,13 +1504,16 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var workspaceName: String {
         let trimmed = workspacePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if trimmed.isEmpty { return "/" }
-        return (workspacePath as NSString).lastPathComponent
+        // A copy is known by the folder it was made from.
+        return ((copyOf ?? workspacePath) as NSString).lastPathComponent
     }
 }
 
 struct CreateSessionRequest: Codable, Sendable {
     let title: String?
     let workspacePath: String
+    var agentID = Worker.local
+    var ownCopy = false
     let modelID: String
     let reasoningEffort: ReasoningEffort
     let agentMode: AgentMode
@@ -1509,6 +1524,8 @@ struct CreateSessionRequest: Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case title
         case workspacePath = "workspace_path"
+        case agentID = "agent_id"
+        case ownCopy = "own_copy"
         case modelID = "model_id"
         case reasoningEffort = "reasoning_effort"
         case agentMode = "agent_mode"
@@ -1520,6 +1537,8 @@ struct CreateSessionRequest: Codable, Sendable {
     init(
         title: String?,
         workspacePath: String,
+        agentID: String = Worker.local,
+        ownCopy: Bool = false,
         modelID: String,
         reasoningEffort: ReasoningEffort,
         agentMode: AgentMode,
@@ -1529,6 +1548,8 @@ struct CreateSessionRequest: Codable, Sendable {
     ) {
         self.title = title
         self.workspacePath = workspacePath
+        self.agentID = agentID
+        self.ownCopy = ownCopy
         self.modelID = modelID
         self.reasoningEffort = reasoningEffort
         self.agentMode = agentMode
@@ -1541,6 +1562,8 @@ struct CreateSessionRequest: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         workspacePath = try c.decode(String.self, forKey: .workspacePath)
+        agentID = try c.decodeIfPresent(String.self, forKey: .agentID) ?? Worker.local
+        ownCopy = try c.decodeIfPresent(Bool.self, forKey: .ownCopy) ?? false
         modelID = try c.decode(String.self, forKey: .modelID)
         reasoningEffort = try c.decode(ReasoningEffort.self, forKey: .reasoningEffort)
         agentMode = try c.decode(AgentMode.self, forKey: .agentMode)
@@ -1553,6 +1576,7 @@ struct CreateSessionRequest: Codable, Sendable {
 
 struct UpdateSessionRequest: Codable, Sendable {
     var title: String?
+    var agentID: String?
     var modelID: String?
     var reasoningEffort: ReasoningEffort?
     var agentMode: AgentMode?
@@ -1563,6 +1587,7 @@ struct UpdateSessionRequest: Codable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case title
+        case agentID = "agent_id"
         case modelID = "model_id"
         case reasoningEffort = "reasoning_effort"
         case agentMode = "agent_mode"
@@ -1575,6 +1600,8 @@ struct UpdateSessionRequest: Codable, Sendable {
 
 struct DeleteSessionResponse: Codable, Sendable {
     let deleted: Bool
+    /// Why its own copy of the folder is still there.
+    var kept: String? = nil
 }
 
 struct SessionDetail: Codable, Equatable, Sendable {

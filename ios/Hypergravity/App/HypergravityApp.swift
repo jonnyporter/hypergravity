@@ -93,6 +93,8 @@ struct RouteScreen: View {
         case let .chatChoices(chat): ChatChoicesScreen(chat: chat)
         case let .chatModels(chat): ChatModelsScreen(chat: chat)
         case let .chatLoading(chat): ChatLoadingScreen(chat: chat)
+        case let .chatCommit(chat): CommitScreen(chat: chat)
+        case let .chatRestore(chat): RestoreScreen(chat: chat)
         case let .chatFolder(chat):
             FolderScreen(start: chat.session.workspacePath) { folder in
                 chat.choose(SessionChanges(folder: folder))

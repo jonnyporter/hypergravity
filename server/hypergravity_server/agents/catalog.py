@@ -106,6 +106,9 @@ class AgentCatalog:
         if (again or is_old) and (self._check is None or self._check.done()):
             if again:
                 forget_search_path()
+                for info in self._infos.values():
+                    if info.state != "ready":
+                        info.state = "checking"
             self._check = asyncio.create_task(self._check_all())
         return list(self._infos.values())
 

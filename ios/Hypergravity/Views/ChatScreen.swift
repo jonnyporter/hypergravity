@@ -66,7 +66,7 @@ struct ChatScreen: View {
                         .foregroundStyle(HG.ink)
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
-                    Text("\(chat.session.workspaceName), \(appState.displayName(for: chat.session.modelID))")
+                    Text("\(chat.session.workspaceName), \(appState.name(chat.session.worker))")
                         .type(.label)
                         .foregroundStyle(HG.muted)
                         .lineLimit(1)
@@ -105,6 +105,7 @@ private struct Conversation: View {
 
     @State private var end = PageEnd()
     @State private var window = TranscriptWindow()
+    @State private var restoring: ChatMessage?
 
     private var isEmpty: Bool {
         chat.items.isEmpty && chat.need == nil && chat.socket.queuedSteers.isEmpty
@@ -159,6 +160,7 @@ private struct Conversation: View {
             }
             .onChange(of: chat.items.count, initial: true) { _, count in window.changed(count: count, isAtEnd: end.isAtEnd) }
             .onChange(of: chat.sentCount) { _, _ in end.go(animated: false) }
+            .sheet(item: $restoring) { RestoreSheet(chat: chat, message: $0) }
         }
     }
 
@@ -179,6 +181,10 @@ private struct Conversation: View {
                     pictures: message.imageDataURLs,
                     note: message.role == .steer ? "Sent while it worked, \(TimestampFormatter.short(message.createdAt))" : nil
                 )
+                .contextMenu {
+                    Button("Copy") { UIPasteboard.general.string = message.content }
+                    Button("Put the files back to before this") { restoring = message }
+                }
             }
         case let .activity(activity):
             StepList(steps: activity.steps, seconds: chat.stepSeconds)

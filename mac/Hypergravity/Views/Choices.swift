@@ -19,62 +19,21 @@ struct ModeChoice: View {
     }
 }
 
-struct ModelChoice: View {
-    @Environment(AppModel.self) private var app
-    @Environment(WindowModel.self) private var window
-
-    let modelID: String?
-    let onChoose: (ModelInfo) -> Void
-
-    var body: some View {
-        ChoiceButton(title: modelID.map(app.modelName) ?? "No model", label: "Model") { close in
-            VStack(alignment: .leading, spacing: 8) {
-                MacLabel("Models on this Mac")
-                if app.models.isEmpty {
-                    Text("LM Studio has no models here yet.").type(.macRow).foregroundStyle(HG.muted)
-                } else {
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            ForEach(app.models) { model in
-                                MacChoiceRow(
-                                    title: model.displayName,
-                                    note: !model.loaded ? model.fitText
-                                        : app.memory?.isModelMostlyOnDisk == true ? "Loaded, but the first answer takes longer" : "Loaded, ready at once",
-                                    isOn: model.id == modelID,
-                                    trailing: model.sizeText
-                                ) {
-                                    onChoose(model)
-                                    close()
-                                }
-                                .disabled(!model.fitsInMemory && !model.loaded)
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 320)
-                    .scrollBounceBehavior(.basedOnSize)
-                }
-                if !window.isSingle {
-                    Rule()
-                    Button("Models and memory") {
-                        close()
-                        window.showMac()
-                    }
-                    .buttonStyle(.macQuiet())
-                }
-            }
-        }
-    }
-}
-
 /// The folder for a session that is not there yet.
 struct FolderChoice: View {
     @Environment(AppModel.self) private var app
 
     let folder: String?
+    @Binding var ownCopy: Bool
     let onChoose: (String) -> Void
 
+    private var title: String {
+        guard let folder else { return "Choose a folder" }
+        return PathWords.name(folder) + (ownCopy ? ", a copy" : "")
+    }
+
     var body: some View {
-        ChoiceButton(title: folder.map(PathWords.name) ?? "Choose a folder", label: "Folder") { close in
+        ChoiceButton(title: title, short: folder.map(PathWords.name), label: "Folder") { close in
             VStack(alignment: .leading, spacing: 8) {
                 MacLabel("Folder on this Mac")
                 VStack(spacing: 0) {
@@ -91,6 +50,12 @@ struct FolderChoice: View {
                     FolderPanel.choose(from: folder, onChoose)
                 }
                 .buttonStyle(.macQuiet())
+                Rule()
+                Toggle(isOn: $ownCopy) {
+                    MacRowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote, noteLines: nil)
+                }
+                .toggleStyle(MacSwitchStyle())
+                .padding(.top, 4)
             }
         }
     }
@@ -100,6 +65,7 @@ struct FolderChoice: View {
 struct MoreChoices: View {
     @Environment(AppModel.self) private var app
 
+    let worker: Worker?
     @Binding var sandbox: SandboxPolicy
     @Binding var effort: ReasoningEffort
     @Binding var context: Int
@@ -118,13 +84,16 @@ struct MoreChoices: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    MacLabel("How long it thinks")
-                    SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
+                if worker?.takesEffort(agents: app.agents) ?? true {
+                    VStack(alignment: .leading, spacing: 8) {
+                        MacLabel("How long it thinks")
+                        SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
+                    }
                 }
-                ContextChoice(context: $context)
+                // The other agents look after their own memory.
+                if worker?.isLocal ?? true { ContextChoice(context: $context) }
                 Toggle(isOn: $approvesAll) {
-                    MacRowText(title: "Approve everything", note: "It won't ask before it edits files or runs commands.")
+                    MacRowText(title: ChoiceWords.approvesEdits, note: ChoiceWords.approvesEditsNote)
                 }
                 .toggleStyle(MacSwitchStyle())
             }

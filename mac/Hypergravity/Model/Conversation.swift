@@ -8,6 +8,7 @@ import Observation
 final class Conversation: Identifiable {
     let id: String
     @ObservationIgnored let socket: SessionSocket
+    @ObservationIgnored let git: GitWork
     @ObservationIgnored private let client: APIClient
 
     /// What is in the message box. It stays when another session is chosen.
@@ -25,6 +26,7 @@ final class Conversation: Identifiable {
     init(id: String, client: APIClient, startedAt: Date?) {
         self.id = id
         self.client = client
+        git = GitWork(sessionID: id, client: client)
         socket = SessionSocket(sessionID: id, apiClient: client, initialActivityStartedAt: startedAt)
     }
 

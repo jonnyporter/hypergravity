@@ -12,6 +12,8 @@ final class AppModel {
 
     private(set) var status: ServerStatus?
     private(set) var models: [ModelInfo] = []
+    /// Claude Code, Codex and Antigravity, whether they can work here or not.
+    private(set) var agents: [AgentInfo] = []
     /// With the choices just made, whether the helper has confirmed them or not.
     private(set) var sessions: [SessionSummary] = []
     private(set) var groups = SessionGroups([])
@@ -226,8 +228,10 @@ final class AppModel {
         overviewAt = .now
         async let status = client.fetchStatus()
         async let models = client.fetchModels()
+        async let agents = client.fetchAgents()
         if let new = try? await status, new != self.status { self.status = new }
         if let new = try? await models, new != self.models { self.models = new }
+        if let new = try? await agents { take(new) }
         guard !isOldHelper else { return }
         async let settings = client.fetchHelperSettings()
         async let phones = client.fetchPhones()
@@ -235,6 +239,19 @@ final class AppModel {
         if let new = try? await settings, new != self.settings { self.settings = new }
         if let new = try? await phones, new != self.phones { self.phones = new }
         if let new = try? await loading, new != self.loading { self.loading = new }
+    }
+
+    private func take(_ new: [AgentInfo]) {
+        if new != agents { agents = new }
+        // The helper is still asking them, which takes a few seconds.
+        if new.contains(where: { $0.state == .checking }) { overviewAt = nil }
+    }
+
+    /// After someone has installed one or signed in to it.
+    func lookForAgents() async {
+        guard let client, let new = try? await client.fetchAgents(again: true) else { return }
+        take(new)
+        refresh()
     }
 
     func lookForPhones() async {
@@ -250,6 +267,8 @@ final class AppModel {
 
     func question(for id: String) -> UserQuestion? { questions.first { $0.sessionID == id } }
 
+    func name(_ worker: Worker) -> String { worker.name(models: models, agents: agents) }
+
     func modelName(_ id: String) -> String { models.first { $0.id == id }?.displayName ?? PathWords.name(id) }
 
     var loadedModel: ModelInfo? {
@@ -262,10 +281,14 @@ final class AppModel {
         ModelServer.read(status: status, models: models, address: settings?.lmStudioURL, isInstalled: LMStudio.app != nil)
     }
 
-    /// The model for a new session: the loaded one, the one used last, the first that fits.
-    var suggestedModel: String? {
+    /// Who works in a new session, until someone chooses.
+    var suggestedWorker: Worker? { Worker.suggested(sessions: sessions, agents: agents, local: suggestedModel) }
+
+    /// The model on this Mac for a new session: the loaded one, the one used last, the first
+    /// that fits.
+    private var suggestedModel: String? {
         let known = Set(models.map(\.id))
-        let candidates = [loadedModel?.id, groups.all.first?.modelID, settings?.defaultModel].compactMap { $0 }
+        let candidates = [loadedModel?.id, groups.all.first { $0.worker.isLocal }?.modelID, settings?.defaultModel].compactMap { $0 }
         return candidates.first(where: known.contains)
             ?? (models.first(where: \.fitsInMemory) ?? models.first)?.id
     }
@@ -273,7 +296,7 @@ final class AppModel {
     /// Folders to choose from: the last used first, then those of earlier sessions.
     var folders: [String] {
         var seen = Set<String>()
-        let all = preferences.recentFolders + sessions.sorted { $0.updatedAt > $1.updatedAt }.map(\.workspacePath)
+        let all = preferences.recentFolders + sessions.sorted { $0.updatedAt > $1.updatedAt }.map { $0.copyOf ?? $0.workspacePath }
         return all.filter { seen.insert($0).inserted }
     }
 
@@ -339,7 +362,7 @@ final class AppModel {
             problem = "Choose a folder first."
             return nil
         }
-        guard let model = new.modelID ?? suggestedModel else {
+        guard let worker = new.worker ?? suggestedWorker else {
             problem = "There is no model to work with yet."
             return nil
         }
@@ -347,7 +370,9 @@ final class AppModel {
             let session = try await client.createSession(CreateSessionRequest(
                 title: nil,
                 workspacePath: folder,
-                modelID: model,
+                agentID: worker.agentID,
+                ownCopy: new.ownCopy,
+                modelID: worker.modelID,
                 reasoningEffort: new.effort,
                 agentMode: new.mode,
                 sandboxPolicy: new.sandbox,
@@ -406,12 +431,14 @@ final class AppModel {
     func delete(_ id: String) async {
         deleting.insert(id)
         showSessions()
+        var kept: String?
         await attempt { client in
-            _ = try await client.deleteSession(id: id)
+            kept = try await client.deleteSession(id: id).kept
             self.savedCount += 1
             self.confirmed.removeAll { $0.id == id }
             self.drop(id)
         }
+        if let kept { problem = kept }
         deleting.remove(id)
         showSessions()
     }
@@ -553,7 +580,8 @@ final class AppModel {
 extension UpdateSessionRequest {
     init(_ change: SessionChanges) {
         self.init(
-            title: change.title, modelID: change.modelID, reasoningEffort: change.effort, agentMode: change.mode,
+            title: change.title, agentID: change.worker?.agentID, modelID: change.worker?.modelID,
+            reasoningEffort: change.effort, agentMode: change.mode,
             sandboxPolicy: change.sandbox, contextLength: change.context, autoApprove: change.approvesEverything,
             workspacePath: change.folder
         )
@@ -566,7 +594,8 @@ struct NewSession: Equatable {
     var pictures: [String] = []
     /// `nil` for the suggested one.
     var folder: String?
-    var modelID: String?
+    var worker: Worker?
+    var ownCopy = false
     var mode: AgentMode = .agent
     var effort: ReasoningEffort = .medium
     var sandbox: SandboxPolicy = .workspace

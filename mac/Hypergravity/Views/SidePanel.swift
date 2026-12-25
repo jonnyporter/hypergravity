@@ -114,18 +114,13 @@ struct ChangesPage: View {
             .padding(.bottom, 20)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if conversation.changes?.files.isEmpty == false {
-                Button { ask() } label: { Text("Ask about these changes").frame(maxWidth: .infinity) }
-                    .buttonStyle(.macPill(isFilled: false, height: 36))
-                    .frame(maxWidth: 360)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 14)
-                    .frame(maxWidth: .infinity)
-                    .background(HG.background)
-                    .overlay(alignment: .top) { Rule() }
+            GitBox(git: conversation.git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false) {
+                Task { await conversation.loadChanges() }
             }
         }
         .task { await conversation.loadChanges() }
+        // Whatever changed the files may have committed them too.
+        .task(id: conversation.changes) { await conversation.git.look() }
         .onChange(of: conversation.changes, initial: true) { _, changes in
             if open == nil { open = window.file ?? changes?.files.first?.path }
         }
@@ -143,10 +138,14 @@ struct ChangesPage: View {
                 .type(.macRow)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if count > 0 {
+            if changes.isGitRepo {
                 HStack(spacing: 18) {
-                    Button("Copy all changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
-                    if widest >= Self.splitWidth {
+                    if count > 0 {
+                        Button("Ask about them") { ask() }
+                        Button("Copy all") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
+                    }
+                    Button("Put files back") { window.ask = .restore(session.id, before: nil) }
+                    if count > 0, widest >= Self.splitWidth {
                         let shows = isSplit && width >= Self.splitWidth
                         Button(shows ? "Below each other" : "Side by side") {
                             isSplit = !shows

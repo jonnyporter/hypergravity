@@ -29,6 +29,8 @@ final class ChatModel: ObservableObject, Hashable {
 
     let socket: SessionSocket
     let client: APIClient
+    /// Commits and pull requests. It stays when the screen for them is closed.
+    private(set) lazy var git = GitWork(sessionID: session.id, client: client)
 
     private unowned let appState: AppState
     private unowned let tipJar: TipJarManager
@@ -281,9 +283,9 @@ final class ChatModel: ObservableObject, Hashable {
     var choicesSummary: String {
         var parts = [
             session.sandboxPolicy.summary, "\(session.reasoningEffort.word.lowercased()) effort",
-            ContextLengthOption.nearest(to: session.contextLength).label,
         ]
-        if session.autoApprove { parts.append("approves everything") }
+        if session.worker.isLocal { parts.append(ContextLengthOption.nearest(to: session.contextLength).label) }
+        if session.autoApprove { parts.append("approves edits") }
         return parts.joined(separator: ", ")
     }
 
@@ -391,7 +393,7 @@ final class ChatModel: ObservableObject, Hashable {
             }
             do {
                 confirmed = try await appState.updateSession(
-                    id: session.id, title: change.title, modelID: change.modelID, reasoningEffort: change.effort,
+                    id: session.id, title: change.title, worker: change.worker, reasoningEffort: change.effort,
                     agentMode: change.mode, sandboxPolicy: change.sandbox, contextLength: change.context,
                     autoApprove: change.approvesEverything, workspacePath: change.folder
                 )
@@ -417,7 +419,7 @@ final class ChatModel: ObservableObject, Hashable {
     private func modelLoaded(_ id: String) {
         Task {
             if let wanted = wantedModel, wanted.id == id {
-                await update(SessionChanges(context: wanted.context, modelID: wanted.id))
+                await update(SessionChanges(context: wanted.context, worker: Worker(modelID: wanted.id)))
                 wantedModel = nil
             }
             await appState.refreshModelsAndStatus()

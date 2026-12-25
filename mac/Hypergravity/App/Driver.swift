@@ -84,6 +84,18 @@ final class Driver {
         case "session-mode":
             if let id = desk.current?.sessionID, let mode = AgentMode(rawValue: rest) { await desk.app.update(id, SessionChanges(mode: mode)) }
         case "file": desk.current?.file = rest
+        case "worker":
+            guard words.count == 2 else { return "worker agent model" }
+            let worker = Worker(agentID: words[0], modelID: words[1])
+            if let id = desk.current?.sessionID { await desk.app.update(id, SessionChanges(worker: worker)) } else { desk.current?.new.worker = worker }
+        case "copy": desk.current?.new.ownCopy = rest == "on"
+        case "restore": if let id = desk.current?.sessionID { desk.current?.ask = .restore(id, before: rest.isEmpty ? nil : rest) }
+        case "message": return desk.current?.sessionID.flatMap { desk.app.conversation($0)?.socket.messages.first { $0.role == .user }?.id } ?? "none"
+        case "commit":
+            guard let id = desk.current?.sessionID, let conversation = desk.app.conversation(id) else { return "no session" }
+            await conversation.git.commit(thenPush: rest == "push")
+            await conversation.loadChanges()
+            return conversation.git.problem ?? conversation.git.news ?? "nothing"
         case "ask-auto": desk.current?.ask = .auto(desk.current?.sessionID)
         case "ask-none": desk.current?.ask = nil
         case "answer":

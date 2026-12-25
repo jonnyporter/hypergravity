@@ -41,6 +41,14 @@ extension ModelInfo {
 
 // MARK: - Choices
 
+/// Choices that are named the same on the Mac and on the phone.
+enum ChoiceWords {
+    static let approvesEdits = "Approve file edits"
+    static let approvesEditsNote = "It changes files without asking. Before commands it still asks, except in Auto."
+    static let ownCopy = "Work in a copy of its own"
+    static let ownCopyNote = "A second folder with its own Git branch. Your files stay as they are until you merge."
+}
+
 /// Choices for a session that the Mac has not confirmed yet.
 struct SessionChanges: Equatable, Sendable {
     var mode: AgentMode?
@@ -48,7 +56,8 @@ struct SessionChanges: Equatable, Sendable {
     var sandbox: SandboxPolicy?
     var context: Int?
     var approvesEverything: Bool?
-    var modelID: String?
+    /// Who works in it from now on.
+    var worker: Worker?
     var folder: String?
     var title: String?
 
@@ -59,7 +68,7 @@ struct SessionChanges: Equatable, Sendable {
         if let sandbox { session.sandboxPolicy = sandbox }
         if let context { session.contextLength = context }
         if let approvesEverything { session.autoApprove = approvesEverything }
-        if let modelID { session.modelID = modelID }
+        if let worker { session.worker = worker }
         if let folder { session.workspacePath = folder }
         if let title { session.title = title }
         return session

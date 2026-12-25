@@ -22,14 +22,22 @@ struct ChatChoicesScreen: View {
                         context: binding(ContextLengthOption.nearest(to: chat.session.contextLength)) {
                             SessionChanges(context: $0.rawValue)
                         },
+                        isLocal: chat.session.worker.isLocal,
+                        takesEffort: chat.session.worker.takesEffort(agents: appState.agents),
                         approvesEverything: binding(chat.session.autoApprove) { SessionChanges(approvesEverything: $0) },
                         isNew: false
                     )
                     VStack(alignment: .leading, spacing: 0) {
                         SectionLabel("This session").padding(.top, 26).padding(.bottom, 8)
-                        link("Model", appState.displayName(for: chat.session.modelID), to: .chatModels(chat))
-                        link("Folder", PathWords.short(chat.session.workspacePath), to: .chatFolder(chat))
+                        link("Model", appState.name(chat.session.worker), to: .chatModels(chat))
+                        if let original = chat.session.copyOf {
+                            LinkRowLabel(title: "Works in a copy of its own", note: "Made from \(PathWords.short(original))", hasArrow: false)
+                                .accessibilityElement(children: .combine)
+                        } else {
+                            link("Folder", PathWords.short(chat.session.workspacePath), to: .chatFolder(chat))
+                        }
                         link("What changed", "Files that are not committed yet", to: .chatChanges(chat))
+                        link("Put the files back", "To how they were before a message", to: .chatRestore(chat))
                     }
                     .padding(.horizontal, Space.side)
                 }
@@ -76,23 +84,28 @@ struct ChatModelsScreen: View {
                     if let problem = chat.socket.lastError {
                         NoticeLine(text: problem, isProblem: true) { chat.socket.lastError = nil }
                     }
-                    ContextPicker(context: $context).padding(.top, 12)
-                    ModelList(selectedID: chat.session.modelID) { asked = $0 } trailing: { _ in EmptyView() }
-                        .padding(.top, 14)
+                    WorkerPicker(worker: chat.session.worker, isWorking: chat.isWorking, context: $context) { asked = $0 } onChooseAgent: { worker in
+                        chat.choose(SessionChanges(worker: worker))
+                        navigator.back(to: { $0 == .chat(chat) })
+                    }
                 }
                 .padding(.horizontal, Space.side)
             }
-            .pullForNews { await appState.refreshModelsAndStatus() }
+            .pullForNews {
+                await appState.refreshModelsAndStatus()
+                await appState.lookForAgents(again: true)
+            }
         }
         .screen()
         .task { await appState.refreshModelsAndStatus() }
+        .task { await appState.lookForAgents() }
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: context, isForSession: true) { choice in
                 if choice == .load, !model.loaded || context.rawValue != chat.session.contextLength {
                     chat.loadModel(id: model.id, context: context.rawValue)
                     navigator.replaceTop(with: .chatLoading(chat))
                 } else {
-                    chat.choose(SessionChanges(context: context.rawValue, modelID: model.id))
+                    chat.choose(SessionChanges(context: context.rawValue, worker: Worker(modelID: model.id)))
                     navigator.back(to: { $0 == .chat(chat) })
                 }
             }

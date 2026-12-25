@@ -16,6 +16,7 @@ struct AskView: View {
             case let .rename(id): rename(id)
             case let .delete(id): delete(id)
             case let .auto(id): auto(id)
+            case let .restore(id, message): RestoreView(sessionID: id, messageID: message)
             }
         }
         .padding(26)
@@ -82,9 +83,15 @@ struct AskView: View {
         let session = app.session(id)
         title("Delete \"\(session?.title ?? "this session")\"?")
         text(session?.isActive == true
-            ? "It is still working and will stop. The conversation is gone afterwards. Files it changed stay as they are."
-            : "The conversation is gone afterwards, on your phone too. Files it changed stay as they are.")
+            ? "It is still working and will stop. The conversation is gone afterwards. \(files(session))"
+            : "The conversation is gone afterwards, on your phone too. \(files(session))")
         buttons("Delete") { Task { await app.delete(id) } }
+    }
+
+    private func files(_ session: SessionSummary?) -> String {
+        session?.copyOf == nil
+            ? "Files it changed stay as they are."
+            : "Its own copy of the folder goes too, unless there is work in it that is nowhere else."
     }
 
     @ViewBuilder

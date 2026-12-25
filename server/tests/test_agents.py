@@ -20,7 +20,7 @@ from hypergravity_server.agent import (
     QuestionManager,
     SessionBroadcaster,
 )
-from hypergravity_server.agents import catalog
+from hypergravity_server.agents import catalog, programs
 from hypergravity_server.agents.bridge import PermissionBridge
 from hypergravity_server.agents.codex import plain_command
 from hypergravity_server.agents.programs import surroundings
@@ -372,3 +372,26 @@ async def test_the_files_can_be_put_back(desk: Desk) -> None:
     seen = await git_work.go_back(str(desk.folder), session.id, first.id)
     assert [(f.path, f.change) for f in seen.files] == [("hello.txt", "removed")]
     assert not (desk.folder / "hello.txt").exists()
+
+
+async def test_asks_the_shell_for_its_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".zshrc").write_text(f'export PATH="{tmp_path}/my tools:$PATH"\n')
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("ZDOTDIR", raising=False)
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    programs.forget_search_path()
+    try:
+        assert (await programs.search_path()).split(":")[0] == f"{tmp_path}/my tools"
+    finally:
+        programs.forget_search_path()
+
+
+async def test_looking_again_shows_that_it_looks(desk: Desk) -> None:
+    agents = desk.runner.agents
+    (desk._notes.parent / "codex").rename(desk._notes.parent / "codex-away")
+    by_id = {info.id: info for info in await agents.settled()}
+    assert by_id["codex"].state == "missing" and by_id["claude"].state == "ready"
+    (desk._notes.parent / "codex-away").rename(desk._notes.parent / "codex")
+    by_id = {info.id: info for info in agents.infos(again=True)}
+    assert by_id["codex"].state == "checking" and by_id["claude"].state == "ready"
+    assert {info.state for info in await agents.settled()} == {"ready"}

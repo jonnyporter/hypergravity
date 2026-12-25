@@ -103,11 +103,13 @@ struct LinkRowLabel: View {
     var minHeight: CGFloat = 62
     var titleColor: Color = HG.ink
     var hasRule = true
+    /// Off where the row only tells something.
+    var hasArrow = true
 
     var body: some View {
         HStack(spacing: 14) {
             RowText(title: title, note: note, titleColor: titleColor)
-            Chevron().foregroundStyle(HG.dim)
+            if hasArrow { Chevron().foregroundStyle(HG.dim) }
         }
         .padding(.vertical, 8)
         .frame(minHeight: minHeight)
@@ -139,6 +141,7 @@ struct SegmentRow<Value: Hashable>: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .foregroundStyle(isOn ? HG.ink : HG.muted)
+                        .padding(.horizontal, 5)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background {
                             if isOn { RoundedRectangle(cornerRadius: 10).fill(HG.accentSoft) }

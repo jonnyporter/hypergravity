@@ -31,6 +31,8 @@ final class WindowModel {
         case rename(String)
         /// Auto has to be turned on on purpose. `nil` is the session that is not there yet.
         case auto(String?)
+        /// `nil` lets the person choose the message.
+        case restore(String, before: String?)
 
         var id: Self { self }
     }

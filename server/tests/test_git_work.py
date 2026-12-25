@@ -170,6 +170,38 @@ async def test_a_copy_of_its_own(repo: Path) -> None:
     assert await git_work.remove_copy(str(repo)) is False and repo.exists()
 
 
+async def test_brings_the_work_back(repo: Path) -> None:
+    copy = await git_work.make_copy(str(repo), "abcdef-123")
+    with pytest.raises(GitProblem, match="has everything"):
+        await git_work.bring_back(copy, str(repo))
+    (Path(copy) / "a.txt").write_text("from the copy\n")
+    with pytest.raises(GitProblem, match="Commit the changes"):
+        await git_work.bring_back(copy, str(repo))
+    await git_work.commit(copy, "In the copy")
+    state = await git_work.state_of(copy, copy_of=str(repo))
+    assert (state.original_branch, state.ahead_of_original) == ("main", 1)
+
+    # Work that is not committed is never written over.
+    (repo / "a.txt").write_text("not committed\n")
+    with pytest.raises(GitProblem, match="uncommitted changes"):
+        await git_work.bring_back(copy, str(repo))
+    assert (repo / "a.txt").read_text() == "not committed\n"
+
+    # Neither is anything merged by halves.
+    await git_work.commit(str(repo), "Another way")
+    with pytest.raises(GitProblem, match="same lines in a.txt"):
+        await git_work.bring_back(copy, str(repo))
+    assert (repo / "a.txt").read_text() == "not committed\n"
+    assert git(repo, "status", "--porcelain") == ""
+
+    git(repo, "reset", "-q", "--hard", "HEAD~1")
+    (repo / "mine.txt").write_text("stays\n")
+    assert await git_work.bring_back(copy, str(repo)) == "main"
+    assert (repo / "a.txt").read_text() == "from the copy\n"
+    assert (repo / "mine.txt").read_text() == "stays\n"
+    assert (await git_work.state_of(copy, copy_of=str(repo))).ahead_of_original == 0
+
+
 async def test_puts_the_files_back(repo: Path) -> None:
     (repo / "a.txt").write_text("changed before\n")
     (repo / "mine.txt").write_text("mine\n")

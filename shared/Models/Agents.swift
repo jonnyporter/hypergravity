@@ -1,0 +1,349 @@
+import Foundation
+
+/// Who works in a session: a model on this Mac, or another agent with one of its own models.
+struct Worker: Equatable, Hashable, Sendable {
+    static let local = "local"
+    /// The model an agent takes when nobody chose one.
+    static let anyModel = "default"
+
+    var agentID = Worker.local
+    var modelID: String
+
+    var isLocal: Bool { agentID == Worker.local }
+}
+
+/// One of the other agents that can work here: Claude Code, Codex or Antigravity. It is the
+/// program the person has installed, with their own sign-in.
+struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
+    enum State: String, Codable, Sendable {
+        case checking, ready, missing, problem
+        case signedOut = "signed_out"
+    }
+
+    struct Model: Codable, Identifiable, Equatable, Sendable {
+        let id: String
+        let name: String
+        /// How long it can be told to think. Empty when it cannot be told.
+        let efforts: [String]
+
+        init(id: String, name: String, efforts: [String] = ["low", "medium", "high", "xhigh"]) {
+            self.id = id
+            self.name = name
+            self.efforts = efforts
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            name = try c.decode(String.self, forKey: .name)
+            efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
+        }
+    }
+
+    /// How much of what the person's plan allows is used, as the agent itself says it.
+    struct Usage: Codable, Equatable, Sendable {
+        let name: String
+        /// 0...1
+        let used: Double
+        let resetsAt: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case name, used
+            case resetsAt = "resets_at"
+        }
+
+        /// "84 percent of the week used, starts over on Monday"
+        func words(now: Date = .now, calendar: Calendar = .current) -> String {
+            let span = name == "Week" ? "the week" : name.lowercased()
+            var words = "\(Int((used * 100).rounded())) percent of \(span) used"
+            guard let resetsAt else { return words }
+            let date = Date(timeIntervalSince1970: resetsAt)
+            guard date > now else { return words }
+            let time = calendar.isDate(date, inSameDayAs: now)
+                ? "at " + date.formatted(date: .omitted, time: .shortened)
+                : "on " + date.formatted(.dateTime.weekday(.wide))
+            words += ", starts over \(time)"
+            return words
+        }
+    }
+
+    let id: String
+    let name: String
+    let state: State
+    let detail: String?
+    let version: String?
+    let models: [Model]
+    let defaultModel: String
+    let usage: [Usage]
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, state, detail, version, models, usage
+        case defaultModel = "default_model"
+    }
+
+    init(
+        id: String, name: String, state: State = .ready, detail: String? = nil, version: String? = nil,
+        models: [Model] = [], defaultModel: String = Worker.anyModel, usage: [Usage] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.detail = detail
+        self.version = version
+        self.models = models
+        self.defaultModel = defaultModel
+        self.usage = usage
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        state = (try? c.decode(State.self, forKey: .state)) ?? .problem
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        models = try c.decodeIfPresent([Model].self, forKey: .models) ?? []
+        defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel) ?? Worker.anyModel
+        usage = (try? c.decodeIfPresent([Usage].self, forKey: .usage)) ?? []
+    }
+
+    /// Its first choice, for someone who has not chosen.
+    var worker: Worker { Worker(agentID: id, modelID: defaultModel) }
+
+    func uses(_ model: Model, for worker: Worker) -> Bool {
+        worker.agentID == id && (worker.modelID == model.id || (worker.modelID == Worker.anyModel && model.id == defaultModel))
+    }
+
+    /// Why it cannot be chosen, or `nil` if it can.
+    var problem: String? {
+        switch state {
+        case .ready: return nil
+        case .checking: return "Looking for \(name)"
+        case .missing, .signedOut, .problem: return detail ?? "\(name) does not answer."
+        }
+    }
+
+    /// What someone should know before choosing it.
+    static func note(_ name: String) -> String {
+        "Runs the \(name) that is installed on your Mac, with your own sign-in and plan."
+    }
+
+    static func name(of id: String, in agents: [AgentInfo]) -> String {
+        if let known = agents.first(where: { $0.id == id }) { return known.name }
+        switch id {
+        case "claude": return "Claude Code"
+        case "codex": return "Codex"
+        case "antigravity": return "Antigravity"
+        default: return id
+        }
+    }
+}
+
+extension Worker {
+    /// "Claude Code, Opus", or the name of the model on this Mac.
+    func name(models: [ModelInfo], agents: [AgentInfo]) -> String {
+        if isLocal { return models.first { $0.id == modelID }?.displayName ?? PathWords.name(modelID) }
+        let agent = AgentInfo.name(of: agentID, in: agents)
+        guard modelID != Worker.anyModel, !modelID.isEmpty else { return agent }
+        let model = agents.first { $0.id == agentID }?.models.first { $0.id == modelID }?.name ?? modelID
+        return "\(agent), \(model)"
+    }
+
+    /// Only the model, or only the agent where nobody chose a model.
+    func shortName(models: [ModelInfo], agents: [AgentInfo]) -> String {
+        name(models: models, agents: agents).components(separatedBy: ", ").last ?? modelID
+    }
+
+    /// Whether someone can say how long it thinks.
+    func takesEffort(agents: [AgentInfo]) -> Bool {
+        guard !isLocal, let agent = agents.first(where: { $0.id == agentID }),
+              let model = agent.models.first(where: { agent.uses($0, for: self) }) else { return true }
+        return !model.efforts.isEmpty
+    }
+
+    /// Who should work in the next session: the agent that worked last, otherwise what this Mac
+    /// has, otherwise any agent that is ready.
+    static func suggested(sessions: [SessionSummary], agents: [AgentInfo], local: String?) -> Worker? {
+        let ready = agents.filter { $0.state == .ready }
+        if let last = sessions.max(by: { $0.updatedAt < $1.updatedAt })?.worker, !last.isLocal, ready.contains(where: { $0.id == last.agentID }) {
+            return last
+        }
+        return local.map { Worker(modelID: $0) } ?? ready.first?.worker
+    }
+
+    func seesPictures(models: [ModelInfo]) -> Bool {
+        !isLocal || models.first { $0.id == modelID }?.isVision ?? true
+    }
+}
+
+extension SessionSummary {
+    var worker: Worker {
+        get { Worker(agentID: agentID, modelID: modelID) }
+        set {
+            agentID = newValue.agentID
+            modelID = newValue.modelID
+        }
+    }
+}
+
+struct AgentsResponse: Codable, Sendable {
+    let agents: [AgentInfo]
+}
+
+// MARK: - The work in a folder
+
+/// Where the work of a session stands in git.
+struct GitState: Codable, Equatable, Sendable {
+    struct PullRequest: Codable, Equatable, Sendable {
+        let url: String
+        let number: Int
+        let state: String
+        let title: String
+    }
+
+    let isRepo: Bool
+    let branch: String?
+    let mainBranch: String?
+    let hasCommits: Bool
+    let remote: String?
+    let unpushed: Int
+    let aheadOfMain: Int
+    let behind: Int
+    let lastCommit: String?
+    let isOwnCopy: Bool
+    /// For a copy of its own: the branch of the folder it was made from, and what that lacks.
+    let originalBranch: String?
+    let aheadOfOriginal: Int?
+    let canOpenPullRequest: Bool
+    let pullRequest: PullRequest?
+
+    enum CodingKeys: String, CodingKey {
+        case isRepo = "is_repo"
+        case branch
+        case mainBranch = "main_branch"
+        case hasCommits = "has_commits"
+        case remote
+        case unpushed
+        case aheadOfMain = "ahead_of_main"
+        case behind
+        case lastCommit = "last_commit"
+        case isOwnCopy = "is_own_copy"
+        case originalBranch = "original_branch"
+        case aheadOfOriginal = "ahead_of_original"
+        case canOpenPullRequest = "can_open_pull_request"
+        case pullRequest = "pull_request"
+    }
+
+    var isOnMain: Bool { branch != nil && branch == mainBranch }
+
+    /// The branch that could take what was done in the copy.
+    var bringsBackInto: String? { aheadOfOriginal ?? 0 > 0 ? originalBranch : nil }
+
+    /// "2 commits are only on this Mac."
+    var unpushedWords: String? {
+        guard remote != nil, unpushed > 0 else { return nil }
+        return unpushed == 1 ? "1 commit is only on this Mac." : "\(unpushed) commits are only on this Mac."
+    }
+}
+
+struct CommitAnswer: Codable, Equatable, Sendable {
+    let commit: String
+    let pushed: String?
+}
+
+struct Restore: Codable, Equatable, Sendable {
+    struct File: Codable, Equatable, Identifiable, Sendable {
+        var id: String { path }
+        let path: String
+        let change: String
+
+        var isRemoved: Bool { change == "removed" }
+    }
+
+    let files: [File]
+
+    /// "Puts 3 files back and removes 1 that was not there yet."
+    var words: String {
+        let removed = files.filter(\.isRemoved).count
+        let back = files.count - removed
+        switch (back, removed) {
+        case (0, 0): return "The files are as they were then. There is nothing to put back."
+        case (_, 0): return "Puts \(CountWords.files(back)) back."
+        case (0, _): return "Removes \(CountWords.files(removed)) that \(removed == 1 ? "was" : "were") not there yet."
+        default: return "Puts \(CountWords.files(back)) back and removes \(removed) that \(removed == 1 ? "was" : "were") not there yet."
+        }
+    }
+}
+
+extension APIClient {
+    /// The other agents on the Mac. None from a helper that does not know them.
+    func fetchAgents(again: Bool = false) async throws -> [AgentInfo] {
+        let query = again ? [URLQueryItem(name: "again", value: "true")] : []
+        do {
+            let answer: AgentsResponse = try await send(method: "GET", path: "/api/agents", queryItems: query, timeout: 15)
+            return answer.agents
+        } catch let error as APIError where error.statusCode == 404 {
+            return []
+        }
+    }
+
+    func fetchGit(sessionID: String, withPullRequest: Bool = false) async throws -> GitState {
+        let query = withPullRequest ? [URLQueryItem(name: "pull_request", value: "true")] : []
+        return try await send(method: "GET", path: "/api/sessions/\(sessionID)/git", queryItems: query, timeout: 25)
+    }
+
+    func commit(sessionID: String, message: String, push: Bool) async throws -> CommitAnswer {
+        struct Body: Encodable { let message: String; let push: Bool }
+        return try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/git/commit", body: Body(message: message, push: push), timeout: 900
+        )
+    }
+
+    func push(sessionID: String) async throws {
+        struct Answer: Decodable { let pushed: String }
+        let _: Answer = try await send(method: "POST", path: "/api/sessions/\(sessionID)/git/push", timeout: 320)
+    }
+
+    /// Merges the work of its own copy into the folder it was made from.
+    func bringBack(sessionID: String) async throws -> String {
+        struct Answer: Decodable { let into: String }
+        let answer: Answer = try await send(method: "POST", path: "/api/sessions/\(sessionID)/git/bring-back", timeout: 620)
+        return answer.into
+    }
+
+    func makeBranch(sessionID: String, name: String) async throws -> String {
+        struct Body: Encodable { let name: String }
+        struct Answer: Decodable { let branch: String }
+        let answer: Answer = try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/git/branch", body: Body(name: name), timeout: 30
+        )
+        return answer.branch
+    }
+
+    func openPullRequest(sessionID: String, title: String, body: String, isDraft: Bool) async throws -> GitState.PullRequest {
+        struct Body: Encodable { let title: String; let body: String; let draft: Bool }
+        return try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/git/pull-request",
+            body: Body(title: title, body: body, draft: isDraft), timeout: 400
+        )
+    }
+
+    /// What putting the files back to before a message would change.
+    func lookBack(sessionID: String, messageID: String) async throws -> Restore {
+        try await send(
+            method: "GET", path: "/api/sessions/\(sessionID)/restore",
+            queryItems: [URLQueryItem(name: "message_id", value: messageID)], timeout: 40
+        )
+    }
+
+    @discardableResult
+    func goBack(sessionID: String, messageID: String) async throws -> Restore {
+        struct Body: Encodable {
+            let messageID: String
+            enum CodingKeys: String, CodingKey { case messageID = "message_id" }
+        }
+        return try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/restore", body: Body(messageID: messageID), timeout: 120
+        )
+    }
+}

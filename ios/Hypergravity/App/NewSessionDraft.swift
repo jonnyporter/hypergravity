@@ -5,8 +5,9 @@ import SwiftUI
 final class NewSessionDraft: ObservableObject, Hashable {
     @Published var folder: String?
     @Published var mode: AgentMode = .agent
-    /// `nil` follows whatever model is loaded.
-    @Published var modelID: String?
+    /// `nil` follows whatever is ready.
+    @Published var worker: Worker?
+    @Published var ownCopy = false
     @Published var sandbox: SandboxPolicy = .workspace
     @Published var effort: ReasoningEffort = .medium
     @Published var context: ContextLengthOption = .k32
@@ -19,16 +20,18 @@ final class NewSessionDraft: ObservableObject, Hashable {
     static func recentFolders(_ sessions: [SessionSummary], count: Int = 3) -> [String] {
         var folders: [String] = []
         for session in sessions.sorted(by: { $0.updatedAt > $1.updatedAt })
-        where !folders.contains(session.workspacePath) {
-            folders.append(session.workspacePath)
+        where !folders.contains(session.copyOf ?? session.workspacePath) {
+            // A copy belongs to one session. The next one starts from the folder itself.
+            folders.append(session.copyOf ?? session.workspacePath)
             if folders.count == count { break }
         }
         return folders
     }
 
-    var summary: String {
-        var parts = [sandbox.summary, "\(effort.word.lowercased()) effort", context.label]
-        if approvesEverything { parts.append("approves everything") }
+    func summary(isLocal: Bool) -> String {
+        var parts = [sandbox.summary, "\(effort.word.lowercased()) effort"]
+        if isLocal { parts.append(context.label) }
+        if approvesEverything { parts.append("approves edits") }
         return parts.joined(separator: ", ")
     }
 }

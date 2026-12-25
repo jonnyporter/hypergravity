@@ -30,13 +30,19 @@ struct ChangesScreen: View {
                     }
                 }
             } bottom: {
-                if answer?.files.isEmpty == false {
-                    Button("Ask about these changes") {
-                        if chat.draft.isEmpty { chat.draft = "About these changes: " }
-                        chat.wantsTyping = true
-                        navigator.back(to: { $0 == .chat(chat) })
+                if let answer, answer.isGitRepo {
+                    HStack(spacing: 12) {
+                        if !answer.files.isEmpty {
+                            Button("Ask about them") {
+                                if chat.draft.isEmpty { chat.draft = "About these changes: " }
+                                chat.wantsTyping = true
+                                navigator.back(to: { $0 == .chat(chat) })
+                            }
+                            .buttonStyle(.pill(.outlined))
+                        }
+                        Button(answer.files.isEmpty ? "Push or open a pull request" : "Commit") { navigator.open(.chatCommit(chat)) }
+                            .buttonStyle(.pill(answer.files.isEmpty ? .outlined : .filled))
                     }
-                    .buttonStyle(.pill(.outlined))
                 }
             }
             .pullForNews { await load() }

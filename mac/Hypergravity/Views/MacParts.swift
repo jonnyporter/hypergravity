@@ -188,6 +188,8 @@ struct SidebarButton: View {
 /// Quiet words with a small arrow that open a few choices.
 struct ChoiceButton<Content: View>: View {
     let title: String
+    /// Said instead where there is no room for the whole title.
+    var short: String?
     let label: String
     var width: CGFloat = 320
     @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
@@ -197,7 +199,10 @@ struct ChoiceButton<Content: View>: View {
     var body: some View {
         Button { isOpen.toggle() } label: {
             HStack(spacing: 6) {
-                Text(title).lineLimit(1).truncationMode(.middle)
+                ViewThatFits(in: .horizontal) {
+                    Text(title).lineLimit(1)
+                    Text(short ?? title).lineLimit(1).truncationMode(.tail)
+                }
                 Chevron(direction: .down, width: 7, lineWidth: 1.4)
             }
         }

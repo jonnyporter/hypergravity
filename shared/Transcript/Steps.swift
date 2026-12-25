@@ -168,8 +168,18 @@ enum StepWords {
         case "ask_user":
             text = StepText(words: tool.status == .completed ? "You answered its question" : "Asked you a question")
             if tool.status == .rejected, !wasCut { return StepText(words: "You did not answer its question") }
+        case "web_search":
+            text = StepText(words: isRunning ? "Searching the web for" : "Searched the web for", code: value("query"))
+            if text.code == nil { text.words = isRunning ? "Searching the web" : "Searched the web" }
+        case "web_fetch":
+            text = StepText(words: isRunning ? "Reading" : "Read", code: value("url").map(webPlace))
+            if text.code == nil { text.words += " a web page" }
+        case "helper":
+            text = StepText(words: isRunning ? "A helper works on" : "A helper worked on", code: value("task").map(shortCommand))
+            if text.code == nil { text.words = isRunning ? "A helper is working" : "A helper did a part" }
         default:
-            text = StepText(words: isRunning ? "Using" : "Used", code: tool.name.replacingOccurrences(of: "_", with: " "))
+            let name = value("tool") ?? tool.name.replacingOccurrences(of: "_", with: " ")
+            text = StepText(words: isRunning ? "Using" : "Used", code: name)
         }
         if tool.status == .error {
             text.rest = ending(tool)
@@ -201,6 +211,13 @@ enum StepWords {
         return tool.name == "run_command" ? ", failed" : ", did not work"
     }
 
+    /// The server and the page, without what a program needs in between.
+    static func webPlace(_ address: String) -> String {
+        guard let url = URL(string: address), let host = url.host() else { return address }
+        let path = url.path()
+        return host + (path == "/" ? "" : path)
+    }
+
     /// The first line, without the change of folder that models like to put in front.
     static func shortCommand(_ command: String) -> String {
         let lines = command.split(whereSeparator: \.isNewline).map(String.init)
@@ -230,6 +247,8 @@ enum StepWords {
         let folders = count("list_dir")
         if folders > 0 { parts.append(folders == 1 ? "looked in 1 folder" : "looked in \(folders) folders") }
         let searches = count("search_files") + count("find_files")
+        let pages = count("web_search") + count("web_fetch")
+        if pages > 0 { parts.append("looked on the web") }
         if searches > 0 { parts.append(searches == 1 ? "searched once" : "searched \(searches) times") }
         if count("git_status") + count("git_diff") > 0 { parts.append("checked what changed") }
         if count("update_plan") + count("update_focus") > 0 { parts.append("updated the plan") }
@@ -241,7 +260,7 @@ enum StepWords {
 
     /// Tools that only look. Several in a row share one line.
     static func isLook(_ name: String) -> Bool {
-        ["read_file", "list_dir", "find_files", "search_files", "git_status", "git_diff", "update_plan", "update_focus"].contains(name)
+        ["read_file", "list_dir", "find_files", "search_files", "git_status", "git_diff", "update_plan", "update_focus", "web_search", "web_fetch"].contains(name)
     }
 
     static func hasDetails(_ tool: ToolCallItem) -> Bool {

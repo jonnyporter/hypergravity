@@ -37,6 +37,10 @@ struct NewSessionScreen: View {
                         .overlay(alignment: .top) { if !folders.isEmpty { Rule() } }
                     }
                     .buttonStyle(.row)
+                    Toggle(isOn: $draft.ownCopy) { RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote) }
+                        .toggleStyle(SwitchStyle())
+                        .padding(.vertical, 12)
+                        .overlay(alignment: .top) { Rule() }
 
                     SectionLabel("How far it may go alone").padding(.top, 24).padding(.bottom, 8)
                     // It stays on Auto while the sheet asks, and goes back if the answer is no.
@@ -46,7 +50,7 @@ struct NewSessionScreen: View {
 
                     SectionLabel("Model").padding(.top, 24).padding(.bottom, 8)
                     link(modelName, modelNote, to: .modelForNew(draft))
-                    link("More choices", draft.summary, to: .moreChoices(draft))
+                    link("More choices", draft.summary(isLocal: worker.isLocal), to: .moreChoices(draft))
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {
@@ -72,11 +76,12 @@ struct NewSessionScreen: View {
         }
     }
 
-    private var modelID: String { draft.modelID ?? appState.preferredDefaultModelID }
-    private var model: ModelInfo? { appState.models.first { $0.id == modelID } }
-    private var modelName: String { model?.displayName ?? (appState.models.isEmpty ? "No model yet" : modelID) }
+    private var worker: Worker { draft.worker ?? appState.suggestedWorker }
+    private var model: ModelInfo? { appState.models.first { $0.id == worker.modelID } }
+    private var modelName: String { worker.isLocal && appState.models.isEmpty ? "No model yet" : appState.name(worker) }
 
     private var modelNote: String {
+        if !worker.isLocal { return "On your Mac, with your own sign-in" }
         guard let model else { return "Get one in LM Studio on your Mac" }
         if model.loaded {
             return MemoryShare(status: appState.serverStatus, models: appState.models)?.isModelMostlyOnDisk == true
@@ -111,7 +116,7 @@ struct NewSessionScreen: View {
             defer { isStarting = false }
             do {
                 let session = try await appState.createSession(
-                    workspacePath: folder, modelID: modelID, reasoningEffort: draft.effort,
+                    workspacePath: folder, worker: worker, ownCopy: draft.ownCopy, reasoningEffort: draft.effort,
                     agentMode: draft.mode, sandboxPolicy: draft.sandbox,
                     contextLength: draft.context.rawValue, autoApprove: draft.approvesEverything
                 )
@@ -133,6 +138,9 @@ struct WorkChoices: View {
     @Binding var sandbox: SandboxPolicy
     @Binding var effort: ReasoningEffort
     @Binding var context: ContextLengthOption
+    /// The other agents look after their own memory.
+    var isLocal = true
+    var takesEffort = true
     @Binding var approvesEverything: Bool
     var isNew = true
 
@@ -144,13 +152,15 @@ struct WorkChoices: View {
                     sandbox = policy
                 }
             }
-            SectionLabel("How long it thinks").padding(.top, 26).padding(.bottom, 8)
-            SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
-            ContextPicker(context: $context).padding(.top, 26)
+            if takesEffort {
+                SectionLabel("How long it thinks").padding(.top, 26).padding(.bottom, 8)
+                SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
+            }
+            if isLocal { ContextPicker(context: $context).padding(.top, 26) }
             Toggle(isOn: $approvesEverything) {
                 RowText(
-                    title: "Approve everything",
-                    note: "It won't ask before it edits files or runs commands." + (isNew ? " Off for new sessions." : "")
+                    title: ChoiceWords.approvesEdits,
+                    note: ChoiceWords.approvesEditsNote + (isNew ? " Off for new sessions." : "")
                 )
             }
             .toggleStyle(SwitchStyle())
@@ -164,15 +174,18 @@ struct WorkChoices: View {
 
 struct MoreChoicesScreen: View {
     @ObservedObject var draft: NewSessionDraft
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
 
     var body: some View {
+        let worker = draft.worker ?? appState.suggestedWorker
         VStack(spacing: 0) {
             ScreenHead(title: "More choices")
             ScreenPage {
                 WorkChoices(
                     sandbox: $draft.sandbox, effort: $draft.effort,
-                    context: $draft.context, approvesEverything: $draft.approvesEverything
+                    context: $draft.context, isLocal: worker.isLocal,
+                    takesEffort: worker.takesEffort(agents: appState.agents), approvesEverything: $draft.approvesEverything
                 )
             } bottom: {
                 Button("Done") { navigator.back() }.buttonStyle(.pill())
@@ -193,21 +206,25 @@ struct ModelForNewScreen: View {
         VStack(spacing: 0) {
             ScreenHead(title: "Model")
             ScreenPage {
-                ModelList(selectedID: draft.modelID ?? appState.preferredDefaultModelID) { model in
-                    if model.fitsInMemory { choose(model) } else { asked = model }
-                } trailing: { _ in EmptyView() }
+                WorkerPicker(worker: draft.worker ?? appState.suggestedWorker) { model in
+                    if model.fitsInMemory { choose(Worker(modelID: model.id)) } else { asked = model }
+                } onChooseAgent: { choose($0) }
                 .padding(.horizontal, Space.side)
             }
-            .pullForNews { await appState.refreshModelsAndStatus() }
+            .pullForNews {
+                await appState.refreshModelsAndStatus()
+                await appState.lookForAgents(again: true)
+            }
         }
         .screen()
+        .task { await appState.lookForAgents() }
         .sheet(item: $asked) { model in
-            ModelSheet(appState: appState, model: model, context: draft.context, isForNew: true) { _ in choose(model) }
+            ModelSheet(appState: appState, model: model, context: draft.context, isForNew: true) { _ in choose(Worker(modelID: model.id)) }
         }
     }
 
-    private func choose(_ model: ModelInfo) {
-        draft.modelID = model.id
+    private func choose(_ worker: Worker) {
+        draft.worker = worker
         navigator.back()
     }
 }

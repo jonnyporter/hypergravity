@@ -1,0 +1,156 @@
+import Foundation
+
+/// Commits, pushes and pull requests of one session, for the view that shows them.
+@MainActor
+final class GitWork: ObservableObject {
+    enum Step: Equatable, Sendable { case commit, push, branch, pullRequest, bringBack }
+
+    @Published private(set) var state: GitState?
+    /// What is under way.
+    @Published private(set) var step: Step?
+    /// What was done last, in words.
+    @Published private(set) var news: String?
+    @Published var problem: String?
+    /// The line for the next commit.
+    @Published var message = ""
+
+    let sessionID: String
+    private let client: APIClient
+
+    init(sessionID: String, client: APIClient) {
+        self.sessionID = sessionID
+        self.client = client
+    }
+
+    var isBusy: Bool { step != nil }
+
+    func look() async {
+        // Without the pull request first. GitHub may take a moment.
+        guard let quick = try? await client.fetchGit(sessionID: sessionID) else { return }
+        if state?.pullRequest == nil || state?.branch != quick.branch { state = quick }
+        guard quick.canOpenPullRequest, let whole = try? await client.fetchGit(sessionID: sessionID, withPullRequest: true) else {
+            state = quick
+            return
+        }
+        state = whole
+    }
+
+    /// `true` when it is committed, whether or not it could be pushed as well.
+    @discardableResult
+    func commit(thenPush push: Bool) async -> Bool {
+        let words = message
+        let commits = state?.lastCommit
+        await run(.commit) {
+            let answer = try await self.client.commit(sessionID: self.sessionID, message: words, push: push)
+            return answer.pushed == nil ? "Committed." : "Committed and pushed."
+        }
+        let isCommitted = problem == nil || state?.lastCommit != commits
+        if isCommitted { message = "" }
+        return isCommitted
+    }
+
+    func push() async {
+        await run(.push) {
+            try await self.client.push(sessionID: self.sessionID)
+            return "Pushed."
+        }
+    }
+
+    func bringBack() async {
+        await run(.bringBack) { "It is in \(try await self.client.bringBack(sessionID: self.sessionID)) now." }
+    }
+
+    @discardableResult
+    func makeBranch(_ name: String) async -> Bool {
+        await run(.branch) {
+            "Now on the branch \(try await self.client.makeBranch(sessionID: self.sessionID, name: name))."
+        }
+        return problem == nil
+    }
+
+    @discardableResult
+    func openPullRequest(title: String, body: String, isDraft: Bool) async -> GitState.PullRequest? {
+        var made: GitState.PullRequest?
+        await run(.pullRequest) {
+            made = try await self.client.openPullRequest(sessionID: self.sessionID, title: title, body: body, isDraft: isDraft)
+            return nil
+        }
+        return made
+    }
+
+    private func run(_ step: Step, _ work: @escaping () async throws -> String?) async {
+        guard self.step == nil else { return }
+        self.step = step
+        problem = nil
+        news = nil
+        do {
+            news = try await work()
+        } catch {
+            if !error.isCancellation { problem = error.localizedDescription }
+        }
+        await look()
+        self.step = nil
+    }
+
+    // MARK: - Words
+
+    /// "main, up to date" and the like: where a commit lands.
+    static func place(_ state: GitState) -> String {
+        guard let branch = state.branch else { return "On no branch" }
+        return state.isOwnCopy ? "On \(branch), in a copy of its own" : "On \(branch)"
+    }
+}
+
+/// Putting the files back to before a message: what it would change, and then doing it.
+@MainActor
+final class RestoreWork: ObservableObject {
+    enum Phase: Equatable {
+        case looking
+        case ready(Restore)
+        case working
+        case done(Restore)
+        case undone
+        case failed(String)
+    }
+
+    @Published private(set) var phase: Phase = .looking
+    private let sessionID: String
+    private let messageID: String
+    private let client: APIClient
+
+    init(sessionID: String, messageID: String, client: APIClient) {
+        self.sessionID = sessionID
+        self.messageID = messageID
+        self.client = client
+    }
+
+    func look() async {
+        await attempt { .ready(try await self.client.lookBack(sessionID: self.sessionID, messageID: self.messageID)) }
+    }
+
+    func goBack() async {
+        phase = .working
+        await attempt { .done(try await self.client.goBack(sessionID: self.sessionID, messageID: self.messageID)) }
+    }
+
+    func undo() async {
+        phase = .working
+        await attempt {
+            try await self.client.goBack(sessionID: self.sessionID, messageID: "undo")
+            return .undone
+        }
+    }
+
+    private func attempt(_ work: () async throws -> Phase) async {
+        do {
+            phase = try await work()
+        } catch {
+            if !error.isCancellation { phase = .failed(error.localizedDescription) }
+        }
+    }
+
+    /// The messages one can go back to, the latest first.
+    static func messages(_ all: [ChatMessage]) -> [ChatMessage] {
+        all.filter { $0.role == .user || $0.role == .steer }.suffix(12).reversed()
+    }
+}

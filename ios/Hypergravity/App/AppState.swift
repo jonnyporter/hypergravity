@@ -7,6 +7,8 @@ final class AppState: ObservableObject {
     @Published var connectionConfig: ConnectionConfig?
     @Published var serverStatus: ServerStatus?
     @Published var models: [ModelInfo] = []
+    /// Claude Code, Codex and Antigravity on the Mac, whether they can work or not.
+    @Published private(set) var agents: [AgentInfo] = []
     @Published var sessions: [SessionSummary] = []
     @Published private(set) var isConnected: Bool = false
     @Published private(set) var isRefreshing: Bool = false
@@ -157,6 +159,27 @@ final class AppState: ObservableObject {
             return loadedID
         }
         return nil
+    }
+
+    func name(_ worker: Worker) -> String { worker.name(models: models, agents: agents) }
+
+    /// Who works in a new session, until someone chooses.
+    var suggestedWorker: Worker {
+        Worker.suggested(sessions: sessions, agents: agents, local: models.isEmpty ? nil : preferredDefaultModelID)
+            ?? Worker(modelID: preferredDefaultModelID)
+    }
+
+    /// Asks until the Mac has looked at all of them, which takes a few seconds the first time.
+    func lookForAgents(again: Bool = false) async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        for attempt in 0..<8 {
+            guard let found = try? await client.fetchAgents(again: again && attempt == 0),
+                  !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client else { return }
+            if agents != found { agents = found }
+            guard found.contains(where: { $0.state == .checking }) else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+        }
     }
 
     func displayName(for modelID: String) -> String {
@@ -314,6 +337,7 @@ final class AppState: ObservableObject {
         self.connectionConfig = updated
         self.serverStatus = status
         self.models = []
+        self.agents = []
         self.sessions = []
         self.needs = [:]
         forgetLoad()
@@ -345,6 +369,7 @@ final class AppState: ObservableObject {
         connectionConfig = nil
         serverStatus = nil
         models = []
+        agents = []
         sessions = []
         needs = [:]
         forgetLoad()
@@ -431,6 +456,8 @@ final class AppState: ObservableObject {
                 self.sessions = fetchedSessions
                 self.connectionSucceeded()
                 self.lastError = nil
+                // Nothing on this screen waits for them.
+                Task { await self.lookForAgents() }
                 await self.refreshNeeds()
 
                 if var cfg = self.connectionConfig {
@@ -775,7 +802,8 @@ final class AppState: ObservableObject {
     func createSession(
         title: String? = nil,
         workspacePath: String,
-        modelID: String,
+        worker: Worker,
+        ownCopy: Bool = false,
         reasoningEffort: ReasoningEffort,
         agentMode: AgentMode = .agent,
         sandboxPolicy: SandboxPolicy = .workspace,
@@ -787,7 +815,9 @@ final class AppState: ObservableObject {
         let req = CreateSessionRequest(
             title: title,
             workspacePath: workspacePath,
-            modelID: modelID,
+            agentID: worker.agentID,
+            ownCopy: ownCopy,
+            modelID: worker.modelID,
             reasoningEffort: reasoningEffort,
             agentMode: agentMode,
             sandboxPolicy: sandboxPolicy,
@@ -806,7 +836,7 @@ final class AppState: ObservableObject {
     func updateSession(
         id: String,
         title: String? = nil,
-        modelID: String? = nil,
+        worker: Worker? = nil,
         reasoningEffort: ReasoningEffort? = nil,
         agentMode: AgentMode? = nil,
         sandboxPolicy: SandboxPolicy? = nil,
@@ -818,7 +848,8 @@ final class AppState: ObservableObject {
         let expectedGeneration = pairingGeneration
         let req = UpdateSessionRequest(
             title: title,
-            modelID: modelID,
+            agentID: worker?.agentID,
+            modelID: worker?.modelID,
             reasoningEffort: reasoningEffort,
             agentMode: agentMode,
             sandboxPolicy: sandboxPolicy,
@@ -841,9 +872,10 @@ final class AppState: ObservableObject {
         let before = sessions
         sessions.removeAll { $0.id == id }
         do {
-            _ = try await client.deleteSession(id: id)
+            let kept = try await client.deleteSession(id: id).kept
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
             sessions.removeAll { $0.id == id }
+            if let kept { lastError = kept }
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
             if let kept = before.first(where: { $0.id == id }), !sessions.contains(where: { $0.id == id }) { sessions.append(kept) }

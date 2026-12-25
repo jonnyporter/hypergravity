@@ -42,7 +42,9 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     @app.get("/api/sessions/{session_id}/git", dependencies=guards)
     async def get_git(session: Session, pull_request: bool = False) -> GitState:
         return await tried(
-            git_work.state_of(session.workspace_path, with_pull_request=pull_request)
+            git_work.state_of(
+                session.workspace_path, with_pull_request=pull_request, copy_of=session.copy_of
+            )
         )
 
     @app.post("/api/sessions/{session_id}/git/commit", dependencies=guards)
@@ -62,6 +64,12 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     @app.post("/api/sessions/{session_id}/git/push", dependencies=guards)
     async def push(session: Session) -> dict[str, str]:
         return {"pushed": await tried(git_work.push(session.workspace_path))}
+
+    @app.post("/api/sessions/{session_id}/git/bring-back", dependencies=guards)
+    async def bring_back(session: Session) -> dict[str, str]:
+        if session.copy_of is None:
+            raise HTTPException(status_code=409, detail="This session has no copy of its own.")
+        return {"into": await tried(git_work.bring_back(session.workspace_path, session.copy_of))}
 
     @app.post("/api/sessions/{session_id}/git/branch", dependencies=guards)
     async def new_branch(session: Session, body: BranchRequest) -> dict[str, str]:

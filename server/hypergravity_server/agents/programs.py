@@ -39,7 +39,8 @@ async def _ask_shell_for_path() -> str:
         proc = await asyncio.create_subprocess_exec(
             shell,
             "-ilc",
-            f'printf "%s" "{_MARK}$PATH{_MARK}"',
+            # In braces, or the mark would become part of the name.
+            f'printf "%s" "{_MARK}${{PATH}}{_MARK}"',
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,

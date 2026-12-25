@@ -9,7 +9,7 @@ struct StartView: View {
     var body: some View {
         @Bindable var window = window
         let folder = window.new.folder ?? app.suggestedFolder
-        let model = window.new.modelID ?? app.suggestedModel
+        let worker = window.new.worker ?? app.suggestedWorker
         VStack(spacing: 0) {
             TopBar(hasRule: false) { Spacer() }
             GeometryReader { proxy in
@@ -28,23 +28,24 @@ struct StartView: View {
                     NoticeView(notice: notice)
                 } else {
                     ReachHint()
-                    ModelNotice()
+                    if worker?.isLocal ?? true { ModelNotice() }
                     if let problem = app.problem { ProblemLine(text: problem) { app.problem = nil } }
                     MessageBox(
                         prompt: "What should it work on?",
                         text: $window.new.text,
                         pictures: $window.new.pictures,
                         folder: folder,
-                        seesPictures: app.models.first { $0.id == model }?.isVision ?? true,
+                        seesPictures: worker?.seesPictures(models: app.models) ?? true,
                         focusRequest: window.focusRequest,
                         onSend: { window.send(now: false, app) }
                     ) {
                         ModeChoice(mode: window.new.mode) { mode in
                             if mode == .auto { window.ask = .auto(nil) } else { window.new.mode = mode }
                         }
-                        ModelChoice(modelID: model) { window.new.modelID = $0.id }
-                        FolderChoice(folder: folder) { window.new.folder = $0 }
+                        WorkerChoice(worker: worker) { window.new.worker = $0 }
+                        FolderChoice(folder: folder, ownCopy: $window.new.ownCopy) { window.new.folder = $0 }
                         MoreChoices(
+                            worker: worker,
                             sandbox: $window.new.sandbox,
                             effort: $window.new.effort,
                             context: $window.new.contextLength,

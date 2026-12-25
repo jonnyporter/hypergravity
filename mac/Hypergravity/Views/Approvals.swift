@@ -25,7 +25,7 @@ struct MacApprovalButtons: View {
             }
             // The Mac confirms shell commands one at a time outside Auto, so this is offered
             // only for files.
-            if approval.toolName != "run_command" {
+            if approval.isFileChange {
                 Button("Approve all file edits in this session") {
                     if isArmed { onDecide(approval, .approveSession) }
                 }

@@ -39,6 +39,21 @@ struct ApprovalText: Equatable {
             wants = isNew ? "Wants to create" : "Wants to change"
             wantsCode = file
             wantsRest = diff.map { ", \(CountWords.changes(added: $0.added, removed: $0.removed))." } ?? "."
+        } else if approval.toolName == "web_fetch", let url = arguments["url"] as? String {
+            title = "Open this web page?"
+            wants = "Wants to read"
+            wantsCode = StepWords.webPlace(url)
+            wantsRest = "."
+        } else if approval.toolName == "web_search" {
+            title = "Search the web?"
+            wants = "Wants to search the web for"
+            wantsCode = arguments["query"] as? String ?? "something"
+            wantsRest = "."
+        } else if let tool = arguments["tool"] as? String {
+            title = "Use \(tool)?"
+            wants = "Wants to use"
+            wantsCode = tool
+            wantsRest = "."
         } else {
             title = "Allow this step?"
             wants = "Wants to go on with a step that needs your approval."
@@ -186,7 +201,7 @@ struct ApprovalButtons: View {
             }
             // The Mac confirms shell commands one at a time outside Auto, so this is offered
             // only for files.
-            if approval.toolName != "run_command" {
+            if approval.isFileChange {
                 Button("Approve all file edits in this session") {
                     guard isArmed else { return }
                     onDecide(approval, .approveSession)
@@ -202,6 +217,10 @@ struct ApprovalButtons: View {
             armedID = approval.id
         }
     }
+}
+
+extension ApprovalRequest {
+    var isFileChange: Bool { toolName == "edit_file" || toolName == "write_file" }
 }
 
 enum ApprovalGuard {

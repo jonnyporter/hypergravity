@@ -57,6 +57,9 @@ class GitState(BaseModel):
     behind: int = 0
     last_commit: str | None = None
     is_own_copy: bool = False
+    # For such a copy: what the folder it was made from is on, and how much that lacks.
+    original_branch: str | None = None
+    ahead_of_original: int = 0
     can_open_pull_request: bool = False
     pull_request: PullRequest | None = None
 
@@ -158,7 +161,9 @@ async def _count(folder: str | Path, commits: str) -> int:
     return int(await _ask(folder, "rev-list", "--count", commits) or 0)
 
 
-async def state_of(folder: str, *, with_pull_request: bool = False) -> GitState:
+async def state_of(
+    folder: str, *, with_pull_request: bool = False, copy_of: str | None = None
+) -> GitState:
     if await _ask(folder, "rev-parse", "--is-inside-work-tree") != "true":
         return GitState()
     branch, main, remote, last, upstream, kinds = await asyncio.gather(
@@ -191,6 +196,9 @@ async def state_of(folder: str, *, with_pull_request: bool = False) -> GitState:
         )
     elif state.remote:
         state.unpushed = await _count(folder, f"{base}..HEAD" if base else "HEAD")
+    if copy_of and (there := await _ask(copy_of, "rev-parse", "--verify", "HEAD")):
+        state.original_branch = await _ask(copy_of, "symbolic-ref", "--short", "HEAD")
+        state.ahead_of_original = await _count(folder, f"{there}..HEAD")
     on_github = (state.remote or "").startswith("github.com/")
     if on_github and find_program("gh", await search_path()):
         state.can_open_pull_request = branch is not None and branch != main
@@ -310,6 +318,39 @@ async def make_copy(folder: str, session_id: str) -> str:
     return str((place / inside).resolve())
 
 
+async def bring_back(folder: str, original: str) -> str:
+    """Merges what was committed in a copy into the branch the original folder is on. Nothing
+    stays half done: if both have changed the same lines, all is as before."""
+    state = await state_of(folder, copy_of=original)
+    if state.branch is None or state.original_branch is None:
+        raise GitProblem("One of the two folders is on no branch.")
+    if await _do(folder, "status", "--porcelain"):
+        raise GitProblem("Commit the changes first.")
+    if state.ahead_of_original == 0:
+        raise GitProblem(f"{state.original_branch} has everything already.")
+    if await _ask(original, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
+        raise GitProblem(f"There is a merge under way in {Path(original).name}. Finish that first.")
+    code, out, err = await _run(
+        ["git", "merge", "--no-edit", state.branch], original, limit=600
+    )
+    if code == 0:
+        return state.original_branch
+    clashes = (await _ask(original, "diff", "--name-only", "--diff-filter=U") or "").splitlines()
+    if await _ask(original, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
+        await _do(original, "merge", "--abort")
+    if clashes:
+        raise GitProblem(
+            f"Both have changed the same lines in {', '.join(clashes[:3])}. Nothing was merged. "
+            f"Ask it to merge {state.original_branch} into its own branch, then try again."
+        )
+    if "would be overwritten" in err:
+        raise GitProblem(
+            f"There are uncommitted changes in {Path(original).name} that this would write over. "
+            "Commit them first."
+        )
+    raise GitProblem(_in_words(err or out))
+
+
 def is_our_copy(folder: str) -> bool:
     return Path(folder).resolve().is_relative_to(copies_folder().resolve())
 
@@ -372,7 +413,7 @@ async def take_snapshot(folder: str, session_id: str, name: str) -> bool:
         }  # fmt: skip
         await _do(folder, "add", "--all", "--", ".", env=env, limit=20)
         tree = await _do(folder, "write-tree", env=env)
-        kept = await _do(folder, "commit-tree", tree, "-m", "Before a message", env=env)
+        kept = await _do(folder, "commit-tree", tree, "-m", "Hypergravity: the files before a message", env=env)
     await _do(folder, "update-ref", f"{_SNAPSHOTS}/{session_id}/{name}", kept)
     return True
 
