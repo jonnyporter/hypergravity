@@ -166,17 +166,23 @@ class WorkLander:
                 return
             if facts.behind:
                 self._say(entry, "take_in", words.takes_in(facts.behind, branch))
-                await git_merge.take_in(root, branch)
+                try:
+                    await git_merge.take_in(root, branch)
+                except git_merge.Moved:
+                    continue
                 facts = await self._look(id)
+            if facts.behind or facts.open_files or facts.target != branch:
+                continue
             checked = await self._checked(entry, facts)
             if checked is None:
                 return
-            if checked.tree != facts.tree:
+            if checked.tree != facts.tree or checked.tip != facts.tip:
                 continue  # Someone has changed files in the meantime.
+            if not checked.tip or not facts.target_tip:
+                raise _NotLanded(words.COULD_NOT_LOOK)
             self._say(entry, "merge", words.merges_into(branch))
-            assert facts.target_tip is not None
             try:
-                await git_merge.put_into(root, branch, facts.target_tip)
+                await git_merge.put_into(root, branch, facts.target_tip, checked.tip)
             except git_merge.Moved:
                 continue
             self._say(entry, "prove", words.looks_for_every_line(branch))

@@ -169,15 +169,36 @@ async def test_main_in_the_middle_of_a_merge(office: Office) -> None:
     assert git(office.repo, "status", "--porcelain") == "" and "Rate limits" not in (office.repo / "a.txt").read_text()
 
 
+async def test_commit_between_comparison_and_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path / "repo")
+    copy = Path(await git_work.make_copy(str(repo), "change"))
+    before = git(repo, "rev-parse", "main")
+    put(copy, 3, "checked")
+    git(copy, "commit", "-qam", "Ready")
+    checked = git(copy, "rev-parse", "HEAD")
+    join = git_merge.join
+
+    async def commit_first(folder: str, ours: str, theirs: str, message: str) -> str:
+        put(copy, 5, "unchecked")
+        git(copy, "commit", "-qam", "Later")
+        return await join(folder, ours, theirs, message)
+
+    monkeypatch.setattr(git_merge, "join", commit_first)
+    await git_merge.put_into(str(copy), "main", before)
+    assert git(repo, "rev-parse", "HEAD^2") == checked
+    assert "unchecked" not in (repo / "a.txt").read_text()
+    assert "unchecked" in (copy / "a.txt").read_text()
+
+
 async def test_main_keeps_moving(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
     session = await worker(office)
     real, moves = git_merge.put_into, [2]
 
-    async def someone_is_quicker(root: str, branch: str, tip: str) -> None:
+    async def someone_is_quicker(root: str, branch: str, tip: str, checked: str) -> None:
         if moves[0]:
             moves[0] -= 1
             git(office.repo, "commit", "-q", "--allow-empty", "-m", "Quicker")
-        await real(root, branch, tip)
+        await real(root, branch, tip, checked)
 
     monkeypatch.setattr(git_merge, "put_into", someone_is_quicker)
     assert (await lands(office, session)).why == "in_main"

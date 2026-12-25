@@ -185,31 +185,41 @@ class Busy(GitProblem):
 async def take_in(root: str, branch: str) -> None:
     """The same as a merge of that branch, when there is nothing to decide."""
     own = await ask(root, "symbolic-ref", "--short", "HEAD") or "HEAD"
-    await _move_to(root, await join(root, "HEAD", branch, f"Merge branch '{branch}' into {own}"))
+    ours, theirs = await tip_of(root, "HEAD"), await tip_of(root, f"refs/heads/{branch}")
+    if not ours or not theirs:
+        raise Moved
+    both = await join(root, ours, theirs, f"Merge branch '{branch}' into {own}")
+    if await tip_of(root, "HEAD") != ours:
+        raise Moved
+    await _move_to(root, both)
 
 
-async def put_into(root: str, branch: str, tip: str) -> None:
+async def put_into(root: str, branch: str, tip: str, checked: str | None = None) -> None:
     """Merges the branch the folder is on into another one, which has to be at `tip` still. The
     folder that has that one checked out gets the new files. If there is none, only the branch moves."""
     own = await ask(root, "symbolic-ref", "--short", "HEAD")
     if own is None:
         raise GitProblem("This folder is on no branch, so nothing can be merged from it.")
     into = "" if branch in ("main", "master") else f" into {branch}"
-    if await tip_of(root, branch) != tip:
+    source = checked or await tip_of(root, "HEAD")
+    target = f"refs/heads/{branch}"
+    if not source or await tip_of(root, target) != tip:
         raise Moved
-    both = await join(root, tip, "HEAD", f"Merge branch '{own}'{into}")
+    both = await join(root, tip, source, f"Merge branch '{own}'{into}")
     place = await _folder_on(root, branch)
     if place is None:
         note = f"merge {own}: Hypergravity"
-        if await ask(root, "update-ref", "-m", note, f"refs/heads/{branch}", both, tip) is None:
+        if await ask(root, "update-ref", "-m", note, target, both, tip) is None:
             raise Moved
         return
     if await is_merging(place) or await _is_rebasing(place):
         raise Busy
+    if await ask(place, "symbolic-ref", "HEAD") != target or await tip_of(place, "HEAD") != tip:
+        raise Moved
     try:
         await _move_to(place, both)
     except GitProblem:
-        if await tip_of(root, branch) != tip:
+        if await tip_of(root, target) != tip:
             raise Moved from None
         raise
 
