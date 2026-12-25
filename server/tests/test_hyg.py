@@ -62,6 +62,7 @@ class Home:
             "LANG": "en_US.UTF-8",
             "HYPERGRAVITY_CONFIG": str(root / "config.json"),
             "HYPERGRAVITY_DB": str(root / "helper.db"),
+            "HYPERGRAVITY_AGENTS_IN": str(root / "programs"),
             "HYPERGRAVITY_LMS_BIN": str(SUPPORT / "fake_lms.py"),
             "FAKE_LMS_STATE": str(self.state),
             "HYPERGRAVITY_HOST": "127.0.0.1",

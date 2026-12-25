@@ -5,6 +5,11 @@ the message it gets: "write" changes a file and asks first, "ask" has a question
 until it is interrupted, "fail" breaks off. "run ls" asks for a command and runs it, and as long as
 there is a file `limit.txt` next to the program, nothing works but what it says. "trap" changes what could start a program later, or a
 second file elsewhere, and "quick" is over before it says that it has begun. Everything it is told goes into a file, for the tests.
+
+What a test puts next to the program changes how it is: `signed-out-codex` means that nobody is signed
+in to that one, `version-codex` has another version, and `gone` names what its maker has taken away.
+Started as `open` it is the browser of the Mac. The page of the maker waits until there is a file
+`person`, which says that somebody "signs in" or "says no", or that the program "breaks" then.
 """
 
 from __future__ import annotations
@@ -15,12 +20,15 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 NAME = Path(sys.argv[0]).name
-NOTES = Path(__file__).resolve().parent / "notes.jsonl"
+HERE = Path(__file__).resolve().parent
+NOTES = HERE / "notes.jsonl"
+SIGNED_OUT = HERE / f"signed-out-{NAME}"
 FILE = "hello.txt"
 
 
@@ -37,6 +45,29 @@ def out(message: dict[str, Any]) -> None:
 def lines() -> Any:
     for line in sys.stdin:
         yield json.loads(line)
+
+
+def told(name: str, otherwise: str = "") -> str:
+    """What a test has put there for it."""
+    file = HERE / name
+    return file.read_text().strip() if file.exists() else otherwise
+
+
+def signs_in() -> bool:
+    """Whether the person does, on the page of the maker."""
+    while not (does := told("person")):
+        time.sleep(0.02)
+    (HERE / "person").unlink()
+    if does == "breaks":
+        print("Cannot save the login of sam@example.com", file=sys.stderr, flush=True)
+        os._exit(1)
+    if does == "signs in":
+        SIGNED_OUT.unlink(missing_ok=True)
+    return does == "signs in"
+
+
+def browser() -> None:
+    note(page=sys.argv[1])
 
 
 def write_file(text: str = "new\n") -> None:
@@ -68,11 +99,28 @@ def ask_permission(url: str, name: str, given: dict[str, Any], id: str) -> dict[
     raise SystemExit("no answer")
 
 
+OPTIONS = (
+    "--input-format --output-format --include-partial-messages --verbose --permission-mode "
+    "--mcp-config --settings --effort --disallowedTools --model --resume"
+).split()
+
+
 def claude() -> None:
     if sys.argv[1:] == ["--version"]:
-        return print("9.9.9 (Claude Code)")
+        return print(told("version-claude", "9.9.9") + " (Claude Code)")
+    gone = told("gone").split()
+    if sys.argv[-1] == "--help":
+        if wrong := next((word for word in sys.argv[1:] if word in gone), None):
+            sys.exit(f"error: option '--permission-mode <mode>' argument '{wrong}' is invalid.")
+        # The first one only begins like one of the others.
+        page = ("--effort-in-words", *(option for option in OPTIONS if option not in gone))
+        return print("Usage: claude [options]", *page, sep="\n  ")
     if sys.argv[1:3] == ["auth", "status"]:
-        return print(json.dumps({"loggedIn": True}))
+        if SIGNED_OUT.exists():
+            print(json.dumps({"loggedIn": False, "authMethod": "none"}))
+            sys.exit(1)
+        who = {"email": "sam@example.com", "orgName": "Sam", "subscriptionType": "max"}
+        return print(json.dumps({"loggedIn": True, **who}))
     args = sys.argv[1:]
     note(args=args, env=sorted(os.environ))
     resumed = args[args.index("--resume") + 1] if "--resume" in args else None
@@ -198,8 +246,13 @@ class Line:
 
 def codex() -> None:
     if sys.argv[1:] == ["--version"]:
-        return print("codex-cli 9.9.9")
+        return print("codex-cli " + told("version-codex", "9.9.9"))
     thread = "codex-1"
+    gone = told("gone").split()
+
+    def sign_in(line: Line) -> None:
+        error = None if signs_in() else "access_denied"
+        line.tell("account/login/completed", loginId="login-1", success=not error, error=error)
 
     def turn(line: Line, word: str) -> None:
         def item(moment: str, **what: Any) -> None:
@@ -250,8 +303,20 @@ def codex() -> None:
         end("completed")
 
     def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
+        if method in gone:
+            return {"code": -32600, "message": f"Invalid request: unknown variant `{method}`"}
         if method == "account/read":
-            return {"requiresOpenaiAuth": True, "account": {"type": "chatgpt"}}
+            who = {"type": "chatgpt", "email": "sam@example.com", "planType": told("plan", "plus")}
+            return {"requiresOpenaiAuth": True, **({} if SIGNED_OUT.exists() else {"account": who})}
+        if method == "account/login/start":
+            if params["type"] in gone:
+                return {"code": -32603, "message": "device code login is not enabled for this account"}
+            threading.Thread(target=sign_in, args=(line,), daemon=True).start()
+            begun = {"type": params["type"], "loginId": "login-1"}
+            if params["type"] == "chatgpt":
+                return {**begun, "authUrl": told("page", "https://auth.openai.com/oauth/authorize")}
+            page = "https://auth.openai.com/codex/device"
+            return {**begun, "userCode": "ABCD-1234", "verificationUrl": page}
         if method == "model/list":
             model = {
                 "model": "big", "displayName": "Big", "isDefault": True, "hidden": False,
@@ -283,8 +348,20 @@ def codex() -> None:
 
 def agy() -> None:
     if sys.argv[1:] == ["--version"]:
-        return print("9.9.9")
+        return print(told("version-agy", "9.9.9"))
+    if sys.argv[1:] == ["usage", "--json"]:
+        buckets = [
+            {"id": "a", "window": "5h", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"},
+            {"id": "b", "window": "weekly", "remaining_fraction": 0.4, "reset_time": "2030-01-01T00:00:00Z"},
+        ]
+        others = [{"id": "c", "window": "5h", "remaining_fraction": 0, "reset_time": "2030-01-01T00:00:00Z"}]
+        groups = [
+            {"name": "Gemini models", "buckets": buckets},
+            {"name": "Claude and GPT models", "buckets": others},
+        ]
+        return print(json.dumps({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": groups}}}))
     session = "agy-1"
+    gone = told("gone").split()
 
     def options() -> list[dict[str, Any]]:
         return [
@@ -297,16 +374,18 @@ def agy() -> None:
             line.tell("session/update", sessionId=session, update={"sessionUpdate": kind_of_update, **what})
 
         if method == "initialize":
-            return {"protocolVersion": 1}
+            return {"protocolVersion": 2 if "acp-1" in gone else 1}
+        if method == "authenticate":
+            note(page="https://accounts.google.com")
+            return {} if signs_in() else {"code": -32603, "message": "access_denied"}
+        if SIGNED_OUT.exists():
+            return {"code": -32000, "message": "Authentication required"}
         if method in ("session/new", "session/resume"):
             if params.get("sessionId") == "forgotten":
                 return {"code": -32002, "message": "Session not found"}
             modes = [{"id": id} for id in ("default", "accept-edits", "auto", "plan")]
-            return {
-                "sessionId": session,
-                "modes": {"availableModes": modes},
-                "configOptions": options(),
-            }
+            choices = {} if "models" in gone else {"configOptions": options()}
+            return {"sessionId": session, "modes": {"availableModes": modes}, **choices}
         if method == "session/cancel":
             line.stopped.set()
         if method != "session/prompt":
@@ -346,4 +425,5 @@ def agy() -> None:
     Line({"jsonrpc": "2.0"}, handle).run()
 
 
-{"claude": claude, "codex": codex, "agy": agy}[NAME]()
+note(started=sys.argv[1:])
+{"claude": claude, "codex": codex, "agy": agy, "open": browser}[NAME]()

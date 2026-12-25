@@ -156,14 +156,17 @@ def test_every_case(made: SessionSummary, known: WorkRecord | None, now: Now, ex
 
 # What the texts are given in the test below. Names in it are as long as they get.
 GIVEN: dict[str, list[Any]] = {
-    "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)], "branch": ["main", "develop"],
-    "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinks"],
-    "file": ["importer.py", None], "files": [1, 1234], "folder": ["website", None], "is_more": [False],
-    "left": [71], "lines": [0, 1, 12_345], "name": ["Claude Code", "Antigravity"], "number": [3], "of": [12], "one": ["dist"],
-    "other": ["Codex"], "page": ["example.com/plums", None], "paths": [["router.ts"], ["router.ts", "b", "c"]],
-    "reason": ["The server said no."], "second": [words.PUSHES], "stake": [words.deletes_file("notes.txt")],
-    "step": [words.step_of_plan(3, 12)], "task": ["the tests", None], "time": ["12:45 PM"], "title": ["Rate limits"],
-    "tool": ["Notebook"], "turns": ["25", ""], "two": ["build"], "what": ["plums", None], "where": ["dist", None],
+    "app": ["ChatGPT"], "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)],
+    "branch": ["main", "develop"], "cause": ["Missing optional dependency. " * 3], "command": ["npm test", None],
+    "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinks"], "file": ["importer.py", None],
+    "files": [1, 1234], "folder": ["website", None], "is_more": [False], "left": [71], "lines": [0, 1, 12_345],
+    "maker": ["OpenAI", "Google"], "minutes": [10], "name": ["Claude Code", "Antigravity"], "number": [3], "of": [12],
+    "one": ["dist"], "other": ["Codex"], "page": ["example.com/plums", None], "part": ["--include-partial-messages"],
+    "paths": [["router.ts"], ["router.ts", "b", "c"]], "reason": ["The server said no."], "second": [words.PUSHES],
+    "stake": [words.deletes_file("notes.txt")], "step": [words.step_of_plan(3, 12)], "task": ["the tests", None],
+    "time": ["12:45 PM"], "title": ["Rate limits"], "tool": ["Notebook"], "turns": ["25", ""], "two": ["build"],
+    "typed": ["claude auth login", "/Applications/Gemini.app/Contents/Helpers/agy login"], "version": ["2.1.352"],
+    "what": ["plums", None], "where": ["dist", None],
 }  # fmt: skip
 
 

@@ -29,6 +29,7 @@ from pydantic import ValidationError
 from . import __version__
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
 from .agents import LOCAL_AGENT
+from .agents_api import register_agent_routes
 from .clients import RELAY_HOST, ClientTracker
 from .config import (
     DEFAULT_WORKSPACE,
@@ -410,6 +411,7 @@ def create_app(
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
     register_git_routes(app, require_auth)
+    register_agent_routes(app, require_auth)
     register_work_routes(app, require_auth)
 
     @app.get("/health")
@@ -503,12 +505,6 @@ def create_app(
             "swap_used_gb": mem["swap_used_gb"],
             **(model_mem if loaded_models else {}),
         }
-
-    @app.get("/api/agents", dependencies=[Depends(require_auth)])
-    async def list_agents(request: Request, again: bool = False) -> dict[str, Any]:
-        """The other agents on this Mac. Answers at once, and says which it still looks at."""
-        agent: AgentRunner = request.app.state.agent
-        return {"agents": [info.model_dump() for info in agent.agents.infos(again=again)]}
 
     @app.get("/api/models", dependencies=[Depends(require_auth)])
     async def get_models(request: Request) -> dict[str, Any]:

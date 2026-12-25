@@ -10,6 +10,7 @@ from typing import Any
 from .. import __version__
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
+from ..words import sign_in_first
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
 
@@ -370,7 +371,7 @@ def _output(item: dict[str, Any]) -> str | None:
 def _in_words(problem: str) -> str:
     low = problem.lower()
     if "401" in low or "not logged in" in low or "unauthorized" in low or "sign in again" in low:
-        return "Codex is not signed in. Open Terminal, run codex, and sign in there."
+        return sign_in_first("Codex")
     return problem[:500] or "Codex reported an error without a description."
 
 
