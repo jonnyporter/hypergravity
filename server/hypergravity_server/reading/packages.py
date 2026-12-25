@@ -12,7 +12,7 @@ from .types import Touch
 Lines = tuple[str, ...]
 _MANIFESTS = {"package.json", "pyproject.toml", "Cargo.toml", "Package.swift", "go.mod"}
 _DIRECT = re.compile(r"(?:[\w+.-]+://|(?:git|file|path|github|workspace|link):|[./])")
-_PYTHON = re.compile(r"([\w.-]+)(?:\[[^]]*\])?\s*(?:@\s*(\S+))?")
+_PYTHON = re.compile(r"([\w][\w.-]*)(?:\[[^]]*\])?(?=\s|[<>=!~@;(]|$)\s*(?:@\s*(\S+))?")
 _SWIFT = re.compile(r'\.package\s*\(\s*(?:name:\s*"([^"]+)",\s*)?(?:url|path):\s*"([^"]+)"')
 
 
@@ -32,8 +32,6 @@ def _entries(doc: dict, scope: str = "") -> Iterator[tuple[str, object]]:
         name = f"{scope}.{key}" if scope else key
         if key in {"dependencies", "dev-dependencies", "build-dependencies"} and isinstance(value, dict):
             yield from value.items()
-        elif name == "tool.uv.sources" and isinstance(value, dict):
-            yield from value.items()
         elif isinstance(value, dict):
             yield from _entries(value, name)
         elif isinstance(value, list) and (
@@ -48,12 +46,15 @@ def _entries(doc: dict, scope: str = "") -> Iterator[tuple[str, object]]:
 def _packages(name: str, lines: Lines) -> Iterator[tuple[str, str, int]]:
     text = "\n".join(lines)
     if name == "Package.swift":
+        offset, number = 0, 1
         for match in _SWIFT.finditer(text):
             if text[text.rfind("\n", 0, match.start()) + 1:match.start()].lstrip().startswith("//"):
                 continue
-            url = match[2]
+            number += text.count("\n", offset, match.start())
+            offset = match.start()
+            url = _source(match[2], match[2])
             package = match[1] or url.rstrip("/").split("/")[-1].removesuffix(".git")
-            yield package, _source(url, url), text.count("\n", 0, match.start()) + 1
+            yield package, url, number
     elif name == "go.mod":
         group = False
         for number, line in enumerate(lines, 1):
@@ -74,6 +75,7 @@ def _packages(name: str, lines: Lines) -> Iterator[tuple[str, str, int]]:
             elif match := _PYTHON.match(line.strip()):
                 yield match[1], _source(match[2], registry), number
     else:
+        sources = {}
         if name == "package.json":
             doc = json.loads(text)
             if not isinstance(doc, dict):
@@ -86,7 +88,12 @@ def _packages(name: str, lines: Lines) -> Iterator[tuple[str, str, int]]:
             )
             registry = "npm"
         else:
-            entries = dict(_entries(tomllib.loads(text))).items()
+            doc = tomllib.loads(text)
+            entries = dict(_entries(doc)).items()
+            sources = doc
+            for field in ("tool", "uv", "sources"):
+                section = sources.get(field)
+                sources = section if isinstance(section, dict) else {}
             registry = "crates.io" if name == "Cargo.toml" else "PyPI"
         locations: dict[str, int] = {}
         for number, line in enumerate(lines, 1):
@@ -95,7 +102,7 @@ def _packages(name: str, lines: Lines) -> Iterator[tuple[str, str, int]]:
                     locations.setdefault(token, number)
         for key, spec in entries:
             if key != "python" or name != "pyproject.toml":
-                yield key, _source(spec, registry), locations.get(key, 1)
+                yield key, _source(sources.get(key, spec), registry), locations.get(key, 1)
 
 
 def packages(path: str, old: Lines, new: Lines) -> list[Touch]:

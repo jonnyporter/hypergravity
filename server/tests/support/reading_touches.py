@@ -79,6 +79,20 @@ _CASES: list[tuple[str, str, str, list[tuple[str, int, str]]]] = [
      [("build", 1, "Build settings or workflow changed"), ("command", 2, "Starts pytest")]),
     ("mac/project.yml", "", "settings:\n  SWIFT_VERSION: 6", [("build", 1, "Build settings or workflow changed")]),
     ("tsconfig.json", "", '{"strict":true}', [("build", 1, "Build settings or workflow changed")]),
+    ("package.json", "", '{"scripts":{\n"build": "tsc"}}', [("build", 2, "Build settings or workflow changed")]),
+    ("pyproject.toml", "", '[project]\ndependencies = ["tool"]\n[tool.uv.sources]\ntool = {path = "vendor/tool"}',
+     [("package", 2, "tool from vendor/tool")]),
+    ("requirements.txt", "", "-r core.txt\n--extra-index-url https://repo.test\n# pinned", []),
+    ("a.sh", "", "git checkout b \\\n  --force\ncat <<'OUTPUT'\nnot-a-command\nOUTPUT",
+     [("command", 1, "Starts git"), ("command", 3, "Starts cat")]),
+    ("a.py", "", 'url = f"https://{host}:{port}/v1"', []),
+    ("a.py", "", 'schema = """\nCREATE TABLE foo (\n id INTEGER,\n status TEXT DEFAULT \'ok\',\n data TEXT\n);"""',
+     [("database", 2, "CREATE TABLE foo (id, status, data)")]),
+    ("a.sql", "SELECT id\nFROM cars;", "SELECT id, price\nFROM cars;",
+     [("database", 1, "SELECT FROM cars")]),
+    ("a.sql", "", "ALTER TABLE cars RENAME TO fleet;", [("database", 1, "ALTER TABLE cars RENAME TO fleet")]),
+    ("a.swift", "", "if user.role == .viewer { return }", [("auth", 1, "Changed user.role")]),
+    ("a.swift", "", "let role = message.role", []),
 ]
 
 

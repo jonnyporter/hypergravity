@@ -20,25 +20,24 @@ _BUILD = re.compile(
     r"project\.ya?ml|project\.pbxproj|.+\.xcconfig|tsconfig(?:\..+)?\.json|"
     r"Makefile|Dockerfile(?:\..+)?|CMakeLists\.txt|build\.gradle(?:\.kts)?|build\.rs)$", re.I,
 )
+_BUILD_KEYS = {
+    "package.json": re.compile(r'"(?:build|prebuild|postbuild|preinstall|install|postinstall|prepare)"\s*:'),
+    "pyproject.toml": re.compile(r"^\s*(?:build-backend|backend-path)\s*="),
+    "Cargo.toml": re.compile(r"^\s*build\s*="),
+    "Package.swift": re.compile(r"\b(?:platforms|swiftSettings|linkerSettings|cSettings)\s*:"),
+}
 _CODE = {"py", "pyi", "js", "ts", "jsx", "tsx", "mjs", "cjs", "swift", "go", "rs"}
 _SHELL = {"sh", "bash", "zsh"}
 _CONFIG = {"json", "jsonc", "yml", "yaml", "toml", "env"}
-_SEMANTIC = {
-    "auth": re.compile(
-        r"\b(?:auth|authenticate[ds]?|authentication|authorize[ds]?|authorization|oauth2?|"
-        r"log ?in|sign ?in|logout|sign ?out|permissions?|admin|roles?|is ?allowed|"
-        r"access ?control|jwt|bearer|password|chmod|chown|sudo)\b"
-    ),
-    "money": re.compile(
-        r"\b(?:money|billing|payments?|refunds?|charges?|prices?|cents|currency|"
-        r"invoices?|stripe|checkout|purchases?|transactions? ?amount|subtotal|balance)\b"
-    ),
-    "key": re.compile(
-        r"\b(?:(?:api|private|public|access|signing|encryption|secret) ?keys?|"
-        r"secret|access ?token|refresh ?token|keychain|credentials?)\b"
-    ),
-}
-_TERMS = re.compile("|".join(f"(?P<{kind}>{pattern.pattern})" for kind, pattern in _SEMANTIC.items()))
+_TERMS = re.compile(
+    r"\b(?:(?P<auth>auth|authenticate[ds]?|authentication|authorize[ds]?|authorization|oauth2?|"
+    r"log ?in|sign ?in|logout|sign ?out|permissions?|admin|(?:user|has|require)[ .]roles?|"
+    r"is ?allowed|access ?control|jwt|bearer|password|chmod|chown|sudo|install -m)"
+    r"|(?P<money>money|billing|payments?|refunds?|charges?|prices?|cents|currency|"
+    r"invoices?|stripe|purchases?|transactions? ?amount|subtotal|balance)"
+    r"|(?P<key>(?:api|private|public|access|signing|encryption|secret) ?keys?|"
+    r"secret|access ?token|refresh ?token|keychain|credentials?))\b"
+)
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
 _LITERAL = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60)|(?://|#).*""")
 _ADDRESS = re.compile(r"""(?:https?|wss?|ssh|ftp)://[^\s'"<>()\x60\\]+""", re.I)
@@ -49,10 +48,11 @@ _LAUNCH = re.compile(
     r"|(?:launchPath\s*=|executableURL\s*=\s*URL\(fileURLWithPath:)\s*"
 )
 _PROGRAM = re.compile(r"""[fbr]?['"\x60]([\w./+-]+)(?=[\s'"\x60])""")
-_SHELL_START = re.compile(r"(?:[\w_]+=\S+\s+)*(?:exec\s+)?([\w./+-]+)(?=\s|$|[;|])")
+_SHELL_START = re.compile(r"""(?:\w+=(?:"[^"]*"|'[^']*'|[\w./-]+)\s+)*(?:exec\s+)?([\w./][\w./+-]*)(?=\s|$|[;|])""")
 _CONTROL = {
     "if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "case", "esac",
     "return", "break", "continue", "set", "unset", "export", "local", "exit", "function",
+    "trap", "command", "cd", "read", "shift", "source", "true", "false",
 }
 
 
@@ -73,12 +73,10 @@ def _commands(code: str, suffix: str, build: bool) -> Iterator[str]:
 
 
 def _addresses(code: str) -> Iterator[str]:
-    if "://" not in code:
-        return
     for url in _ADDRESS.findall(code):
         try:
             parts = urlsplit(url)
-            if parts.hostname:
+            if parts.hostname and not re.search(r"[{}$%]", parts.netloc.rsplit("@", 1)[-1]):
                 yield f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1].lower()}"
         except ValueError:
             continue
@@ -87,7 +85,7 @@ def _addresses(code: str) -> Iterator[str]:
 def _code(line: str, suffix: str) -> str:
     if line.lstrip().startswith(("#", "//", "/*", "*", "--")):
         return ""
-    if suffix in _CODE and any(c in line for c in ("'", '"', "\x60", "#", "//")):
+    if suffix in _CODE and ('"' in line or "'" in line or "\x60" in line or "#" in line or "//" in line):
         # Preserve quoted lookups such as environ["API_KEY"]. Ignore prose.
         return _LITERAL.sub(
             lambda m: m[0] if m[1] and line.endswith(("[", "getenv(", "get("), 0, m.start()) else " ", line,
@@ -111,6 +109,22 @@ def _outgoing(text: str, suffix: str, build: bool) -> Iterator[tuple[str, str]]:
             yield "command", f"Starts {command}"
 
 
+def _shell_data(lines: Lines) -> set[int]:
+    """Here documents and continued arguments are not new commands."""
+    skip = set()
+    end = ""
+    for number, text in enumerate(lines, 1):
+        if end:
+            skip.add(number)
+            if text.strip() == end:
+                end = ""
+        elif text.endswith("\\"):
+            skip.add(number + 1)
+        elif match := re.search(r"""(?<!<)<<-?\s*['"]?(\w+)['"]?\s*$""", text):
+            end = match[1]
+    return skip
+
+
 def touches(edits: list[Edit], before: dict[str, Lines], after: dict[str, Lines]) -> list[Touch]:
     by_path: dict[str, list[Edit]] = defaultdict(list)
     for edit in edits:
@@ -127,7 +141,13 @@ def touches(edits: list[Edit], before: dict[str, Lines], after: dict[str, Lines]
             found.append(Touch("build", path, first, "Build settings or workflow changed"))
         found.extend(packages(path, old, new))
         name = path.split("/")[-1]
-        if name in {"package.json", "pyproject.toml", "Cargo.toml", "Package.swift"}:
+        if settings := _BUILD_KEYS.get(name):
+            for edit in changes:
+                if not any(side and settings.search(side.text) for side in (edit.old, edit.new)):
+                    continue
+                if name != "package.json" or re.search(r'"scripts"\s*:\s*\{', "\n".join(old + new)):
+                    found.append(Touch("build", path, edit.at.number, "Build settings or workflow changed"))
+                    break
             continue
 
         suffix = name.split(".")[-1].lower()
@@ -139,12 +159,13 @@ def touches(edits: list[Edit], before: dict[str, Lines], after: dict[str, Lines]
         if suffix == "sql":
             continue
 
+        skip = _shell_data(new) if suffix in _SHELL else set()
         seen: set[tuple[str, str]] | None = None
         for edit in changes:
             line = edit.at.number
             code = _code(edit.at.text, suffix)
             if edit.old and edit.new:
-                code += " " + _code(edit.old.text, suffix)
+                code += " | " + _code(edit.old.text, suffix)
             words = code.replace("_", " ")
             if not words.islower():
                 words = _CAMEL.sub(" ", words).lower()
@@ -153,7 +174,7 @@ def touches(edits: list[Edit], before: dict[str, Lines], after: dict[str, Lines]
                 if (kind := match.lastgroup) and kind not in kinds:
                     found.append(Touch(kind, path, line, f"Changed {match[0]}"))
                     kinds.add(kind)
-            if not edit.new:
+            if not edit.new or line in skip:
                 continue
             for fact in _outgoing(edit.new.text, suffix, build):
                 if seen is None:
