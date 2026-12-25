@@ -26,7 +26,9 @@ DEFAULT_PORT = 8765
 DEFAULT_LM_STUDIO_URL = "http://127.0.0.1:1234"
 DEFAULT_MODEL = "muse-glimmer-1.5-30b-mlx"
 DEFAULT_WORKSPACE = "~/Developer"
-DEFAULT_WORMHOLE_URL = "https://hypergravity-wormhole.example.workers.dev"
+DEFAULT_WORMHOLE_URL = "https://oovra-relay.pages.dev"
+# The relay's first address. It leads to the same rooms, so phones paired with it keep working.
+FORMER_WORMHOLE_URLS = frozenset({"https://hypergravity-wormhole.example.workers.dev"})
 
 _WORMHOLE_ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _WORMHOLE_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -306,6 +308,9 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
 
     if "wormhole_url" in data:
         disk_wormhole_url = normalize_wormhole_url(data.get("wormhole_url"))
+        if disk_wormhole_url in FORMER_WORMHOLE_URLS:
+            disk_wormhole_url = DEFAULT_WORMHOLE_URL
+            dirty = True
     else:
         disk_wormhole_url = DEFAULT_WORMHOLE_URL
         dirty = True

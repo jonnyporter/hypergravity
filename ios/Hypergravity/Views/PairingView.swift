@@ -304,7 +304,7 @@ struct PairingView: View {
 
                     fieldGroup(
                         label: "Wormhole Relay URL (Optional)",
-                        placeholder: "https://hypergravity-wormhole.example.workers.dev",
+                        placeholder: "https://oovra-relay.pages.dev",
                         text: $wormholeURL,
                         keyboard: .URL
                     )

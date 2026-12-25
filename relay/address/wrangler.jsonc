@@ -1,0 +1,8 @@
+{
+  // Gives the relay its public address, oovra-relay.pages.dev. relay.oovra.net can be added
+  // to this project once the DNS of oovra.net is at Cloudflare.
+  "name": "oovra-relay",
+  "pages_build_output_dir": "./site",
+  "compatibility_date": "2026-12-01",
+  "services": [{ "binding": "RELAY", "service": "hypergravity-wormhole" }]
+}
