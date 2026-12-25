@@ -105,8 +105,9 @@ class Lookup:
         return self._up_to_gap(best, most), best_length
 
     def _up_to_gap(self, at: int, most: int) -> list[int]:
+        """Pictures are numbers below zero too, and no answer has any."""
         found = self._text[at : at + most]
-        return found[: found.index(_GAP)] if _GAP in found else found
+        return found[: next((n for n, token in enumerate(found) if token < 0), most)]
 
 
 # --- What is worth it --------------------------------------------------------------------------

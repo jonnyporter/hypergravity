@@ -10,6 +10,7 @@ from typing import Any
 import mlx.core as mx
 
 from .machine import Machine
+from .pictures import eyes_of
 from .prompt import Template
 from .speech import style_of
 from .work import Known
@@ -18,13 +19,16 @@ from .work import Known
 def load(options: dict[str, Any], progress: Callable[[float], None]) -> tuple[Machine, Tokenizer, Known]:
     folder = Path(options["model"])
     tokens = Tokenizer(folder)
-    known = _known(folder, tokens)
     # The weights stay in memory while they are used. Else the system takes them apart between steps.
     mx.set_wired_limit(int(mx.device_info()["max_recommended_working_set_size"]))
     machine = Machine(folder, progress)
     if options.get("helper"):
         machine.add_helper(Path(options["helper"]))
-    return machine, tokens, known
+    settings = _read(folder / "processor_config.json") or _read(folder / "preprocessor_config.json")
+    machine.eyes = eyes_of(
+        machine.network, _read(folder / "config.json"), settings.get("image_processor") or settings, tokens.number, tokens.name
+    )
+    return machine, tokens, _known(folder, tokens, machine.eyes.name if machine.eyes else "")
 
 
 class Tokenizer:
@@ -42,6 +46,9 @@ class Tokenizer:
         found = self._whole.token_to_id(token)
         return None if found is None else int(found)
 
+    def name(self, token: int) -> str:
+        return self._whole.id_to_token(token) or ""
+
     def reader(self) -> Callable[[int], str]:
         from tokenizers.decoders import DecodeStream
 
@@ -57,7 +64,7 @@ def _read(file: Path) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _known(folder: Path, tokens: Tokenizer) -> Known:
+def _known(folder: Path, tokens: Tokenizer, picture: str) -> Known:
     about, wishes, config = (
         _read(folder / name) for name in ("tokenizer_config.json", "generation_config.json", "config.json")
     )
@@ -83,6 +90,6 @@ def _known(folder: Path, tokens: Tokenizer) -> Known:
     if (end := tokens.number(marks.get("eos_token", ""))) is not None:
         ends.add(end)
     return Known(
-        Template(source, marks), style_of(source), frozenset(ends),
+        Template(source, marks, picture), style_of(source), frozenset(ends),
         top_p=float(wishes.get("top_p") or 1.0), top_k=int(wishes.get("top_k") or 0),
     )

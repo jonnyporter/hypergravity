@@ -8,11 +8,13 @@ from typing import Any
 import pytest
 
 mx = pytest.importorskip("mlx.core")
-pytest.importorskip("mlx_vlm")
+
+from hypergravity_server.localmodels.mlx_worker.networks import open_networks  # noqa: E402
+
+open_networks()
 
 from hypergravity_server.localmodels.mlx_worker import attention, helper, window  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.best import best  # noqa: E402
-from hypergravity_server.localmodels.mlx_worker.networks import open_networks  # noqa: E402
 
 from test_mlx_machine import HELPER  # noqa: E402
 
@@ -86,7 +88,6 @@ def test_the_best_words(rows: int, count: int) -> None:
 
 
 def test_the_helper_goes_the_way_of_the_library() -> None:
-    open_networks()
     from mlx_vlm.speculative.drafters.dflash2.config import DFlash2Config
     from mlx_vlm.speculative.drafters.dflash2.dflash2 import DFlash2DraftModel
 

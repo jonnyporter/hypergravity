@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import mlx.core as mx
-from mlx_vlm.models.cache import RotatingKVCache
+from mlx_vlm.models.cache import AttentionSinkKVCache, RotatingKVCache
 
 from .attention import few_rows, fits
 
@@ -27,7 +27,11 @@ _usual = mx.fast.scaled_dot_product_attention
 
 def _attention(q: mx.array, k: Any, v: Any, *, scale: float, mask: Any = None, **more: Any) -> mx.array:
     window = _Band.window if mask is not None and mask is _Band.mask else 0
-    if (window or mask is None or isinstance(mask, str)) and more.get("sinks") is None and fits(q, k, v, window=window > 0):
+    if (
+        (window or mask is None or isinstance(mask, str))
+        and more.get("sinks") is None
+        and fits(q, k, v, window=window > 0)
+    ):
         return few_rows(q, k, v, scale, causal=mask is not None, window=window)
     if window:
         return _usual(q, k, v, scale=scale, mask="causal", window_size=window, **more)
@@ -50,13 +54,15 @@ class Window(RotatingKVCache):
     """
 
     is_speculating = False
+    # Rows that have to be free behind the newest token.
+    _behind = 0
 
     def __init__(self, size: int) -> None:
         super().__init__(max_size=size)
 
     def update_and_fetch(self, keys: mx.array, values: mx.array) -> tuple[mx.array, mx.array]:
         new = keys.shape[2]
-        if self.keys is None or self._idx + new > self.keys.shape[2]:
+        if self.keys is None or self._idx + new + self._behind > self.keys.shape[2]:
             self._move(keys, values)
         end = self._idx + new
         self.keys[..., self._idx : end, :] = keys
@@ -67,7 +73,7 @@ class Window(RotatingKVCache):
 
     def _move(self, keys: mx.array, values: mx.array) -> None:
         kept = min(self._idx, self.max_size - 1 + BACK)
-        size = -(-(kept + max(keys.shape[2], _ROOM)) // 256) * 256
+        size = -(-(kept + max(keys.shape[2] + self._behind, _ROOM)) // 256) * 256
         self.keys = _longer(self.keys, self._idx - kept, self._idx, size, keys)
         self.values = _longer(self.values, self._idx - kept, self._idx, size, values)
         self._idx = kept
@@ -80,6 +86,9 @@ class Window(RotatingKVCache):
         rows, columns = mx.arange(seen - N, seen)[:, None], mx.arange(seen)[None]
         _Band.mask, _Band.window = (columns <= rows) & (columns > rows - window), window
         return _Band.mask
+
+    def _temporal_order(self, v: mx.array) -> mx.array:
+        return v
 
     def is_trimmable(self) -> bool:
         return True
@@ -128,6 +137,30 @@ class Window(RotatingKVCache):
     def abort_speculation(self, began: int) -> None:
         self.trim(self.offset - began)
         self.is_speculating = False
+
+
+class SinkWindow(Window, AttentionSinkKVCache):
+    """The same for a family that wants a row of zeros right behind the newest token."""
+
+    _behind = 1
+    # Rows that something was written to. Behind them everything is zero.
+    _written = 0
+
+    def update_and_fetch(self, keys: mx.array, values: mx.array) -> tuple[mx.array, mx.array]:
+        found = super().update_and_fetch(keys, values)
+        if (end := self._idx) < self._written:
+            self.keys[..., end : end + 1, :] = 0
+            self.values[..., end : end + 1, :] = 0
+        self._written = max(self._written, end)
+        return found
+
+    def _move(self, keys: mx.array, values: mx.array) -> None:
+        super()._move(keys, values)
+        self._written = self._idx
+
+    def with_sink(self, length: int) -> tuple[mx.array, mx.array]:
+        rows = slice(self._idx - length, self._idx + 1)
+        return self.keys[..., rows, :], self.values[..., rows, :]
 
 
 def _longer(old: mx.array | None, first: int, end: int, size: int, like: mx.array) -> mx.array:

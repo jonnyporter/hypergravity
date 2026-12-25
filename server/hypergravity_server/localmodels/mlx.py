@@ -209,8 +209,8 @@ class MlxEngine(Engine):
         why = end["why"]
         if why == "too_long":
             raise ConversationTooLong(end["used"], self.context_length)
-        if why == "refused":
-            raise EngineError(words.model_refused(end["text"][:200]))
+        if why in ("refused", "unreadable"):
+            raise EngineError(words.model_refused(end.get("text", "")[:200]))
         yield StreamEvent(kind="speed", figures={name: end.get(name, 0) for name in _FIGURES})
         reason = "tool_calls" if calls and why == "stop" else why
         if whole := assemble_tool_calls(calls, reason):

@@ -3,22 +3,38 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 Message = dict[str, Any]
 
+# For a model that can't see. The app writes the same, where it knows that before.
+NO_PICTURE = "[Omitted 1 image(s): active model does not support vision]"
+# Stands in the text where a picture is, until its name comes there.
+_PICTURE = "\ue000\ue002\ue001"
+
+
+# The tokens of a picture are numbers below zero, see `pictures`: which one it is times this, and
+# the place in it. No family gives more tokens to one. Minus one is a gap in `drafts`.
+PLACES = 1 << 16
+FIRST = 2
+
 
 class Refused(ValueError):
     """The template does not accept this conversation. The text is its own."""
 
 
+class Unreadable(ValueError):
+    """Not a picture, or one of a kind that can't be opened here."""
+
+
 class Template:
     """A chat template, run like the common libraries run it, without importing them."""
 
-    def __init__(self, source: str, marks: dict[str, str]) -> None:
+    def __init__(self, source: str, marks: dict[str, str], picture: str = "") -> None:
+        """`picture` is what this template writes for one."""
         import jinja2
         import jinja2.ext
         import jinja2.sandbox
@@ -46,17 +62,31 @@ class Template:
         room.filters["tojson"] = as_json
         room.globals |= {"raise_exception": refuse, "strftime_now": lambda form: datetime.now().strftime(form)}
         self._wrong = jinja2.TemplateError
-        self._template, self._marks = room.from_string(source), marks
+        self._template = room.from_string(source.replace(picture, _PICTURE) if picture else source)
+        self._marks = marks
         self.source = source
 
     def text(self, messages: list[Message], tools: list[dict[str, Any]] | None, settings: dict[str, Any], answer: bool = True) -> str:
         try:
-            return self._template.render(
+            text = self._template.render(
                 messages=[ready(message) for message in messages], tools=tools or None, documents=None,
                 add_generation_prompt=answer, **self._marks, **settings,
             )
         except (self._wrong, TypeError, KeyError, AttributeError) as why:
             raise Refused(str(why)) from why
+        before, *after = text.split(_PICTURE)
+        names = _names(messages)
+        if len(names) != len(after):
+            raise Refused("It has no place for a picture there.")
+        return before + "".join(f"\ue000{name}\ue001{part}" for name, part in zip(names, after, strict=True))
+
+
+def _names(messages: list[Message]) -> list[str]:
+    """Of all pictures, in their order. `pictures.Eyes.look` has given them."""
+    return [
+        part["name"] for message in messages if isinstance(message.get("content"), list)
+        for part in message["content"] if isinstance(part, dict) and part.get("type") == "image"
+    ]
 
 
 def ready(message: Message) -> Message:
@@ -71,6 +101,22 @@ def ready(message: Message) -> Message:
             given = {"": given}
         calls.append({**call, "function": {**function, "arguments": given}})
     return {**message, "tool_calls": calls}
+
+
+def without_pictures(messages: list[Message]) -> list[Message]:
+    """For a model that has no eyes."""
+    def told(part: Any) -> Any:
+        return {"type": "text", "text": NO_PICTURE} if isinstance(part, dict) and part.get("type") == "image_url" else part
+
+    return [
+        {**message, "content": [told(part) for part in message["content"]]}
+        if isinstance(message.get("content"), list) else message for message in messages
+    ]
+
+
+def whole(tokens: Sequence[int], place: int) -> int:
+    """This place, or where the picture begins that it is in the middle of."""
+    return place - (-tokens[place] - FIRST) % PLACES if place < len(tokens) and tokens[place] < 0 else place
 
 
 @dataclass

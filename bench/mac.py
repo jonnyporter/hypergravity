@@ -50,6 +50,12 @@ def free_share() -> int:
     return int(found.group(1)) if found else 0
 
 
+def heat() -> int:
+    """0 is as it should be. From 1 on macOS holds the clock of the chip down, and times say less."""
+    level = said("notifyutil", "-g", "com.apple.system.thermalpressurelevel").split()
+    return int(level[-1]) if level and level[-1].isdigit() else 0
+
+
 def lmstudio_pids() -> list[int]:
     lines = said("ps", "-axo", "pid=,comm=").splitlines()
     return [int(line.split(None, 1)[0]) for line in lines if "LM Studio" in line or "/.lmstudio/" in line]
