@@ -138,6 +138,7 @@ struct ChatView: View {
     @State private var isUserScrolling: Bool = false
     @State private var lastScrollOffsetY: CGFloat = 0
     @State private var scrollToBottomRequest: Int = 0
+    @State private var hasPerformedInitialScroll: Bool = false
     @FocusState private var isComposerFocused: Bool
 
     init(session: SessionSummary, apiClient: APIClient) {
@@ -376,6 +377,36 @@ struct ChatView: View {
                 )
             }
         }
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                if isComposerFocused {
+                    isComposerFocused = false
+                }
+            }
+        )
+    }
+
+    private func scheduleScrollToBottom(
+        _ proxy: ScrollViewProxy,
+        animated: Bool = false,
+        settleForInitialLoad: Bool = false
+    ) {
+        Task { @MainActor in
+            await Task.yield()
+            guard isPinnedToBottom && !isUserScrolling else { return }
+            if animated {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                }
+            } else {
+                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+            }
+            if settleForInitialLoad {
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                guard isPinnedToBottom && !isUserScrolling else { return }
+                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+            }
+        }
     }
 
     private var chatTimelineArea: some View {
@@ -422,6 +453,15 @@ struct ChatView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 18)
                 }
+                .defaultScrollAnchor(timelineItems.isEmpty ? .top : .bottom)
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        if isComposerFocused {
+                            isComposerFocused = false
+                        }
+                    }
+                )
                 .chatScrollTracking(
                     isPinnedToBottom: $isPinnedToBottom,
                     isUserScrolling: $isUserScrolling,
@@ -431,33 +471,51 @@ struct ChatView: View {
                     await socket.refreshHistoryNow()
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .onChange(of: timelineItems.count) { oldCount, newCount in
+                    if !hasPerformedInitialScroll && newCount > 0 {
+                        hasPerformedInitialScroll = true
+                        isPinnedToBottom = true
+                        scheduleScrollToBottom(proxy, animated: false, settleForInitialLoad: true)
+                    } else if newCount > oldCount && isPinnedToBottom && !isUserScrolling {
+                        scheduleScrollToBottom(proxy, animated: false)
+                    }
+                }
                 .onChange(of: socket.streamRevision) { _, _ in
                     rebuildTimelineItems()
                     if isPinnedToBottom && !isUserScrolling {
-                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                        scheduleScrollToBottom(proxy, animated: false)
                     }
                 }
                 .onChange(of: socket.messages.count) { _, _ in
                     rebuildTimelineItems()
                     if isPinnedToBottom && !isUserScrolling {
-                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                        scheduleScrollToBottom(proxy, animated: false)
                     }
                 }
                 .onChange(of: shouldShowLiveActivityCard) { _, isVisible in
                     if isVisible && isPinnedToBottom && !isUserScrolling {
-                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                        scheduleScrollToBottom(proxy, animated: false)
                     }
                 }
                 .onChange(of: socket.agentState) { _, newState in
                     rebuildTimelineItems()
                     if newState.isActive && isPinnedToBottom && !isUserScrolling {
-                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                        scheduleScrollToBottom(proxy, animated: false)
+                    }
+                }
+                .onChange(of: isComposerFocused) { _, focused in
+                    if focused && isPinnedToBottom && !isUserScrolling {
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 120_000_000)
+                            guard isPinnedToBottom && !isUserScrolling else { return }
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                            }
+                        }
                     }
                 }
                 .onChange(of: scrollToBottomRequest) { _, _ in
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
-                    }
+                    scheduleScrollToBottom(proxy, animated: true)
                 }
                 .onChange(of: scrollToToolAnchorID) { _, targetID in
                     guard let targetID else { return }
