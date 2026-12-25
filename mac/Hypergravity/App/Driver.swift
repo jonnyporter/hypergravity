@@ -243,10 +243,17 @@ final class Driver {
                     around.windingRule = .evenOdd
                     around.addClip()
                 }
-                let hole = BlackHoleView(size: frame.width, framing: ["pair", "about", "welcome"].contains(name) || frame.width > 300 ? .open : .ring)
-                let renderer = ImageRenderer(content: hole.environment(\.scenePhase, .active))
-                renderer.scale = 2
-                renderer.nsImage?.draw(in: frame, from: .zero, operation: .lighten, fraction: opacity)
+                if name == "welcome" {
+                    // With its mask, which is part of the view and not of the layer.
+                    let renderer = ImageRenderer(content: WelcomeHole().environment(\.scenePhase, .active))
+                    renderer.scale = 2
+                    renderer.nsImage?.draw(in: NSRect(x: 0, y: frame.minY, width: frame.width, height: frame.height), from: .zero, operation: .lighten, fraction: opacity)
+                } else {
+                    let hole = BlackHoleView(size: frame.width, framing: ["pair", "about"].contains(name) || frame.width > 300 ? .open : .ring)
+                    let renderer = ImageRenderer(content: hole.environment(\.scenePhase, .active))
+                    renderer.scale = 2
+                    renderer.nsImage?.draw(in: frame, from: .zero, operation: .lighten, fraction: opacity)
+                }
                 NSGraphicsContext.restoreGraphicsState()
             }
             NSGraphicsContext.restoreGraphicsState()

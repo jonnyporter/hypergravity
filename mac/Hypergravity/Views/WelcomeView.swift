@@ -53,14 +53,7 @@ struct WelcomeView: View {
         .padding(.bottom, 44)
         .frame(width: 920)
         .background(alignment: .leading) {
-            BlackHoleView(state: .opening, size: 520, framing: .open, touch: .turnAndRipple, isCovered: rests)
-                .offset(x: -39)
-                // It ends before the words begin.
-                .mask(alignment: .leading) {
-                    LinearGradient(stops: [.init(color: .black, location: 0.66), .init(color: .clear, location: 0.97)], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: 436)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            WelcomeHole(rests: rests)
         }
         .clipped()
         .ignoresSafeArea()
@@ -110,5 +103,20 @@ private struct PhoneMark: View {
             Circle().fill(HG.dot).frame(width: 9, height: 9)
         }
         .frame(width: 25, height: 44)
+    }
+}
+
+/// The black hole behind the welcome. Its light ends before the words begin.
+struct WelcomeHole: View {
+    var rests = false
+
+    var body: some View {
+        BlackHoleView(state: .opening, size: 520, framing: .open, touch: .turnAndRipple, isCovered: rests)
+            .offset(x: -39)
+            .mask(alignment: .leading) {
+                LinearGradient(stops: [.init(color: .black, location: 0.66), .init(color: .clear, location: 0.97)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 436)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
     }
 }
