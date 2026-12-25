@@ -34,6 +34,22 @@ struct TextChanges: Equatable, Codable, Sendable {
         for change in all.reversed() { text.replaceCharacters(in: change.range, with: change.text) }
     }
 
+    /// The same in fewer pieces: neighbours go together with the letters between them.
+    func coarser(_ most: Int, in old: NSString) -> TextChanges {
+        guard all.count > most else { return self }
+        let size = (all.count + most - 1) / most
+        return TextChanges(stride(from: 0, to: all.count, by: size).map { start in
+            let group = all[start..<min(start + size, all.count)]
+            let range = NSRange(location: group.first!.range.location, length: group.last!.range.upperBound - group.first!.range.location)
+            var text = "", at = range.location
+            for change in group {
+                text += old.substring(with: NSRange(location: at, length: change.range.location - at)) + change.text
+                at = change.range.upperBound
+            }
+            return TextChange(range: range, text: text)
+        })
+    }
+
     /// What takes these changes back.
     func inverted(in old: NSString) -> TextChanges {
         var shift = 0

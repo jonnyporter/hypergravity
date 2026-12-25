@@ -89,19 +89,19 @@ extension TextChanges {
                 if range.length > 0 { all.append(TextChange(range: range, text: "")) }
             } else if change.lines.count == last - first {
                 for (index, line) in change.lines.enumerated() {
-                    if let part = Self.part(lines.range(of: first + index), line, in: text) { all.append(part) }
+                    if let part = Self.difference(lines.range(of: first + index), line, in: text) { all.append(part) }
                 }
             } else {
                 var range = lines.range(of: first..<last)
                 if last < lines.count { range.length -= 1 }
-                if let part = Self.part(range, Lines.join(change.lines), in: text) { all.append(part) }
+                if let part = Self.difference(range, Lines.join(change.lines), in: text) { all.append(part) }
             }
         }
         self.init(all)
     }
 
-    /// Only what differs.
-    private static func part(_ range: NSRange, _ text: String, in old: NSString) -> TextChange? {
+    /// Only what differs between a range of a text and what is to stand there.
+    static func difference(_ range: NSRange, _ text: String, in old: NSString) -> TextChange? {
         let new = text as NSString
         let most = min(range.length, new.length)
         var start = 0
