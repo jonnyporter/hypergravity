@@ -104,7 +104,7 @@ class Kept:
             for file in folder.glob(_pattern(conversation)):
                 file.unlink(missing_ok=True)
 
-    def clean(self, limit: int) -> None:
+    def clean(self, limit: int, *, restarting: bool = False) -> None:
         """Removes what is old, and the oldest when it is too much."""
         files: list[tuple[float, int, Path]] = []
         for folder in self._models():
@@ -114,7 +114,7 @@ class Kept:
                 except OSError:
                     continue
                 is_whole = file.suffix == _SUFFIX
-                if not is_whole and time.time() - stat.st_mtime < 3600:
+                if not restarting and not is_whole and time.time() - stat.st_mtime < 3600:
                     continue
                 checked = re.fullmatch(r"[a-f0-9]{32}\.[a-f0-9]{64}\.read", file.name)
                 if not checked or time.time() - stat.st_mtime > _OLDEST:

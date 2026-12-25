@@ -670,3 +670,13 @@ async def test_kept_state_belongs_to_the_loaded_file_and_length(
     before = loaded.identity
     Path(loaded.found.files[0]).unlink()
     assert loaded.identity == before
+
+
+async def test_start_removes_a_fresh_partial_slot(make: Make) -> None:
+    models = make()
+    half = models.kept.folder / "model" / "a.half"
+    half.parent.mkdir(parents=True)
+    half.write_bytes(b"unfinished")
+    await models.start()
+    await models.look()
+    assert not half.exists()

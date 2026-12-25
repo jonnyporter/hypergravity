@@ -221,7 +221,7 @@ class LocalModels(LMStudioClient):
 
     def _tidy_up(self) -> None:
         """Removes what a helper left behind that crashed, and what is too old."""
-        self.kept.clean(self._room_for_reading)
+        self.kept.clean(self._room_for_reading, restarting=True)
         try:
             leftovers = list(self._run_folder.iterdir())
         except OSError:
