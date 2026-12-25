@@ -13,7 +13,7 @@ from typing import Any, Protocol
 
 from .drafts import Costs, Guesser, without_numbers
 from .kept import Kept, Talk, places
-from .prompt import Message, Piece, Refused, Said, Template, common
+from .prompt import Message, Piece, Refused, Said, Template, Unreadable, common, whole, without_pictures
 from .speech import Speech
 from .wire import Wire
 
@@ -37,6 +37,8 @@ class Brain(Protocol):
     """The model. `machine.Machine`, or a simple rule in tests."""
 
     helper_most: int
+    # `pictures.Eyes`, if it can see.
+    eyes: Any
 
     def fresh(self) -> Any: ...
     def read(self, state: Any, tokens: list[int], told: Callable[[int], None]) -> Any: ...
@@ -93,7 +95,8 @@ class Worker:
     ) -> None:
         self._brain, self._tokens, self._known, self._wire = brain, tokens, known, wire
         self._context, self._marks = context, marks
-        self._kept = Kept(brain.fresh, tokens.encode)
+        self._eyes = brain.eyes
+        self._kept = Kept(brain.fresh, self._encode)
         self._costs = Costs()
 
         self._orders: dict[str, Callable[[Order], dict[str, Any]]] = {
@@ -109,9 +112,14 @@ class Worker:
         try:
             if self._wire.stopped(order):
                 raise Stopped
+            if "messages" in order:
+                look = self._eyes.look if self._eyes else without_pictures
+                order = {**order, "messages": look(order["messages"])}
             end = self._orders[order["do"]](order)
         except Stopped:
             end = {"why": "stopped"}
+        except Unreadable:
+            end = {"why": "unreadable"}
         except Refused as why:
             end = {"why": "refused", "text": str(why)}
         self._wire.say(order, event="end", held=self._kept.sizes(), **end)
@@ -273,7 +281,9 @@ class Worker:
         kept, began, said, first = talk.state.length, time.monotonic(), 0.0, None
         forks = [fork for fork in opened.forks if self._needs_mark(opened, fork)]
         for stop in places(kept, total, forks, _EVERY):
-            start = talk.state.length
+            start, stop = talk.state.length, whole(opened.tokens, stop)
+            if start == stop:
+                continue
 
             def told(done: int, start: int = start) -> None:
                 nonlocal said
@@ -292,6 +302,9 @@ class Worker:
         return first
 
     # --- Small things ---
+
+    def _encode(self, text: str) -> list[int]:
+        return self._eyes.encode(text, self._tokens.encode) if self._eyes else self._tokens.encode(text)
 
     def _tell(self, order: Order, events: Iterable[tuple[Any, ...]], said: Said) -> None:
         for kind, *rest in events:

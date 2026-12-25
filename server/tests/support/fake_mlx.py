@@ -127,6 +127,7 @@ class Rule:
     """A model that answers by a rule from the whole text it has read."""
 
     helper_most = 0
+    eyes = None
 
     def __init__(self, words: Words, rule: Callable[[str], str], sums_up: bool) -> None:
         self.words, self.rule, self.sums_up = words, rule, sums_up

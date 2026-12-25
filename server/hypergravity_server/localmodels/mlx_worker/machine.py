@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -12,7 +11,10 @@ import mlx.core as mx
 from . import muse
 from .helper import Helper
 from .networks import open_networks
+from .pictures import Eyes
+from .prompt import whole
 from .state import State
+from .watch import Watch
 from .window import teach_attention
 from .writing import Writer
 
@@ -23,69 +25,18 @@ if TYPE_CHECKING:
 AT_ONCE = 2048
 
 
-class _Watch:
-    """Stands behind each layer, and lets the work go on in small pieces.
-
-    A model needs many seconds for 2048 tokens. With this one layer is computed while the next is
-    prepared, and between two of them there is time to say how far it is, or to stop.
-    """
-
-    def __init__(self, count: int) -> None:
-        self.count = count
-        # Layers whose output the helper model needs, and that output.
-        self.wanted: tuple[int, ...] = ()
-        self.seen: dict[int, mx.array] = {}
-        self._tell: Callable[[float], None] | None = None
-        self._before: mx.array | None = None
-
-    def begin(self, tell: Callable[[float], None]) -> None:
-        self._tell, self._before = tell, None
-
-    def end(self) -> None:
-        self._tell = self._before = None
-
-    def passed(self, index: int, hidden: mx.array) -> None:
-        if index in self.wanted:
-            self.seen[index] = hidden
-        if self._tell is None:
-            return
-        mx.async_eval(hidden)
-        if self._before is not None:
-            mx.eval(self._before)
-            self._tell(index / self.count)
-        self._before = hidden
-
-    def taken(self) -> list[mx.array]:
-        """What the helper model needs from the last pass."""
-        seen, self.seen = self.seen, {}
-        return [seen[index] for index in self.wanted]
-
-
-class _Layer:
-    """A layer of the model, with the watch behind it."""
-
-    def __init__(self, layer: Any, index: int, watch: _Watch) -> None:
-        self.layer, self.index, self.watch = layer, index, watch
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.layer, name)
-
-    def __call__(self, *given: Any, **named: Any) -> Any:
-        out = self.layer(*given, **named)
-        self.watch.passed(self.index, out if isinstance(out, mx.array) else out[0])
-        return out
-
-
 class Machine:
     def __init__(self, folder: Path, progress: Callable[[float], None]) -> None:
         self.network = _load(folder, progress)
         self.words = getattr(self.network, "language_model", self.network)
         holder = next(part for part in (self.words, self.words.get("model"), self.words.get("backbone")) if part and "layers" in part)
-        self.watch = _Watch(len(holder["layers"]))
-        holder["layers"] = [_Layer(layer, n, self.watch) for n, layer in enumerate(holder["layers"])]
+        self.watch = Watch(holder["layers"])
         if muse.fits(holder):
             self.words.model = muse.QuickMuse(holder)
         self.helper: Helper | None = None
+        self.eyes: Eyes | None = None
+        # These count rows and columns of pictures too, and want to be told the positions.
+        self._counts_rows = hasattr(self.words, "_rope_deltas")
 
     def add_helper(self, folder: Path) -> None:
         self.helper = Helper(folder, self.network)
@@ -100,35 +51,43 @@ class Machine:
         `told` hears many times a second how many are done. It may raise something to stop this:
         then the state is where the last whole piece ended.
         """
-        last = None
-        for start in range(0, len(tokens), AT_ONCE):
-            part = tokens[start : start + AT_ONCE]
-            place = state.place()
-
-            def tell(share: float, start: int = start, size: int = len(part)) -> None:
-                told(start + int(share * size))
-
-            self.watch.begin(tell)
-            try:
-                logits = self._pass(state, mx.array([part]), last_only=True)
-                ends = start + len(part) == len(tokens)
-                mx.eval(*([logits] if ends else []), state.arrays())
-            except BaseException:
-                state.return_to(place)
-                raise
-            finally:
-                self.watch.end()
-            state.length += len(part)
+        last, start = None, 0
+        while start < len(tokens):
+            end = min(start + AT_ONCE, len(tokens))
+            # A picture stays in one piece where it can.
+            end = max(end if (begin := whole(tokens, end)) <= start else begin, start + 1)
+            last = self._read_piece(state, tokens[start:end], lambda done, start=start: told(start + done), end == len(tokens))
             if self.helper:
                 seen = self.watch.taken()
-                if len(tokens) - start - len(part) < self.helper.window:
+                if len(tokens) - end < self.helper.window:
                     self.helper.follow(state, seen)
                 else:
                     self.helper.skip(state)
-            last = logits[0, -1:]
             mx.clear_cache()
-            told(start + len(part))
+            told(end)
+            start = end
+        if self.eyes:
+            self.eyes.rest()
         return last
+
+    def _read_piece(self, state: State, tokens: Sequence[int], told: Callable[[int], None], is_last: bool) -> mx.array:
+        place = state.place()
+        try:
+            if self.eyes and min(tokens) < 0:
+                ids, given, spots = self.eyes.meaning(tokens, lambda: told(0))
+                state.spots += [spot._replace(begin=state.length + spot.begin) for spot in spots]
+            else:
+                ids, given = mx.array([tokens]), {}
+            self.watch.begin(lambda share: told(int(share * len(tokens))))
+            logits = self._pass(state, ids, last_only=True, **given)
+            mx.eval(*([logits] if is_last else []), state.arrays())
+        except BaseException:
+            state.return_to(place)
+            raise
+        finally:
+            self.watch.end()
+        state.length += len(tokens)
+        return logits[0]
 
     def step(self, state: State, rows: mx.array) -> mx.array:
         """What comes after each of these tokens. They count as read. Computed later, by itself."""
@@ -143,12 +102,16 @@ class Machine:
     def write(self, state: State, first: mx.array, how: How) -> Writer:
         return Writer(self, state, first, how)
 
-    def _pass(self, state: State, tokens: mx.array, last_only: bool = False) -> mx.array:
-        for name in ("_rope_deltas", "_position_ids"):
-            if hasattr(self.words, name):
-                setattr(self.words, name, state.extra.get(name))
-        more = {"logits_to_keep": 1} if last_only else {}
-        return self.words(tokens, cache=state.caches, **more).logits
+    def _pass(self, state: State, tokens: mx.array, last_only: bool = False, **given: Any) -> mx.array:
+        if self._counts_rows:
+            given["position_ids"] = state.positions(tokens.shape[1])
+        if last_only and hasattr(self.words, "_logits_from_norm"):
+            # This family would look up all words for every token it reads.
+            hidden = self.words(tokens, cache=state.caches, skip_logits=True, return_hidden=True, **given).hidden_states[0]
+            return self.words._logits_from_norm(self.words.model.norm(hidden[:, -1:]))
+        if last_only:
+            given["logits_to_keep"] = 1
+        return self.words(tokens, cache=state.caches, **given).logits
 
 
 def _load(folder: Path, progress: Callable[[float], None]) -> Any:
@@ -156,13 +119,11 @@ def _load(folder: Path, progress: Callable[[float], None]) -> Any:
     teach_attention()
     from mlx_vlm.utils import load_model
 
-    said = 0.0
-
-    def told(stage: dict[str, Any]) -> None:
-        nonlocal said
-        done, whole = stage.get("completed_layers"), stage.get("total_layers")
-        if done and whole and time.monotonic() - said > 0.1:
-            said = time.monotonic()
-            progress(done / whole)
-
-    return load_model(folder, progress_callback=told)
+    network = load_model(folder, lazy=True)
+    # What sees and hears stays on the disk until it is needed.
+    words = getattr(network, "language_model", network)
+    for number, layer in enumerate(words.layers):
+        mx.eval(layer.parameters())
+        progress((number + 1) / len(words.layers))
+    mx.eval(words.parameters())
+    return network
