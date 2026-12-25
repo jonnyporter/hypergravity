@@ -105,10 +105,10 @@ final class Editor {
     @Test(arguments: [false, true])
     func linesStandWhereTheSystemPutsThem(wraps: Bool) {
         var random = Dice(7)
-        let pieces = ["let", " ", "\t", "x = 1", "    ", "// zw\u{f6}lf", "\"a\"", "}", "\u{4e00}", "a.b(c)", "", "\t\t", "~", "word word word word word word word word word word"]
-        for round in 0..<40 {
+        let pieces = ["let", " ", "\t", "x = 1", "    ", "// zw\u{f6}lf", "\"a\"", "}", "\u{4e00}", "a.b(c)", "", "\t\t", "~", "=> fi", "\u{e9}", "word word word word word word word"]
+        for round in 0..<80 {
             let lines = (0..<12).map { _ in (0..<Int.random(in: 0...6, using: &random)).map { _ in pieces.randomElement(using: &random)! }.joined() }
-            let editor = Editor(lines.joined(separator: "\n") + (round % 2 == 0 ? "\n" : ""), path: "a.txt", wraps: wraps)
+            let editor = Editor(lines.joined(separator: "\n") + (round % 2 == 0 ? "\n" : ""), path: "a.txt", wraps: wraps, size: NSSize(width: 420, height: 300))
             let layout = editor.view.layoutManager!, text = editor.text as NSString
             // The break of an empty line is not seen, and it stands elsewhere.
             let all = (0..<layout.numberOfGlyphs).filter { text.character(at: layout.characterIndexForGlyph(at: $0)) != 10 }
@@ -389,10 +389,11 @@ final class Editor {
 
     // MARK: - Speed
 
+    /// What the processor did for it, so that other programs on this Mac do not matter.
     static func milliseconds(_ body: () -> Void) -> Double {
-        let start = DispatchTime.now().uptimeNanoseconds
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         body()
-        return (Double(DispatchTime.now().uptimeNanoseconds - start) / 10_000).rounded() / 100
+        return (Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 10_000).rounded() / 100
     }
 
     static let long = (1...20_000).map { "    let value\($0) = dictionary[\"some key\"] ?? compute(first: 12, second: other) // a remark" }.joined(separator: "\n")
@@ -438,31 +439,6 @@ final class Editor {
         wrapped.put(2, 20_000)
         wrapped.draw()
         print("the same where lines go on below: \((0..<10).map { _ in Self.milliseconds { wrapped.type("x") } }.sorted()[5]) ms")
-    }
-
-    /// Our own way to place lines puts every letter where the text system would have put it.
-    @Test func quickLinesStandWhereTheyShould() {
-        var dice = Dice(12)
-        for wraps in [false, true] {
-            for _ in 0..<150 {
-                let text = (0..<Int.random(in: 1...10, using: &dice)).map { _ in
-                    String((0..<Int.random(in: 0...70, using: &dice)).map { _ in "ab \t{}()é漢=>fi".randomElement(using: &dice)! })
-                }.joined(separator: "\n")
-                let editor = Editor(text, wraps: wraps, size: NSSize(width: 420, height: 300)), own = editor.view.layoutManager!
-                own.ensureLayout(for: editor.view.textContainer!)
-                let storage = NSTextStorage(string: text, attributes: editor.file.look.attributes), system = NSLayoutManager()
-                storage.addLayoutManager(system)
-                let container = NSTextContainer(size: NSSize(width: editor.view.textContainer!.size.width, height: 1e7))
-                system.addTextContainer(container)
-                system.ensureLayout(for: container)
-                system.usesFontLeading = false
-                for glyph in 0..<system.numberOfGlyphs {
-                    let range = NSRange(location: glyph, length: 1)
-                    let a = own.boundingRect(forGlyphRange: range, in: editor.view.textContainer!), b = system.boundingRect(forGlyphRange: range, in: container)
-                    #expect(abs(a.minX - b.minX) < 0.02 && abs(a.minY - b.minY) < 0.02 && abs(a.width - b.width) < 0.02 && a.height == b.height, "\(glyph) of \(text.debugDescription): \(a) \(b)")
-                }
-            }
-        }
     }
 }
 #endif

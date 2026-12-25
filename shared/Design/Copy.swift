@@ -779,6 +779,10 @@ enum Copy {
         static let putBack = "Restore"
         // words: draft
         static let letGo = "Dismiss"
+        // words: draft
+        /// Where: in place of that line, with only "Dismiss" beside it. When: the lines were typed
+        /// on another branch than the one the folder is on now. Longest without the name: 70.
+        static func droppedElsewhere(_ branch: String) -> String { "You typed these lines on another branch. The folder is on \(branch) now." }
 
         // words: draft
         /// Where: a line above the text, which can't be edited until it is answered. When: Git

@@ -210,6 +210,7 @@ final class OpenPage {
         let later = await OpenPage("", drafts: FileDrafts(folder: folder), helper: helper)
         await later.saved()
         #expect(await later.disk == "kept too one\ntwo\nTHREE\n")
+        await later.until { FileDrafts(folder: folder).draft(for: OpenPage.key) == nil }
         #expect(FileDrafts(folder: folder).draft(for: OpenPage.key) == nil)
     }
 
@@ -331,6 +332,105 @@ final class OpenPage {
         "[" + text.utf16.map { $0 >= 0xE000 && $0 < 0xF8FF ? "<\($0 - 0xE000)>" : $0 == 10 ? "|" : String(utf16CodeUnits: [$0], count: 1) }.joined() + "]"
     }
 
+    // MARK: - An answer that gets lost
+
+    /// The text was written, but the answer never came. What is on the disk then is one's own, also
+    /// when one has typed on in the very line.
+    @Test(arguments: [false, true]) func anAnswerThatGetsLostIsNoClash(hearsOfIt: Bool) async {
+        let page = await OpenPage("one\ntwo\n")
+        if !hearsOfIt { await page.helper.watch([:]) }
+        await page.helper.set(loses: 2)
+        page.type(" hal", line: 2, 3)
+        page.work.save()
+        await page.until { await page.helper.saves == 1 }
+        page.type("f")
+        await page.saved()
+        #expect(page.work.question == nil)
+        #expect(page.text == "one\ntwo half\n")
+        #expect(await page.disk == page.text)
+    }
+
+    /// The helper has said that it wrote nothing. Then the same text on the disk would be somebody else's.
+    @Test func anErrorIsNoLostAnswer() async {
+        let page = await OpenPage("one\ntwo\n")
+        await page.helper.set(failures: [.serverError(statusCode: 507, message: "No room.")])
+        page.type("x", line: 1)
+        page.work.save()
+        await page.until { if case .stopped = page.work.saving { true } else { false } }
+        #expect(page.text == "xone\ntwo\n")
+        await page.saved()
+        #expect(await page.disk == "xone\ntwo\n")
+    }
+
+    // MARK: - Lines that somebody took out
+
+    @Test func droppedLinesComeBackWithOneClick() async {
+        let page = await OpenPage("one\ntwo\nthree\n")
+        await page.helper.drop(OpenPage.key, 1..<2, who: "Codex")
+        await page.until { !page.work.dropped.isEmpty && page.text == "one\nthree\n" }
+        #expect(page.work.dropped.first?.lines == ["two"] && page.work.dropped.first?.who == "Codex")
+        page.work.putBack(page.work.dropped[0])
+        await page.work.settled()
+        #expect(page.text == "one\ntwo\nthree\n" && page.work.dropped.isEmpty)
+        #expect(await page.disk == page.text)
+    }
+
+    /// Something else stands where they were. Then both are shown.
+    @Test(arguments: [FileClash.Choice.mine, .theirs, .both]) func droppedLinesCanClash(choice: FileClash.Choice) async {
+        let page = await OpenPage("one\ntwo\nthree\n")
+        await page.helper.drop(OpenPage.key, 1..<2, instead: ["2"], who: "Codex")
+        await page.until { !page.work.dropped.isEmpty && page.text == "one\n2\nthree\n" }
+        page.work.putBack(page.work.dropped[0])
+        await page.work.settled()
+        guard case .clash(let clash) = page.work.question, let place = clash.merge.places.first else {
+            Issue.record("nobody asked")
+            return
+        }
+        #expect(clash.merge.places.count == 1 && Array(clash.merge.mine[place.mine]) == ["two"] && Array(clash.merge.theirs[place.theirs]) == ["2"])
+        page.work.decide([place.id: choice])
+        await page.saved()
+        await page.until { page.work.dropped.isEmpty }
+        let middle = switch choice { case .mine: "two"; case .theirs: "2"; case .both: "two\n2" }
+        #expect(page.text == "one\n\(middle)\nthree\n" && page.work.dropped.isEmpty)
+        #expect(await page.disk == page.text)
+    }
+
+    @Test func droppedLinesOfAnotherBranchStayWhereTheyAre() async {
+        let page = await OpenPage("one\ntwo\nthree\n")
+        await page.helper.drop(OpenPage.key, 1..<2, who: nil)
+        await page.until { !page.work.dropped.isEmpty }
+        await page.helper.set(branch: "main")
+        let lines = page.work.dropped[0]
+        page.work.putBack(lines)
+        await page.work.settled()
+        #expect(page.work.elsewhere[lines.id] == "main" && page.work.dropped == [lines])
+        page.work.letGo(lines)
+        #expect(page.work.dropped.isEmpty)
+    }
+
+    /// They were taken out while the file was closed.
+    @Test func aPageThatOpensLaterSaysSoToo() async {
+        let page = await OpenPage("one\ntwo\nthree\n")
+        page.close()
+        await page.until { await page.helper.watched.isEmpty }
+        await page.helper.drop(OpenPage.key, 0..<1, who: "Codex")
+        await page.show()
+        await page.until { !page.work.dropped.isEmpty }
+        #expect(page.work.dropped.map(\.lines) == [["one"]] && page.text == "two\nthree\n")
+        // Typed again by hand: the notice goes away.
+        page.type("one\n", line: 1)
+        await page.saved()
+        await page.until { page.work.dropped.isEmpty }
+        #expect(page.work.dropped.isEmpty)
+    }
+
+    /// What the helper answers when lines can't go back at their place.
+    @Test func theAnswerAboutAClashHasNeitherVersionInItsBase() throws {
+        let json = #"{"state": "clash", "theirs": "a\nB\nc\n", "mine": "a\nb1\nb2\nc\n", "version": "v2", "who": null, "places": [{"mine": [2, 2], "theirs": [2, 1], "base": [2, 0]}]}"#
+        let answer = try JSONDecoder().decode(PutBackAnswer.self, from: Data(json.utf8))
+        #expect(answer == .clash(mine: "a\nb1\nb2\nc\n", base: "a\nc\n", theirs: "a\nB\nc\n", version: "v2", who: nil))
+    }
+
     /// A person types and an agent rewrites lines, at any time, over a connection that is slow
     /// and fails. Every letter of the person is only there once, so each can be found again: in
     /// the file, in a question, or among those that the person took out.
@@ -382,12 +482,14 @@ final class OpenPage {
                     let disk = await page.disk
                     say("agent, disk \(Self.seen(disk))")
                 case 8: await page.helper.set(delay: .milliseconds(Int.random(in: 0...6, using: &dice)))
-                case 9: await page.helper.set(failures: [.networkError("")])
+                case 9:
+                    if Bool.random(using: &dice) { await page.helper.set(failures: [.networkError("")]) } else { await page.helper.set(loses: 1) }
                 case 10: page.work.save()
                 default: try? await Task.sleep(for: .milliseconds(Int.random(in: 0...8, using: &dice)))
                 }
             }
             await page.helper.set(failures: [])
+            await page.helper.set(loses: 0)
             for _ in 0..<50 {
                 await page.saved()
                 guard page.work.question != nil else { break }

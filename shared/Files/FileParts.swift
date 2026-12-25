@@ -86,8 +86,9 @@ struct FileNotices: View {
             }
             if let why = Self.reason(work.file) { FileNotice(text: why) {} }
             ForEach(work.dropped) { lines in
-                FileNotice(text: Copy.Files.dropped(lines.lines.count, lines.who), lines: lines.lines) {
-                    Button(Copy.Files.putBack) { work.putBack(lines) }
+                let branch = work.elsewhere[lines.id]
+                FileNotice(text: branch.map(Copy.Files.droppedElsewhere) ?? Copy.Files.dropped(lines.lines.count, lines.who), lines: lines.lines) {
+                    if branch == nil { Button(Copy.Files.putBack) { work.putBack(lines) } }
                     Button(Copy.Files.letGo) { work.letGo(lines) }
                 }
             }

@@ -36,6 +36,8 @@ final class FileWork: Identifiable {
     private(set) var saving = Saving.saved
     private(set) var question: Question?
     private(set) var dropped: [DroppedLines] = []
+    /// Dropped lines that can't come back, because the folder is on this branch now.
+    private(set) var elsewhere: [DroppedLines.ID: String] = [:]
     /// What the helper said about the file. Its text is not kept here.
     private(set) var file: OpenedFile?
     private(set) var text: FileText?
@@ -60,6 +62,9 @@ final class FileWork: Identifiable {
     @ObservationIgnored private(set) var version = ""
     /// The base is a text that the helper has never had as a file, so it has to be sent along.
     @ObservationIgnored private var baseIsOurs = false
+    /// Texts that were sent and never answered. They may be on the disk all the same, and then
+    /// they are nobody else's.
+    @ObservationIgnored private var unanswered: [(text: String, edits: Int)] = []
     /// Counts what the person did.
     @ObservationIgnored private var edits = 0
     @ObservationIgnored private var savedEdits = 0
@@ -223,6 +228,8 @@ final class FileWork: Identifiable {
             failures = 0
             await take(answer, sent, at)
         } catch {
+            // The helper says so when it has written nothing. Only silence can mean both.
+            if (error as? APIError)?.statusCode == nil { unanswered = unanswered.suffix(3) + [(sent, at)] }
             stop(error)
         }
     }
@@ -249,8 +256,16 @@ final class FileWork: Identifiable {
         }
     }
 
+    /// The disk has a text that this page has sent, only the answer never came.
+    private func isOwn(_ disk: String, _ version: String) -> Bool {
+        guard let own = unanswered.last(where: { Lines.areSame($0.text, disk) }) else { return false }
+        (base, self.version, baseIsOurs, savedEdits) = (disk, version, false, max(savedEdits, own.edits))
+        return true
+    }
+
     /// A version is on the disk and in the text.
     private func finish(_ marks: [LineMark]) {
+        unanswered = []
         onVersion()
         if hasUnsaved {
             // More was typed since. The marks are for lines that have moved, the next ones fit.
@@ -291,7 +306,7 @@ final class FileWork: Identifiable {
     private func bring(_ disk: String, _ version: String, _ marks: [LineMark], asksNow: Bool = false) async {
         await text?.written()
         guard let text else { return }
-        guard version != self.version || disk != base else { return finish(marks) }
+        guard version != self.version || disk != base, !isOwn(disk, version) else { return finish(marks) }
         let mine = text.string
         let merge = Merge(base: Lines.split(base), mine: Lines.split(mine), theirs: Lines.split(disk))
         guard merge.isClean else {
@@ -324,7 +339,7 @@ final class FileWork: Identifiable {
         case .branch(let branch):
             if hasUnsaved { question = .otherBranch(branch); keep() } else { await openNow() }
         case .dropped(let lines):
-            if !dropped.contains(where: { $0.id == lines.id }) { dropped.append(lines) }
+            if lines.lines.isEmpty { dropped.removeAll { $0.id == lines.id } } else if !dropped.contains(where: { $0.id == lines.id }) { dropped.append(lines) }
         }
     }
 
@@ -332,6 +347,7 @@ final class FileWork: Identifiable {
 
     private func ask(_ theirs: String, _ version: String, _ who: String?) {
         guard let text else { return }
+        guard !isOwn(theirs, version) else { return finish([]) }
         let merge = Merge(base: Lines.split(base), mine: Lines.split(text.string), theirs: Lines.split(theirs))
         guard !merge.isClean else {
             // What was typed since has settled it.
@@ -349,6 +365,7 @@ final class FileWork: Identifiable {
         text.take(TextChanges(clash.merge.changes(), in: text.letters, text.lines))
         text.replaceAll(with: clash.lines(choices))
         (base, version, baseIsOurs, question) = (clash.theirs, clash.version, false, nil)
+        if let lines = clash.dropped, choices.values.allSatisfy({ $0 == .theirs }) { letGo(lines) }
         edits += 1
         saving = .underWay
         save(isAsked: true)
@@ -419,15 +436,26 @@ final class FileWork: Identifiable {
 
     // MARK: Lines that somebody dropped
 
+    /// They are in the file again, or both versions are shown when something else stands there now.
     func putBack(_ lines: DroppedLines) {
         then { [weak self] in
-            guard let self, let text else { return }
-            let now = text.string, at = edits
+            guard let self else { return }
+            // First what was typed since, so that the disk has the same text as the page.
+            await saveNow()
+            guard !hasUnsaved, question == nil, let text else { return }
             do {
-                let answer = try await service.putBack(lines, key)
-                dropped.removeAll { $0.id == lines.id }
-                if case .saved = answer { return await openNow() }
-                await take(answer, now, at)
+                switch try await service.putBack(lines, key) {
+                case .back:
+                    dropped.removeAll { $0.id == lines.id }
+                    await openNow()
+                case .clash(let mine, let base, let theirs, let version, let who):
+                    text.replaceAll(with: Lines.split(mine))
+                    edits += 1
+                    let merge = Merge(base: Lines.split(base), mine: Lines.split(mine), theirs: Lines.split(theirs))
+                    question = .clash(FileClash(merge: merge, theirs: theirs, version: version, who: who, dropped: lines))
+                case .otherBranch(let branch):
+                    elsewhere[lines.id] = branch
+                }
             } catch {
                 stop(error)
             }
@@ -465,6 +493,8 @@ struct FileClash: Equatable, Sendable {
     let theirs: String
     let version: String
     let who: String?
+    /// The dropped lines that were to be put back, when it is about them.
+    var dropped: DroppedLines?
 
     static func == (a: FileClash, b: FileClash) -> Bool { a.version == b.version && a.merge.places == b.merge.places }
 
@@ -580,6 +610,7 @@ final class OpenFiles {
         listen()
         work.open()
         tellWatched()
+        loadDropped([work.key.place])
     }
 
     func hide(_ work: FileWork) {
@@ -612,8 +643,19 @@ final class OpenFiles {
         }
     }
 
+    /// Lines that somebody took out while no page showed the file.
+    private func loadDropped(_ places: Set<FilePlace>) {
+        for place in places {
+            Task { [weak self, service] in
+                guard let all = try? await service.dropped(in: place), let self else { return }
+                for lines in all { for work in works where work.key.place == place && work.key.path == lines.path { work.hear(.dropped(lines)) } }
+            }
+        }
+    }
+
     /// The connection was away: ask again how each open file stands, and try what is not saved.
     func connected() {
+        loadDropped(Set(works.filter { shown[$0.id] != nil }.map(\.key.place)))
         for work in works where shown[work.id] != nil { work.open() }
         for work in works where work.hasUnsaved { work.retry() }
     }

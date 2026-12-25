@@ -114,12 +114,44 @@ extension SaveAnswer: Decodable {
     }
 }
 
-/// Lines that a person typed and that somebody else took out.
+/// Lines that a person typed and that somebody else took out. Without `lines` they are there
+/// again, or were let go.
 struct DroppedLines: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     var path: String?
     let lines: [String]
     var who: String?
+}
+
+enum PutBackAnswer: Equatable, Sendable {
+    case back
+    /// Somebody has written something else in their place. Nothing was written. `mine` is the
+    /// text with the lines in it, `base` the one with neither.
+    case clash(mine: String, base: String, theirs: String, version: String, who: String?)
+    /// They belong to a branch that is not there now.
+    case otherBranch(String)
+}
+
+extension PutBackAnswer: Decodable {
+    private enum CodingKeys: String, CodingKey { case state, version, who, theirs, mine, branch, places }
+    private struct Place: Decodable { let theirs: [Int] }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(String.self, forKey: .state) {
+        case "clash":
+            let theirs = try c.decode(String.self, forKey: .theirs)
+            // From the bottom to the top, so that the numbers stay right.
+            let places = try c.decodeIfPresent([Place].self, forKey: .places) ?? []
+            let gone = places.compactMap { $0.theirs.count == 2 ? LineChange(line: $0.theirs[0], count: $0.theirs[1], lines: []) : nil }.sorted { $0.line < $1.line }
+            self = .clash(
+                mine: try c.decode(String.self, forKey: .mine), base: Lines.join(Lines.applying(gone, to: Lines.split(theirs))), theirs: theirs,
+                version: try c.decode(String.self, forKey: .version), who: try c.decodeIfPresent(String.self, forKey: .who)
+            )
+        case "other_branch": self = .otherBranch(try c.decodeIfPresent(String.self, forKey: .branch) ?? "")
+        default: self = .back
+        }
+    }
 }
 
 /// What happened to a file that is open.
@@ -192,7 +224,9 @@ protocol FilesService: AnyObject, Sendable {
     @discardableResult func undo(_ id: String, in place: FilePlace) async throws -> String
     /// Into the Trash. What comes back takes it out again.
     func delete(_ file: FileKey) async throws -> String
-    func putBack(_ lines: DroppedLines, _ file: FileKey) async throws -> SaveAnswer
+    /// All in this place that nobody has put back or let go yet.
+    func dropped(in place: FilePlace) async throws -> [DroppedLines]
+    func putBack(_ lines: DroppedLines, _ file: FileKey) async throws -> PutBackAnswer
     func letGo(_ lines: DroppedLines, _ file: FileKey) async throws
 
     func names(_ query: String, in place: FilePlace, limit: Int) async throws -> Found<FoundFile>

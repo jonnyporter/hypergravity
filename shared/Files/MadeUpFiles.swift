@@ -29,13 +29,19 @@ actor MadeUpFiles: FilesService {
     var failures: [APIError] = []
     /// Forgets the texts of versions at once, so that it has to ask for them.
     var forgets = false
+    /// The answers of so many saves get lost on the way, after the file was written.
+    var loses = 0
     var branch = "session/dates"
+    private struct Taken { let key: FileKey, line: Int, instead: [String], branch: String, lines: DroppedLines }
+    private var taken: [Taken] = []
 
     init(_ files: [FileKey: File] = [:]) { self.files = files }
 
     func set(delay: Duration) { self.delay = delay }
     func set(failures: [APIError]) { self.failures = failures }
     func set(forgets: Bool) { self.forgets = forgets }
+    func set(loses: Int) { self.loses = loses }
+    func set(branch: String) { self.branch = branch }
 
     static func file(_ text: String, _ change: (inout File) -> Void = { _ in }) -> File {
         var file = File(raw: text, first: text)
@@ -201,6 +207,16 @@ actor MadeUpFiles: FilesService {
 
     func save(_ key: FileKey, _ text: String, basedOn version: String, base: String?) async throws -> SaveAnswer {
         try await wait()
+        let answer = try saveNow(key, text, version, base)
+        for one in taken where one.key == key && Lines.split(self.text(key)).contains(one.lines.lines) { forget(one) }
+        if loses > 0 {
+            loses -= 1
+            throw APIError.networkError("lost")
+        }
+        return answer
+    }
+
+    private func saveNow(_ key: FileKey, _ text: String, _ version: String, _ base: String?) throws -> SaveAnswer {
         saves += 1
         guard let file = files[key] else { throw APIError.serverError(statusCode: 404, message: "\(key.name) is not there.") }
         let disk = Self.plain(file.raw), now = Self.version(file.raw)
@@ -280,13 +296,43 @@ actor MadeUpFiles: FilesService {
         return key.path
     }
 
-    func putBack(_ lines: DroppedLines, _ key: FileKey) async throws -> SaveAnswer {
-        try await wait()
-        write(key, text(key) + Lines.join(lines.lines) + "\n", who: nil)
-        return .saved(version: Self.version(files[key]!.raw), marks: marks(key))
+    /// An agent takes out lines that the person typed, and may write something else there.
+    func drop(_ key: FileKey, _ range: Range<Int>, instead: [String] = [], who: String?) {
+        var lines = Lines.split(text(key))
+        let gone = DroppedLines(id: UUID().uuidString, path: key.path, lines: Array(lines[range]), who: who)
+        lines.replaceSubrange(range, with: instead)
+        write(key, Lines.join(lines), who: who)
+        taken.append(Taken(key: key, line: range.lowerBound, instead: instead, branch: branch, lines: gone))
+        tell(key, .dropped(gone))
     }
 
-    func letGo(_ lines: DroppedLines, _ key: FileKey) async throws { try await wait() }
+    private func forget(_ one: Taken) {
+        taken.removeAll { $0.lines.id == one.lines.id }
+        tell(one.key, .dropped(DroppedLines(id: one.lines.id, path: one.key.path, lines: [])))
+    }
+
+    func dropped(in place: FilePlace) async throws -> [DroppedLines] { taken.filter { $0.key.place == place }.map(\.lines) }
+
+    func putBack(_ lines: DroppedLines, _ key: FileKey) async throws -> PutBackAnswer {
+        try await wait()
+        guard let one = taken.first(where: { $0.lines.id == lines.id }) else { return .back }
+        guard one.branch == branch else { return .otherBranch(branch) }
+        var mine = Lines.split(text(key)), base = mine
+        let start = min(one.line, mine.count), there = start..<min(start + one.instead.count, mine.count)
+        mine.replaceSubrange(there, with: lines.lines)
+        guard one.instead.isEmpty else {
+            base.removeSubrange(there)
+            return .clash(mine: Lines.join(mine), base: Lines.join(base), theirs: text(key), version: Self.version(files[key]!.raw), who: lines.who)
+        }
+        write(key, Lines.join(mine), who: nil)
+        forget(one)
+        return .back
+    }
+
+    func letGo(_ lines: DroppedLines, _ key: FileKey) async throws {
+        try await wait()
+        if let one = taken.first(where: { $0.lines.id == lines.id }) { forget(one) }
+    }
 
     // MARK: Finding
 
