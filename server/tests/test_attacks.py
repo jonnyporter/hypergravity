@@ -35,6 +35,7 @@ class Wire:
     """Both ends of one line, with somebody in between."""
 
     address = "192.168.1.20"
+    unread = 0
 
     def __init__(self, middle: Middle, name: int, app: Any, book: Devices) -> None:
         self.middle, self.name = middle, name
