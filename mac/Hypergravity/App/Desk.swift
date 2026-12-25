@@ -1,0 +1,196 @@
+import AppKit
+import Observation
+import SwiftUI
+
+/// The app's windows. The menus, the menu bar item, notifications and the Dock all come here,
+/// and each session has at most one window of its own.
+@MainActor
+@Observable
+final class Desk: NSObject {
+    static let shared = Desk(app: AppModel())
+
+    let app: AppModel
+    /// What the window in front shows. The menus act on it.
+    private(set) var current: WindowModel?
+
+    @ObservationIgnored private(set) var windows: [Shown] = []
+
+    /// A window and what it is for.
+    final class Shown {
+        let kind: Kind
+        let window: NSWindow
+        let model: WindowModel?
+
+        init(kind: Kind, window: NSWindow, model: WindowModel?) {
+            self.kind = kind
+            self.window = window
+            self.model = model
+        }
+    }
+
+    enum Kind: Hashable {
+        case main, session(String), pair, settings, about
+    }
+
+    private init(app: AppModel) {
+        self.app = app
+        super.init()
+    }
+
+    // MARK: - Opening
+
+    /// The main window, made when it is not there. A session of its own stays where it is.
+    @discardableResult
+    func openMain() -> WindowModel {
+        if let shown = find(.main), let model = shown.model {
+            front(shown)
+            return model
+        }
+        let model = WindowModel()
+        let window = makeWindow(
+            MainWindow(window: model), title: "Hypergravity",
+            size: NSSize(width: 1180, height: 760), least: NSSize(width: 720, height: 480), saved: "Main"
+        )
+        open(Shown(kind: .main, window: window, model: model))
+        return model
+    }
+
+    /// Shows a session where it is open already, otherwise in the main window.
+    func show(_ id: String) {
+        if let shown = find(.session(id)) {
+            front(shown)
+        } else {
+            openMain().show(id)
+        }
+    }
+
+    func openAlone(_ id: String) {
+        if let shown = find(.session(id)) { return front(shown) }
+        let model = WindowModel(session: id)
+        let window = makeWindow(
+            MainWindow(window: model), title: app.session(id)?.title ?? "Session",
+            size: NSSize(width: 860, height: 700), least: NSSize(width: 480, height: 480), saved: nil
+        )
+        let others = windows.filter { if case .session = $0.kind { return true } else { return false } }.count
+        if let main = find(.main)?.window {
+            let step = CGFloat(others + 1) * 28
+            window.setFrameTopLeftPoint(NSPoint(x: main.frame.minX + step, y: main.frame.maxY - step))
+        }
+        open(Shown(kind: .session(id), window: window, model: model))
+        // It would be there twice otherwise.
+        if let main = find(.main)?.model, main.sessionID == id { main.startNew() }
+    }
+
+    func startNew(folder: String? = nil) { openMain().startNew(folder: folder) }
+
+    func showMac() { openMain().showMac() }
+
+    func openPairing() { openFixed(.pair, "Pair a phone", PairView()) }
+
+    func openAbout() { openFixed(.about, "About Hypergravity", AboutView()) }
+
+    func openSettings(_ page: SettingsPage? = nil) {
+        if let page { UserDefaults.standard.set(page.rawValue, forKey: SettingsPage.key) }
+        openFixed(.settings, "Settings", SettingsView())
+    }
+
+    func model(_ kind: Kind) -> WindowModel? { find(kind)?.model }
+
+    private func find(_ kind: Kind) -> Shown? { windows.first { $0.kind == kind } }
+
+    private func front(_ shown: Shown) {
+        if shown.window.isMiniaturized { shown.window.deminiaturize(nil) }
+        shown.window.show()
+        current = shown.model ?? current
+    }
+
+    private func open(_ shown: Shown) {
+        shown.window.delegate = self
+        windows.append(shown)
+        front(shown)
+    }
+
+    /// A window with one size.
+    private func openFixed(_ kind: Kind, _ title: String, _ content: some View) {
+        if let shown = find(kind) { return front(shown) }
+        let window = makeWindow(content, title: title, size: nil, least: nil, saved: nil)
+        window.styleMask.remove([.resizable, .miniaturizable])
+        window.collectionBehavior.insert(.fullScreenAuxiliary)
+        if kind == .settings {
+            window.titleVisibility = .visible
+            window.styleMask.remove(.fullSizeContentView)
+        }
+        window.center()
+        open(Shown(kind: kind, window: window, model: nil))
+    }
+
+    private func makeWindow(_ content: some View, title: String, size: NSSize?, least: NSSize?, saved: String?) -> NSWindow {
+        let host = NSHostingController(rootView: content.environment(app))
+        // The content has its own margins up to the edge, under the window's buttons too.
+        host.safeAreaRegions = []
+        host.sizingOptions = size == nil ? [.preferredContentSize] : []
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        window.tabbingMode = .disallowed
+        if size != nil {
+            // An empty toolbar puts the window's three buttons into the middle of the top line.
+            window.toolbar = NSToolbar()
+            window.toolbarStyle = .unified
+        }
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(HG.background)
+        if let least { window.contentMinSize = least }
+        if let size {
+            window.setContentSize(size)
+            window.center()
+        }
+        if let saved {
+            window.setFrameUsingName(saved)
+            window.setFrameAutosaveName(saved)
+        }
+        return window
+    }
+}
+
+extension Desk: NSWindowDelegate {
+    private func shown(_ note: Notification) -> Shown? { windows.first { $0.window === note.object as? NSWindow } }
+
+    func windowDidBecomeKey(_ note: Notification) {
+        // The pairing window or the settings do not take a session away from the menus.
+        if let model = shown(note)?.model { current = model }
+    }
+
+    func windowWillClose(_ note: Notification) {
+        guard let shown = shown(note) else { return }
+        windows.removeAll { $0 === shown }
+        if shown.model != nil, current === shown.model { current = windows.last { $0.model != nil }?.model }
+        // Ends what the views had under way.
+        DispatchQueue.main.async { shown.window.contentViewController = nil }
+    }
+
+    func windowWillEnterFullScreen(_ note: Notification) { setFullScreen(note, true) }
+    func windowWillExitFullScreen(_ note: Notification) { setFullScreen(note, false) }
+
+    /// The buttons are gone in full screen, so there is no need for the toolbar either.
+    private func setFullScreen(_ note: Notification, _ isFull: Bool) {
+        guard let shown = shown(note), let model = shown.model else { return }
+        model.isFullScreen = isFull
+        shown.window.toolbar?.isVisible = !isFull
+    }
+}
+
+private extension NSWindow {
+    func show() {
+        #if HG_TESTING
+        Driver.show(self)
+        #else
+        NSApplication.shared.activate()
+        makeKeyAndOrderFront(nil)
+        #endif
+    }
+}

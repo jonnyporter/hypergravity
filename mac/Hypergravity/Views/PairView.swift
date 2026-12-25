@@ -1,0 +1,189 @@
+import SwiftUI
+
+/// The code a phone scans, drawn by the app itself.
+struct PairView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.holesRest) private var rests
+
+    @State private var link: String?
+    @State private var asksForNew = false
+    @State private var didCopy = false
+
+    var body: some View {
+        HStack(spacing: 56) {
+            code
+            words.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 60)
+        .padding(.top, 62)
+        .padding(.bottom, 50)
+        .frame(width: 880, height: 480)
+        .background(alignment: .leading) {
+            // Behind everything, half as bright, so the code stands out.
+            BlackHoleView(state: app.phones.contains(where: \.connected) ? .running : .opening, size: 520, framing: .open, isCovered: rests)
+                .opacity(0.5)
+                .offset(x: -30)
+                .accessibilityHidden(true)
+        }
+        .clipped()
+        .ignoresSafeArea()
+        .windowLife()
+        .macLook()
+        .task(id: app.isConnected) { await read() }
+        .task {
+            while !Task.isCancelled {
+                await app.lookForPhones()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        .sheet(isPresented: $asksForNew) { question }
+    }
+
+    private func read() async {
+        guard app.isConnected else { return }
+        link = await app.pairingLink()
+    }
+
+    private var code: some View {
+        ZStack {
+            OrbitRing(size: 340, dotSize: 14, lineWidth: 2, color: HG.ink, period: 14)
+                .accessibilityHidden(true)
+            if let link, let code = QRCode(link) {
+                QRView(code: code)
+                    .frame(width: 204, height: 204)
+                    .padding(14)
+                    .background { RoundedRectangle(cornerRadius: 10).fill(Color(red: 0.91, green: 0.902, blue: 0.875)) }
+                    .accessibilityElement()
+                    .accessibilityLabel("Pairing code")
+                    .accessibilityAddTraits(.isImage)
+            } else {
+                Text("Making the code").type(.macRow).foregroundStyle(HG.muted)
+            }
+        }
+        .frame(width: 340, height: 340)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Scan this with your phone")
+                .type(TypeStyle(face: .serif, size: 42, lineHeight: 1.08, tracking: -0.84))
+                .foregroundStyle(HG.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Open Hypergravity on the iPhone and point it here. Whoever has the code can use this Mac's sessions, so keep it to yourself.")
+                .type(.macBody)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 12)
+                .padding(.bottom, 18)
+            row(models.title, models.note, isDone: models.isReady)
+            row(phone.title, phone.note, isDone: phone.isReady)
+            HStack(spacing: 10) {
+                Button(didCopy ? "Copied" : "Copy a link instead") { copy() }
+                    .buttonStyle(.macPill(isFilled: false, height: 36))
+                    .disabled(link == nil)
+                Button("New code") { asksForNew = true }
+                    .buttonStyle(.macQuiet(HG.muted, .macRow, height: 36))
+                    .padding(.leading, 8)
+                    .disabled(link == nil || app.isOldHelper)
+                    .help(app.isOldHelper ? "Hypergravity was started in Terminal and is an older version. Make a new code there." : "")
+            }
+            .padding(.top, 16)
+        }
+    }
+
+    private func row(_ title: String, _ note: String, isDone: Bool) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            ChoiceMark(isOn: isDone, size: 14).padding(.top, 3)
+            MacRowText(title: title, note: note)
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { Rule() }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(isDone ? "Ready" : "Not yet")
+    }
+
+    private var models: (title: String, note: String, isReady: Bool) {
+        let count = app.models.filter(\.fitsInMemory).count
+        switch app.modelServer {
+        case .unknown: return ("Looking for models", "One moment", false)
+        case .noneLoaded where count > 0, .ready where count > 0:
+            return ("This Mac can run models", count == 1 ? "1 is ready to use" : "\(count) are ready to use", true)
+        case .noneLoaded, .ready, .noModels: return ("No models yet", "You can download one in LM Studio", false)
+        case .notInstalled: return ("LM Studio is missing", "It runs the models. You can pair the phone already", false)
+        case .closed: return ("LM Studio is closed", "It runs the models. You can pair the phone already", false)
+        case let .farAway(host): return ("No answer from \(host)", "LM Studio runs there", false)
+        }
+    }
+
+    private var phone: (title: String, note: String, isReady: Bool) {
+        if let phone = app.phones.first(where: \.connected) { return ("A phone is connected", phone.place, true) }
+        let isFar = app.settings?.relayConnected == true || app.status?.wormholeConnected == true
+        return ("Waiting for a phone", isFar ? "On the same Wi-Fi, or from anywhere" : "On the same Wi-Fi", false)
+    }
+
+    /// Clipboard managers are asked not to keep it, since it is as good as a key.
+    private func copy() {
+        guard let link else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(link, forType: .string)
+        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        didCopy = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            didCopy = false
+        }
+    }
+
+    private var question: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Make a new code?").type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+            Text("Every phone that is paired now is cut off at once and has to scan the new code. Sessions and settings stay as they are.")
+                .type(.macBody)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Spacer()
+                Button("Keep this one") { asksForNew = false }
+                    .buttonStyle(.macPill(isFilled: false))
+                    .keyboardShortcut(.cancelAction)
+                Button("Make a new code") {
+                    asksForNew = false
+                    link = nil
+                    Task { if await !app.makeNewCode() { await read() } }
+                }
+                .buttonStyle(.macPill())
+            }
+            .padding(.top, 14)
+        }
+        .padding(26)
+        .frame(width: 420)
+        .background(HG.raised)
+        .preferredColorScheme(.dark)
+    }
+}
+
+/// The code's squares, drawn sharp at any size.
+struct QRView: View {
+    let code: QRCode
+
+    var body: some View {
+        Canvas(rendersAsynchronously: false) { context, size in
+            let count = CGFloat(code.modules.count)
+            let step = min(size.width, size.height) / count
+            var path = Path()
+            for (y, row) in code.modules.enumerated() {
+                var x = 0
+                // Runs of dark squares in one piece, so no hairline shows between them.
+                while x < row.count {
+                    guard row[x] else { x += 1; continue }
+                    let start = x
+                    while x < row.count, row[x] { x += 1 }
+                    path.addRect(CGRect(x: CGFloat(start) * step, y: CGFloat(y) * step, width: CGFloat(x - start) * step, height: step))
+                }
+            }
+            context.fill(path, with: .color(Color(red: 0.07, green: 0.07, blue: 0.086)), style: FillStyle(antialiased: false))
+        }
+    }
+}

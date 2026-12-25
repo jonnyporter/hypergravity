@@ -1,0 +1,108 @@
+import SwiftUI
+
+/// Rename, delete, or let it work alone: one question, two answers.
+struct AskView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(WindowModel.self) private var window: WindowModel?
+
+    let ask: WindowModel.Ask
+    @State private var name = ""
+    @FocusState private var isTyping: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switch ask {
+            case let .rename(id): rename(id)
+            case let .delete(id): delete(id)
+            case let .auto(id): auto(id)
+            }
+        }
+        .padding(26)
+        .frame(width: 420, alignment: .leading)
+        .background(HG.raised)
+        .preferredColorScheme(.dark)
+        .tint(HG.accent)
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+    }
+
+    private func text(_ text: String) -> some View {
+        Text(text)
+            .type(.macBody)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 8)
+    }
+
+    private func buttons(_ yes: String, no: String, isReady: Bool = true, _ action: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Spacer()
+            Button(no) { dismiss() }
+                .buttonStyle(.macPill(isFilled: false))
+                .keyboardShortcut(.cancelAction)
+            Button(yes) {
+                action()
+                dismiss()
+            }
+            .buttonStyle(.macPill())
+            .keyboardShortcut(.defaultAction)
+            .disabled(!isReady)
+        }
+        .padding(.top, 22)
+    }
+
+    @ViewBuilder
+    private func rename(_ id: String) -> some View {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        title("Rename the session")
+        TextField("", text: $name)
+            .textFieldStyle(.plain)
+            .type(.macBody)
+            .foregroundStyle(HG.ink)
+            .focused($isTyping)
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(isTyping ? HG.accent : HG.dim, lineWidth: 1) }
+            .accessibilityLabel("Name")
+            .padding(.top, 16)
+            .onAppear {
+                name = app.session(id)?.title ?? ""
+                isTyping = true
+            }
+        buttons("Rename", no: "Cancel", isReady: !trimmed.isEmpty) {
+            Task { await app.update(id, UpdateSessionRequest(title: trimmed)) }
+        }
+    }
+
+    @ViewBuilder
+    private func delete(_ id: String) -> some View {
+        let session = app.session(id)
+        title("Delete \"\(session?.title ?? "this session")\"?")
+        text(session?.isActive == true
+            ? "It is still working and will stop. The conversation is gone afterwards. Files it changed stay as they are."
+            : "The conversation is gone afterwards, on your phone too. Files it changed stay as they are.")
+        buttons("Delete", no: "Keep it") { Task { await app.delete(id) } }
+    }
+
+    @ViewBuilder
+    private func auto(_ id: String?) -> some View {
+        let session = id.flatMap(app.session)
+        let policy = session?.sandboxPolicy ?? window?.new.sandbox ?? .workspace
+        let folder = session?.workspacePath ?? window?.new.folder ?? app.suggestedFolder
+        title("Let it work alone?")
+        text(policy.autoNotice)
+        if let folder {
+            Text(verbatim: PathWords.short(folder)).type(.mono).foregroundStyle(HG.ink).padding(.top, 10)
+        }
+        buttons("Turn on Auto", no: "Keep asking me") {
+            if let id {
+                Task { await app.update(id, UpdateSessionRequest(agentMode: .auto)) }
+            } else {
+                window?.new.mode = .auto
+            }
+        }
+    }
+}

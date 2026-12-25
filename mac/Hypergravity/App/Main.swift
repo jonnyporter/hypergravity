@@ -1,0 +1,122 @@
+import AppKit
+import CoreText
+import SwiftUI
+
+@main
+enum Main {
+    @MainActor private static let delegate = AppDelegate()
+
+    @MainActor
+    static func main() {
+        let application = NSApplication.shared
+        application.delegate = delegate
+        #if HG_TESTING
+        application.setActivationPolicy(.accessory)
+        #else
+        application.setActivationPolicy(.regular)
+        #endif
+        application.run()
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let desk = Desk.shared
+    private lazy var menu = MainMenu(desk: desk)
+    private lazy var statusItem = StatusItem(desk: desk)
+    private lazy var notifier = Notifier(desk: desk)
+    private lazy var quick = QuickQuestion(app: desk.app)
+    private var isQuitting = false
+
+    func applicationWillFinishLaunching(_ note: Notification) {
+        menu.install(in: .shared)
+        UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
+    }
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        notifier.start()
+        desk.app.start()
+        statusItem.follow()
+        quick.follow()
+        #if HG_TESTING
+        Driver.shared.start(desk, quick)
+        #else
+        // Opened at login it stays in the menu bar, if it has a place there.
+        if !(isLoginLaunch && desk.app.preferences.showsMenuBarItem), desk.windows.isEmpty { desk.openMain() }
+        #endif
+    }
+
+    private var isLoginLaunch: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == kAEOpenApplication else { return false }
+        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    func applicationShouldHandleReopen(_ application: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { desk.openMain() }
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool { false }
+    func applicationSupportsSecureRestorableState(_ application: NSApplication) -> Bool { true }
+
+    /// A folder that was dropped on the icon in the Dock.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let folder = urls.first(where: DroppedFiles.isFolder) { desk.startNew(folder: folder.path) }
+    }
+
+    func applicationDockMenu(_ application: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        for session in desk.app.groups.waiting.prefix(5) {
+            let item = NSMenuItem(title: session.title, action: #selector(openFromDock(_:)), keyEquivalent: "")
+            item.representedObject = session.id
+            item.target = self
+            menu.addItem(item)
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        let new = NSMenuItem(title: "New Session", action: #selector(openFromDock(_:)), keyEquivalent: "")
+        new.target = self
+        menu.addItem(new)
+        return menu
+    }
+
+    @objc private func openFromDock(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String { desk.show(id) } else { desk.startNew() }
+    }
+
+    // MARK: - Quitting
+
+    func applicationShouldTerminate(_ application: NSApplication) -> NSApplication.TerminateReply {
+        guard !isQuitting else { return .terminateLater }
+        guard mayQuit() else { return .terminateCancel }
+        isQuitting = true
+        statusItem.close()
+        Task {
+            await desk.app.stop()
+            application.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    /// Sessions end with the helper, so it asks. Not when the Mac shuts down, and not when the
+    /// helper belongs to someone else and goes on.
+    private func mayQuit() -> Bool {
+        let busy = desk.app.busySessions
+        guard !busy.isEmpty, desk.app.supervisor.running?.owner == .app, !isShuttingDown else { return true }
+        #if HG_TESTING
+        return true
+        #else
+        let alert = NSAlert()
+        alert.messageText = busy.count == 1 ? "\"\(busy[0].title)\" is not done yet" : "\(busy.count) sessions are not done yet"
+        alert.informativeText = "Quitting stops the work. What was said and changed so far is kept."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Keep It Open")
+        NSApplication.shared.activate()
+        return alert.runModal() == .alertFirstButtonReturn
+        #endif
+    }
+
+    private var isShuttingDown: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == kAEQuitApplication else { return false }
+        return event.attributeDescriptor(forKeyword: kAEQuitReason) != nil
+    }
+}

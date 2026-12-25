@@ -1,0 +1,124 @@
+import AppKit
+
+/// What the keys and the menus do. They act on the window in front.
+extension Desk {
+    private var session: SessionSummary? { current?.sessionID.flatMap(app.session) }
+    private var conversation: Conversation? { session.flatMap { app.conversation($0.id) } }
+    private var approval: ApprovalRequest? {
+        guard let session else { return nil }
+        return conversation?.socket.pendingApprovals.first ?? app.approval(for: session.id)
+    }
+
+    func can(_ command: AppCommand) -> Bool {
+        guard current?.ask == nil else { return false }
+        switch command {
+        case .newSession, .openFolder, .search, .thisMac, .pair, .keyboard: return true
+        case .nextWaiting: return !app.groups.waiting.isEmpty
+        case .sidebar: return current?.isSingle == false
+        case .ownWindow: return session != nil && current?.isSingle == false
+        case .rename, .delete, .showInFinder, .openTerminal, .changes, .files: return session != nil
+        case .plan: return session != nil
+        case .copyDiff: return conversation?.changes?.files.isEmpty == false
+        case .stop: return conversation?.socket.agentState.isActive == true
+        case .approve, .reject: return approval != nil
+        case .send, .steerNow:
+            guard let current else { return false }
+            return current.place == .start ? current.new.isReady : conversation?.hasDraft == true
+        }
+    }
+
+    /// What the menu says, since some of them go both ways.
+    func title(_ command: AppCommand) -> String {
+        func toggle(_ isOn: Bool) -> String { (isOn ? "Hide " : "Show ") + command.title }
+        switch command {
+        case .sidebar: return toggle(current?.showsSidebar == true)
+        case .changes: return toggle(isOpen(.changes))
+        case .plan: return toggle(isOpen(.plan))
+        case .files: return toggle(isOpen(.files))
+        default: return command.title
+        }
+    }
+
+    private func isOpen(_ side: WindowModel.Side) -> Bool { current?.side == side && current?.openApproval == nil }
+
+    func perform(_ command: AppCommand) {
+        guard can(command) else { return }
+        switch command {
+        case .newSession: startNew()
+        case .openFolder:
+            FolderPanel.choose(from: app.suggestedFolder) { [weak self] in self?.startNew(folder: $0) }
+        case .ownWindow: if let session { openAlone(session.id) }
+        case .search: (current ?? openMain()).isSearching.toggle()
+        case .nextWaiting: if let next = app.groups.nextWaiting(after: current?.sessionID) { show(next.id) }
+        case .thisMac: showMac()
+        case .pair: openPairing()
+        case .keyboard: openSettings(.keyboard)
+        case .sidebar: current?.showsSidebar.toggle()
+        case .changes: current?.toggle(.changes)
+        case .plan: current?.toggle(.plan)
+        case .files: current?.toggle(.files)
+        case .rename: if let session { current?.ask = .rename(session.id) }
+        case .delete: if let session { current?.ask = .delete(session.id) }
+        case .showInFinder: if let session { Outside.showInFinder(session.workspacePath) }
+        case .openTerminal: if let session { Outside.openTerminal(in: session.workspacePath) }
+        case .copyDiff:
+            if let files = conversation?.changes?.files { Clipboard.copy(files.map(\.diff).joined(separator: "\n")) }
+        case .stop: if let conversation { Task { await conversation.socket.stopGeneration() } }
+        case .send: current?.send(now: false, app)
+        case .steerNow: current?.send(now: true, app)
+        case .approve: answer(.approve)
+        case .reject: answer(.reject)
+        }
+    }
+
+    /// Something that is not on screen yet is shown first and answered by the next press.
+    private func answer(_ decision: ApprovalDecision) {
+        guard let approval, let current else { return }
+        guard current.hasSeen(approval) else { return current.look(at: approval) }
+        Task { await app.decide(approval, decision) }
+    }
+
+    /// The sessions in the order of the list, for Command 1 to 9.
+    func show(number: Int) {
+        let all = app.groups.all
+        if all.indices.contains(number - 1) { show(all[number - 1].id) }
+    }
+}
+
+extension WindowModel {
+    /// Sends what is in this window's message box, or starts the session it describes.
+    func send(now: Bool, _ app: AppModel) {
+        switch place {
+        case .start: start(app)
+        case .mac: break
+        case let .session(id):
+            guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft else { return }
+            if SlashCommand.run(conversation.draft, session: session, window: self, app: app) {
+                conversation.draft = ""
+            } else {
+                Task { await conversation.send(now: now) }
+            }
+        }
+    }
+
+    private func start(_ app: AppModel) {
+        guard new.isReady, !isStarting else { return }
+        if new.folder == nil, app.suggestedFolder == nil {
+            // The very first one: it needs to know where to work.
+            FolderPanel.choose { [weak self] folder in
+                self?.new.folder = folder
+                self?.start(app)
+            }
+            return
+        }
+        isStarting = true
+        Task {
+            defer { isStarting = false }
+            guard let id = await app.startSession(new) else { return }
+            var next = NewSession()
+            next.mode = app.preferences.lastMode
+            new = next
+            show(id)
+        }
+    }
+}

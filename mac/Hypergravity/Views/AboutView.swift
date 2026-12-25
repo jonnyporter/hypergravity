@@ -1,0 +1,71 @@
+import SwiftUI
+
+/// Name, version, and the licenses of what is inside.
+struct AboutView: View {
+    @Environment(\.holesRest) private var rests
+    @State private var showsLicenses = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if showsLicenses {
+                licenses
+            } else {
+                BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple, isCovered: rests)
+                    .frame(height: 190)
+                Text("Hypergravity").type(.serifTitle).foregroundStyle(HG.ink)
+                Text("Version \(Self.version)").type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)
+                Text("Runs the models on your Mac. Your code stays on your own machines.")
+                    .type(.macRow)
+                    .foregroundStyle(HG.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 14)
+                Spacer(minLength: 0)
+                HStack(spacing: 22) {
+                    Button("Licenses") { showsLicenses = true }
+                    Button("oovra.net") { Outside.open(URL(string: "https://oovra.net")!) }
+                }
+                .buttonStyle(.macQuiet(HG.accentText))
+                Text("© 2026 Oovra Corp.").type(.macNote).foregroundStyle(HG.dim).padding(.top, 8)
+            }
+        }
+        .padding(28)
+        .padding(.top, 20)
+        .frame(width: 440, height: 480)
+        .ignoresSafeArea()
+        .windowLife()
+        .macLook()
+    }
+
+    private var licenses: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Licenses").type(.macTitle).foregroundStyle(HG.ink)
+                Spacer()
+                Button("Back") { showsLicenses = false }.buttonStyle(.macQuiet())
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(Self.licenseParts.enumerated()), id: \.offset) { _, part in
+                        Text(verbatim: part)
+                            .type(.macMono)
+                            .foregroundStyle(HG.muted)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
+    }
+
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+
+    /// The finished app has one file with everything; a build from Xcode only knows the fonts.
+    private static let licenseParts: [String] = {
+        let names = ["Licenses", "LICENSES"]
+        let text = names.lazy
+            .compactMap { Bundle.main.url(forResource: $0, withExtension: "txt") }
+            .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+            .first ?? ""
+        return text.components(separatedBy: "\n\n")
+    }()
+}

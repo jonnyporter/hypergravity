@@ -1,0 +1,304 @@
+#if HG_TESTING
+import AppKit
+import SwiftUI
+
+/// Only in test builds, never in the app that is given to people. Reads one line at a time
+/// from a folder, does what it says, and draws the app's own windows into files. Its windows
+/// stay below the desktop, take no clicks and never come to the front.
+@MainActor
+final class Driver {
+    static let shared = Driver()
+
+    private let folder = ProcessInfo.processInfo.environment["HYPERGRAVITY_DRIVER"].map { URL(fileURLWithPath: $0) }
+    private var desk: Desk!
+    private var quick: QuickQuestion!
+    private var extra: [String: NSWindow] = [:]
+
+    static func note(_ text: String) {
+        FileHandle.standardError.write(Data((text + "\n").utf8))
+    }
+
+    static func show(_ window: NSWindow) {
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.minimumWindow)) + 10)
+        window.alphaValue = 0.01
+        window.ignoresMouseEvents = true
+        window.hasShadow = false
+        window.collectionBehavior = [.stationary, .ignoresCycle]
+        window.orderBack(nil)
+        Desk.shared.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+    }
+
+    func start(_ desk: Desk, _ quick: QuickQuestion) {
+        self.desk = desk
+        self.quick = quick
+        guard let folder else { return }
+        Task {
+            let input = folder.appending(path: "in")
+            while true {
+                try? await Task.sleep(for: .milliseconds(40))
+                guard let line = try? String(contentsOf: input, encoding: .utf8) else { continue }
+                try? FileManager.default.removeItem(at: input)
+                let answer = await run(line.trimmingCharacters(in: .newlines))
+                try? answer.write(to: folder.appending(path: "out"), atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    private func run(_ line: String) async -> String {
+        let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+        let word = parts.first ?? "", rest = parts.count > 1 ? parts[1] : ""
+        let words = rest.split(separator: " ").map(String.init)
+        switch word {
+        case "main": desk.openMain()
+        case "pair": desk.openPairing()
+        case "about": desk.openAbout()
+        case "settings": desk.openSettings(SettingsPage(rawValue: rest) ?? .general)
+        case "quick": quick.open()
+        case "ask-quick":
+            quick.text = rest
+            quick.send()
+        case "menubar":
+            extra["menubar"]?.orderOut(nil)
+            let panel = StatusItem.makePanel(desk.app)
+            extra["menubar"] = panel
+            Self.show(panel)
+        case "number": desk.show(number: Int(rest) ?? 1)
+        case "alone": if let id = desk.current?.sessionID { desk.openAlone(id) }
+        case "do":
+            guard let command = AppCommand(rawValue: rest) else { return "unknown command" }
+            guard desk.can(command) else { return "not possible now" }
+            desk.perform(command)
+        case "can": return AppCommand(rawValue: rest).map { desk.can($0) ? "yes" : "no" } ?? "unknown command"
+        case "type":
+            let text = rest.replacingOccurrences(of: "\\n", with: "\n")
+            if let id = desk.current?.sessionID { desk.app.conversation(id)?.draft = text } else { desk.current?.new.text = text }
+        case "picture":
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: rest)),
+                  let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: data) else { return "no picture" }
+            if let id = desk.current?.sessionID { desk.app.conversation(id)?.pictures.append(encoded) } else { desk.current?.new.pictures.append(encoded) }
+        case "folder": desk.current?.new.folder = rest
+        case "open-folder": (NSApplication.shared.delegate as? AppDelegate)?.application(.shared, open: [URL(fileURLWithPath: rest)])
+        case "mode": desk.current?.new.mode = AgentMode(rawValue: rest) ?? .agent
+        case "session-mode":
+            if let id = desk.current?.sessionID, let mode = AgentMode(rawValue: rest) { await desk.app.update(id, UpdateSessionRequest(agentMode: mode)) }
+        case "file": desk.current?.file = rest
+        case "ask-auto": desk.current?.ask = .auto(desk.current?.sessionID)
+        case "ask-none": desk.current?.ask = nil
+        case "answer":
+            guard let id = desk.current?.sessionID, let socket = desk.app.conversation(id)?.socket, let question = socket.pendingQuestions.first else { return "no question" }
+            await socket.answerQuestion(questionID: question.id, answer: rest)
+        case "rename":
+            if let id = desk.current?.sessionID { await desk.app.update(id, UpdateSessionRequest(title: rest)) }
+        case "delete": if let id = desk.current?.sessionID { await desk.app.delete(id) }
+        case "load": Task { await desk.app.load(rest, contextLength: 32768) }
+        case "unload": await desk.app.unloadModels()
+        case "cancel-load": await desk.app.cancelLoading()
+        case "new-code": return await desk.app.makeNewCode() ? "made" : "failed"
+        case "link": return await desk.app.pairingLink() ?? "none"
+        case "relay": await desk.app.change(HelperSettingsChange(relayEnabled: rest == "on"))
+        case "pref":
+            let isOn = words.last == "on"
+            switch words.first {
+            case "awake": desk.app.preferences.keepsAwake = isOn; desk.app.updateKeepAwake()
+            case "quick": desk.app.preferences.hasQuickQuestion = isOn
+            default: return "unknown"
+            }
+        case "size":
+            guard words.count == 3, let window = window(words[0]), let width = Double(words[1]), let height = Double(words[2]) else { return "no window" }
+            window.setContentSize(NSSize(width: width, height: height))
+        case "full":
+            guard let model = desk.current else { return "no window" }
+            model.isFullScreen = rest == "on"
+        case "close": window(rest)?.close()
+        case "popover": popover(rest)
+        case "key": return key(rest) ? "taken" : "not taken"
+        case "press": return press(rest)
+        case "shot":
+            guard words.count == 2 else { return "shot window file" }
+            return await shot(words[0], words[1])
+        case "hit":
+            // What takes a click at this place, from the top left.
+            guard words.count == 3, let window = window(words[0]), let view = window.contentView?.superview,
+                  let x = Double(words[1]), let y = Double(words[2]) else { return "hit window x y" }
+            return view.hitTest(NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y)).map { "\(type(of: $0))" } ?? "nothing"
+        case "layers":
+            guard let window = window(rest), let layer = window.contentView?.superview?.layer else { return "no layer" }
+            var text = ""
+            func walk(_ layer: CALayer, _ depth: Int) {
+                let contents = layer.contents.map { "\(type(of: $0))" } ?? "-"
+                text += String(repeating: " ", count: depth) + "\(type(of: layer)) \(layer.frame) \(contents.prefix(60))\n"
+                for child in layer.sublayers ?? [] { walk(child, depth + 1) }
+            }
+            walk(layer, 0)
+            return text
+        case "state": return state()
+        case "sleep": try? await Task.sleep(for: .seconds(Double(rest) ?? 1))
+        case "windows":
+            return NSApplication.shared.windows.filter(\.isVisible)
+                .map { "\(type(of: $0)) level \($0.level.rawValue) alpha \($0.alphaValue) \($0.frame)" }.joined(separator: "\n")
+        // Not from here: it waits for work that comes through the same queue as this.
+        case "quit": NSApplication.shared.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0.05)
+        default: return "unknown: \(word)"
+        }
+        return "ok"
+    }
+
+    private func window(_ name: String) -> NSWindow? {
+        switch name {
+        case "main": return desk.windows.first { $0.kind == .main }?.window
+        case "pair": return desk.windows.first { $0.kind == .pair }?.window
+        case "about": return desk.windows.first { $0.kind == .about }?.window
+        case "settings": return desk.windows.first { $0.kind == .settings }?.window
+        case "alone": return desk.windows.first { if case .session = $0.kind { return true } else { return false } }?.window
+        case "quick": return NSApplication.shared.windows.first { $0.isVisible && $0 is FloatingPanel && $0 !== extra["menubar"] }
+        case "sheet": return NSApplication.shared.windows.first { $0.sheetParent != nil }
+        default: return extra[name]
+        }
+    }
+
+    /// What a choice in the message box opens, in a window of its own: a real popover would
+    /// come above everything.
+    private func popover(_ name: String) {
+        NotificationCenter.default.post(name: Self.openChoice, object: name)
+    }
+
+    static let openChoice = Notification.Name("DriverOpenChoice")
+
+    func present(_ content: some View) {
+        guard let model = desk.current else { return }
+        extra["popover"]?.orderOut(nil)
+        let host = NSHostingController(rootView: content.environment(desk.app).environment(model))
+        host.sizingOptions = [.preferredContentSize]
+        let panel = FloatingPanel(contentViewController: host)
+        panel.setContentSize(host.view.fittingSize)
+        extra["popover"] = panel
+        Self.show(panel)
+    }
+
+    /// Gives a key like "cmd+shift+a" to the menus, made from the key's code as the system does.
+    private func key(_ text: String) -> Bool {
+        let codes: [String: CGKeyCode] = [
+            "a": 0, "s": 1, "f": 3, "c": 8, "r": 15, "t": 17, "1": 18, "2": 19, "3": 20, "0": 29, "o": 31, "p": 35,
+            "return": 36, "j": 38, "k": 40, ",": 43, "/": 44, "n": 45, ".": 47, "delete": 51,
+        ]
+        var flags: CGEventFlags = []
+        var parts = text.split(separator: "+").map(String.init)
+        guard let last = parts.popLast(), let code = codes[last] else { return false }
+        for part in parts {
+            switch part {
+            case "cmd": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "opt": flags.insert(.maskAlternate)
+            case "ctrl": flags.insert(.maskControl)
+            default: return false
+            }
+        }
+        guard let made = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) else { return false }
+        made.flags = flags
+        guard let event = NSEvent(cgEvent: made) else { return false }
+        return NSApplication.shared.mainMenu?.performKeyEquivalent(with: event) ?? false
+    }
+
+    /// Presses the button with this label, as VoiceOver would. Finds only what has a label.
+    private func press(_ rest: String) -> String {
+        for shown in desk.windows.map(\.window) + Array(extra.values) + NSApplication.shared.windows.filter({ $0.sheetParent != nil }) {
+            if let found = Self.find(rest, in: shown) { return found.accessibilityPerformPress() ? "pressed" : "refused" }
+        }
+        return "no button \(rest)"
+    }
+
+    private static func find(_ label: String, in element: Any, depth: Int = 0) -> (any NSAccessibilityProtocol)? {
+        guard depth < 60, let element = element as? any NSAccessibilityProtocol else { return nil }
+        if element.accessibilityRole() == .button, element.accessibilityLabel() == label || element.accessibilityTitle() == label { return element }
+        for child in element.accessibilityChildren() ?? [] {
+            if let found = find(label, in: child, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
+    // MARK: - Pictures
+
+    private func shot(_ name: String, _ file: String) async -> String {
+        guard let window = window(name), let view = window.contentView?.superview ?? window.contentView else { return "no window \(name)" }
+        try? await Task.sleep(for: .milliseconds(120))
+        view.layoutSubtreeIfNeeded()
+        let size = view.bounds.size
+        guard let picture = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return "no picture" }
+        picture.size = size
+        view.cacheDisplay(in: view.bounds, to: picture)
+        if let context = NSGraphicsContext(bitmapImageRep: picture) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            for (frame, opacity) in Self.shaded(view) {
+                // What the graphics chip draws is missing in such a picture. It is all black holes.
+                let hole = BlackHoleView(size: frame.width, framing: ["pair", "about"].contains(name) || frame.width > 300 ? .open : .ring)
+                let renderer = ImageRenderer(content: hole.environment(\.scenePhase, .active))
+                renderer.scale = 2
+                renderer.nsImage?.draw(in: frame, from: .zero, operation: .lighten, fraction: opacity)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        guard let data = picture.representation(using: .png, properties: [:]) else { return "no data" }
+        do { try data.write(to: URL(fileURLWithPath: file)) } catch { return "\(error)" }
+        return "ok \(Int(size.width))x\(Int(size.height))"
+    }
+
+    private static func shaded(_ view: NSView) -> [(CGRect, CGFloat)] {
+        guard let root = view.layer else { return [] }
+        var found: [(CGRect, CGFloat)] = []
+        func walk(_ layer: CALayer, _ opacity: Float) {
+            let opacity = opacity * layer.opacity
+            if "\(type(of: layer))".hasPrefix("RBDrawing"), layer.bounds.width > 10, layer.bounds.width == layer.bounds.height {
+                var frame = layer.convert(layer.bounds, to: root)
+                if root.isGeometryFlipped != view.isFlipped || root.contentsAreFlipped() { frame.origin.y = view.bounds.height - frame.maxY }
+                found.append((frame, CGFloat(opacity)))
+            }
+            for child in layer.sublayers ?? [] { walk(child, opacity) }
+        }
+        walk(root, 1)
+        return found
+    }
+
+    // MARK: - State
+
+    private func state() -> String {
+        let app = desk.app
+        var result: [String: Any] = [
+            "helper": "\(app.supervisor.state)",
+            "connected": app.isConnected,
+            "old": app.isOldHelper,
+            "server": "\(app.modelServer)",
+            "models": app.models.map { ["id": $0.id, "loaded": $0.loaded] },
+            "loading": app.loading.map { "\($0.modelID) \($0.progress)" } ?? "",
+            "problem": app.problem ?? "",
+            "awake": app.keepAwake.isHeld,
+            "phones": app.phones.filter(\.connected).count,
+            "sessions": app.groups.all.map { ["id": $0.id, "title": $0.title, "active": $0.isActive, "waiting": $0.isWaiting, "mode": $0.agentMode.rawValue] as [String: Any] },
+            "approvals": app.approvals.map(\.toolName),
+        ]
+        if let window = desk.current {
+            var place: [String: Any] = [
+                "place": "\(window.place)", "side": window.side?.rawValue ?? "", "approval": window.openApproval ?? "",
+                "sidebar": window.showsSidebar, "searching": window.isSearching, "single": window.isSingle, "ask": window.ask.map { "\($0)" } ?? "",
+            ]
+            if let id = window.sessionID, let conversation = app.conversation(id) {
+                let socket = conversation.socket
+                place["state"] = "\(socket.agentState)"
+                place["draft"] = conversation.draft
+                place["error"] = socket.lastError ?? ""
+                place["connection"] = "\(socket.connectionState)"
+                place["queued"] = socket.queuedSteers.map(\.content)
+                place["question"] = socket.pendingQuestions.first?.question ?? ""
+                place["messages"] = socket.messages.map { "\($0.role.rawValue): \($0.content.prefix(300)) [\($0.toolCalls.map { "\($0.name) \($0.status.rawValue)" }.joined(separator: ", "))]" }
+                place["changes"] = conversation.changes?.files.map(\.path) ?? []
+            }
+            result["window"] = place
+        }
+        let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        return data.map { String(decoding: $0, as: UTF8.self) } ?? "no state"
+    }
+}
+#endif

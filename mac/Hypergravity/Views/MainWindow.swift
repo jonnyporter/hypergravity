@@ -1,0 +1,176 @@
+import SwiftUI
+
+/// The window: sessions at the left, the conversation in the middle, one panel at the right
+/// when it is asked for. A window for one session is the same without the list.
+struct MainWindow: View {
+    @Environment(AppModel.self) private var app
+    @State private var window: WindowModel
+    @AppStorage("SidePanelWidth") private var sideWidth = 440.0
+
+    init(window: WindowModel) {
+        _window = State(initialValue: window)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let space = WindowSpace(
+                width: proxy.size.width,
+                showsSidebar: window.showsSidebar && !window.isSingle,
+                hasSide: window.hasSide,
+                wanted: sideWidth
+            )
+            HStack(spacing: 0) {
+                if space.sidebar > 0 {
+                    Sidebar().frame(width: space.sidebar - 1)
+                    HG.rule.frame(width: 1).accessibilityHidden(true)
+                }
+                if !space.sideCovers {
+                    middle.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if window.hasSide, let id = window.sessionID, let session = app.session(id), let conversation = app.conversation(id) {
+                    SidePanel(conversation: conversation, socket: conversation.socket, session: session, covers: space.sideCovers, width: space.side)
+                        .frame(width: space.side)
+                        .overlay(alignment: .leading) {
+                            if !space.sideCovers { SideHandle(width: $sideWidth, current: space.side) }
+                        }
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .ignoresSafeArea()
+        .frame(minWidth: window.isSingle ? 480 : 720, minHeight: 480)
+        .overlay {
+            if window.isSearching { SearchPanel() }
+        }
+        .sheet(item: $window.ask) { AskView(ask: $0) }
+        .onDrop(of: [.fileURL], isTargeted: nil) { drop($0) }
+        .windowLife()
+        .macLook()
+        .environment(window)
+        // A session that was deleted, here or on the phone.
+        .onChange(of: app.sessions.map(\.id)) { _, ids in
+            if let id = window.sessionID, app.hasSessions, !ids.contains(id), !window.isStarting { window.startNew() }
+        }
+    }
+
+    @ViewBuilder
+    private var middle: some View {
+        switch window.place {
+        case .start:
+            StartView()
+        case let .session(id):
+            if let session = app.session(id), let conversation = app.conversation(id) {
+                ConversationView(conversation: conversation, socket: conversation.socket, session: session)
+                    .id(id)
+            } else if app.hasSessions {
+                PlainPage(title: "This session is gone", text: "It was deleted.")
+            } else {
+                StartView()
+            }
+        case .mac:
+            MacView()
+        }
+    }
+
+    /// A folder starts a session there. Files are only taken by the message box.
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        guard !window.isSingle else { return false }
+        DroppedFiles.read(providers) { files, _ in
+            guard let folder = files.first(where: DroppedFiles.isFolder) else { return }
+            window.startNew(folder: folder.path)
+        }
+        return true
+    }
+}
+
+/// The edge of the side panel, to make it wider or narrower.
+private struct SideHandle: View {
+    @Binding var width: Double
+    let current: CGFloat
+    @State private var start: CGFloat?
+
+    var body: some View {
+        HG.rule
+            .frame(width: 1)
+            .frame(width: 9)
+            .contentShape(Rectangle())
+            .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { drag in
+                        let from = start ?? current
+                        start = from
+                        width = from - drag.translation.width
+                    }
+                    .onEnded { _ in start = nil }
+            )
+            .offset(x: -4)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Moves the window like a title bar.
+struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Area() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Area: NSView {
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                window?.performZoom(nil)
+            } else {
+                window?.performDrag(with: event)
+            }
+        }
+    }
+}
+
+/// The line at the top of the middle and of the side panel.
+struct TopBar<Content: View>: View {
+    @Environment(WindowModel.self) private var window
+
+    /// Off in the side panel while the conversation stands left of it.
+    var isLeading = true
+    var hasRule = true
+    @ViewBuilder let content: Content
+
+    static var height: CGFloat { 52 }
+
+    var body: some View {
+        let isBare = isLeading && (window.isSingle || !window.showsSidebar)
+        HStack(spacing: 14) {
+            if isBare, !window.isSingle {
+                SidebarButton(isOpen: false) { window.showsSidebar = true }
+            }
+            content
+        }
+        // Room for the window's own three buttons.
+        .padding(.leading, isBare && !window.isFullScreen ? 84 : 20)
+        .padding(.trailing, 16)
+        .frame(height: Self.height)
+        .background { WindowDragArea() }
+        .overlay(alignment: .bottom) { if hasRule { Rule() } }
+    }
+}
+
+/// A page with a few words and nothing to do.
+struct PlainPage: View {
+    let title: String
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar(hasRule: false) { Spacer() }
+            Spacer()
+            VStack(spacing: 8) {
+                Text(title).type(.macTitle).foregroundStyle(HG.ink)
+                Text(text).type(.macBody).foregroundStyle(HG.muted)
+            }
+            .multilineTextAlignment(.center)
+            .padding(40)
+            Spacer()
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+}

@@ -1,0 +1,120 @@
+import AppKit
+import Observation
+import SwiftUI
+
+/// The mark in the menu bar and the panel under it.
+@MainActor
+final class StatusItem {
+    private let desk: Desk
+    private var item: NSStatusItem?
+    private var panel: NSPanel?
+    private var watchers: [Any] = []
+
+    init(desk: Desk) { self.desk = desk }
+
+    /// Follows the setting and whether something waits.
+    func follow() {
+        let (shows, waits) = withObservationTracking {
+            (desk.app.preferences.showsMenuBarItem, !desk.app.groups.waiting.isEmpty)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.follow() }
+        }
+        #if !HG_TESTING
+        guard shows else {
+            close()
+            if let item { NSStatusBar.system.removeStatusItem(item) }
+            item = nil
+            return
+        }
+        let item = item ?? make()
+        item.button?.image = MenuBarMark.image(isWaiting: waits)
+        #else
+        _ = (shows, waits)
+        #endif
+    }
+
+    private func make() -> NSStatusItem {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
+        item.button?.toolTip = "Hypergravity"
+        self.item = item
+        return item
+    }
+
+    @objc private func toggle() {
+        if panel == nil { open() } else { close() }
+    }
+
+    private func open() {
+        guard let button = item?.button, let bar = button.window else { return }
+        let panel = Self.makePanel(desk.app)
+        let place = bar.convertToScreen(button.convert(button.bounds, to: nil))
+        let screen = (bar.screen ?? NSScreen.main)?.visibleFrame ?? .zero
+        let x = min(max(place.midX - panel.frame.width / 2, screen.minX + 8), screen.maxX - panel.frame.width - 8)
+        panel.setFrameTopLeftPoint(NSPoint(x: x, y: place.minY - 6))
+        panel.makeKeyAndOrderFront(nil)
+        self.panel = panel
+        button.highlight(true)
+        // A click anywhere else, or Escape, puts it away.
+        let elsewhere = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in self?.close() }
+        }
+        let here = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+            if event.type == .keyDown, event.keyCode == 53 {
+                self?.close()
+                return nil
+            }
+            if event.type == .leftMouseDown, let window = event.window, window !== self?.panel, window !== self?.item?.button?.window {
+                self?.close()
+            }
+            return event
+        }
+        watchers = [elsewhere, here].compactMap { $0 }
+    }
+
+    func close() {
+        watchers.forEach(NSEvent.removeMonitor)
+        watchers = []
+        item?.button?.highlight(false)
+        panel?.orderOut(nil)
+        panel?.contentViewController = nil
+        panel = nil
+    }
+
+    static func makePanel(_ app: AppModel) -> NSPanel {
+        let host = NSHostingController(rootView: MenuBarPanel().environment(app))
+        host.sizingOptions = [.preferredContentSize]
+        host.safeAreaRegions = []
+        let panel = FloatingPanel(contentViewController: host)
+        panel.level = .popUpMenu
+        panel.setContentSize(host.view.fittingSize)
+        return panel
+    }
+}
+
+/// A panel without a title bar that can take keys while another app stays in front.
+final class FloatingPanel: NSPanel {
+    convenience init(contentViewController: NSViewController) {
+        self.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: true)
+        self.contentViewController = contentViewController
+        isFloatingPanel = true
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        appearance = NSAppearance(named: .darkAqua)
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = true
+        if let view = contentViewController.view as NSView? {
+            view.wantsLayer = true
+            view.layer?.cornerRadius = 14
+            view.layer?.cornerCurve = .continuous
+            view.layer?.masksToBounds = true
+            view.layer?.borderWidth = 1
+            view.layer?.borderColor = NSColor(HG.rule).cgColor
+        }
+    }
+
+    override var canBecomeKey: Bool { true }
+}

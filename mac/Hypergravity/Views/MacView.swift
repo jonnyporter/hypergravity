@@ -1,0 +1,140 @@
+import SwiftUI
+
+/// This Mac: how its memory is shared out, and its models.
+struct MacView: View {
+    @Environment(AppModel.self) private var app
+
+    @AppStorage("ContextLength") private var context = ContextLengthOption.k32.rawValue
+    @State private var search = ""
+    /// The amount was changed here, so a loaded model can be loaded again with it.
+    @State private var isOtherAmount = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar(hasRule: false) {
+                Text("This Mac").type(.macBar).foregroundStyle(HG.ink)
+                Spacer()
+                if let name = app.status?.hostname {
+                    Text(name).type(.macNote).foregroundStyle(HG.muted).lineLimit(1)
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(spacing: 18) {
+                        HoleOfThisMac(size: 250, touch: .turnAndRipple)
+                        if let loading = app.loading { loadingWords(loading) } else { legend }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 28)
+                    ModelNotice().padding(.bottom, 20)
+                    if let problem = app.problem {
+                        ProblemLine(text: problem) { app.problem = nil }.padding(.bottom, 20)
+                    }
+                    ContextChoice(context: $context).padding(.bottom, 26)
+                    models
+                }
+                .frame(maxWidth: 560)
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .padding(.bottom, 40)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .onAppear { app.refresh(all: true) }
+        .onChange(of: context) { _, _ in isOtherAmount = true }
+        .onChange(of: app.loading) { _, _ in isOtherAmount = false }
+    }
+
+    @ViewBuilder
+    private var legend: some View {
+        if let share = app.memory {
+            HStack(spacing: 20) {
+                part("Model", share.model, HG.accent)
+                part("Apps", share.apps, HG.dim)
+                part("Free", share.free, HG.rule)
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func part(_ name: String, _ amount: Double, _ color: Color) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(name).type(.macRow).foregroundStyle(HG.muted)
+            Text(MemoryWords.gigabytes(amount)).type(.macMono).foregroundStyle(HG.ink)
+        }
+    }
+
+    private func loadingWords(_ loading: ModelLoading) -> some View {
+        VStack(spacing: 6) {
+            Text("Loading \(app.modelName(loading.modelID))").type(.macTitle).foregroundStyle(HG.ink)
+            Text(loading.progress > 0 ? "\(Int((loading.progress * 100).rounded())) percent" : "Making room first")
+                .type(.macBody)
+                .foregroundStyle(HG.muted)
+            Button("Cancel") { Task { await app.cancelLoading() } }
+                .buttonStyle(.macPill(isFilled: false))
+                .padding(.top, 8)
+        }
+    }
+
+    // MARK: - Models
+
+    private var models: some View {
+        let found = app.models.filter { search.isEmpty || $0.displayName.localizedStandardContains(search) || $0.id.localizedStandardContains(search) }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                MacLabel("Models on this Mac")
+                if app.models.count > 6 {
+                    TextField("", text: $search, prompt: Text("Search").foregroundStyle(HG.dim))
+                        .textFieldStyle(.plain)
+                        .type(.macRow)
+                        .foregroundStyle(HG.ink)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 160)
+                        .accessibilityLabel("Search models")
+                }
+            }
+            .padding(.bottom, 8)
+            ForEach(found) { model in
+                ModelRow(model: model, context: context, canLoadAgain: isOtherAmount)
+            }
+            if !app.models.isEmpty, found.isEmpty {
+                Text("No model has this name.").type(.macRow).foregroundStyle(HG.muted).padding(.vertical, 12)
+            }
+        }
+    }
+}
+
+private struct ModelRow: View {
+    @Environment(AppModel.self) private var app
+    let model: ModelInfo
+    let context: Int
+    let canLoadAgain: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ChoiceMark(isOn: model.loaded, size: 15)
+            MacRowText(title: model.displayName, note: model.loaded ? "Loaded" : model.fitText, isStrong: model.loaded)
+            if app.loading == nil {
+                if model.loaded {
+                    if canLoadAgain {
+                        Button("Load with \(ContextLengthOption.nearest(to: context).label)") {
+                            Task { await app.load(model.id, contextLength: context) }
+                        }
+                        .buttonStyle(.macQuiet(HG.accentText))
+                    }
+                    Button("Unload") { Task { await app.unloadModels() } }.buttonStyle(.macQuiet(HG.accentText))
+                } else if model.fitsInMemory {
+                    Button("Load") { Task { await app.load(model.id, contextLength: context) } }
+                        .buttonStyle(.macQuiet(HG.accentText))
+                        .accessibilityLabel("Load \(model.displayName)")
+                }
+            }
+            Text(model.sizeText).type(.macMono).foregroundStyle(HG.dim).frame(width: 52, alignment: .trailing)
+        }
+        .frame(minHeight: 54)
+        .overlay(alignment: .top) { Rule() }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
+    }
+}
