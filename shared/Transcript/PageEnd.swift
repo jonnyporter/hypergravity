@@ -204,6 +204,11 @@ private final class ScrollPage: PageEnd.Page {
                 guard change.oldValue?.size != change.newValue?.size else { return }
                 MainActor.assumeIsolated { self?.onResize() }
             },
+            // Whoever sets the frame changes the bounds as well, but nothing is said about those.
+            view.observe(\.frame, options: [.old, .new]) { [weak self] _, change in
+                guard change.oldValue?.size != change.newValue?.size else { return }
+                MainActor.assumeIsolated { self?.onResize() }
+            },
         ]
     }
 
