@@ -321,7 +321,7 @@ def test_ctrl_c_ends_the_work(home: Home) -> None:
     there = home.terminal(home.folder("stop"), "[run sleep 30]", "--mode", "auto")
     there.sees("Running sleep 30")
     there.type("\x03")
-    there.sees("You stopped it")
+    there.sees("Stopped by you")
     assert there.ends() == 130
     assert not home.last()["is_active"]
 
@@ -387,7 +387,7 @@ def test_puts_the_files_back(home: Home) -> None:
     there.sees("new.txt  goes away")
     there.sees("n no")
     there.press("y")
-    there.sees("The files are back")
+    there.sees("Files restored")
     assert there.ends() == 0
     assert not (folder / "new.txt").exists()
     assert home.hyg(folder, "back", "--undo").returncode == 0
@@ -559,7 +559,7 @@ def test_the_code_for_a_phone_stays_in_the_terminal(home: Home) -> None:
 def test_a_failure_says_why(home: Home) -> None:
     done = home.hyg(home.folder("failure"), "[fail]")
     assert done.returncode == 1
-    assert "Something went wrong" in done.stderr
+    assert "Stopped with an error" in done.stderr
 
 
 def test_another_program_on_the_port_does_not_get_the_key(home: Home, tmp_path: Path) -> None:

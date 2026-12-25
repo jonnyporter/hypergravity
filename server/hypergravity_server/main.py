@@ -540,16 +540,16 @@ def create_app(
             if path is None:
                 target = Path.home()
             else:
-                raise HTTPException(status_code=404, detail=f"Path not found: {target}")
+                raise HTTPException(status_code=404, detail=f"Path not found: {target}.")
         try:
             current = target.resolve()
         except OSError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid path: {exc}") from exc
 
         if not current.exists():
-            raise HTTPException(status_code=404, detail=f"Path not found: {current}")
+            raise HTTPException(status_code=404, detail=f"Path not found: {current}.")
         if not current.is_dir():
-            raise HTTPException(status_code=400, detail=f"Not a directory: {current}")
+            raise HTTPException(status_code=400, detail=f"Not a folder: {current}.")
 
         parent = str(current.parent) if current.parent != current else None
         entries: list[dict[str, Any]] = []
@@ -557,7 +557,7 @@ def create_app(
             children = sorted(current.iterdir(), key=lambda p: p.name.lower())
         except PermissionError as exc:
             raise HTTPException(
-                status_code=403, detail=f"Permission denied: {current}"
+                status_code=403, detail=f"Permission denied: {current}."
             ) from exc
 
         for child in children:
@@ -606,7 +606,7 @@ def create_app(
         if not ws_path.exists() or not ws_path.is_dir():
             raise HTTPException(
                 status_code=400,
-                detail=f"Workspace directory does not exist: {workspace}",
+                detail=f"Folder doesn’t exist: {workspace}.",
             )
 
         session_id = str(uuid.uuid4())
@@ -677,7 +677,7 @@ def create_app(
             if agent.is_running(session_id):
                 raise HTTPException(
                     status_code=409,
-                    detail="Another agent can take over once the work that is under way has ended.",
+                    detail="The agent is still working. Stop it or wait for it to finish before switching.",
                 )
             # The names of one agent's models mean nothing to another.
             updates.setdefault(
@@ -690,13 +690,13 @@ def create_app(
             if not ws_path.exists() or not ws_path.is_dir():
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Workspace directory does not exist: {updates['workspace_path']}",
+                    detail=f"Folder doesn’t exist: {updates['workspace_path']}.",
                 )
             resolved_ws = str(ws_path.resolve())
             if existing.copy_of and resolved_ws != existing.workspace_path:
                 raise HTTPException(
                     status_code=409,
-                    detail="This session works in a copy of its own. Start a new one for another folder.",
+                    detail="This session uses its own copy. Start a new session for another folder.",
                 )
             updates["workspace_path"] = resolved_ws
             if resolved_ws != existing.workspace_path:
@@ -748,9 +748,9 @@ def create_app(
             if session.copy_of and is_our_copy(session.workspace_path):
                 await agent.closed()
                 if reason := await why_keep_copy(session.workspace_path):
-                    kept = f"Its copy stays in {session.workspace_path}, because {reason}."
+                    kept = f"The copy was kept at {session.workspace_path} because {reason}."
                 elif (removed := await remove_copy(session.workspace_path)) is None:
-                    kept = f"Its copy stays in {session.workspace_path}."
+                    kept = f"The copy was kept at {session.workspace_path}."
                 elif removed.only_there:
                     note = words.copy_in_trash(removed.only_there)
             await forget_snapshots(session.copy_of or session.workspace_path, session_id)

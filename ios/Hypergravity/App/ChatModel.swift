@@ -137,7 +137,7 @@ final class ChatModel: ObservableObject, Hashable {
         socket.onModelLoadFailed = { [weak self] id in
             guard let self, wantedModel?.id == id else { return }
             wantedModel = nil
-            loadProblem = socket.lastError ?? "The model did not load."
+            loadProblem = socket.lastError ?? "Model failed to load."
             socket.lastError = nil
         }
 
@@ -242,7 +242,7 @@ final class ChatModel: ObservableObject, Hashable {
         if socket.agentState == .loadingModel {
             let progress = ModelLoad.real(socket.modelLoadProgress?.progress)
             words = "Loading \(appState.displayName(for: wantedModel?.id ?? session.modelID))"
-                + (progress.map { ", \(Int($0 * 100)) percent" } ?? "")
+                + (progress.map { ", \(Int($0 * 100))%" } ?? "")
         }
         return RunState(
             state: socket.agentState, startedAt: socket.activityStartedAt, workWords: words,

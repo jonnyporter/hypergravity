@@ -111,14 +111,14 @@ struct GitWordsTests {
     @Test @MainActor func namesThePlace() throws {
         #expect(GitWork.place(try git([:])) == "On work")
         #expect(GitWork.place(try git(["is_own_copy": true])) == "On work, in a copy of its own")
-        #expect(GitWork.place(try git(["branch": NSNull()])) == "On no branch")
+        #expect(GitWork.place(try git(["branch": NSNull()])) == "No branch")
     }
 
     @Test func saysWhatPuttingBackDoes() {
         func words(_ back: Int, _ removed: Int) -> String {
             Restore(files: (0..<back).map { .init(path: "b\($0)", change: "back") } + (0..<removed).map { .init(path: "r\($0)", change: "removed") }).words
         }
-        #expect(words(0, 0) == "The files are as they were then. There is nothing to put back.")
+        #expect(words(0, 0) == "Files already match that point. Nothing to restore.")
         #expect(words(1, 0) == "Puts 1 file back.")
         #expect(words(0, 2) == "Removes 2 files that were not there yet.")
         #expect(words(3, 1) == "Puts 3 files back and removes 1 that was not there yet.")

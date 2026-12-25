@@ -408,7 +408,7 @@ struct PlanProgressTests {
 
         #expect(progress.position == 5)
         #expect(progress.count == "5 of 5")
-        #expect(progress.title == "The plan is done")
+        #expect(progress.title == "Plan done")
     }
 
     @Test func finishedPlanWithAFailedStepNotesNotEverythingWorked() throws {
@@ -421,7 +421,7 @@ struct PlanProgressTests {
 
         #expect(progress.position == 2)
         #expect(progress.count == "2 of 2")
-        #expect(progress.title == "The plan is over, not everything worked")
+        #expect(progress.title == "Plan failed to complete")
     }
 
     @Test func focusWithoutStepsUsesTheFocusAndHasNoCount() throws {

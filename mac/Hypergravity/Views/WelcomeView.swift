@@ -15,12 +15,12 @@ struct WelcomeView: View {
         HStack(spacing: 52) {
             PhoneInOrbit().frame(width: 330, height: 330)
             VStack(alignment: .leading, spacing: 0) {
-                Text("Made to be used with your phone")
+                Text("Work from your phone")
                     .type(TypeStyle(face: .serif, size: 42, lineHeight: 1.08, tracking: -0.84))
                     .foregroundStyle(HG.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text("This Mac does the work. From your phone you tell it what to do, follow it and approve what it wants to change. Your phone finds it only while Hypergravity is open here.")
+                Text("This Mac runs the sessions. From your phone, start work, follow progress, and approve changes. Your phone can connect only while Hypergravity is open on this Mac.")
                     .type(.macBody)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -39,7 +39,7 @@ struct WelcomeView: View {
                     }
                 }
                 .padding(.top, 20)
-                Text("Both switches are in the settings too.")
+                Text("You can change both in Settings.")
                     .type(.macNote)
                     .foregroundStyle(HG.dim)
                     .padding(.top, 12)

@@ -172,7 +172,7 @@ async def test_the_limit_of_turns_is_named(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(agent_module, "MAX_TOOL_TURNS", 3)
     status, run = await _run(tmp_path, ScriptedModel([_looks(1)]))
     assert (run["outcome"], run["detail"]) == ("turn_limit", "3")
-    assert status["detail"] == "Reached maximum tool turns"
+    assert status["detail"] == "Reached the turn limit"
 
 
 
@@ -436,9 +436,9 @@ async def test_an_error_without_words_still_says_what_happened(tmp_path: Path) -
     stored = await db.get_session(session_id)
     assert stored is not None and stored.last_run is not None
     assert stored.last_run.outcome == "error"
-    assert stored.last_run.detail == "LM Studio took too long to answer."
+    assert stored.last_run.detail == "LM Studio timed out. Try again."
     errors = [e["message"] for e in listener.events if e["type"] == "error"]
-    assert errors == ["LM Studio took too long to answer."]
+    assert errors == ["LM Studio timed out. Try again."]
 
 
 class SlowStudio:

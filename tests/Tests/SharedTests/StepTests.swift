@@ -191,8 +191,8 @@ struct StepWordsTests {
         let noCommand = makeTool(name: "run_command", status: .rejected)
         let noPath = makeTool(name: "edit_file", status: .rejected)
 
-        #expect(StepWords.describe(noCommand).plain == "You said no to a command")
-        #expect(StepWords.describe(noPath).plain == "You said no to a change")
+        #expect(StepWords.describe(noCommand).plain == "Denied a command")
+        #expect(StepWords.describe(noPath).plain == "Denied change")
     }
 
     @Test func aZeroInFrontDoesNotHideTheRealNumber() {

@@ -385,7 +385,7 @@ def agy() -> None:
             return {"code": -32000, "message": "Authentication required"}
         if method in ("session/new", "session/resume"):
             if params.get("sessionId") == "forgotten":
-                return {"code": -32002, "message": "Session not found"}
+                return {"code": -32002, "message": "Session not found."}
             modes = [{"id": id} for id in ("default", "accept-edits", "auto", "plan")]
             choices = {} if "models" in gone else {"configOptions": options()}
             return {"sessionId": session, "modes": {"availableModes": modes}, **choices}
@@ -412,7 +412,7 @@ def agy() -> None:
             choices = [
                 {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
                 {"optionId": "always", "name": "Always", "kind": "allow_always"},
-                {"optionId": "no", "name": "Reject", "kind": "reject_once"},
+                {"optionId": "no", "name": "Deny", "kind": "reject_once"},
             ]
             said = line.ask(
                 "session/request_permission", sessionId=session, toolCall=call, options=choices

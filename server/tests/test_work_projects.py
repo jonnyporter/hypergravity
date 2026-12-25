@@ -143,9 +143,9 @@ async def test_what_is_chosen(office: Office) -> None:  # noqa: F811
     npm = next(check for check in before.checks if check.command == "npm test")
     assert not any(check.is_chosen for check in before.checks)
 
-    change = ProjectChange(checks=[npm.id, WrittenCheck(command="true", name="Nothing")], no_longer_allowed=["ls", "rm"])
+    change = ProjectChange(checks=[npm.id, WrittenCheck(command="true", name="None")], no_longer_allowed=["ls", "rm"])
     after = await projects.change(path, change)
-    assert {check.name for check in after.checks if check.is_chosen} == {npm.name, "Nothing"} and after.always_allowed == ["npm test"]
+    assert {check.name for check in after.checks if check.is_chosen} == {npm.name, "None"} and after.always_allowed == ["npm test"]
     # A session in a copy has the same ones.
     listed = (await office.keeper.checker.listed(session)).checks
     assert {check.id for check in listed if check.is_chosen} == {check.id for check in after.checks if check.is_chosen}

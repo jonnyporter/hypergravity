@@ -21,8 +21,8 @@ struct WorkerChoice: View {
                 }
                 if worker?.takesEffort(agents: app.agents) ?? true {
                     VStack(alignment: .leading, spacing: 8) {
-                        MacLabel("How long it thinks")
-                        SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
+                        MacLabel("Thinking effort")
+                        SegmentRow(label: "Thinking effort", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
                     }
                 }
                 // The other agents look after their own memory.
@@ -49,13 +49,13 @@ private struct WorkerList: View {
         VStack(alignment: .leading, spacing: 10) {
             if !app.agents.isEmpty {
                 SegmentRow(
-                    label: "Who works",
+                    label: "Agent",
                     options: [Worker.local] + app.agents.map(\.id),
                     selection: Binding(get: { place }, set: { shown = $0 })
                 ) { id in id == Worker.local ? "This Mac" : AgentInfo.name(of: id, in: app.agents) }
             }
             if isWorking, place != worker?.agentID {
-                Text("Another agent can take over once the work that is under way has ended.")
+                Text("You can switch agents after this work finishes.")
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -75,7 +75,7 @@ private struct WorkerList: View {
     @ViewBuilder
     private var local: some View {
         if app.models.isEmpty {
-            Text("LM Studio has no models here yet.").type(.macRow).foregroundStyle(HG.muted)
+            Text("No models on this Mac. Download one or add a model folder.").type(.macRow).foregroundStyle(HG.muted)
         } else {
             ScrollView {
                 VStack(spacing: 0) {
@@ -83,7 +83,7 @@ private struct WorkerList: View {
                         MacChoiceRow(
                             title: model.displayName,
                             note: !model.loaded ? model.fitText
-                                : app.memory?.isModelMostlyOnDisk == true ? "Loaded, but the first answer takes longer" : "Loaded, ready at once",
+                                : app.memory?.isModelMostlyOnDisk == true ? "Loaded, first reply takes longer" : "Loaded, ready now",
                             isOn: worker?.isLocal == true && model.id == worker?.modelID,
                             trailing: model.sizeText,
                             hasRule: model.id != app.models.first?.id
@@ -129,7 +129,7 @@ private struct AgentModels: View {
                     ForEach(agent.models) { model in
                         MacChoiceRow(
                             title: model.name,
-                            note: model.id == agent.defaultModel && model.id != Worker.anyModel ? "Its first choice" : nil,
+                            note: model.id == agent.defaultModel && model.id != Worker.anyModel ? "Default" : nil,
                             isOn: worker.map { agent.uses(model, for: $0) } ?? false,
                             hasRule: model.id != agent.models.first?.id
                         ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }

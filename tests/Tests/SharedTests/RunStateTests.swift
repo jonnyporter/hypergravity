@@ -76,7 +76,7 @@ struct RunStateTests {
             Issue.record("Expected an ending")
             return
         }
-        #expect(ending.short == "you stopped it")
+        #expect(ending.short == "stopped by you")
     }
 
     @Test func anOpenSessionThatStandsStillNeverLooksBusy() {

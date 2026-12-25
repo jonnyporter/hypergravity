@@ -58,7 +58,7 @@ struct AutoSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        BottomSheet(title: "Let it work alone?") {
+        BottomSheet(title: "Turn on Auto?") {
             SheetText(sandbox.autoNotice)
             Text(folder.map(PathWords.short) ?? "The folder you choose")
                 .type(.mono)

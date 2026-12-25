@@ -202,7 +202,7 @@ class Codex:
                 self._note_usage(usage_of(params.get("rateLimits") or {}))
             case "error":
                 if params.get("willRetry"):
-                    await turn.status("thinking", "Trying again")
+                    await turn.status("thinking", "Retrying")
             case "turn/completed":
                 self._complete(params.get("turn") or {})
 
@@ -372,7 +372,7 @@ def _in_words(problem: str) -> str:
     low = problem.lower()
     if "401" in low or "not logged in" in low or "unauthorized" in low or "sign in again" in low:
         return sign_in_first("Codex")
-    return problem[:500] or "Codex reported an error without a description."
+    return problem[:500] or "Codex reported an error without details."
 
 
 def usage_of(limits: dict[str, Any]) -> list[dict[str, Any]]:

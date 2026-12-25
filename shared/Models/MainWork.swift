@@ -145,11 +145,15 @@ struct MainWords: Equatable, Sendable {
         }
     }
 
-    /// The Mac says "Not in main yet: open changes in router.ts" in one line. Below a title
+    /// The Mac says "Not merged into main, uncommitted changes in router.ts" in one line. Below a title
     /// that says the first half already, only the second is worth reading.
     static func reason(_ line: String, after title: String) -> String {
-        guard let colon = line.range(of: ": "), line[..<colon.lowerBound].withoutMarks.caseInsensitiveCompare(title) == .orderedSame else { return line }
-        let rest = line[colon.upperBound...]
+        // Older Macs put a colon there.
+        let cut = [", ", ": "].compactMap { line.range(of: $0) }.first {
+            line[..<$0.lowerBound].withoutMarks.caseInsensitiveCompare(title) == .orderedSame
+        }
+        guard let cut else { return line }
+        let rest = line[cut.upperBound...]
         return rest.prefix(1).uppercased() + rest.dropFirst() + (rest.hasSuffix(".") || rest.hasSuffix("…") ? "" : ".")
     }
 }

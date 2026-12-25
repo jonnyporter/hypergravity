@@ -29,7 +29,7 @@ struct ConnectionScreen: View {
                     link(config?.macName ?? "Your Mac", pairedText, to: .pairAgain)
                     link("Address and keys", address, to: .byHand)
                     link("Colors", "Accent, black hole, changed lines", to: .colors)
-                    link("Support Hypergravity", "Leave a tip, once", to: .tip)
+                    link("Support Hypergravity", "One-time tip", to: .tip)
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {
@@ -50,7 +50,7 @@ struct ConnectionScreen: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This phone forgets the Mac and its keys. Your sessions stay on the Mac.")
+            Text("This device forgets this Mac and its keys. Your sessions stay on the Mac.")
         }
     }
 
@@ -61,12 +61,12 @@ struct ConnectionScreen: View {
         let hasLAN = config?.normalizedLANURL.isEmpty == false
         let hasRelay = config?.hasValidWormhole == true
         RouteRow(
-            title: "At home", note: "Straight to the Mac on your Wi-Fi",
+            title: "At home", note: "Direct connection on your Wi-Fi",
             state: state(.lan, isSetUp: hasLAN, isReady: true), isInUse: isInUse(.lan)
         )
         if config?.normalizedTailscaleURL?.isEmpty == false {
             RouteRow(
-                title: "Over Tailscale", note: "Straight to the Mac on your own network",
+                title: "Tailscale", note: "Direct connection on your private network",
                 state: state(.tailscale, isSetUp: true, isReady: true), isInUse: isInUse(.tailscale)
             )
         }
@@ -74,13 +74,13 @@ struct ConnectionScreen: View {
         RouteRow(
             title: "Away from home",
             note: hasRelay && !macIsOnRelay
-                ? "The Mac has no connection to the relay"
-                : "Through the relay, encrypted from end to end",
+                ? "Mac isn’t connected to the relay"
+                : "End-to-end encrypted through the relay",
             state: state(.wormhole, isSetUp: hasRelay, isReady: macIsOnRelay), isInUse: isInUse(.wormhole)
         )
         Text(hasRelay
-            ? "It switches between \(config?.normalizedTailscaleURL?.isEmpty == false ? "them" : "the two") by itself. The relay only passes sealed messages on. It can't read them."
-            : "To use it away from home, pair again while Hypergravity on your Mac is connected to the relay.")
+            ? "Hypergravity switches between \(config?.normalizedTailscaleURL?.isEmpty == false ? "routes" : "both") automatically. The relay forwards encrypted messages and can’t read them."
+            : "To connect away from home, pair again while Hypergravity on your Mac is connected to the relay.")
             .type(.label)
             .foregroundStyle(HG.muted)
             .fixedSize(horizontal: false, vertical: true)
@@ -102,9 +102,9 @@ struct ConnectionScreen: View {
         guard appState.isConnected else { return appState.connectionIssue == nil ? "Connecting" : "Not connected" }
         let way: String
         switch route {
-        case .lan: way = "Your Wi-Fi"
+        case .lan: way = "Wi-Fi"
         case .tailscale: way = "Tailscale"
-        case .wormhole: way = "The relay"
+        case .wormhole: way = "Relay"
         }
         return milliseconds.map { "\(way), \($0) ms" } ?? way
     }
@@ -131,7 +131,7 @@ struct ConnectionScreen: View {
     /// The address without what goes without saying.
     private var address: String {
         let url = [config?.normalizedLANURL, config?.normalizedTailscaleURL].compactMap { $0 }.first { !$0.isEmpty }
-        guard let url else { return "Only through the relay" }
+        guard let url else { return "Relay only" }
         return url.hasPrefix("http://") ? String(url.dropFirst(7)) : url
     }
 

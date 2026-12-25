@@ -230,7 +230,7 @@ final class AppState: ObservableObject {
             return
         }
         guard let parsed = ConnectionConfig.parsePairingURI(url.absoluteString) else {
-            lastError = "That link does not pair a Mac. Copy it again from Hypergravity on your Mac."
+            lastError = "This isn’t a pairing link. Copy it again from Hypergravity on your Mac."
             return
         }
 
@@ -274,14 +274,14 @@ final class AppState: ObservableObject {
         switch apiError {
         case .networkError:
             if network?.isOnline == false {
-                return "This phone is offline. Connect it to the same Wi-Fi as your Mac and try again."
+                return "Offline. Connect to the same Wi-Fi as your Mac and try again."
             }
             if network?.hasLocalLink == false {
-                return "Your Mac did not answer. Away from its Wi-Fi you need the code that also carries the relay. Scan the one Hypergravity shows on your Mac."
+                return "Your Mac didn’t respond. Away from its Wi-Fi, you need a pairing code that includes the relay. Scan the code in Hypergravity on your Mac."
             }
-            return "Nothing answered there. Check that Hypergravity is open on your Mac, that both are on the same Wi-Fi, and that Hypergravity may use the local network in Settings."
+            return "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is enabled in Settings."
         case .unauthorized:
-            return "Your Mac answered but did not accept the key. Scan a new code."
+            return "Your Mac rejected the key. Scan a new code."
         default:
             return apiError.localizedDescription
         }
@@ -310,7 +310,7 @@ final class AppState: ObservableObject {
             }
             if let verifiedServerID = health.serverID {
                 if let expectedID = updated.serverID, expectedID != verifiedServerID {
-                    throw APIError.untrustedServer("Server identity mismatch during pairing.")
+                    throw APIError.untrustedServer("Couldn’t verify your Mac, so your key wasn’t sent. Scan a new pairing code.")
                 }
                 updated.serverID = verifiedServerID
             }
@@ -327,7 +327,7 @@ final class AppState: ObservableObject {
 
             if let statusServerID = fetchedStatus.serverID {
                 if let expectedID = updated.serverID, expectedID != statusServerID {
-                    throw APIError.untrustedServer("Status response server identity does not match health check.")
+                    throw APIError.untrustedServer("Couldn’t verify your Mac during pairing, so nothing was saved. Scan a new pairing code.")
                 }
                 updated.serverID = statusServerID
             }
@@ -481,7 +481,7 @@ final class AppState: ObservableObject {
                 if let expectedID = self.connectionConfig?.serverID,
                    let statusID = status.serverID,
                    expectedID != statusID {
-                    throw APIError.untrustedServer("Connected Mac identity changed unexpectedly.")
+                    throw APIError.untrustedServer("Your Mac’s identity changed unexpectedly.")
                 }
 
                 self.serverStatus = status
@@ -731,9 +731,9 @@ final class AppState: ObservableObject {
             _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
         } catch let error as APIError where error.statusCode == 409 {
             await settle(approval)
-            return "That was already answered. Nothing was sent."
+            return "Already answered. Nothing changed."
         } catch {
-            return message(for: error) ?? "Your answer did not reach your Mac."
+            return message(for: error) ?? "Couldn’t send your decision. Try again."
         }
         await settle(approval)
         return nil
@@ -766,7 +766,7 @@ final class AppState: ObservableObject {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 // A load that is stopped ends with an error as well.
-                self.finishLoading(self.isStoppingLoad ? .stopped : .failed(self.message(for: error) ?? "The model did not load."))
+                self.finishLoading(self.isStoppingLoad ? .stopped : .failed(self.message(for: error) ?? "Model failed to load."))
                 // Whatever was loaded before is gone now.
                 await self.refreshModelsAndStatus()
             }

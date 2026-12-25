@@ -25,9 +25,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         #if !HG_TESTING
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        let approve = UNNotificationAction(identifier: Action.approve, title: "Approve")
-        let reject = UNNotificationAction(identifier: Action.reject, title: "Reject", options: .destructive)
-        let look = UNNotificationAction(identifier: Action.look, title: "Look at it", options: .foreground)
+        let approve = UNNotificationAction(identifier: Action.approve, title: "Allow")
+        let reject = UNNotificationAction(identifier: Action.reject, title: "Deny", options: .destructive)
+        let look = UNNotificationAction(identifier: Action.look, title: "Review", options: .foreground)
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Category.command, actions: [approve, reject], intentIdentifiers: []),
             UNNotificationCategory(identifier: Category.look, actions: [look, reject], intentIdentifiers: []),
@@ -53,7 +53,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             case let .done(session) where preferences.tellsDone && !isSeen(session):
                 send("done-\(session.id)", session, Self.words(session), Category.plain, hasSound: false)
             case let .cutOff(session) where preferences.tellsWaiting && !isSeen(session):
-                send("done-\(session.id)", session, "It was cut off before it was done.", Category.plain, hasSound: true)
+                send("done-\(session.id)", session, "Interrupted before finishing.", Category.plain, hasSound: true)
             default: break
             }
         }
@@ -61,7 +61,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// It stops for more than one reason, and only one of them is being done.
     private static func words(_ session: SessionSummary) -> String {
-        guard case let .ended(ending) = RunState(session: session), ending.offersToGoOn else { return "It is done." }
+        guard case let .ended(ending) = RunState(session: session), ending.offersToGoOn else { return "Done." }
         return [ending.title, ending.detail].compactMap { $0 }.joined(separator: ". ") + "."
     }
 

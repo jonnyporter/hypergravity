@@ -84,7 +84,7 @@ async def test_a_model_from_the_first_look_to_the_trash(
     assert "hyg get maker/small-GGUF" in await hyg("get", "small")
     assert await hyg("downloads") == "Nothing is being downloaded.\n"
     assert await hyg("get", "https://huggingface.co/maker/small-GGUF") == "Small is on this Mac.\n"
-    assert "already here" in await hyg("get", "small")
+    assert "on this Mac" in await hyg("get", "small")
     assert "Small" in await hyg("models") and "Small" in await hyg("downloads")
     went: list[Path] = []
     monkeypatch.setattr(getting, "move_to_trash", lambda path: went.append(path) or True)

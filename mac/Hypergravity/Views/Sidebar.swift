@@ -92,7 +92,7 @@ struct Sidebar: View {
     private var foot: some View {
         HStack {
             Button("Search") { window.isSearching = true }
-                .help("Search and go to a session (\(AppCommand.search.keys))")
+                .help("Search and open a session (\(AppCommand.search.keys))")
             Spacer(minLength: 8)
             PhoneButton()
         }
@@ -200,21 +200,21 @@ struct MacSentence {
     private static func read(_ app: AppModel) -> (title: String, note: String, short: String?) {
         let free = app.memory.map { "\(MemoryWords.number($0.free)) of \(MemoryWords.gigabytes($0.total)) memory free." }
         if let loading = app.loading {
-            return (app.modelName(loading.modelID), "Loading, \(Int((loading.progress * 100).rounded())) percent.", nil)
+            return (app.modelName(loading.modelID), "Loading, \(Int((loading.progress * 100).rounded()))%", nil)
         }
         if let notice = HelperNotice(app.supervisor.state) { return ("Not running", notice.title + ".", nil) }
         switch app.modelServer {
-        case .unknown: return (app.isConnected ? "Looking for models" : "Starting", "", nil)
-        case .notInstalled: return ("LM Studio is missing", "It runs the models on this Mac.", nil)
-        case .closed: return ("LM Studio is closed", "It runs the models on this Mac.", nil)
-        case let .farAway(host): return ("No models", "LM Studio on \(host) does not answer.", nil)
-        case .noModels: return ("No models yet", free ?? "", nil)
-        case .noneLoaded: return ("No model loaded", free ?? "One is loaded when you send a message.", nil)
+        case .unknown: return (app.isConnected ? "Checking for models" : "Starting", "", nil)
+        case .notInstalled: return ("LM Studio not installed", "Needed for models on this Mac.", nil)
+        case .closed: return ("LM Studio isn’t open", "Open it to run models on this Mac.", nil)
+        case let .farAway(host): return ("No models", "LM Studio on \(host) is not responding.", nil)
+        case .noModels: return ("No models", free ?? "", nil)
+        case .noneLoaded: return ("No model loaded", free ?? "A model loads when you send a message.", nil)
         case .ready:
             let name = app.loadedModel?.displayName ?? app.status?.loadedModels.first.map(app.modelName) ?? "Ready"
             // In a line this short only the fact. The page says how much and why.
             let isOnDisk = app.memory?.isModelMostlyOnDisk == true
-            let loaded = isOnDisk ? "Loaded, mostly on the disk now." : "Loaded."
+            let loaded = isOnDisk ? "Loaded, mostly moved to disk." : "Loaded."
             let note = [loaded, free].compactMap { $0 }.joined(separator: " ")
             return (name, note, isOnDisk ? note : free ?? loaded)
         }
@@ -303,10 +303,10 @@ struct SessionMenu: View {
     let session: SessionSummary
 
     var body: some View {
-        Button("Open in Its Own Window") { Desk.shared.openAlone(session.id) }
+        Button("Open in separate window") { Desk.shared.openAlone(session.id) }
         Divider()
-        Button("Show Folder in Finder") { Outside.showInFinder(session.workspacePath) }
-        Button("Open Terminal in Folder") { Outside.openTerminal(in: session.workspacePath) }
+        Button("Show folder in Finder") { Outside.showInFinder(session.workspacePath) }
+        Button("Open Terminal in folder") { Outside.openTerminal(in: session.workspacePath) }
         Divider()
         Button("Rename…") { window.ask = .rename(session.id) }
         Button("Delete…") { window.ask = .delete(session.id) }

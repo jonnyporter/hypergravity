@@ -207,7 +207,7 @@ async def test_it_loads_with_progress_and_answers(run: Any) -> None:
     assert engine.alive and engine.memory_bytes() > 10**6
     events = await ask(engine, "x" * 3161)
     assert [e.kind for e in events] == ["reading", "reading", "content_delta", "speed", "done"]
-    assert events[1].figures == {"progress": 0.5, "tokens": 400, "total": 800, "seconds_left": 2.0}
+    assert events[1].figures == {"progress": 0.5, "": 400, "total": 800, "seconds_left": 2.0}
     assert events[3].figures == {
         "kept": 0, "read": 800, "read_seconds": 4.0, "written": 20, "write_seconds": 1.0, "guessed": 3,
     }

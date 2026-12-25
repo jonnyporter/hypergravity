@@ -139,19 +139,19 @@ _DRAFT_PATH_RE = re.compile(r'"path"\s*:\s*"((?:[^"\\]|\\.)+)"')
 def in_words(exc: BaseException) -> str:
     """What went wrong, never empty. Many network errors come without a text of their own."""
     if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
-        return "LM Studio could not be reached. Is its server running?"
+        return "Couldn’t reach LM Studio. Check that it’s running."
     if isinstance(exc, httpx.TimeoutException | TimeoutError) and not str(exc).strip():
-        return "LM Studio took too long to answer."
+        return "LM Studio timed out. Try again."
     if isinstance(exc, httpx.ReadError | httpx.RemoteProtocolError):
-        return "LM Studio ended the answer in the middle."
-    return str(exc).strip() or f"An error without a description ({type(exc).__name__})."
+        return "LM Studio disconnected mid-response. Try again."
+    return str(exc).strip() or f"Unexpected error ({type(exc).__name__})."
 
 
 def draft_words(tool: str, arguments: str, silent_for: float = 0.0) -> str:
     """What it is writing, from a tool call that is not finished yet."""
     if silent_for >= DRAFT_SILENT_AFTER and not arguments.strip():
         what = {"run_command": "a command", "write_file": "a file", "edit_file": "a change"}
-        return f"Writing {what.get(tool, 'the next step')}. LM Studio sends it when it is done"
+        return f"Writing {what.get(tool, 'the next step')}, LM Studio sends it when done"
     found = _DRAFT_PATH_RE.search(arguments)
     name = found.group(1).rsplit("/", 1)[-1] if found else ""
     if tool == "run_command":
@@ -820,21 +820,21 @@ class AgentRunner:
         expected_session_id: str | None = None,
     ) -> ResolveOutcome:
         if decision not in ("approve", "reject", "approve_session", "approve_always"):
-            return ResolveOutcome("invalid", f"Invalid approval decision: {decision}")
+            return ResolveOutcome("invalid", f"Invalid approval decision: {decision}.")
 
         record = await self.db.get_approval(approval_id)
         if record is None:
-            return ResolveOutcome("not_found", f"Approval not found: {approval_id}")
+            return ResolveOutcome("not_found", f"Approval not found: {approval_id}.")
         # It is only ever offered for commands.
         always = record["command"] if record["tool_name"] == "run_command" else None
         if decision == "approve_always" and (not always or self.keeper is None):
-            return ResolveOutcome("invalid", "Only a command can be allowed for good.")
+            return ResolveOutcome("invalid", "Only commands can be allowed permanently.")
 
         session_id = str(record["session_id"])
         if expected_session_id is not None and session_id != expected_session_id:
             return ResolveOutcome(
                 "conflict",
-                "Approval does not belong to this session.",
+                "Approval doesn’t belong to this session.",
             )
 
         rt = self._rt(session_id)
@@ -847,21 +847,21 @@ class AgentRunner:
             ):
                 return ResolveOutcome(
                     "conflict",
-                    f"Approval {approval_id} is no longer pending or active.",
+                    f"Approval {approval_id} is no longer waiting.",
                 )
 
             won = await self.db.claim_approval(approval_id, session_id, decision)
             if not won:
                 return ResolveOutcome(
                     "conflict",
-                    f"Approval {approval_id} was already resolved or cancelled.",
+                    f"Approval {approval_id} was already decided or canceled.",
                 )
 
             delivered = self.approvals.resolve_future(approval_id, decision)
             if not delivered:
                 return ResolveOutcome(
                     "conflict",
-                    f"Approval {approval_id} waiter is no longer active.",
+                    f"Approval {approval_id} is no longer waiting.",
                 )
 
             # It is only ever offered for changes of files.
@@ -885,18 +885,18 @@ class AgentRunner:
     ) -> ResolveOutcome:
         record = await self.db.get_question(question_id)
         if record is None:
-            return ResolveOutcome("not_found", f"Question not found: {question_id}")
+            return ResolveOutcome("not_found", f"Question not found: {question_id}.")
 
         session_id = str(record["session_id"])
         if expected_session_id is not None and session_id != expected_session_id:
             return ResolveOutcome(
                 "conflict",
-                "Question does not belong to this session.",
+                "Question doesn’t belong to this session.",
             )
 
         cleaned = answer.strip()
         if not cleaned:
-            return ResolveOutcome("invalid", "Answer must not be empty.")
+            return ResolveOutcome("invalid", "Answer can’t be empty.")
 
         allow_custom = bool(record["allow_custom"])
         try:
@@ -906,7 +906,7 @@ class AgentRunner:
         if not allow_custom and cleaned not in options:
             return ResolveOutcome(
                 "invalid",
-                "Answer must match one of the provided options.",
+                "Choose one of the listed options.",
             )
 
         rt = self._rt(session_id)
@@ -919,21 +919,21 @@ class AgentRunner:
             ):
                 return ResolveOutcome(
                     "conflict",
-                    f"Question {question_id} is no longer pending or active.",
+                    f"Question {question_id} is no longer waiting.",
                 )
 
             won = await self.db.claim_question(question_id, session_id, cleaned)
             if not won:
                 return ResolveOutcome(
                     "conflict",
-                    f"Question {question_id} was already answered or cancelled.",
+                    f"Question {question_id} was already answered or canceled.",
                 )
 
             delivered = self.questions.resolve_future(question_id, cleaned)
             if not delivered:
                 return ResolveOutcome(
                     "conflict",
-                    f"Question {question_id} waiter is no longer active.",
+                    f"Question {question_id} is no longer waiting.",
                 )
 
         return ResolveOutcome("ok")
@@ -947,7 +947,7 @@ class AgentRunner:
         session = await self.db.get_session(session_id)
         if session is None:
             await self.broadcaster.broadcast(
-                session_id, {"type": "error", "message": "Session not found"}
+                session_id, {"type": "error", "message": "Session not found."}
             )
             return
 
@@ -959,7 +959,7 @@ class AgentRunner:
         except Exception as exc:
             await self.broadcaster.broadcast(
                 session_id,
-                {"type": "error", "message": f"Invalid load_model request: {exc}"},
+                {"type": "error", "message": f"Couldn’t load the model: {exc}"},
             )
             return
 
@@ -1033,7 +1033,7 @@ class AgentRunner:
         session = await self.db.get_session(session_id)
         if session is None:
             await self.broadcaster.broadcast(
-                session_id, {"type": "error", "message": "Session not found"}
+                session_id, {"type": "error", "message": "Session not found."}
             )
             return
 
@@ -1042,7 +1042,7 @@ class AgentRunner:
         if not cleaned and not cleaned_images:
             await self.broadcaster.broadcast(
                 session_id,
-                {"type": "error", "message": "Steering message must not be empty."},
+                {"type": "error", "message": "Message can’t be empty."},
             )
             return
 
@@ -1058,7 +1058,7 @@ class AgentRunner:
                     session_id,
                     {
                         "type": "error",
-                        "message": "Session is currently stopping; please retry shortly.",
+                        "message": "Session is stopping. Try again in a moment.",
                     },
                 )
                 return
@@ -1196,7 +1196,7 @@ class AgentRunner:
                     session_id,
                     {
                         "type": "error",
-                        "message": "Session is currently stopping; please retry shortly.",
+                        "message": "Session is stopping. Try again in a moment.",
                     },
                 )
                 return
@@ -1207,7 +1207,7 @@ class AgentRunner:
                     session_id,
                     {
                         "type": "error",
-                        "message": "A response is already being generated for this session. Use steer to queue or interrupt.",
+                        "message": "This session is already working. Queue a message or interrupt the session.",
                     },
                 )
                 return
@@ -1228,7 +1228,7 @@ class AgentRunner:
                         rt.active_state = "idle"
                         rt.active_started_at = None
                 await self.broadcaster.broadcast(
-                    session_id, {"type": "error", "message": "Session not found"}
+                    session_id, {"type": "error", "message": "Session not found."}
                 )
                 return
             if self.keeper is not None:
@@ -1909,7 +1909,7 @@ class AgentRunner:
                             session_id,
                             {
                                 "type": "error",
-                                "message": "Reached maximum tool turns; queued steering update could not be applied.",
+                                "message": "Reached the turn limit. Your queued message wasn’t sent.",
                             },
                         )
                     await self.broadcaster.broadcast(
@@ -1917,7 +1917,7 @@ class AgentRunner:
                         {
                             "type": "status",
                             "state": "idle",
-                            "detail": "Reached maximum tool turns",
+                            "detail": "Reached the turn limit",
                             "started_at": None,
                             "last_run": last_run,
                         },

@@ -36,7 +36,7 @@ async def test_checks_run_by_themselves_after_a_change(office: Office) -> None:
     await office.writes(session)
     work = await _checked(office, session)
     assert (work.state, work.why, work.line) == ("ready", "checked", words.and_no_clash(words.checks_passed(3)))
-    assert work.checks is not None and (work.checks.state, work.checks.passed, work.checks.where) == ("passed", 3, "copy")
+    assert work.checks is not None and (work.checks.state, work.checks.Passed, work.checks.where) == ("passed", 3, "copy")
     assert not work.seen and work.next is not None and work.next.do == "land"
     # On the way there it never looked finished.
     await office.heard("checked")
@@ -69,7 +69,7 @@ async def test_a_failed_check_never_looks_ready(office: Office) -> None:
     await office.heard("checks_failed")
     # It is kept, for a helper that starts again.
     facts = office.keeper.facts_of(session.id)
-    assert facts is not None and sorted(result.state for result in facts.results) == ["failed", "passed"]
+    assert facts is not None and sorted(result.state for result in facts.results) == ["failed", "Passed"]
 
     office.desk.seen.events.clear()
     await office.do(session, "fix_checks", why="checks_failed")
@@ -188,7 +188,7 @@ async def test_checks_wait_for_each_other(office: Office) -> None:
     for session in sessions:
         await _checked(office, session)
         facts = office.keeper.facts_of(session.id)
-        assert facts is not None and [result.state for result in facts.results] == ["passed"]
+        assert facts is not None and [result.state for result in facts.results] == ["Passed"]
 
 
 @needs_engine
@@ -213,7 +213,7 @@ def test_the_routes(tmp_path: Path, client: TestClient) -> None:  # noqa: F811
         assert time.monotonic() < end
         time.sleep(0.05)
     results = {check["name"]: check["result"] for check in answer["checks"]}
-    assert (results["make test"]["state"], results["make test"]["passed"], results["make test"]["is_old"]) == ("passed", 2, False)
+    assert (results["make test"]["state"], results["make test"]["Passed"], results["make test"]["is_old"]) == ("Passed", 2, False)
     assert "2 passed" in results["make test"]["output"] and results["make test"]["at"]
     assert (results["Lint"]["state"], results["Lint"]["line"]) == ("failed", words.check_failed("Lint", 0))
     assert client.delete(checks).status_code == 200

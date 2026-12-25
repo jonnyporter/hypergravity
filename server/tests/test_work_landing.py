@@ -108,7 +108,7 @@ async def test_takes_in_what_is_new_and_checks_again(office: Office) -> None:
     assert work.next is not None and work.next.do == "check"
     office.desk.seen.events.clear()
     work = await lands(office, session)
-    assert (work.why, work.checks and work.checks.state) == ("in_main", "passed"), work
+    assert (work.why, work.checks and work.checks.state) == ("in_main", "Passed"), work
     steps = [event["work"]["landing"] for event in office.desk.seen.events if event["type"] == "work_updated"]
     assert "check" in {step["step"] for step in steps if step}
     lines = (office.repo / "a.txt").read_text().splitlines()

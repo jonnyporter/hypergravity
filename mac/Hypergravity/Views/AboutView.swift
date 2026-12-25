@@ -13,7 +13,7 @@ struct AboutView: View {
                     .frame(height: 190)
                 Text("Hypergravity").type(.serifTitle).foregroundStyle(HG.ink)
                 Text("Version \(Self.version)").type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)
-                Text("Runs the models on your Mac. Your code stays on your own machines.")
+                Text("Runs agents and models on your Mac. Projects stay on your machines.")
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
                     .multilineTextAlignment(.center)

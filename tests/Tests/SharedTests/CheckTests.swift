@@ -17,7 +17,7 @@ struct CheckTests {
 
     @Test func aListIsReadKindly() throws {
         let list = try Made.decode(CheckList.self, ["checks": [
-            ["id": "1", "name": "pytest", "command": "pytest", "folder": ".", "is_chosen": true, "result": ["state": "old", "passed": 30, "failed": 2]],
+            ["id": "1", "name": "pytest", "command": "pytest", "folder": ".", "is_chosen": true, "result": ["state": "old", "Passed": 30, "failed": 2]],
             ["id": "2", "folder": "web"], ["name": "no id"],
         ]])
         #expect(list.checks.map(\.id) == ["1", "2"])

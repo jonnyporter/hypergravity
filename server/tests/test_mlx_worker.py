@@ -26,7 +26,7 @@ from support.fake_mlx import Chat, Rule, Words
 
 TOOLS = [{
     "type": "function",
-    "function": {"name": "read_file", "description": "Reads", "parameters": {
+    "function": {"name": "read_file", "description": "Reading", "parameters": {
         "type": "object", "properties": {"path": {"type": "string"}},
     }},
 }]
@@ -192,7 +192,7 @@ def test_stopping() -> None:
     events = bench.answer(messages)
     assert events[-1]["why"] == "stopped" and events[-1]["written"] > 5
     bench.brain.each = lambda: None
-    messages += [message_of(events), {"role": "user", "content": "Go on"}]
+    messages += [message_of(events), {"role": "user", "content": "Continue"}]
     assert bench.answer(messages)[-1]["why"] == "stop"
 
 

@@ -26,7 +26,7 @@ struct ApprovalScreen: View {
                 if let onOpenSession {
                     Button("Open", action: onOpenSession)
                         .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-                        .accessibilityLabel("Open the session")
+                        .accessibilityLabel("Open session")
                 }
             }
             if let approval {
@@ -50,7 +50,7 @@ struct ApprovalScreen: View {
                 }
             } else {
                 ScreenPage {
-                    Text("This was already answered.")
+                    Text("Already answered")
                         .type(.headline)
                         .foregroundStyle(HG.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,7 +66,7 @@ struct ApprovalScreen: View {
 
     private var answered: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("This was already answered. Nothing is left to approve here.")
+            Text("Already answered. Nothing left to approve.")
                 .type(.small)
                 .foregroundStyle(HG.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -166,7 +166,7 @@ struct ChatApprovalScreen: View {
                 if await chat.decide(approval, decision) {
                     leave()
                 } else {
-                    problem = chat.socket.lastError ?? "The answer did not arrive. Try again."
+                    problem = chat.socket.lastError ?? "Couldn’t send your decision. Try again."
                     chat.socket.lastError = nil
                 }
             }
@@ -219,7 +219,7 @@ struct QuestionScreen: View {
                 }
             } else {
                 ScreenPage {
-                    Text(hasWaited || shown != nil ? "This was already answered." : "Getting the question")
+                    Text(hasWaited || shown != nil ? "Already answered" : "Loading question")
                         .type(.headline)
                         .foregroundStyle(HG.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -227,7 +227,7 @@ struct QuestionScreen: View {
                         .padding(.top, 12)
                 } bottom: {
                     if hasWaited || shown != nil {
-                        Button("Go to the session", action: leave).buttonStyle(.pill(.outlined))
+                        Button("Back", action: leave).buttonStyle(.pill(.outlined))
                     }
                 }
             }

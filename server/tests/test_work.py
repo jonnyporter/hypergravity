@@ -65,8 +65,8 @@ def facts(state: str = "open", **more: Any) -> Facts:
     )  # fmt: skip
 
 
-def result(check: ChosenCheck, state: str = "passed", **more: Any) -> CheckResult:
-    given = {"seconds": 2.5, "ended_at": "2026-12-25T10:00:00Z", "is_counted": "passed" in more or "failed" in more}
+def result(check: ChosenCheck, state: str = "Passed", **more: Any) -> CheckResult:
+    given = {"seconds": 2.5, "ended_at": "2026-12-25T10:00:00Z", "is_counted": "Passed" in more or "failed" in more}
     return CheckResult(**{"check": check.id, "name": check.name, "state": state, **given, **more})
 
 
@@ -266,7 +266,7 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
     ("clash comes before failed checks", session(), record(facts=facts(clash=["a.py"], results=FAILED)), CHOSEN,
      ("needs_you", "clash", words.main_changed_same_lines("main", ["a.py"]), "fix_clash", ["show_clash"])),
     # One of two is not known for these files, so nobody can say that it is fine.
-    ("not checked yet", session(), record(facts=facts(results=PASSED[:1])), CHOSEN,
+    ("not checked", session(), record(facts=facts(results=PASSED[:1])), CHOSEN,
      ("ready", "unchecked", words.changed_not_checked(4), "check", ["land", "pull_request"])),
     ("not checked yet, on main", session(), record(facts=facts("nothing", branch="main")), CHOSEN,
      ("ready", "unchecked", words.changed_not_checked(4), "check", ["commit"])),
@@ -310,9 +310,9 @@ GIVEN: dict[str, list[Any]] = {
     "check": ["npm run typecheck"], "checks": [1, 1234], "failed": [1, 12], "failure": ["1 is not 2", None],
     "path": ["src/router.ts"], "how": ["marks", "deleted_here", "deleted_there", "whole"],
     "failures": [[words.failed_check("npm test", "", 2, 34, "1 is not 2")]], "others": [0, 2],
-    "passed": [words.checks_passed(34), words.check_passed("npm run typecheck")], "program": ["npm"],
+    "Passed": [words.checks_passed(34), words.check_passed("npm run typecheck")], "program": ["npm"],
     "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)], "branch": ["main", "develop"],
-    "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinks"],
+    "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinking"],
     "file": ["importer.py", None], "files": [1, 1234], "folder": ["website", None], "is_more": [False],
     "left": [71], "lines": [0, 1, 12_345], "name": ["Claude Code", "Antigravity"], "number": [3], "of": [12], "one": ["dist"],
     "other": ["Codex"], "page": ["example.com/plums", None], "paths": [["router.ts"], ["router.ts", "b", "c"]],
@@ -407,9 +407,9 @@ def test_what_the_checks_say() -> None:
         return work.checks.model_dump(exclude_defaults=True)
 
     ended = "2026-12-25T10:00:00Z"
-    assert checks(PASSED) == {"state": "passed", "passed": 35, "seconds": 5.0, "at": ended, "where": "copy"}
+    assert checks(PASSED) == {"state": "Passed", "Passed": 35, "seconds": 5.0, "at": ended, "where": "copy"}
     assert checks(FAILED) == {
-        "state": "failed", "name": "pytest", "passed": 33, "failed": 2, "seconds": 5.0, "at": ended,
+        "state": "failed", "name": "pytest", "Passed": 33, "failed": 2, "seconds": 5.0, "at": ended,
         "first_failure": "test_a", "where": "copy",
     }  # fmt: skip
     # One that ran in the folder itself says less than one that had a copy.
@@ -417,7 +417,7 @@ def test_what_the_checks_say() -> None:
     # What is known already counts while the rest runs.
     run = Checking([BUILD], at="2026-12-25T10:01:00Z")
     assert checks(FAILED[:1], Now(checks=[TESTS, BUILD], checking=run)) == {
-        "state": "running", "name": "npm run build", "passed": 32, "failed": 2, "at": "2026-12-25T10:01:00Z",
+        "state": "running", "name": "npm run build", "Passed": 32, "failed": 2, "at": "2026-12-25T10:01:00Z",
         "first_failure": "test_a", "where": "copy",
     }  # fmt: skip
     assert checks([]) == {"state": "old"}
