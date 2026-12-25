@@ -21,18 +21,14 @@ class Words:
     def __init__(self, *pieces: str) -> None:
         self.parts = [bytes([i]) for i in range(256)] + [s.encode() for s in pieces]
         self.size = len(self.parts)
-        self.ids = sorted(range(256, self.size), key=lambda i: -len(self.parts[i]))
+        self.ids = {piece: i for i, piece in enumerate(self.parts)}
+        self.split = re.compile(b"|".join([*map(re.escape, sorted(self.parts[256:], key=len, reverse=True)), b"."]), re.S)
 
     def bytes_of(self, token: int) -> bytes:
         return self.parts[token]
 
     def encode(self, text: str) -> list[int]:
-        data, ids = text.encode(), []
-        while data:
-            token = next((i for i in self.ids if data.startswith(self.parts[i])), data[0])
-            ids.append(token)
-            data = data[len(self.parts[token]):]
-        return ids
+        return [self.ids[part] for part in self.split.findall(text.encode())]
 
 
 WORDS = Words('">abc', "abc</", "function", "function=", "parameter=", "></", '": ', "}}",
@@ -272,4 +268,100 @@ def test_templates(style: str) -> None:
         assert _calls(style, TOOL_DEFINITIONS, answer) == [(name, args)]
         assert b"".join(map(words.bytes_of, words.encode(answer))) == answer.encode()
         _check(style, answer, tools=TOOL_DEFINITIONS, words=words)
+
+
+_STYLES = (*_FAMILIES, "json", "harmony", "minimax", "deepseek", "kimi", "mistral")
+_DS = "｜DSML｜"
+_CHUNKS = Words(
+    "<tool_call>", "</tool_call>", "<arg_key>", "</arg_key>", "<arg_value>", "</arg_value>",
+    "<function=", "</function>", "<parameter=", "</parameter>", "call:", "<|tool_call>", "<tool_call|>",
+    '<|"|>', '">a', "a</", 'name="', ' name=', "invoke", "tool_calls", "function_calls", "parameter",
+    "atem:", "minimax:", _DS, "<|message_model|>", "<|content_invoke_tool_json|>", "<|end_message|>",
+    "assistant", " to=functions.", "<|start|>", "<|channel|>commentary", "<|message|>", "<|call|>",
+    "<|tool_calls_section_begin|>", "<|tool_call_begin|>", "<|tool_call_argument_begin|>",
+    "<|tool_call_end|>", "<|tool_calls_section_end|>", "[TOOL_CALLS]", "[ARGS]", "functions.",
+    "do", "done", "true", "false", "null", '"name"', '"arguments"', '"args"', "blue", "red", "  ",
+    "string=", '"true"', '"false"', "</", ">\n", "🍎", '"}', '}}', '":', "abc", "</think>",
+    *[f"<{slash}{prefix}{word}>" for slash in ("", "/") for prefix in ("atem:", _DS, "")
+      for word in ("invoke", "function_calls", "tool_calls", "parameter")],
+    *[f"<{prefix}{word} name=" for prefix in ("atem:", _DS, "") for word in ("parameter", "invoke")],
+)
+
+
+def _write(style: str, name: str, args: dict, ws: str) -> str:
+    def value(v: Any) -> str:
+        if isinstance(v, str):
+            return f'<|"|>{v}<|"|>' if style == "gemma" else v
+        return json.dumps(v, ensure_ascii=False)
+
+    if style == "gemma":
+        body = ("," + ws).join(k + ws + ":" + ws + value(v) for k, v in args.items())
+        return f"<|tool_call>{ws}call:{name}{{{ws}{body}{ws}}}<tool_call|>"
+    if style == "qwen":
+        body = ws.join(f"<parameter={ws}{k}>\n{value(v)}\n</parameter>" for k, v in args.items())
+        return f"<tool_call>{ws}<function={name}{ws}>{ws}{body}{ws}</function>{ws}</tool_call>"
+    if style == "glm":
+        body = ws.join(f"<arg_key>{k}{ws}</arg_key>{ws}<arg_value>{value(v)}</arg_value>" for k, v in args.items())
+        return f"<tool_call>{ws}{name}{ws}{body}</tool_call>"
+    if style in ("muse", "minimax", "deepseek"):
+        prefix, block = {"muse": ("atem:", "atem:function_calls"), "minimax": ("", "minimax:tool_call"),
+                         "deepseek": (_DS, _DS + "tool_calls")}[style]
+        def attr(v: Any) -> str:
+            return f' string="{str(isinstance(v, str)).lower()}"' if style == "deepseek" else ""
+        body = ws.join(f'<{prefix}parameter name={ws}"{k}"{attr(v)}>{value(v)}</{prefix}parameter>'
+                       for k, v in args.items())
+        return (f'<{block}>{ws}<{prefix}invoke name="{name}">{ws}{body}{ws}'
+                f'</{prefix}invoke>{ws}</{block}>')
+    data = json.dumps(args, ensure_ascii=False, separators=("," + ws, ":" + ws))
+    if style == "harmony":
+        return f"<|start|>assistant<|channel|>commentary to=functions.{name} <|constrain|>json<|message|>{ws}{data}<|call|>"
+    if style == "mistral":
+        return f"[TOOL_CALLS]{ws}{name}[ARGS]{ws}{data}"
+    if style == "kimi":
+        return (f"<|tool_calls_section_begin|><|tool_call_begin|>functions.{name}:0"
+                f"<|tool_call_argument_begin|>{ws}{data}<|tool_call_end|><|tool_calls_section_end|>")
+    key = "arguments" if style == "json" else "args"
+    parts = [f'"name":{ws}"{name}"', f'"{key}":{ws}{data}']
+    if "\n" in ws:
+        parts.reverse()
+    data = "{" + ws + ("," + ws).join(parts) + "}"
+    if style == "json":
+        return f"<tool_call>{ws}{data}{ws}</tool_call>"
+    return f"<|message_model|>{name}<|content_invoke_tool_json|>{ws}{data}<|end_message|>"
+
+
+def _sample(rng: random.Random) -> tuple[str, dict]:
+    if rng.randrange(6) == 0:
+        return "done", {}
+    x = rng.choice(["", "a", "abc", '🍎"\\\n', " \t</think>", "</", "<tool_call>", "<", "false"])
+    items = [("x", x), ("n", rng.randint(-200, 200)), ("b", rng.choice([True, False])),
+             ("v", rng.uniform(-1, 1)), ("z", None), ("e", rng.choice(["red", "blue"])),
+             ("a", [rng.randint(-9, 9) for _ in range(rng.randrange(4))])]
+    items = [items[0], *rng.sample(items[1:], rng.randrange(4))]
+    rng.shuffle(items)
+    return "do", dict(items)
+
+
+@pytest.mark.parametrize("style", _STYLES)
+def test_random_calls(style: str) -> None:
+    rng = random.Random(912)
+    for _ in range(20):
+        calls = [_sample(rng) for _ in range(100)]
+        text = "".join(_write(style, name, args, rng.choice(["", " ", "\n", "\t", "  "]))
+                       for name, args in calls)
+        assert _calls(style, TOOLS, text) == calls
+        _check(style, text, words=_CHUNKS)
+        cuts = []
+        for token in _CHUNKS.encode(text):
+            if token > 255 and rng.randrange(7) == 0:
+                cuts.extend(_CHUNKS.parts[token])
+            else:
+                cuts.append(token)
+        _check(style, text, words=_CHUNKS, tokens=cuts)
+
+
+def test_other_spellings() -> None:
+    _check("kimi", "<|tool_calls_section_begin|>functions.done:3<|tool_call_argument_begin|>"
+           "<|tool_call_end|><|tool_calls_section_end|>")
+    _check("mistral", '[THINK]x[/THINK][TOOL_CALLS] [{"name":"done"},{"name":"do","arguments":{"x":"hi"}}]')
 

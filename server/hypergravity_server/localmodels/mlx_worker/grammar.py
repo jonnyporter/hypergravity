@@ -154,6 +154,8 @@ class _Index:
         self.ends = np.cumsum(list(map(len, self.sorted)))
         self.extras: dict[bytes, np.ndarray] = {}
         self.masks: OrderedDict[_State, np.ndarray | None] = OrderedDict()
+        self.capacity = max(128, min(8192, 64 * 1024**2 // max(words.size, 1)))
+        self.fixed: dict[_State, list[int]] = {}
 
     def _exceptions(self, key: bytes) -> np.ndarray:
         # A complete mark must occur before a file token could ever be rejected.
@@ -214,17 +216,24 @@ class _Index:
             result = np.full_like(mask, default)
             result[self.ids[np.flatnonzero(~mask if default else mask)]] = not default
             result.flags.writeable = False
-        if len(self.masks) >= 256:
+        if len(self.masks) >= self.capacity:
             self.masks.popitem(last=False)
         self.masks[state] = result
         return result
 
     def certain(self, state: _State, most: int) -> list[int]:
+        if state not in self.fixed:
+            if len(self.fixed) >= 8192:
+                self.fixed.clear()
+            self.fixed[state] = self._fixed(state)
+        return self.fixed[state][:most]
+
+    def _fixed(self, state: _State) -> list[int]:
         data = bytearray()
         while len(state.edges) == 1 and len(data) < 1024:
             c, state = next(iter(state.edges.items()))
             data.append(c)
-        if not data or most <= 0:
+        if not data:
             return []
         # A token reaching into the next choice can change the previous cut too.
         limit = len(data)
@@ -240,7 +249,7 @@ class _Index:
                 break
         out: list[int] = []
         pos = 0
-        for token in self.words.encode(data.decode("utf-8", "ignore"))[:most]:
+        for token in self.words.encode(data.decode("utf-8", "ignore")):
             part = self.data[token]
             pos += len(part)
             if not part or pos > limit or data[pos - len(part):pos] != part:
@@ -455,13 +464,19 @@ def _gemma_keys(names: dict[str, _State], other: _State | None) -> _State:
 
 
 def _xml(spec: speech._XmlSpec, tools: dict[str, dict], end: _State) -> _State:
-    def tag(names: dict[str, _State], extra: _State | None = None) -> _State:
+    def tag(names: dict[str, _State], extra: _State | None = None, props: dict | None = None) -> _State:
         if not spec.attr_tags:
             return _field(names, extra, spec.key_end)
         if spec.unescape:
             names = {html.escape(k): v for k, v in names.items()}
 
         quoted = {k: _space(_lit(">", v)) for k, v in names.items()}
+        if spec.str_attr and props:
+            for key, dest in names.items():
+                kinds = speech._schema_types(props[key])
+                flag = "true" if "string" in kinds and kinds <= {"string", "null"} else "false"
+                marked = _lit(f'string="{flag}"', quoted[key])
+                quoted[key] = _space(_either(_lit(">", dest), marked))
         other = _space(_lit(">", extra)) if extra else None
         bare = _field(names, extra, ">", forbidden=_SPACE)
         value = _overrides(bare, [(q.encode(), _field(quoted, other, q, forbidden=b">")) for q in ("'", '"')])
@@ -494,7 +509,7 @@ def _xml(spec: speech._XmlSpec, tools: dict[str, dict], end: _State) -> _State:
                 choices: list[_State] = []
                 if props or extra is not None:
                     head = tag({k: value(k, v) for k, v in props.items()},
-                               value("", extra) if extra is not None else None)
+                               value("", extra) if extra is not None else None, props)
                     choices.extend(_lit(s, head) for s in spec.param_open)
                 if not missing:
                     choices.append(_lit(spec.invoke_end, end if spec.val_open else again))
@@ -623,6 +638,32 @@ def _framed(style: str, tools: dict[str, dict], opened: str) -> _State:
 
 
 
+def _kimi(tools: dict[str, dict], end: _State) -> _State:
+    tail = _lit("<|tool_call_end|>", _State(lambda: more.edges))
+
+    def args(schema: dict) -> _State:
+        obj = _lit("{", _object(schema, _space(tail)))
+        if not schema.get("required"):
+            obj = _either(obj, tail)
+        start = _lit("<|tool_call_argument_begin|>", _space(obj))
+        digits = _State(lambda: start.edges | dict.fromkeys(_DIGITS, digits))
+        return _either(start, _lit(":", _State(lambda: dict.fromkeys(_DIGITS, digits))))
+
+    names = _either(*(_lit(k, args(v)) for k, v in tools.items()))
+    bare = _lit("functions.", names)
+    call = _lit("<|tool_call_begin|>", _space(_either(names, bare)))
+    more = _space(_either(call, _lit("<|tool_calls_section_end|>", end)))
+    return _space(_either(call, bare))
+
+
+def _mistral(tools: dict[str, dict], end: _State) -> _State:
+    names = [_lit(k + "[ARGS]", _space(_lit("{", _object(v, end)))) for k, v in tools.items()]
+    done = _lit("]", end)
+    tail = _space(_either(done, _lit(",", _State(lambda: item.edges))))
+    item = _space(_envelope(tools, "arguments", tail))
+    return _space(_either(*names, _envelope(tools, "arguments", end), _lit("[", _space(_either(done, item)))))
+
+
 def _language(style: str, tools: dict[str, dict], opened: str) -> _State:
     if not tools or style == "plain":
         return _free()
@@ -638,6 +679,10 @@ def _language(style: str, tools: dict[str, dict], opened: str) -> _State:
     elif style == "json":
         mark = b"<tool_call>"
         call = _space(_envelope(tools, "arguments", _space(_lit("</tool_call>", back))))
+    elif style == "kimi":
+        mark, call = b"<|tool_calls_section_begin|>", _kimi(tools, back)
+    elif style == "mistral":
+        mark, call = b"[TOOL_CALLS]", _mistral(tools, back)
     elif style == "gemma":
         mark = b"<|tool_call>"
         after = _space(_lit("<tool_call|>", back))
@@ -649,12 +694,13 @@ def _language(style: str, tools: dict[str, dict], opened: str) -> _State:
     text = _scan({mark: call})
     if style == "gemma":
         return text
-    thought = _scan({b"</think>": text, b"\n" + mark: call})
-    mode = speech._think_state(opened, "<think>", "</think>")
+    begin, close = ("[THINK]", "[/THINK]") if style == "mistral" else ("<think>", "</think>")
+    thought = _scan({close.encode(): text, b"\n" + mark: call})
+    mode = speech._think_state(opened, begin, close)
     if mode == "thought":
-        return thought.edges[10] if opened.endswith(("\n", "<think>")) else thought
+        return thought.edges[10] if opened.endswith(("\n", begin)) else thought
     if mode == "start":
-        return _space(_overrides(text, [(b"<think>", thought.edges[10])]))
+        return _space(_overrides(text, [(begin.encode(), thought.edges[10])]))
     return text
 
 
@@ -704,7 +750,7 @@ class Grammar:
         return self._index.mask(self._state)
 
     def certain(self, most: int = 32) -> list[int]:
-        return self._index.certain(self._state, most) if self._state else []
+        return self._index.certain(self._state, most) if self._state and most > 0 else []
 
     def after(self, tokens: Sequence[int]) -> list[np.ndarray | None]:
         saved = self._state
