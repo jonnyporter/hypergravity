@@ -105,13 +105,15 @@ xcodebuild build -project Hypergravity.xcodeproj -scheme Hypergravity -configura
 
 NEW="$STAGE/Hypergravity.app"
 ditto "$BUILD_DIR/dd/Build/Products/Release/Hypergravity.app" "$NEW"
+# As for the engine: the notes for a debugger name the folder it was built in.
+strip -S "$NEW/Contents/MacOS/Hypergravity" 2>/dev/null
 mv "$HELPER" "$NEW/Contents/Resources/helper"
 cp "$STAGE/Acknowledgements.txt" "$NEW/Contents/Resources/"
 mkdir -p "$NEW/Contents/Resources/bin"
 install -m 755 tools/hyg "$NEW/Contents/Resources/bin/hyg"
 xattr -cr "$NEW"
-found="$(grep -rlF "$HOME" "$NEW" || true)"
-[[ -z "$found" ]] || stop "Your home folder is named in: $found"
+found="$(grep -rlF -e "$HOME" -e "${${MAC:h}#/private}" "$NEW" || true)"
+[[ -z "$found" ]] || stop "Your home folder, or the one this was built in, is named in: $found"
 
 say "Signing with ${SIGN_ID/#-/an ad hoc signature}"
 sign=(codesign --force --options runtime --sign "$SIGN_ID")

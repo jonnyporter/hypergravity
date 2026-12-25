@@ -169,6 +169,8 @@ Events on the WebSocket of a session:
 | `model_speed` | After each answer: `message_id`, `kept` (tokens it knew already), `read`, `read_seconds`, `written`, `write_seconds`, `guessed` (tokens that were guessed ahead and right) |
 | `download_updated` | `{"download": {...}}`: a download changed. At most twice a second. Goes to every open session |
 
+Two more things can take a moment before the first word, and the status text of the session names both: another session is answered first, and a long conversation comes back from the disk.
+
 A screen without a session asks `GET /api/models/downloads` once a second while it is open.
 
 ## Context
