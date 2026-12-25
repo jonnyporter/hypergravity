@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import uvloop
+
 SETTINGS = Path(tempfile.mkdtemp(prefix="hg-channel-")) / "config.json"
 os.environ["HYPERGRAVITY_CONFIG"] = str(SETTINGS)
 # As a version from before version 3 has left it, with a phone that was paired then.
@@ -159,4 +161,5 @@ async def main() -> None:
         await devices.close(0.2)
 
 
-asyncio.run(main())
+# The loop that the real helper has.
+asyncio.run(main(), loop_factory=uvloop.new_event_loop)

@@ -431,7 +431,7 @@ def create_app(
         )
 
     async def _problem_with_caller(connection: HTTPConnection) -> str | None:
-        return await callers.problem(connection.client.port) if callers and connection.client else None
+        return await callers.problem(*(connection.client or ("", 0))) if callers else None
 
     async def require_auth(
         request: Request,

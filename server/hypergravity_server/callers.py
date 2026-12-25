@@ -30,7 +30,8 @@ LAUNCHD = 1
 # From <sys/proc_info.h>: what to ask for, and where the few things that count here stand in the answer.
 _OPEN_FILES, _IN_SHORT, _COALITION, _SOCKET = 1, 13, 20, 3
 _IS_SOCKET, _IS_TCP = 2, 2
-_KIND_AT, _THEIR_PORT_AT, _OWN_PORT_AT = 256, 264, 268
+_KIND_AT, _THEIR_PORT_AT, _OWN_PORT_AT, _THEIR_ADDRESS_AT, _OWN_ADDRESS_AT, _END = 256, 264, 268, 308, 324, 328
+_HERE = "127.0.0.1"
 _KEPT = 8
 
 
@@ -62,15 +63,20 @@ class _Mac:
         return struct.unpack_from("<Q", told)[0] if len(told) == 40 else None
 
     def holds(self, pid: int, own: int, theirs: int) -> bool:
-        """Whether it has a connection from the port `own` to the port `theirs`."""
-        ports = struct.pack(">H", theirs), struct.pack(">H", own)
+        """Whether it has a connection from the port `own` to the port `theirs`, both on 127.0.0.1. The same two
+        numbers can be in use between other addresses at the same time, by somebody else."""
+        here = socket.inet_aton(_HERE)
+        wanted = {
+            _THEIR_PORT_AT: struct.pack(">H", theirs), _OWN_PORT_AT: struct.pack(">H", own),
+            _THEIR_ADDRESS_AT: here, _OWN_ADDRESS_AT: here,
+        }
         about = ctypes.create_string_buffer(1024)
         for number, kind in struct.iter_unpack("<iI", self._ask(pid, _OPEN_FILES, 8 * 10_240)):
-            if kind != _IS_SOCKET or self._library.proc_pidfdinfo(pid, number, _SOCKET, about, 1024) < _OWN_PORT_AT + 4:
+            if kind != _IS_SOCKET or self._library.proc_pidfdinfo(pid, number, _SOCKET, about, 1024) < _END:
                 continue
             told = about.raw
-            if struct.unpack_from("<I", told, _KIND_AT)[0] == _IS_TCP and ports == (
-                told[_THEIR_PORT_AT : _THEIR_PORT_AT + 2], told[_OWN_PORT_AT : _OWN_PORT_AT + 2]
+            if struct.unpack_from("<I", told, _KIND_AT)[0] == _IS_TCP and all(
+                told.startswith(value, place) for place, value in wanted.items()
             ):
                 return True
         return False
@@ -91,17 +97,19 @@ class Callers:
     def when_possible(cls, port: int) -> Callers | None:
         """Nothing, and a line in the log, on a macOS that answers in another way. Then the token alone counts."""
         with suppress(OSError, AttributeError, struct.error):
-            with socket.create_server(("127.0.0.1", 0)) as server:
+            with socket.create_server((_HERE, 0)) as server:
                 there = server.getsockname()[1]
-                with socket.create_connection(("127.0.0.1", there)) as here:
+                with socket.create_connection((_HERE, there)) as here:
                     callers = cls(port)
                     if callers._mac.holds(os.getpid(), here.getsockname()[1], there) and callers._coalition:
                         return callers
         logger.warning("macOS doesn't tell which program is calling")
         return None
 
-    async def problem(self, port: int) -> str | None:
-        """Why the program that calls from this port is sent away. `None` for one that the person uses."""
+    async def problem(self, host: str, port: int) -> str | None:
+        """Why the program that calls from there is sent away. `None` for one that the person uses."""
+        if host != _HERE:
+            return UNKNOWN  # A program may also call from the address this Mac has in the network.
         if self._app is not None:
             is_app = self._mac.holds(self._app, port, self._port)
             self._has_seen_app |= is_app

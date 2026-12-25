@@ -15,6 +15,7 @@ import pytest
 
 from hypergravity_server.callers import FROM_AN_AGENT, UNKNOWN, Callers
 
+HERE = "127.0.0.1"
 CALL = "import socket, sys, time; s = socket.create_connection(('127.0.0.1', int(sys.argv[1]))); time.sleep(20)"
 # Leaves its parent, as a server that goes into the background does.
 LEAVE = "import os, sys\nif os.fork(): sys.exit()\nos.setsid()\nif os.fork(): os._exit(0)\nexec(sys.argv[2])"
@@ -39,7 +40,7 @@ async def _problem_with(server: socket.socket, *command: str) -> str | None:
     try:
         there, (_, port) = await asyncio.to_thread(server.accept)
         with there:
-            return await _callers(server).problem(port)
+            return await _callers(server).problem(HERE, port)
     finally:
         os.killpg(program.pid, signal.SIGKILL)
         program.wait()
@@ -60,10 +61,10 @@ async def test_what_has_left_its_parent_is_still_from_the_app(server: socket.soc
     with there:
         # As if this process were a helper that the app has started.
         callers._app, callers._has_seen_app = os.getppid(), True
-        assert await callers.problem(theirs) == FROM_AN_AGENT
+        assert await callers.problem(HERE, theirs) == FROM_AN_AGENT
         # Started in Terminal the helper has its coalition in common with the person's own programs.
         callers._app = None
-        assert await callers.problem(theirs) is None
+        assert await callers.problem(HERE, theirs) is None
 
 
 async def test_the_app_itself_and_nobody_at_all(server: socket.socket) -> None:
@@ -72,10 +73,23 @@ async def test_the_app_itself_and_nobody_at_all(server: socket.socket) -> None:
         port = here.getsockname()[1]
         callers._app = os.getpid()
         # As on a macOS that doesn't show the connections of the app. Then the token alone counts.
-        assert await callers.problem(1) is None
-        assert await callers.problem(port) is None
-    assert await callers.problem(port) == UNKNOWN
-    assert await callers.problem(1) == UNKNOWN
+        assert await callers.problem(HERE, 1) is None
+        assert await callers.problem(HERE, port) is None
+    assert await callers.problem(HERE, port) == UNKNOWN
+    assert await callers.problem(HERE, 1) == UNKNOWN
+
+
+async def test_the_same_ports_between_other_addresses(server: socket.socket) -> None:
+    """A program may take a port that the app has too, on another address of this Mac, and call from there."""
+    callers = _callers(server)
+    with socket.create_connection(server.getsockname()) as here:
+        port = here.getsockname()[1]
+        callers._app = os.getpid()
+        assert await callers.problem(HERE, port) is None
+        assert await callers.problem("192.168.1.8", port) == UNKNOWN
+    with socket.create_server(("::1", 0), family=socket.AF_INET6) as other:
+        with socket.create_connection(other.getsockname()[:2]) as here:
+            assert not callers._mac.holds(os.getpid(), here.getsockname()[1], other.getsockname()[1])
 
 
 async def test_other_programs_of_the_person(server: socket.socket) -> None:
@@ -85,9 +99,9 @@ async def test_other_programs_of_the_person(server: socket.socket) -> None:
         "from hypergravity_server.callers import Callers\n"
         "server = socket.create_server(('127.0.0.1', 0)); port = server.getsockname()[1]\n"
         "callers = Callers.when_possible(port); print(port, flush=True)\n"
-        "first = server.accept(); print(asyncio.run(callers.problem(first[1][1])), flush=True)\n"
+        "first = server.accept(); print(asyncio.run(callers.problem(*first[1])), flush=True)\n"
         f"child = subprocess.Popen([sys.executable, '-c', {CALL!r}, str(port)])\n"
-        "second = server.accept(); print(asyncio.run(callers.problem(second[1][1])), flush=True); child.kill()\n"
+        "second = server.accept(); print(asyncio.run(callers.problem(*second[1])), flush=True); child.kill()\n"
     )
     helper = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
     assert helper.stdout is not None
