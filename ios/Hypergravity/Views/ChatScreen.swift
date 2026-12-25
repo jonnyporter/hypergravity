@@ -22,6 +22,7 @@ struct ChatScreen: View {
     private var isTight: Bool { isTyping && (typeSize.isAccessibilitySize || height < 440) }
 
     var body: some View {
+        let look = WorkSteps.Look(chat.work, isHere: isOnTop && scenePhase == .active && !showsReach && !showsTip)
         VStack(spacing: 0) {
             head
             Conversation(chat: chat)
@@ -46,6 +47,11 @@ struct ChatScreen: View {
         .onChange(of: tipJar.shouldPresentTipPrompt) { _, _ in offerTip() }
         .onChange(of: isOnTop) { _, _ in offerTip() }
         .onChange(of: isOnTop && !showsReach, initial: true) { _, isWatched in chat.isWatched = isWatched }
+        .task(id: look) {
+            guard look.isDue else { return }
+            try? await Task.sleep(for: WorkSteps.glance)
+            if !Task.isCancelled { await chat.steps.look(at: chat.work) }
+        }
         // A sheet does not always inherit these, and would crash without them.
         .sheet(isPresented: $showsReach) { ReachSheet(chat: chat).environmentObject(navigator) }
         .sheet(isPresented: $showsTip, onDismiss: tipJar.dismissPrompt) { TipScreen().environmentObject(tipJar) }
@@ -57,7 +63,8 @@ struct ChatScreen: View {
     }
 
     private var head: some View {
-        VStack(spacing: 0) {
+        let facts = chat.work.map(WorkFact.all) ?? []
+        return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 BackButton { navigator.back() }
                 VStack(alignment: .leading, spacing: 0) {
@@ -66,25 +73,29 @@ struct ChatScreen: View {
                         .foregroundStyle(HG.ink)
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
-                    Text("\(chat.session.workspaceName), \(appState.name(chat.session.worker))")
-                        .type(.label)
-                        .foregroundStyle(HG.muted)
-                        .lineLimit(1)
+                    ViewThatFits(in: .horizontal) {
+                        Text(place(appState.name(chat.session.worker)))
+                        // The box below names the model as well.
+                        Text(place(agentName))
+                    }
+                    .type(.label)
+                    .foregroundStyle(HG.muted)
+                    .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if let changes = chat.changes, changes.added + changes.removed > 0 {
-                    Button { navigator.open(.chatChanges(chat)) } label: {
-                        ChangeCounts(added: changes.added, removed: changes.removed)
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .buttonStyle(.row)
-                    .accessibilityHint("Shows what changed")
-                }
+                // Otherwise it is the first of the facts.
+                if facts.isEmpty { changes }
             }
             .padding(.leading, 12)
             .padding(.trailing, Space.side)
             .padding(.top, 2)
-            .padding(.bottom, chat.plan == nil || isTight ? 6 : 12)
+            .padding(.bottom, chat.plan == nil || isTight || !facts.isEmpty ? 6 : 12)
+            if !facts.isEmpty, !isTight {
+                FactLine(facts: facts) { navigator.open(.page($0, of: chat)) }
+                    .padding(.horizontal, Space.side)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+            }
             if let plan = chat.plan, !isTight {
                 PlanStrip(progress: plan).padding(.horizontal, Space.side)
             }
@@ -92,6 +103,34 @@ struct ChatScreen: View {
         .frame(maxWidth: ScreenWidth.column)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .bottom) { Rule() }
+    }
+
+    private var agentName: String {
+        let worker = chat.session.worker
+        return worker.isLocal ? appState.name(worker) : AgentInfo.name(of: worker.agentID, in: appState.agents)
+    }
+
+    private func place(_ worker: String) -> String {
+        let place = "\(chat.session.workspaceName), \(worker)"
+        return chat.session.isInCopy ? Copy.Head.inOwnCopy(place) : place
+    }
+
+    /// What is not committed in the folder, where the Mac says nothing about the work itself.
+    @ViewBuilder
+    private var changes: some View {
+        if let changes = chat.changes, changes.added + changes.removed > 0 {
+            Button { navigator.open(.chatChanges(chat)) } label: {
+                ChangeCounts(added: changes.added, removed: changes.removed)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.row)
+            .accessibilityHint("Shows what changed")
+        } else if chat.changes != nil, chat.work == nil, !chat.isBlank {
+            // The only way to push from here with an older helper.
+            Button("Changes") { navigator.open(.chatChanges(chat)) }
+                .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
+                .fixedSize()
+        }
     }
 }
 
@@ -108,7 +147,7 @@ private struct Conversation: View {
     @State private var restoring: ChatMessage?
 
     private var isEmpty: Bool {
-        chat.items.isEmpty && chat.need == nil && chat.socket.queuedSteers.isEmpty
+        chat.items.isEmpty && chat.need?.approval == nil && chat.socket.queuedSteers.isEmpty
     }
 
     var body: some View {
@@ -140,7 +179,7 @@ private struct Conversation: View {
                 .frame(maxWidth: .infinity)
                 .standsAt(end)
             }
-            .opensAtEnd()
+            .keeps(end)
             .scrollDismissesKeyboard(.interactively)
             .pullForNews { await chat.socket.refreshNow() }
             .overlay(alignment: .bottomTrailing) {
@@ -160,6 +199,8 @@ private struct Conversation: View {
             }
             .onChange(of: chat.items.count, initial: true) { _, count in window.changed(count: count, isAtEnd: end.isAtEnd) }
             .onChange(of: chat.sentCount) { _, _ in end.go(animated: false) }
+            .onChange(of: chat.endRequests) { _, _ in end.go(animated: !reduceMotion) }
+            .onChange(of: end.isAtEnd, initial: true) { _, isAtEnd in chat.isAtEnd = isAtEnd }
             .sheet(item: $restoring) { RestoreSheet(chat: chat, message: $0) }
         }
     }
@@ -176,9 +217,8 @@ private struct Conversation: View {
             if message.role == .assistant {
                 MessageText(text: message.content).equatable()
             } else {
-                OwnMessage(
-                    text: message.content,
-                    pictures: message.imageDataURLs,
+                SentMessage(
+                    message: message,
                     note: message.role == .steer ? "Sent while it worked, \(TimestampFormatter.short(message.createdAt))" : nil
                 )
                 .contextMenu {
@@ -191,15 +231,15 @@ private struct Conversation: View {
         }
     }
 
-    /// What waits for an answer, and what waits its turn.
+    /// What it wants to do and may not yet, and what waits its turn. The answers stand in the
+    /// row above the message field.
     @ViewBuilder
     private var ending: some View {
-        if let need = chat.need {
-            WaitingCard(
-                need: need, isSending: chat.isSending(need),
-                onLook: { look(at: need) },
-                onApprove: { approval in Task { _ = await chat.decide(approval, .approve) } }
-            )
+        if let approval = chat.need?.approval {
+            ApprovalBox(
+                approval: approval, folder: chat.session.workspacePath,
+                isInSight: Binding(get: { chat.boxInSight == approval.id }, set: { chat.box(of: approval.id, isInSight: $0) })
+            ) { navigator.open(.chatApproval(chat, approvalID: approval.id)) }
         }
         ForEach(Array(chat.socket.queuedSteers.enumerated()), id: \.element.id) { index, queued in
             QueuedMessage(
@@ -213,13 +253,6 @@ private struct Conversation: View {
         }
     }
 
-    private func look(at need: WaitingCard.Need) {
-        switch need {
-        case let .approval(approval): navigator.open(.chatApproval(chat, approvalID: approval.id))
-        case let .question(question): navigator.open(.chatQuestion(chat, questionID: question.id))
-        case .unknown: break
-        }
-    }
 }
 
 /// Until the Mac has sent what was said so far.
@@ -261,7 +294,7 @@ private struct BlankConversation: View {
                         .foregroundStyle(HG.ink)
                         .padding(.top, 14)
                         .accessibilityAddTraits(.isHeader)
-                    Text(chat.session.agentMode.explanation)
+                    Text(chat.session.agentMode.explanation(asksForFiles: !chat.session.autoApprove))
                         .type(.small)
                         .foregroundStyle(HG.muted)
                         .multilineTextAlignment(.center)
@@ -291,7 +324,7 @@ private struct BlankConversation: View {
 
 // MARK: - How far it may go
 
-/// The stops from asking to working alone, for an open session.
+/// How freely it works, for an open session.
 struct ReachSheet: View {
     @ObservedObject var chat: ChatModel
 
@@ -308,22 +341,61 @@ struct ReachSheet: View {
             }
         } else {
             BottomSheet(title: "How far it may go alone") {
-                ReachPicker(mode: chat.session.agentMode) { mode in
-                    guard mode != chat.session.agentMode else { return }
+                let session = chat.session
+                ReachPicker(mode: session.agentMode, asksForFiles: !session.autoApprove) { mode in
+                    guard mode != session.agentMode else { return }
                     if mode == .auto { asksForAuto = true } else { chat.choose(SessionChanges(mode: mode)) }
                 }
                 .padding(.top, 20)
-                Button {
-                    dismiss()
-                    navigator.open(.chatChoices(chat))
-                } label: {
-                    LinkRowLabel(title: "More choices", note: chat.choicesSummary)
+                FreelyChoices(
+                    mode: session.agentMode,
+                    approvesFiles: Binding(get: { session.autoApprove }, set: { chat.choose(SessionChanges(approvesEverything: $0)) }),
+                    sandbox: Binding(get: { session.sandboxPolicy }, set: { chat.choose(SessionChanges(sandbox: $0)) })
+                )
+                .padding(.top, 16)
+                // A copy belongs to its session, so that one stays where it is.
+                if session.copyOf == nil {
+                    Button {
+                        dismiss()
+                        navigator.open(.chatFolder(chat))
+                    } label: {
+                        LinkRowLabel(title: "Folder", note: PathWords.short(session.workspacePath))
+                    }
+                    .buttonStyle(.row)
                 }
-                .buttonStyle(.row)
-                .padding(.top, 20)
                 Button("Done") { dismiss() }
                     .buttonStyle(.pill(.outlined))
-                    .padding(.top, 12)
+                    .padding(.top, 16)
+            }
+        }
+    }
+}
+
+/// Below the stops: whether it asks before it changes a file, and where its commands may write.
+/// The same for a new session and an open one.
+struct FreelyChoices: View {
+    let mode: AgentMode
+    @Binding var approvesFiles: Bool
+    @Binding var sandbox: SandboxPolicy
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Toggle(isOn: Binding(get: { !approvesFiles }, set: { approvesFiles = !$0 })) {
+                RowText(title: Copy.Freely.asksForFiles, note: mode == .agent ? nil : Copy.Freely.asksForFilesRests)
+            }
+            .toggleStyle(SwitchStyle())
+            .disabled(mode != .agent)
+            .padding(.vertical, 8)
+            .frame(minHeight: 62)
+            .overlay(alignment: .top) { Rule() }
+            SectionLabel("Where shell commands may write")
+                .padding(.top, 18)
+                .padding(.bottom, 8)
+                .overlay(alignment: .top) { Rule() }
+            ForEach(SandboxPolicy.allCases) { policy in
+                ChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, minHeight: 62, hasRule: policy != SandboxPolicy.allCases.first) {
+                    sandbox = policy
+                }
             }
         }
     }

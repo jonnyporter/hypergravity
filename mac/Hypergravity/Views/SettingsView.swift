@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, colors, connection, keyboard
+    case general, agents, colors, connection, keyboard
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: return "General"
+        case .agents: return Copy.Agents.name
         case .colors: return "Colors"
         case .connection: return "Connection"
         case .keyboard: return "Keyboard"
@@ -18,6 +19,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 struct SettingsView: View {
+    @Environment(AppModel.self) private var app
     @AppStorage(SettingsPage.key) private var page = SettingsPage.general
 
     var body: some View {
@@ -25,7 +27,8 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 // Read here: inside the loop a change of the page was not always noticed.
                 let chosen = page
-                ForEach(SettingsPage.allCases) { item in
+                // An older helper knows no agents.
+                ForEach(SettingsPage.allCases.filter { $0 != .agents || !app.agents.isEmpty || $0 == chosen }) { item in
                     PageRow(title: item.title, isChosen: item == chosen) { page = item }
                 }
                 Spacer()
@@ -36,6 +39,7 @@ struct SettingsView: View {
             Group {
                 switch page {
                 case .general: GeneralPage()
+                case .agents: AgentsPage()
                 case .colors: ColorsPage()
                 case .connection: ConnectionPage()
                 case .keyboard: KeyboardPage()
@@ -79,6 +83,52 @@ private struct PageScroll<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+// MARK: - Agents
+
+/// Claude Code, Codex and Antigravity: which of them can work here, and what the others need.
+private struct AgentsPage: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        PageScroll {
+            Text(Copy.Agents.note)
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 16)
+            ForEach(app.agents) { agent in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text(agent.name).type(.macRowStrong).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if let standing = agent.standing { Text(standing).type(.macNote).foregroundStyle(HG.muted) }
+                    }
+                    if agent.state == .ready {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(agent.usage, id: \.name) { Text($0.words()) }
+                            ForEach(agent.notes, id: \.self) { Text.marked($0, code: Sized.mono, HG.muted) }
+                        }
+                        .type(.macNote)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else if agent.state != .checking {
+                        AgentSetup(
+                            agent: agent, isFilled: false,
+                            signIn: { await app.signIn(to: agent.id) },
+                            stop: { await app.stopSigningIn(to: agent.id) },
+                            lookAgain: { await app.lookForAgents() }
+                        )
+                    }
+                }
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .top) { Rule() }
+            }
+        }
+        .task { await app.watchAgents() }
     }
 }
 

@@ -27,11 +27,4 @@ final class NewSessionDraft: ObservableObject, Hashable {
         }
         return folders
     }
-
-    func summary(isLocal: Bool) -> String {
-        var parts = [sandbox.summary, "\(effort.word.lowercased()) effort"]
-        if isLocal { parts.append(context.label) }
-        if approvesEverything { parts.append("approves edits") }
-        return parts.joined(separator: ", ")
-    }
 }

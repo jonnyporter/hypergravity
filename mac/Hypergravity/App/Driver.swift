@@ -7,6 +7,9 @@ import SwiftUI
 /// stay below the desktop, take no clicks and never come to the front.
 @MainActor
 final class Driver {
+    /// `nil` leaves it to the windows.
+    static var pretendsInFront: Bool?
+
     static let shared = Driver()
 
     private let folder = ProcessInfo.processInfo.environment["HYPERGRAVITY_DRIVER"].map { URL(fileURLWithPath: $0) }
@@ -65,6 +68,11 @@ final class Driver {
             extra["menubar"] = panel
             Self.show(panel)
         case "number": desk.show(number: Int(rest) ?? 1)
+        case "open": desk.show(rest)
+        case "front":
+            // The test app never comes to the front, so what happens there has to be pretended.
+            Self.pretendsInFront = rest == "on"
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         case "alone": if let id = desk.current?.sessionID { desk.openAlone(id) }
         case "do":
             guard let command = AppCommand(rawValue: rest) else { return "unknown command" }
@@ -102,6 +110,19 @@ final class Driver {
         case "answer":
             guard let id = desk.current?.sessionID, let socket = desk.app.conversation(id)?.socket, let question = socket.pendingQuestions.first else { return "no question" }
             await socket.answerQuestion(questionID: question.id, answer: rest)
+        case "step":
+            // A button of the row above the message box, by what it does.
+            guard let window = desk.current, let id = window.sessionID, let session = desk.app.session(id), let conversation = desk.app.conversation(id) else { return "no session" }
+            let now = Standing(session, conversation.socket, window, desk.app)
+            let choices = [now.row?.next].compactMap { $0 } + (now.row?.also ?? [])
+            guard let choice = choices.first(where: { $0.id == rest }) else { return "only \(choices.map(\.id))" }
+            switch choice {
+            case let .step(step): window.take(step, now, in: conversation, desk.app)
+            case .look: if let approval = now.approval { window.look(at: approval) }
+            }
+        case "side":
+            guard let side = WindowModel.Side(rawValue: rest) else { desk.current?.side = nil; return "closed" }
+            desk.current?.open(side)
         case "rename":
             if let id = desk.current?.sessionID { await desk.app.update(id, SessionChanges(title: rest)) }
         case "delete": if let id = desk.current?.sessionID { await desk.app.delete(id) }
@@ -223,7 +244,7 @@ final class Driver {
     /// Gives a key like "cmd+shift+a" to the menus, made from the key's code as the system does.
     private func key(_ text: String) -> Bool {
         let codes: [String: CGKeyCode] = [
-            "a": 0, "s": 1, "f": 3, "c": 8, "r": 15, "t": 17, "1": 18, "2": 19, "3": 20, "0": 29, "o": 31, "p": 35,
+            "a": 0, "s": 1, "f": 3, "c": 8, "r": 15, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "0": 29, "o": 31, "p": 35,
             "return": 36, "j": 38, "k": 40, ",": 43, "/": 44, "n": 45, ".": 47, "delete": 51,
         ]
         var flags: CGEventFlags = []
@@ -311,6 +332,14 @@ final class Driver {
 
     // MARK: - State
 
+    private func describe(_ session: SessionSummary, in group: String) -> [String: Any] {
+        [
+            "id": session.id, "title": session.title, "active": session.isActive, "waiting": session.isWaiting,
+            "line": SessionLine(session).plain, "group": group, "mode": session.agentMode.rawValue,
+            "work": session.work.map { "\($0.state.rawValue) \($0.why)" } ?? "",
+        ]
+    }
+
     private func state() -> String {
         let app = desk.app
         var result: [String: Any] = [
@@ -324,7 +353,7 @@ final class Driver {
             "awake": app.keepAwake.isHeld,
             "login": "\(app.login.state)",
             "phones": app.phones.filter(\.connected).count,
-            "sessions": app.groups.all.map { ["id": $0.id, "title": $0.title, "active": $0.isActive, "waiting": $0.isWaiting, "line": SessionWords.line($0, approval: nil, question: nil), "mode": $0.agentMode.rawValue] as [String: Any] },
+            "sessions": app.groups.groups.flatMap { group in group.sessions.map { describe($0, in: group.title) } },
             "approvals": app.approvals.map(\.toolName),
         ]
         if let window = desk.current {
@@ -340,6 +369,10 @@ final class Driver {
                 place["connection"] = "\(socket.connectionState)"
                 place["queued"] = socket.queuedSteers.map(\.content)
                 place["question"] = socket.pendingQuestions.first?.question ?? ""
+                if let session = app.session(id), let row = Standing(session, socket, window, app).row {
+                    place["seen"] = session.work?.isSeen ?? true
+                    place["row"] = [row.line, row.note ?? "", row.when ?? "", row.next.map { "[\($0.title)]\(row.filled == nil ? " plain" : "")" } ?? "", row.also.map(\.title).joined(separator: " / ")]
+                }
                 place["messages"] = socket.messages.map { "\($0.role.rawValue): \($0.content.prefix(300)) [\($0.toolCalls.map { "\($0.name) \($0.status.rawValue)" }.joined(separator: ", "))]" }
                 place["changes"] = conversation.changes?.files.map(\.path) ?? []
             }

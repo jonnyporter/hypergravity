@@ -3,6 +3,7 @@
 It only grows at its end. What a model has read once stays valid then, and it reads only what is
 new: the beginning is the same for all sessions, and nothing in the middle changes later. The
 folder and the mode are therefore told with the messages of the person, not at the beginning.
+What the project asks for stands before them, because it is the same for all sessions there.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from .models import ChatMessage, SessionSummary
+from .models import ChatMessage, Instructions, SessionSummary
 
 Group = list[dict[str, Any]]
 
@@ -27,6 +28,10 @@ BEGINNING = (
     "- Use edit_file for surgical changes, write_file for new or full files, and run_command for shell tasks.\n"
     "- Keep answers clear, concise, and grounded in actual tool outputs."
 )
+
+INSTRUCTIONS_BEGIN = "<project_instructions>"
+INSTRUCTIONS_END = "</project_instructions>"
+_NO_INSTRUCTIONS = "This project has no instructions of its own any more."
 
 # The most that an answer may take, in tokens, when there is room.
 _ANSWER = 8192
@@ -72,10 +77,41 @@ def groups_of(
     return groups
 
 
+def as_told(instructions: Instructions) -> str:
+    """What the project asks for, as the model reads it."""
+    return f"{INSTRUCTIONS_BEGIN}\n{instructions.text or _NO_INSTRUCTIONS}\n{INSTRUCTIONS_END}"
+
+
+def _apart(text: str) -> tuple[str, str]:
+    """What the project asks for at the beginning of a message, and the words after it."""
+    end = text.find(INSTRUCTIONS_END) if text.startswith(INSTRUCTIONS_BEGIN) else -1
+    if end < 0:
+        return "", text
+    end += len(INSTRUCTIONS_END)
+    return text[:end], text[end:].removeprefix("\n\n")
+
+
+def _below_each_other(*parts: str) -> str:
+    return "\n\n".join(part for part in parts if part)
+
+
+def beginnings(messages: Group) -> list[Group]:
+    """What other conversations begin with too, the shortest first: the words that all of them have,
+    and those that all sessions of the same project have."""
+    ways = [[messages[0], {"role": "user", "content": "."}]]
+    if len(messages) > 1 and messages[1]["role"] == "user" and (content := messages[1]["content"]):
+        told, _ = _apart(content if isinstance(content, str) else str(content[0].get("text", "")))
+        if told:
+            ways.append([messages[0], {"role": "user", "content": _below_each_other(told, ".")}])
+    return ways
+
+
 def _said(msg: ChatMessage, is_vision: bool) -> str | list[dict[str, Any]]:
     text = msg.content
     if msg.role == "steer":
         text = f"[User steering update]: {text}" if text else "[User steering update]"
+    if msg.instructions is not None:
+        text = _below_each_other(as_told(msg.instructions), text)
     if not msg.image_data_urls:
         return text
     if not is_vision:
@@ -136,12 +172,21 @@ def write_out(
     reserve = max(512, min(_ANSWER, room // 4))
     available = max(256, int((room - reserve) / stretch) - estimate([beginning]))
     first, reminder = 0, min(_REMINDER, room // 2)
+    said = [m for m in history if m.role in ("user", "steer")]
     if sum(map(estimate, groups)) > available:
         _forget_old_thoughts(groups)
-        first = first_that_fits(groups, max(256, available - reminder // 4 - 200))
-    said = [m for m in history if m.role in ("user", "steer")]
+        # What the project asks for is told again when it was cut off.
+        again = last_told(history)
+        kept_free = reminder // 4 + 200 + (len(again.text) // 4 if again else 0)
+        first = first_that_fits(groups, max(256, available - kept_free))
     kept = _with_notes(session, groups, said, modes, first, reminder)
     return [beginning, *(entry for group in kept for entry in group)]
+
+
+def last_told(history: list[ChatMessage]) -> Instructions | None:
+    """What the project asks for, as far as the model knows."""
+    told = next((m.instructions for m in reversed(history) if m.instructions is not None), None)
+    return told if told is not None and told.text else None
 
 
 def _forget_old_thoughts(groups: list[Group]) -> None:
@@ -157,19 +202,25 @@ def _with_notes(
 ) -> list[Group]:
     """Tells the folder and the mode where they are new, and what was asked if that was cut off."""
     kept, told, number = [], None, -1
+    asks: Instructions | None = None
     for index, group in enumerate(groups):
         if group[0]["role"] != "user":
             if index >= first:
                 kept.append(group)
             continue
         number += 1
+        own = said[number].instructions
+        asks = asks if own is None else own
         is_last = number == len(said) - 1
         mode = session.agent_mode if is_last else said[number].agent_mode or told or session.agent_mode
         if index < first:
             if is_last:
                 # The model works on this right now, so it must not forget it.
-                kept.append(_reminder(group, _note(session, mode, modes, True), reminder))
+                again = as_told(asks) if asks and asks.text else ""
+                kept.append(_reminder(group, again, _note(session, mode, modes, True), reminder))
             continue
+        if told is None and first > 0 and own is None and asks and asks.text:
+            group = _headed(group, as_told(asks))
         if told is None or mode != told:
             group = _headed(group, _note(session, mode, modes, first > 0 and told is None))
             told = mode
@@ -186,19 +237,24 @@ def _note(session: SessionSummary, mode: str, modes: Mapping[str, str], was_cut:
 
 
 def _headed(group: Group, note: str) -> Group:
+    """With a note before the words of the person. What the project asks for stays before that."""
     entry = dict(group[0])
     content = entry["content"]
     if isinstance(content, str):
-        entry["content"] = f"{note}\n\n{content}"
+        told, words = _apart(content)
+        entry["content"] = _below_each_other(told, note, words)
     else:
-        entry["content"] = [{"type": "text", "text": note}, *content]
+        told, words = _apart(str(content[0].get("text", "")))
+        rest = [{"type": "text", "text": words}, *content[1:]] if told and words else content[1:] if told else content
+        entry["content"] = [{"type": "text", "text": _below_each_other(told, note)}, *rest]
     return [entry, *group[1:]]
 
 
-def _reminder(group: Group, note: str, longest: int) -> Group:
+def _reminder(group: Group, again: str, note: str, longest: int) -> Group:
     content = group[0]["content"]
     if not isinstance(content, str):
         content = "\n".join(part["text"] for part in content if part.get("type") == "text")
+    content = _apart(content)[1]
     if len(content) > longest:
         content = f"{content[: longest // 2]}\n[…]\n{content[-longest // 2 :]}"
-    return [{"role": "user", "content": f"{note}\n\n{content}"}]
+    return [{"role": "user", "content": _below_each_other(again, note, content)}]

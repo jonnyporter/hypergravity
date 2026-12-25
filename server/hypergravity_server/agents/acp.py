@@ -12,7 +12,7 @@ from ..tools import _make_unified_diff
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
 
-_NEEDS_SIGN_IN = -32000
+NEEDS_SIGN_IN = -32000
 _UNKNOWN_SESSION = -32002
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _ENDINGS = {"max_tokens": "cut_off", "max_turn_requests": "turn_limit", "cancelled": "stopped"}
@@ -27,7 +27,7 @@ async def start_acp(
         client = {"name": "hypergravity", "title": "Hypergravity", "version": __version__}
         # It reads, writes and runs things by itself, so nothing is offered here.
         abilities = {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}
-        await peer.ask(
+        peer.about = await peer.ask(
             "initialize",
             {"protocolVersion": 1, "clientCapabilities": abilities, "clientInfo": client},
         )
@@ -79,7 +79,7 @@ class AcpAgent:
         except RpcError as exc:
             if exc.code == _UNKNOWN_SESSION:
                 raise SessionGone from exc
-            if exc.code == _NEEDS_SIGN_IN:
+            if exc.code == NEEDS_SIGN_IN:
                 raise AgentProblem(self._sign_in) from exc
             raise AgentProblem(str(exc)[:500] or f"{self._name} reported an error.") from exc
 

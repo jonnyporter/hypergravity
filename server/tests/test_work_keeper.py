@@ -1,0 +1,339 @@
+"""What the helper finds out about the work of its sessions, with the real engine and real folders."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
+
+from hypergravity_server import git_work, words
+from hypergravity_server.engine import Engine, EngineGone, EngineProblem
+from hypergravity_server.projects import Projects
+from hypergravity_server.work_keeper import WorkKeeper
+
+async def test_from_the_question_to_the_change(office: Office) -> None:
+    session = await office.desk.session("claude")
+    # Someone else has work of their own in the same folder.
+    put(office.repo, 1, "by hand")
+    assert (await office.work(session)).why == "new"
+
+    await office.desk.runner.handle_user_message(session.id, "write")
+    work = await office.until(session, lambda work: work.state == "needs_you")
+    assert (work.why, work.line, work.next and work.next.do) == ("approval", words.wants_to_write("hello.txt"), "allow")
+    assert work.asks is not None and [other.do for other in work.also] == ["refuse"]
+    await office.heard("approval")
+    await office.desk.runner.resolve_approval(work.asks.id, "approve")
+    assert await office.desk.done(session) == "completed"
+
+    work = await office.settled(session)
+    assert (work.state, work.why, work.line) == ("ready", "no_checks", words.changed_without_checks(1))
+    assert work.next is not None and work.next.do == "commit"
+    assert work.changes is not None and (work.changes.files, work.changes.added) == (1, 1)
+    assert not work.seen
+    assert (office.keeper.is_own(session, "hello.txt"), office.keeper.is_own(session, "a.txt")) == (True, False)
+
+    await office.heard("no_checks")
+
+
+async def test_an_answer_is_ready_until_someone_has_read_it(office: Office) -> None:
+    session = await office.desk.session("claude")
+    await office.desk.says(session, "hello")
+    work = await office.settled(session)
+    assert (work.state, work.why, work.changes) == ("ready", "answered", None)
+    before = await office.desk.runner.db.get_session(session.id)
+    await office.keeper.seen(session.id)
+    assert (await office.work(session)).state == "done"
+    # Reading is no news, so its place in the list stays.
+    after = await office.desk.runner.db.get_session(session.id)
+    assert before and after and before.updated_at == after.updated_at
+    await office.desk.says(session, "again")
+    assert (await office.work(session)).state == "ready"
+
+
+async def test_a_question_waits_for_a_person(office: Office) -> None:
+    session = await office.desk.session("claude")
+    await office.desk.runner.handle_user_message(session.id, "ask")
+    work = await office.until(session, lambda work: work.why == "question")
+    assert (work.state, work.line, work.next and work.next.do) == ("needs_you", "Which colour?", "answer")
+    assert work.asks is not None
+    await office.desk.runner.resolve_question(work.asks.id, "Red")
+    assert await office.desk.done(session) == "completed"
+
+
+async def test_a_command_owns_what_changed_while_it_ran(office: Office) -> None:
+    one, two = await office.desk.session("claude"), await office.desk.session("claude")
+    for session in (one, two):
+        await office.keeper.before_message(session, begins_run=True)
+    put(office.repo, 1, "by hand")
+    await asyncio.sleep(0.1)
+
+    def builds() -> None:
+        (office.repo / "made.txt").write_text("made\n")
+        (office.repo / "build").mkdir()
+        (office.repo / "build" / "out.o").write_text("ignored")
+        (office.repo / "b.txt").unlink()
+
+    await office.step(one, "run_command", '{"command": "make"}', builds)
+    assert sorted(office.keeper._records[one.id].touched) == ["b.txt", "made.txt"]
+    assert office.keeper._records[two.id].touched == []
+
+    # What it commits is its own too, and also what another session writes meanwhile is not.
+    async def writes_too() -> None:
+        path = office.repo / "two.txt"
+        await office.step(two, "write_file", '{"path": "two.txt"}', lambda: path.write_text("two\n"))
+
+    await office.desk.runner.broadcaster.broadcast(one.id, {"type": "tool_call_started", "tool_call": {
+        "id": "c", "name": "run_command", "arguments_json": "{}", "status": "running"}})  # fmt: skip
+    await writes_too()
+    (office.repo / "more.txt").write_text("more\n")
+    git(office.repo, "add", "more.txt")
+    git(office.repo, "commit", "-qm", "More", "more.txt")
+    await office.desk.runner.broadcaster.broadcast(one.id, {"type": "tool_call_updated", "tool_call": {
+        "id": "c", "name": "run_command", "arguments_json": "{}", "status": "completed"}})  # fmt: skip
+    await asyncio.gather(*office.keeper.live(one.id).commands)
+    assert sorted(office.keeper._records[one.id].touched) == ["b.txt", "made.txt", "more.txt"]
+    assert office.keeper._records[two.id].touched == ["two.txt"]
+
+
+async def test_main_changes_the_same_line(office: Office) -> None:
+    session = await office.copy()
+    copy = Path(session.workspace_path)
+    await office.writes(session)
+    put(copy, 5, "from the copy")
+    work = await office.until(session, lambda work: work.changes is not None and work.changes.files == 2)
+    assert (work.state, work.next and work.next.do) == ("ready", "land")
+    await office.keeper.seen(session.id)
+
+    began = time.monotonic()
+    put(office.repo, 5, "from main")
+    git(office.repo, "commit", "-qam", "The same line")
+    work = await office.until(session, lambda work: work.why == "clash")
+    assert time.monotonic() - began < 10
+    assert (work.state, work.line, work.seen) == ("needs_you", words.main_changed_same_lines("main", ["a.txt"]), False)
+    assert work.next is not None and work.next.do == "fix_clash"
+    await office.heard("clash")
+
+
+async def test_arrives_in_main_and_a_new_piece_begins(office: Office) -> None:
+    session = await office.copy()
+    await office.writes(session)
+    await git_work.commit(session.workspace_path, "Say hello")
+    git(office.repo, "merge", "-q", "--no-ff", "-m", "Bring it in", git(Path(session.workspace_path), "branch", "--show-current"))
+    work = await office.until(session, lambda work: work.why == "in_main")
+    assert (work.state, work.line) == ("done", words.all_in_main(1, "main"))
+    assert work.next is not None and (work.next.do, work.next.quiet) == ("clean_up", True)
+    assert work.main is not None and work.main.state == "in_main"
+
+    # The next message begins something new. Until it changes a file there is only an answer.
+    await office.desk.says(session, "hello")
+    work = await office.settled(session)
+    assert (work.why, work.changes) == ("answered", None)
+    put(Path(session.workspace_path), 3, "new work")
+    work = await office.until(session, lambda work: work.why == "no_checks")
+    assert work.changes is not None and work.changes.files == 1
+
+
+async def test_a_merge_that_drops_lines(office: Office) -> None:
+    session = await office.copy()
+    copy = Path(session.workspace_path)
+    await office.writes(session)
+    put(copy, 5, "a line that matters")
+    await git_work.commit(str(copy), "Change it")
+    git(office.repo, "merge", "-q", "--no-ff", "--no-commit", git(copy, "branch", "--show-current"))
+    put(office.repo, 5, "line 5")
+    git(office.repo, "commit", "-qam", "Bring it in")
+    work = await office.until(session, lambda work: work.why == "lost")
+    assert (work.state, work.line) == ("needs_you", words.lines_lost(1, "main"))
+    assert work.next is not None and work.next.do == "show_lost"
+
+
+async def test_a_folder_without_git(office: Office, tmp_path: Path) -> None:
+    folder = tmp_path / "my-site"
+    folder.mkdir()
+    made = await office.desk.runner.db.create_session(
+        title="New session", workspace_path=str(folder), agent_id="claude", agent_mode="auto", model_id="default"
+    )
+    await office.desk.says(made, "write")
+    work = await office.settled(made)
+    assert (work.state, work.why, work.line) == ("ready", "changed", words.changed_in_folder(1, "my-site"))
+    assert (work.checks, work.clash, work.main) == (None, None, None)
+    await office.keeper.seen(made.id)
+    assert (await office.work(made)).state == "done"
+
+    # The files were noted before the message, so there is a way back, and the folder shows nothing of that.
+    assert [step.do for step in work.also] == ["go_back"] and [file.name for file in folder.iterdir()] == ["hello.txt"]
+    first = next(message for message in await office.desk.runner.db.list_messages(made.id) if message.role == "user")
+    await git_work.go_back(str(folder), made.id, first.id)
+    assert not list(folder.iterdir())
+
+
+async def test_a_folder_that_is_too_large_to_be_noted(
+    office: Office, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(git_work, "_MOST_KEPT_FILES", 1)
+    folder = tmp_path / "films"
+    folder.mkdir()
+    for name in "ab":
+        (folder / name).write_text(name)
+    made = await office.desk.runner.db.create_session(
+        title="New session", workspace_path=str(folder), agent_id="claude", agent_mode="auto", model_id="default"
+    )
+    await office.desk.says(made, "write")
+    work = await office.settled(made)
+    assert (work.why, work.also) == ("changed", []), "what cannot be done is not offered"
+
+
+async def test_all_of_it_is_there_after_a_restart(office: Office) -> None:
+    session = await office.copy()
+    await office.writes(session)
+    before = await office.settled(session)
+    await office.keeper.close()
+
+    put(Path(session.workspace_path), 7, "while nobody was there")
+    office.keeper = WorkKeeper(office.desk.runner, Engine(), office.projects)
+    await office.keeper.start()
+    assert (await office.work(session)).line == before.line
+    # Looks again as soon as somebody wants to know.
+    work = await office.until(session, lambda work: work.changes is not None and work.changes.files == 2)
+    assert work.state == "ready"
+
+
+async def test_a_used_up_limit(office: Office) -> None:
+    await office.desk.runner.agents.settled()
+    session = await office.desk.session("claude")
+    assert await office.desk.says(session, "fail") == "error"
+    work = await office.settled(session)
+    assert (work.state, work.why) == ("needs_you", "limit")
+    assert work.next is not None and (work.next.do, work.next.agent) == ("switch", "antigravity")
+
+
+async def test_without_the_engine_everything_else_goes_on(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setenv("HYPERGRAVITY_ENGINE", "none")
+    keeper = WorkKeeper(desk.runner, Engine(), Projects(desk.runner.db))
+    make_repo(desk.folder)
+    session = await desk.session("claude", agent_mode="auto")
+    assert await desk.says(session, "write") == "completed"
+    now = await desk.runner.db.get_session(session.id)
+    assert now is not None
+    work = keeper.work_for(desk.runner.with_status(now))
+    assert (work.state, work.why, work.line) == ("ready", "changed", words.changed_in_folder(1, "project"))
+    assert (work.changes, work.main) == (None, None)
+    await keeper.close()
+
+
+# Over the API
+
+
+@needs_engine
+def test_the_api_serves_the_state(client: TestClient, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "plums")
+    made = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
+    assert (made["work"]["state"], made["work"]["why"]) == ("done", "new")
+    base = f"/api/sessions/{made['id']}"
+    listed = client.get("/api/sessions").json()["sessions"]
+    assert [entry["work"]["why"] for entry in listed] == ["new"]
+    assert client.get(base).json()["session"]["work"] == listed[0]["work"]
+    assert client.patch(base, json={"title": "Plums"}).json()["work"]["why"] == "new"
+    assert client.post(f"{base}/seen").json()["work"]["seen"] is True
+    assert client.post("/api/sessions/nobody/seen").status_code == 404
+    assert client.post(f"{base}/seen", headers={"Authorization": ""}).status_code == 401
+
+    put(Path(made["workspace_path"]), 4, "four")
+    assert [file["is_own"] for file in client.get(f"{base}/changes").json()["files"]] == [True]
+    shared = client.post("/api/sessions", json={"workspace_path": str(repo)}).json()
+    put(repo, 4, "four")
+    assert [f["is_own"] for f in client.get(f"/api/sessions/{shared['id']}/changes").json()["files"]] == [None]
+    assert client.delete(base).json()["deleted"] is True
+
+
+def test_a_long_list_answers_at_once(client: TestClient, tmp_path: Path) -> None:
+    async def fill() -> None:
+        db = client.app.state.db  # type: ignore[attr-defined]
+        for number in range(200):
+            made = await db.create_session(
+                title=f"Session {number}", workspace_path=str(tmp_path), agent_id="claude", agent_mode="agent",
+                model_id="default",
+            )  # fmt: skip
+            await client.app.state.work.created(made)  # type: ignore[attr-defined]
+
+    assert client.portal is not None
+    client.portal.call(fill)
+    times = []
+    for _ in range(3):
+        began = time.monotonic()
+        sessions = client.get("/api/sessions").json()["sessions"]
+        times.append(time.monotonic() - began)
+    assert len(sessions) == 200 and all(session["work"]["why"] == "new" for session in sessions)
+    print(f"MEASURED list of 200: {min(times) * 1000:.0f} ms")
+    assert min(times) < 0.5
+
+
+# The client
+
+
+@needs_engine
+async def test_answers_many_side_by_side_and_comes_back_after_an_end(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "plums")
+    engine = Engine()
+    try:
+        put(repo, 2, "two")
+        answers = await asyncio.gather(*(engine.ask("facts", path=str(repo)) for _ in range(6)))
+        assert [[file["path"] for file in answer["files"]] for answer in answers] == [["a.txt"]] * 6
+        with pytest.raises(EngineProblem):
+            await engine.ask("facts", path=str(tmp_path / "nowhere"))
+
+        heard: list[str] = []
+        engine.on_change = heard.append
+        await engine.watch([str(repo)])
+        assert engine._process is not None
+        pid = engine._process._process.pid
+        # Ends in the middle of a question. The answer comes all the same.
+        asking = asyncio.create_task(engine.ask("facts", path=str(repo)))
+        await asyncio.sleep(0)
+        os.kill(pid, 9)
+        assert (await asking)["is_repo"]
+        # The folders are watched again too.
+        await asyncio.sleep(2.5)
+        put(repo, 3, "three")
+        for _ in range(500):
+            if heard:
+                break
+            await asyncio.sleep(0.01)
+        assert heard and heard[0] == str(repo)
+    finally:
+        await engine.close()
+
+
+async def test_is_left_alone_when_it_keeps_ending(tmp_path: Path) -> None:
+    program = tmp_path / "hypergravity-engine"
+    program.write_text(f"#!{sys.executable}\nimport sys\nopen({str(tmp_path / 'starts')!r}, 'a').write('x')\nsys.exit('Broken')\n")
+    program.chmod(0o755)
+    engine = Engine(program)
+    for _ in range(4):
+        with pytest.raises(EngineGone):
+            await engine.ask("facts", path="/")
+    assert len((tmp_path / "starts").read_text()) == 3
+    await engine.close()
+
+
+async def test_a_question_does_not_wait_forever(tmp_path: Path) -> None:
+    program = tmp_path / "hypergravity-engine"
+    program.write_text(f"#!{sys.executable}\nimport sys\nfor line in sys.stdin:\n    open({str(tmp_path / 'told')!r}, 'a').write(line)\n")
+    program.chmod(0o755)
+    # On a busy Mac it takes a while to begin.
+    (tmp_path / "told").touch()
+    engine = Engine(program)
+    with pytest.raises(EngineProblem, match=words.TOOK_TOO_LONG):
+        await engine.ask("facts", path="/", limit=0.5)
+    for _ in range(500):
+        if (tmp_path / "told").read_text().count("\n") == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert '"cancel"' in (tmp_path / "told").read_text().splitlines()[1]
+    await engine.close()

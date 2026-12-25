@@ -164,9 +164,12 @@ async def test_what_guesses_may_be_a_part_of_the_model(
     assert "--spec-draft-model" not in arguments
 
 
-async def test_a_model_starts_without_a_helper_that_does_not_work(make: Make, tmp_path: Path) -> None:  # noqa: F811
+@pytest.mark.parametrize("why", ["failed to load draft model", "ggml_metal: Insufficient Memory (kIOGPU"])
+async def test_a_model_starts_without_a_helper_that_does_not_work(
+    make: Make, tmp_path: Path, why: str  # noqa: F811
+) -> None:
     put_helper(tmp_path)
-    models = make(one={"no_helper": True})
+    models = make(one={"no_helper": why})
     assert [e.kind for e in await ask(models)][-1] == "done"
     assert models._loaded and models._loaded.engine.helper is None
     row = next(m for m in await models.list_models() if m.id == "one")

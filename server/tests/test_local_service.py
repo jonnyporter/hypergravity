@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from hypergravity_server.agent import AgentRunner, ApprovalManager, SessionBroadcaster
 from hypergravity_server.config import GIB, ServerConfig
-from hypergravity_server.conversation import BEGINNING
+from hypergravity_server.conversation import BEGINNING, as_told
 from hypergravity_server.db import Database
 from hypergravity_server.drafts import DraftFollower
 from hypergravity_server.localmodels import fit, getting, llama, sandbox, service, words
@@ -26,6 +26,7 @@ from hypergravity_server.localmodels.library import Library
 from hypergravity_server.localmodels.process import EngineError, LoadCancelled
 from hypergravity_server.localmodels.service import Installed, LocalModels
 from hypergravity_server.main import create_app
+from hypergravity_server.models import Instructions
 from test_local_models import lm, make_gguf, make_mlx
 
 SUPPORT = Path(__file__).parent / "support"
@@ -275,6 +276,23 @@ async def test_all_sessions_share_the_beginning(
     # It is there also after a pause.
     await models.unload_all()
     assert (await talk(models, "c"))["kept"] > 2000
+    assert [a["what"] for a in asked(tmp_path)][-2:] == ["restore", "chat"]
+
+
+async def test_sessions_of_a_project_share_what_it_asks_for(
+    make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = make()
+    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", 0.0)
+    asks = as_told(Instructions(text="Use tabs. " * 800))
+    general = (await talk(models, "elsewhere"))["kept"]
+    known = general + 1500
+    # The words that all sessions share are there already. Only those of the project are read.
+    assert (await talk(models, "a", f"{asks}\n\n<session>/a</session>\n\nFix it"))["kept"] > known
+    assert [a["what"] for a in asked(tmp_path)][-4:] == ["restore", "ahead", "save", "chat"]
+    # Another copy of it, also after a pause.
+    await models.unload_all()
+    assert (await talk(models, "b", f"{asks}\n\n<session>/b</session>\n\nTest it"))["kept"] > known
     assert [a["what"] for a in asked(tmp_path)][-2:] == ["restore", "chat"]
 
 

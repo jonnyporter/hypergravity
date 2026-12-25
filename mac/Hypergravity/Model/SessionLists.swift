@@ -1,65 +1,12 @@
 import Foundation
 
-/// The sessions in the order they need you.
-struct SessionGroups: Equatable {
-    var waiting: [SessionSummary] = []
-    var working: [SessionSummary] = []
-    var earlier: [SessionSummary] = []
-
-    init(_ sessions: [SessionSummary]) {
-        for session in sessions.sorted(by: { $0.updatedAt > $1.updatedAt }) {
-            if session.isWaiting {
-                waiting.append(session)
-            } else if session.isActive {
-                working.append(session)
-            } else {
-                earlier.append(session)
-            }
-        }
-    }
-
-    /// As they stand in the sidebar, for the number keys.
-    var all: [SessionSummary] { waiting + working + earlier }
-
-    /// The one after the current one among those that wait, starting over at the end.
-    func nextWaiting(after id: String?) -> SessionSummary? {
-        guard let id, let index = waiting.firstIndex(where: { $0.id == id }) else { return waiting.first }
-        return waiting[(index + 1) % waiting.count]
-    }
-}
-
 extension SessionSummary {
-    var isWaiting: Bool { hasPendingApproval || hasPendingQuestion }
-
-    var mark: StatusMark.Kind {
-        if isWaiting { return .waiting }
-        if isActive { return .working }
-        if case let .ended(ending) = RunState(session: self), ending.offersToGoOn { return .unfinished }
-        return .done
-    }
-
     var startedAt: Date? { activeStartedAt.flatMap(TimestampFormatter.parse) }
 }
 
-/// One quiet line about a session.
+/// Words about a session that a view has no room for.
 enum SessionWords {
-    /// - Parameter step: what it does right now, where that is known better than from the list.
-    static func line(_ session: SessionSummary, approval: ApprovalRequest?, question: UserQuestion?, step: String? = nil) -> String {
-        if session.isWaiting {
-            if let approval { return sentence(approval) }
-            if let question { return question.question }
-            return session.hasPendingQuestion ? "Asks you something" : "Waits for you"
-        }
-        guard session.isActive else {
-            let folder = session.workspaceName
-            guard case let .ended(ending) = RunState(session: session) else { return "\(folder), not started yet" }
-            return "\(folder), \(ending.short)"
-        }
-        if let step { return step }
-        if session.activeState == .runningTool, let focus = session.currentFocus, !focus.isEmpty { return focus }
-        return session.activeState.workWords
-    }
-
+    /// What an approval is about, for a notification.
     static func sentence(_ approval: ApprovalRequest) -> String {
         let text = ApprovalText(approval)
         return text.wants + (text.wantsCode.map { " " + $0 } ?? "")

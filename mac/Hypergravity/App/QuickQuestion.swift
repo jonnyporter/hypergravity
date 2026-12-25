@@ -121,7 +121,7 @@ struct QuickView: View {
                         Text(prompt).type(.macBody).foregroundStyle(HG.dim).allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
-                if quick.isStarting { OrbitRing(size: 16, dotSize: 5) }
+                if quick.isStarting { StatusMark(kind: .working, size: 14) }
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 18)
@@ -169,7 +169,7 @@ private struct QuickAnswer: View {
             VStack(alignment: .leading, spacing: 12) {
                 if answer.isEmpty || socket.agentState != .streaming, socket.agentState.isActive {
                     HStack(spacing: 10) {
-                        OrbitRing(size: 14, dotSize: 5)
+                        StatusMark(kind: .working, size: 14)
                         Text("Looking").type(.macRow).foregroundStyle(HG.muted)
                     }
                 }

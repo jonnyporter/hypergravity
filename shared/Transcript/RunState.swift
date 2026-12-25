@@ -123,14 +123,23 @@ extension AgentState {
     /// With what the Mac says about it, such as "Reading 42K tokens" or "Writing main.swift,
     /// 120 lines". Older helpers say only what the state says already, with dots.
     func workWords(detail: String?, messages: [ChatMessage] = []) -> String {
-        if self == .runningTool, let tool = messages.last(where: { $0.role == .assistant })?
-            .toolCalls.last(where: { $0.status == .running }) {
-            return StepWords.describe(tool).plain
-        }
+        if self == .runningTool, let tool = Self.tool(messages, detail) { return StepWords.describe(tool).plain }
         guard self == .thinking || self == .streaming else { return workWords }
         guard let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines),
               !detail.isEmpty, !detail.hasSuffix("...") else { return workWords }
         return detail
+    }
+}
+
+private extension AgentState {
+    /// What runs. Before the step itself is there, the Mac says only its name: "Running write_file..."
+    static func tool(_ messages: [ChatMessage], _ detail: String?) -> ToolCallItem? {
+        let calls = messages.last { $0.role == .assistant }?.toolCalls ?? []
+        if let running = calls.last(where: { $0.status == .running }) { return running }
+        guard let detail, detail.hasPrefix("Running "), detail.hasSuffix("...") else { return nil }
+        let name = detail.dropFirst(8).dropLast(3)
+        guard !name.isEmpty, name.allSatisfy({ $0 == "_" || $0.isLowercase }) else { return nil }
+        return calls.last { $0.name == name } ?? ToolCallItem(id: "", name: String(name), argumentsJSON: "{}", status: .running)
     }
 }
 
@@ -170,111 +179,5 @@ extension RunState {
         } else {
             self = .ended(RunEnding(run: session.lastRun, steps: session.planSteps, updatedAt: session.updatedAt))
         }
-    }
-}
-
-/// The line above the message field that always says what is going on, with the one thing to do
-/// about it: stop it, or let it go on.
-struct RunLine: View {
-    let state: RunState
-    /// Off while the Mac does not answer. What it does is not known then, and nothing here
-    /// moves or counts.
-    var isInReach = true
-    var onStop: (() -> Void)?
-    var onGoOn: (() -> Void)?
-
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        if state != .fresh {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                HStack(spacing: 10) {
-                    mark
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(title)
-                                .type(.smallStrong)
-                                .foregroundStyle(titleColor)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if isInReach, case let .working(_, since?) = state { RunningClock(since: since, color: HG.muted) }
-                        }
-                        if let note {
-                            Text(note)
-                                .type(.label)
-                                .foregroundStyle(HG.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                button
-            }
-            .frame(minHeight: 44)
-        }
-    }
-
-    @ViewBuilder
-    private var button: some View {
-        switch state {
-        case .working, .waiting:
-            if let onStop {
-                Button("Stop", action: onStop)
-                    .buttonStyle(.quiet(HG.bad, .smallStrong, alignment: .trailing))
-                    .fixedSize()
-                    .accessibilityLabel("Stop it")
-                    .disabled(!isInReach)
-            }
-        case let .ended(ending):
-            if ending.offersToGoOn, let onGoOn {
-                Button("Go on", action: onGoOn)
-                    .buttonStyle(.quiet(HG.accentText, .smallStrong, alignment: .trailing))
-                    .fixedSize()
-                    .accessibilityHint("Asks it to finish what is still open")
-                    .disabled(!isInReach)
-            }
-        case .fresh:
-            EmptyView()
-        }
-    }
-
-    @ViewBuilder
-    private var mark: some View {
-        switch state {
-        case .working: isInReach ? StatusMark(kind: .working, size: 16) : StatusMark(kind: .unfinished, size: 16)
-        case .waiting: StatusMark(kind: .waiting, size: 16)
-        case let .ended(ending): StatusMark(kind: ending.kind == .done ? .done : .unfinished, size: 16)
-        case .fresh: EmptyView()
-        }
-    }
-
-    private var title: String {
-        switch state {
-        case .fresh: return ""
-        case let .working(words, _): return isInReach ? words : "It was working when the Mac stopped answering"
-        case .waiting(.approval): return "Waiting for your approval"
-        case .waiting(.answer): return "Waiting for your answer"
-        case let .ended(ending): return ending.title
-        }
-    }
-
-    private var titleColor: Color {
-        if case let .ended(ending) = state {
-            switch ending.kind {
-            case .done: return HG.muted
-            case .unfinished: return HG.ink
-            case .failed: return HG.bad
-            }
-        }
-        return HG.ink
-    }
-
-    private var note: String? {
-        guard case let .ended(ending) = state else { return nil }
-        let parts = [ending.detail, ending.when].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 }

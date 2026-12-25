@@ -1,11 +1,6 @@
 import AppKit
+import Combine
 import SwiftUI
-
-extension EnvironmentValues {
-    /// The black holes stand still while another app is in front, so the graphics chip is
-    /// free for the model.
-    @Entry var holesRest = false
-}
 
 /// Gives a view the window it stands in.
 struct WindowReader: NSViewRepresentable {
@@ -33,8 +28,9 @@ struct WindowReader: NSViewRepresentable {
     }
 }
 
-/// Tells what is inside whether anyone can see it. A covered or minimized window costs
-/// nothing, and the helper is asked less often while no window is on screen.
+/// Tells what is inside whether anyone can see it, and whether it is the window in use. A
+/// covered or minimized window costs nothing, one in the background little, and the helper is
+/// asked less often while no window is on screen.
 private struct WindowLife: ViewModifier {
     @Environment(AppModel.self) private var app
 
@@ -48,7 +44,7 @@ private struct WindowLife: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.scenePhase, isVisible ? .active : .background)
-            .environment(\.holesRest, !isPanel && !isInFront)
+            .environment(\.isInFront, isPanel || isInFront)
             .background(WindowReader { found in
                 window = found
                 if let found {
@@ -57,6 +53,7 @@ private struct WindowLife: ViewModifier {
                     onWindow(found)
                 }
                 look()
+                lookInFront()
             })
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
                 if note.object as? NSWindow === window { look() }
@@ -64,12 +61,26 @@ private struct WindowLife: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
                 if note.object as? NSWindow === window { set(false) }
             }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isInFront = true }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in isInFront = false }
+            .onReceive(Self.front) { _ in lookInFront() }
             .onDisappear { set(false) }
     }
 
+    /// Everything after which another window may be the one in use.
+    private static let front = Publishers.MergeMany([
+        NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+        NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+        NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
+    ].map { NotificationCenter.default.publisher(for: $0) })
+
     private func look() { set(window?.occlusionState.contains(.visible) == true) }
+
+    private func lookInFront() {
+        var isNow = NSApplication.shared.isActive && window.map { $0.isKeyWindow || $0.isMainWindow } == true
+        #if HG_TESTING
+        if let pretended = Driver.pretendsInFront { isNow = pretended }
+        #endif
+        if isNow != isInFront { isInFront = isNow }
+    }
 
     private func set(_ visible: Bool) {
         guard visible != isVisible else { return }

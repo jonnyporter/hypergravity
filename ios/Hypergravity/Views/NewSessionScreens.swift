@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Where it works, how far it may go alone, with which model.
+/// Where it works, with which model, and how freely.
 struct NewSessionScreen: View {
     @ObservedObject var draft: NewSessionDraft
 
@@ -42,15 +42,25 @@ struct NewSessionScreen: View {
                         .padding(.vertical, 12)
                         .overlay(alignment: .top) { Rule() }
 
-                    SectionLabel("How far it may go alone").padding(.top, 24).padding(.bottom, 8)
+                    SectionLabel("Model")
+                        .padding(.top, 18)
+                        .overlay(alignment: .top) { Rule() }
+                    Button { navigator.open(.modelForNew(draft)) } label: { LinkRowLabel(title: modelName, note: modelNote, hasRule: false) }
+                        .buttonStyle(.row)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+
+                    SectionLabel("How far it may go alone")
+                        .padding(.top, 18)
+                        .padding(.bottom, 8)
+                        .overlay(alignment: .top) { Rule() }
                     // It stays on Auto while the sheet asks, and goes back if the answer is no.
-                    ReachPicker(mode: asksForAuto ? .auto : draft.mode) { mode in
+                    let mode = asksForAuto ? .auto : draft.mode
+                    ReachPicker(mode: mode, asksForFiles: !draft.approvesEverything) { mode in
                         if mode == .auto, draft.mode != .auto { asksForAuto = true } else { draft.mode = mode }
                     }
-
-                    SectionLabel("Model").padding(.top, 24).padding(.bottom, 8)
-                    link(modelName, modelNote, to: .modelForNew(draft))
-                    link("More choices", draft.summary(isLocal: worker.isLocal), to: .moreChoices(draft))
+                    FreelyChoices(mode: mode, approvesFiles: $draft.approvesEverything, sandbox: $draft.sandbox)
+                        .padding(.top, 14)
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {
@@ -91,13 +101,6 @@ struct NewSessionScreen: View {
         return "Loads with your first message"
     }
 
-    private func link(_ title: String, _ note: String, to route: Route) -> some View {
-        Button { navigator.open(route) } label: { LinkRowLabel(title: title, note: note) }
-            .buttonStyle(.row)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-    }
-
     /// The last few folders. On a Mac without sessions, the ones it offers itself.
     private func findFolders() async {
         guard folders.isEmpty else { return }
@@ -130,72 +133,10 @@ struct NewSessionScreen: View {
     }
 }
 
-// MARK: - More choices
+// MARK: - Model
 
-/// The choices most sessions leave as they are. The same rows serve a new session and an open
-/// one.
-struct WorkChoices: View {
-    @Binding var sandbox: SandboxPolicy
-    @Binding var effort: ReasoningEffort
-    @Binding var context: ContextLengthOption
-    /// The other agents look after their own memory.
-    var isLocal = true
-    var takesEffort = true
-    @Binding var approvesEverything: Bool
-    var isNew = true
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionLabel("Where shell commands may write").padding(.top, 12).padding(.bottom, 8)
-            ForEach(Array([SandboxPolicy.workspace, .readOnly, .unrestricted].enumerated()), id: \.element) { index, policy in
-                ChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, minHeight: 62, hasRule: index > 0) {
-                    sandbox = policy
-                }
-            }
-            if takesEffort {
-                SectionLabel("How long it thinks").padding(.top, 26).padding(.bottom, 8)
-                SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
-            }
-            if isLocal { ContextPicker(context: $context).padding(.top, 26) }
-            Toggle(isOn: $approvesEverything) {
-                RowText(
-                    title: ChoiceWords.approvesEdits,
-                    note: ChoiceWords.approvesEditsNote + (isNew ? " Off for new sessions." : "")
-                )
-            }
-            .toggleStyle(SwitchStyle())
-            .padding(.top, 18)
-            .overlay(alignment: .top) { Rule() }
-            .padding(.top, 28)
-        }
-        .padding(.horizontal, Space.side)
-    }
-}
-
-struct MoreChoicesScreen: View {
-    @ObservedObject var draft: NewSessionDraft
-    @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var navigator: Navigator
-
-    var body: some View {
-        let worker = draft.worker ?? appState.suggestedWorker
-        VStack(spacing: 0) {
-            ScreenHead(title: "More choices")
-            ScreenPage {
-                WorkChoices(
-                    sandbox: $draft.sandbox, effort: $draft.effort,
-                    context: $draft.context, isLocal: worker.isLocal,
-                    takesEffort: worker.takesEffort(agents: appState.agents), approvesEverything: $draft.approvesEverything
-                )
-            } bottom: {
-                Button("Done") { navigator.back() }.buttonStyle(.pill())
-            }
-        }
-        .screen()
-    }
-}
-
-/// Picks a model for a new session. Nothing loads yet, that happens with the first message.
+/// Who works in a new session, how long it thinks and how much it can keep in mind. Nothing loads
+/// yet, that happens with the first message.
 struct ModelForNewScreen: View {
     @ObservedObject var draft: NewSessionDraft
     @EnvironmentObject private var appState: AppState
@@ -206,7 +147,7 @@ struct ModelForNewScreen: View {
         VStack(spacing: 0) {
             ScreenHead(title: "Model")
             ScreenPage {
-                WorkerPicker(worker: draft.worker ?? appState.suggestedWorker) { model in
+                WorkerPicker(worker: draft.worker ?? appState.suggestedWorker, effort: $draft.effort, context: $draft.context) { model in
                     if model.fitsInMemory { choose(Worker(modelID: model.id)) } else { asked = model }
                 } onChooseAgent: { choose($0) }
                 .padding(.horizontal, Space.side)
@@ -217,7 +158,7 @@ struct ModelForNewScreen: View {
             }
         }
         .screen()
-        .task { await appState.lookForAgents() }
+        .task { await appState.watchAgents() }
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: draft.context, isForNew: true) { _ in choose(Worker(modelID: model.id)) }
         }

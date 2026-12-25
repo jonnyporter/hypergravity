@@ -23,6 +23,7 @@ from hypergravity_server.agent import (
 from hypergravity_server.agents import catalog, programs
 from hypergravity_server.agents.bridge import PermissionBridge
 from hypergravity_server.agents.codex import plain_command
+from hypergravity_server.agents.process import AgentProcess
 from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.agents.programs import surroundings
 from hypergravity_server.agents.run import catching_up
@@ -31,6 +32,14 @@ from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.models import ChatMessage, SessionSummary
 
 EVERYONE = ["claude", "codex", "antigravity"]
+STAND_IN = Path(__file__).parent / "support" / "fake_agents.py"
+
+
+def put_stand_in(program: Path) -> None:
+    """It plays whatever program it is named after."""
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.write_text(f"#!{sys.executable}\n{STAND_IN.read_text()}")
+    program.chmod(0o755)
 
 
 class Listener:
@@ -45,7 +54,7 @@ class Desk:
     """A session, someone who watches it, and what the stand-ins were told."""
 
     def __init__(self, runner: AgentRunner, folder: Path, notes: Path) -> None:
-        self.runner, self.folder, self._notes = runner, folder, notes
+        self.runner, self.folder, self.notes_file = runner, folder, notes
         self.seen = Listener()
 
     async def session(self, agent: str, **more: Any) -> SessionSummary:
@@ -88,21 +97,17 @@ class Desk:
         return arrived
 
     def notes(self, key: str) -> list[Any]:
-        if not self._notes.exists():
+        if not self.notes_file.exists():
             return []
-        lines = [json.loads(line) for line in self._notes.read_text().splitlines()]
+        lines = [json.loads(line) for line in self.notes_file.read_text().splitlines()]
         return [line[key] for line in lines if key in line]
 
 
 @pytest.fixture
 async def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Desk]:
-    programs = tmp_path / "programs"
-    programs.mkdir()
-    source = (Path(__file__).parent / "support" / "fake_agents.py").read_text()
-    for name in ("claude", "codex", "agy"):
-        program = programs / name
-        program.write_text(f"#!{sys.executable}\n{source}")
-        program.chmod(0o755)
+    programs = tmp_path / "programs"  # The only place where agents are looked for, see conftest.py.
+    for name in ("claude", "codex", "agy", "open"):
+        put_stand_in(programs / name)
 
     async def path() -> str:
         return str(programs)
@@ -288,6 +293,26 @@ async def test_a_queued_message_waits_for_the_end(desk: Desk) -> None:
     assert len(desk.notes("args")) == 1, "One program for the whole of the work"
 
 
+async def test_a_question_does_not_overtake_the_words_before_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Claude Code asks over another line than it talks. On a busy Mac the question is there first.
+    read = AgentProcess.read
+
+    async def slowly(process: AgentProcess) -> Any:
+        await asyncio.sleep(0.05)
+        return await read(process)
+
+    monkeypatch.setattr(AgentProcess, "read", slowly)
+    session = await desk.session("claude")
+    await desk.runner.handle_user_message(session.id, "write")
+    asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+    await desk.runner.resolve_approval(asked["id"], "approve")
+    assert await desk.done(session) == "completed"
+    said = [(m.content, len(m.tool_calls)) for m in await desk.messages(session) if m.role != "tool"]
+    assert said == [("write", 0), ("I write it.", 1), ("Done with write.", 0)]
+
+
 async def test_a_message_takes_back_an_open_question(desk: Desk) -> None:
     session = await desk.session("claude")
     await desk.runner.handle_user_message(session.id, "write")
@@ -429,10 +454,10 @@ async def test_asks_the_shell_for_its_path(tmp_path: Path, monkeypatch: pytest.M
 
 async def test_looking_again_shows_that_it_looks(desk: Desk) -> None:
     agents = desk.runner.agents
-    (desk._notes.parent / "codex").rename(desk._notes.parent / "codex-away")
+    (desk.notes_file.parent / "codex").rename(desk.notes_file.parent / "codex-away")
     by_id = {info.id: info for info in await agents.settled()}
     assert by_id["codex"].state == "missing" and by_id["claude"].state == "ready"
-    (desk._notes.parent / "codex-away").rename(desk._notes.parent / "codex")
-    by_id = {info.id: info for info in agents.infos(again=True)}
+    (desk.notes_file.parent / "codex-away").rename(desk.notes_file.parent / "codex")
+    by_id = {info.id: info for info in await agents.look(again=True)}
     assert by_id["codex"].state == "checking" and by_id["claude"].state == "ready"
     assert {info.state for info in await agents.settled()} == {"ready"}

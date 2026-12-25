@@ -1,0 +1,177 @@
+"""The routes for the state of the work, and for what can be done with it."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Coroutine
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from . import words
+from .engine import EngineProblem
+from .git_api import Session
+from .git_run import GitProblem
+from .models import SessionSummary, Work
+from .work_checks import CheckList, CheckProblem, WrittenCheck
+from .work_clashes import ClashPlaces
+from .work_keeper import WorkKeeper
+from .work_projects import PieceInFull, Program, ProjectChange, ProjectPicture, ProjectRow, Stopped, StopRequest
+from .work_steps import StepRefused, StepRequest, WorkSteps
+
+
+class CheckRequest(BaseModel):
+    # One of the list, or all that are chosen.
+    check: str | None = Field(default=None, max_length=100)
+    # Chooses these for the project, and no others, and runs them.
+    trust: list[str | WrittenCheck] | None = Field(default=None, max_length=50)
+
+
+class CheckAnswer(CheckList):
+    work: Work | None
+
+
+class FixRequest(BaseModel):
+    what: Literal["checks", "clash"]
+
+
+class LandRequest(BaseModel):
+    # For the commit, if something is open. Otherwise it is the title.
+    message: str | None = Field(default=None, max_length=20_000)
+
+
+def _folder(path: Annotated[str, Query(min_length=1, max_length=4096)]) -> str:
+    folder = Path(path).expanduser()
+    if not folder.is_absolute() or not folder.is_dir():
+        raise HTTPException(status_code=404, detail=words.NO_SUCH_FOLDER)
+    return str(folder)
+
+
+ProjectFolder = Annotated[str, Depends(_folder)]
+
+
+async def as_it_is_now(session: SessionSummary, request: Request) -> SessionSummary:
+    """With what is true at this moment, also when it was changed since."""
+    state = request.app.state
+    newest = await state.db.get_session(session.id) or session
+    return state.work.with_work(state.agent.with_status(newest))
+
+
+def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
+    guards = [Depends(require_auth)]
+
+    @app.post("/api/sessions/{session_id}/seen", dependencies=guards)
+    async def mark_seen(session: Session, request: Request) -> SessionSummary:
+        """A person has looked at the newest state, on any device."""
+        keeper: WorkKeeper = request.app.state.work
+        await keeper.seen(session.id)
+        return await as_it_is_now(session, request)
+
+    @app.post("/api/sessions/{session_id}/do", dependencies=guards, response_model=Work)
+    async def do_step(session: Session, body: StepRequest, request: Request) -> Any:
+        """One of the steps that are offered now. Otherwise nothing happens, and the answer has the
+        state as it is."""
+        steps: WorkSteps = request.app.state.steps
+        problem: str | None = None
+        try:
+            await steps.do(session, body)
+        except StepRefused as exc:
+            problem = str(exc)
+        work = (await as_it_is_now(session, request)).work
+        assert work is not None
+        if problem is not None:
+            return JSONResponse(status_code=409, content={"detail": problem, "work": work.model_dump()})
+        return work
+
+    @app.get("/api/sessions/{session_id}/checks", dependencies=guards)
+    async def get_checks(session: Session, request: Request) -> CheckAnswer:
+        """What can be run in its project, how it stands, and what counts."""
+        return await _checks(session, request)
+
+    @app.post("/api/sessions/{session_id}/checks", dependencies=guards)
+    async def run_checks(session: Session, body: CheckRequest, request: Request) -> CheckAnswer:
+        checker = request.app.state.work.checker
+        try:
+            if body.trust is None:
+                await checker.start(session, body.check)
+            elif await checker.choose(session, body.trust) and not request.app.state.agent.is_running(session.id):
+                checker.drop(session.id)
+                await checker.start(session)
+        except CheckProblem as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return await _checks(session, request)
+
+    @app.delete("/api/sessions/{session_id}/checks", dependencies=guards)
+    async def stop_checks(session: Session, request: Request) -> CheckAnswer:
+        await request.app.state.work.checker.stop(session.id)
+        return await _checks(session, request)
+
+    @app.get("/api/sessions/{session_id}/clash", dependencies=guards)
+    async def get_clash(
+        session: Session, request: Request, other: Annotated[str | None, Query(alias="with", max_length=100)] = None
+    ) -> ClashPlaces:
+        """Both sides of every place, with another session, or with main."""
+        try:
+            return await request.app.state.work.clashes.places(session, other)
+        except GitProblem as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/fix", dependencies=guards)
+    async def fix(session: Session, body: FixRequest, request: Request) -> Any:
+        """Gives what is wrong to the agent, as the step of the same name does."""
+        return await do_step(session, StepRequest(do=f"fix_{body.what}"), request)
+
+    @app.post("/api/sessions/{session_id}/land", dependencies=guards, response_model=Work)
+    async def land(session: Session, body: LandRequest, request: Request) -> Any:
+        """Sends it on its way into main. How far it is stands in `landing`."""
+        return await do_step(session, StepRequest(do="land", message=body.message), request)
+
+    @app.delete("/api/sessions/{session_id}/land", dependencies=guards)
+    async def do_not_land(session: Session, request: Request) -> Work | None:
+        await request.app.state.work.lander.stop(session.id)
+        return (await as_it_is_now(session, request)).work
+
+    @app.post("/api/sessions/{session_id}/clean-up", dependencies=guards, response_model=Work)
+    async def clean_up(session: Session, request: Request) -> Any:
+        return await do_step(session, StepRequest(do="clean_up"), request)
+
+    async def tried[T](answer: Coroutine[Any, Any, T]) -> T:
+        try:
+            return await answer
+        except (CheckProblem, EngineProblem, GitProblem) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/projects", dependencies=guards)
+    async def list_projects(request: Request) -> dict[str, list[ProjectRow]]:
+        return {"projects": await request.app.state.work.projects.listed()}
+
+    @app.get("/api/project", dependencies=guards)
+    async def get_project(path: ProjectFolder, request: Request) -> ProjectPicture:
+        """Everything in one of them. With `is_looking` there is more to see in a moment."""
+        return await tried(request.app.state.work.projects.picture(path))
+
+    @app.patch("/api/project", dependencies=guards)
+    async def change_project(path: ProjectFolder, body: ProjectChange, request: Request) -> ProjectPicture:
+        return await tried(request.app.state.work.projects.change(path, body))
+
+    @app.get("/api/project/piece", dependencies=guards)
+    async def get_piece(path: ProjectFolder, id: Annotated[str, Query(max_length=4096)], request: Request) -> PieceInFull:
+        return await tried(request.app.state.work.projects.piece(path, id))
+
+    @app.get("/api/running", dependencies=guards)
+    async def get_running(request: Request) -> dict[str, list[Program]]:
+        return {"programs": await request.app.state.work.projects.running()}
+
+    @app.post("/api/running/stop", dependencies=guards)
+    async def stop_program(body: StopRequest, request: Request) -> Stopped:
+        return await tried(request.app.state.work.projects.stop(body))
+
+
+async def _checks(session: SessionSummary, request: Request) -> CheckAnswer:
+    try:
+        listed = await request.app.state.work.checker.listed(session)
+    except CheckProblem as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return CheckAnswer(**listed.model_dump(), work=(await as_it_is_now(session, request)).work)

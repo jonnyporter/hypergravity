@@ -60,7 +60,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(to: bar, "View", [
             command(.sidebar),
             .separator(),
-            command(.changes), command(.plan), command(.files),
+            command(.changes), command(.checks), command(.files), command(.plan),
             .separator(),
             fullScreen,
         ])

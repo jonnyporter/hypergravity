@@ -98,7 +98,7 @@ def best_of(variants: Iterable[Variant], room: fit.Room) -> Variant | None:
         bits = found.bits or 16
         is_small = found.size * 8 / bits <= room.limit * 0.2
         wished = 8 if is_small else 4
-        way = next((i for i, end in enumerate(_ORDER) if found.quant.upper().endswith(f"_{end}")), 0)
+        way = next((i for i, end in enumerate(_ORDER) if found.quant.upper().endswith(f"_{end}")), len(_ORDER))
         does_fit = {"yes": 0, "tight": 1, "no": 2}[fit.fits(found, fit.USEFUL, room)]
         return does_fit, 0 if bits >= 4 else 1, int(abs(bits - wished)), way
 
