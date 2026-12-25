@@ -136,9 +136,11 @@ class Code:
     def gone(self, text: str) -> bool:
         """It names something that was taken out of the code, and that nothing in the change mentions any more."""
         declared, labels = self._read[:2]
-        words = set(_WORD.findall(text))
         if any(name in text for name in self._deleted):
             return True
+        if not (declared or labels):
+            return False
+        words = set(_WORD.findall(text))
         if any(self._missing(w + "(") for w in {m[1] for m in _CALL.finditer(text)} & self._read[6] if len(w) > 2 and w not in self.renamed):
             return True
         return any(self._missing(w) for w in words & declared if len(w) > 2 and w not in self.renamed) or any(
@@ -146,7 +148,7 @@ class Code:
 
     def text_gone(self, text: str) -> bool:
         """Words or numbers in it were written in the code, and are not there any more. Nothing came in their place."""
-        words = _texts(text)
+        words = _texts(text) if self._read[5] else []
         whole = "\0".join(words)
         return any(v in words or re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", whole)
                    for v in self._read[5] if v in whole and self._missing(v))

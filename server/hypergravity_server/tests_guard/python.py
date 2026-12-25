@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import ast
 import re
+import warnings
 from collections.abc import Iterable, Iterator
 
 from .types import Check, Suite, Test, filled
+
+warnings.filterwarnings("ignore", category=SyntaxWarning, module="<unknown>")  # An odd escape in a test is no news here.
 
 _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 _LIST = (ast.List, ast.Tuple, ast.Set)
@@ -229,40 +232,46 @@ class _Body(ast.NodeVisitor):
                                           *self._gate({on} if on else set()), args=given))
         self.generic_visit(node)
 
-    def _table(self, table: ast.expr) -> None:
+    def _table(self, table: ast.expr, depth: int = 0) -> None:
         """The cases that a test goes through. Taking only a part of them is worth a note."""
-        for _ in range(5):  # Through names, and functions beside the tests, to the list itself.
-            if isinstance(table, ast.Name):
-                table = self.values.get(table.id) or self.suite.tables.get(table.id, table)
-            elif isinstance(table, ast.Call) and _name(table) in {"list", "tuple", "sorted", "enumerate", "reversed"} and table.args:
-                table = table.args[0]
-            elif isinstance(table, ast.Call) and isinstance(made := self.suite.tables.get(_name(table)), _FUNCTION):
-                inner = _Body(Test(made.name, 0, "", helper=True), Suite(tables=self.suite.tables))
-                inner.block(made.body)
-                if inner.returned:
-                    inner._table(inner.returned[-1])
-                    self.test.checks.extend(c for c in inner.test.checks if c.op == "case")
-                    self.test.flags.update({f: table.lineno for f in inner.test.flags.keys() & {"part", "merged"}})
-                return
+        name = _name(table) if isinstance(table, ast.Call) else ""
+        inner: ast.AST | None = None
+        if depth > 8:
+            return  # It is made from itself.
         if isinstance(table, ast.Dict):
             self.test.checks.extend(rows(table))
         elif isinstance(table, _LIST):
             if not table.elts:
                 self.gates.append(("dead", table.lineno, ""))
             self.test.checks.extend(rows(table))
+        elif isinstance(table, ast.Name):
+            inner = self.values.get(table.id) or self.suite.tables.get(table.id)
         elif isinstance(table, ast.Subscript) and isinstance(table.slice, ast.Slice):
             self.test.flags["part"] = table.lineno
-            self._table(table.value)
+            inner = table.value
         elif isinstance(table, (ast.ListComp, ast.GeneratorExp, ast.DictComp, ast.SetComp)):
             if table.generators[0].ifs:
                 self.test.flags["part"] = table.lineno
             elif isinstance(table, (ast.DictComp, ast.SetComp)):
                 self.test.flags["merged"] = table.lineno  # What is equal in one field is tried only once.
-            self._table(table.generators[0].iter)
-        elif isinstance(table, ast.Call) and (name := _name(table)) in {"filter", "islice", "values", "keys", "set", "dict"}:
-            self.test.flags["part" if name in {"filter", "islice"} else "merged"] = table.lineno
-            if inner := table.args[-1:] if name == "filter" else table.args[:1] or [getattr(table.func, "value", None)]:
-                self._table(inner[0])
+            inner = table.generators[0].iter
+        elif name in {"filter", "islice"} and table.args:
+            self.test.flags["part"] = table.lineno
+            inner = table.args[name == "filter" and len(table.args) > 1]
+        elif name in {"values", "keys", "set", "dict"}:
+            self.test.flags["merged"] = table.lineno
+            inner = table.args[0] if table.args else getattr(table.func, "value", None)
+        elif name in {"list", "tuple", "sorted", "enumerate", "reversed"} and table.args:
+            inner = table.args[0]
+        elif isinstance(made := self.suite.tables.get(name), _FUNCTION):
+            body = _Body(Test(name, 0, "", helper=True), Suite(tables=self.suite.tables))
+            body.block(made.body)
+            if body.returned:
+                body._table(body.returned[-1], depth + 1)
+                self.test.checks.extend(c for c in body.test.checks if c.op == "case")
+                self.test.flags.update({f: table.lineno for f in body.test.flags.keys() & {"part", "merged"}})
+        if inner is not None:
+            self._table(inner, depth + 1)
 
     def _method(self, node: ast.Call, name: str, args: list[ast.expr]) -> None:
         op = _METHOD.get(name, name)

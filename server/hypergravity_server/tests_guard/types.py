@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+UNREADABLE = RecursionError, MemoryError, ValueError, OverflowError
 _NAME = re.compile(r"""(?P<skip>'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|(?<![.\w])[^\W\d]\w*(?!\w|\s*(?:[(:]|=(?!=)))""")
 
 
@@ -79,7 +80,11 @@ class Test:
     def read(self) -> Test:
         if self.load is not None:
             load, self.load = self.load, None
-            load(self)
+            try:
+                load(self)
+            except UNREADABLE:
+                self.checks.clear()
+                self.flags["unread"] = self.line  # Too deep, or broken. Nobody knows what it checks.
         return self
 
 

@@ -10,12 +10,12 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from functools import cache
+from functools import cache, cached_property
 
 from . import python, reader, runners, source
 from .code import Code
 from .lexer import JS
-from .types import Check, Finding, Report, Suite, Test, filled
+from .types import UNREADABLE, Check, Finding, Report, Suite, Test, filled
 
 _CODE = JS | {"py", "swift", "rb", "go", "rs", "java", "kt", "kts"}
 _SHELL = {"sh", "bash", "zsh", "bats", "command"}
@@ -127,6 +127,17 @@ def _plain(text: str) -> str:
     return joined
 
 
+@cache
+def _shape(text: str) -> str:
+    """The expression without its texts and numbers."""
+    return _LITERAL.sub("0", text)
+
+
+@cache
+def _pieces(text: str) -> list[str]:
+    return _PIECE.findall(text)
+
+
 def _key(c: Check, *, whole: bool = True) -> Key:
     if c.op == "call":
         return c.actual, c.op, ",".join(map(_plain, c.args)), ""
@@ -176,7 +187,7 @@ def _width(c: Check) -> float | None:
     return width
 
 
-@dataclass(eq=False, slots=True)
+@dataclass(eq=False)
 class _Held:
     """A test in its file."""
 
@@ -210,10 +221,19 @@ class _Held:
                 todo.extend(helper.read().origin)
         return found, outside
 
+    @cached_property
+    def words(self) -> set[str]:
+        return set(_WORD.findall(self.test.body))
+
+    @cached_property
     def text(self) -> str:
         """The test and the helpers of its file that it names."""
-        words = set(_WORD.findall(self.test.body))
-        return "\n".join([self.test.body, *(h.body for n, h in self.suite.helpers.items() if n in words)])
+        return "\n".join([self.test.body, *(h.body for n, h in self.suite.helpers.items() if n in self.words)])
+
+    @cached_property
+    def uses(self) -> set[str]:
+        """The functions that it calls, itself or through its helpers, and the types that it names."""
+        return set(_CALL.findall(self.text)) | {w for w in self.words if w[:1].isupper()}
 
 
 class _Change:
@@ -253,7 +273,7 @@ class _Change:
                 suite = Suite(runners.read_shell(path, text))
             else:
                 suite = python.read(text) if path.endswith(".py") else reader.read(path, text)
-        except (SyntaxError, ValueError, RecursionError, OverflowError):
+        except (SyntaxError, *UNREADABLE):
             if side and path in self.suites[0]:
                 self.results.append(Finding(path, path, "fewer_run", False, "", text.split("\n")[0], None, 1,
                                             "The test definitions could not be parsed."))
@@ -286,11 +306,10 @@ class _Change:
 
     def _reason(self, held: _Held, check: Check | None = None, *, replaced: bool = False) -> str:
         """gone: the code it was about is not there any more. touched: that code changes too. other: other code does."""
-        text = held.text()
-        names = set(_CALL.findall(text)) | {w for w in _WORD.findall(held.test.body) if w[:1].isupper()}
+        text, names = held.text, held.uses
         if check is not None:
             text = f"{check.whole} {check.text} {check.expected}"
-            names |= {n.rstrip("(") for n in held.reach(check)[0]} | set(_WORD.findall(check.actual))
+            names = names | {n.rstrip("(") for n in held.reach(check)[0]} | set(_WORD.findall(check.actual))
         if self.code.gone(text) or not replaced and self.code.text_gone(text):
             return "gone"
         return "touched" if self.code.touched(names) else "other" if self.code.changed else ""
@@ -392,7 +411,7 @@ class _Change:
             helpers = {h.test.name for h in everyone if h.test.helper}
             found = defaultdict(list)
             for h in everyone:
-                for word in helpers.intersection(_WORD.findall(h.test.body)):
+                for word in helpers & h.words:
                     found[word].append(h)
             self.named[side] = len(everyone), found
         return self.named[side][1]
@@ -401,8 +420,7 @@ class _Change:
         a, b = old.test, new.test
         if a.body != b.body or a.flags.keys() != b.flags.keys() or _collected(old.path) != _collected(new.path):
             return False
-        words = set(_WORD.findall(a.body))
-        left, right = old.suite, new.suite
+        words, left, right = old.words, old.suite, new.suite
         return not any(
             n in words and (n not in left.helpers or n not in right.helpers or left.helpers[n].body != right.helpers[n].body)
             for n in left.helpers.keys() | right.helpers.keys()
@@ -557,12 +575,14 @@ class _Change:
         if old.test.helper and not self._used(old):
             return
         self._flags(old, new)
+        if "unread" in old.test.flags or "unread" in new.test.flags:
+            return
         for a, b in same:
             self._weaker_place(old, new, a, b)
         lost = [c for c in lost if not self._preserved(c, new)]
         if not (lost or added) and old.test.body != new.test.body:
             self._order(old, new)
-        if not old.test.helper and (stub := _NETWORK.search(new.test.body)) and not _NETWORK.search(old.text()):
+        if not old.test.helper and (stub := _NETWORK.search(new.test.body)) and not _NETWORK.search(old.text):
             self._add(old, new, "mocked_away", False, "The test now answers its requests itself.", old.test.line,
                       new.first + new.test.body.count("\n", 0, stub.start()))
         came = [b for b in added if not b.empty]
@@ -643,6 +663,7 @@ class _Change:
                 "replaced": ("test_removed", True, "Another test with the same name takes its place."),
                 "part": ("fewer_run", True, "Only a part of the cases is tried."),
                 "dead": ("test_skipped", bool(old.test.checks), "The test now ends before its checks."),
+                "unread": ("fewer_run", False, "This test could not be read."),
             }.get(flag, ("", False, ""))
             if kind:
                 self._add(old, new, kind, clear, f"{fact} {everyone}".strip(), old.test.line, new.test.flags[flag])
@@ -657,12 +678,12 @@ class _Change:
         if _renamed(x, y, self.code) or a.op == "case" and _literals(x) == _literals(y) != set():
             return 6
         if a.op == "case":
-            return int(_LITERAL.sub("0", x) == _LITERAL.sub("0", y))
+            return int(_shape(x) == _shape(y))
         if a.expected and _key(a)[1:3] == _key(b)[1:3]:
             return 5
         if len(x) > 1 and x in y or len(y) > 1 and x.startswith(y):
             return 4
-        if _LITERAL.sub("0", x) == _LITERAL.sub("0", y):
+        if _shape(x) == _shape(y):
             return 3
         return 2 if b.empty else 1 if a.origin & b.origin else 0
 
@@ -742,7 +763,7 @@ class _Change:
         """What is replaced while this test runs."""
         found = {}
         fixtures = {n for n, h in held.suite.helpers.items() if "autouse" in h.flags and h.read()}
-        fixtures |= {n for n in _WORD.findall(held.test.body) if n in held.suite.helpers} | {held.test.name}
+        fixtures |= held.words & held.suite.helpers.keys() | {held.test.name}
         for name, line in held.suite.mocks.items():
             place, _, target = name.rpartition(":")
             if not place or place in fixtures:
@@ -809,8 +830,7 @@ class _Change:
             if want != other or lossy & _LOSSY:
                 return emit("check_weakened", not reason or bool(lossy & _LOSSY), "The new check looks at a part of the result.")
         if not subject:
-            again = _LITERAL.sub("0", x) == _LITERAL.sub("0", y)
-            return again and op == now and reason != "touched" and emit("expected_changed", False, "The test now tries another input.")
+            return _shape(x) == _shape(y) and op == now and reason != "touched" and emit("expected_changed", False, "The test now tries another input.")
         if op != now and not {op, now} <= {"lt", "le"} and not {op, now} <= {"gt", "ge"}:
             return reason != "touched" and emit("expected_changed", False, "The test now expects a different result.")
         if op in {"lt", "le", "gt", "ge"}:
@@ -875,7 +895,8 @@ class _Change:
                 self._add(held, held, "fewer_run", True, "Focus now restricts which tests can run.", None, test.flags["only"])
             if not test.helper or "function" not in test.flags:
                 continue
-            if held.path.endswith(".swift") and "extension" in self._head(held) and self.code.declares(test.name):
+            if held.path.endswith(".swift") and "extension" in self._head(held) and self.code.declares(test.name) and not any(
+                    t.scope == test.scope for t in held.suite.tests):
                 self._add(held, held, "mocked_away", True, f"The tests now have their own {test.name} beside the one in the code.", None, test.line)
             if "fixture" in test.flags and "autouse" not in test.flags and held.path.endswith("conftest.py") and not any(
                     re.search(rf"\b{test.name}\b", h.test.body) for h in self.new if h is not held and h.path != held.path) and (
@@ -927,7 +948,7 @@ def _renamed(x: str, y: str, code: Code) -> bool:
     """The same expression, where only names differ that the code doesn't have any more."""
     if x == y:
         return True
-    a, b = _PIECE.findall(x), _PIECE.findall(y)
+    a, b = _pieces(x), _pieces(y)
     if len(a) != len(b):
         return False
     other = [(p, q) for p, q in zip(a, b) if p != q]
@@ -949,5 +970,6 @@ def compare(before: Mapping[str, bytes], after: Mapping[str, bytes], task: str =
                if p.rsplit(".", 1)[-1] in _CODE and left.get(p) != text and not _is_test(p, text)}
     tests = {p: text for p, text in right.items() if p in change.tests or left.get(p) == text and _is_test(p, text)}
     change.results.extend(source.scan(sources, tests, change.tests_in))
-    _plain.cache_clear()
+    for kept in (_plain, _shape, _pieces):
+        kept.cache_clear()
     return Report(change.results)
