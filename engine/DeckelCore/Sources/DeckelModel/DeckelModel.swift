@@ -288,6 +288,8 @@ public struct ConflictItem: Identifiable, Codable, Sendable, Hashable {
     public let paths: [String]
     public let summary: String
     public let detectedAt: Date
+    /// Files that both changed as well, and that Git can join.
+    public var joinablePaths: [String] = []
 
     public init(
         id: String,
@@ -302,9 +304,11 @@ public struct ConflictItem: Identifiable, Codable, Sendable, Hashable {
         severity: ConflictSeverity,
         paths: [String],
         summary: String,
-        detectedAt: Date = Date()
+        detectedAt: Date = Date(),
+        joinablePaths: [String] = []
     ) {
         self.id = id
+        self.joinablePaths = joinablePaths
         self.repoID = repoID
         self.repoName = repoName
         self.worktreeAID = worktreeAID

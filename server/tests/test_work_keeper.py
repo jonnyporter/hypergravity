@@ -304,10 +304,12 @@ async def test_a_question_does_not_wait_forever(tmp_path: Path) -> None:
     program = tmp_path / "hypergravity-engine"
     program.write_text(f"#!{sys.executable}\nimport sys\nfor line in sys.stdin:\n    open({str(tmp_path / 'told')!r}, 'a').write(line)\n")
     program.chmod(0o755)
+    # On a busy Mac it takes a while to begin.
+    (tmp_path / "told").touch()
     engine = Engine(program)
     with pytest.raises(EngineProblem, match=words.TOOK_TOO_LONG):
         await engine.ask("facts", path="/", limit=0.5)
-    for _ in range(200):
+    for _ in range(500):
         if (tmp_path / "told").read_text().count("\n") == 2:
             break
         await asyncio.sleep(0.01)

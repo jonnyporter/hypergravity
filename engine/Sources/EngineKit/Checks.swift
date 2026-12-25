@@ -62,6 +62,7 @@ struct ResultAnswer: Encodable, Sendable {
     var startedAt: Date
     var endedAt: Date?
     var firstFailure: String?
+    var failures: [String]?
     var `where`: String
     /// The mark of the content that it ran on, as in `facts`.
     var tree: String
@@ -81,7 +82,7 @@ struct ResultAnswer: Encodable, Sendable {
         let results = run.results ?? TestResults()
         (isCounted, passed, failed, skipped) = (results.isCounted, results.passed, results.failed, results.skipped)
         (seconds, startedAt, endedAt) = ((run.durationSeconds * 10).rounded() / 10, run.startedAt, run.finishedAt)
-        firstFailure = results.firstFailure
+        (firstFailure, failures) = (results.firstFailure, results.failures)
         (`where`, tree) = (run.ranInFolder == true ? "folder" : "copy", run.pinnedTreeOID)
         output = withOutput ? run.logExcerpt : nil
     }

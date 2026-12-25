@@ -235,6 +235,7 @@ def test_every_case(made: SessionSummary, known: WorkRecord | None, now: Now, ex
 # What the texts are given in the test below. Names in it are as long as they get.
 GIVEN: dict[str, list[Any]] = {
     "check": ["npm run typecheck"], "checks": [1, 1234], "failed": [1, 12], "failure": ["1 is not 2", None],
+    "path": ["src/router.ts"], "how": ["marks", "deleted_here", "deleted_there", "whole"],
     "failures": [[words.failed_check("npm test", "", 2, 34, "1 is not 2")]], "others": [0, 2],
     "passed": [words.checks_passed(34), words.check_passed("npm run typecheck")], "program": ["npm"],
     "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)], "branch": ["main", "develop"],
@@ -246,6 +247,12 @@ GIVEN: dict[str, list[Any]] = {
     "step": [words.step_of_plan(3, 12)], "task": ["the tests", None], "time": ["12:45 PM"], "title": ["Rate limits"],
     "tool": ["Notebook"], "turns": ["25", ""], "two": ["build"], "what": ["plums", None], "where": ["dist", None],
 }  # fmt: skip
+
+
+SPECIAL: dict[str, dict[str, list[Any]]] = {
+    "main_changed_same_lines": {"files": GIVEN["paths"]},
+    "fix_clash_message": {"files": [[words.disputed_file("router.ts", "marks", "main")]], "commits": [["Limit the rate"], []]},
+}
 
 
 def _texts() -> list[tuple[str, str, str]]:
@@ -260,7 +267,8 @@ def _texts() -> list[tuple[str, str, str]]:
         if name.startswith("_") or kind not in ("Line", "Button", "Note", "Part", "Sentence", "Message"):
             continue
         wanted = [key for key in function.__annotations__ if key != "return"]
-        choices = [GIVEN["paths"] if (name, key) == ("main_changed_same_lines", "files") else GIVEN[key] for key in wanted]
+        given = {**GIVEN, **SPECIAL.get(name, {})}
+        choices = [given[key] for key in wanted]
         texts += [(name, kind, function(*values)) for values in itertools.product(*choices)]
     return texts
 

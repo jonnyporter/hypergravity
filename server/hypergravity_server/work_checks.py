@@ -56,6 +56,10 @@ class ListedResult(BaseModel):
     # When it ended, or when it began while it runs.
     at: str | None = None
     first_failure: str | None = None
+    # The names of the tests that failed, 20 at most, where the tool tells them.
+    failures: list[str] = Field(default_factory=list)
+    # Why there are no tests: it took too long, or its program or folder is not there.
+    reason: str | None = None
     where: Literal["copy", "folder"] | None = None
     # What it has written so far, or the end of it.
     output: str = ""
@@ -257,5 +261,6 @@ def _shown(check: ChosenCheck, result: CheckResult, output: str | None, *, is_ol
         state="failed" if is_blocked else result.state, line=said_by(check, result), is_old=is_old or result.state == "old",
         passed=result.passed, failed=result.failed, skipped=result.skipped, seconds=result.seconds,
         at=result.ended_at or result.started_at or None, first_failure=result.first_failure, where=result.where,
+        failures=result.failures or [], reason=result.reason or ("no_start" if is_blocked else None),
         output="" if is_blocked else output or "",
     )  # fmt: skip

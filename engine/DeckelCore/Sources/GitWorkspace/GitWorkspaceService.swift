@@ -381,6 +381,8 @@ public actor GitWorkspaceService {
         var untrackedPaths: Set<String> = []
         /// Former names of renamed files. They count as changed, but not as extra files.
         var renamedFrom: Set<String> = []
+        /// A merge is under way, and Git could not decide in these.
+        var unmergedPaths: Set<String> = []
 
         var allDirtyPaths: Set<String> {
             stagedPaths.union(unstagedPaths).union(untrackedPaths).union(renamedFrom)
@@ -429,6 +431,7 @@ public actor GitWorkspaceService {
                     let path = String(fields[10])
                     result.stagedPaths.insert(path)
                     result.unstagedPaths.insert(path)
+                    result.unmergedPaths.insert(path)
                 }
                 idx += 1
             } else {
@@ -473,7 +476,8 @@ public actor GitWorkspaceService {
 
     // MARK: - Conflict Radar (Amber Path Overlap + Red In-Memory git merge-tree)
 
-    public func computeConflictRadar(workspaces: [Workspace]) async -> [ConflictItem] {
+    /// With `changed`, only pairs in which one of these worktrees is. The others cannot be different from the last time.
+    public func computeConflictRadar(workspaces: [Workspace], changed: Set<String>? = nil) async -> [ConflictItem] {
         var conflicts: [ConflictItem] = []
 
         for workspace in workspaces {
@@ -485,12 +489,15 @@ public actor GitWorkspaceService {
             // One snapshot per worktree is enough for all of its pairs.
             var snapshots: [String: String?] = [:]
             var dirtyPaths: [String: Set<String>] = [:]
-            for worktree in activeWorktrees { dirtyPaths[worktree.id] = await uncommittedPaths(in: worktree) }
+            for worktree in activeWorktrees where Self.mergeUnderWay(in: worktree).isEmpty {
+                dirtyPaths[worktree.id] = await uncommittedPaths(in: worktree)
+            }
 
             for i in 0..<(activeWorktrees.count - 1) {
                 for j in (i + 1)..<activeWorktrees.count {
                     let wtA = activeWorktrees[i]
                     let wtB = activeWorktrees[j]
+                    if let changed, !changed.contains(wtA.id), !changed.contains(wtB.id) { continue }
                     let base = await mergeBase(wtA, wtB)
                     let pathsA = await committedPaths(in: wtA, since: base).union(dirtyPaths[wtA.id] ?? [])
                     let pathsB = await committedPaths(in: wtB, since: base).union(dirtyPaths[wtB.id] ?? [])
@@ -569,7 +576,8 @@ public actor GitWorkspaceService {
                 worktreeBBranch: wtB.displayBranch,
                 severity: .mergeConflict,
                 paths: displayPaths,
-                summary: "Real merge conflict on \(displayPaths.count) file\(displayPaths.count == 1 ? "" : "s") verified by in-memory git merge-tree."
+                summary: "Real merge conflict on \(displayPaths.count) file\(displayPaths.count == 1 ? "" : "s") verified by in-memory git merge-tree.",
+                joinablePaths: overlap.filter { !displayPaths.contains($0) }
             )
         case .cleanMerge:
             return ConflictItem(
@@ -685,7 +693,15 @@ public actor GitWorkspaceService {
         return .indeterminate
     }
 
+    /// The commits that a merge under way in this folder takes in.
+    static func mergeUnderWay(in worktree: Worktree) -> [String] {
+        let told = try? String(contentsOfFile: worktree.gitDir + "/MERGE_HEAD", encoding: .utf8)
+        return told?.split(whereSeparator: \.isNewline).map(String.init) ?? []
+    }
+
+    /// In the middle of a merge the files belong to nobody yet. Then the folder counts as it was before it.
     func createEphemeralSnapshotCommit(worktree: Worktree, scratch: RadarScratch?) async -> String? {
+        if let head = worktree.headOID, !Self.mergeUnderWay(in: worktree).isEmpty { return head }
         guard let scratch,
               let treeOID = try? await checkpointService.currentWorktreeTreeOID(
                   worktree: worktree, objectDirectory: scratch.objects, withoutHeaps: true

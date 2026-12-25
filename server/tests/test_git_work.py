@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from hypergravity_server import git_work
+from hypergravity_server import git_run, git_work
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database
 from hypergravity_server.git_work import GitProblem, branch_name
@@ -114,7 +114,8 @@ async def test_pull_request(repo: Path, tmp_path: Path, monkeypatch: pytest.Monk
     async def path() -> str:
         return f"{programs}:/usr/bin:/bin"
 
-    monkeypatch.setattr(git_work, "search_path", path)
+    for place in (git_work, git_run):
+        monkeypatch.setattr(place, "search_path", path)
     # Named like GitHub, but it ends up in the folder next door.
     git(repo, "remote", "set-url", "origin", "https://key@github.com/me/plums.git")
     git(repo, "config", f"url.{tmp_path}/server.git.insteadOf", "https://key@github.com/me/plums.git")

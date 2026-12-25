@@ -136,6 +136,8 @@ struct ClashesAnswer: Encodable, Sendable {
         var b: String
         var files: [String]
         var kind: Kind
+        /// Files that both changed as well, in other lines.
+        var sameFiles: [String]
     }
 
     var clashes: [Clash]
@@ -190,11 +192,13 @@ extension Engine {
         let workspaces = folders.map { common, folders in
             Workspace(id: common, name: folders[0].name, watchedRootPath: folders[0].rootPath, commonGitDir: common, worktrees: folders)
         }
-        let found = await core.git.computeConflictRadar(workspaces: workspaces)
+        let changed = question.changed.map { paths in Set(asked.filter { paths.contains($0.value) }.keys) }
+        let found = await core.git.computeConflictRadar(workspaces: workspaces, changed: changed)
         return ClashesAnswer(clashes: found.compactMap { item in
             guard let a = asked[item.worktreeAID], let b = asked[item.worktreeBID], item.severity != .none else { return nil }
             return ClashesAnswer.Clash(
-                id: "\(a)|\(b)", a: a, b: b, files: item.paths, kind: item.severity == .mergeConflict ? .lines : .sameFile
+                id: "\(a)|\(b)", a: a, b: b, files: item.paths, kind: item.severity == .mergeConflict ? .lines : .sameFile,
+                sameFiles: item.joinablePaths
             )
         })
     }

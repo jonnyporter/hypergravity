@@ -60,6 +60,7 @@ class CheckResult(BaseModel):
     started_at: str = ""
     ended_at: str | None = None
     first_failure: str | None = None
+    failures: list[str] | None = None
     where: Literal["copy", "folder"] = "copy"
     tree: str = ""
 
@@ -105,6 +106,14 @@ class Facts(BaseModel):
         return self.landed.state == "arrived" and not self.open_files
 
 
+class OtherWork(BaseModel):
+    """Another session of the project that has changed the same files and is not in main yet."""
+
+    id: str
+    files: list[str]
+    kind: Literal["lines", "same_file"]
+
+
 class WorkRecord(BaseModel):
     """What the helper keeps about the work of a session. A session from before there were
     records has none, and counts as read."""
@@ -125,6 +134,9 @@ class WorkRecord(BaseModel):
     seen: bool = True
     facts: Facts | None = None
     limit: Limit | None = None
+    others: list[OtherWork] = Field(default_factory=list)
+    # Files in which the agent had to bring two changes together. Both sides must not be left in them.
+    sorted_out: list[str] = Field(default_factory=list)
 
     @property
     def is_in_main(self) -> bool:

@@ -17,7 +17,10 @@ One folder at a time, quick enough to be asked after every change
   LandedWork/LandedSurvey.swift        more of it can be used from there, our saved states do not count as work
   LandedWork/LandedWorkService.swift   the same
   LandedWork/WorkHistoryService.swift  the commits between two others
+  GitWorkspace/GitWorkspaceService.swift  compares only the worktrees that have changed, and in the middle of a merge
+                                       takes a worktree as it was before it
   GitWorkspace/ClashDetail.swift       both sides of a clash for any two commits
+  DeckelModel/DeckelModel.swift        a clash also names the files that both changed and Git can join
   DeckelModel/WorkModel.swift          whether a clash has any place
 
 New files in the thousands are counted and not read
@@ -33,7 +36,7 @@ Checks (Deckel calls them gates)
                                        without a trace in the repository; results for exactly one content
   CheckpointKit/FolderCopy.swift       new: that clone
   DeckelModel/TestResults.swift        new: how many tests passed and failed, for the usual tools
-  DeckelModel/FirstFailure.swift       new: which one failed first, and why
+  DeckelModel/FirstFailure.swift       new: which one failed first, and why, and the names of all of them
   DeckelModel/DeckelModel.swift        a run has those results, where it ran, and why it could not start
   LocalStore/LocalStore.swift          runs by content, and only the newest 20 of each are kept
   DeckelCore/DeckelCore.swift          the folder for the locks of the room

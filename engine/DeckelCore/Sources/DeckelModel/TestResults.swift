@@ -9,6 +9,8 @@ public struct TestResults: Codable, Sendable, Hashable {
     public var isCounted = false
     /// Three lines at most: which test, and why.
     public var firstFailure: String?
+    /// The names of the tests that failed, 20 at most. Nil when the tool does not mark them.
+    public var failures: [String]?
 
     public init() {}
 

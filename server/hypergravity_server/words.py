@@ -586,6 +586,38 @@ def fix_checks_message(failures: list[str]) -> Message:
     )
 
 
+# A file in which both changes stand, or one that Git cannot join at all. Goes into
+# `fix_clash_message`. `how` is one of: "marks" (both sides stand in the file, between marks),
+# "deleted_here" (the agent deleted it and main changed it), "deleted_there" (the other way round)
+# or "whole" (it is not text, such as a picture, and only one of the two can stay).
+def disputed_file(path: str, how: str, branch: str) -> Message:
+    match how:
+        case "deleted_here":
+            return f"- `{path}`: you deleted it, and {branch} changed it"
+        case "deleted_there":
+            return f"- `{path}`: {branch} deleted it, and you changed it"
+        case "whole":
+            return f"- `{path}`: not text. Yours is there now, `git show MERGE_HEAD:{path}` has the other one"
+    return f"- `{path}`"
+
+
+# The person pressed "Sort it out". Main (`branch`) is being merged into the branch of the agent at
+# this moment, and it has to decide in some places. `files` has a text of `disputed_file` for each
+# file, `commits` the titles of the commits with which main changed them, and can be empty.
+def fix_clash_message(branch: str, files: list[str], commits: list[str]) -> Message:
+    listed = "\n".join(f"- {commit}" for commit in commits)
+    why = f"What {branch} did there, by its commits:\n\n{listed}\n\n" if commits else ""
+    return (
+        f"{_large(branch)} has changed the same lines as you. It is being merged into your branch right now, and you "
+        "have to decide in these files:\n\n" + "\n".join(files) + f"\n\n{why}"
+        "Where both sides stand in a file, yours is above and the other one below, between the lines that begin with "
+        "<<<<<<< and >>>>>>>. In the middle is what both came from. Find out what each side wanted, write it so that "
+        "both hold, and take all these marks out. Do not simply drop one side. If both cannot hold together, leave the "
+        "marks where they are and ask me. Do not commit and do not undo the merge, that is done when you are ready. "
+        "Then say in one sentence for each file what you did."
+    )
+
+
 # ------------------------------------------------- when a step cannot be done
 
 # An app or `hyg` showed a button that is no longer there, because something has happened since.
