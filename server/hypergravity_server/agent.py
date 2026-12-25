@@ -1937,7 +1937,12 @@ class AgentRunner:
                             session_id,
                             {
                                 "type": "error",
-                                "message": "Reached the turn limit. Your queued message wasn’t sent.",
+                                "message": "Reached the turn limit. "
+                                + (
+                                    "Your queued message wasn’t sent."
+                                    if len(leftover_steers) == 1
+                                    else f"Your {len(leftover_steers)} queued messages weren’t sent."
+                                ),
                             },
                         )
                     await self.broadcaster.broadcast(

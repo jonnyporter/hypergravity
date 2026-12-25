@@ -33,7 +33,7 @@ struct RunEndingTests {
 
         let open = RunEnding(run: run, steps: makeSteps(.done, .inProgress, .pending))
         #expect(open.kind == .unfinished)
-        #expect(open.title == "Stopped, 2 of 3 steps remaining")
+        #expect(open.title == "Stopped, 2 of 3 steps left")
         #expect(open.offersToGoOn)
     }
 
@@ -54,7 +54,7 @@ struct RunEndingTests {
         let steps = makeSteps(.inProgress, .pending, .pending)
         #expect(RunEnding(run: nil, steps: [], messages: [makeMessage(.user, "Go"), makeMessage(.assistant, "Done.")]).kind == .done)
         #expect(RunEnding(run: nil, steps: steps, messages: [makeMessage(.user, "Go"), makeMessage(.assistant, " ")]).title
-            == "Stopped without an answer, 3 of 3 steps remaining")
+            == "Stopped without an answer, 3 of 3 steps left")
         #expect(RunEnding(run: nil, steps: [], messages: [makeMessage(.user, "Go")]).kind == .unfinished)
     }
 
@@ -62,7 +62,7 @@ struct RunEndingTests {
         let run = LastRun(outcome: .completed, startedAt: "2026-05-10T12:00:00Z", endedAt: "2026-05-10T12:02:10Z")
         let ending = RunEnding(run: run, steps: [])
         #expect(ending.seconds == 130)
-        #expect(ending.when?.contains(", after ") == true)
+        #expect(ending.when?.contains(", took ") == true)
         #expect(RunEnding(run: nil, steps: []).when == nil)
     }
 }

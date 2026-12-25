@@ -41,7 +41,7 @@ class AlreadyRunningError(RuntimeError):
         self.info = info
         port = info.get("port")
         where = f" on port {port}" if port else ""
-        super().__init__(f"Another Hypergravity helper already uses this database{where}.")
+        super().__init__(f"Hypergravity is already using this database{where}.")
 
 
 class PortInUseError(RuntimeError):

@@ -41,24 +41,24 @@ enum APIError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return "This device is not paired with a Mac yet."
+            return "This device isn’t paired with a Mac yet."
         case let .invalidURL(raw):
-            return "This address does not work: \(raw)"
+            return "This address isn’t valid: \(raw)."
         case .unauthorized:
-            return "Your Mac does not accept the key any more. Scan the code on it to pair again."
+            return "Your Mac doesn’t accept this key anymore. Scan the code on your Mac to pair again."
         case let .forbidden(message):
-            return message.isEmpty ? "Your Mac did not allow that." : message
+            return message.isEmpty ? "Your Mac didn’t allow that." : message
         // The words inside some of these are for a developer, not for the screen.
         case .untrustedServer:
-            return "Something else answered in place of your Mac."
+            return "Something else responded instead of your Mac."
         case let .serverError(statusCode, message):
-            return message.isEmpty ? "Your Mac could not do that (\(statusCode))." : message
+            return message.isEmpty ? "Your Mac couldn’t do that (\(statusCode))." : message
         case let .refused(message, _):
             return message.isEmpty ? Copy.Row.changedMeanwhile : message
         case .networkError:
-            return "Your Mac did not answer."
+            return "Your Mac isn’t responding."
         case .decodingError:
-            return "Your Mac sent something this app does not know. Update Hypergravity on both."
+            return "Your Mac sent a reply this app doesn’t recognize. Update Hypergravity on both."
         }
     }
 }
@@ -271,10 +271,10 @@ actor APIClient {
             throw APIError.serverError(statusCode: status, message: extractErrorMessage(from: data))
         }
         guard let health = try? decoder.decode(HealthResponse.self, from: data) else {
-            throw APIError.untrustedServer("Not a Hypergravity server.")
+            throw APIError.untrustedServer("The other side isn’t running Hypergravity.")
         }
         if let expected = config.serverID, !expected.isEmpty, health.serverID != expected {
-            throw APIError.untrustedServer("Not the server this app knows.")
+            throw APIError.untrustedServer("The other side isn’t your paired Mac.")
         }
         if config.isThisMac { isVerifiedHere = true }
         return health
@@ -517,7 +517,7 @@ actor APIClient {
         case 200...299: break
         case 300...399:
             isVerifiedHere = false
-            throw APIError.untrustedServer("Server attempted a redirect (\(status)), which was blocked.")
+            throw APIError.untrustedServer("Blocked an unexpected redirect (\(status)).")
         case 401: throw APIError.unauthorized
         case 403: throw APIError.forbidden(extractErrorMessage(from: data))
         default: throw failure(status, data)

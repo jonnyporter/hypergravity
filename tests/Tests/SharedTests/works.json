@@ -264,7 +264,7 @@
  "not_landed": {
   "state": "needs_you",
   "why": "not_landed",
-  "line": "Not merged into main, uncommitted changes in router.ts",
+  "line": "Not merged into main, commit router.ts first",
   "next": {
    "do": "land",
    "title": "Try again",

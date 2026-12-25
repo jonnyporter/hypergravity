@@ -108,7 +108,7 @@ def find_session(sessions: list[dict[str, Any]], named: str) -> dict[str, Any]:
     found = found or [s for s in sessions if s["title"].lower() == wanted]
     found = found or [s for s in sessions if wanted in s["title"].lower()]
     if not found:
-        raise HygProblem(f"No session matches {named!r}. List all with hyg ls.")
+        raise HygProblem(f"No session matches “{named}”. List all with hyg ls.")
     if len(found) > 1:
         names = "\n".join(f"  {short_id(s)}  {one_line(s['title'], 60)}" for s in found[:8])
         raise HygProblem(f"{count(len(found), 'session')} match. Specify one by its ID:\n{names}")
@@ -121,7 +121,7 @@ def find_model(models: list[dict[str, Any]], named: str, key: str = "name") -> d
     found = exact or [m for m in models if wanted in m["id"].lower() or wanted in str(m.get(key, "")).lower()]
     if len(found) > 1:
         names = ", ".join(str(m.get(key) or m["id"]) for m in found[:6])
-        raise HygProblem(f"{named!r} matches multiple models: {names}.")
+        raise HygProblem(f"“{named}” matches multiple models: {names}.")
     return found[0] if found else None
 
 
@@ -176,17 +176,17 @@ async def choose_worker(
         if found := find_model(models, model, "display_name"):
             return "local", found["id"]
         if agent == "local":
-            raise HygProblem(f"No model on this Mac matches {model!r}. List models with hyg models.")
+            raise HygProblem(f"No model on this Mac matches “{model}”. List models with hyg models.")
 
     agents = await all_agents(mac)
     if agent is None:
         assert model is not None
         hits = [(a, m) for a in agents if a["state"] == "ready" and (m := find_model(a["models"], model))]
         if not hits:
-            raise HygProblem(f"No model matches {model!r}. List models with hyg models.")
+            raise HygProblem(f"No model matches “{model}”. List models with hyg models.")
         if len(hits) > 1:
             names = " or ".join(f"-a {a['id']}" for a, _ in hits)
-            raise HygProblem(f"Multiple agents offer {model!r}. Choose one: {names}")
+            raise HygProblem(f"Multiple agents offer “{model}”. Choose one: {names}")
         return hits[0][0]["id"], hits[0][1]["id"]
 
     known = next((a for a in agents if a["id"] == agent), None)
@@ -357,7 +357,7 @@ async def stop(desk: Desk) -> int:
     session = await desk.session()
     title = one_line(session["title"], 60)
     if not session["is_active"]:
-        raise HygProblem(f"{title!r} isn’t running.")
+        raise HygProblem(f"“{title}” isn’t running.")
     async with desk.mac.live(session["id"]) as live:
         await live.send(json.dumps({"type": "stop_generation"}))
         for _ in range(100):
@@ -534,8 +534,12 @@ async def back(desk: Desk) -> int:
 # ------------------------------------------------------------------ this Mac
 
 
+def number_of_gigabytes(value: float) -> str:
+    return f"{value:.0f}" if value >= 99.95 else f"{value:.1f}".removesuffix(".0")
+
+
 def gigabytes(value: float) -> str:
-    return f"{value:.0f} GB" if value >= 1 else f"{value:.1f} GB"
+    return f"{number_of_gigabytes(value)} GB"
 
 
 async def status(desk: Desk) -> int:
@@ -553,7 +557,7 @@ async def status(desk: Desk) -> int:
         if moved := state.get("model_moved_out_gb"):
             words += f", {gigabytes(moved)} moved to disk"
         tell(words + ".")
-    tell(f"{state['memory_available_gb']:.0f} of {gigabytes(state['memory_total_gb'])} memory free.")
+    tell(f"{number_of_gigabytes(state['memory_available_gb'])} of {gigabytes(state['memory_total_gb'])} memory free.")
     if state["wormhole_url"]:
         tell("Relay connected." if state["wormhole_connected"] else "Relay isn’t responding.")
     else:
@@ -595,7 +599,7 @@ async def _sign_in(desk: Desk, named: str) -> int:
     """Starts the maker's own way to sign in, and stays until it is done."""
     screen, id = desk.screen, AGENTS.get(named.lower(), "local")
     if id == "local":
-        raise HygProblem(f"Unknown agent {named!r}. Choose codex, antigravity, or claude.")
+        raise HygProblem(f"Unknown agent “{named}”. Choose codex, antigravity, or claude.")
     # From another computer nobody sees a page that opens here.
     on = "phone" if desk.args.code or "SSH_CONNECTION" in os.environ else "mac"
     screen.status("Requesting sign-in")
@@ -655,7 +659,7 @@ async def _named(desk: Desk) -> dict[str, Any]:
     named = " ".join(desk.args.name)
     model = find_model((await desk.mac.get("/api/models"))["models"], named, "display_name")
     if model is None:
-        raise HygProblem(f"No model on this Mac matches {named!r}. List models with hyg models.")
+        raise HygProblem(f"No model on this Mac matches “{named}”. List models with hyg models.")
     return model
 
 
@@ -753,7 +757,10 @@ async def downloads(desk: Desk) -> int:
     if do not in ("pause", "resume", "cancel"):
         raise HygProblem("Use hyg downloads pause, resume, or cancel followed by a model name.")
     rows = [r for r in rows if r["state"] != "done"]
-    row = find_model(rows, " ".join(name), "display_name") if name else rows[0] if len(rows) == 1 else None
+    if not name and len(rows) > 1:
+        # words: draft
+        raise HygProblem(f"Which one? {', '.join(row['display_name'] for row in rows)}. Add its name: hyg downloads {do} {rows[0]['display_name']}")
+    row = find_model(rows, " ".join(name), "display_name") if name else rows[0] if rows else None
     if row is None:
         raise HygProblem("No matching download. List all with hyg downloads.")
     row = await desk.mac.post(f"/api/models/downloads/{row['id']}", {"do": do}, limit=60)

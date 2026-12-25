@@ -132,7 +132,7 @@ def normalize_wormhole_url(raw: object) -> str | None:
     if raw is None:
         return None
     if not isinstance(raw, str):
-        raise ConfigError(f"Invalid wormhole_url value: {raw!r}")
+        raise ConfigError(f"Invalid relay address: {raw!r}.")
     stripped = raw.strip()
     if stripped.lower() in _WORMHOLE_DISABLE_VALUES:
         return None
@@ -141,23 +141,23 @@ def normalize_wormhole_url(raw: object) -> str | None:
     try:
         parsed = urlparse(candidate)
     except ValueError as exc:
-        raise ConfigError(f"Invalid wormhole_url value: {raw!r}") from exc
+        raise ConfigError(f"Invalid relay address: {raw!r}.") from exc
 
     if parsed.username is not None or parsed.password is not None:
-        raise ConfigError(f"wormhole_url must not contain userinfo: {raw!r}")
+        raise ConfigError(f"Relay address can’t include credentials: {raw!r}.")
     if parsed.path not in ("", "/"):
-        raise ConfigError(f"wormhole_url must be an origin without a path: {raw!r}")
+        raise ConfigError(f"Relay address can’t include a path: {raw!r}.")
     if parsed.query or parsed.fragment:
-        raise ConfigError(f"wormhole_url must not contain query or fragment: {raw!r}")
+        raise ConfigError(f"Relay address can’t include a query or fragment: {raw!r}.")
 
     hostname = (parsed.hostname or "").lower()
     if not hostname:
-        raise ConfigError(f"wormhole_url is missing a hostname: {raw!r}")
+        raise ConfigError(f"Relay address needs a domain or IP: {raw!r}.")
 
     try:
         port = parsed.port
     except ValueError as exc:
-        raise ConfigError(f"Invalid port in wormhole_url: {raw!r}") from exc
+        raise ConfigError(f"Invalid port in relay address: {raw!r}.") from exc
 
     scheme = parsed.scheme.lower()
     is_loopback = hostname in {"127.0.0.1", "localhost", "::1"}
@@ -166,11 +166,11 @@ def normalize_wormhole_url(raw: object) -> str | None:
     elif scheme in ("http", "ws"):
         if not is_loopback:
             raise ConfigError(
-                f"Cleartext Wormhole relay URL is only permitted on loopback: {raw!r}"
+                f"Relay address must use https:// unless it’s on this Mac: {raw!r}."
             )
         norm_scheme = "http"
     else:
-        raise ConfigError(f"Unsupported wormhole_url scheme: {scheme!r}")
+        raise ConfigError(f"Unsupported relay address scheme: {scheme!r}.")
 
     host_part = f"[{hostname}]" if ":" in hostname else hostname
     default_port = 443 if norm_scheme == "https" else 80
@@ -287,12 +287,12 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
             parsed = json.loads(raw_text)
         except (json.JSONDecodeError, OSError) as exc:
             raise ConfigError(
-                f"Corrupt or unreadable config file at {path}: {exc}. "
-                "Fix or remove the file rather than letting credentials rotate silently."
+                f"Couldn’t read settings at {path}: {exc}. "
+                "Fix or delete the file to start fresh. Existing pairing keys weren’t replaced."
             ) from exc
         if not isinstance(parsed, dict):
             raise ConfigError(
-                f"Invalid config file at {path}: top-level JSON value must be an object."
+                f"Invalid settings file at {path}: expected a JSON object."
             )
         data = parsed
         if "mac_key" not in data:
@@ -305,7 +305,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     if not isinstance(token_val, str) or len(token_val) < 16 or not token_val.isascii():
         if path.exists() and "token" in data:
             raise ConfigError(
-                f"Invalid token in config file at {path}: expected an ASCII string of at least 16 chars."
+                f"Invalid pairing key in {path}: expected at least 16 ASCII characters."
             )
         token = secrets.token_urlsafe(32)
         dirty = True
@@ -327,14 +327,14 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         try:
             port = int(raw_port)
         except ValueError as exc:
-            raise ConfigError(f"Invalid HYPERGRAVITY_PORT value: {raw_port!r}") from exc
+            raise ConfigError(f"Invalid HYPERGRAVITY_PORT value: {raw_port!r}.") from exc
     else:
         try:
             port = int(data.get("port", DEFAULT_PORT))  # type: ignore[arg-type]
         except (TypeError, ValueError) as exc:
-            raise ConfigError(f"Invalid port in config file at {path}") from exc
+            raise ConfigError(f"Invalid port in settings file at {path}.") from exc
     if not (1 <= port <= 65535):
-        raise ConfigError(f"Port must be between 1 and 65535, got {port}")
+        raise ConfigError(f"Port must be between 1 and 65535, got {port}.")
 
     lm_studio_url = clean_lm_studio_url(
         str(
@@ -366,12 +366,12 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         isinstance(room_id_val, str) and _WORMHOLE_ROOM_ID_RE.match(room_id_val)
     ):
         raise ConfigError(
-            f"Invalid wormhole_room_id in config file at {path}: expected 16-64 URL-safe characters."
+            f"Invalid relay room ID in {path}: expected 16 to 64 URL-safe characters."
         )
     keys = {name: data.get(name) or None for name in ("wormhole_client_proof", "wormhole_host_secret", "mac_key")}
     for name, value in keys.items():
         if value is not None and not _is_key(value):
-            raise ConfigError(f"Invalid {name} in config file at {path}: expected 32 bytes in base64url.")
+            raise ConfigError(f"Invalid {name} in {path}: expected a 32-byte base64url key.")
     mac_key = str(keys["mac_key"] or new_key())
     dirty = dirty or keys["mac_key"] is None
 
@@ -387,7 +387,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
 
     devices = data.get("devices", {})
     if not isinstance(devices, dict) or not all(_is_device(row) for row in devices.values()):
-        raise ConfigError(f"Invalid list of phones in config file at {path}.")
+        raise ConfigError(f"Invalid list of phones in {path}.")
     paired_before = data.get("paired_before") is True
     cfg = ServerConfig(
         token=token,
@@ -487,9 +487,9 @@ def update_saved_config(
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            raise ConfigError(f"Could not read the settings file at {path}: {exc}") from exc
+            raise ConfigError(f"Couldn’t read the settings file at {path}: {exc}.") from exc
         if not isinstance(data, dict):
-            raise ConfigError(f"The settings file at {path} is not a JSON object.")
+            raise ConfigError(f"The settings file at {path} isn’t a JSON object.")
         data.update(changes)
         _write_private_file(path, json.dumps(data, indent=2) + "\n")
 

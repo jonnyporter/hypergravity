@@ -521,7 +521,7 @@ def _check_room(download: Download, *, exactly: bool = True) -> None:
     takes a moment to find out, and is only asked for when there seems to be no room."""
     folder = Path(download.folder)
     if drive_of(folder):
-        raise OSError(errno.ENODEV, "the drive is not connected")
+        raise OSError(errno.ENODEV, "The drive isn’t connected.")
     missing = download.total - download.done
     if not exactly and missing < shutil.disk_usage(folder).free - KEEP_FREE:
         return

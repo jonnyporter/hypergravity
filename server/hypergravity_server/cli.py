@@ -171,7 +171,7 @@ def _serve(
     commands.use_file_for(db_path)
     ended = commands.end_leftovers()
     if ended:
-        print(f"Stopped {ended} command(s) left over from a crash.", flush=True)
+        print(f"Stopped {ended} {'command' if ended == 1 else 'commands'} left over from a crash.", flush=True)
 
     allow_many_connections()
     app = create_app(config=cfg, network=network)

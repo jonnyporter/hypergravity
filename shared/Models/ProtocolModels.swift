@@ -13,7 +13,7 @@ enum ActiveRoute: String, Codable, Sendable, CaseIterable {
         switch self {
         case .lan: return "LAN"
         case .tailscale: return "Tailscale"
-        case .wormhole: return "Wormhole"
+        case .wormhole: return "Relay"
         }
     }
 
@@ -452,9 +452,9 @@ enum ConnectionStoreError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .encodingFailed:
-            return "Failed to encode Mac pairing metadata."
+            return "Couldn’t prepare pairing details."
         case let .keychainWriteFailed(status):
-            return "The key could not be saved on this device (\(status))."
+            return "Couldn’t save the key on this device (\(status))."
         }
     }
 }
@@ -618,10 +618,10 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var shortDescription: String {
         switch self {
-        case .ask: return "Read-only Q&A without modifying files"
-        case .plan: return "Read-only exploration with live checklist"
-        case .agent: return "Auto-reads; asks approval for edits & shell"
-        case .auto: return "Autonomous edits & commands inside workspace"
+        case .ask: return "Reads and answers. Makes no changes."
+        case .plan: return "Reads and plans first. Makes no changes."
+        case .agent: return "Asks before editing files or running commands."
+        case .auto: return "Edits files and runs commands without asking."
         }
     }
 }
@@ -635,8 +635,8 @@ enum SandboxPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .workspace: return "Workspace"
-        case .readOnly: return "Read-Only"
+        case .workspace: return "Project"
+        case .readOnly: return "Read-only"
         case .unrestricted: return "Unrestricted"
         }
     }
@@ -651,9 +651,9 @@ enum SandboxPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var shortDescription: String {
         switch self {
-        case .workspace: return "Shell writes restricted to workspace & dev caches"
-        case .readOnly: return "Shell commands cannot write files anywhere"
-        case .unrestricted: return "Direct host shell (for Xcode, Docker, Homebrew)"
+        case .workspace: return "Commands can only write in your project and build caches."
+        case .readOnly: return "Commands can’t write files anywhere."
+        case .unrestricted: return "Commands can write anywhere (Xcode, Docker, Homebrew)."
         }
     }
 }
@@ -680,7 +680,7 @@ enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendable {
         case .low: return "Low"
         case .medium: return "Medium"
         case .high: return "High"
-        case .xhigh: return "Extra High"
+        case .xhigh: return "Extra high"
         }
     }
 }
@@ -726,12 +726,12 @@ enum ToolCallStatus: String, Codable, Sendable {
 
     var displayLabel: String {
         switch self {
-        case .pendingApproval: return "Pending Approval"
-        case .waitingAnswer: return "Waiting Answer"
+        case .pendingApproval: return "Needs approval"
+        case .waitingAnswer: return "Waiting for you"
         case .running: return "Running"
         case .completed: return "Done"
-        case .rejected: return "Rejected"
-        case .error: return "Error"
+        case .rejected: return "Denied"
+        case .error: return "Failed"
         }
     }
 }
@@ -782,12 +782,12 @@ enum AgentState: String, Codable, Sendable {
     var defaultLabel: String {
         switch self {
         case .idle: return "Ready"
-        case .loadingModel: return "Loading model..."
-        case .thinking: return "Thinking..."
-        case .streaming: return "Streaming"
+        case .loadingModel: return "Loading model"
+        case .thinking: return "Thinking"
+        case .streaming: return "Writing"
         case .waitingApproval: return "Waiting for approval"
-        case .waitingAnswer: return "Waiting for answer"
-        case .runningTool: return "Running tool..."
+        case .waitingAnswer: return "Waiting for you"
+        case .runningTool: return "Running a tool"
         }
     }
 }
@@ -1744,7 +1744,7 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
             if let cmd = args["command"] as? String { return cmd }
         case "edit_file", "write_file", "read_file", "list_dir", "git_diff":
             if let path = args["path"] as? String, !path.isEmpty { return path }
-            return name == "git_diff" ? "working tree" : "."
+            return name == "git_diff" ? "all changes" : "."
         case "find_files":
             if let pattern = args["pattern"] as? String { return pattern }
         case "search_files":
@@ -2020,7 +2020,7 @@ enum ServerEvent: Decodable, Sendable {
             let check = try c.decodeIfPresent(String.self, forKey: .check) ?? ""
             self = .checkOutput(check: check, text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         case "error":
-            let message = try c.decodeIfPresent(String.self, forKey: .message) ?? "Unknown server error"
+            let message = try c.decodeIfPresent(String.self, forKey: .message) ?? "Failed with no details."
             self = .error(message: message)
         case "pong":
             self = .pong

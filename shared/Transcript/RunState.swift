@@ -30,7 +30,7 @@ struct RunEnding: Equatable, Sendable {
     ///   - messages: the conversation, where it is at hand.
     init(run: LastRun?, steps: [PlanStep], messages: [ChatMessage]? = nil, updatedAt: String? = nil) {
         let open = steps.filter { $0.status == .inProgress || $0.status == .pending }.count
-        let left = open == 0 ? nil : "\(open) of \(steps.count) \(steps.count == 1 ? "step" : "steps") remaining"
+        let left = open == 0 ? nil : "\(open) of \(steps.count) \(steps.count == 1 ? "step" : "steps") left"
         let outcome = run?.outcome ?? Self.guess(from: messages)
         endedAt = (run?.endedAt ?? updatedAt).flatMap(TimestampFormatter.parse)
         if let start = run?.startedAt.flatMap(TimestampFormatter.parse), let end = run?.endedAt.flatMap(TimestampFormatter.parse), end > start {
@@ -85,11 +85,11 @@ struct RunEnding: Equatable, Sendable {
         return last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .empty : .completed
     }
 
-    /// "7:49, after 2 min 10 s"
+    /// "7:49, took 2 min 10 s"
     var when: String? {
         guard let endedAt else { return nil }
         let time = TimestampFormatter.short(endedAt)
-        return seconds.map { "\(time), after \(DurationFormatter.short(seconds: $0))" } ?? time
+        return seconds.map { "\(time), took \(DurationFormatter.short(seconds: $0))" } ?? time
     }
 }
 
