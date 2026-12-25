@@ -958,26 +958,29 @@ _SECONDS = 8
 _WHOLE_RUN = 55
 
 
-def main(first: int, count: int, length: int) -> None:
-    bits, whole = Score(), Score()
-    until, done = time.monotonic() + _WHOLE_RUN, 0
+def many(first: int, count: int, length: int = 40) -> tuple[Score, Score, list[str]]:
+    """Read bit by bit, read at once, and what went wrong with a whole history."""
+    bits, whole, broken = Score(), Score(), []
+    until = time.monotonic() + _WHOLE_RUN
     with multiprocessing.get_context("spawn").Pool(4, signal.alarm, (_WHOLE_RUN + 5,)) as pool:
         results = pool.imap_unordered(partial(tried, length=length), range(first, first + count))
-        for _ in range(count):
+        for done in range(count):
             try:
                 seed, result = results.next(max(0.1, until - time.monotonic()))
             except multiprocessing.TimeoutError:
-                break
-            done += 1
+                return bits, whole, [*broken, f"only {done} of {count} histories in {_WHOLE_RUN} seconds"]
             if isinstance(result, str):
-                print(f"{seed} broke\n{result}")
+                broken.append(f"{seed} broke\n{result}")
                 continue
             for total, part in zip((bits, whole), result):
                 total.add(part)
-    print(f"{done} of {count} histories\nRead bit by bit\n{told(bits)}\n\nRead at once\n{told(whole)}")
-    seeds = Counter(fault.split(" ")[0] for fault in bits.faults + whole.faults if " wrong earlier " not in fault[:200])
-    print("Most faults in", seeds.most_common(25))
+    return bits, whole, broken
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 40)
+    first, count, *length = map(int, sys.argv[1:])
+    bits, whole, broken = many(first, count, *length)
+    print("\n".join(broken))
+    print(f"Read bit by bit\n{told(bits)}\n\nRead at once\n{told(whole)}")
+    seeds = Counter(fault.split(" ")[0] for fault in bits.faults + whole.faults if " wrong earlier " not in fault[:200])
+    print("Most faults in", seeds.most_common(25))

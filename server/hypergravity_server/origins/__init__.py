@@ -28,7 +28,7 @@ from threading import RLock
 from typing import Any, Literal
 
 from .history import BY_HAND, TELLING, UNKNOWN, Commit, Entry, Index, Page, Reader, Trail, commits, git, head_of, runs
-from .journal import FOUND, HAND, STEP, Edit, Journal, Patch, blob_id
+from .journal import FOUND, HAND, STEP, Edit, Journal, Patch, blob_id, is_secret_file
 from .lines import Content, again, closes, hunks, indent, key, lines, match, telling
 
 __all__ = ["Origin", "Origins"]
@@ -127,7 +127,7 @@ class Origins:
         self, session: str, message: str, step: str, worker: str, path: str | Path, before: Content, after: Content
     ) -> None:
         name, start, end = str(path), blob_id(before), blob_id(after)
-        if start == end:
+        if start == end or is_secret_file(name):
             return
         old, new = lines(before), lines(after)
         with self._lock:
@@ -259,6 +259,8 @@ class Origins:
         """`content` is the whole file as the person sees it. Empty when nobody can say anything. `None` as long as
         the history is being read, which takes a while only the first time."""
         place = str(project)
+        if is_secret_file(str(path)):
+            return []
         if not self._is_read(place) and not self.prepare(place, _PATIENCE):
             return None
         with self._lock:

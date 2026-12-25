@@ -1,8 +1,9 @@
 """What was written down while work was done, in one private file for each project.
 
 It holds what people asked for, who did it and where. Of the code it holds a number of five bytes for each
-line that was written, from which nobody can read the line. A request in which there may be a key or a
-password is not written down at all.
+line that was written. Nobody can read the line from that, but somebody who has this file could check a guess.
+So nothing is written down about files that are there to hold secrets, and a request in which there may be a key
+or a password is not written down either.
 """
 
 from __future__ import annotations
@@ -38,7 +39,14 @@ _KNOWN = re.compile(
 )
 _WORDLIKE = re.compile(r"[\w+/=.~-]{20,}")
 _COMMIT = re.compile(r"(?i)(commit|revert|cherry|sha|rev|hash)\W{0,12}(\w+\W{1,3})?$")
+# Files that are there to hold secrets. Nothing at all is written down about them.
+_SECRET_FILE = re.compile(r"(?i)(^|/)(\.env[^/]*|\.netrc|\.npmrc|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|[^/]*credentials?[^/.]*(\.json)?|"
+                          r"[^/]*secrets?\.[^/]*|[^/]*\.(pem|key|p8|p12|pfx|keystore|jks|mobileprovision))$")  # fmt: skip
 _UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def is_secret_file(path: str) -> bool:
+    return bool(_SECRET_FILE.search(path)) and not path.endswith((".example", ".sample", ".template"))
 
 
 def may_hold_secret(text: str) -> bool:
@@ -60,7 +68,7 @@ def may_hold_secret(text: str) -> bool:
             continue
         kinds = sum(bool(re.search(kind, word)) for kind in ("[a-z]", "[A-Z]", r"\d"))
         if re.fullmatch(r"[0-9a-fA-F]{32,}", word):
-            if not _COMMIT.search(text[: found.start()]):
+            if not _COMMIT.search(text[max(0, found.start() - 60) : found.start()]):
                 return True
         elif kinds == 3 and len(set(word)) >= 12 and len(re.findall(r"\d", word)) >= 2 and not re.search(r"[A-Za-z]{12}", word):
             return True
@@ -174,13 +182,15 @@ class Journal:
         with self.db:
             request = self._requests.get((session, message))
             if request is None:
-                is_held_back = may_hold_secret(message)
+                # A key can begin in the part that is kept and end after it.
+                is_held_back = may_hold_secret(message[: _LONGEST + 300])
                 text = None if is_held_back else message[:_LONGEST]
                 known = self.db.execute("SELECT id FROM requests WHERE session=? AND text=?", (session, text)).fetchone()
                 request = known[0] if known else self.db.execute(
                     "INSERT INTO requests VALUES (NULL, ?, ?, ?)", (session, text, is_held_back)).lastrowid  # fmt: skip
                 assert request is not None
                 self._requests[session, message] = request
+            name = "" if may_hold_secret(name[:_LONGEST]) else name[:200]
             step = self._steps.get((request, name, worker))
             if step is None:
                 step = self.db.execute(
@@ -198,6 +208,8 @@ class Journal:
     def land(self, session: str, commit: str, checks: object) -> None:
         self._steps.clear()
         told = json.dumps(checks, separators=(",", ":"), ensure_ascii=False)
+        if len(told) > _LONGEST or may_hold_secret(told):
+            told = "null"
         with self.db:
             mine = "landing IS NULL AND request IN (SELECT id FROM requests WHERE session=?)"
             began = self.db.execute(f"SELECT min(at) FROM steps WHERE {mine}", (session,)).fetchone()[0]

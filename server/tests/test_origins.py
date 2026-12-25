@@ -8,8 +8,9 @@ from time import perf_counter
 
 import pytest
 
-from histories import limited
+from histories import limited, many, told
 from hypergravity_server.origins import Origins
+from hypergravity_server.origins.history import Reader
 
 
 def test_steps_keep_their_own_checks_and_the_edits_in_between(tmp_path: Path) -> None:
@@ -169,6 +170,112 @@ def test_plain_cherry_pick_and_both_reverts(repo: Path, tmp_path: Path) -> None:
         notes.prepare(repo)
         who = notes.why(repo, "cost", 1, final)[0]
         assert (who.worker, who.commit, who.checks) == ("A", picked, 2)
+
+
+def test_what_a_person_did_before_the_step_that_found_it(tmp_path: Path) -> None:
+    """The step only renames the file. It did not move the line that somebody changed by hand in there."""
+    before = "def total(orders):\n    return sum(orders, tax)\n"
+    after = before.replace("sum(orders, tax)", "sum(orders, tax, rounding)")
+    with Origins(tmp_path / "db") as notes:
+        notes.wrote("a", "Sum the orders", "1", "A", "x", None, before)
+        notes.wrote("a", "Rename the file", "2", "A", "x", after, None)
+        notes.wrote("a", "Rename the file", "2", "A", "y", None, after)
+        assert notes.why(tmp_path, "y", 1, after)[0].message == "Sum the orders"
+        assert notes.why(tmp_path, "y", 2, after)[0].kind == "hand"
+
+
+def test_a_new_name_is_not_another_function(tmp_path: Path) -> None:
+    named = "def load(day):\n    return day\n\n\nfirst = load(1)\nlast = load(31)\n"
+    renamed = named.replace("load", "read_day")
+    used = renamed.replace("= read_day", "= read_month")
+    with Origins(tmp_path / "db") as notes:
+        notes.wrote("a", "Load the days", "1", "A", "x", None, named)
+        notes.wrote("b", "Better names", "1", "B", "x", named, renamed)
+        assert [notes.why(tmp_path, "x", n, renamed)[0].worker for n in (1, 5, 6)] == ["A"] * 3
+        notes.wrote("b", "Whole months", "2", "C", "x", renamed, used)
+        assert [notes.why(tmp_path, "x", n, used)[0].worker for n in (1, 5, 6)] == ["A", "C", "C"]
+
+
+def test_after_a_restart_and_a_change_by_hand(repo: Path, tmp_path: Path) -> None:
+    """All that is known then is that the file is another one. What did not change keeps its reason."""
+    first = "total = 0\nfor order in orders:\n    total += order.price\n"
+    second = first + "print(total)\n"
+    third = "import orders\n" + second
+    (repo / "x").write_text(first)
+    start = save(repo, "Count")
+    with Origins(tmp_path / "db") as notes:
+        notes.wrote("a", "Print it", "1", "A", "x", first, second)
+    with Origins(tmp_path / "db") as notes:
+        notes.wrote("a", "And the end", "2", "A", "x", third, third + "exit(0)\n")
+        found = [notes.why(repo, "x", n, third + "exit(0)\n")[0] for n in range(1, 7)]
+        assert [(origin.kind, origin.message) for origin in found] == [
+            ("hand", None), ("git", "Count"), ("git", "Count"), ("git", "Count"), ("step", "Print it"), ("step", "And the end")]  # fmt: skip
+        assert found[1].commit == start
+
+
+def test_nothing_that_may_be_secret_is_kept(tmp_path: Path) -> None:
+    db = tmp_path / "db"
+    hidden = ["Use the password hunter2 for it", "The key is sk-proj-abcdefghij0123456789", "Log in at https://alex:s3cret@example.org/x",
+              "a" * 1990 + " AKIAIOSFODNN7EXAMPLE", "TOKEN=8f14e45fceea167a5a36dedd4bea2543 and go"]  # fmt: skip
+    with Origins(db) as notes:
+        text = ""
+        for number, message in enumerate(hidden):
+            before, text = text, text + f"line_{number} = {number}\n"
+            notes.wrote("a", message, message, "A", "x", before, text)
+            found = notes.why(tmp_path, "x", number + 1, text)[0]
+            assert found.is_held_back and found.message is None and found.worker == "A" and found.date and not found.step
+        notes.landed("a", "0" * 40, {"told": hidden[1]})
+        notes.wrote("a", "Set it up", "1", "A", "config/.env", None, "NAME=value\n")
+        assert notes.why(tmp_path, "config/.env", 1, "NAME=value\n") == []
+        notes.wrote("b", "Add the password field to the login page", "1", "B", "y", None, "field = Password()\n")
+        assert notes.why(tmp_path, "y", 1, "field = Password()\n")[0].message == "Add the password field to the login page"
+        kept = db.read_bytes()
+        assert not any(word in kept for word in (b"hunter2", b"sk-proj", b"s3cret", b"AKIA", b"8f14e45f", b".env"))
+        assert db.stat().st_mode & 0o777 == 0o600
+        notes.forget("b")
+        assert b"login page" not in db.read_bytes()
+        found = notes.why(tmp_path, "y", 1, "field = Password()\n")[0]
+        assert found.message is None and found.worker == "B" and not found.is_held_back
+
+
+def test_nobody_waits_for_a_long_history(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (repo / "x").write_text("one = 1\n")
+    first = save(repo, "One")
+    monkeypatch.setattr("hypergravity_server.origins._PATIENCE", 0)
+    with Origins(tmp_path / "db") as notes:
+        assert notes.why(repo, "x", 1, "one = 1\n") is None
+        assert notes.prepare(repo)
+        assert notes.why(repo, "x", 1, "one = 1\n")[0].commit == first
+
+
+def test_a_commit_that_takes_too_long(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What is new in it is there because of it, and all others are read as always."""
+    line = "total = sum(order.price for order in orders)\n"
+    (repo / "x").write_text(line)
+    first = save(repo, "One")
+    (repo / "x").write_text(line + "print(total)\n")
+    second = save(repo, "Two")
+
+    def never_ends(*_: object) -> None:
+        while True:
+            pass
+
+    monkeypatch.setattr(Reader, "_follow_copies", never_ends)
+    with Origins(tmp_path / "db") as notes, limited(5):
+        notes._reader(repo).read(0.1)
+        assert [notes.why(repo, "x", n, line + "print(total)\n")[0].commit for n in (1, 2)] == [first, second]
+
+
+def test_random_work() -> None:
+    """The truth travels with each line, and nothing that is tested ever sees it."""
+    bits, whole, broken = many(1, 12)
+    assert not broken, broken
+    for score in (bits, whole):
+        counts = score.counts
+        lines = sum(counts[verdict] for verdict in ("right", "vague", "around", "unknown", "wrong", "wrong worker", "wrong commit", "wrong around"))
+        assert not counts["wrong worker"]
+        assert counts["wrong"] + counts["wrong commit"] + counts["wrong around"] < lines / 200, told(score)
+        assert counts["unknown"] + counts["around"] < lines / 20, told(score)
 
 
 def test_a_file_that_gets_its_old_name_back(repo: Path, tmp_path: Path) -> None:

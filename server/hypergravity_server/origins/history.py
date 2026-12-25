@@ -606,7 +606,7 @@ class Reader:
             last: dict[str, tuple[bool, Edit]] = {}
             for edit in chain.from_iterable(self._index.by_path.get(name, ()) for name in names):
                 is_told = self._lands(edit, commit)
-                if is_told or (edit.at <= until and not last.get(edit.session, (False,))[0]):
+                if is_told or (edit.at < until and not last.get(edit.session, (False,))[0]):
                     last[edit.session] = is_told, edit
             candidates = [(edit, told) for told, edit in sorted(last.values(), key=lambda c: (-c[0], -c[1].id))[:6]]
         for edit, is_told in candidates:
@@ -670,8 +670,9 @@ class Reader:
     def _applied(self, edit: Edit, claims: list[Claim], keys: list[int]) -> tuple[list[Claim], list[int]]:
         patch = self._index.patch(edit)
         if edit.kind == FOUND:
-            # Only the keys of a file that somebody changed while nobody looked.
-            new: list[Claim] = [((edit.id,), None)] * len(patch.keys)
+            # Only the keys of a file that somebody changed while nobody looked. When it is not known what every line
+            # was before, a line that nobody knows need not be a new one.
+            new: list[Claim] = [((), None) if min(keys, default=0) < 0 else ((edit.id,), None)] * len(patch.keys)
             for i, k in _pairs(keys, patch.keys):
                 new[k] = claims[i]
             return new, patch.keys
