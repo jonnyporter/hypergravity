@@ -365,3 +365,49 @@ def test_other_spellings() -> None:
            "<|tool_call_end|><|tool_calls_section_end|>")
     _check("mistral", '[THINK]x[/THINK][TOOL_CALLS] [{"name":"done"},{"name":"do","arguments":{"x":"hi"}}]')
 
+
+_WALK_TOOLS = [{"type": "function", "function": {"name": "pick", "parameters": {
+    "type": "object", "additionalProperties": False, "required": ["x", "b"],
+    "properties": {"x": {"enum": ["red", "blue"]}, "b": {"type": "boolean"},
+                   "a": {"type": "array", "items": {"type": "integer"}}},
+}}}]
+
+
+@pytest.mark.parametrize(("style", "prefix"), [
+    ("muse", "<atem:function_calls>"),
+    ("qwen", "<tool_call>"),
+    ("gemma", "<|tool_call>"),
+    ("glm", "<tool_call>"),
+    ("json", '<tool_call>{"name":"pick","arguments":{'),
+    ("harmony", "<|start|>assistant to=functions.pick<|message|>"),
+    ("inkling", '<|message_model|>pick<|content_invoke_tool_json|>{"name":"pick","args":{'),
+    ("kimi", "<|tool_calls_section_begin|>"),
+    ("mistral", "[TOOL_CALLS]pick[ARGS]"),
+    ("minimax", "<minimax:tool_call>"),
+    ("deepseek", f"<{_DS}tool_calls>"),
+])
+def test_walk(style: str, prefix: str) -> None:
+    rng = random.Random(174)
+    for _ in range(32):
+        g = Grammar(style, _WALK_TOOLS, _CHUNKS)
+        g.took(_CHUNKS.encode(prefix))
+        data = bytearray(prefix.encode())
+        for _ in range(10000):
+            mask = g.allowed()
+            if mask is None:
+                break
+            choices = np.flatnonzero(mask)
+            assert len(choices), data
+            token = int(rng.choice(choices))
+            data.extend(_CHUNKS.parts[token])
+            g.took((token,))
+        else:
+            pytest.fail("Walk did not terminate")
+        calls = _calls(style, _WALK_TOOLS, data.decode())
+        assert calls, data
+        for name, args in calls:
+            assert name == "pick" and args.keys() <= {"x", "b", "a"}, data
+            assert args["x"] in ("red", "blue") and isinstance(args["b"], bool), data
+            assert isinstance(args.get("a", []), list)
+            assert all(type(n) is int for n in args.get("a", []))
+
