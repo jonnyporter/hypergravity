@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,7 @@ from typing import Any
 from ..models import ModelHelper, ModelInfo
 from . import fit, helpers, words
 from .downloads import DONE, Download, Downloads, room_for
-from .find import Found, read_json
+from .find import Found, hub_repo, read_json
 from .hub import SITE, Hub, HubError, Offer, Variant
 from .library import Engines, Entry, Library
 from .mac import move_to_trash
@@ -26,7 +28,16 @@ _SUGGEST = 4
 _RATHER = "mlx"
 # A file in the folder of a model that is larger than this may be something else that matters.
 _SMALL_BESIDE = 50 * 10**6
-_WEIGHTS = (".gguf", ".safetensors", ".bin", ".pt", ".pth", ".npz", ".part")
+# What makers put beside the weights. Everything else may belong to the person.
+_BESIDE_RE = re.compile(
+    r"(?:readme|licen[cs]e|notice|usage_policy|config|generation_config|tokenizer|special_tokens_map"
+    r"|added_tokens|chat_template|(?:pre|video_pre)?processor_config|preprocessor_config|merges|vocab"
+    r"|params|imatrix)[\w.-]*|[\w.-]+\.safetensors\.index\.json|\.gitattributes",
+    re.IGNORECASE,
+)
+_PARTS_OF_MLX = (".safetensors", ".json", ".jinja", ".model", ".tiktoken")
+# What the tools of Hugging Face make in the folder for one model.
+_IN_CACHE = frozenset({"blobs", "refs", "snapshots", "trees", ".no_exist", ".DS_Store"})
 
 
 class Asks(Exception):
@@ -47,6 +58,7 @@ class Getting:
         self.hub = Hub(engines, site=site)
         self.downloads = Downloads(self.hub, library.folder)
         self.downloads.arrived = self._arrived
+        self.downloads.needed = self._needed
         self._look = look
 
     async def start(self) -> None:
@@ -182,7 +194,7 @@ class Getting:
         known = helpers.known_for(entry.found)
         there = await asyncio.to_thread(self.library.helper_for, entry.found)
         if known is None or there is not None:
-            raise HubError(words.HELPER_NOTHING, status=404)
+            raise HubError(words.HELPER_THERE if there else words.HELPER_NONE, status=404)
         variant = await self.hub.helper(known)
         offer = Offer(repo=known.repo, title=words.helper_title(entry.title), variants=[variant])
         folder = await asyncio.to_thread(self.library.folder_for_new)
@@ -197,6 +209,16 @@ class Getting:
         here = [e for e in self.library.entries() if _is_in(e.found.path, folder)]
         files = {f.place for f in download.files}
         return next((e.id for e in here if e.found.path in files), here[0].id if here else "")
+
+    def _needed(self, download: Download) -> set[str]:
+        """The files of all other models on this Mac, and of their helpers."""
+        own = {path for f in download.files for path in (f.place, str(Path(f.place).parent))}
+        needed: set[str] = set()
+        for entry in self.library.entries():
+            if entry.why != "incomplete" and entry.found.path not in own:
+                helper = self.library.helper_for(entry.found)
+                needed |= {*entry.found.files, entry.found.eyes, helper.path if helper else ""}
+        return needed
 
     def add_downloads(self, models: list[ModelInfo]) -> None:
         """What is being fetched is in the list too. The finder only sees its first part."""
@@ -239,7 +261,7 @@ class Getting:
         if not confirmed:
             apps, more = found.owners, helper.size if helper else 0
             question = (
-                words.ask_trash_shared(apps[0], more) if apps
+                words.ask_trash_shared(entry.title, apps[0], found.size, more) if apps
                 else words.ask_trash(entry.title, found.size, more)
             )
             raise Asks(question, apps)
@@ -276,8 +298,8 @@ def _is_same(here: Found, variant: Variant) -> bool:
         # There the part that sees is counted too.
         eyes = sum(f.size for f in variant.files if "mmproj" in f.path.lower())
         return name.lower() == Path(there.path).name.lower() and _alike(size, there.size - eyes)
-    repo = next((p for p in Path(here.path).parts if p.startswith("models--")), "")
-    name = repo.rsplit("--", 1)[-1] if repo else name
+    if repo := hub_repo(Path(here.path)):
+        name = repo[1]
     return name.lower() == variant.repo.split("/")[1].lower() and _alike(size, there.size)
 
 
@@ -301,29 +323,50 @@ def what_goes(
     found: Found, others: list[Found], places: list[Path], helper: Found | None = None
 ) -> list[Path]:
     """The files of a model and its helper, and nothing else. The whole folder, when nothing else is
-    in it, so that it can be put back in one piece."""
+    in it, so that it can be put back in one piece. A link goes itself, never what it leads to."""
     path = Path(found.path)
-    if helper is not None and not _is_in(helper.path, path.parent):
+    if helper is not None and (found.form == "mlx" or not _is_in(helper.path, path.parent)):
         return what_goes(found, others, places) + what_goes(helper, others, places)
+    going = (
+        _of_mlx(path, others, places) if found.form == "mlx" else _of_gguf(found, others, places, helper)
+    )
+    cache = next((p for p in path.parents if p.name.startswith("models--")), None)
+    return going if cache is None else _with_content(cache, going)
+
+
+def _of_gguf(found: Found, others: list[Found], places: list[Path], helper: Found | None) -> list[Path]:
     used = {f for other in others for f in (other.path, other.eyes, *other.files) if f}
-    cache = next((p for p in (path, *path.parents) if p.name.startswith("models--")), None)
-    if cache is not None and not any(_is_in(f, cache) for f in used):
-        return [cache]
-    if found.form == "mlx" and cache is None:
-        return [path]
     files = [Path(f) for f in found.files or [found.path]] + ([Path(helper.path)] if helper else [])
     if found.eyes and found.eyes not in used:
         files.append(Path(found.eyes))
-    folder = path if found.form == "mlx" else path.parent
-    if cache is None and folder not in places and _is_alone(folder, files, used):
+    folder = Path(found.path).parent
+    if folder not in places and _is_alone(folder, files, used):
         return [folder]
-    # The cache of Hugging Face keeps the content elsewhere, under its sum.
-    whole = {str(f) for f in files}
-    pointed = [
-        f.resolve() for f in files
-        if f.is_symlink() and not any(Path(u).resolve() == f.resolve() for u in used - whole)
-    ]
-    return [f for f in (*files, *pointed) if f.exists() or f.is_symlink()]
+    return [f for f in files if os.path.lexists(f)]
+
+
+def _with_content(cache: Path, going: list[Path]) -> list[Path]:
+    """The cache of Hugging Face has a folder for each version, with links to the content, which lies
+    beside under its sum. What no other version needs goes along."""
+    links = {f for f in (cache / "snapshots").rglob("*") if f.is_symlink() or f.is_file()}
+    mine = {f for f in links if any(_is_in(str(f), path) for path in going)}
+    if links == mine and all(inside.name in _IN_CACHE for inside in cache.iterdir()):
+        return [cache]
+    theirs, blobs = {f.resolve() for f in links - mine}, (cache / "blobs").resolve()
+    content = {f.resolve() for f in mine if f.is_symlink()} - theirs
+    return going + sorted(f for f in content if f.parent == blobs and f.exists())
+
+
+def _of_mlx(path: Path, others: list[Found], places: list[Path]) -> list[Path]:
+    """The folder of an MLX model, or only the files of the model when there is more in it."""
+    used = {file for other in others for file in (*other.files, other.path)}
+    try:
+        there = [inside for inside in path.iterdir() if inside.is_file() and str(inside) not in used]
+    except OSError:
+        return [path]
+    if path not in places and _is_alone(path, [f for f in there if f.suffix in _PARTS_OF_MLX], used):
+        return [path]
+    return [f for f in there if f.suffix == ".safetensors" or _BESIDE_RE.fullmatch(f.name)]
 
 
 def _is_alone(folder: Path, files: list[Path], used: set[str]) -> bool:
@@ -337,7 +380,9 @@ def _is_alone(folder: Path, files: list[Path], used: set[str]) -> bool:
                 continue
             if any(inside in f.parents for f in files) and _is_alone(inside, files, used):
                 continue
-            if inside.is_dir() or inside.suffix.lower() in _WEIGHTS or inside.stat().st_size > _SMALL_BESIDE:
+            if inside.is_dir() or not _BESIDE_RE.fullmatch(inside.name):
+                return False
+            if inside.stat().st_size > _SMALL_BESIDE:
                 return False
     except OSError:
         return False

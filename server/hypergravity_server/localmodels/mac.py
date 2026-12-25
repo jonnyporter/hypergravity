@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import ctypes
+import mmap
 import os
 import shutil
-from ctypes import POINTER, byref, c_bool, c_char_p, c_longlong, c_void_p
+from ctypes import POINTER, byref, c_bool, c_char_p, c_int, c_longlong, c_size_t, c_void_p
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,33 @@ def free_on_disk(path: Path) -> int:
     except (OSError, AttributeError):
         pass
     return free
+
+
+# At so many places of a file it is looked whether they are in memory.
+_LOOKS = 1000
+_FAILED = 2**64 - 1
+
+
+def in_memory(file: Path) -> int:
+    """About how many bytes of a file are in memory, whoever has read them. That takes no longer for
+    a large file, and reads nothing from the disk."""
+    lib = ctypes.CDLL(None)
+    lib.mmap.restype = c_void_p
+    lib.mmap.argtypes = [c_void_p, c_size_t, c_int, c_int, c_int, c_longlong]
+    lib.munmap.argtypes = [c_void_p, c_size_t]
+    lib.mincore.argtypes = [c_void_p, c_size_t, c_char_p]
+    with open(file, "rb") as there:
+        size = os.fstat(there.fileno()).st_size
+        start = lib.mmap(None, size, mmap.PROT_READ, mmap.MAP_SHARED, there.fileno(), 0) if size else None
+    if start in (None, _FAILED):
+        return 0
+    pages, says, found = (size + mmap.PAGESIZE - 1) // mmap.PAGESIZE, ctypes.create_string_buffer(1), 0
+    looks = min(_LOOKS, pages)
+    for look in range(looks):
+        page = look * pages // looks
+        found += lib.mincore(start + page * mmap.PAGESIZE, 1, says) == 0 and says.raw[0] & 1
+    lib.munmap(start, size)
+    return size * found // looks
 
 
 def is_beside(path: Path, other: Path) -> bool:

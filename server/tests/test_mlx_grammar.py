@@ -9,12 +9,13 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-import numpy as np
 import pytest
 
-from hypergravity_server.localmodels.mlx_worker.grammar import Grammar, Vocabulary
-from hypergravity_server.localmodels.mlx_worker.speech import Speech, style_of
-from hypergravity_server.tools import TOOL_DEFINITIONS
+np = pytest.importorskip("numpy")
+
+from hypergravity_server.localmodels.mlx_worker.grammar import Grammar, Vocabulary  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.speech import Speech, style_of  # noqa: E402
+from hypergravity_server.tools import TOOL_DEFINITIONS  # noqa: E402
 
 
 class Words:
@@ -74,7 +75,7 @@ def _check(style: str, text: str, *, tools: list[dict] = TOOLS, opened: str = ""
     assert offset == len(data)
     free = Grammar(style, tools, words)
     free.took(words.encode("text"))
-    np.testing.assert_array_equal(grammar.allowed(), free.allowed())
+    assert np.array_equal(grammar.allowed(), free.allowed())
     assert not grammar.certain()
 
 
@@ -139,12 +140,12 @@ def test_speculation() -> None:
     guesses = fixed + WORDS.encode("do> ")
     rows = g.after(guesses)
     assert len(rows) == len(guesses)
-    np.testing.assert_array_equal(g.allowed(), first)
+    assert np.array_equal(g.allowed(), first)
     assert g.certain() == fixed
     assert not g.after([ord("x")])[0].any()
     for token, row in zip(guesses, rows, strict=True):
         g.took([token])
-        np.testing.assert_array_equal(g.allowed(), row)
+        assert np.array_equal(g.allowed(), row)
 
 
 def test_thought_and_plain() -> None:

@@ -123,7 +123,7 @@ class Costs:
     """
 
     # Up to so many tokens, and how much longer than for one.
-    _USUAL = ((1, 1.0), (2, 1.06), (4, 1.25), (8, 1.4), (16, 2.5), (24, 4.2), (32, 4.4))
+    _USUAL = ((1, 1.0), (2, 1.05), (4, 1.23), (8, 1.42), (16, 2.6), (24, 4.5), (32, 4.6))
     # What it takes besides when the helper makes the guesses.
     _HELPER = 0.25
 
@@ -188,8 +188,11 @@ class Guesser:
         self._found = [Odds(0.4), Odds(0.7), Odds(0.85), Odds(0.96)]
         self._quiet = 0
 
-    def plan(self, room: int) -> Plan:
-        """`room` is how many tokens may still be written after the next one."""
+    def plan(self, room: int, sure: Sequence[int] = ()) -> Plan:
+        """`room` is how many tokens may still be written after the next one, and `sure` are those
+        that have to come next in any case."""
+        if sure:
+            return self._after(tuple(sure[:MOST]), room)
         if not self._on:
             return NOTHING
         # A little more than without guesses, or it is not worth the trouble.
@@ -208,6 +211,14 @@ class Guesser:
             if speed > best_speed or best is NOTHING and self._quiet % 48 == 47:
                 best = Plan("helper", (), max(count, 3 if self._quiet else 1), self._helper)
         return best
+
+    def _after(self, sure: tuple[int, ...], room: int) -> Plan:
+        """These, and more where the text went on like that before."""
+        found = tuple(self.lookup.guess(min(MOST, room))[0]) if self._on else ()
+        if found[: len(sure)] != sure:
+            return Plan("sure", sure, len(sure))
+        count = max(len(sure), self._most_worth(self._found[-1], len(found))[0])
+        return Plan("sure", found[:count], count)
 
     def _most_worth(self, odds: Odds, most: int, helped: bool = False) -> tuple[int, float]:
         best, best_speed = 0, 0.0

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .families import AHEAD_RE, HELPER
-from .find import Found, read_json
+from .find import Found, goes_by_name, read_json
 from .process import Helper
 
 # How it guesses, in the words of llama.cpp.
@@ -109,10 +109,11 @@ def is_for(helper: Found, found: Found) -> bool:
 
 def _is_beside(helper: Found, found: Found) -> bool:
     """Whether it lies where its maker has put it, beside the model or one folder below. In a folder
-    with all kinds of models at least the size in its name has to be the same."""
+    with all kinds of models its name has to belong to this one. Only makers of GGUF files do that."""
     here, there = Path(found.path).parent, Path(helper.path).parent
-    is_near = here == there or here == there.parent
-    return is_near and bool(AHEAD_RE.match(Path(helper.path).name)) and helper.params == found.params
+    is_near = found.form == "gguf" and (here == there or here == there.parent)
+    is_named = bool(AHEAD_RE.match(Path(helper.path).name)) and goes_by_name(helper, found)
+    return is_near and is_named and helper.params == found.params
 
 
 def order(helper: Found) -> tuple[bool, bool, int]:

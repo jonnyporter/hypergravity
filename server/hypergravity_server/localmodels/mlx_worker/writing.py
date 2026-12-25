@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import mlx.core as mx
+import numpy as np
 
 from .best import best
-from .drafts import NOTHING, Plan
+from .drafts import MOST, NOTHING, Plan
 from .state import State
 
 if TYPE_CHECKING:
@@ -52,11 +53,19 @@ class Taste:
         return mx.take_along_axis(ids, chosen[..., None], axis=-1)[..., 0]
 
 
+class Coming(NamedTuple):
+    """A token that is on its way: what was chosen, from what, and its place in the answer."""
+
+    chosen: mx.array
+    logits: mx.array
+    number: int
+
+
 class Writer:
     def __init__(self, machine: Machine, state: State, first: mx.array, how: How) -> None:
         self._machine, self._state, self._first = machine, state, first
         self._guesser, self._ends, self._most, self._stopped = how.guesser, how.ends, how.most, how.stopped
-        self._taste = Taste(how.temperature, how.top_p, how.top_k, how.seed)
+        self._taste, self._rules = Taste(how.temperature, how.top_p, how.top_k, how.seed), how.rules
         # What the helper model has not taken up yet.
         self._unseen: list[list[mx.array]] = []
         self.written = 0
@@ -65,56 +74,94 @@ class Writer:
 
     def run(self) -> Iterator[list[int]]:
         """New tokens as they come. Of the last one given the model has not read anything yet."""
-        token = int(self._taste(self._first, 0).item())
+        try:
+            yield from self._run()
+        finally:
+            self._settle()
+
+    def _run(self) -> Iterator[list[int]]:
+        token = self._arrived(Coming(self._taste(self._first, 0), self._first, 0))
         yield self._new([token])
-        coming: mx.array | None = None
+        coming: Coming | None = None
         while self.written < self._most and token not in self._ends and not self._stopped():
-            plan = self._guesser.plan(self._most - self.written - 1)
+            room = self._most - self.written - 1
+            sure = self._rules.certain(min(room, MOST)) if self._rules and room else []
+            plan = self._guesser.plan(room, sure)
             if plan is NOTHING:
                 token, coming = self._one(token, coming)
                 yield self._new([token])
                 continue
             if coming is not None:
                 # This one is on its way already. The guesses have to agree with it first.
-                token, coming = int(coming.item()), None
+                token, coming = self._arrived(coming), None
                 yield self._new([token])
                 continue
-            new = self._several(token, plan)
+            new = self._several(token, plan, len(sure))
             token = new[-1]
             yield self._new(new)
         if coming is not None:
-            mx.eval(coming)
+            mx.eval(coming.chosen)
 
     def _new(self, tokens: list[int]) -> list[int]:
         self.written += len(tokens)
         self._guesser.lookup.said(tokens)
         return tokens
 
-    def _one(self, token: int, coming: mx.array | None) -> tuple[int, mx.array | None]:
+    def _arrived(self, coming: Coming) -> int:
+        return self._fitting(int(coming.chosen.item()), coming.logits, coming.number)
+
+    def _fitting(self, token: int, logits: mx.array, number: int) -> int:
+        """This token, or the best one that can stand there, where it can't.
+
+        The choice is free first, and that is the same as if only fitting ones had been there: the
+        best of all, if it fits, is also the best of those that do.
+        """
+        rules = self._rules
+        if rules is None or rules.take(token):
+            return token
+        allowed = np.zeros(logits.shape[-1], np.bool_)
+        fitting = rules.allowed()[: len(allowed)]
+        allowed[: len(fitting)] = fitting
+        if not allowed.any():
+            self._rules = None
+            return token
+        token = int(self._taste(mx.where(mx.array(allowed), logits, -mx.inf), number).item())
+        rules.take(token)
+        return token
+
+    def _one(self, token: int, coming: Coming | None) -> tuple[int, Coming | None]:
         """The next token. While it is computed, the one after it is prepared already."""
         began = time.perf_counter()
         if coming is None:
             coming = self._launch(mx.array([token]), self.written)
         place = self._state.place()
-        after = self._launch(coming, self.written + 1) if self.written + 1 < self._most else None
-        value = int(coming.item())
+        after = self._launch(coming.chosen, self.written + 1) if self.written + 1 < self._most else None
+        wished = int(coming.chosen.item())
         self._guesser.learn(NOTHING, 0, time.perf_counter() - began)
-        if value in self._ends and after is not None:
-            mx.eval(after)
+        value = self._fitting(wished, coming.logits, coming.number)
+        if after is not None and (value in self._ends or value != wished):
+            # Nothing comes after it, or something else.
+            mx.eval(after.chosen)
             self._state.return_to(place)
+            if self._unseen:
+                self._unseen.pop()
             after = None
         return value, after
 
-    def _launch(self, token: mx.array, number: int) -> mx.array:
+    def _launch(self, token: mx.array, number: int) -> Coming:
         logits = self._machine.step(self._state, token)
-        self._look()
+        if self._machine.helper:
+            self._unseen.append(self._machine.watch.taken())
         chosen = self._taste(logits, number)
         mx.async_eval(chosen, self._state.arrays())
         self.steps += 1
-        return chosen
+        return Coming(chosen, logits, number)
 
-    def _several(self, token: int, plan: Plan) -> list[int]:
-        """One step with guesses. Gives back those that were right, and one more."""
+    def _several(self, token: int, plan: Plan, sure: int = 0) -> list[int]:
+        """One step with guesses. Gives back those that were right, and one more.
+
+        The first `sure` ones are no guesses: nothing else can stand there.
+        """
         state, machine = self._state, self._machine
         began = time.perf_counter()
         first = mx.array([token])
@@ -128,12 +175,8 @@ class Writer:
         seen = machine.watch.taken()
         chosen = self._taste(logits, self.written)
         mx.async_eval(chosen, guesses)
-        said, meant = guesses.tolist(), chosen.tolist()
-        right = next((n for n, (a, b) in enumerate(zip(said, meant, strict=False)) if a != b), len(said))
-        new = meant[: right + 1]
-        ended = next((n for n, one in enumerate(new) if one in self._ends), None)
-        if ended is not None:
-            new = new[: ended + 1]
+        new = self._agreed(guesses.tolist(), chosen.tolist(), logits, sure)
+        right = sum(a == b for a, b in zip(plan.tokens or guesses.tolist(), new, strict=False))
         state.keep_rows(len(new), rows)
         if seen:
             self._unseen.append([layer[:, : len(new)] for layer in seen])
@@ -142,19 +185,26 @@ class Writer:
         self._guesser.learn(plan, right, time.perf_counter() - began)
         return new
 
-    def _look(self) -> None:
-        if self._machine.helper:
-            self._unseen.append(self._machine.watch.taken())
+    def _agreed(self, guesses: Sequence[int], chosen: Sequence[int], logits: mx.array, sure: int) -> list[int]:
+        new: list[int] = []
+        for row, (guess, choice) in enumerate(zip([*guesses, -1], chosen, strict=True)):
+            if row < sure and self._rules and self._rules.take(guess):
+                new.append(guess)
+                continue
+            new.append(self._fitting(choice, logits[row : row + 1], self.written + row))
+            if new[-1] != guess or guess in self._ends:
+                break
+        return new
 
     def _ask_helper(self, token: mx.array, count: int) -> mx.array:
         helper = self._machine.helper
         assert helper
-        self.settle()
+        self._settle()
         guesses = helper.guess(self._state, token, count)
         mx.async_eval(guesses)
         return guesses
 
-    def settle(self) -> None:
+    def _settle(self) -> None:
         """Lets the helper model take up what the large one has read since."""
         if self._machine.helper and self._unseen:
             layers = [mx.concatenate(parts, axis=1) for parts in zip(*self._unseen, strict=True)]

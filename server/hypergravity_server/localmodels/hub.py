@@ -19,13 +19,15 @@ from typing import Any, NamedTuple
 import httpx
 
 from . import families, fit, words
-from .find import CHAT, Found, describe_folder, describe_keys
+from .find import CHAT, Found, describe_folder, describe_keys, goes_by_name
 from .gguf import NotGguf, read_beginning
 from .helpers import Known, is_for
 from .library import Engines, tidy
 
 SITE = "https://huggingface.co"
 _HEADERS = {"User-Agent": "Hypergravity", "Accept-Encoding": "identity"}
+# For large files the site sends us on to other hosts of its own.
+_HOSTS_RE = re.compile(r"(?:[\w-]+\.)*(?:huggingface\.co|hf\.co)", re.ASCII)
 _NAME_RE = re.compile(r"[\w-][\w.-]{0,95}/[\w-][\w.-]{0,95}", re.ASCII)
 _REVISION_RE = re.compile(r"[0-9a-f]{40}")
 _PAGE_RE = re.compile(r"^(?:https?://)?(?:www\.)?(?:huggingface\.co|hf\.co)/([^/\s]+/[^/\s?#]+)")
@@ -37,7 +39,7 @@ _AT_ONCE = 12
 _BEGINNING = 128 * 1024
 _MOST_ANSWER = 16 * 1024 * 1024
 _KEEP_SECONDS = 600.0
-_FIELDS = ("sha", "gated", "downloads", "cardData", "tags", "pipeline_tag")
+_FIELDS = ("sha", "gated", "downloads", "cardData", "tags")
 # What a folder for MLX needs. Programs are left out: a model never runs its own code here.
 _MLX_FILE_RE = re.compile(r"[^/]+\.(?:safetensors|json|jinja|model|tiktoken|txt|md)|LICENSE[^/]*")
 # Of variants with the same number of bits, those that makers recommend come first.
@@ -82,7 +84,6 @@ class Offer:
     variants: list[Variant]
     licence: str = ""
     gated: bool = False
-    popular: int = 0
 
     def best(self, room: fit.Room) -> Variant | None:
         """The size that suits this Mac."""
@@ -124,9 +125,10 @@ class Hub:
         if self._client is None:
 
             async def only_safe(request: httpx.Request) -> None:
-                # The site sends us on to other hosts for large files.
-                if self.site == SITE and request.url.scheme != "https":
-                    raise httpx.UnsupportedProtocol("only https", request=request)
+                # No answer can send us to another program on this Mac or in its network.
+                is_theirs = _HOSTS_RE.fullmatch(request.url.host) and request.url.port in (None, 443)
+                if self.site == SITE and not (request.url.scheme == "https" and is_theirs):
+                    raise HubError(words.SITE_TROUBLE)
 
             self._client = httpx.AsyncClient(
                 headers=_HEADERS, follow_redirects=True, max_redirects=5,
@@ -224,15 +226,13 @@ class Hub:
 
     def _could_run(self, info: Any) -> bool:
         """A first look, without any further request."""
-        if not isinstance(info, dict) or not _NAME_RE.fullmatch(str(info.get("id"))):
-            return False
-        if not _REVISION_RE.fullmatch(str(info.get("sha"))):
+        if not _is_sound(info):
             return False
         family = _dict(info.get("gguf")).get("architecture")
         if family is not None:
-            return family in families.LLAMA_FAMILIES
+            return str(family) in families.LLAMA_FAMILIES
         family = _dict(info.get("config")).get("model_type")
-        return family is None or family in self.engines.mlx_families
+        return family is None or str(family) in self.engines.mlx_families
 
     def _groups(self, infos: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         """For MLX each size has a repository of its own. For a person they are one model."""
@@ -249,7 +249,7 @@ class Hub:
         """One repository, asked for by its name."""
         params = [("expand[]", name) for name in (*_FIELDS, "gguf", "config", "safetensors")]
         info = await self._json(f"/api/models/{repo}", params)
-        if not isinstance(info, dict) or not _REVISION_RE.fullmatch(str(info.get("sha"))):
+        if not _is_sound(info):
             raise HubError(words.SITE_TROUBLE)
         if not info.get("gguf"):
             info.pop("gguf", None)
@@ -257,7 +257,7 @@ class Hub:
 
     async def _describe(self, group: list[dict[str, Any]]) -> Offer | None:
         first = group[0]
-        if "gguf" in first or "gguf" in _list(first.get("tags")):
+        if "gguf" in first or "gguf" in _as_list(first.get("tags")):
             variants = await self._gguf_variants(first)
         else:
             variants = await self._mlx_variants(group)
@@ -265,9 +265,8 @@ class Hub:
         licence = card.get("license_name") or card.get("license")
         return Offer(
             repo=str(first["id"]), title=tidy(str(first["id"])), variants=variants,
-            licence=licence if isinstance(licence, str) else "",
+            licence=families.shown(licence, 60) if isinstance(licence, str) else "",
             gated=any(bool(info.get("gated")) for info in group),
-            popular=max(_whole(info.get("downloads")) for info in group),
         ) if variants else None
 
     async def files(self, repo: str, revision: str) -> list[RemoteFile]:
@@ -276,7 +275,7 @@ class Hub:
         for row in listed if isinstance(listed, list) else []:
             row = _dict(row)
             path, size, large = row.get("path"), row.get("size"), _dict(row.get("lfs"))
-            if row.get("type") != "file" or not isinstance(size, int) or not _is_plain(path):
+            if row.get("type") != "file" or not _is_plain(path) or not isinstance(size, int) or size < 0:
                 continue
             total = f"sha256:{large['oid']}" if large.get("oid") else f"git:{row.get('oid')}"
             files.append(RemoteFile(str(path), size, total))
@@ -311,7 +310,9 @@ class Hub:
                 return []
             found.sees_pictures = eyes is not None
             found.params = families.params_of(repo) or found.params
-            its = helper if helper and not found.shape.get("guesses") and is_for(helper.found, found) else None
+            its = None
+            if helper and not found.shape.get("guesses") and is_for(helper.found, found):
+                its = helper if goes_by_name(helper.found, found) else None
             files = [*shards, *([eyes] if eyes else [])]
             variants.append(Variant(repo, revision, name, found, files, its))
         return variants
@@ -445,6 +446,14 @@ def _weights_of(info: dict[str, Any]) -> int:
     return _whole(_dict(info.get("safetensors")).get("totalFileSize"))
 
 
+def _is_sound(info: Any) -> bool:
+    """Whether the name and the version are what they look like. Folders are called after them."""
+    return (
+        isinstance(info, dict) and bool(_NAME_RE.fullmatch(str(info.get("id"))))
+        and bool(_REVISION_RE.fullmatch(str(info.get("sha"))))
+    )
+
+
 def _is_plain(path: Any) -> bool:
     """A path that stays inside the folder it is put into, and hides nothing."""
     if not isinstance(path, str) or not path or len(path) > 400 or "\\" in path:
@@ -456,7 +465,7 @@ def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _list(value: Any) -> list[Any]:
+def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 

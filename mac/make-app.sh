@@ -76,9 +76,9 @@ say "Licenses"
 "$RUN" -I -B tools/licenses.py "$HELPER" ../shared/Fonts/LICENSES.txt licenses/python-parts.txt $engines > "$STAGE/Acknowledgements.txt"
 
 # Compiled now, since the app must not change after it is signed. The compiled files do not
-# depend on dates, which copying would change.
+# depend on dates, which copying would change. They do not name the folder of this build either.
 say "Compiling"
-"$RUN" -I -B -m compileall -q -j 0 --invalidation-mode unchecked-hash "$HELPER" >/dev/null
+"$RUN" -I -B -m compileall -q -j 0 -s "$HELPER" -p /helper --invalidation-mode unchecked-hash "$HELPER" >/dev/null
 
 say "The engine"
 engine=(swift build --package-path ../engine --scratch-path "$BUILD_DIR/engine" -c release --arch arm64 --product hypergravity-engine -j 6)
@@ -105,13 +105,15 @@ xcodebuild build -project Hypergravity.xcodeproj -scheme Hypergravity -configura
 
 NEW="$STAGE/Hypergravity.app"
 ditto "$BUILD_DIR/dd/Build/Products/Release/Hypergravity.app" "$NEW"
+# As for the engine: the notes for a debugger name the folder it was built in.
+strip -S "$NEW/Contents/MacOS/Hypergravity" 2>/dev/null
 mv "$HELPER" "$NEW/Contents/Resources/helper"
 cp "$STAGE/Acknowledgements.txt" "$NEW/Contents/Resources/"
 mkdir -p "$NEW/Contents/Resources/bin"
 install -m 755 tools/hyg "$NEW/Contents/Resources/bin/hyg"
 xattr -cr "$NEW"
-found="$(grep -rlF "$HOME" "$NEW" || true)"
-[[ -z "$found" ]] || stop "Your home folder is named in: $found"
+found="$(grep -rlF -e "$HOME" -e "${${MAC:h}#/private}" "$NEW" || true)"
+[[ -z "$found" ]] || stop "Your home folder, or the one this was built in, is named in: $found"
 
 say "Signing with ${SIGN_ID/#-/an ad hoc signature}"
 sign=(codesign --force --options runtime --sign "$SIGN_ID")

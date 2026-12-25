@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -107,10 +109,69 @@ async def test_no_internet_and_strange_answers(there: Hub, site: Site) -> None:
         await there.offer("maker/odd")
 
 
-async def test_the_real_site_is_only_asked_over_https() -> None:
+async def test_a_forged_name_never_becomes_a_folder(there: Hub, site: Site, tmp_path: Path) -> None:
+    data = make_gguf(tmp_path / "one.gguf", "qwen3").read_bytes()
+    for name in (str(tmp_path / "outside"), "../../outside", "maker", ["maker/one"]):
+        site.add("maker/odd", {"one-Q4_K_M.gguf": data}, id=name)
+        with pytest.raises(HubError, match=re.escape(words.SITE_TROUBLE)):
+            await there.offer("maker/odd")
+        there._known.clear()
+        assert await there.search("odd words") == []
+
+
+async def test_strange_figures_do_not_end_a_search(there: Hub, site: Site, tmp_path: Path) -> None:
+    data = make_gguf(tmp_path / "one.gguf", "qwen3").read_bytes()
+    site.add("maker/list", {}, config={"model_type": ["qwen3"]})
+    site.add("maker/list-GGUF", {"a-Q4_K_M.gguf": data}, gguf={"architecture": ["qwen3"]})
+    site.add("maker/good-list", {"good-Q4_K_M.gguf": data}, cardData={"license_name": "MIT\u202e\x1b[2J\nfree"})
+    (offer,) = await there.search("list")
+    assert offer.repo == "maker/good-list" and offer.licence == "MIT [2J free"
+
+
+async def test_a_size_below_nothing_does_not_count(there: Hub, site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = site._tree
+
+    def lying(repo: str) -> list[dict[str, Any]]:
+        return [row | {"size": 50 * GB if "big" in row["path"] else -50 * GB} for row in tree(repo)]
+
+    monkeypatch.setattr(site, "_tree", lying)
+    site.add("maker/lie", {"big-Q4_K_M.gguf": b"x", "mmproj-F16.gguf": b"y"})
+    assert [(f.path, f.size) for f in await there.files("maker/lie", "a" * 40)] == [("big-Q4_K_M.gguf", 50 * GB)]
+
+
+@pytest.mark.parametrize(
+    ("address", "is_allowed"),
+    [
+        ("https://huggingface.co/maker/one", True),
+        ("https://us.aws.cdn.hf.co/xet/1", True),
+        ("https://cdn-lfs.huggingface.co/1", True),
+        ("http://huggingface.co/maker/one", False),
+        ("https://huggingface.co:8443/maker/one", False),
+        ("https://127.0.0.1/", False),
+        ("https://localhost/", False),
+        ("https://192.168.1.1/", False),
+        ("https://printer.local/", False),
+        ("https://huggingface.co.evil.example/", False),
+        ("https://evilhf.co/", False),
+    ],
+)
+async def test_an_answer_can_only_send_us_to_their_own_hosts(address: str, is_allowed: bool) -> None:
+    asked: list[str] = []
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return httpx.Response(302, headers={"Location": address}) if len(asked) == 1 else httpx.Response(200)
+
     real = Hub(ENGINES)
-    with pytest.raises(httpx.UnsupportedProtocol):
-        await real.client.get("http://example.invalid/file")
+    real.client._transport = httpx.MockTransport(answer)
+    if is_allowed:
+        await real._get("/maker/one/resolve/main/one.gguf")
+    else:
+        with pytest.raises(HubError, match=re.escape(words.SITE_TROUBLE)) as problem:
+            await real._get("/maker/one/resolve/main/one.gguf")
+        # It would be the same the next time.
+        assert not problem.value.is_offline
+    assert len(asked) == 1 + is_allowed
     await real.close()
 
 

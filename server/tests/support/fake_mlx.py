@@ -189,6 +189,8 @@ def main() -> None:
     for share in (0.0, 0.5):
         wire.say(event="loading", share=share)
     wire.say(event="ready", template="a template")
+    if "babbles" in acts:
+        wire._going.write(acts["babbles"])
     brain = Rule(words, acting(acts), False)
     brain.each = lambda: time.sleep(acts.get("pause", 0))
     known = Known(Chat(), "qwen", frozenset([words.number("<|im_end|>")]))

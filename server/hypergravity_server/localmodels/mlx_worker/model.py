@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
+from threading import Thread
 from typing import Any
 
 import mlx.core as mx
 
+from .grammar import Grammar
 from .machine import Machine
 from .pictures import eyes_of
 from .prompt import Template
@@ -19,6 +22,9 @@ from .work import Known
 def load(options: dict[str, Any], progress: Callable[[float], None]) -> tuple[Machine, Tokenizer, Known]:
     folder = Path(options["model"])
     tokens = Tokenizer(folder)
+    # While the weights come from the disk, the processor has time for this.
+    learning = Thread(target=Grammar.learn, args=(tokens,), daemon=True)
+    learning.start()
     # The weights stay in memory while they are used. Else the system takes them apart between steps.
     mx.set_wired_limit(int(mx.device_info()["max_recommended_working_set_size"]))
     machine = Machine(folder, progress)
@@ -28,6 +34,7 @@ def load(options: dict[str, Any], progress: Callable[[float], None]) -> tuple[Ma
     machine.eyes = eyes_of(
         machine.network, _read(folder / "config.json"), settings.get("image_processor") or settings, tokens.number, tokens.name
     )
+    learning.join()
     return machine, tokens, _known(folder, tokens, machine.eyes.name if machine.eyes else "")
 
 
@@ -45,6 +52,35 @@ class Tokenizer:
     def number(self, token: str) -> int | None:
         found = self._whole.token_to_id(token)
         return None if found is None else int(found)
+
+    @cached_property
+    def _bytes(self) -> list[bytes]:
+        """What each token stands for. Many are only a part of a letter."""
+        from tokenizers.decoders import ByteLevel
+
+        words = self._whole.get_vocab(with_added_tokens=True)
+        special = self._whole.get_added_tokens_decoder()
+        whole_bytes = isinstance(self._whole.decoder, ByteLevel)
+        # Bytes that are no letters have letters of their own there.
+        hidden = {256 + n: byte for n, byte in enumerate([*range(33), *range(127, 161), 173])}
+        found = [b""] * (max(words.values()) + 1)
+        for word, token in words.items():
+            if token in special:
+                found[token] = word.encode()
+            elif whole_bytes:
+                found[token] = word.translate(hidden).encode("latin-1")
+            elif len(word) == 6 and word.startswith("<0x"):
+                found[token] = bytes([int(word[3:5], 16)])
+            else:
+                found[token] = word.replace("\u2581", " ").encode()
+        return found
+
+    @property
+    def size(self) -> int:
+        return len(self._bytes)
+
+    def bytes_of(self, token: int) -> bytes:
+        return self._bytes[token]
 
     def name(self, token: int) -> str:
         return self._whole.id_to_token(token) or ""
@@ -89,7 +125,9 @@ def _known(folder: Path, tokens: Tokenizer, picture: str) -> Known:
         ends |= {given} if isinstance(given, int) else set(given or ())
     if (end := tokens.number(marks.get("eos_token", ""))) is not None:
         ends.add(end)
+    style = style_of(source)
     return Known(
-        Template(source, marks, picture), style_of(source), frozenset(ends),
+        Template(source, marks, picture), style, frozenset(ends),
         top_p=float(wishes.get("top_p") or 1.0), top_k=int(wishes.get("top_k") or 0),
+        rules=lambda tools, opened: Grammar(style, tools, tokens, opened, ends),
     )
