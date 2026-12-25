@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from hypergravity_server.localmodels.process import usage_of
+from hypergravity_server.localmodels.process import own_memory
 
 GB = 1e9
 LMS = str(Path.home() / ".lmstudio/bin/lms")
@@ -81,7 +81,7 @@ class MemoryWatch:
         self._thread.start()
 
     def base(self) -> int:
-        return sum(max(usage_of(pid)) for pid in self._pids())
+        return sum(own_memory(pid) for pid in self._pids())
 
     def _watch(self) -> None:
         while not self._end.wait(0.5):
