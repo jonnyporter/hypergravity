@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import os
 import socket
@@ -16,6 +17,7 @@ import pytest
 
 from hypergravity_server.localmodels import llama, process, sandbox, thinking, words
 from hypergravity_server.localmodels.find import Found
+from hypergravity_server.localmodels.mac import in_memory
 from hypergravity_server.localmodels.process import Child, EngineError
 
 SUPPORT = Path(__file__).parent / "support"
@@ -147,9 +149,23 @@ async def test_an_engine_ends_when_the_helper_is_gone(tmp_path: Path) -> None:
 
 
 def test_the_memory_of_a_process_is_known() -> None:
-    resident, own = process.usage_of(os.getpid())
-    assert 10**6 < own < 10**10 and 10**6 < resident < 10**10
-    assert process.usage_of(2**22 + 1) == (0, 0)
+    assert 10**6 < process.own_memory(os.getpid()) < 10**10
+    assert process.own_memory(2**22 + 1) == 0
+
+
+def test_how_much_of_a_file_is_in_memory(tmp_path: Path) -> None:
+    file, size, no_cache = tmp_path / "weights", 64 * 2**20, 48
+    with open(file, "wb") as made:
+        fcntl.fcntl(made.fileno(), no_cache, 1)
+        made.write(b"x" * size)
+    assert in_memory(file) < size // 20
+    with open(file, "rb") as read:
+        read.read(size // 4)
+    assert size // 5 < in_memory(file) < size // 2
+    file.read_bytes()
+    assert in_memory(file) == size
+    (tmp_path / "empty").touch()
+    assert in_memory(tmp_path / "empty") == 0
 
 
 # --- llama.cpp ---------------------------------------------------------------------------------
@@ -195,7 +211,7 @@ async def kept(engine: llama.LlamaEngine, conversation: str, tokens: int, letter
     return next(e.figures["kept"] for e in events if e.kind == "speed")
 
 
-async def test_it_loads_with_progress_and_answers(run: Any) -> None:
+async def test_it_loads_with_progress_and_answers(run: Any, tmp_path: Path) -> None:
     engine, seen = run(each_step=0.3), []
     engine.found.size = 10**9
 
@@ -211,6 +227,12 @@ async def test_it_loads_with_progress_and_answers(run: Any) -> None:
     assert events[3].figures == {
         "kept": 0, "read": 800, "read_seconds": 4.0, "written": 20, "write_seconds": 1.0, "guessed": 3,
     }
+    # macOS does not count the file of the weights as the program's own memory.
+    weights = tmp_path / "weights"
+    weights.write_bytes(b"x" * 50_000_000)
+    before, engine.found.files = engine.memory_bytes(), [str(weights)]
+    engine.look()
+    assert 49_000_000 < engine.memory_bytes() - before < 60_000_000
     await engine.stop()
     assert engine.child.exit_code == 0 and engine.memory_bytes() == 0
 

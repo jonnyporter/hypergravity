@@ -107,6 +107,9 @@ class LlamaEngine(Engine):
         # A state that can't be taken back is kept together with as many words as are guessed at once.
         return str(self.helper.ahead) if self.helper and self.found.shape.get("fixed") else ""
 
+    def _used_in_place(self) -> list[str]:
+        return [*self.found.files, *([self.helper.path] if self.helper and self.helper.path else [])]
+
     def _program_for(self, found: Found) -> Child:
         helper = self.helper.path if self.helper else ""
         return Child(
@@ -179,11 +182,12 @@ class LlamaEngine(Engine):
         assert self.child
 
         async def watch() -> None:
-            # The weights are mapped from the file, so for llama.cpp they are there at once. What
-            # takes the time is reading them into memory, and macOS knows how far that is.
+            # The weights are used from the file, so for llama.cpp they are there at once. What takes
+            # the time is reading them into memory, and macOS knows how far that is.
             share = 0.0
             while True:
-                share = max(share, min(0.99, self.memory_bytes() / max(1, self.found.size)))
+                await asyncio.to_thread(self.look)
+                share = max(share, min(0.99, self._from_files / max(1, self.found.size)))
                 await progress(share)
                 await asyncio.sleep(0.3)
 
@@ -197,6 +201,7 @@ class LlamaEngine(Engine):
         finally:
             watching.cancel()
         if self._client is not None:
+            await asyncio.to_thread(self.look)
             self._template = await self._read_template(self._client)
             await progress(1.0)
             return True

@@ -661,6 +661,8 @@ class LocalModels(LMStudioClient):
             await asyncio.sleep(CHECK_EVERY)
             try:
                 await self.unload_if_unused()
+                if self._loaded is not None:
+                    await asyncio.to_thread(self._loaded.engine.look)
             except Exception:
                 logger.exception("The loaded model could not be looked after")
 

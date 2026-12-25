@@ -26,6 +26,7 @@ from ..conversation import estimate
 from ..lmstudio import StreamEvent
 from . import sandbox, words
 from .find import Found
+from .mac import in_memory
 
 # A socket's whole path may have 103 characters.
 _LONGEST_FOLDER = 80
@@ -236,6 +237,8 @@ class Engine:
         self.context_length = context_length
         self.helper = helper
         self.child: Child | None = None
+        # How much of the files that it uses from where they are is in memory. See `look`.
+        self._from_files = 0
         # Everything that has to be the same for a file of `save` to be of use later. Noted now,
         # since the file of the model may be another one by the time something is saved.
         self.identity = self._describe()
@@ -320,9 +323,24 @@ class Engine:
         """Reads such a file back. The file stays where it is."""
         return False
 
+    def _used_in_place(self) -> list[str]:
+        """The files that are not copied into the program's own memory."""
+        return []
+
+    def look(self) -> None:
+        """Finds out how much of these files is in memory. macOS does not count it as the program's
+        own, and tells its size differently each time, depending on who has read the file."""
+        found = 0
+        for file in self._used_in_place():
+            with suppress(OSError):
+                found += in_memory(Path(file))
+        self._from_files = found
+
     def memory_bytes(self) -> int:
         """What the model takes now, all of it in memory. 0 when it is not running."""
-        return max(usage_of(self.child.pid)) if self.alive and self.child and self.child.pid else 0
+        if not self.alive or self.child is None or self.child.pid is None:
+            return 0
+        return own_memory(self.child.pid) + self._from_files
 
     async def stop(self) -> None:
         if self.child is not None:
@@ -355,14 +373,14 @@ class _Usage(ctypes.Structure):
     _fields_ = [("uuid", ctypes.c_uint8 * 16), ("numbers", ctypes.c_uint64 * 35)]
 
 
-_RESIDENT, _FOOTPRINT = 6, 7
+_FOOTPRINT = 7
 
 
-def usage_of(pid: int) -> tuple[int, int]:
-    """Memory that is resident, and what macOS counts as the program's own, both in bytes."""
+def own_memory(pid: int) -> int:
+    """What macOS counts as a program's own memory, in bytes. The Activity Monitor shows the same."""
     usage = _Usage()
     try:
         failed = ctypes.CDLL(None).proc_pid_rusage(pid, 4, ctypes.byref(usage))
     except (OSError, AttributeError):
-        return 0, 0
-    return (0, 0) if failed else (usage.numbers[_RESIDENT], usage.numbers[_FOOTPRINT])
+        return 0
+    return 0 if failed else int(usage.numbers[_FOOTPRINT])
