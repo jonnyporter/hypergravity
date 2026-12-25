@@ -163,8 +163,8 @@ private struct BusyHome: View {
                 Task { await appState.deleteSession(id: session.id) }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Removes the conversation from your Mac. Changed files stay as they are.")
+        } message: { session in
+            Text(Copy.Delete.note(isWorking: session.isActive, isInCopy: session.isInCopy))
         }
     }
 

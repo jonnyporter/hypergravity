@@ -87,8 +87,10 @@ enum ConnectionIssue: Equatable, Sendable {
             let why = !onLocalNetwork || hasRemoteRoute
                 ? "Your Mac may be asleep, or Hypergravity isn’t open."
                 : "Your Mac may be asleep or off Wi-Fi, or Hypergravity isn’t open."
-            // Nobody listens on the Mac then, so the phone can't start it.
-            return why + " Turn on “\(MacWords.opensAtStart)” on your Mac so it opens after restarts."
+            // Nobody listens on the Mac then, so the phone can't start it. Nor does it know whether
+            // the switch is on already.
+            // words: draft
+            return why + " If it doesn’t open after a restart, turn on “\(MacWords.opensAtStart)” on your Mac."
         case .identityMismatch:
             return "Another computer answered at the saved address, so your key wasn’t sent. If you set up Hypergravity on your Mac again, pair again."
         case .unauthorized:

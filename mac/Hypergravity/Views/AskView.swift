@@ -17,6 +17,7 @@ struct AskView: View {
             case let .delete(id): delete(id)
             case let .auto(id): auto(id)
             case let .restore(id, message): RestoreView(sessionID: id, messageID: message)
+            case .unload: unload
             }
         }
         .padding(26)
@@ -82,16 +83,16 @@ struct AskView: View {
     private func delete(_ id: String) -> some View {
         let session = app.session(id)
         title("Delete “\(session?.title ?? "this session")”?")
-        text(session?.isActive == true
-            ? "This stops the running session and deletes its conversation. \(files(session))"
-            : "This deletes the conversation on your Mac and phone. \(files(session))")
+        text(Copy.Delete.note(isWorking: session?.isActive == true, isInCopy: session?.isInCopy == true))
         buttons("Delete") { Task { await app.delete(id) } }
     }
 
-    private func files(_ session: SessionSummary?) -> String {
-        session?.isInCopy == true
-            ? "The session’s copy of the folder is removed too, unless it has work that isn’t anywhere else."
-            : "Changed files stay as they are."
+    @ViewBuilder
+    private var unload: some View {
+        let count = app.sessions.filter(\.usesLoadedModel).count
+        title(Copy.Unload.question(sessions: count))
+        text(Copy.Unload.note(sessions: count))
+        buttons(Copy.Unload.action(models: app.models.filter(\.loaded).count)) { Task { await app.unloadModels() } }
     }
 
     @ViewBuilder

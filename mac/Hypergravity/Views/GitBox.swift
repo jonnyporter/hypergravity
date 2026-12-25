@@ -57,11 +57,14 @@ struct GitBox: View {
             GitField(label: "Commit message", text: $git.message, lines: 1...5)
             sentence(state)
             HStack(spacing: 10) {
-                Button(git.step == .commit ? "Committing" : "Commit") { Task { await commit(thenPush: false) } }
-                    .buttonStyle(pill(isFilled: state.remote == nil))
-                if state.remote != nil {
-                    Button("Commit and push") { Task { await commit(thenPush: true) } }.buttonStyle(pill())
+                Group {
+                    Button(git.step == .commit ? "Committing" : "Commit") { Task { await commit(thenPush: false) } }
+                        .buttonStyle(pill(isFilled: state.remote == nil))
+                    if state.remote != nil {
+                        Button("Commit and push") { Task { await commit(thenPush: true) } }.buttonStyle(pill())
+                    }
                 }
+                .disabled(git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Spacer(minLength: 0)
                 Button("New branch") {
                     branch = ""
@@ -69,7 +72,7 @@ struct GitBox: View {
                 }
                 .buttonStyle(.macQuiet())
             }
-            .disabled(git.isBusy || git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(git.isBusy)
         }
         if !hasChanges { sentence(state) }
         let canOpen = !hasChanges && state.canOpenPullRequest && state.aheadOfMain > 0
@@ -102,7 +105,7 @@ struct GitBox: View {
     /// What the buttons below it are about.
     private func sentence(_ state: GitState) -> some View {
         let all = hasChanges ? "Commits all changes in this folder\(state.branch.map { " to \($0)" } ?? "")." : nil
-        return Text([git.news, all ?? state.unpushedWords ?? "\(GitWork.place(state))."].compactMap { $0 }.joined(separator: " "))
+        return Text(SentenceWords.joined([git.news, all ?? state.unpushedWords ?? GitWork.place(state)]))
             .type(.macNote)
             .foregroundStyle(HG.muted)
             .fixedSize(horizontal: false, vertical: true)
@@ -233,7 +236,7 @@ struct RestoreView: View {
 
     @ViewBuilder
     private func list(_ messages: [ChatMessage]) -> some View {
-        AskText(title: "Restore files", text: messages.isEmpty
+        AskText(title: Copy.Restore.name, text: messages.isEmpty
             ? "No messages yet, so there is nothing to restore."
             : "Choose a message to preview restoring files to how they were before it. Newest first.")
         ScrollView {
@@ -241,7 +244,7 @@ struct RestoreView: View {
                 ForEach(messages) { message in
                     Button { messageID = message.id } label: {
                         HStack(spacing: 12) {
-                            MacRowText(title: message.content.isEmpty ? "Image" : message.content, note: TimestampFormatter.short(message.createdAt))
+                            MacRowText(title: message.content.isEmpty ? Copy.Restore.image : message.content, note: TimestampFormatter.short(message.createdAt))
                                 .lineLimit(1)
                             Chevron(width: 7, lineWidth: 1.4).foregroundStyle(HG.dim)
                         }
@@ -276,65 +279,57 @@ private struct RestoreSteps: View {
     }
 
     var body: some View {
+        let words = RestoreWords(work.phase)
         VStack(alignment: .leading, spacing: 0) {
-            switch work.phase {
-            case .looking:
-                AskText(title: "Restore files?", text: "Checking changes since that message.")
-                buttons { EmptyView() }
-            case let .ready(restore):
-                AskText(title: "Restore files?", text: "Restore to before this message:")
-                Text(message).type(.macBody).foregroundStyle(HG.ink).lineLimit(3).padding(.top, 10)
-                Text(restore.words).type(.macBody).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
-                RestoredFiles(files: restore.files)
-                if !restore.files.isEmpty {
-                    Text("Commits and conversation stay unchanged. You can undo this right afterward.")
-                        .type(.macNote)
-                        .foregroundStyle(HG.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 14)
+            AskText(title: words.title, text: words.note)
+            if case let .ready(restore) = work.phase {
+                Text(message.isEmpty ? Copy.Restore.image : message)
+                    .type(.macBody)
+                    .foregroundStyle(HG.ink)
+                    .lineLimit(3)
+                    .padding(.top, 10)
+                if !restore.files.isEmpty { changes(restore) }
+            }
+            if let close = words.close {
+                HStack(spacing: 10) {
+                    Spacer()
+                    Button(close) { dismiss() }.buttonStyle(.macPill(isFilled: false)).keyboardShortcut(.cancelAction)
+                    action
                 }
-                buttons {
-                    if !restore.files.isEmpty {
-                        Button(restore.action) {
-                            Task {
-                                await work.goBack()
-                                onChanged()
-                            }
-                        }
-                        .buttonStyle(.macPill(removes: restore.removesFiles))
-                    }
-                }
-            case .working:
-                AskText(title: "Restoring files", text: "This takes a moment.")
-            case .done:
-                AskText(title: "Files restored", text: "Back to how they were before that message.")
-                buttons("Done") {
-                    Button("Undo") {
-                        Task {
-                            await work.undo()
-                            onChanged()
-                        }
-                    }
-                    .buttonStyle(.macPill(isFilled: false))
-                }
-            case .undone:
-                AskText(title: "Undone", text: "Files returned to their previous state.")
-                buttons("Done") { EmptyView() }
-            case let .failed(problem):
-                AskText(title: "Files unchanged", text: problem)
-                buttons("Close") { EmptyView() }
+                .padding(.top, 22)
             }
         }
         .task { await work.look() }
     }
 
-    private func buttons(_ close: String = "Cancel", @ViewBuilder _ more: () -> some View) -> some View {
-        HStack(spacing: 10) {
-            Spacer()
-            Button(close) { dismiss() }.buttonStyle(.macPill(isFilled: false)).keyboardShortcut(.cancelAction)
-            more()
+    @ViewBuilder
+    private var action: some View {
+        switch work.phase {
+        case let .ready(restore) where !restore.files.isEmpty:
+            Button(restore.action) { change { await work.goBack() } }.buttonStyle(.macPill(removes: restore.removesFiles))
+        case .done: Button("Undo") { change { await work.undo() } }.buttonStyle(.macPill(isFilled: false))
+        // Otherwise the way back would be gone with this question.
+        case .failed(.undoing, _): Button("Try again") { change { await work.undo() } }.buttonStyle(.macPill(isFilled: false))
+        default: EmptyView()
         }
-        .padding(.top, 22)
+    }
+
+    @ViewBuilder
+    private func changes(_ restore: Restore) -> some View {
+        Text(restore.words).type(.macBody).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
+        RestoredFiles(files: restore.files)
+        Text("Commits and conversation stay unchanged. You can undo this right afterward.")
+            .type(.macNote)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 14)
+    }
+
+    private func change(_ action: @escaping () async -> Void) {
+        Task {
+            await action()
+            onChanged()
+        }
     }
 }
 
@@ -352,7 +347,7 @@ private struct RestoredFiles: View {
                     }
                 }
                 if files.count > 7 {
-                    Text("and \(files.count - 7) more").type(.macNote).foregroundStyle(HG.muted)
+                    Text(CountWords.more(files.count - 7)).type(.macNote).foregroundStyle(HG.muted)
                 }
             }
             .padding(.top, 10)

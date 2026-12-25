@@ -576,6 +576,35 @@ async def test_does_not_commit_secrets_added_by_hand(repo: Path) -> None:
         await git_work.commit(str(repo), "Oops")
 
 
+async def test_does_not_commit_secrets_that_git_knows_by_name(repo: Path) -> None:
+    (repo / ".env").write_text("KEY=1\n")
+    git(repo, "add", "--intent-to-add", ".env")
+    for only in (None, [".env"]):
+        with pytest.raises(git_work.LooksSecret):
+            await git_work.commit(str(repo), "Everything", only=only)
+    assert git(repo, "log", "--format=%s").splitlines()[0] != "Everything"
+
+
+async def test_never_commits_both_sides_of_a_clash(repo: Path) -> None:
+    git(repo, "switch", "-qc", "other")
+    (repo / "same.txt").write_text("theirs\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Theirs")
+    git(repo, "switch", "-q", "-")
+    (repo / "same.txt").write_text("ours\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Ours")
+    code, _, _ = await git_run.run(["git", "merge", "-q", "other"], repo)
+    assert code == 1
+    for only in (None, ["same.txt"]):
+        with pytest.raises(git_work.BothSides) as thrown:
+            await git_work.commit(str(repo), "Both", only=only)
+        assert thrown.value.files == ["same.txt"]
+    (repo / "same.txt").write_text("ours and theirs\n")
+    await git_work.commit(str(repo), "Both")
+    assert len(git(repo, "log", "-1", "--format=%P").split()) == 2
+
+
 async def test_no_commit_without_a_branch(repo: Path) -> None:
     git(repo, "checkout", "-q", "--detach")
     (repo / "a.txt").write_text("two\n")

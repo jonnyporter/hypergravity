@@ -291,9 +291,9 @@ async def test_tool_call_reassembly_and_edit_scenario(
             "tool_call_id": tc1.id,
             "content": (
                 "File: src/report.py (lines 1-3 of 3)\n"
-                "1: def parse(row):\n"
-                '2:     day = row["date"]\n'
-                "3:     return day"
+                "def parse(row):\n"
+                '    day = row["date"]\n'
+                "    return day"
             ),
         }
     )

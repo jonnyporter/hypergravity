@@ -169,7 +169,7 @@ private struct LostLines: View {
                     let time = by.at.map { TimestampFormatter.short($0) }
                     Text(verbatim: lost.isBack ? Copy.Main.broughtBack(by.title, author: by.author, time: time) : Copy.Main.takenOut(by.title, author: by.author, time: time))
                 } else if lost.isBack {
-                    Text(Copy.Main.isBack)
+                    Text(Copy.Main.isBack(lost.lines.count + lost.more))
                 }
             }
             .type(Sized.note)

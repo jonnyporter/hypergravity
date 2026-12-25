@@ -396,7 +396,7 @@ private struct SessionFolder: View {
     let onChange: (String) -> Void
 
     var body: some View {
-        ChoiceButton(title: session.workspaceName + (session.isInCopy ? ", copy" : ""), short: session.workspaceName, label: "Folder", width: 280) { close in
+        ChoiceButton(choice: .folder, title: session.workspaceName + (session.isInCopy ? ", copy" : ""), short: session.workspaceName, label: "Folder", width: 280) { close in
             VStack(alignment: .leading, spacing: 4) {
                 MacLabel(session.isInCopy ? "Session copy on this Mac" : "Folder on this Mac")
                 Text(verbatim: PathWords.short(session.workspacePath))

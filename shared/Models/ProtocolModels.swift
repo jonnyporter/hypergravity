@@ -1819,7 +1819,7 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
             if let focus = args["focus"] as? String { return focus }
         case "update_plan":
             if let steps = args["steps"] as? [[String: Any]] {
-                return "\(steps.count) plan steps"
+                return steps.count == 1 ? "1 plan step" : "\(steps.count) plan steps"
             }
         case "ask_user":
             if let question = args["question"] as? String { return question }

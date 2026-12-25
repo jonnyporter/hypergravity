@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -43,8 +43,13 @@ class StepRefused(RuntimeError):
     """It was not done, with a sentence that says why."""
 
 
+def _is_offered(wanted: StepRequest, work: Work) -> bool:
+    offered = {step.do for step in (work.next, *work.also) if step is not None}
+    return wanted.do in offered and wanted.why in (None, work.why)
+
+
 class WorkSteps:
-    def __init__(self, agent: AgentRunner, keeper: WorkKeeper, default_model_of: Callable[[str], str]) -> None:
+    def __init__(self, agent: AgentRunner, keeper: WorkKeeper, default_model_of: Callable[[str], Awaitable[str]]) -> None:
         self._agent = agent
         self._keeper = keeper
         self._default_model_of = default_model_of
@@ -62,13 +67,12 @@ class WorkSteps:
     async def do(self, session: SessionSummary, wanted: StepRequest) -> None:
         async with self._locks.setdefault(session.id, asyncio.Lock()):
             work = self._work(session)
-            offered = {step.do for step in (work.next, *work.also) if step is not None}
             is_answer = wanted.do in ("allow", "refuse", "always_allow")
-            if (
-                wanted.do not in offered
-                or (wanted.why is not None and wanted.why != work.why)
-                or (is_answer and (work.asks is None or wanted.asks != work.asks.id))
-            ):
+            if not _is_offered(wanted, work) and not is_answer:
+                # The files can have changed since the last look. Nobody is refused for what is no longer so.
+                await self._keeper.look(session.id)
+                work = self._work(session)
+            if not _is_offered(wanted, work) or (is_answer and (work.asks is None or wanted.asks != work.asks.id)):
                 raise StepRefused(words.NOT_OFFERED)
             try:
                 await self._do(session, wanted, work)
@@ -97,7 +101,7 @@ class WorkSteps:
                 await self._agent.db.update_session(
                     session.id,
                     agent_id=work.next.agent,
-                    model_id=self._default_model_of(work.next.agent),
+                    model_id=await self._default_model_of(work.next.agent),
                 )
                 await self._go_on(session)
             case "wait":

@@ -13,7 +13,10 @@ struct WorkerChoice: View {
     let onChoose: (Worker) -> Void
 
     var body: some View {
-        ChoiceButton(title: worker.map(app.name) ?? "No model", short: worker.flatMap { $0.shortName(models: app.models, agents: app.agents) }, label: "Model", width: 400) { close in
+        ChoiceButton(
+            choice: .worker, title: worker.map(app.name) ?? "No model",
+            short: worker.flatMap { $0.shortName(models: app.models, agents: app.agents) }, label: Copy.Box.worker, width: 400
+        ) { close in
             VStack(alignment: .leading, spacing: 20) {
                 WorkerList(worker: worker, isWorking: isWorking, close: close) { chosen in
                     onChoose(chosen)
@@ -72,10 +75,23 @@ private struct WorkerList: View {
         .task { await app.watchAgents() }
     }
 
+    /// An empty list and a closed LM Studio need different things.
+    private var noModels: String {
+        switch app.modelServer {
+        case .unknown, .notInstalled, .closed, .farAway:
+            let words = MacSentence(app)
+            return SentenceWords.joined([words.title, words.note])
+        case .noModels, .noneLoaded, .ready: return "No models on this Mac. Download one or add a model folder."
+        }
+    }
+
     @ViewBuilder
     private var local: some View {
         if app.models.isEmpty {
-            Text("No models on this Mac. Download one or add a model folder.").type(.macRow).foregroundStyle(HG.muted)
+            Text(noModels)
+                .type(.macRow)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
         } else {
             ScrollView {
                 VStack(spacing: 0) {

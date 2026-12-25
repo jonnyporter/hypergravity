@@ -238,6 +238,28 @@ private struct TerminalRow: View {
     }
 }
 
+/// Whether the relay answers. It gets a moment before anyone reads that it does not.
+private struct RelayLine: View {
+    @Environment(AppModel.self) private var app
+    let isConnected: Bool
+    @State private var hasWaited = false
+
+    var body: some View {
+        Text(isConnected ? Copy.Relay.connected : hasWaited ? Copy.Relay.noAnswer : Copy.Relay.connecting)
+            .type(.macNote)
+            .foregroundStyle(HG.muted)
+            .padding(.bottom, 10)
+            .task {
+                for _ in 0..<4 where !isConnected {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    app.refresh(all: true)
+                }
+                hasWaited = true
+            }
+    }
+}
+
 /// Shows the keys and takes new ones after a click.
 private struct KeyRecorder: View {
     @Binding var choice: KeyChoice
@@ -251,7 +273,7 @@ private struct KeyRecorder: View {
             Button(monitor == nil ? choice.text : "Press new shortcut") { monitor == nil ? start() : stop() }
                 .buttonStyle(.macPill(isFilled: false, height: 28))
                 .accessibilityLabel("Quick question shortcut")
-                .accessibilityValue(choice.text)
+                .accessibilityValue(monitor == nil ? choice.text : "Press new shortcut")
         }
         .onDisappear(perform: stop)
     }
@@ -331,10 +353,7 @@ private struct ConnectionPage: View {
                     isOn: Binding(get: { settings.relayEnabled }, set: { on in Task { await app.change(HelperSettingsChange(relayEnabled: on)) } })
                 )
                 if settings.relayEnabled {
-                    Text(settings.relayConnected ? "Relay connected." : "Relay isn’t responding. Hypergravity retries automatically.")
-                        .type(.macNote)
-                        .foregroundStyle(HG.muted)
-                        .padding(.bottom, 10)
+                    RelayLine(isConnected: settings.relayConnected)
                 }
             } else if app.isOldHelper {
                 Text("Hypergravity on your Mac is an older version. Change its settings in Terminal.")

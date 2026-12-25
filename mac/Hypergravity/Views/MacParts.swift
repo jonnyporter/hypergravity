@@ -59,8 +59,12 @@ struct SidebarButton: View {
     }
 }
 
+/// What one of the choices in the message box is about.
+enum BoxChoice: String { case mode, worker, folder }
+
 /// Quiet words with a small arrow that open a few choices.
 struct ChoiceButton<Content: View>: View {
+    let choice: BoxChoice
     let title: String
     /// Said instead where there is no room for the whole title.
     var short: String?
@@ -86,7 +90,7 @@ struct ChoiceButton<Content: View>: View {
         .popover(isPresented: $isOpen, arrowEdge: .bottom) { page }
         #if HG_TESTING
         .onReceive(NotificationCenter.default.publisher(for: Driver.openChoice)) { note in
-            if note.object as? String == label { Driver.shared.present(page) }
+            if note.object as? String == choice.rawValue { Driver.shared.present(page) }
         }
         #endif
     }
