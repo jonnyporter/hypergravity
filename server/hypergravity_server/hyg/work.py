@@ -215,16 +215,17 @@ async def _choose(desk: Desk, checks: list[dict[str, Any]]) -> list[Any]:
 
 async def land(desk: Desk) -> int:
     session = await desk.session()
-    work, args = session["work"], desk.args
     _name_it(desk, session)
-    offered = [step["do"] for step in (work["next"], *work["also"]) if step]
-    if "land" not in offered and not work["landing"]:
-        code = _outcome(desk, work)
-        return DONE if work["main"] and work["main"]["state"] == "in_main" else code or FAILED
 
     async def start() -> None:
-        if not work["landing"]:
-            await desk.mac.post(f"/api/sessions/{session['id']}/land", {"message": args.message}, limit=60)
+        if session["work"]["landing"]:
+            return
+        try:
+            await desk.mac.post(f"/api/sessions/{session['id']}/land", {"message": desk.args.message}, limit=120)
+        except HygProblem as problem:
+            # The helper has looked at the files as they are now, and their state says why they cannot go in.
+            if str(problem) != words.NOT_OFFERED:
+                raise
 
     def lands(work: dict[str, Any]) -> bool:
         return work["landing"] is not None

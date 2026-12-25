@@ -28,6 +28,7 @@ from .git_run import ask as _ask
 from .git_run import do as _do
 from .git_run import run as _run
 from .git_run import with_store
+from .words import files_named
 
 # Files that are nobody's business, unless the person has committed them before.
 _LOOKS_SECRET = re.compile(
@@ -41,6 +42,7 @@ def looks_secret(path: str) -> bool:
     return _LOOKS_SECRET.search(path) is not None
 
 
+_MARK = re.compile(rb"^(?:<{7}|\|{7}|>{7}) ", re.MULTILINE)
 _SNAPSHOTS = "refs/hypergravity"
 _BRANCHES = "hyg"
 _LEFT_OUT = "Too large, left out: "
@@ -239,6 +241,15 @@ class NothingToCommit(GitProblem):
         super().__init__("Nothing to commit.")
 
 
+class BothSides(GitProblem):
+    """A merge is under way, and nobody has decided yet what stays. Nothing was done."""
+
+    def __init__(self, files: list[str]) -> None:
+        # words: draft
+        super().__init__(f"Both versions are still in {files_named(files)}. Nothing was committed. Keep one of them first.")
+        self.files = files
+
+
 class LooksSecret(GitProblem):
     def __init__(self, path: str) -> None:
         super().__init__(
@@ -257,13 +268,16 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
     if await _ask(folder, "symbolic-ref", "--quiet", "HEAD") is None:
         raise GitProblem("This folder isn’t on a branch. Nothing was committed. Create a branch first.")
     await check_repositories(folder, only)
+    if undecided := [path for path, _ in await unmerged(folder)]:
+        # Git takes a file that is added for decided, also when both sides still stand in it.
+        if left := await with_marks(await _do(folder, "rev-parse", "--show-toplevel"), undecided):
+            raise BothSides(left)
     if only is not None:
         return await _commit_only(folder, message, only)
     new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
-    # Added by hand before, but in no commit yet.
-    new += await _ask(
-        folder, "diff", "--cached", "--name-only", "--diff-filter=A", "--relative", "-z", "--", "."
-    ) or ""
+    # Added by hand before, but in no commit yet. Of some of them Git has only the name so far.
+    for where in (["--cached"], []):
+        new += await _ask(folder, "diff", *where, "--name-only", "--diff-filter=A", "--relative", "-z", "--", ".") or ""
     refuse_secrets(new.split("\0"))
     await _do(folder, "add", "--all", "--", ".")
     if await _ask(folder, "diff", "--cached", "--quiet", "--", ".") is not None:
@@ -278,6 +292,29 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
 def refuse_secrets(new: list[str]) -> None:
     if secret := [path for path in new if looks_secret(path)]:
         raise LooksSecret(secret[0])
+
+
+async def unmerged(folder: str) -> list[tuple[str, str]]:
+    """The files in which Git could not decide, as seen from the root, and which side did what."""
+    told = await _do(folder, "status", "--porcelain=v2", "-z", "--untracked-files=no")
+    entries = [entry.split(" ", 10) for entry in told.split("\0") if entry.startswith("u ")]
+    return [(entry[10], entry[1]) for entry in entries]
+
+
+async def with_marks(root: str, paths: list[str]) -> list[str]:
+    """The files in which both sides still stand next to each other."""
+
+    def look() -> list[str]:
+        found = []
+        for path in paths:
+            try:
+                if _MARK.search((Path(root) / path).read_bytes()):
+                    found.append(path)
+            except OSError:
+                continue
+        return found
+
+    return await asyncio.to_thread(look) if paths else []
 
 
 async def check_repositories(folder: str, only: list[str] | None = None) -> None:
@@ -309,7 +346,7 @@ async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
             # A kind, then what Git knows about the file, and the path at the end.
             path = entry[2:] if entry[0] == "?" else entry.split(" ", 10 if entry[0] == "u" else 8)[-1]
             changed.append(path)
-            if entry[0] == "?" or entry[2] == "A":
+            if entry[0] == "?" or "A" in entry[2:4]:
                 new.append(path)
     if not changed:
         raise NothingToCommit
@@ -506,7 +543,7 @@ async def bring_back(folder: str, original: str) -> str:
         await _do(original, "merge", "--abort")
     if clashes:
         raise GitProblem(
-            f"Clash in {', '.join(clashes[:3])}. Nothing was merged. "
+            f"Clash in {files_named(clashes)}. Nothing was merged. "
             f"Ask the agent to merge {state.original_branch} into its branch, then try again."
         )
     if "would be overwritten" in err:
