@@ -1,6 +1,5 @@
 import CheckpointKit
 import CommandRunner
-import CryptoKit
 import Darwin
 import Foundation
 import LocalStore
@@ -10,95 +9,71 @@ public actor GateRunnerService {
     private let runner: CommandRunner
     private let checkpointService: CheckpointService
     private let store: LocalStore
+    private let room: CheckRoom
 
     private var activeHandles: [UUID: ActiveProcessHandle] = [:]
 
+    /// - Parameters:
+    ///   - room: a folder for the locks that keep too many checks from running at once. Everything that uses the same one
+    ///     counts together. Without it, only what uses the same store does.
+    ///   - isBusy: whether only one should run at a time.
     public init(
         runner: CommandRunner = .shared,
         checkpointService: CheckpointService,
-        store: LocalStore
+        store: LocalStore,
+        room: URL? = nil,
+        isBusy: @escaping @Sendable () -> Bool = GateRunnerService.macIsBusy
     ) {
         self.runner = runner
         self.checkpointService = checkpointService
         self.store = store
+        self.room = CheckRoom(folder: room ?? store.baseDirectoryURL.appendingPathComponent("Room", isDirectory: true), isBusy: isBusy)
     }
 
-    // MARK: - Preset Auto-Detection
+    /// Less than 6 GB of memory left, or more to do than there are cores.
+    public static let macIsBusy: @Sendable () -> Bool = {
+        var level: Int32 = 100
+        var size = MemoryLayout<Int32>.size
+        sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0)
+        var load = 0.0
+        getloadavg(&load, 1)
+        let info = ProcessInfo.processInfo
+        return Double(info.physicalMemory) * Double(level) / 100 < 6e9 || load > Double(info.activeProcessorCount)
+    }
 
-    public func suggestedGates(for worktree: Worktree) async -> [GateSpec] {
+    // MARK: - What can be run
+
+    /// The checks somebody wrote, then the ones the project brings along, those of `folder` first.
+    public func suggestedGates(for worktree: Worktree, near folder: String = "") async -> [GateSpec] {
         let saved = (try? await store.listGateSpecs(workspacePath: worktree.commonDir)) ?? []
+        // A folder that was made for one piece of work has no packages of its own at first, and gets them from the main folder.
+        let mainRoot = worktree.isMain || !worktree.commonDir.hasSuffix("/.git") ? nil : String(worktree.commonDir.dropLast("/.git".count))
+        var found = CheckFinder(root: worktree.rootPath, mainRoot: mainRoot, workspacePath: worktree.commonDir).find()
 
-        let fm = FileManager.default
-        let root = worktree.rootURL
-        var detected: [GateSpec] = []
-
-        /// The id comes from what the gate is, so results can be matched to it later and
-        /// `deckel gates --gate <id>` finds it in the next call.
-        func suggestion(
-            workspacePath: String, name: String, executable: String, arguments: [String], timeoutSeconds: Int, preset: GatePreset
-        ) -> GateSpec {
-            let digest = Array(SHA256.hash(data: Data("\(workspacePath)\0\(preset.rawValue)\0\(name)".utf8)))
-            let id = digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
-            return GateSpec(
-                id: id, workspacePath: workspacePath, name: name, executable: executable, arguments: arguments,
-                relativeCWD: ".", timeoutSeconds: timeoutSeconds, preset: preset, isTrusted: true
-            )
+        let places = Set(found.map(\.relativeCWD)).subtracting(["."])
+        if !places.isEmpty {
+            let input = Data(places.sorted().joined(separator: "\0").utf8)
+            let ignored = try? await runner.runGit(["check-ignore", "-z", "--stdin"], in: worktree.rootURL, stdinData: input)
+            let names = Set((ignored?.stdout ?? Data()).split(separator: 0).map { String(decoding: $0, as: UTF8.self) })
+            found.removeAll { names.contains($0.relativeCWD) }
         }
-
-        if fm.fileExists(atPath: root.appendingPathComponent("Package.swift").path) {
-            detected.append(suggestion(
-                workspacePath: worktree.commonDir,
-                name: "Swift Test",
-                executable: "swift",
-                arguments: ["test"],
-                timeoutSeconds: 300,
-                preset: .swiftTest
-            ))
+        if !folder.isEmpty {
+            let isNear = { (spec: GateSpec) in spec.relativeCWD == folder || spec.relativeCWD.hasPrefix(folder + "/") }
+            found = found.filter(isNear) + found.filter { !isNear($0) }
         }
+        // The user's own come first and do not hide the ones found in the project.
+        found.removeAll { spec in saved.contains { $0.commandSummary == spec.commandSummary && $0.relativeCWD == spec.relativeCWD } }
+        return saved + found.prefix(CheckFinder.most)
+    }
 
-        if let items = try? fm.contentsOfDirectory(atPath: root.path) {
-            if let xcproj = items.first(where: { $0.hasSuffix(".xcodeproj") }) {
-                let scheme = String(xcproj.dropLast(".xcodeproj".count))
-                detected.append(suggestion(
-                    workspacePath: worktree.commonDir,
-                    name: "Xcode Build (\(scheme))",
-                    executable: "xcodebuild",
-                    arguments: ["-project", xcproj, "-scheme", scheme, "build"],
-                        timeoutSeconds: 600,
-                    preset: .xcodebuild
-                ))
-            }
-        }
-
-        let manifest = fm.contents(atPath: root.appendingPathComponent("package.json").path)
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        if (manifest?["scripts"] as? [String: Any])?["build"] != nil {
-            detected.append(suggestion(
-                workspacePath: worktree.commonDir,
-                name: "npm Build",
-                executable: "npm",
-                arguments: ["run", "build"],
-                timeoutSeconds: 300,
-                preset: .npmBuild
-            ))
-        }
-
-        // The user's own gates come first and do not hide the ones found in the project.
-        detected.removeAll { found in
-            saved.contains { $0.executable == found.executable && $0.arguments == found.arguments && $0.relativeCWD == found.relativeCWD }
-        }
-        if saved.isEmpty, detected.isEmpty {
-            detected.append(suggestion(
-                workspacePath: worktree.commonDir,
-                name: "Git Status Check",
-                executable: "git",
-                arguments: ["status", "--short"],
-                timeoutSeconds: 30,
-                preset: .custom
-            ))
-        }
-
-        return saved + detected
+    /// A command as somebody would type it. The same command in the same folder is always the same check.
+    public static func written(_ command: String, name: String? = nil, folder: String = ".", for worktree: Worktree, timeoutSeconds: Int = 900) -> GateSpec {
+        let words = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = words.prefix { !$0.isNewline }
+        return CheckFinder.spec(
+            workspacePath: worktree.commonDir, name: name ?? (first.count > 60 ? first.prefix(59) + "…" : String(first)), executable: "/bin/zsh", arguments: ["-c", words], folder: folder == "." ? "" : folder,
+            timeout: timeoutSeconds, preset: .custom
+        )
     }
 
     public func savedGateIDs(for worktree: Worktree) async -> Set<UUID> {
@@ -117,10 +92,38 @@ public actor GateRunnerService {
         try await store.listGateRuns(worktreeID: worktreeID)
     }
 
-    // MARK: - Isolated Pinned Execution
+    /// What the checks said about exactly this content, with the newest result of each. The mark is the one of `runCheck`.
+    public func results(in worktree: Worktree, for tree: String) async throws -> [GateRun] {
+        var seen: Set<UUID> = []
+        return try await store.listGateRuns(worktreeID: worktree.id, tree: tree).filter { run in
+            [.passed, .failed, .timedOut, .blocked].contains(run.status) && seen.insert(run.gateID).inserted
+        }
+    }
 
-    /// Executes a `GateSpec` against a pinned `Checkpoint` (or freshly sealed snapshot) inside
-    /// a disposable temporary folder so the live workspace is never mutated and results bind to an exact tree OID.
+    public func isRunning(_ id: UUID) -> Bool { activeHandles[id] != nil }
+
+    // MARK: - Running
+
+    /// How a check runs that nobody saw before.
+    public struct Conditions: Sendable {
+        /// Rules for `sandbox-exec`. In them, FOLDER is where the files are, and SCRATCH a place for everything else.
+        public var sandbox: String?
+        public var environment: [String: String]
+        /// Called when there is no room for it yet.
+        public var onWait: @Sendable () -> Void
+        /// Called when it has its place.
+        public var onStart: @Sendable () -> Void
+
+        public init(
+            sandbox: String? = nil, environment: [String: String] = [:], onWait: @escaping @Sendable () -> Void = {},
+            onStart: @escaping @Sendable () -> Void = {}
+        ) {
+            (self.sandbox, self.environment, self.onWait, self.onStart) = (sandbox, environment, onWait, onStart)
+        }
+    }
+
+    /// Runs a check for a saved state, in a folder that is thrown away. The live one is never changed, and the result belongs
+    /// to exactly these files. Without a saved state, one is made.
     public func runGate(
         spec: GateSpec,
         worktree: Worktree,
@@ -128,213 +131,26 @@ public actor GateRunnerService {
         runID: UUID = UUID(),
         onOutput: (@Sendable (String) -> Void)? = nil
     ) async throws -> GateRun {
-        // Registered first, so the run can be cancelled while its folder is still being prepared.
-        let handle = ActiveProcessHandle()
-        activeHandles[runID] = handle
-        defer { activeHandles.removeValue(forKey: runID) }
-
-        let checkpoint: Checkpoint
-        if let pinnedCheckpoint {
-            checkpoint = pinnedCheckpoint
-        } else {
-            checkpoint = try await checkpointService.capture(
-                worktree: worktree,
-                trigger: .preGate,
-                label: "Pinned tree for \(spec.name)",
-                ignoredPatterns: [],
-                isPinned: false
-            )
-        }
-
-        let fm = FileManager.default
-        let logURL = await store.logsDirectoryURL.appendingPathComponent("gate-\(runID.uuidString).log")
-        let scratchRoot = fm.temporaryDirectory.appendingPathComponent("deckel-gate-\(runID.uuidString)", isDirectory: true)
-        let materializedDir = scratchRoot.appendingPathComponent("tree", isDirectory: true)
-        let isolatedTmp = scratchRoot.appendingPathComponent("tmp", isDirectory: true)
-
-        try fm.createDirectory(at: isolatedTmp, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: scratchRoot) }
-
-        var run = GateRun(
-            id: runID,
-            gateID: spec.id,
-            gateName: spec.name,
-            worktreeID: worktree.id,
-            checkpointID: checkpoint.id,
-            pinnedTreeOID: checkpoint.treeOID,
-            status: .running,
-            startedAt: Date(),
-            logPath: logURL.path,
-            logExcerpt: "",
-            commandSummary: spec.commandSummary
-        )
-        try await store.saveGateRun(run)
-
-        // Materialize exact pinned tree into disposable workspace
-        try await checkpointService.materializeTree(
-            worktree: worktree,
-            treeOID: checkpoint.treeOID,
-            into: materializedDir
-        )
-        try await addDependencies(from: worktree, treeOID: checkpoint.treeOID, to: materializedDir)
-        try await makeDisposableRepository(at: materializedDir, checkpoint: checkpoint, worktree: worktree)
-
-        let workingDir: URL
-        if spec.relativeCWD.isEmpty || spec.relativeCWD == "." {
-            workingDir = materializedDir
-        } else {
-            workingDir = materializedDir.appendingPathComponent(spec.relativeCWD, isDirectory: true)
-        }
-
-        guard fm.fileExists(atPath: workingDir.path) else {
-            run.status = .blocked
-            run.finishedAt = Date()
-            run.logExcerpt = "Working directory '\(spec.relativeCWD)' does not exist in pinned tree \(checkpoint.shortTree)."
-            try? run.logExcerpt.write(to: logURL, atomically: true, encoding: .utf8)
-            try await store.saveGateRun(run)
-            return run
-        }
-
-        // Add isolated build paths for swift/xcodebuild presets so caches never collide
-        var effectiveArgs = spec.arguments
-        if spec.preset == .swiftTest && !effectiveArgs.contains("--scratch-path") {
-            let buildPath = scratchRoot.appendingPathComponent("swift-build").path
-            effectiveArgs.append(contentsOf: ["--scratch-path", buildPath])
-        } else if spec.preset == .xcodebuild && !effectiveArgs.contains("-derivedDataPath") {
-            let ddPath = scratchRoot.appendingPathComponent("DerivedData").path
-            effectiveArgs.append(contentsOf: ["-derivedDataPath", ddPath])
-        }
-
-        let resolvedExe = ToolResolver.shared.resolveExecutable(spec.executable)
-        guard resolvedExe.hasPrefix("/"), fm.isExecutableFile(atPath: resolvedExe) else {
-            run.status = .blocked
-            run.finishedAt = Date()
-            run.logExcerpt = "Executable '\(spec.executable)' was not found in PATH."
-            try? run.logExcerpt.write(to: logURL, atomically: true, encoding: .utf8)
-            try await store.saveGateRun(run)
-            return run
-        }
-
-        var env = ProcessInfo.processInfo.environment
-        for key in CommandRunner.repositoryEnvironmentKeys { env.removeValue(forKey: key) }
-        env["PATH"] = ToolResolver.shared.resolvedPATH()
-        env["TMPDIR"] = isolatedTmp.path
-        env["GIT_TERMINAL_PROMPT"] = "0"
-
-        let cmdResult: CommandResult
-        do {
-            cmdResult = try await runner.run(
-                executable: resolvedExe,
-                arguments: effectiveArgs,
-                workingDirectory: workingDir,
-                environment: env,
-                timeoutSeconds: Double(max(1, spec.timeoutSeconds)),
-                maxOutputBytes: 4 * 1024 * 1024,
-                handle: handle,
-                keepsEndOfOutput: true,
-                stopsLeftoverProcesses: true,
-                onOutput: onOutput
-            )
-        } catch {
-            run.status = .failed
-            run.finishedAt = Date()
-            run.durationSeconds = Date().timeIntervalSince(run.startedAt)
-            run.logExcerpt = error.localizedDescription
-            try? run.logExcerpt.write(to: logURL, atomically: true, encoding: .utf8)
-            try await store.saveGateRun(run)
-            return run
-        }
-
-        let combinedLog = combineLog(stdout: cmdResult.stdoutString, stderr: cmdResult.stderrString)
-        try? combinedLog.write(to: logURL, atomically: true, encoding: .utf8)
-
-        run.finishedAt = Date()
-        run.durationSeconds = cmdResult.durationSeconds
-        run.exitCode = cmdResult.exitCode
-        run.signalCode = cmdResult.signalCode
-        run.logExcerpt = String(combinedLog.suffix(8000))
-
-        if cmdResult.cancelled {
-            run.status = .cancelled
-        } else if cmdResult.timedOut {
-            run.status = .timedOut
-        } else if cmdResult.succeeded {
-            run.status = .passed
-        } else {
-            run.status = .failed
-        }
-
-        try await store.saveGateRun(run)
-        return run
-    }
-
-    // MARK: - Disposable Workspace
-
-    /// Folders that hold installed packages. Git ignores them, but most builds need them.
-    private static let dependencyFolders: [String: [String]] = [
-        "package.json": ["node_modules"],
-        "Podfile": ["Pods"],
-        "composer.json": ["vendor"],
-        "pyproject.toml": [".venv", "venv"],
-        "requirements.txt": [".venv", "venv"],
-    ]
-
-    /// Copies installed packages and submodule files next to the pinned files. On APFS these are clones:
-    /// quick, without using space, and whatever a gate does to them never reaches the originals.
-    private func addDependencies(from worktree: Worktree, treeOID: String, to folder: URL) async throws {
-        let listing = try await runner.runGit(["ls-tree", "-r", "-z", treeOID], in: worktree.rootURL, timeoutSeconds: 60)
-        guard listing.succeeded else {
-            throw DeckelError.commandFailed(executable: "git ls-tree", exitCode: listing.exitCode, stderr: listing.stderrString)
-        }
-        var wanted: [(path: String, isSubmodule: Bool)] = []
-        for entry in listing.stdout.split(separator: 0) {
-            let line = String(decoding: entry, as: UTF8.self)
-            guard let tab = line.firstIndex(of: "\t") else { continue }
-            let path = String(line[line.index(after: tab)...])
-            if line.hasPrefix("160000") {
-                wanted.append((path, true))
-            } else if let names = Self.dependencyFolders[(path as NSString).lastPathComponent] {
-                let parent = (path as NSString).deletingLastPathComponent
-                wanted += names.map { ((parent as NSString).appendingPathComponent($0), false) }
+        try await registered(runID, spec, worktree) { handle in
+            let checkpoint: Checkpoint
+            if let pinnedCheckpoint {
+                checkpoint = pinnedCheckpoint
+            } else {
+                checkpoint = try await self.checkpointService.capture(
+                    worktree: worktree, trigger: .preGate, label: "Pinned tree for \(spec.name)", ignoredPatterns: [], isPinned: false
+                )
             }
-        }
-
-        let fm = FileManager.default
-        for (path, isSubmodule) in wanted {
-            let source = worktree.rootPath + "/" + path
-            let target = folder.appendingPathComponent(path).path
-            var isDirectory: ObjCBool = false
-            guard fm.fileExists(atPath: source, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
-            // Git leaves an empty folder for a submodule.
-            if isSubmodule { rmdir(target) }
-            guard !fm.fileExists(atPath: target) else { continue }
-            try fm.createDirectory(atPath: (target as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            if clonefile(source, target, UInt32(CLONE_NOFOLLOW)) != 0 {
-                try fm.copyItem(atPath: source, toPath: target)
-            }
-            // Its .git leads back to the live repository.
-            if isSubmodule { try? fm.removeItem(atPath: target + "/.git") }
+            return try await self.run(spec, in: worktree, checkpoint: checkpoint, conditions: Conditions(), id: runID, handle: handle, onOutput: onOutput)
         }
     }
 
-    /// Gives the disposable folder a repository of its own, because many build scripts ask Git for a version
-    /// or a list of files. It reads the real repository's objects and can never write to it.
-    private func makeDisposableRepository(at folder: URL, checkpoint: Checkpoint, worktree: Worktree) async throws {
-        func git(_ arguments: [String], in directory: URL) async throws -> String {
-            let result = try await runner.runGit(arguments, in: directory, timeoutSeconds: 120)
-            guard result.succeeded else {
-                throw DeckelError.commandFailed(executable: "git \(arguments[0])", exitCode: result.exitCode, stderr: result.stderrString)
-            }
-            return result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let format = try await git(["rev-parse", "--show-object-format"], in: worktree.rootURL)
-        _ = try await git(["init", "-q", "--template=", "--object-format=\(format)"], in: folder)
-        let info = folder.appendingPathComponent(".git/objects/info", isDirectory: true)
-        try FileManager.default.createDirectory(at: info, withIntermediateDirectories: true)
-        try Data((worktree.commonDir + "/objects\n").utf8).write(to: info.appendingPathComponent("alternates"))
-        if let head = checkpoint.headOID {
-            _ = try await git(["update-ref", "--no-deref", "HEAD", head], in: folder)
-            _ = try await git(["read-tree", head], in: folder)
+    /// Runs a check for the files as they are, without a trace in the repository. Files that Git was not told about, in the
+    /// thousands, are there as well, but not in the mark of the result.
+    public func runCheck(
+        _ spec: GateSpec, in worktree: Worktree, conditions: Conditions = Conditions(), runID: UUID = UUID(), onOutput: (@Sendable (String) -> Void)? = nil
+    ) async throws -> GateRun {
+        try await registered(runID, spec, worktree) { handle in
+            try await self.run(spec, in: worktree, checkpoint: nil, conditions: conditions, id: runID, handle: handle, onOutput: onOutput)
         }
     }
 
@@ -342,20 +158,255 @@ public actor GateRunnerService {
         activeHandles[runID]?.terminateProcessGroup()
     }
 
-    public func evaluateStaleness(runs: [GateRun], worktree: Worktree) async -> [GateRun] {
-        guard !runs.isEmpty, let currentTree = try? await checkpointService.currentWorktreeTreeOID(worktree: worktree) else {
-            return runs
-        }
-        return runs.map { run in
-            var copy = run
-            copy.status = run.effectiveStatus(currentTreeOID: currentTree)
-            return copy
+    /// Registered first, so the run can be cancelled while it waits and while its folder is still being prepared.
+    private func registered(
+        _ id: UUID, _ spec: GateSpec, _ worktree: Worktree, _ body: (ActiveProcessHandle) async throws -> GateRun
+    ) async throws -> GateRun {
+        let handle = ActiveProcessHandle()
+        activeHandles[id] = handle
+        defer { activeHandles.removeValue(forKey: id) }
+        do {
+            return try await body(handle)
+        } catch is CancellationError {
+            let run = GateRun(
+                id: id, gateID: spec.id, gateName: spec.name, worktreeID: worktree.id, checkpointID: nil, pinnedTreeOID: "", status: .cancelled,
+                finishedAt: Date(), logPath: logURL(of: id).path, commandSummary: spec.commandSummary
+            )
+            try await store.saveGateRun(run)
+            return run
         }
     }
 
-    private func combineLog(stdout: String, stderr: String) -> String {
-        if stderr.isEmpty { return stdout }
-        if stdout.isEmpty { return stderr }
-        return stdout + "\n--- stderr ---\n" + stderr
+    private func logURL(of id: UUID) -> URL { store.logsDirectoryURL.appendingPathComponent("gate-\(id.uuidString).log") }
+
+    private func run(
+        _ spec: GateSpec, in worktree: Worktree, checkpoint: Checkpoint?, conditions: Conditions, id: UUID, handle: ActiveProcessHandle,
+        onOutput: (@Sendable (String) -> Void)?
+    ) async throws -> GateRun {
+        let turn = try await room.enter(isOver: { handle.wasCancelled }, onWait: conditions.onWait)
+        defer { withExtendedLifetime(turn) {} }
+        conditions.onStart()
+
+        let fm = FileManager.default
+        let scratch = try Self.scratchFolder(for: worktree, id: id)
+        defer { Self.remove(scratch) }
+        let temporary = scratch.appendingPathComponent("tmp", isDirectory: true)
+        try fm.createDirectory(at: temporary, withIntermediateDirectories: true)
+
+        // The files, once more. Where that is not possible, the check has to run where they are.
+        let tree: String, folder: URL, isCopy: Bool
+        do {
+            let copy = try await checkpointService.makeCopy(of: worktree, in: scratch, treeOID: checkpoint?.treeOID, withoutHeaps: checkpoint == nil)
+            (tree, folder, isCopy) = (copy.treeOID, copy.folder, true)
+        } catch let problem as NoClones {
+            tree = try await checkpointService.currentWorktreeTreeOID(worktree: worktree, withoutHeaps: checkpoint == nil)
+            guard checkpoint == nil || checkpoint?.treeOID == tree else { throw problem }
+            (folder, isCopy) = (worktree.rootURL, false)
+        }
+
+        let logURL = logURL(of: id)
+        var run = GateRun(
+            id: id, gateID: spec.id, gateName: spec.name, worktreeID: worktree.id, checkpointID: checkpoint?.id, pinnedTreeOID: tree, status: .running,
+            startedAt: Date(), logPath: logURL.path, commandSummary: spec.commandSummary
+        )
+        run.ranInFolder = isCopy ? nil : true
+        try await store.saveGateRun(run)
+        func ended(_ status: GateStatus, _ log: String) async throws -> GateRun {
+            run.status = status
+            run.finishedAt = Date()
+            run.logExcerpt = String(log.suffix(8000))
+            try? log.write(to: logURL, atomically: true, encoding: .utf8)
+            try await store.saveGateRun(run)
+            for old in try await store.deleteOldGateRuns(like: run) { try? fm.removeItem(atPath: old.logPath) }
+            return run
+        }
+
+        let place = spec.relativeCWD == "." ? "" : spec.relativeCWD
+        let directory = place.isEmpty ? folder : folder.appendingPathComponent(place, isDirectory: true)
+        guard fm.fileExists(atPath: directory.path) else {
+            run.obstacle = .noFolder
+            return try await ended(.blocked, "The folder \(place) is not there.")
+        }
+        var environment = Self.environment(for: spec, in: directory, temporary: temporary).merging(conditions.environment) { $1 }
+        // A program of the project itself, or one that is installed.
+        var program = spec.executable.contains("/") && !spec.executable.hasPrefix("/")
+            ? directory.appendingPathComponent(spec.executable).path : ToolResolver.shared.resolveExecutable(spec.executable)
+        guard program.hasPrefix("/"), fm.isExecutableFile(atPath: program) else {
+            run.obstacle = .noProgram
+            return try await ended(.blocked, "\(spec.executable) is not installed.")
+        }
+        let ours = try CheckPrograms.folder(in: scratch, isInSandbox: conditions.sandbox != nil)
+        environment["PATH"] = [ours.path, environment["PATH"] ?? ""].joined(separator: ":")
+        if !spec.executable.contains("/"), fm.isExecutableFile(atPath: ours.appendingPathComponent(spec.executable).path) {
+            program = ours.appendingPathComponent(spec.executable).path
+        }
+
+        var command = [program] + spec.arguments
+        if !isCopy, spec.preset == .swiftTest, !command.contains("--scratch-path") {
+            command += ["--scratch-path", scratch.appendingPathComponent("swift-build").path]
+        }
+        if let rules = conditions.sandbox {
+            command = ["/usr/bin/sandbox-exec", "-p", rules, "-D", "FOLDER=\(folder.path)", "-D", "SCRATCH=\(scratch.path)"] + command
+        }
+        // People know the folder they work in, not the one that is gone when they read this.
+        let names = PathNames(of: folder.path)
+        let lines = WholeLines { text in onOutput?(names.shortened(text)) }
+        let result: CommandResult
+        do {
+            result = try await runner.run(
+                executable: command[0],
+                arguments: Array(command.dropFirst()),
+                workingDirectory: directory,
+                environment: environment,
+                timeoutSeconds: Double(max(1, spec.timeoutSeconds)),
+                maxOutputBytes: 4 * 1024 * 1024,
+                handle: handle,
+                keepsEndOfOutput: true,
+                stopsLeftoverProcesses: true,
+                onOutput: { text in lines.take(text) }
+            )
+        } catch {
+            run.durationSeconds = Date().timeIntervalSince(run.startedAt)
+            return try await ended(.failed, error.localizedDescription)
+        }
+        lines.finish()
+
+        let output = names.shortened(TestResults.plain(result.stdoutString)), errors = names.shortened(TestResults.plain(result.stderrString))
+        let log = output.isEmpty || errors.isEmpty ? output + errors : output + "\n--- stderr ---\n" + errors
+        run.durationSeconds = result.durationSeconds
+        run.exitCode = result.exitCode
+        run.signalCode = result.signalCode
+        var results = TestResults(reading: log)
+        // A script can lose the exit code of its tests on the way.
+        let hasPassed = result.succeeded && results.failed == 0
+        if !hasPassed { results.firstFailure = TestResults.firstFailure(in: log) }
+        run.results = results
+
+        if result.cancelled { return try await ended(.cancelled, log) }
+        if result.timedOut { return try await ended(.timedOut, log) }
+        if !isCopy, try await checkpointService.currentWorktreeTreeOID(worktree: worktree, withoutHeaps: checkpoint == nil) != tree {
+            return try await ended(.stale, log)
+        }
+        return try await ended(hasPassed ? .passed : .failed, log)
+    }
+
+    private static func environment(for spec: GateSpec, in directory: URL, temporary: URL) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        for key in CommandRunner.repositoryEnvironmentKeys + ["FORCE_COLOR", "CLICOLOR_FORCE", "VIRTUAL_ENV"] { environment[key] = nil }
+        environment["PATH"] = ToolResolver.shared.resolvedPATH()
+        environment["TMPDIR"] = temporary.path + "/"
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        environment["NO_COLOR"] = "1"
+        // Without it some test tools wait for changes and never end. Some builds take every warning for an error with it.
+        if !spec.commandSummary.contains("build"), environment["CI"] == nil { environment["CI"] = "true" }
+        // A package can be installed for everyone from the original folder. Its code has to come from this one.
+        let sources = directory.appendingPathComponent("src").path
+        if spec.commandSummary.contains("pytest") || spec.commandSummary.contains("unittest"), FileManager.default.fileExists(atPath: sources) {
+            environment["PYTHONPATH"] = [sources, environment["PYTHONPATH"]].compactMap { $0 }.joined(separator: ":")
+        }
+        return environment
+    }
+
+    // MARK: - Folders that are thrown away
+
+    private static let scratchName = "deckel-gate-"
+
+    /// On the same disk as the project, since clones only work there. The number of this program is in the name, so that
+    /// somebody can clean up after a crash.
+    private static func scratchFolder(for worktree: Worktree, id: UUID) throws -> URL {
+        let fm = FileManager.default
+        func disk(_ path: String) -> dev_t? {
+            var info = stat()
+            return stat(path, &info) == 0 ? info.st_dev : nil
+        }
+        var parent = fm.temporaryDirectory
+        if disk(parent.path) != disk(worktree.rootPath),
+           let other = try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: worktree.rootURL, create: true) {
+            parent = other
+        }
+        // Programs compare paths. The real one has no links in it.
+        if let real = realpath(parent.path, nil) {
+            parent = URL(fileURLWithPath: String(cString: real), isDirectory: true)
+            free(real)
+        }
+        let folder = parent.appendingPathComponent("\(scratchName)\(getpid())-\(id.uuidString)", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// Takes seconds when many packages came along, and nobody has to wait for it.
+    private static func remove(_ folder: URL) {
+        DispatchQueue.global(qos: .utility).async {
+            // Some tools leave folders in which nothing may be deleted.
+            if (try? FileManager.default.removeItem(at: folder)) == nil {
+                _ = try? Process.run(URL(fileURLWithPath: "/bin/chmod"), arguments: ["-R", "u+rwx", folder.path]) { _ in
+                    try? FileManager.default.removeItem(at: folder)
+                }
+            }
+        }
+    }
+
+    /// Removes what programs left behind that ended in the middle of a check.
+    public nonisolated static func removeLeftovers() {
+        let parent = FileManager.default.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [] where name.hasPrefix(scratchName) {
+            guard let number = pid_t(name.dropFirst(scratchName.count).prefix { $0 != "-" }), kill(number, 0) != 0, errno == ESRCH else { continue }
+            remove(parent.appendingPathComponent(name, isDirectory: true))
+        }
+    }
+
+    // MARK: - Results that are no longer true
+
+    public func evaluateStaleness(runs: [GateRun], worktree: Worktree) async -> [GateRun] {
+        // Results of a saved state count all new files. The others leave out what was only counted.
+        var trees: [Bool: String] = [:]
+        for isSaved in Set(runs.map { $0.checkpointID != nil }) {
+            trees[isSaved] = try? await checkpointService.currentWorktreeTreeOID(worktree: worktree, withoutHeaps: !isSaved)
+        }
+        return runs.map { run in
+            var copy = run
+            copy.status = run.effectiveStatus(currentTreeOID: trees[run.checkpointID != nil])
+            return copy
+        }
+    }
+}
+
+/// The two ways in which programs write the path of a folder.
+private struct PathNames: Sendable {
+    let names: [String]
+
+    init(of path: String) {
+        names = [path] + (path.hasPrefix("/private/") ? [String(path.dropFirst("/private".count))] : [])
+    }
+
+    func shortened(_ text: String) -> String {
+        names.reduce(text) { text, name in
+            text.contains(name) ? text.replacingOccurrences(of: name + "/", with: "").replacingOccurrences(of: name, with: ".") : text
+        }
+    }
+}
+
+/// Passes output on in whole lines, so that no path and no letter is cut in the middle.
+private final class WholeLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var rest = ""
+    private let onLines: @Sendable (String) -> Void
+
+    init(_ onLines: @escaping @Sendable (String) -> Void) { self.onLines = onLines }
+
+    func take(_ text: String) {
+        lock.withLock {
+            rest += text
+            guard let end = rest.lastIndex(where: { $0.isNewline }) else { return }
+            onLines(String(rest[...end]))
+            rest = String(rest[rest.index(after: end)...])
+        }
+    }
+
+    func finish() {
+        lock.withLock {
+            if !rest.isEmpty { onLines(rest) }
+            rest = ""
+        }
     }
 }

@@ -55,8 +55,10 @@ struct FolderTests {
     func trouble() async throws {
         let talk = try Talk()
         #expect(await talk.ask("facts", ["path": talk.path("store")]).ok.is_repo.isFalse)
-        #expect(await talk.ask("facts", ["path": talk.path("nowhere")]).error.words == "The folder is not there any more.")
-        #expect(await talk.ask("facts").error.words == "This question needs a folder.")
+        let gone = await talk.ask("facts", ["path": talk.path("nowhere")])
+        #expect(gone.error.words == "The folder is not there any more." && gone.why.words == "no_folder")
+        let empty = await talk.ask("facts")
+        #expect(empty.error.words == "This question needs a folder." && empty.why.isNull)
         #expect(await talk.ask("dance").error.words?.contains("dance") == true)
         await talk.engine.take("{\"id\": 900, ")
         await talk.engine.take("{\"id\": 901}")

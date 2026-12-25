@@ -14,6 +14,8 @@ struct WorktreeSnapshot: Sendable, Equatable {
     var modes: [String: UInt16] = [:]
     /// Submodules and nested repositories found in the worktree.
     var nestedRepositories: [String] = []
+    /// What was counted and not read.
+    var heaps = FileHeaps()
 }
 
 /// What the staging area looked like when a checkpoint was taken.
@@ -129,10 +131,10 @@ struct WorktreeSnapshotter: Sendable {
     // MARK: - Files
 
     /// Writes the current files into a private index and returns their tree.
-    /// With `detailed`, also records what a Git tree cannot hold.
-    func snapshot(in scratch: URL, detailed: Bool = true, withoutHeaps: Bool = false) async throws -> WorktreeSnapshot {
-        let index = scratch.appendingPathComponent("worktree-\(UUID().uuidString).index")
-        defer { try? FileManager.default.removeItem(at: index) }
+    /// With `detailed`, also records what a Git tree cannot hold. The index stays when the caller says where.
+    func snapshot(in scratch: URL, detailed: Bool = true, withoutHeaps: Bool = false, keptIndex: URL? = nil) async throws -> WorktreeSnapshot {
+        let index = keptIndex ?? scratch.appendingPathComponent("worktree-\(UUID().uuidString).index")
+        defer { if keptIndex == nil { try? FileManager.default.removeItem(at: index) } }
         if FileManager.default.fileExists(atPath: liveIndexURL.path) {
             // Not a clone: macOS reports cloning as an event on the original, and the watcher would take that for a change.
             // The time has to stay the same, because Git uses it to notice files that were edited in the same moment.
@@ -160,7 +162,7 @@ struct WorktreeSnapshotter: Sendable {
             try await git(["add", "-A", "--sparse", "--", "."] + excludes, index: index, literalPathspecs: false)
         }
 
-        var result = WorktreeSnapshot(treeOID: try await gitLine(["write-tree"], index: index))
+        var result = WorktreeSnapshot(treeOID: try await gitLine(["write-tree"], index: index), heaps: heaps)
         guard detailed else { return result }
 
         let entries = try await stagedEntries(in: index)

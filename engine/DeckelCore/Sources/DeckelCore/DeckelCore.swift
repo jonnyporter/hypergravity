@@ -19,7 +19,8 @@ public actor DeckelCoordinator {
     public let gates: GateRunnerService
     public let processes: ProcessDeckService
 
-    public init(baseDirectoryURL: URL? = nil, runner: CommandRunner = .shared) throws {
+    /// - Parameter checkRoom: see `GateRunnerService`.
+    public init(baseDirectoryURL: URL? = nil, checkRoom: URL? = nil, runner: CommandRunner = .shared) throws {
         let store = try LocalStore(baseDirectoryURL: baseDirectoryURL)
         self.store = store
         self.runner = runner
@@ -28,7 +29,7 @@ public actor DeckelCoordinator {
         self.git = GitWorkspaceService(runner: runner, store: store, checkpointService: checkpoints)
         self.landed = LandedWorkService(runner: runner, store: store, checkpointService: checkpoints)
         self.history = WorkHistoryService(runner: runner)
-        self.gates = GateRunnerService(runner: runner, checkpointService: checkpoints, store: store)
+        self.gates = GateRunnerService(runner: runner, checkpointService: checkpoints, store: store, room: checkRoom)
         self.processes = ProcessDeckService(runner: runner)
     }
 

@@ -22,7 +22,7 @@ public struct FolderFacts: Sendable {
     public var branch: String?
     /// The commit the folder is on. Nil before the first one.
     public var tip: String?
-    /// A mark for the exact content, also of what is not committed.
+    /// A mark for the exact content of the folder, also of what is not committed, whoever changed it.
     public var tree: String
     public var target: String?
     public var targetTip: String?
@@ -126,13 +126,14 @@ extension LandedWorkService {
         let point = try await point(of: range, in: worktree, git: git)
         let openPaths = range.paths.map(folder.openPaths.intersection) ?? folder.openPaths
         let hasOpenFiles = range.tip == nil && !openPaths.isEmpty
-        let tree: String
-        if hasOpenFiles || point == nil {
-            tree = try await checkpointService.currentWorktreeTreeOID(worktree: worktree, objectDirectory: objects, withoutHeaps: true)
-        } else {
-            tree = try await git.data(["rev-parse", "--verify", "\(point!)^{tree}"]).firstLine
+        let committed: String? = if let point { try await git.data(["rev-parse", "--verify", "\(point)^{tree}"]).firstLine } else { nil }
+        // The mark is for all that is in the folder, also when somebody else has open files there.
+        var content = committed
+        if committed == nil || range.tip == nil && !folder.openPaths.isEmpty {
+            content = try await checkpointService.currentWorktreeTreeOID(worktree: worktree, objectDirectory: objects, withoutHeaps: true)
         }
-        var facts = FolderFacts(root: worktree.rootPath, branch: worktree.branch, tip: worktree.headOID, tree: tree)
+        guard let tree = hasOpenFiles ? content : committed ?? content, let content else { throw DeckelError.notAGitRepository(worktree.rootPath) }
+        var facts = FolderFacts(root: worktree.rootPath, branch: worktree.branch, tip: worktree.headOID, tree: content)
         if range.tip == nil, range.paths == nil { facts.heaps = folder.heaps }
         let emptyTree = try await git.line(["hash-object", "-t", "tree", "/dev/null"]) ?? "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
         guard let point else {

@@ -64,6 +64,8 @@ struct FactsAnswer: Encodable, Sendable {
     var clash: [String]?
     var sameFiles: [String]?
     var landed: Landed?
+    /// What the checks said about exactly this content, without their output.
+    var results: [ResultAnswer]?
 
     static let most = 2000
 
@@ -154,7 +156,10 @@ extension Engine {
             return FactsAnswer(isRepo: false)
         }
         let range = WorkRange(tip: question.tip, start: question.from, paths: question.files.map(Set.init))
-        return FactsAnswer(try await core.landed.facts(of: folder, target: question.target, range: range), of: folder.worktree)
+        let facts = try await core.landed.facts(of: folder, target: question.target, range: range)
+        var answer = FactsAnswer(facts, of: folder.worktree)
+        answer.results = try await core.gates.results(in: folder.worktree, for: facts.tree).map { ResultAnswer($0, withOutput: false) }
+        return answer
     }
 
     func touched(_ question: Question) async throws -> Answer {
@@ -199,7 +204,7 @@ extension Engine {
         let other = try question.needed(question.other, "something to compare with")
         let side: ClashSide = other.hasPrefix("/") ? .folder(try await core.git.folder(at: Question.existing(other)).worktree) : .commit(other)
         guard let detail = try await core.git.clashDetail(of: folder, with: side) else {
-            throw Trouble("Git could not compare the two.")
+            throw Trouble("Git could not compare the two.", .notComparable)
         }
         return ClashAnswer(places: detail.places, wholeFiles: detail.wholeFiles)
     }

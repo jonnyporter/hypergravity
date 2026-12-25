@@ -9,7 +9,7 @@ let package = Package(
     dependencies: [.package(path: "DeckelCore")],
     targets: [
         .target(name: "EngineKit", dependencies: [.product(name: "DeckelCore", package: "DeckelCore")]),
-        .executableTarget(name: "hypergravity-engine", dependencies: ["EngineKit"]),
+        .executableTarget(name: "hypergravity-engine", dependencies: ["EngineKit", .product(name: "DeckelCore", package: "DeckelCore")]),
         .testTarget(name: "EngineKitTests", dependencies: ["EngineKit"]),
     ]
 )

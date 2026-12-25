@@ -10,8 +10,9 @@ public actor Engine {
     private var open: [Int: Task<Void, Never>] = [:]
     var watcher: WorktreeWatcher?
 
-    public init(store: URL) throws {
-        try self.init(store: store) { data in
+    /// - Parameter room: where programs that run checks see how many there are already.
+    public init(store: URL, room: URL) throws {
+        try self.init(store: store, room: room) { data in
             var rest = data[...]
             while !rest.isEmpty {
                 let count = rest.withUnsafeBytes { Darwin.write(STDOUT_FILENO, $0.baseAddress, $0.count) }
@@ -20,8 +21,8 @@ public actor Engine {
         }
     }
 
-    init(store: URL, write: @escaping @Sendable (Data) -> Void) throws {
-        core = try DeckelCoordinator(baseDirectoryURL: store)
+    init(store: URL, room: URL? = nil, write: @escaping @Sendable (Data) -> Void) throws {
+        core = try DeckelCoordinator(baseDirectoryURL: store, checkRoom: room)
         output = Output(write: write)
     }
 
@@ -51,7 +52,7 @@ public actor Engine {
             } catch is CancellationError {
                 output.send(Reply(id: id, error: "Stopped."))
             } catch {
-                output.send(Reply(id: id, error: Task.isCancelled ? "Stopped." : error.localizedDescription))
+                output.send(Reply(id: id, error: Task.isCancelled ? "Stopped." : error.localizedDescription, why: (error as? Trouble)?.why))
             }
             open[id] = nil
         }
@@ -82,6 +83,10 @@ public actor Engine {
         case "touched": try await touched(question)
         case "clashes": try await clashes(question)
         case "clash": try await clash(question)
+        case "checks": try await checks(question)
+        case "run_check": try await runCheck(question, id: id)
+        case "save_check": try await saveCheck(question)
+        case "forget_check": try await forgetCheck(question)
         case "watch": try await watch(question)
         default: throw Trouble("Nobody here knows “\(question.do)”.")
         }
@@ -94,13 +99,15 @@ private struct Reply: Encodable {
     var id: Int?
     var ok: Engine.Answer?
     var error: String?
+    var why: Trouble.Why?
 
-    enum CodingKeys: CodingKey { case id, ok, error }
+    enum CodingKeys: CodingKey { case id, ok, error, why }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(id, forKey: .id)
         try container.encodeIfPresent(error, forKey: .error)
+        try container.encodeIfPresent(why, forKey: .why)
         if let ok { try ok.encode(to: container.superEncoder(forKey: .ok)) }
     }
 }

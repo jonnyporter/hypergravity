@@ -22,8 +22,25 @@ One folder at a time, quick enough to be asked after every change
 
 New files in the thousands are counted and not read
   DeckelModel/FileHeaps.swift          new
-  CheckpointKit/CheckpointService.swift, CheckpointKit/WorktreeSnapshotter.swift
+  CheckpointKit/CheckpointService.swift, CheckpointKit/WorktreeSnapshot.swift
   GitWorkspace/GitWorkspaceService.swift
 
+Checks (Deckel calls them gates)
+  GateRunner/CheckFinder.swift         new: finds many more of them, also further down in a project
+  GateRunner/CheckRoom.swift           new: two at a time on the whole Mac, one when it is busy
+  GateRunner/CheckPrograms.swift       new: swift and xcodebuild the way a check needs them
+  GateRunner/GateRunnerService.swift   runs in a clone with everything that Git ignores, inside of rules if wanted,
+                                       without a trace in the repository; results for exactly one content
+  CheckpointKit/FolderCopy.swift       new: that clone
+  DeckelModel/TestResults.swift        new: how many tests passed and failed, for the usual tools
+  DeckelModel/FirstFailure.swift       new: which one failed first, and why
+  DeckelModel/DeckelModel.swift        a run has those results, where it ran, and why it could not start
+  LocalStore/LocalStore.swift          runs by content, and only the newest 20 of each are kept
+  DeckelCore/DeckelCore.swift          the folder for the locks of the room
+
+  Different for Deckel: a repository in which nothing is found has no "Git Status Check" any more, so the page for
+  gates needs words for an empty list. A gate that was cancelled before it began ends as cancelled, with an empty mark.
+
 Tests
-  FolderFactsTests.swift               new
+  FolderFactsTests.swift, CheckTests.swift, TestResultsTests.swift    new
+  RunnerAndGateTests.swift, WatcherAndSuggestionTests.swift           what was said there about the old suggestions

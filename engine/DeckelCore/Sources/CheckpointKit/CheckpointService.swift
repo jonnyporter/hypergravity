@@ -6,7 +6,7 @@ import LocalStore
 import DeckelModel
 
 public actor CheckpointService {
-    private let runner: CommandRunner
+    let runner: CommandRunner
     private let store: LocalStore
 
     public init(runner: CommandRunner = .shared, store: LocalStore) {
