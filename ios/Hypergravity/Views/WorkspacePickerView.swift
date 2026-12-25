@@ -35,46 +35,50 @@ struct WorkspacePickerView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                workspaceSection
-                agentModeSection
-                modelSection
-                advancedControlsSection
+            ZStack {
+                CosmicBackgroundView()
 
-                if let fallbackNotice {
-                    Section {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "info.circle.fill")
-                                .foregroundStyle(HGTheme.warning)
-                            Text(fallbackNotice)
-                                .font(.footnote)
-                                .foregroundStyle(HGTheme.warning)
-                        }
-                    }
-                    .listRowBackground(HGTheme.warning.opacity(0.1))
-                }
+                List {
+                    workspaceSection
+                    agentModeSection
+                    modelSection
+                    advancedControlsSection
 
-                if let errorMessage {
-                    Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(errorMessage)
-                                .font(.footnote)
-                                .foregroundStyle(HGTheme.danger)
-                            Button("Browse Home Folder") {
-                                triggerLoadDirectory(path: nil, allowFallbackToDefault: false)
+                    if let fallbackNotice {
+                        Section {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "info.circle.fill")
+                                    .foregroundStyle(HGTheme.amberGold)
+                                Text(fallbackNotice)
+                                    .font(.footnote)
+                                    .foregroundStyle(HGTheme.amberGold)
                             }
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(HGTheme.cyan)
                         }
+                        .listRowBackground(HGTheme.amberGoldSoft)
                     }
-                    .listRowBackground(HGTheme.danger.opacity(0.1))
+
+                    if let errorMessage {
+                        Section {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(errorMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(HGTheme.danger)
+                                Button("Browse Home Folder") {
+                                    triggerLoadDirectory(path: nil, allowFallbackToDefault: false)
+                                }
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(HGTheme.cyan)
+                            }
+                        }
+                        .listRowBackground(HGTheme.danger.opacity(0.14))
+                    }
                 }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(HGTheme.background.ignoresSafeArea())
             .navigationTitle("New Session")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -142,8 +146,12 @@ struct WorkspacePickerView: View {
                                 .foregroundStyle(isSelected ? .black : HGTheme.textPrimary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(isSelected ? HGTheme.cyan : HGTheme.surfaceElevated)
+                                .background(isSelected ? HGTheme.cyan : HGTheme.glassFillElevated)
                                 .clipShape(Capsule())
+                                .overlay(
+                                    Capsule().stroke(isSelected ? Color.white.opacity(0.35) : HGTheme.border, lineWidth: 0.85)
+                                )
+                                .shadow(color: isSelected ? HGTheme.cyan.opacity(0.4) : .clear, radius: 7)
                             }
                             .buttonStyle(.plain)
                         }
@@ -151,7 +159,7 @@ struct WorkspacePickerView: View {
                     .padding(.vertical, 4)
                 }
                 .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                .listRowBackground(HGTheme.surface)
+                .listRowBackground(HGTheme.glassFill)
             }
 
             HStack(spacing: 10) {
@@ -171,7 +179,7 @@ struct WorkspacePickerView: View {
                     ProgressView()
                 }
             }
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
 
             if let parent = workspaceResponse?.parentPath, !parent.isEmpty, parent != workspaceResponse?.currentPath {
                 Button {
@@ -185,7 +193,7 @@ struct WorkspacePickerView: View {
                             .foregroundStyle(HGTheme.textSecondary)
                     }
                 }
-                .listRowBackground(HGTheme.surface)
+                .listRowBackground(HGTheme.glassFill)
             }
 
             if let entries = workspaceResponse?.entries {
@@ -193,7 +201,7 @@ struct WorkspacePickerView: View {
                     Text("No subfolders here")
                         .font(.footnote)
                         .foregroundStyle(HGTheme.textTertiary)
-                        .listRowBackground(HGTheme.surface)
+                        .listRowBackground(HGTheme.glassFill)
                 } else {
                     ForEach(entries.filter(\.isDir)) { entry in
                         Button {
@@ -211,7 +219,7 @@ struct WorkspacePickerView: View {
                                     .foregroundStyle(HGTheme.textTertiary)
                             }
                         }
-                        .listRowBackground(HGTheme.surface)
+                        .listRowBackground(HGTheme.glassFill)
                     }
                 }
             }
@@ -252,7 +260,7 @@ struct WorkspacePickerView: View {
                 }
             }
             .padding(.vertical, 4)
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
         } header: {
             Text("Agent Mode")
         }
@@ -271,7 +279,7 @@ struct WorkspacePickerView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                .listRowBackground(HGTheme.surface)
+                .listRowBackground(HGTheme.glassFill)
             }
 
             if appState.models.isEmpty {
@@ -282,7 +290,7 @@ struct WorkspacePickerView: View {
                     Spacer()
                     StatusPill(text: "Default", tint: HGTheme.textSecondary)
                 }
-                .listRowBackground(HGTheme.surface)
+                .listRowBackground(HGTheme.glassFill)
             } else {
                 ForEach(filteredModels) { model in
                     let isSelected = selectedModelID == model.id
@@ -332,7 +340,7 @@ struct WorkspacePickerView: View {
                             Spacer()
                         }
                     }
-                    .listRowBackground(HGTheme.surface)
+                    .listRowBackground(HGTheme.glassFill)
                 }
             }
         } header: {
@@ -354,7 +362,7 @@ struct WorkspacePickerView: View {
                 .pickerStyle(.segmented)
             }
             .padding(.vertical, 4)
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Context Length")
@@ -368,7 +376,7 @@ struct WorkspacePickerView: View {
                 .pickerStyle(.segmented)
             }
             .padding(.vertical, 4)
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
 
             Toggle(isOn: $autoApprove) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -381,7 +389,7 @@ struct WorkspacePickerView: View {
                 }
             }
             .tint(HGTheme.warning)
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
         } header: {
             Text("Agent Controls")
         }

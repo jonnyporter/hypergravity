@@ -22,6 +22,7 @@
 		A1EB78413A8A329D9F74E818 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE7048818B64B074E69E9608 /* PairingView.swift */; };
 		C3FAD0985F73D0AC7ABA497E /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6281425DBA5F049C036A117C /* ChatView.swift */; };
 		CC27C0F4EB32071B76809158 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 156C4EC5480B1CC9F93D1632 /* QRScannerView.swift */; };
+		E4352F2F5AE805A9BF1689CB /* BlackHoleCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45C830251AF433EB0457F09C /* BlackHoleCanvasView.swift */; };
 		F4D35ADCB5D58DA486D8476C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B0E1D88DD1C558B42249D804 /* Assets.xcassets */; };
 		F609020269D5EB5FC4B3ED82 /* WorkspacePickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 082F891CFB75D5F4F7D84C4B /* WorkspacePickerView.swift */; };
 /* End PBXBuildFile section */
@@ -33,6 +34,7 @@
 		16CF24A7C0270FA05307BE02 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		27C9F4CD52AECA3239A784F8 /* ProtocolModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtocolModels.swift; sourceTree = "<group>"; };
 		410DAC4CC6C4B4B7BAC1A2EE /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
+		45C830251AF433EB0457F09C /* BlackHoleCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackHoleCanvasView.swift; sourceTree = "<group>"; };
 		466735D92F5980C0628C771B /* QuestionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionCardView.swift; sourceTree = "<group>"; };
 		48C36E2B8E985E3EF8576802 /* HypergravityApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HypergravityApp.swift; sourceTree = "<group>"; };
 		6281425DBA5F049C036A117C /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
@@ -94,6 +96,7 @@
 		CD833E0A9802CBFE31C1E88A /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				45C830251AF433EB0457F09C /* BlackHoleCanvasView.swift */,
 				6281425DBA5F049C036A117C /* ChatView.swift */,
 				0ABC12FA9E92ADF82DA4FE0B /* ModelSettingsSheet.swift */,
 				EE7048818B64B074E69E9608 /* PairingView.swift */,
@@ -194,6 +197,7 @@
 			files = (
 				86433DF6F08AFE9D0D9CDED9 /* APIClient.swift in Sources */,
 				467CD2BE09187998F558661C /* AppState.swift in Sources */,
+				E4352F2F5AE805A9BF1689CB /* BlackHoleCanvasView.swift in Sources */,
 				C3FAD0985F73D0AC7ABA497E /* ChatView.swift in Sources */,
 				1CC89A7F383E0E5ACD57CBEE /* HypergravityApp.swift in Sources */,
 				919E9D3B60736631B7652D7A /* ModelSettingsSheet.swift in Sources */,

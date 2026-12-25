@@ -21,19 +21,20 @@ struct QuestionCardView: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(HGTheme.cyanSoft)
-                        .frame(width: 28, height: 28)
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(HGTheme.amberGoldSoft)
+                        .frame(width: 30, height: 30)
                     Image(systemName: "questionmark.bubble.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(HGTheme.cyan)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(HGTheme.amberGold)
+                        .shadow(color: HGTheme.amberGold.opacity(0.65), radius: 5)
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("AGENT QUESTION")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(HGTheme.cyan)
-                        .tracking(0.7)
+                        .foregroundStyle(HGTheme.amberGold)
+                        .tracking(0.8)
                     Text("Reply to continue")
                         .font(.caption2)
                         .foregroundStyle(HGTheme.textSecondary)
@@ -44,7 +45,7 @@ struct QuestionCardView: View {
                 if isSubmitting {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(HGTheme.cyan)
+                        .tint(HGTheme.amberGold)
                 }
             }
 
@@ -62,9 +63,9 @@ struct QuestionCardView: View {
                             HStack(spacing: 9) {
                                 Text("\(idx + 1)")
                                     .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(HGTheme.cyan)
-                                    .frame(width: 20, height: 20)
-                                    .background(HGTheme.cyanSoft)
+                                    .foregroundStyle(HGTheme.amberGold)
+                                    .frame(width: 21, height: 21)
+                                    .background(HGTheme.amberGoldSoft)
                                     .clipShape(Circle())
 
                                 Text(option)
@@ -79,12 +80,12 @@ struct QuestionCardView: View {
                                     .foregroundStyle(HGTheme.textTertiary)
                             }
                             .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
-                            .background(HGTheme.surfaceElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .padding(.vertical, 9.5)
+                            .background(HGTheme.glassFillElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(HGTheme.borderStrong, lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .stroke(HGTheme.specularBorderGradient, lineWidth: 0.9)
                             )
                         }
                         .buttonStyle(.plain)
@@ -128,19 +129,19 @@ struct QuestionCardView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.black)
                             .frame(width: 34, height: 34)
-                            .background(canSubmitCustom ? HGTheme.cyan : HGTheme.surfaceElevated)
+                            .background(canSubmitCustom ? HGTheme.amberGold : HGTheme.surfaceElevated)
                             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     }
                     .disabled(!canSubmitCustom || isSubmitting)
                 }
             }
         }
-        .padding(13)
-        .background(HGTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(HGTheme.cyan.opacity(0.5), lineWidth: 1.25)
+        .padding(14)
+        .cosmicGlassCard(
+            cornerRadius: 16,
+            elevated: true,
+            highlightColor: HGTheme.amberGold,
+            borderWidth: 1.35
         )
     }
 

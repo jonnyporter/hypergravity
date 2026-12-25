@@ -52,45 +52,49 @@ struct ModelSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if let status = appState.serverStatus, status.hasMemoryTelemetry {
-                    memorySection(status)
-                }
+            ZStack {
+                CosmicBackgroundView(accentGlow: loadingModelID != nil ? HGTheme.cyan : HGTheme.accent)
 
-                if let currentSession = session {
-                    sessionControlsSection(currentSession)
-                }
-
-                lmStudioModelsSection
-
-                if let onOpenPairing {
-                    connectionSection(onOpenPairing: onOpenPairing)
-                }
-
-                if let statusMessage {
-                    Section {
-                        Label(statusMessage, systemImage: "checkmark.circle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(HGTheme.success)
+                List {
+                    if let status = appState.serverStatus, status.hasMemoryTelemetry {
+                        memorySection(status)
                     }
-                    .listRowBackground(HGTheme.success.opacity(0.1))
-                }
 
-                if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(HGTheme.danger)
+                    if let currentSession = session {
+                        sessionControlsSection(currentSession)
                     }
-                    .listRowBackground(HGTheme.danger.opacity(0.1))
+
+                    lmStudioModelsSection
+
+                    if let onOpenPairing {
+                        connectionSection(onOpenPairing: onOpenPairing)
+                    }
+
+                    if let statusMessage {
+                        Section {
+                            Label(statusMessage, systemImage: "checkmark.circle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(HGTheme.success)
+                        }
+                        .listRowBackground(HGTheme.success.opacity(0.14))
+                    }
+
+                    if let errorMessage {
+                        Section {
+                            Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(HGTheme.danger)
+                        }
+                        .listRowBackground(HGTheme.danger.opacity(0.14))
+                    }
                 }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(HGTheme.background.ignoresSafeArea())
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search local models...")
             .navigationTitle(session == nil ? "Mac & Models" : "Session & Models")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
@@ -122,13 +126,44 @@ struct ModelSettingsSheet: View {
         }
     }
 
-    // MARK: - Mac Memory Telemetry
+    // MARK: - Mac Memory Horizon Telemetry
+
+    private var memoryHeaderBlackHoleMode: BlackHoleMode {
+        if loadingModelID != nil {
+            return .loading(0.62)
+        }
+        return appState.loadedModelDisplayName != nil ? .streaming : .idle
+    }
 
     private func memorySection(_ status: ServerStatus) -> some View {
         Section {
-            MacMemoryBarView(status: status)
-                .padding(.vertical, 4)
-                .listRowBackground(HGTheme.surface)
+            HStack(spacing: 12) {
+                BlackHoleView(
+                    mode: memoryHeaderBlackHoleMode,
+                    size: 42,
+                    interactive: false,
+                    showStarfield: false
+                )
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(loadingModelID != nil ? "Loading into Unified Memory" : "Unified Memory Horizon")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(HGTheme.textPrimary)
+                        Spacer()
+                        if let hostname = appState.serverStatus?.hostname {
+                            Text(hostname)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(HGTheme.textTertiary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    MacMemoryBarView(status: status)
+                }
+            }
+            .padding(.vertical, 6)
+            .listRowBackground(HGTheme.glassFillElevated)
         } header: {
             Text("Mac Unified Memory")
         }
@@ -172,7 +207,7 @@ struct ModelSettingsSheet: View {
                     .foregroundStyle(HGTheme.textSecondary)
             }
             .padding(.vertical, 4)
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Reasoning Effort")
@@ -194,7 +229,7 @@ struct ModelSettingsSheet: View {
                 .pickerStyle(.segmented)
             }
             .padding(.vertical, 4)
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
 
             Toggle(
                 isOn: Binding(
@@ -214,7 +249,7 @@ struct ModelSettingsSheet: View {
                 }
             }
             .tint(HGTheme.warning)
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Workspace")
@@ -224,7 +259,7 @@ struct ModelSettingsSheet: View {
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(HGTheme.textPrimary)
             }
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
         } header: {
             Text("Active Session")
         }
@@ -258,7 +293,7 @@ struct ModelSettingsSheet: View {
                 .tint(HGTheme.danger)
                 .disabled(isUnloading || loadingModelID != nil)
             }
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -278,7 +313,7 @@ struct ModelSettingsSheet: View {
                 .pickerStyle(.segmented)
             }
             .padding(.vertical, 3)
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -301,17 +336,17 @@ struct ModelSettingsSheet: View {
                 .padding(.vertical, 2)
             }
             .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
 
             if filteredModels.isEmpty {
                 Text(appState.models.isEmpty ? "No local models returned by LM Studio." : "No models match your filter.")
                     .font(.footnote)
                     .foregroundStyle(HGTheme.textSecondary)
-                    .listRowBackground(HGTheme.surface)
+                    .listRowBackground(HGTheme.glassFill)
             } else {
                 ForEach(filteredModels) { model in
                     modelRow(model)
-                        .listRowBackground(HGTheme.surface)
+                        .listRowBackground(HGTheme.glassFill)
                 }
             }
         } header: {
@@ -444,7 +479,7 @@ struct ModelSettingsSheet: View {
                         tint: appState.isConnected ? HGTheme.success : HGTheme.warning
                     )
                 }
-                .listRowBackground(HGTheme.surface)
+                .listRowBackground(HGTheme.glassFill)
             }
 
             Button {
@@ -456,7 +491,7 @@ struct ModelSettingsSheet: View {
                 Label("Edit Mac Connection / Re-pair", systemImage: "qrcode")
                     .foregroundStyle(HGTheme.cyan)
             }
-            .listRowBackground(HGTheme.surface)
+            .listRowBackground(HGTheme.glassFill)
         } header: {
             Text("Mac Daemon Connection")
         }

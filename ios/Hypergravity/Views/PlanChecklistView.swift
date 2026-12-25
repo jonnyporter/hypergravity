@@ -102,12 +102,14 @@ struct PlanChecklistView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(HGTheme.codeBackground.opacity(0.6))
+                .background(HGTheme.codeBackground.opacity(0.65))
             }
         }
-        .background(HGTheme.surfaceElevated.opacity(0.92))
+        .background(HGTheme.glassFillElevated)
         .overlay(alignment: .bottom) {
-            Divider().overlay(HGTheme.border)
+            Rectangle()
+                .fill(HGTheme.specularBorderGradient)
+                .frame(height: 0.75)
         }
     }
 
@@ -115,12 +117,13 @@ struct PlanChecklistView: View {
         let ratio = steps.isEmpty ? 0 : Double(completedCount) / Double(steps.count)
         return ZStack(alignment: .leading) {
             Capsule()
-                .fill(HGTheme.surface)
+                .fill(Color.white.opacity(0.08))
             Capsule()
                 .fill(HGTheme.progressGradient)
                 .frame(width: max(ratio > 0 ? 4 : 0, 36 * ratio))
+                .shadow(color: HGTheme.cyan.opacity(0.55), radius: 3)
         }
-        .frame(width: 36, height: 4)
+        .frame(width: 36, height: 4.5)
     }
 
     @ViewBuilder

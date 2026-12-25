@@ -111,11 +111,11 @@ struct ToolCallCardView: View {
                 .padding(12)
             }
         }
-        .background(HGTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(borderColor, lineWidth: toolCall.status == .pendingApproval ? 1.5 : 1)
+        .cosmicGlassCard(
+            cornerRadius: 15,
+            elevated: toolCall.status == .pendingApproval || isLiveStreamingShell,
+            highlightColor: cardHighlightColor,
+            borderWidth: toolCall.status == .pendingApproval ? 1.45 : 1
         )
         .onAppear {
             if toolCall.status == .pendingApproval || toolCall.status == .error || isLiveStreamingShell {
@@ -329,14 +329,14 @@ struct ToolCallCardView: View {
                     Text("Auto-approve Session")
                         .font(.caption.weight(.semibold))
                 }
-                .foregroundStyle(HGTheme.warning)
+                .foregroundStyle(HGTheme.amberGold)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
-                .background(HGTheme.warning.opacity(0.12))
+                .background(HGTheme.amberGoldSoft)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(HGTheme.warning.opacity(0.35), lineWidth: 1)
+                        .stroke(HGTheme.amberGold.opacity(0.42), lineWidth: 1)
                 )
             }
             .disabled(isSubmittingApproval)
@@ -363,8 +363,8 @@ struct ToolCallCardView: View {
 
     private var statusColor: Color {
         switch toolCall.status {
-        case .pendingApproval: return HGTheme.warning
-        case .waitingAnswer: return HGTheme.cyan
+        case .pendingApproval: return HGTheme.amberGold
+        case .waitingAnswer: return HGTheme.amberGold
         case .running: return HGTheme.cyan
         case .completed: return HGTheme.success
         case .rejected: return HGTheme.textSecondary
@@ -372,12 +372,13 @@ struct ToolCallCardView: View {
         }
     }
 
-    private var borderColor: Color {
+    private var cardHighlightColor: Color? {
         switch toolCall.status {
-        case .pendingApproval: return HGTheme.warning.opacity(0.65)
-        case .waitingAnswer: return HGTheme.cyan.opacity(0.6)
-        case .error: return HGTheme.danger.opacity(0.5)
-        default: return HGTheme.border
+        case .pendingApproval: return HGTheme.amberGold
+        case .waitingAnswer: return HGTheme.amberGold.opacity(0.85)
+        case .running: return HGTheme.cyan.opacity(0.55)
+        case .error: return HGTheme.danger.opacity(0.75)
+        default: return nil
         }
     }
 

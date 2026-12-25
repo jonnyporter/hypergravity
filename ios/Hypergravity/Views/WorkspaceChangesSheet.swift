@@ -15,41 +15,44 @@ struct WorkspaceChangesSheet: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if isLoading && changes == nil {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                            .tint(HGTheme.cyan)
-                        Text("Inspecting workspace changes...")
-                            .font(.subheadline)
-                            .foregroundStyle(HGTheme.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let errorMessage {
-                    VStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 32))
-                            .foregroundStyle(HGTheme.danger)
-                        Text(errorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(HGTheme.danger)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                        Button("Retry") {
-                            Task { await loadChanges() }
+            ZStack {
+                CosmicBackgroundView()
+
+                Group {
+                    if isLoading && changes == nil {
+                        VStack(spacing: 14) {
+                            BlackHoleView(mode: .runningTool, size: 64)
+                            Text("Inspecting workspace changes...")
+                                .font(.subheadline)
+                                .foregroundStyle(HGTheme.textSecondary)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let errorMessage {
+                        VStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 32))
+                                .foregroundStyle(HGTheme.danger)
+                            Text(errorMessage)
+                                .font(.subheadline)
+                                .foregroundStyle(HGTheme.danger)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 24)
+                            Button("Retry") {
+                                Task { await loadChanges() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let changes {
+                        changesContent(changes)
+                    } else {
+                        EmptyView()
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let changes {
-                    changesContent(changes)
-                } else {
-                    EmptyView()
                 }
             }
-            .background(HGTheme.background.ignoresSafeArea())
             .navigationTitle("Workspace Changes")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
@@ -107,7 +110,7 @@ struct WorkspaceChangesSheet: View {
                     }
                 }
                 .padding(.vertical, 2)
-                .listRowBackground(HGTheme.surface)
+                .listRowBackground(HGTheme.glassFill)
             }
 
             if data.isGitRepo && data.files.isEmpty {
@@ -126,13 +129,13 @@ struct WorkspaceChangesSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 22)
-                    .listRowBackground(HGTheme.surface)
+                    .listRowBackground(HGTheme.glassFill)
                 }
             } else if !data.files.isEmpty {
                 Section {
                     ForEach(data.files) { file in
                         changedFileRow(file)
-                            .listRowBackground(HGTheme.surface)
+                            .listRowBackground(HGTheme.glassFill)
                             .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                     }
                 } header: {

@@ -8,60 +8,95 @@ struct SessionListView: View {
     @State private var showSettingsSheet: Bool = false
     @State private var showPairingSheet: Bool = false
     @State private var globalSheetSession: SessionSummary? = nil
+    @State private var pulseAttention: Bool = false
+
+    private var headerBlackHoleMode: BlackHoleMode {
+        if appState.sessions.contains(where: { $0.hasPendingApproval || $0.hasPendingQuestion }) {
+            return .waitingApproval
+        }
+        if appState.isConnected && appState.loadedModelDisplayName != nil {
+            return .streaming
+        }
+        return .idle
+    }
 
     var body: some View {
         NavigationStack(path: $navPath) {
-            List {
-                connectionHeaderSection
+            ZStack {
+                CosmicBackgroundView()
 
-                if let banner = appState.deepLinkBanner {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.seal.fill")
-                                .foregroundStyle(HGTheme.success)
-                            Text(banner)
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(HGTheme.success)
-                            Spacer()
-                            Button {
-                                appState.deepLinkBanner = nil
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption2)
-                                    .foregroundStyle(HGTheme.textSecondary)
+                List {
+                    missionControlSection
+                        .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+
+                    if let banner = appState.deepLinkBanner {
+                        Section {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .foregroundStyle(HGTheme.success)
+                                Text(banner)
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(HGTheme.success)
+                                Spacer()
+                                Button {
+                                    appState.deepLinkBanner = nil
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(HGTheme.textSecondary)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                            .padding(13)
+                            .cosmicGlassCard(cornerRadius: 14, highlightColor: HGTheme.success)
                         }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
-                    .listRowBackground(HGTheme.success.opacity(0.12))
-                }
 
-                if let error = appState.lastError {
-                    Section {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "wifi.exclamationmark")
-                                .foregroundStyle(HGTheme.danger)
-                            Text(error)
-                                .font(.footnote)
-                                .foregroundStyle(HGTheme.danger)
+                    if let error = appState.lastError {
+                        Section {
+                            HStack(alignment: .top, spacing: 9) {
+                                Image(systemName: "wifi.exclamationmark")
+                                    .foregroundStyle(HGTheme.danger)
+                                Text(error)
+                                    .font(.footnote)
+                                    .foregroundStyle(HGTheme.danger)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(13)
+                            .cosmicGlassCard(cornerRadius: 14, highlightColor: HGTheme.danger)
                         }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
-                    .listRowBackground(HGTheme.danger.opacity(0.12))
-                }
 
-                sessionsSection
+                    sessionsSection
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(HGTheme.background.ignoresSafeArea())
             .navigationTitle("Hypergravity")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         showSettingsSheet = true
                     } label: {
                         Image(systemName: "cpu")
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(HGTheme.cyan)
+                            .frame(width: 32, height: 32)
+                            .background(HGTheme.glassFillElevated)
+                            .clipShape(Circle())
+                            .overlay(
+                                Circle().stroke(HGTheme.specularBorderGradient, lineWidth: 0.85)
+                            )
                     }
                     .accessibilityLabel("Mac and Models")
                 }
@@ -70,8 +105,21 @@ struct SessionListView: View {
                         showWorkspacePicker = true
                     } label: {
                         Image(systemName: "plus")
-                            .fontWeight(.semibold)
-                            .foregroundStyle(HGTheme.accent)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                LinearGradient(
+                                    colors: [HGTheme.accent, HGTheme.cyan],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .clipShape(Circle())
+                            .overlay(
+                                Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.85)
+                            )
+                            .shadow(color: HGTheme.cyan.opacity(0.45), radius: 8, x: 0, y: 0)
                     }
                     .accessibilityLabel("New Session")
                 }
@@ -86,6 +134,11 @@ struct SessionListView: View {
             }
             .task {
                 await appState.refreshAll()
+            }
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                    pulseAttention = true
+                }
             }
             .sheet(isPresented: $showWorkspacePicker) {
                 WorkspacePickerView { created in
@@ -111,48 +164,68 @@ struct SessionListView: View {
         }
     }
 
-    // MARK: - Connection Header
+    // MARK: - Mission Control Header Card
 
-    private var connectionHeaderSection: some View {
+    private var missionControlSection: some View {
         Section {
             Button {
                 showSettingsSheet = true
             } label: {
-                VStack(alignment: .leading, spacing: 11) {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(appState.isConnected ? HGTheme.success : HGTheme.danger)
-                            .frame(width: 8.5, height: 8.5)
-                        Text(appState.serverStatus?.hostname ?? appState.connectionConfig?.macName ?? "Mac")
-                            .font(.headline)
-                            .foregroundStyle(HGTheme.textPrimary)
-                            .lineLimit(1)
-
-                        Spacer()
-
-                        if let route = appState.connectionConfig?.activeRoute {
-                            StatusPill(
-                                text: route.displayName,
-                                systemImage: route.systemImage,
-                                tint: appState.isConnected ? HGTheme.success : HGTheme.warning
+                VStack(alignment: .leading, spacing: 13) {
+                    HStack(spacing: 12) {
+                        ZStack(alignment: .bottomTrailing) {
+                            BlackHoleView(
+                                mode: headerBlackHoleMode,
+                                size: 54,
+                                interactive: false,
+                                showStarfield: false
                             )
+
+                            Circle()
+                                .fill(appState.isConnected ? HGTheme.success : HGTheme.danger)
+                                .frame(width: 10, height: 10)
+                                .overlay(
+                                    Circle()
+                                        .stroke(HGTheme.obsidianDeep, lineWidth: 2)
+                                )
+                                .shadow(color: (appState.isConnected ? HGTheme.success : HGTheme.danger).opacity(0.8), radius: 4)
+                                .offset(x: -2, y: -2)
                         }
-                    }
 
-                    HStack(spacing: 8) {
-                        if let modelName = appState.loadedModelDisplayName {
-                            StatusPill(text: modelName, systemImage: "cpu.fill", tint: HGTheme.cyan)
-                        } else if appState.serverStatus?.lmStudioOnline == true {
-                            StatusPill(text: "Tap to Load Local Model", systemImage: "moon.zzz", tint: HGTheme.textSecondary)
-                        } else {
-                            StatusPill(text: "LM Studio Offline", systemImage: "bolt.slash", tint: HGTheme.danger)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Text(appState.serverStatus?.hostname ?? appState.connectionConfig?.macName ?? "Mac")
+                                    .font(.headline)
+                                    .foregroundStyle(HGTheme.textPrimary)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 4)
+
+                                if let route = appState.connectionConfig?.activeRoute {
+                                    StatusPill(
+                                        text: route.displayName,
+                                        systemImage: route.systemImage,
+                                        tint: appState.isConnected ? HGTheme.success : HGTheme.amberGold
+                                    )
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                if let modelName = appState.loadedModelDisplayName {
+                                    StatusPill(text: modelName, systemImage: "cpu.fill", tint: HGTheme.cyan)
+                                } else if appState.serverStatus?.lmStudioOnline == true {
+                                    StatusPill(text: "Tap to Load Local Model", systemImage: "moon.zzz", tint: HGTheme.textSecondary)
+                                } else {
+                                    StatusPill(text: "LM Studio Offline", systemImage: "bolt.slash", tint: HGTheme.danger)
+                                }
+
+                                Spacer(minLength: 4)
+
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(HGTheme.textTertiary)
+                            }
                         }
-
-                        Spacer()
-
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(HGTheme.textTertiary)
                     }
 
                     if let status = appState.serverStatus, status.hasMemoryTelemetry {
@@ -160,10 +233,14 @@ struct SessionListView: View {
                         MacMemoryBarView(status: status, compact: true)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(15)
+                .cosmicGlassCard(
+                    cornerRadius: 20,
+                    elevated: true,
+                    highlightColor: appState.isConnected ? nil : HGTheme.danger.opacity(0.65)
+                )
             }
             .buttonStyle(.plain)
-            .listRowBackground(HGTheme.surface)
         }
     }
 
@@ -172,32 +249,71 @@ struct SessionListView: View {
     private var sessionsSection: some View {
         Section {
             if appState.sessions.isEmpty {
-                VStack(spacing: 11) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(HGTheme.brandGradient)
+                VStack(spacing: 14) {
+                    BlackHoleView(
+                        mode: .hero,
+                        size: 124,
+                        interactive: true,
+                        showStarfield: true
+                    )
+
                     Text("No Sessions Yet")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.headline)
                         .foregroundStyle(HGTheme.textPrimary)
+
                     Text("Pick any folder on your Mac and launch a local agent session powered by LM Studio.")
                         .font(.caption)
                         .foregroundStyle(HGTheme.textSecondary)
                         .multilineTextAlignment(.center)
-                    Button("New Session") {
+                        .padding(.horizontal, 12)
+
+                    Button {
                         showWorkspacePicker = true
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 13, weight: .bold))
+                            Text("New Session")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 11)
+                        .background(
+                            LinearGradient(
+                                colors: [HGTheme.accent, HGTheme.cyan],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule().stroke(Color.white.opacity(0.32), lineWidth: 1)
+                        )
+                        .shadow(color: HGTheme.cyan.opacity(0.35), radius: 10)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, 4)
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .listRowBackground(HGTheme.surface)
+                .padding(.vertical, 26)
+                .padding(.horizontal, 18)
+                .cosmicGlassCard(cornerRadius: 20)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 12, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } else {
                 ForEach(appState.sessions) { session in
-                    NavigationLink(value: session) {
+                    ZStack {
                         sessionRow(session)
+                        NavigationLink(value: session) {
+                            EmptyView()
+                        }
+                        .opacity(0)
                     }
-                    .listRowBackground(HGTheme.surface)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
                 .onDelete { offsets in
                     let toDelete = offsets.map { appState.sessions[$0] }
@@ -208,70 +324,114 @@ struct SessionListView: View {
             }
         } header: {
             HStack {
-                Text("Sessions")
+                Text("SESSIONS")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .tracking(1.1)
+                    .foregroundStyle(HGTheme.textTertiary)
                 Spacer()
                 if appState.isRefreshing {
-                    ProgressView().controlSize(.mini)
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(HGTheme.cyan)
                 }
             }
+            .padding(.horizontal, 4)
+            .padding(.top, 4)
         }
     }
 
     private func sessionRow(_ session: SessionSummary) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(session.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HGTheme.textPrimary)
-                    .lineLimit(1)
-                Spacer()
-                Text(TimestampFormatter.relativeString(from: session.updatedAt))
-                    .font(.caption2)
-                    .foregroundStyle(HGTheme.textTertiary)
-            }
+        let modeColor = HGTheme.color(for: session.agentMode)
+        let needsAttention = session.hasPendingApproval || session.hasPendingQuestion
+        let highlight: Color? = session.hasPendingApproval
+            ? HGTheme.amberGold
+            : (session.hasPendingQuestion ? HGTheme.amberGold.opacity(0.82) : nil)
 
-            HStack(spacing: 6) {
-                StatusPill(
-                    text: session.agentMode.label,
-                    systemImage: session.agentMode.systemImage,
-                    tint: HGTheme.color(for: session.agentMode)
-                )
+        return HStack(spacing: 0) {
+            // Subtle luminous mode accent bar
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(needsAttention ? HGTheme.amberGold : modeColor)
+                .frame(width: 3)
+                .padding(.vertical, 10)
+                .shadow(color: (needsAttention ? HGTheme.amberGold : modeColor).opacity(0.75), radius: 5)
 
-                HStack(spacing: 4) {
-                    Image(systemName: "folder.fill")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(session.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(HGTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(TimestampFormatter.relativeString(from: session.updatedAt))
+                        .font(.caption2)
+                        .foregroundStyle(HGTheme.textTertiary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(HGTheme.textTertiary.opacity(0.75))
+                }
+
+                HStack(spacing: 6) {
+                    StatusPill(
+                        text: session.agentMode.label,
+                        systemImage: session.agentMode.systemImage,
+                        tint: modeColor
+                    )
+
+                    HStack(spacing: 4) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(HGTheme.textTertiary)
+                        Text(session.workspaceName)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(HGTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if session.hasPendingApproval {
+                        StatusPill(
+                            text: "Approve",
+                            systemImage: "exclamationmark.shield.fill",
+                            tint: HGTheme.amberGold
+                        )
+                        .shadow(color: HGTheme.amberGold.opacity(pulseAttention ? 0.65 : 0.2), radius: pulseAttention ? 8 : 3)
+                    } else if session.hasPendingQuestion {
+                        StatusPill(
+                            text: "Question",
+                            systemImage: "questionmark.bubble.fill",
+                            tint: HGTheme.amberGold
+                        )
+                        .shadow(color: HGTheme.amberGold.opacity(pulseAttention ? 0.65 : 0.2), radius: pulseAttention ? 8 : 3)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "cpu")
                         .font(.system(size: 9.5))
                         .foregroundStyle(HGTheme.textTertiary)
-                    Text(session.workspaceName)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(HGTheme.textSecondary)
+                    Text(appState.displayName(for: session.modelID))
+                        .font(.system(size: 11))
+                        .foregroundStyle(HGTheme.textTertiary)
                         .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                if session.hasPendingApproval {
-                    StatusPill(text: "Approve", systemImage: "exclamationmark.shield.fill", tint: HGTheme.warning)
-                } else if session.hasPendingQuestion {
-                    StatusPill(text: "Question", systemImage: "questionmark.bubble.fill", tint: HGTheme.cyan)
+                    Spacer()
+                    if session.autoApprove {
+                        Image(systemName: "bolt.shield.fill")
+                            .font(.caption2)
+                            .foregroundStyle(HGTheme.amberGold.opacity(0.9))
+                    }
                 }
             }
-
-            HStack(spacing: 6) {
-                Image(systemName: "cpu")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(HGTheme.textTertiary)
-                Text(appState.displayName(for: session.modelID))
-                    .font(.system(size: 11))
-                    .foregroundStyle(HGTheme.textTertiary)
-                    .lineLimit(1)
-                Spacer()
-                if session.autoApprove {
-                    Image(systemName: "bolt.shield.fill")
-                        .font(.caption2)
-                        .foregroundStyle(HGTheme.warning.opacity(0.85))
-                }
-            }
+            .padding(.leading, 11)
+            .padding(.trailing, 13)
+            .padding(.vertical, 12)
         }
-        .padding(.vertical, 4)
+        .padding(.leading, 5)
+        .cosmicGlassCard(
+            cornerRadius: 17,
+            elevated: needsAttention,
+            highlightColor: highlight,
+            borderWidth: needsAttention ? 1.25 : 1
+        )
     }
 }

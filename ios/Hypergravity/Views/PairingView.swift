@@ -14,71 +14,77 @@ struct PairingView: View {
     @State private var serverID: String? = nil
     @State private var showToken: Bool = false
     @State private var showScanner: Bool = false
+    @State private var showManualConfig: Bool = false
     @State private var isConnecting: Bool = false
     @State private var errorMessage: String?
     @State private var statusMessage: String?
+    @State private var shockwaveTrigger: Int = 0
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    headerCard
-                    scanButtonSection
-                    manualConfigCard
+            ZStack {
+                CosmicBackgroundView(accentGlow: isConnecting ? HGTheme.violet : HGTheme.accent)
 
-                    if let errorMessage {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(HGTheme.danger)
-                            Text(errorMessage)
-                                .font(.footnote)
-                                .foregroundStyle(HGTheme.danger)
+                ScrollView {
+                    VStack(spacing: 22) {
+                        heroSingularitySection
+                        primaryActionsCard
+                        manualConfigDisclosureCard
+
+                        if let errorMessage {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(HGTheme.danger)
+                                Text(errorMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(HGTheme.danger)
+                            }
+                            .padding(13)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .cosmicGlassCard(cornerRadius: 14, highlightColor: HGTheme.danger)
                         }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(HGTheme.danger.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
 
-                    if let statusMessage {
-                        HStack(spacing: 10) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(HGTheme.success)
-                            Text(statusMessage)
-                                .font(.footnote)
-                                .foregroundStyle(HGTheme.success)
+                        if let statusMessage {
+                            HStack(spacing: 10) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(HGTheme.success)
+                                Text(statusMessage)
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(HGTheme.success)
+                            }
+                            .padding(13)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .cosmicGlassCard(cornerRadius: 14, highlightColor: HGTheme.success)
                         }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(HGTheme.success.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
 
-                    connectButton
-
-                    if isModal && appState.isPaired {
-                        Button(role: .destructive) {
-                            appState.disconnectAndUnpair()
-                            dismiss()
-                        } label: {
-                            Text("Unpair This Mac")
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
+                        if isModal && appState.isPaired {
+                            Button(role: .destructive) {
+                                appState.disconnectAndUnpair()
+                                dismiss()
+                            } label: {
+                                Label("Unpair This Mac", systemImage: "link.badge.minus")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(HGTheme.danger)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 13)
+                                    .cosmicGlassCard(cornerRadius: 14, highlightColor: HGTheme.danger.opacity(0.6))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(HGTheme.danger)
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
                 }
-                .padding(20)
             }
-            .background(HGTheme.background.ignoresSafeArea())
-            .navigationTitle(isModal ? "Mac Connection" : "Pair with Mac")
+            .navigationTitle(isModal ? "Mac Connection" : "")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 if isModal {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done") { dismiss() }
+                            .foregroundStyle(HGTheme.cyan)
                     }
                 }
             }
@@ -94,49 +100,48 @@ struct PairingView: View {
                     tailscaleURL = cfg.tailscaleURL ?? ""
                     token = cfg.token
                     serverID = cfg.serverID
+                    if isModal {
+                        showManualConfig = true
+                    }
                 }
             }
         }
     }
 
-    private var headerCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(HGTheme.accentSoft)
-                        .frame(width: 48, height: 48)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(HGTheme.brandGradient)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Hypergravity")
-                        .font(.title2.bold())
-                        .foregroundStyle(HGTheme.textPrimary)
-                    Text("Local-first AI agent on your Mac")
-                        .font(.subheadline)
-                        .foregroundStyle(HGTheme.textSecondary)
-                }
-            }
-            Text("Run ./start-hypergravity.sh on your Mac and scan the terminal QR code, or enter your LAN / Tailscale address and bearer token below.")
-                .font(.footnote)
-                .foregroundStyle(HGTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(HGTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(HGTheme.border, lineWidth: 1)
-        )
-    }
+    // MARK: - Hero Singularity
 
-    private var scanButtonSection: some View {
+    private var heroSingularitySection: some View {
         VStack(spacing: 10) {
+            BlackHoleView(
+                mode: isConnecting ? .thinking : .hero,
+                size: 220,
+                interactive: true,
+                showStarfield: true,
+                shockwaveTrigger: shockwaveTrigger
+            )
+            .padding(.top, isModal ? 0 : 6)
+
+            VStack(spacing: 6) {
+                Text("HYPERGRAVITY")
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .tracking(5.2)
+                    .foregroundStyle(HGTheme.wordmarkGradient)
+                    .shadow(color: HGTheme.cyan.opacity(0.32), radius: 12, x: 0, y: 0)
+
+                Text("Local-first AI agent on your Mac")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(HGTheme.textSecondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Primary Cosmic Glass Action Card
+
+    private var primaryActionsCard: some View {
+        VStack(spacing: 12) {
             Button {
+                shockwaveTrigger += 1
                 showScanner = true
             } label: {
                 HStack(spacing: 10) {
@@ -148,75 +153,157 @@ struct PairingView: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 15)
-                .background(HGTheme.brandGradient)
+                .background(
+                    LinearGradient(
+                        colors: [HGTheme.accent, HGTheme.cyan],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                )
+                .shadow(color: HGTheme.cyan.opacity(0.35), radius: 14, x: 0, y: 4)
             }
+            .buttonStyle(.plain)
 
             Button {
+                shockwaveTrigger += 1
                 if let paste = UIPasteboard.general.string {
                     applyScannedPayload(paste)
                 } else {
                     errorMessage = "Clipboard is empty."
                 }
             } label: {
-                Label("Paste Pairing URI from Clipboard", systemImage: "doc.on.clipboard")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(HGTheme.textSecondary)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var manualConfigCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("MANUAL CONNECTION")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(HGTheme.textTertiary)
-                .tracking(0.8)
-
-            fieldGroup(label: "LAN URL", placeholder: "http://192.168.1.24:8765", text: $lanURL, keyboard: .URL)
-            fieldGroup(label: "Tailscale URL (Optional)", placeholder: "http://100.x.y.z:8765", text: $tailscaleURL, keyboard: .URL)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Bearer Token")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(HGTheme.textSecondary)
-                    Spacer()
-                    Button {
-                        showToken.toggle()
-                    } label: {
-                        Text(showToken ? "Hide" : "Show")
-                            .font(.caption)
-                            .foregroundStyle(HGTheme.cyan)
-                    }
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(HGTheme.cyan)
+                    Text("Paste Pairing Link")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(HGTheme.textPrimary)
                 }
-                Group {
-                    if showToken {
-                        TextField("Paste token from ~/.hypergravity/config.json", text: $token)
-                    } else {
-                        SecureField("Paste token from ~/.hypergravity/config.json", text: $token)
-                    }
-                }
-                .font(.system(size: 14, design: .monospaced))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(12)
-                .background(HGTheme.codeBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(HGTheme.surfaceElevated.opacity(0.75))
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(HGTheme.border, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .stroke(HGTheme.specularBorderGradient, lineWidth: 1)
                 )
             }
+            .buttonStyle(.plain)
+
+            Text("Run ./start-hypergravity.sh on your Mac and scan the terminal QR code, or paste your hypergravity://pair link.")
+                .font(.caption)
+                .foregroundStyle(HGTheme.textTertiary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
         }
         .padding(16)
-        .background(HGTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(HGTheme.border, lineWidth: 1)
-        )
+        .cosmicGlassCard(cornerRadius: 20, elevated: true)
+    }
+
+    // MARK: - Collapsible Manual LAN / Tailscale Card
+
+    private var manualConfigDisclosureCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                    showManualConfig.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(HGTheme.accentSoft)
+                            .frame(width: 30, height: 30)
+                        Image(systemName: "network")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(HGTheme.cyan)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Manual LAN / Tailscale")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(HGTheme.textPrimary)
+                        Text("Enter endpoint URL and bearer token")
+                            .font(.caption2)
+                            .foregroundStyle(HGTheme.textTertiary)
+                    }
+
+                    Spacer()
+
+                    Image(systemName: showManualConfig ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(HGTheme.textSecondary)
+                }
+                .padding(15)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showManualConfig {
+                Divider().overlay(HGTheme.border)
+
+                VStack(alignment: .leading, spacing: 14) {
+                    fieldGroup(
+                        label: "LAN URL",
+                        placeholder: "http://192.168.1.24:8765",
+                        text: $lanURL,
+                        keyboard: .URL
+                    )
+                    fieldGroup(
+                        label: "Tailscale URL (Optional)",
+                        placeholder: "http://100.x.y.z:8765",
+                        text: $tailscaleURL,
+                        keyboard: .URL
+                    )
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Bearer Token")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(HGTheme.textSecondary)
+                            Spacer()
+                            Button {
+                                showToken.toggle()
+                            } label: {
+                                Text(showToken ? "Hide" : "Show")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(HGTheme.cyan)
+                            }
+                        }
+                        Group {
+                            if showToken {
+                                TextField("Paste token from ~/.hypergravity/config.json", text: $token)
+                            } else {
+                                SecureField("Paste token from ~/.hypergravity/config.json", text: $token)
+                            }
+                        }
+                        .font(.system(size: 14, design: .monospaced))
+                        .foregroundStyle(HGTheme.textPrimary)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(HGTheme.codeBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(HGTheme.border, lineWidth: 1)
+                        )
+                    }
+
+                    connectButton
+                        .padding(.top, 2)
+                }
+                .padding(15)
+            }
+        }
+        .cosmicGlassCard(cornerRadius: 18)
     }
 
     private func fieldGroup(
@@ -231,14 +318,15 @@ struct PairingView: View {
                 .foregroundStyle(HGTheme.textSecondary)
             TextField(placeholder, text: text)
                 .font(.system(size: 14, design: .monospaced))
+                .foregroundStyle(HGTheme.textPrimary)
                 .keyboardType(keyboard)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(12)
                 .background(HGTheme.codeBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .stroke(HGTheme.border, lineWidth: 1)
                 )
         }
@@ -246,6 +334,7 @@ struct PairingView: View {
 
     private var connectButton: some View {
         Button {
+            shockwaveTrigger += 1
             Task { await testAndConnect() }
         } label: {
             HStack(spacing: 10) {
@@ -256,16 +345,22 @@ struct PairingView: View {
                 Text(isConnecting ? "Testing Connection..." : "Test & Connect")
                     .font(.headline)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(canConnect ? .white : HGTheme.textTertiary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background(canConnect ? HGTheme.surfaceElevated : HGTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(canConnect ? HGTheme.cyan.opacity(0.6) : HGTheme.border, lineWidth: 1)
+            .padding(.vertical, 14)
+            .background(
+                canConnect
+                    ? AnyShapeStyle(HGTheme.surfaceElevated)
+                    : AnyShapeStyle(HGTheme.surface.opacity(0.6))
             )
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(canConnect ? HGTheme.cyan.opacity(0.65) : HGTheme.border, lineWidth: 1)
+            )
+            .shadow(color: canConnect ? HGTheme.cyan.opacity(0.20) : .clear, radius: 10)
         }
+        .buttonStyle(.plain)
         .disabled(!canConnect || isConnecting)
     }
 

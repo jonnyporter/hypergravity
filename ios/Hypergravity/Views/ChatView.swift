@@ -23,6 +23,7 @@ struct ChatView: View {
     @State private var scrollToToolAnchorID: String? = nil
     @State private var pendingModelSwitch: (modelID: String, contextLength: Int)? = nil
     @State private var expandedReasoningIDs: Set<String> = []
+    @State private var shockwaveTrigger: Int = 0
     @FocusState private var isComposerFocused: Bool
 
     init(session: SessionSummary, apiClient: APIClient) {
@@ -31,105 +32,141 @@ struct ChatView: View {
         _socket = StateObject(wrappedValue: SessionSocket(sessionID: session.id, apiClient: apiClient))
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            compactStatusStrip
-
-            if let loadProgress = socket.modelLoadProgress {
-                modelLoadProgressBanner(loadProgress)
-            } else if socket.agentState == .loadingModel {
-                modelLoadProgressBanner(
-                    ModelLoadProgress(
-                        modelID: session.modelID,
-                        progress: 0.15,
-                        detail: socket.statusDetail ?? "Loading model into Mac memory..."
-                    )
-                )
-            }
-
-            if hasPlanOrFocus {
-                PlanChecklistView(
-                    focus: socket.currentFocus,
-                    steps: socket.planSteps,
-                    isAgentActive: socket.agentState.isActive
-                )
-            }
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if socket.isLoadingHistory && socket.messages.isEmpty {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                    .tint(HGTheme.cyan)
-                                Text("Loading conversation...")
-                                    .font(.subheadline)
-                                    .foregroundStyle(HGTheme.textSecondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 48)
-                        } else if socket.messages.isEmpty {
-                            emptyChatPrompt
-                        } else {
-                            ForEach(socket.messages) { message in
-                                messageRow(message)
-                                    .id(message.id)
-                            }
-                        }
-
-                        Color.clear
-                            .frame(height: 1)
-                            .id("BOTTOM_ANCHOR")
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 12)
-                    .padding(.bottom, 16)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: socket.streamRevision) { _, _ in
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
-                    }
-                }
-                .onChange(of: socket.messages.count) { _, _ in
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
-                    }
-                }
-                .onChange(of: scrollToToolAnchorID) { _, targetID in
-                    guard let targetID else { return }
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(targetID, anchor: .center)
-                    }
-                    scrollToToolAnchorID = nil
-                }
-            }
-
-            if let error = socket.lastError {
-                errorBanner(error)
-            }
-
-            if let firstQuestion = socket.pendingQuestions.first {
-                stickyQuestionBanner(firstQuestion)
-            }
-
-            if !socket.pendingApprovals.isEmpty {
-                stickyApprovalBanner
-            }
-
-            if !socket.queuedSteers.isEmpty {
-                queuedSteersStrip
-            }
-
-            if shouldShowSlashStrip {
-                slashCommandStrip
-            }
-
-            composerBar
+    private var currentBlackHoleMode: BlackHoleMode {
+        if let progress = socket.modelLoadProgress {
+            return .loading(progress.clampedProgress)
         }
-        .background(HGTheme.background.ignoresSafeArea())
+        switch socket.agentState {
+        case .idle:
+            return .idle
+        case .loadingModel:
+            return .loading(0.15)
+        case .thinking:
+            return .thinking
+        case .streaming:
+            return .streaming
+        case .waitingApproval, .waitingAnswer:
+            return .waitingApproval
+        case .runningTool:
+            return .runningTool
+        }
+    }
+
+    private var backgroundGlowTint: Color {
+        switch currentBlackHoleMode {
+        case .waitingApproval:
+            return HGTheme.amberGold
+        case .thinking:
+            return HGTheme.violet
+        case .streaming, .loading, .runningTool:
+            return HGTheme.cyan
+        case .idle, .hero:
+            return HGTheme.accent
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            CosmicBackgroundView(accentGlow: backgroundGlowTint)
+
+            VStack(spacing: 0) {
+                compactStatusStrip
+
+                if let loadProgress = socket.modelLoadProgress {
+                    modelLoadProgressBanner(loadProgress)
+                } else if socket.agentState == .loadingModel {
+                    modelLoadProgressBanner(
+                        ModelLoadProgress(
+                            modelID: session.modelID,
+                            progress: 0.15,
+                            detail: socket.statusDetail ?? "Loading model into Mac memory..."
+                        )
+                    )
+                }
+
+                if hasPlanOrFocus {
+                    PlanChecklistView(
+                        focus: socket.currentFocus,
+                        steps: socket.planSteps,
+                        isAgentActive: socket.agentState.isActive
+                    )
+                }
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            if socket.isLoadingHistory && socket.messages.isEmpty {
+                                VStack(spacing: 14) {
+                                    BlackHoleView(mode: .thinking, size: 74)
+                                    Text("Loading conversation...")
+                                        .font(.subheadline)
+                                        .foregroundStyle(HGTheme.textSecondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 54)
+                            } else if socket.messages.isEmpty {
+                                emptyChatPrompt
+                            } else {
+                                ForEach(socket.messages) { message in
+                                    messageRow(message)
+                                        .id(message.id)
+                                }
+                            }
+
+                            Color.clear
+                                .frame(height: 1)
+                                .id("BOTTOM_ANCHOR")
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 12)
+                        .padding(.bottom, 18)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: socket.streamRevision) { _, _ in
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                        }
+                    }
+                    .onChange(of: socket.messages.count) { _, _ in
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                        }
+                    }
+                    .onChange(of: scrollToToolAnchorID) { _, targetID in
+                        guard let targetID else { return }
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(targetID, anchor: .center)
+                        }
+                        scrollToToolAnchorID = nil
+                    }
+                }
+
+                if let error = socket.lastError {
+                    errorBanner(error)
+                }
+
+                if let firstQuestion = socket.pendingQuestions.first {
+                    stickyQuestionBanner(firstQuestion)
+                }
+
+                if !socket.pendingApprovals.isEmpty {
+                    stickyApprovalBanner
+                }
+
+                if !socket.queuedSteers.isEmpty {
+                    queuedSteersStrip
+                }
+
+                if shouldShowSlashStrip {
+                    slashCommandStrip
+                }
+
+                composerBar
+            }
+        }
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -207,24 +244,22 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - Top Compact Status Strip
+    // MARK: - Living Top Status Strip
 
     private var compactStatusStrip: some View {
         HStack(spacing: 8) {
-            // Active model quick-switch pill
+            // Live 26px reactive BlackHoleView + Active model quick-switch pill
             Button {
                 showModelSettings = true
             } label: {
-                HStack(spacing: 5) {
-                    if socket.agentState.isActive {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(agentStatusColor)
-                    } else {
-                        Circle()
-                            .fill(socket.connectionState.isConnected ? HGTheme.success : HGTheme.warning)
-                            .frame(width: 6.5, height: 6.5)
-                    }
+                HStack(spacing: 6) {
+                    BlackHoleView(
+                        mode: currentBlackHoleMode,
+                        size: 26,
+                        interactive: false,
+                        showStarfield: false,
+                        shockwaveTrigger: shockwaveTrigger
+                    )
 
                     Text(socket.connectionState.isConnected ? shortModelLabel : socket.connectionState.label)
                         .font(.system(size: 11.5, weight: .semibold))
@@ -235,12 +270,13 @@ struct ChatView: View {
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(HGTheme.textTertiary)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(HGTheme.surfaceElevated)
+                .padding(.leading, 4)
+                .padding(.trailing, 9)
+                .padding(.vertical, 3.5)
+                .background(HGTheme.glassFillElevated)
                 .clipShape(Capsule())
                 .overlay(
-                    Capsule().stroke(HGTheme.border, lineWidth: 1)
+                    Capsule().stroke(HGTheme.specularBorderGradient, lineWidth: 0.9)
                 )
             }
             .buttonStyle(.plain)
@@ -267,11 +303,11 @@ struct ChatView: View {
                 }
                 .foregroundStyle(modeColor)
                 .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(modeColor.opacity(0.14))
+                .padding(.vertical, 5.5)
+                .background(modeColor.opacity(0.15))
                 .clipShape(Capsule())
                 .overlay(
-                    Capsule().stroke(modeColor.opacity(0.32), lineWidth: 1)
+                    Capsule().stroke(modeColor.opacity(0.38), lineWidth: 0.9)
                 )
             }
 
@@ -288,19 +324,24 @@ struct ChatView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(HGTheme.surface)
+        .background(HGTheme.glassFill)
         .overlay(alignment: .bottom) {
-            Divider().overlay(HGTheme.border)
+            Rectangle()
+                .fill(HGTheme.specularBorderGradient)
+                .frame(height: 0.75)
         }
     }
 
+    // MARK: - Glowing Model Load Banner
+
     private func modelLoadProgressBanner(_ progress: ModelLoadProgress) -> some View {
         let modelLabel = appState.displayName(for: progress.modelID)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(HGTheme.cyan)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(HGTheme.cyan)
+                    .shadow(color: HGTheme.cyan.opacity(0.8), radius: 5)
                 Text("Loading \(modelLabel)...")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(HGTheme.textPrimary)
@@ -312,16 +353,24 @@ struct ChatView: View {
             }
 
             GeometryReader { geo in
+                let fillWidth = max(14, geo.size.width * progress.clampedProgress)
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(HGTheme.surfaceElevated)
+                        .fill(Color.white.opacity(0.08))
                     Capsule()
                         .fill(HGTheme.progressGradient)
-                        .frame(width: max(12, geo.size.width * progress.clampedProgress))
+                        .frame(width: fillWidth)
+                        .shadow(color: HGTheme.cyan.opacity(0.65), radius: 6)
+                        .animation(.easeInOut(duration: 0.25), value: progress.clampedProgress)
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 5, height: 5)
+                        .shadow(color: HGTheme.cyan, radius: 4)
+                        .offset(x: max(2, fillWidth - 6))
                         .animation(.easeInOut(duration: 0.25), value: progress.clampedProgress)
                 }
             }
-            .frame(height: 5)
+            .frame(height: 6)
 
             if let detail = progress.detail, !detail.isEmpty {
                 Text(detail)
@@ -330,12 +379,12 @@ struct ChatView: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(HGTheme.surface.opacity(0.96))
-        .overlay(alignment: .bottom) {
-            Divider().overlay(HGTheme.cyan.opacity(0.35))
-        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .cosmicGlassCard(cornerRadius: 15, elevated: true, highlightColor: HGTheme.cyan.opacity(0.7))
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 
     private var hasPlanOrFocus: Bool {
@@ -350,62 +399,103 @@ struct ChatView: View {
         appState.displayName(for: session.modelID)
     }
 
-    private var agentStatusColor: Color {
-        switch socket.agentState {
-        case .idle: return HGTheme.success
-        case .loadingModel: return HGTheme.cyan
-        case .thinking: return HGTheme.violet
-        case .streaming: return HGTheme.accent
-        case .waitingApproval: return HGTheme.warning
-        case .waitingAnswer: return HGTheme.cyan
-        case .runningTool: return HGTheme.cyan
-        }
+    // MARK: - Empty Chat State with Interactive Gargantua Black Hole
+
+    private struct QuickStarterPrompt: Identifiable {
+        let id: String
+        let icon: String
+        let title: String
     }
 
-    // MARK: - Empty State
+    private var quickStarterPrompts: [QuickStarterPrompt] {
+        [
+            QuickStarterPrompt(id: "inspect", icon: "scope", title: "Inspect this project"),
+            QuickStarterPrompt(id: "diff", icon: "arrow.triangle.branch", title: "Review git diff & changes"),
+            QuickStarterPrompt(id: "bugs", icon: "wand.and.stars", title: "Find bugs or improvements")
+        ]
+    }
 
     private var emptyChatPrompt: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(HGTheme.accentSoft)
-                    .frame(width: 58, height: 58)
-                Image(systemName: "sparkles")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(HGTheme.brandGradient)
-            }
-            Text(shortModelLabel)
-                .font(.headline)
-                .foregroundStyle(HGTheme.textPrimary)
-                .multilineTextAlignment(.center)
-            Text("Working in \(session.workspacePath)")
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(HGTheme.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+        VStack(spacing: 14) {
+            BlackHoleView(
+                mode: currentBlackHoleMode == .idle ? .hero : currentBlackHoleMode,
+                size: 190,
+                interactive: true,
+                showStarfield: true,
+                shockwaveTrigger: shockwaveTrigger
+            )
+            .padding(.top, 8)
 
-            HStack(spacing: 8) {
+            VStack(spacing: 6) {
+                Text(session.workspaceName)
+                    .font(.title3.bold())
+                    .foregroundStyle(HGTheme.textPrimary)
+                    .multilineTextAlignment(.center)
+
+                Text(session.workspacePath)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(HGTheme.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 24)
+            }
+
+            HStack(spacing: 7) {
+                StatusPill(text: shortModelLabel, systemImage: "cpu.fill", tint: HGTheme.cyan)
                 StatusPill(
                     text: session.agentMode.label,
                     systemImage: session.agentMode.systemImage,
                     tint: HGTheme.color(for: session.agentMode)
                 )
-                StatusPill(text: session.reasoningEffort.fullLabel, tint: HGTheme.accent)
                 StatusPill(
                     text: ContextLengthOption.nearest(to: session.contextLength).label,
-                    tint: HGTheme.cyan
+                    tint: HGTheme.accent
                 )
             }
-            .padding(.top, 2)
+            .padding(.horizontal, 8)
 
             Text(session.agentMode.shortDescription)
                 .font(.caption)
-                .foregroundStyle(HGTheme.textTertiary)
+                .foregroundStyle(HGTheme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
+
+            VStack(spacing: 9) {
+                ForEach(quickStarterPrompts) { starter in
+                    Button {
+                        sendQuickStarter(starter.title)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: starter.icon)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(HGTheme.cyan)
+                                .frame(width: 24, height: 24)
+                                .background(HGTheme.cyanSoft)
+                                .clipShape(Circle())
+
+                            Text(starter.title)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(HGTheme.textPrimary)
+
+                            Spacer()
+
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(HGTheme.textTertiary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .cosmicGlassCard(cornerRadius: 15)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(socket.agentState.isActive)
+                }
+            }
+            .padding(.top, 6)
+            .padding(.horizontal, 8)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 48)
+        .padding(.top, 14)
     }
 
     // MARK: - Message Rendering
@@ -443,10 +533,15 @@ struct ChatView: View {
                         .font(.system(size: 15))
                         .foregroundStyle(.white)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(HGTheme.accent.opacity(0.9))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 11)
+                        .background(HGTheme.userBubbleGradient)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(Color.white.opacity(0.24), lineWidth: 0.9)
+                        )
+                        .shadow(color: HGTheme.accent.opacity(0.26), radius: 10, x: 0, y: 3)
                 }
             }
         }
@@ -454,9 +549,11 @@ struct ChatView: View {
 
     private func steerCallout(_ message: ChatMessage) -> some View {
         HStack(spacing: 0) {
-            Rectangle()
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(HGTheme.cyan)
                 .frame(width: 3)
+                .padding(.vertical, 8)
+                .shadow(color: HGTheme.cyan.opacity(0.8), radius: 5)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -482,14 +579,10 @@ struct ChatView: View {
                     .textSelection(.enabled)
             }
             .padding(.horizontal, 11)
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
         }
-        .background(HGTheme.cyanSoft.opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(HGTheme.cyan.opacity(0.28), lineWidth: 1)
-        )
+        .padding(.leading, 6)
+        .cosmicGlassCard(cornerRadius: 13, highlightColor: HGTheme.cyan.opacity(0.65))
     }
 
     private func assistantMessageBlock(_ message: ChatMessage) -> some View {
@@ -567,8 +660,8 @@ struct ChatView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(HGTheme.textTertiary)
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -583,11 +676,9 @@ struct ChatView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(HGTheme.surface.opacity(0.75))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(HGTheme.border, lineWidth: 1)
+        .cosmicGlassCard(
+            cornerRadius: 13,
+            highlightColor: isStreamingReasoning ? HGTheme.violet.opacity(0.65) : nil
         )
     }
 
@@ -601,8 +692,7 @@ struct ChatView: View {
             Task { await socket.answerQuestion(questionID: question.id, answer: answer) }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(HGTheme.background.opacity(0.95))
+        .padding(.vertical, 6)
     }
 
     private var stickyApprovalBanner: some View {
@@ -610,16 +700,17 @@ struct ChatView: View {
         let isSubmitting = socket.submittingApprovalIDs.contains(approval.id)
         let isReviewExpanded = expandedBannerApprovalID == approval.id
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.shield.fill")
-                    .foregroundStyle(HGTheme.warning)
+                    .foregroundStyle(HGTheme.amberGold)
+                    .shadow(color: HGTheme.amberGold.opacity(0.75), radius: 5)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(socket.pendingApprovals.count == 1
                          ? "Approval Required (\(approval.toolName))"
                          : "\(socket.pendingApprovals.count) Approvals Pending (\(approval.toolName))")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(HGTheme.warning)
+                        .foregroundStyle(HGTheme.amberGold)
                     Text(approval.summary)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(HGTheme.textPrimary)
@@ -696,9 +787,9 @@ struct ChatView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.black)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 9)
                             .background(HGTheme.success)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .disabled(isSubmitting)
 
@@ -709,9 +800,13 @@ struct ChatView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(HGTheme.danger)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 9)
                             .background(HGTheme.danger.opacity(0.16))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(HGTheme.danger.opacity(0.4), lineWidth: 0.9)
+                            )
                     }
                     .disabled(isSubmitting)
 
@@ -720,11 +815,15 @@ struct ChatView: View {
                     } label: {
                         Text("Auto")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(HGTheme.warning)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(HGTheme.warning.opacity(0.15))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .foregroundStyle(HGTheme.amberGold)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 9)
+                            .background(HGTheme.amberGoldSoft)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(HGTheme.amberGold.opacity(0.45), lineWidth: 0.9)
+                            )
                     }
                     .disabled(isSubmitting)
                 }
@@ -746,9 +845,9 @@ struct ChatView: View {
                         }
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(HGTheme.warning)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .padding(.vertical, 9)
+                        .background(HGTheme.amberGold)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .disabled(isSubmitting)
 
@@ -759,20 +858,23 @@ struct ChatView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(HGTheme.danger)
                             .padding(.horizontal, 18)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 9)
                             .background(HGTheme.danger.opacity(0.16))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(HGTheme.danger.opacity(0.4), lineWidth: 0.9)
+                            )
                     }
                     .disabled(isSubmitting)
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(HGTheme.surfaceElevated)
-        .overlay(alignment: .top) {
-            Rectangle().fill(HGTheme.warning.opacity(0.6)).frame(height: 1.5)
-        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .cosmicGlassCard(cornerRadius: 16, elevated: true, highlightColor: HGTheme.amberGold, borderWidth: 1.35)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -794,9 +896,11 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(HGTheme.danger.opacity(0.12))
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .cosmicGlassCard(cornerRadius: 13, highlightColor: HGTheme.danger)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
     }
 
     // MARK: - Queued Steers Strip
@@ -831,21 +935,17 @@ struct ChatView: View {
                         .buttonStyle(.plain)
                         .disabled(isCancelling)
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 6)
                     .background(HGTheme.cyanSoft)
                     .clipShape(Capsule())
                     .overlay(
-                        Capsule().stroke(HGTheme.cyan.opacity(0.4), lineWidth: 1)
+                        Capsule().stroke(HGTheme.cyan.opacity(0.45), lineWidth: 1)
                     )
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-        }
-        .background(HGTheme.surface)
-        .overlay(alignment: .top) {
-            Divider().overlay(HGTheme.border)
+            .padding(.vertical, 6)
         }
     }
 
@@ -898,26 +998,46 @@ struct ChatView: View {
                                 .foregroundStyle(HGTheme.textPrimary)
                         }
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(HGTheme.surfaceElevated)
+                        .padding(.vertical, 5.5)
+                        .background(HGTheme.glassFillElevated)
                         .clipShape(Capsule())
                         .overlay(
-                            Capsule().stroke(HGTheme.border, lineWidth: 1)
+                            Capsule().stroke(HGTheme.specularBorderGradient, lineWidth: 0.85)
                         )
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-        }
-        .background(HGTheme.surface.opacity(0.95))
-        .overlay(alignment: .top) {
-            Divider().overlay(HGTheme.border)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 5)
         }
     }
 
-    // MARK: - Mid-Turn Steering Composer Bar
+    // MARK: - Floating Cosmic Glass Composer Dock
+
+    private var composerDockRim: LinearGradient {
+        if socket.agentState.canSteer {
+            return HGTheme.steerRimGradient
+        }
+        if isComposerFocused || canSend {
+            return LinearGradient(
+                colors: [HGTheme.cyan.opacity(0.75), HGTheme.accent.opacity(0.45), Color.white.opacity(0.14)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        return HGTheme.specularBorderGradient
+    }
+
+    private var composerDockShadowColor: Color {
+        if socket.agentState.canSteer {
+            return HGTheme.violet.opacity(0.32)
+        }
+        if isComposerFocused || canSend {
+            return HGTheme.cyan.opacity(0.22)
+        }
+        return Color.black.opacity(0.35)
+    }
 
     private var composerBar: some View {
         VStack(spacing: 8) {
@@ -941,6 +1061,7 @@ struct ChatView: View {
                         }
                         if isEncodingImages {
                             ProgressView()
+                                .tint(HGTheme.cyan)
                                 .frame(width: 58, height: 58)
                         }
                     }
@@ -956,10 +1077,10 @@ struct ChatView: View {
                     matching: .images
                 ) {
                     Image(systemName: "photo.badge.plus")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(remainingSlots == 0 ? HGTheme.textTertiary : HGTheme.textSecondary)
-                        .frame(width: 36, height: 36)
-                        .background(HGTheme.surfaceElevated)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.06))
                         .clipShape(Circle())
                 }
                 .disabled(socket.agentState.isActive || remainingSlots == 0 || isEncodingImages)
@@ -973,17 +1094,8 @@ struct ChatView: View {
                 .foregroundStyle(HGTheme.textPrimary)
                 .lineLimit(1...5)
                 .focused($isComposerFocused)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(HGTheme.surfaceElevated)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(
-                            socket.agentState.canSteer ? HGTheme.cyan.opacity(0.4) : HGTheme.border,
-                            lineWidth: 1
-                        )
-                )
+                .padding(.vertical, 7)
+                .padding(.horizontal, 4)
 
                 if socket.agentState.canSteer {
                     if hasDraftText {
@@ -997,6 +1109,7 @@ struct ChatView: View {
                                 .frame(width: 34, height: 34)
                                 .background(HGTheme.cyan)
                                 .clipShape(Circle())
+                                .shadow(color: HGTheme.cyan.opacity(0.45), radius: 7)
                         }
                         .accessibilityLabel("Queue steering note")
 
@@ -1008,8 +1121,15 @@ struct ChatView: View {
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundStyle(.white)
                                 .frame(width: 34, height: 34)
-                                .background(HGTheme.violet)
+                                .background(
+                                    LinearGradient(
+                                        colors: [HGTheme.violet, HGTheme.accent],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
                                 .clipShape(Circle())
+                                .shadow(color: HGTheme.violet.opacity(0.55), radius: 8)
                         }
                         .accessibilityLabel("Steer Now")
                     }
@@ -1024,6 +1144,7 @@ struct ChatView: View {
                             .frame(width: 34, height: 34)
                             .background(HGTheme.danger)
                             .clipShape(Circle())
+                            .shadow(color: HGTheme.danger.opacity(0.4), radius: 7)
                     }
                     .accessibilityLabel("Stop Generation")
                 } else {
@@ -1032,21 +1153,52 @@ struct ChatView: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(canSend ? HGTheme.accent : HGTheme.surfaceElevated)
+                            .foregroundStyle(canSend ? .white : HGTheme.textTertiary)
+                            .frame(width: 34, height: 34)
+                            .background(
+                                canSend
+                                    ? AnyShapeStyle(
+                                        LinearGradient(
+                                            colors: [HGTheme.accent, HGTheme.cyan],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    : AnyShapeStyle(Color.white.opacity(0.06))
+                            )
                             .clipShape(Circle())
+                            .shadow(color: canSend ? HGTheme.cyan.opacity(0.45) : .clear, radius: 8)
                     }
                     .disabled(!canSend)
                 }
             }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(HGTheme.glassFillElevated)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.06), .clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                    )
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(composerDockRim, lineWidth: socket.agentState.canSteer ? 1.35 : 1.0)
+            )
+            .shadow(color: composerDockShadowColor, radius: 14, x: 0, y: 4)
+            .animation(.easeInOut(duration: 0.25), value: socket.agentState.canSteer)
+            .animation(.easeInOut(duration: 0.2), value: isComposerFocused)
             .padding(.horizontal, 12)
+            .padding(.top, 4)
             .padding(.bottom, 10)
-            .padding(.top, 8)
-        }
-        .background(HGTheme.surface)
-        .overlay(alignment: .top) {
-            Divider().overlay(HGTheme.border)
         }
     }
 
@@ -1059,6 +1211,12 @@ struct ChatView: View {
     }
 
     // MARK: - Actions
+
+    private func sendQuickStarter(_ prompt: String) {
+        guard !socket.agentState.isActive else { return }
+        draftText = prompt
+        sendCurrentDraft()
+    }
 
     private func sendCurrentDraft() {
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1075,6 +1233,7 @@ struct ChatView: View {
         draftText = ""
         attachedImageDataURLs = []
         isComposerFocused = false
+        shockwaveTrigger += 1
 
         Task {
             let sent = await socket.sendMessage(content: text, images: images)
@@ -1102,6 +1261,7 @@ struct ChatView: View {
         let originalText = draftText
         draftText = ""
         isComposerFocused = false
+        shockwaveTrigger += 1
         Task {
             let sent = await socket.sendSteer(content: trimmed, mode: mode)
             if !sent && draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

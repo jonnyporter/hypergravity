@@ -4,31 +4,44 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum HGTheme {
-    // Obsidian, Indigo & Cyan Palette
-    static let background = Color(red: 0.031, green: 0.039, blue: 0.059)       // #080A0F
-    static let surface = Color(red: 0.063, green: 0.078, blue: 0.114)          // #10141D
-    static let surfaceElevated = Color(red: 0.094, green: 0.118, blue: 0.169)  // #181E2B
-    static let codeBackground = Color(red: 0.043, green: 0.055, blue: 0.082)   // #0B0E15
-    static let border = Color.white.opacity(0.09)
-    static let borderStrong = Color.white.opacity(0.17)
+    // Obsidian, Indigo, Cyan & Solar-Amber Cosmic Glass Palette
+    static let obsidianDeep = Color(red: 0.020, green: 0.024, blue: 0.043)    // #05060B
+    static let background = Color(red: 0.020, green: 0.024, blue: 0.043)      // #05060B
+    static let surface = Color(red: 0.055, green: 0.068, blue: 0.106)         // #0E111B
+    static let surfaceElevated = Color(red: 0.086, green: 0.108, blue: 0.162) // #161B29
+    static let glassFill = Color(red: 0.058, green: 0.072, blue: 0.118).opacity(0.84)
+    static let glassFillElevated = Color(red: 0.088, green: 0.110, blue: 0.172).opacity(0.88)
+    static let codeBackground = Color(red: 0.031, green: 0.040, blue: 0.068)  // #080A11
+    static let border = Color.white.opacity(0.10)
+    static let borderStrong = Color.white.opacity(0.18)
 
-    static let textPrimary = Color(red: 0.949, green: 0.961, blue: 0.988)
-    static let textSecondary = Color(red: 0.608, green: 0.663, blue: 0.753)
-    static let textTertiary = Color(red: 0.420, green: 0.471, blue: 0.557)
+    static let textPrimary = Color(red: 0.956, green: 0.968, blue: 0.992)
+    static let textSecondary = Color(red: 0.624, green: 0.680, blue: 0.774)
+    static let textTertiary = Color(red: 0.432, green: 0.486, blue: 0.580)
 
-    static let accent = Color(red: 0.494, green: 0.522, blue: 0.973)           // #7E85F8 Indigo
-    static let accentSoft = Color(red: 0.494, green: 0.522, blue: 0.973).opacity(0.16)
-    static let cyan = Color(red: 0.133, green: 0.827, blue: 0.933)             // #22D3EE Cyan
-    static let cyanSoft = Color(red: 0.133, green: 0.827, blue: 0.933).opacity(0.15)
-    static let violet = Color(red: 0.690, green: 0.486, blue: 0.988)           // #B07CFC Violet
-    static let success = Color(red: 0.204, green: 0.827, blue: 0.600)          // #34D399 Emerald
-    static let warning = Color(red: 0.984, green: 0.749, blue: 0.141)          // #FBBF24 Amber
-    static let danger = Color(red: 0.973, green: 0.443, blue: 0.443)           // #F87171 Rose
-    static let info = Color(red: 0.220, green: 0.741, blue: 0.973)             // #38BDF8 Sky
+    static let accent = Color(red: 0.494, green: 0.522, blue: 0.973)          // #7E85F8 Indigo
+    static let accentSoft = Color(red: 0.494, green: 0.522, blue: 0.973).opacity(0.17)
+    static let cyan = Color(red: 0.133, green: 0.827, blue: 0.933)            // #22D3EE Cyan
+    static let cyanSoft = Color(red: 0.133, green: 0.827, blue: 0.933).opacity(0.16)
+    static let violet = Color(red: 0.690, green: 0.486, blue: 0.988)          // #B07CFC Violet
+    static let success = Color(red: 0.204, green: 0.827, blue: 0.600)         // #34D399 Emerald
+    static let warning = Color(red: 0.988, green: 0.753, blue: 0.165)         // #FCC02A Solar Amber
+    static let amberGold = Color(red: 0.992, green: 0.725, blue: 0.184)       // #FDB92F Solar Gold
+    static let amberGoldSoft = Color(red: 0.992, green: 0.725, blue: 0.184).opacity(0.16)
+    static let danger = Color(red: 0.973, green: 0.443, blue: 0.443)          // #F87171 Rose
+    static let info = Color(red: 0.220, green: 0.741, blue: 0.973)            // #38BDF8 Sky
 
     static var brandGradient: LinearGradient {
         LinearGradient(
             colors: [accent, cyan],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+
+    static var wordmarkGradient: LinearGradient {
+        LinearGradient(
+            colors: [Color.white, Color(red: 0.76, green: 0.95, blue: 1.00), cyan],
             startPoint: .leading,
             endPoint: .trailing
         )
@@ -39,6 +52,37 @@ enum HGTheme {
             colors: [cyan, violet],
             startPoint: .leading,
             endPoint: .trailing
+        )
+    }
+
+    static var specularBorderGradient: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color.white.opacity(0.24),
+                cyan.opacity(0.12),
+                Color.white.opacity(0.05)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static var steerRimGradient: LinearGradient {
+        LinearGradient(
+            colors: [violet.opacity(0.82), cyan.opacity(0.86), accent.opacity(0.75)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static var userBubbleGradient: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color(red: 0.39, green: 0.42, blue: 0.92),
+                Color(red: 0.26, green: 0.56, blue: 0.88)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
         )
     }
 
@@ -235,7 +279,7 @@ struct DataURLThumbnailView: View {
     }
 }
 
-// MARK: - Mac Memory Telemetry Bar
+// MARK: - Mac Memory Horizon Telemetry Bar
 
 struct MacMemoryBarView: View {
     let status: ServerStatus
@@ -244,20 +288,32 @@ struct MacMemoryBarView: View {
     private var barColor: Color {
         let ratio = status.memoryUsageRatio
         if ratio >= 0.88 { return HGTheme.danger }
-        if ratio >= 0.72 { return HGTheme.warning }
+        if ratio >= 0.72 { return HGTheme.amberGold }
         return HGTheme.cyan
     }
 
+    private var barGradient: LinearGradient {
+        let ratio = status.memoryUsageRatio
+        if ratio >= 0.88 {
+            return LinearGradient(colors: [HGTheme.amberGold, HGTheme.danger], startPoint: .leading, endPoint: .trailing)
+        }
+        if ratio >= 0.72 {
+            return LinearGradient(colors: [HGTheme.accent, HGTheme.amberGold], startPoint: .leading, endPoint: .trailing)
+        }
+        return LinearGradient(colors: [HGTheme.violet, HGTheme.accent, HGTheme.cyan], startPoint: .leading, endPoint: .trailing)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 5 : 7) {
+        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             HStack(spacing: 6) {
                 Image(systemName: "memorychip")
                     .font(.system(size: compact ? 10 : 11, weight: .semibold))
                     .foregroundStyle(barColor)
+                    .shadow(color: barColor.opacity(0.55), radius: 4)
 
                 Text(
                     String(
-                        format: "%.1f / %.1f GB used",
+                        format: "%.1f / %.1f GB",
                         status.memoryUsedGB,
                         status.memoryTotalGB
                     )
@@ -274,26 +330,35 @@ struct MacMemoryBarView: View {
                 if status.swapUsedGB > 0.05 {
                     Text(String(format: "Swap %.1fG", status.swapUsedGB))
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(status.swapUsedGB > 4.0 ? HGTheme.warning : HGTheme.textTertiary)
+                        .foregroundStyle(status.swapUsedGB > 4.0 ? HGTheme.amberGold : HGTheme.textTertiary)
                 }
             }
 
             GeometryReader { geo in
+                let barHeight: CGFloat = compact ? 6 : 8
+                let fillWidth = max(barHeight, geo.size.width * min(max(status.memoryUsageRatio, 0), 1))
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(HGTheme.surfaceElevated)
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [HGTheme.accent, barColor],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
+                        .fill(Color.white.opacity(0.06))
+                        .overlay(
+                            Capsule()
+                                .stroke(Color.white.opacity(0.10), lineWidth: 0.75)
                         )
-                        .frame(width: max(6, geo.size.width * status.memoryUsageRatio))
+
+                    Capsule()
+                        .fill(barGradient)
+                        .frame(width: fillWidth)
+                        .shadow(color: barColor.opacity(0.55), radius: compact ? 5 : 7, x: 0, y: 0)
+
+                    // Luminous photon horizon spark at the bar tip
+                    Circle()
+                        .fill(Color.white.opacity(0.95))
+                        .frame(width: barHeight * 0.72, height: barHeight * 0.72)
+                        .shadow(color: barColor, radius: 4)
+                        .offset(x: max(1, fillWidth - barHeight * 0.85))
                 }
             }
-            .frame(height: compact ? 5 : 7)
+            .frame(height: compact ? 6 : 8)
         }
     }
 }
@@ -439,10 +504,10 @@ struct CodeBlockView: View {
             }
             .background(HGTheme.codeBackground)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(HGTheme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(HGTheme.specularBorderGradient, lineWidth: 1)
         )
     }
 }
@@ -558,12 +623,25 @@ struct StatusPill: View {
                 .lineLimit(1)
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 8.5)
         .padding(.vertical, 3.5)
-        .background(tint.opacity(0.14))
+        .background(
+            Capsule()
+                .fill(tint.opacity(0.15))
+                .overlay(
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.10), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                )
+        )
         .clipShape(Capsule())
         .overlay(
-            Capsule().stroke(tint.opacity(0.28), lineWidth: 0.75)
+            Capsule().stroke(tint.opacity(0.36), lineWidth: 0.8)
         )
     }
 }
