@@ -81,6 +81,8 @@ struct TipScreen: View {
         .padding(.top, 3)
         .padding(.leading, 12)
         .padding(.trailing, Space.side)
+        .frame(maxWidth: ScreenWidth.column)
+        .frame(maxWidth: .infinity)
     }
 
     private func tiersContent(productsByID: [String: Product]) -> some View {

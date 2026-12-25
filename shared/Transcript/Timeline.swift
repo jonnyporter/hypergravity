@@ -150,11 +150,13 @@ enum Transcript {
         guard let index = messages.lastIndex(where: { message in
             message.toolCalls.contains { $0.id == approval.toolCallID }
         }) else { return nil }
-        for message in messages[...index].reversed() {
+        for (position, message) in messages[...index].enumerated().reversed() {
             guard message.role == .assistant else {
                 if message.role == .tool { continue }
                 return nil
             }
+            // Words from before another change or command were about that one.
+            if position < index, message.toolCalls.contains(where: { !StepWords.isLook($0.name) }) { return nil }
             let words = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
             if words.isEmpty { continue }
             let last = words.components(separatedBy: "\n\n").last ?? words

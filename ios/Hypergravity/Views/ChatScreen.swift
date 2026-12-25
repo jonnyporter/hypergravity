@@ -8,18 +8,27 @@ struct ChatScreen: View {
     @EnvironmentObject private var tipJar: TipJarManager
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
 
+    @FocusState private var isTyping: Bool
+    @State private var height: CGFloat = 800
     @State private var showsReach = false
     @State private var showsTip = false
 
     private var isOnTop: Bool { navigator.path.last == .chat(chat) }
 
+    /// While the keyboard is open on a small phone, or with very large text.
+    private var isTight: Bool { isTyping && (typeSize.isAccessibilitySize || height < 440) }
+
     var body: some View {
         VStack(spacing: 0) {
             head
             Conversation(chat: chat)
-            ComposerBar(chat: chat, showsReach: $showsReach)
+            ComposerBar(chat: chat, showsReach: $showsReach, isTyping: $isTyping, isTight: isTight)
+                // It takes what it needs, the conversation gets the rest.
+                .layoutPriority(1)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .screen()
         .environment(\.isMacInReach, chat.isInReach)
         .onAppear { chat.open() }
@@ -71,8 +80,8 @@ struct ChatScreen: View {
             .padding(.leading, 12)
             .padding(.trailing, Space.side)
             .padding(.top, 2)
-            .padding(.bottom, chat.plan == nil ? 6 : 12)
-            if let plan = chat.plan {
+            .padding(.bottom, chat.plan == nil || isTight ? 6 : 12)
+            if let plan = chat.plan, !isTight {
                 PlanStrip(progress: plan).padding(.horizontal, Space.side)
             }
         }

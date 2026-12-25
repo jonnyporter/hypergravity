@@ -4,7 +4,6 @@ import SwiftUI
 struct MacScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var context: ContextLengthOption = .k32
     @State private var asked: ModelInfo?
@@ -107,14 +106,11 @@ struct MacScreen: View {
         )
         .padding(.top, 8)
         if let share {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                : AnyLayout(HStackLayout(spacing: 18))
-            layout {
-                legend(HG.accent, "Model", share.model)
-                legend(HG.dim, "Apps", share.apps)
-                legend(HG.rule, "Free", share.free)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 18) { legends(share) }
+                VStack(alignment: .leading, spacing: 6) { legends(share) }
             }
+            .padding(.horizontal, Space.side)
             .padding(.top, 14)
             // The ring says the same in one sentence.
             .accessibilityHidden(true)
@@ -125,6 +121,13 @@ struct MacScreen: View {
                 .foregroundStyle(HG.muted)
                 .padding(.top, 8)
         }
+    }
+
+    @ViewBuilder
+    private func legends(_ share: MemoryShare) -> some View {
+        legend(HG.accent, "Model", share.model)
+        legend(HG.dim, "Apps", share.apps)
+        legend(HG.rule, "Free", share.free)
     }
 
     private func legend(_ color: Color, _ title: String, _ value: Double) -> some View {

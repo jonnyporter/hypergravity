@@ -33,6 +33,8 @@ struct ScreenHead<Trailing: View>: View {
         .padding(.top, 3)
         .padding(.leading, 12)
         .padding(.trailing, Space.side)
+        .frame(maxWidth: ScreenWidth.column)
+        .frame(maxWidth: .infinity)
     }
 }
 

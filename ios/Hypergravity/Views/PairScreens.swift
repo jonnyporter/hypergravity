@@ -10,25 +10,30 @@ struct PairScreen: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let isSmall = proxy.size.height < 640
+            let isSmall = proxy.size.height < 700
             ScrollView {
                 VStack(spacing: 0) {
-                    hole(width: proxy.size.width, height: proxy.size.height)
+                    hole(width: proxy.size.width, height: proxy.size.height, isSmall: isSmall)
                     Spacer(minLength: isSmall ? 12 : 24)
                     words
                 }
+                // On an iPad it stays together in the middle.
+                .frame(minHeight: min(proxy.size.height, 860))
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: proxy.size.height)
                 .frame(maxWidth: ScreenWidth.column)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // The glow reaches past the top of the page.
+            .scrollClipDisabled()
         }
         .screen()
     }
 
     /// The ring's place on the board: its middle at a third of the screen.
-    private func hole(width: CGFloat, height: CGFloat) -> some View {
-        let ring = min(324, width - 60, max(170, height * (typeSize.isAccessibilitySize ? 0.3 : 0.42)))
+    private func hole(width: CGFloat, height: CGFloat, isSmall: Bool) -> some View {
+        let ring = min(324, width - 60, max(170, height * (typeSize.isAccessibilitySize ? 0.3 : (isSmall ? 0.34 : 0.42))))
         return ZStack {
             BlackHoleView(
                 state: .opening,
