@@ -1,258 +1,270 @@
-"""Line evidence shared by tool steps, Git and the open editor."""
+"""What becomes of each line when a file changes. It sees two versions of a text and nothing else."""
 
 from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Iterator, Sequence
 from difflib import SequenceMatcher
-from functools import cached_property
 from hashlib import blake2b
-from typing import Literal
+from itertools import chain
 
 type Content = str | bytes | None
-type Keys = tuple[bytes, ...]
+# The place in the old text, the lines that went, the place in the new text, the lines that came.
+type Hunk = tuple[int, list[bytes], int, list[bytes]]
+# The old line that a new one comes from, counted from the start of its hunk, and whether it still says the same.
+type Link = tuple[int, bool]
 
-
-@dataclass(frozen=True, slots=True)
-class Origin:
-    kind: Literal["step", "hand", "git"]
-    message: str | None
-    worker: str | None
-    date: str | None
-    commit: str | None = None
-    checks: object = None
-    session: str | None = None
-    step: str | None = None
-    author: str | None = None
-    pull_request: int | None = None
-    confidence: Literal["exact", "inferred"] = "exact"
-
-
-type Trail = tuple[Origin, ...]
-
-
-@dataclass(frozen=True)
-class Page:
-    keys: Keys = ()
-    trails: tuple[Trail, ...] = ()
-
-    @cached_property
-    def vocabulary(self) -> frozenset[bytes]:
-        return frozenset(self.keys)
-
-
-# Keep token boundaries and the spaces inside quoted strings. No source text in SQLite.
-_TOKEN = re.compile(rb"""[a-zA-Z_$\x80-\xff][\w$\x80-\xff]*|\d[\w.]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\S""")
-_PART = re.compile(rb"[\x01\x02].{8}|.", re.S)
-
-
-def _token(word: bytes) -> bytes:
-    if len(word) == 1 and word[0] in b"(){}[]<>:;,.=+-*/%&|^~!?@#\\'\"`":
-        return word
-    label = b"\x01" if word[:1].isalpha() or word[:1] in (b"_", b"$") else b"\x02"
-    return label + blake2b(word, digest_size=8).digest()
-
-
-def key(line: bytes) -> bytes:
-    tokens = _TOKEN.findall(line)
-    value = b"".join(map(_token, tokens))
-    if len(value) > 48:
-        return b"\x03" + blake2b(value, digest_size=16).digest()
-    return value
+_SPACES = b" \t\n\r\f\v"
+_TOKEN = re.compile(rb"[A-Za-z_$\x80-\xff][\w$\x80-\xff]*|\d[\w.]*|[^\s\w]")
+# Words that every program has. A line made of them can't be known again.
+_COMMON = frozenset(b"""and any as assert async await begin bool break case catch char class const continue def default
+del do done double elif else end enum except export extends extern false False final finally float fn for from func
+function get global guard if impl implements import in include init int interface internal is lambda let long match mod
+module mut namespace new nil none None not null open or override package pass private protected protocol pub public
+raise ref repeat required return self Self set short some static str string String struct super switch template then
+this throw throws trait true True try type typedef typeof union unsigned use using var virtual void where while with
+yield""".split())  # fmt: skip
+_BELONGS_ABOVE = re.compile(rb"\s*([)\]}]|</|(end|else|elif|except|finally|catch|done|fi)\b)")
+_CLOSES = re.compile(rb"\s*(</[\w.:-]+>|[)\]}>;,:\"'`]|\b(end|done|fi|esac)\b|\s)+$")
+# Two texts with more pairs of words than this are not compared word by word.
+_MOST_PAIRS = 30_000_000
 
 
 def lines(content: Content) -> list[bytes]:
-    raw = content.encode() if isinstance(content, str) else content
-    if not raw or b"\0" in raw:
+    """As Git counts them. Something that is no text has none."""
+    raw = content.encode(errors="surrogateescape") if isinstance(content, str) else content
+    if not raw or b"\0" in raw[:8000]:
         return []
     return raw.removesuffix(b"\n").split(b"\n")
 
 
-def keys(content: Content) -> Keys:
-    return tuple(map(key, lines(content)))
+def key(line: bytes) -> int:
+    """The same for lines that differ only in spaces, as for `git diff -w`. Zero for an empty one."""
+    bare = line.translate(None, _SPACES)
+    return int.from_bytes(blake2b(bare, digest_size=5).digest()) if bare else 0
 
 
-def differences(old: Keys, new: Keys) -> Iterator[tuple[int, int, int, int]]:
-    """The changed ranges. Most edits have a long common beginning and end."""
-    start = 0
-    a, b = len(old), len(new)
-    limit = min(a, b)
-    while start + 128 <= limit and old[start:start + 128] == new[start:start + 128]:
-        start += 128
-    while start < limit and old[start] == new[start]:
+def telling(line: bytes) -> int:
+    """How many words it has by which it can be known again."""
+    return sum(len(word) > 2 for word in set(filter(_is_word, _TOKEN.findall(line))) - _COMMON)
+
+
+def closes(line: bytes) -> bool:
+    """It only ends something that began further up."""
+    return bool(_CLOSES.match(line))
+
+
+def indent(line: bytes) -> int:
+    line = line.expandtabs(4)
+    return len(line) - len(line.lstrip())
+
+
+# Which lines are new
+
+
+def differences(a: Sequence[int], b: Sequence[int]) -> Iterator[tuple[int, int, int, int]]:
+    """The ranges of both that differ. Most changes have a long common beginning and end."""
+    start, i, k = 0, len(a), len(b)
+    while start < min(i, k) and a[start] == b[start]:
         start += 1
-    while min(a, b) >= start + 128 and old[a - 128:a] == new[b - 128:b]:
-        a -= 128
-        b -= 128
-    while a > start and b > start and old[a - 1] == new[b - 1]:
-        a -= 1
-        b -= 1
-    if start == a or start == b:
-        if a != b:
-            yield start, a, start, b
+    while min(i, k) > start and a[i - 1] == b[k - 1]:
+        i, k = i - 1, k - 1
+    if start == i or start == k:
+        if i != k:
+            yield start, i, start, k
         return
-    matcher = SequenceMatcher(None, old[start:a], new[start:b])
-    for tag, i, j, k, end in matcher.get_opcodes():
+    for tag, i1, i2, k1, k2 in SequenceMatcher(None, a[start:i], b[start:k]).get_opcodes():
         if tag != "equal":
-            yield start + i, start + j, start + k, start + end
+            yield start + i1, start + i2, start + k1, start + k2
 
 
-def _infer(trail: Trail) -> Trail:
-    if not trail or trail[0].confidence == "inferred":
-        return trail
-    return (replace(trail[0], confidence="inferred"), *trail[1:])
+def hunks(old: list[bytes], new: list[bytes]) -> list[Hunk]:
+    a, b = [key(line) for line in old], [key(line) for line in new]
+    found = []
+    ranges = [*differences(a, b), (len(a), len(a), len(b), len(b))]
+    low = 0
+    for (i, j, k, end), (_, _, high, _) in zip(ranges, ranges[1:]):
+        # New lines that repeat what is next to them can lie higher or lower with the same result.
+        if i == j:
+            by = _settled(new, b, k, end, low, high)
+            i = j = i + by
+            k, end = k + by, end + by
+        elif k == end:
+            by = _settled(old, a, i, j, i - (k - low), j + high - end)
+            i, j = i + by, j + by
+            k = end = k + by
+        low = end
+        found.append((i, old[i:j], k, new[k:end]))
+    return found
 
 
-def _rename(a: bytes, b: bytes) -> tuple[bytes, bytes] | None:
-    if a.startswith(b"\x03") or b.startswith(b"\x03"):
-        return None
-    left, right = _PART.findall(a), _PART.findall(b)
-    if len(left) != len(right):
-        return None
-    changed = {(x, y) for x, y in zip(left, right) if x != y}
-    if len(changed) == 1:
-        x, y = changed.pop()
-        if x.startswith(b"\x01") and y.startswith(b"\x01"):
-            return x, y
-    return None
+def _settled(text: list[bytes], keys: Sequence[int], start: int, end: int, low: int, high: int) -> int:
+    up, down = slack(keys, start, end, low, high)
+    if not up and not down:
+        return 0
+    return min(range(down, -up - 1, -1), key=lambda by: _cost(text, start + by) + _cost(text, end + by))
 
 
-def _reflow(before: Page, new: Keys, i: int, j: int, k: int, end: int) -> Iterator[tuple[int, Trail]]:
-    """A line may use parts of several old lines. Require the same token stream."""
-    if not (i < j and k < end) or b"".join(before.keys[i:j]) != b"".join(new[k:end]):
-        return
-    offset = 0
-    for pos in range(k, end):
-        left = len(new[pos])
-        sources: list[Trail] = []
-        while left:
-            take = min(left, len(before.keys[i]) - offset)
-            if take and before.trails[i] not in sources:
-                sources.append(before.trails[i])
-            left -= take
-            offset += take
-            if offset == len(before.keys[i]):
-                i += 1
-                offset = 0
-        if sources:
-            yield pos, _infer(sources[0]) if len(sources) == 1 else ()
+def slack(keys: Sequence[int], start: int, end: int, low: int, high: int) -> tuple[int, int]:
+    """How far up and down a group of lines can move without a difference in the text."""
+    up = down = 0
+    while start - up > low and keys[start - up - 1] == keys[end - up - 1]:
+        up += 1
+    while end + down < high and keys[start + down] == keys[end + down]:
+        down += 1
+    return up, down
 
 
-def _blocks(source: Page, new: Keys, positions: set[int], wanted: set[bytes]) -> Iterator[tuple[int, Trail]]:
-    """Find runs, including copies. Tied sources with different histories are unknown."""
-    starts: dict[bytes, list[int]] = defaultdict(list)
-    for i, value in enumerate(source.keys):
-        if value and value in wanted:
-            starts[value].append(i)
-    for pos in positions:
-        matches = starts.get(new[pos], ())
-        if len(matches) > 64:
+def _cost(text: list[bytes], at: int) -> int:
+    """How unlikely it is that something begins at this line, and that something else ends before it."""
+    below = next((line for line in text[at : at + 20] if line.strip()), b"")
+    above = next((line for line in reversed(text[max(0, at - 20) : at]) if line.strip()), b"")
+    is_apart = at == 0 or at >= len(text) or not text[at - 1].strip()
+    cost = indent(below) + (0 if is_apart else 1 if not text[at].strip() else 2)
+    if _BELONGS_ABOVE.match(below):
+        cost += 40
+    elif not is_apart and indent(below) > indent(above):
+        cost += 20
+    return cost
+
+
+# What became of the ones that went
+
+
+def _is_word(token: bytes) -> bool:
+    return token.isalnum() or token[0] > 127 or token[0] in b"_$" or len(token) > 1
+
+
+def _tokens(line: bytes) -> list[bytes]:
+    return [b'"' if token in (b"'", b"`") else token for token in _TOKEN.findall(line)]
+
+
+def _plain(group: list[list[bytes]], *, is_wrapped: bool) -> list[bytes]:
+    """Without what a formatter puts in or takes out: a comma before a bracket that closes, a semicolon,
+    and round brackets where a line was wrapped."""
+    found: list[bytes] = []
+    for token in chain.from_iterable(group):
+        if token in (b")", b"]", b"}") and found and found[-1] == b",":
+            found.pop()
+        if token != b";" and not (is_wrapped and token in (b"(", b")")):
+            found.append(token)
+    return found
+
+
+def _says_the_same(old: list[list[bytes]], new: list[list[bytes]]) -> bool:
+    if _plain(old, is_wrapped=False) == _plain(new, is_wrapped=False):
+        return True
+    return len(old) != len(new) and _plain(old, is_wrapped=True) == _plain(new, is_wrapped=True)
+
+
+def _sources(old: list[list[bytes]], new: list[list[bytes]]) -> list[int]:
+    """For each new line the old one that most of its words come from. Both have the same words."""
+    words = iter([i for i, line in enumerate(old) for token in line if _is_word(token)])
+    found = []
+    for line in new:
+        took = [i for token in line if _is_word(token) and (i := next(words, None)) is not None]
+        found.append(max(took, key=took.count) if took else found[-1] if found else 0)
+    return found
+
+
+def _parts(old: list[list[bytes]], new: list[list[bytes]], shared: Counter[tuple[int, int]]) -> list[tuple[int, ...]]:
+    """Lines of both sides that belong together because of the words in them: where they begin, where they
+    end, and where the next ones begin."""
+    a = [(token, i) for i, line in enumerate(old) for token in line if _is_word(token)]
+    b = [(token, k) for k, line in enumerate(new) for token in line if _is_word(token)]
+    if not a or not b or len(a) * len(b) > _MOST_PAIRS:
+        return []
+    of_old, of_new = Counter(i for _, i in a), Counter(k for _, k in b)
+    matcher = SequenceMatcher(None, [token for token, _ in a], [token for token, _ in b], len(a) > 2000)
+    for x, y, size in matcher.get_matching_blocks():
+        shared.update((a[x + d][1], b[y + d][1]) for d in range(size))
+    parts: list[list[int]] = []
+    for (i, k), count in sorted(shared.items()):
+        if 2 * count < min(of_old[i], of_new[k]):
             continue
-        best = 1
-        trail: Trail = ()
-        for start in matches:
-            score = 1
-            for direction in (-1, 1):
-                a, b = start + direction, pos + direction
-                while 0 <= a < len(source.keys) and b in positions and source.keys[a] == new[b]:
-                    if len(new[b]) >= 9:
-                        score += 1
-                    a += direction
-                    b += direction
-                    if abs(b - pos) >= 8:
-                        break
-            if score > best:
-                best, trail = score, source.trails[start]
-            elif score == best and trail != source.trails[start]:
-                trail = ()
-        if best > 1:
-            yield pos, _infer(trail)
-
-
-def changed(before: Page, new: Keys, reason: Origin, sources: Iterable[Page] = ()) -> Page:
-    if new == before.keys:
-        return before
-    edits = list(differences(before.keys, new))
-    trails: list[Trail] = []
-    removed: dict[bytes, list[Trail]] = defaultdict(list)
-    pairs: dict[int, int] = {}
-    added: set[int] = set()
-    last = 0
-    for i, j, k, end in edits:
-        trails.extend(before.trails[last:i])
-        trails.extend([(reason,)] * (end - k))
-        added.update(range(k, end))
-        for pos in range(i, j):
-            removed[before.keys[pos]].append(before.trails[pos])
-        if j - i == end - k:
-            pairs.update(zip(range(k, end), range(i, j)))
-        last = j
-    trails.extend(before.trails[last:])
-    for i, j, k, end in edits:
-        for pos, trail in _reflow(before, new, i, j, k, end):
-            trails[pos] = trail
-            added.discard(pos)
-
-    renames = {p: _rename(before.keys[q], new[p]) for p, q in pairs.items() if p in added}
-    counts = Counter(renames.values())
-    for p in tuple(added):
-        if old := removed.get(new[p]):
-            trails[p] = _infer(old[0]) if len(old) == 1 else ()
-        elif (pair := renames.get(p)) and counts[pair] >= 2:
-            trails[p] = _infer(before.trails[pairs[p]])
+        if parts and (i <= parts[-1][1] or k <= parts[-1][3]):
+            parts[-1][1], parts[-1][3] = max(i, parts[-1][1]), max(k, parts[-1][3])
         else:
+            parts.append([i, i, k, k])
+    ends = [*((part[0], part[2]) for part in parts[1:]), (len(old), len(new))]
+    return [(i, j + 1, k, end + 1, *after) for (i, j, k, end), after in zip(parts, ends)]
+
+
+def match(changes: Sequence[tuple[object, Hunk]]) -> list[list[Link | None]]:
+    """For each new line in each hunk, the one it was before. It says the same after a formatter, and after
+    a name was changed everywhere in the file. The first of each pair names the file."""
+    found: list[list[Link | None]] = []
+    words: dict[object, tuple[set[bytes], set[bytes]]] = defaultdict(lambda: (set(), set()))
+    names: Counter[tuple[bytes, bytes]] = Counter()
+    renamed = []
+    for at, (file, (_, went, _, came)) in enumerate(changes):
+        links: list[Link | None] = [None] * len(came)
+        found.append(links)
+        old, new = [_tokens(line) for line in went], [_tokens(line) for line in came]
+        words[file][0].update(*old)
+        words[file][1].update(*new)
+        if not old or not new:
             continue
-        added.remove(p)
+        shared: Counter[tuple[int, int]] = Counter()
+        whole = _says_the_same(old, new)
+        parts = [(0, len(old), 0, len(new), len(old), len(new))] if whole else _parts(old, new, shared)
+        for i, j, k, end, after, then in parts:
+            for a, b in ((after, then), (j, end)):
+                if whole or _says_the_same(old[i:a], new[k:b]):
+                    links[k:b] = [(i + source, True) for source in _sources(old[i:a], new[k:b])]
+                    break
+            else:
+                left, right = _plain(old[i:j], is_wrapped=False), _plain(new[k:end], is_wrapped=False)
+                pairs = {(x, y) for x, y in zip(left, right) if x != y}
+                if len(left) == len(right) and all(_is_name(x) and _is_name(y) for x, y in pairs):
+                    names.update(pairs)
+                    renamed.append((file, pairs, links, i, k, end, _sources(old[i:j], new[k:end])))
+        best: dict[int, tuple[int, int]] = {}
+        for (i, k), count in shared.items():
+            size = sum(map(_is_word, old[i])) + sum(map(_is_word, new[k]))
+            if links[k] is None and 4 * count >= size and count > best.get(k, (0, 0))[0]:
+                best[k] = count, i
+        for k, (_, i) in best.items():
+            links[k] = i, False
+    for file, pairs, links, i, k, end, sources in renamed:
+        old_words, new_words = words[file]
+        if all(names[x, y] > 1 and x not in new_words and y not in old_words for x, y in pairs):
+            links[k:end] = [(i + source, True) for source in sources]
+    return found
 
-    if added:
-        copies: dict[int, Trail] = {}
-        if len(added) > 1:
-            wanted = {new[p] for p in added if len(new[p]) >= 9}
-            for source in (before, *sources):
-                if not source.vocabulary.isdisjoint(wanted):
-                    for p, trail in _blocks(source, new, added, wanted):
-                        copies[p] = trail if copies.get(p, trail) == trail else ()
-        for p in added:
-            if p in copies:
-                trails[p] = copies[p]
-            elif p in pairs:
-                prior = pairs[p]
-                # An isolated edit with unchanged words has a useful predecessor.
-                common = set(_PART.findall(before.keys[prior])) & set(_PART.findall(new[p]))
-                if any(t.startswith(b"\x01") for t in common):
-                    trails[p] = (reason, *_infer(before.trails[prior]))
-    return Page(new, tuple(trails))
+
+def _is_name(token: bytes) -> bool:
+    return _is_word(token) and not token[:1].isdigit()
 
 
-def update(files: dict[str, Page], changes: dict[str, Keys], reason: Origin) -> None:
-    """Match against the whole preimage, even when the source file was deleted first."""
-    gone = [files[path] for path, new in changes.items() if not new and path in files]
-    moved: dict[bytes, Trail] = {}
-    if len(changes) > 1:
-        for path, new in changes.items():
-            if (old := files.get(path)) and old.keys != new:
-                left = old.vocabulary.difference(new)
-                for value, trail in zip(old.keys, old.trails):
-                    if value in left and len(value) >= 9:
-                        moved[value] = () if value in moved else trail
+type Run = tuple[list[int], list[int]]
 
-    results: dict[str, Page] = {}
-    for path, new in changes.items():
-        before = files.get(path, Page())
-        if new and not before.keys:
-            # A rename may also change some lines.
-            candidates = [old for old in gone if old.keys == new or
-                          len(old.vocabulary.intersection(new) - {b""}) >= max(2, len(new) / 2)]
-            if len(candidates) == 1:
-                before = candidates[0]
-        sources = (old for name, old in files.items() if path != name and old is not before)
-        page = changed(before, new, reason, sources)
-        if moved and page is not before:
-            page = Page(new, tuple(
-                _infer(moved[value]) if value in moved and trail and trail[0] is reason else trail
-                for value, trail in zip(new, page.trails)
-            ))
-        results[path] = page
-    files.update(results)
+
+def again(gone: Sequence[Run], fresh: Sequence[Run], least: int) -> Iterator[tuple[int, int, int, list[tuple[int, int]]]]:
+    """Blocks of the first that turn up in the second. Each run is the keys of its lines and how telling they
+    are. Gives the run, the line, the length, and all the places it can have come from."""
+    places: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    for g, (keys, _) in enumerate(gone):
+        for j, value in enumerate(keys):
+            if value:
+                places[value].append((g, j))
+    for f, (keys, weights) in enumerate(fresh):
+        i = 0
+        while i < len(keys):
+            most, size, best = 0, 0, []
+            for g, j in places.get(keys[i], ())[:64]:
+                source, length, weight = gone[g][0], 0, 0
+                while i + length < len(keys) and j + length < len(source) and keys[i + length] == source[j + length]:
+                    weight += weights[i + length]
+                    length += 1
+                if weight > most:
+                    most, size, best = weight, length, []
+                if weight == most:
+                    best.append((g, j))
+                    size = min(size, length)
+            if most >= least:
+                yield f, i, size, best
+                i += size
+            else:
+                i += 1

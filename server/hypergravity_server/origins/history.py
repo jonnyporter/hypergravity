@@ -1,183 +1,787 @@
-"""Read local objects in parent order. Only live branch tips need a full file map."""
+"""Follows every line of a project through its Git history, and joins what was written down with it.
+
+Git says which lines are new in a commit. The journal says who wrote those. What neither of them explains
+stays with the commit, and what can't be told apart is unknown.
+"""
 
 from __future__ import annotations
 
 import os
 import re
 import subprocess
+import tempfile
+import time
 from collections import Counter, defaultdict
-from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
+from typing import Any
 
-from .journal import Note, replay
-from .lines import Keys, Origin, Page, changed, key, update
+from .journal import FOUND, Edit, Journal, Patch, by_path, short
+from .lines import Hunk, again, differences, hunks, key, lines, match, slack, telling
+
+# An edit in the journal, the commit that brought it, and whether that was seen all the way. Without an edit it is
+# the commit itself. The line may also be known again only by what it says.
+type Entry = tuple[int, str, bool]
+# Why a line is there, the newest reason first. Nothing when nobody can say it.
+type Trail = tuple[Entry, ...]
+
+UNKNOWN: Trail = ()
+# Changed in the folder, by no step and in no commit yet.
+BY_HAND: Entry = (-1, "", True)
+_AWAY = -(1 << 40)
+_REVERTS = re.compile(r"This reverts commit ([0-9a-f]{40,64})")
+_PICKED = re.compile(r"\(cherry picked from commit ([0-9a-f]{7,64})\)")
+_CHAIN = 3000
+
+
+@dataclass(slots=True)
+class Page:
+    """One version of a file. `keys` and `trails` have an entry for each line."""
+
+    oid: str = ""
+    trails: list[Trail] = field(default_factory=list)
+    keys: list[int] | None = field(default_factory=list)
+    id: int = 0
+    is_read: bool = True
+
 
 type Tree = dict[str, Page]
-_GIT = ["git", "--no-lazy-fetch", "--no-replace-objects", "-c", "core.fsmonitor=false"]
-_FORMAT = "%x00%H%x00%P%x00%an%x00%aI%x00%B"
-_PR = re.compile(r"(?:Merge pull request #|\(#)(\d+)\b")
-_REVERT = re.compile(r"^This reverts commit ([0-9a-f]{40,64})[.,]", re.M)
-_PICK = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40,64})\)$", re.M)
 
 
 @dataclass(slots=True)
 class Commit:
     oid: str
     parents: list[str]
-    reason: Origin
-    patches: dict[str, bytes | None]
-    reverts: str | None
+    author: str
+    date: str
+    at: int
+    text: str
 
 
-def _commits(data: bytes) -> Iterator[Commit]:
-    # With -z the empty field between commits cannot be mistaken for a path or a subject.
-    fields = iter(data.split(b"\0"))
-    next(fields)
-    for sha in fields:
-        if not sha:
-            break
-        oid = sha.decode()
-        parents = next(fields).decode().split()
-        author = next(fields).decode(errors="replace")
-        date = next(fields).decode()
-        text = next(fields).decode(errors="replace").rstrip()
-        pr = _PR.search(text)
-        reason = Origin("git", text, None, date, oid, author=author, pull_request=int(pr[1]) if pr else None)
-        revert = _REVERT.search(text)
-        blobs: dict[str, bytes | None] = {}
-        for record in fields:
-            if not record:
+@dataclass(slots=True)
+class File:
+    path: str | None
+    source: str | None
+    oid: str
+    hunks: list[Hunk] | None
+
+
+@dataclass(slots=True)
+class Change:
+    """A file that differs from all parents of a commit."""
+
+    path: str
+    oid: str
+    sides: list[tuple[str, Page, list[Hunk]]]
+    keys: list[int] = field(default_factory=list)
+    trails: list[Any] = field(default_factory=list)
+    # The lines that no parent has.
+    fresh: dict[int, bytes] = field(default_factory=dict)
+    linked: dict[int, tuple[Trail, bool]] = field(default_factory=dict)
+    doubtful: set[int] = field(default_factory=set)
+    text: list[bytes] | None = None
+
+
+# Git
+
+
+def git(folder: str | Path, *args: str, given: bytes | None = None) -> bytes | None:
+    done = subprocess.run(
+        ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", *args], cwd=folder, input=given or b"",
+        capture_output=True, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"},
+    )  # fmt: skip
+    return done.stdout if done.returncode == 0 else None
+
+
+def head_of(folder: str | Path) -> str:
+    return (git(folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}") or b"").decode().strip()
+
+
+def commits(folder: str | Path, *which: str) -> list[Commit]:
+    told = git(folder, "log", "-z", "--ignore-missing", "--no-show-signature", "--format=%H%x00%P%x00%an%x00%aI%x00%ct%x00%B", *which, "--")
+    fields = [part.decode(errors="replace") for part in (told or b"").split(b"\0")]
+    return [
+        Commit(oid, parents.split(), author, date, int(at), text.strip())
+        for oid, parents, author, date, at, text in zip(*(iter(fields),) * 6, strict=False)
+    ]
+
+
+def _changes(folder: str | Path, pairs: list[tuple[str, str | None]]) -> Iterator[list[File]]:
+    """What is different in each commit from a parent. Git does all of them in one go."""
+    mark = f"={os.urandom(16).hex()}\n"
+    with tempfile.TemporaryFile() as given:
+        given.write("".join(f"{commit} {parent}\n{mark}" if parent else f"{commit}\n{mark}" for commit, parent in pairs).encode())
+        given.seek(0)
+        process = subprocess.Popen(
+            ["git", "--no-replace-objects", "diff-tree", "--stdin", "--root", "--always", "-r", "-z", "--raw", "-p", "-U0", "-w",
+             "-M", "--no-abbrev", "--full-index", "--inter-hunk-context=0", "--no-ext-diff", "--no-textconv", "--no-color"],
+            cwd=folder, stdin=given, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+        assert process.stdout
+        end, held, seen = mark.encode(), bytearray(), 0
+        with process:
+            while chunk := process.stdout.read(1 << 20):
+                held += chunk
+                while (at := held.find(end, max(0, seen - len(end)))) >= 0:
+                    yield _files(bytes(held[:at]))
+                    del held[: at + len(end)]
+                    seen = 0
+                seen = len(held)
+
+
+def _files(told: bytes) -> list[File]:
+    at = told.find(b"\0") + 1
+    entries = []
+    while told[at : at + 1] == b":":
+        about = told[at + 1 : (at := told.index(b"\0", at) + 1) - 1].split(b" ")
+        path = os.fsdecode(told[at : (at := told.index(b"\0", at) + 1) - 1])
+        source = path
+        if about[4][:1] in (b"R", b"C"):
+            path = os.fsdecode(told[at : (at := told.index(b"\0", at) + 1) - 1])
+        entries.append((about, source, path))
+    patches = _patches(told[at:])
+    files = []
+    for (old_mode, new_mode, old, new, _), source, path in entries:
+        was, is_ = old_mode.startswith(b"100"), new_mode.startswith(b"100")
+        found = patches.get((old, new), [])
+        files.append(File(path if is_ else None, source if was else None, new.decode(), found))
+        if not is_ and path != source:
+            files.append(File(None, path, "", None))
+    return files
+
+
+_HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _patches(told: bytes) -> dict[tuple[bytes, bytes], list[Hunk] | None]:
+    """The hunks for each pair of versions. A binary file has none that can be read."""
+    text = told.split(b"\n")
+    found: dict[tuple[bytes, bytes], list[Hunk] | None] = {}
+    current: list[Hunk] = []
+    pair = (b"", b"")
+    at = 0
+    while at < len(text):
+        line = text[at]
+        at += 1
+        if line.startswith(b"index "):
+            old, _, new = line[6:].split(b" ")[0].partition(b"..")
+            pair = old, new
+            found[pair] = current = []
+        elif line.startswith(b"Binary files "):
+            found[pair] = None
+        elif hunk := _HUNK.match(line):
+            i, count, k, size = int(hunk[1]), int(hunk[2] or 1), int(hunk[3]), int(hunk[4] or 1)
+            went = [line[1:] for line in text[at : at + count]]
+            at += count + (text[at + count].startswith(b"\\"))
+            came = [line[1:] for line in text[at : at + size]]
+            at += size + (at + size < len(text) and text[at + size].startswith(b"\\"))
+            current.append((i - bool(count), went, k - bool(size), came))
+    return found
+
+
+# Reading
+
+
+class Index:
+    """The edits of the journal, by where they were and by what came of them."""
+
+    def __init__(self, journal: Journal) -> None:
+        self.journal = journal
+        self.by_path: dict[str, list[Edit]] = {}
+        self.by_after: dict[bytes, list[Edit]] = defaultdict(list)
+        self.by_id: dict[int, Edit] = {}
+        self._patches: dict[int, Patch] = {}
+        self.add(journal.edits())
+
+    def add(self, edits: Iterable[Edit]) -> None:
+        for path, some in by_path(edits).items():
+            self.by_path.setdefault(path, []).extend(some)
+            for edit in some:
+                self.by_after[edit.after].append(edit)
+                self.by_id[edit.id] = edit
+
+    def patch(self, edit: Edit) -> Patch:
+        if edit.id not in self._patches:
+            self._patches[edit.id] = self.journal.patch(edit.id)
+        return self._patches[edit.id]
+
+    def before(self, edit: Edit) -> Edit | None:
+        """The one that left the file as this one found it."""
+        found = [other for other in self.by_after.get(edit.before, ()) if other.path == edit.path and other.id < edit.id]
+        return found[-1] if found else None
+
+
+# For a line in some state of a file: the edits that wrote it, the newest first. If it was there before them, a
+# negative number at the end says where, counted from -1.
+type Claim = tuple[int, ...]
+
+
+class Reader:
+    def __init__(self, journal: Journal, folder: str | Path, index: Index, texts: dict[bytes, list[bytes]]) -> None:
+        self._journal = journal
+        self._folder = folder
+        self._index = index
+        # The last states of files that are being worked on, as long as they are in memory.
+        self._texts = texts
+        self._wanted = {edit.before for edits in index.by_path.values() for edit in edits}
+        self._versions: dict[tuple[str, bytes], Page] = {}
+        # In which file a line was last written, for finding copies. Without it, Git searches.
+        self._where: dict[int, str] | None = None
+        self._renamed: dict[str, str] = {}
+        self._removed: dict[str, dict[str, list[tuple[int, Trail]]]] = {}
+        self._aliases: dict[str, set[str]] = defaultdict(set)
+        self._searches = 0
+        self._tip = ""
+        self._is_alone = False
+
+    # All commits
+
+    def read(self) -> None:
+        head = head_of(self._folder)
+        known = set(self._journal.trees())
+        if not head or head in known:
+            return
+        began = int(time.time())
+        order = ("--reverse", "--date-order", head)
+        todo = commits(self._folder, *order, *(f"^{tip}" for tip in known))
+        inside = {commit.oid for commit in todo}
+        outside = {oid for commit in todo for oid in commit.parents} - inside
+        undone = {oid for commit in todo for oid in _REVERTS.findall(commit.text)}
+        if not todo or not outside <= known or not outside or undone - inside:
+            todo, outside, self._where = commits(self._folder, *order), set(), {}
+            undone = {oid for commit in todo for oid in _REVERTS.findall(commit.text)}
+        self._removed = {oid: {} for oid in undone}
+        self._find_aliases(todo)
+        trees: dict[str, Tree] = {oid: self.stored(oid) for oid in outside}
+        children = Counter(oid for commit in todo for oid in commit.parents)
+        shallow = self._shallow()
+        told = _changes(self._folder, [(commit.oid, parent) for commit in todo for parent in commit.parents or [None]])
+        for commit in todo:
+            sides = [(trees[oid] if oid else {}, next(told)) for oid in commit.parents or [None]]
+            trees[commit.oid] = self._advance(commit, sides, is_cut_off=commit.oid in shallow)
+            for oid in commit.parents:
+                children[oid] -= 1
+                if not children[oid]:
+                    del trees[oid]
+        tree = trees[head]
+        self._journal.keep(
+            head, {path: page.id for path, page in tree.items() if page.id},
+            {path: _written(page) for path, page in tree.items() if not page.id}, began,
+        )  # fmt: skip
+
+    def stored(self, commit: str) -> Tree:
+        return {path: Page(id=id, is_read=False) for path, id in self._journal.tree(commit).items()}
+
+    def _shallow(self) -> set[str]:
+        """Where a history that was fetched in part begins. What is there came from before."""
+        place = (git(self._folder, "rev-parse", "--path-format=absolute", "--git-path", "shallow") or b"").decode().strip()
+        try:
+            return set(Path(place).read_text().split()) if place else set()
+        except OSError:
+            return set()
+
+    def _find_aliases(self, todo: list[Commit]) -> None:
+        """A commit that was picked or rebased has another name, but the same author, date and text."""
+        landed = {edit.landed for edit in self._index.by_id.values() if edit.landed}
+        for commit in todo:
+            self._aliases[commit.oid].update(_PICKED.findall(commit.text))
+        if elsewhere := [oid for oid in landed if not any(commit.oid.startswith(oid) for commit in todo)]:
+            same: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+            for commit in commits(self._folder, "--no-walk", *elsewhere):
+                same[commit.author, commit.date, commit.text].append(commit.oid)
+            for commit in todo:
+                self._aliases[commit.oid].update(same.get((commit.author, commit.date, commit.text), ()))
+
+    def _lands(self, edit: Edit, commit: Commit | None) -> bool:
+        landed = edit.landed
+        if not landed or commit is None:
+            return False
+        return any(oid.startswith(landed) or landed.startswith(oid) for oid in (commit.oid, *self._aliases[commit.oid]))
+
+    def ready(self, pages: Iterable[Page]) -> None:
+        """Loads pages that are kept, and the text of their lines from Git."""
+        todo = [page for page in pages if not page.is_read or page.keys is None]
+        for page in todo:
+            if not page.is_read:
+                _read_into(page, self._journal.page(page.id))
+        for page, text in zip(todo, self.texts_of([page.oid for page in todo])):
+            page.keys = [key(line) for line in text]
+            if len(page.keys) != len(page.trails):
+                page.trails = [UNKNOWN] * len(page.keys)
+
+    def texts_of(self, oids: list[str]) -> list[list[bytes]]:
+        if not oids:
+            return []
+        told = git(self._folder, "cat-file", "--batch", given="".join(f"{oid}\n" for oid in oids).encode()) or b""
+        found, at = [], 0
+        for _ in oids:
+            end = told.find(b"\n", at)
+            about = told[at:end].split(b" ")
+            at = end + 1
+            if len(about) != 3:
+                found.append([])
+                continue
+            found.append(lines(told[at : at + int(about[2])]))
+            at += int(about[2]) + 1
+        return found
+
+    def _advance(self, commit: Commit, sides: list[tuple[Tree, list[File]]], *, is_cut_off: bool) -> Tree:
+        (first, files), *others = sides
+        others_by_path = [(parent, {file.path: file for file in told if file.path}) for parent, told in others]
+        tree = dict(first)
+        changes: list[Change] = []
+        went: list[tuple[str, Page, list[Hunk]]] = []
+        for file in files:
+            before = first.get(file.source) if file.source else None
+            if file.source and file.source != file.path:
+                tree.pop(file.source, None)
+                if file.path:
+                    self._renamed[file.source] = file.path
+                elif before and file.hunks:
+                    went.append((file.source, before, file.hunks))
+            if not file.path:
+                continue
+            tree.pop(file.path, None)
+            same = next((parent for parent, by in others_by_path if file.path not in by), None)
+            if same is not None:
+                if file.path in same:
+                    tree[file.path] = same[file.path]
+                continue
+            if file.hunks is None:
+                tree[file.path] = Page(file.oid)
+                continue
+            change = Change(file.path, file.oid, [(file.source or file.path, before or Page(), file.hunks)])
+            for parent, by in others_by_path:
+                other = by[file.path]
+                if other.hunks is not None:
+                    change.sides.append((other.source or file.path, parent.get(other.source or "") or Page(), other.hunks))
+            changes.append(change)
+        self.ready([page for change in changes for _, page, _ in change.sides] + [page for _, page, _ in went])
+        self._tip = commit.parents[0] if commit.parents else ""
+        if commit.oid in self._removed:
+            self._removed[commit.oid] = self._take_note_of_removed(files, first)
+        self.build(changes, went, first, commit, UNKNOWN if is_cut_off else ((0, commit.oid, True),))
+        for change in changes:
+            tree[change.path] = page = Page(change.oid, change.trails, change.keys)
+            if (state := short(change.oid)) in self._wanted:
+                self._versions[change.path, state] = page
+        return tree
+
+    def _take_note_of_removed(self, files: list[File], tree: Tree) -> dict[str, list[tuple[int, Trail]]]:
+        """For the time when this commit is reverted."""
+        found = {}
+        for file in files:
+            page = tree.get(file.source or "")
+            if page and file.hunks:
+                self.ready([page])
+                found[file.path or file.source or ""] = [
+                    (key(line), trail) for i, went, _, _ in file.hunks for line, trail in zip(went, page.trails[i : i + len(went)])]  # fmt: skip
+        return found
+
+    # One commit, or the open changes in a folder
+
+    def build(
+        self, changes: list[Change], went: list[tuple[str, Page, list[Hunk]]], tree: Tree, commit: Commit | None, mine: Trail
+    ) -> None:
+        """Finds the trail of each line. `mine` is for the ones that nobody else explains."""
+        for change in changes:
+            _lay_out(change)
+        self._link(changes)
+        born: dict[int, list[int]] = {}
+        for number, change in enumerate(changes):
+            claims = self._claims(change, commit)
+            born[number] = fresh = []
+            for n in change.fresh:
+                trail, is_new = _explained(change.linked.get(n), claims.get(n), commit, mine)
+                change.trails[n] = trail
+                if is_new:
+                    fresh.append(n)
+        gone = self._gone(changes, went)
+        if commit is not None:
+            for oid in _REVERTS.findall(commit.text):
+                self._restore(changes, self._removed.get(oid, {}))
+        if len(changes[0].sides if changes else ()) < 2:
+            self._follow_moves(changes, gone)
+            for number, change in enumerate(changes):
+                self._follow_copies(change, born[number], tree)
+        for number, change in enumerate(changes):
+            for n in change.doubtful:
+                change.trails[n] = UNKNOWN
+            if self._where is not None:
+                self._where.update({change.keys[n]: change.path for n in born[number] if telling(change.fresh[n]) > 1})
+
+    def _link(self, changes: list[Change]) -> None:
+        places = [(change, page, hunk, (change.path, side)) for change in changes
+                  for side, (_, page, all_hunks) in enumerate(change.sides) for hunk in all_hunks]  # fmt: skip
+        for (change, page, (i, _, k, _), _), links in zip(places, match([(file, hunk) for _, _, hunk, file in places])):
+            for d, link in enumerate(links):
+                if link is None or k + d not in change.fresh or i + link[0] >= len(page.trails):
+                    continue
+                known = change.linked.get(k + d)
+                if known is None or (link[1] and not known[1]):
+                    change.linked[k + d] = page.trails[i + link[0]], link[1]
+
+    def _gone(self, changes: list[Change], went: list[tuple[str, Page, list[Hunk]]]) -> list[tuple[list[bytes], list[Trail]]]:
+        found = []
+        for _, page, all_hunks in [*went, *(change.sides[0] for change in changes)]:
+            for i, removed, _, _ in all_hunks:
+                if removed and i + len(removed) <= len(page.trails):
+                    found.append((removed, page.trails[i : i + len(removed)]))
+        return found
+
+    def _restore(self, changes: list[Change], removed: dict[str, list[tuple[int, Trail]]]) -> None:
+        for change in changes:
+            old = removed.get(change.path) or removed.get(change.sides[0][0]) or []
+            fresh = list(change.fresh)
+            for i, k in _pairs([value for value, _ in old], [change.keys[n] for n in fresh]):
+                change.trails[fresh[k]] = _by_content(old[i][1])
+                change.linked[fresh[k]] = old[i][1], True
+
+    def _follow_moves(self, changes: list[Change], gone: list[tuple[list[bytes], list[Trail]]]) -> None:
+        """Lines that went at one place and came at another."""
+        fresh = [(change, run) for change in changes
+                 for run in _runs([n for n in change.fresh if not (n in change.linked and change.linked[n][1])])]  # fmt: skip
+        if not gone or not fresh:
+            return
+        old = [([key(line) for line in text], [telling(line) for line in text]) for text, _ in gone]
+        new = [([change.keys[n] for n in run], [telling(change.fresh[n]) for n in run]) for change, run in fresh]
+        anchors: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
+        for f, i, size, places in again(old, new, 2):
+            change, run = fresh[f]
+            for d in range(size):
+                trails = {gone[g][1][j + d] for g, j in places}
+                change.trails[run[i + d]] = _by_content(trails.pop()) if len(trails) == 1 else UNKNOWN
+                change.linked[run[i + d]] = change.trails[run[i + d]], True
+            if len(places) == 1:
+                anchors[f, places[0][0]].append((i, places[0][1], size))
+        # What lies between lines that moved together was changed on the way.
+        gaps = []
+        for (f, g), found in anchors.items():
+            i = j = 0
+            for start, source, size in [*found, (len(new[f][0]), len(old[g][0]), 0)]:
+                if i < start and j < source:
+                    gaps.append(((f, g), (j, gone[g][0][j:source], i, [fresh[f][0].fresh[n] for n in fresh[f][1][i:start]])))
+                i, j = max(i, start + size), max(j, source + size)
+        for ((f, g), (j, _, i, _)), links in zip(gaps, match(gaps)):
+            change, run = fresh[f]
+            for d, link in enumerate(links):
+                n = run[i + d]
+                if link and not (n in change.linked and change.linked[n][1]):
+                    trail = gone[g][1][j + link[0]]
+                    change.trails[n] = _by_content(trail) if link[1] else change.trails[n][:1] + _by_content(trail)
+                    change.linked[n] = trail, link[1]
+        # The same line went and came, but there is too little in it to tell whether it is the same one.
+        lost = {value for keys, _ in old for value in keys}
+        for change, run in fresh:
+            for n in run:
+                if n not in change.linked and change.keys[n] in lost:
+                    change.trails[n] = UNKNOWN
+
+    def _follow_copies(self, change: Change, born: list[int], tree: Tree) -> None:
+        """A block that stands somewhere else too, and has enough in it to be known again."""
+        for run in _runs([n for n in born if not (n in change.linked and change.linked[n][1])]):
+            keys, weights = [change.keys[n] for n in run], [telling(change.fresh[n]) for n in run]
+            if sum(weights) < 8 or len(run) < 3:
+                continue
+            done = 0
+            for i in sorted(range(len(run)), key=lambda i: -weights[i])[:3] if self._where is None else range(len(run)):
+                if i < done or weights[i] < 2:
+                    continue
+                low, high, trails = self._copy_at(keys, weights, i, done, change.fresh[run[i]], tree)
+                if high:
+                    for d, trail in enumerate(trails):
+                        change.trails[run[low + d]] = change.trails[run[low + d]] + trail
+                    done = high
+
+    def _copy_at(self, keys: list[int], weights: list[int], i: int, least: int, line: bytes, tree: Tree) -> tuple[int, int, list[Trail]]:
+        for path in self._paths_with(keys[i], line):
+            page = tree.get(path)
+            if page is None:
+                continue
+            self.ready([page])
+            assert page.keys is not None
+            for j in [j for j, value in enumerate(page.keys) if value == keys[i]][:8] if keys[i] in page.keys else ():
+                up = down = 0
+                while i - up > least and j - up > 0 and keys[i - up - 1] == page.keys[j - up - 1]:
+                    up += 1
+                while i + down < len(keys) and j + down < len(page.keys) and keys[i + down] == page.keys[j + down]:
+                    down += 1
+                if sum(weights[i - up : i + down]) >= 8 and sum(map(bool, keys[i - up : i + down])) >= 3:
+                    return i - up, i + down, [_by_content(trail) for trail in page.trails[j - up : j + down]]
+        return 0, 0, []
+
+    def _paths_with(self, value: int, line: bytes) -> list[str]:
+        if self._where is not None:
+            path = self._where.get(value)
+            while path in self._renamed:
+                path = self._renamed.pop(path) if self._renamed[path] == path else self._renamed[path]
+            return [path] if path else []
+        if not self._tip or self._searches >= 12:
+            return []
+        self._searches += 1
+        told = git(self._folder, "grep", "-l", "-z", "-F", "-I", "-e", line.strip().decode(errors="surrogateescape"), self._tip, "--")
+        return [os.fsdecode(part.partition(b":")[2]) for part in (told or b"").split(b"\0")[:3] if part]
+
+    def open_changes(self, path: str, state: str, page: Page, text: list[bytes], head: str) -> Page:
+        """A file as it is in the folder now, on top of the last commit."""
+        old = self.texts_of([page.oid])[0] if page.oid else []
+        change = Change(path, state, [(path, page, hunks(old, text))], text=text)
+        merging = (git(self._folder, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") or b"").strip() if head else b""
+        # Without Git nobody knows what was there before the first step. In the middle of a merge, lines come from
+        # the other side too.
+        self._is_alone = not head
+        mine = UNKNOWN if merging or not (head or path in self._index.by_path) else (BY_HAND,)
+        self.build([change], [], self.stored(head) if head else {}, None, mine)
+        return Page(state, change.trails, change.keys)
+
+    # The journal
+
+    def _claims(self, change: Change, commit: Commit | None) -> dict[int, tuple[Trail, Trail | None, bool]]:
+        """For each new line the entries of the journal that explain it, what was before them, and whether
+        it came from another file."""
+        if not change.fresh or not self._index.by_id:
+            return {}
+        until = commit.at if commit else time.time()
+        state = short(change.oid)
+        names = {change.path, *(source for source, _, _ in change.sides)}
+        bases = {short(page.oid): page for _, page, _ in change.sides if page.oid}
+        # What was written after the commit can't be the reason for it, unless it was said to be in it.
+        exact = [edit for edit in self._index.by_after.get(state, ()) if edit.at <= until + 5 or self._lands(edit, commit)]
+        exact = [edit for edit in exact if edit.path in names] or (exact if len(change.keys) > 3 else [])
+        found: dict[int, tuple[Trail, Trail | None, bool]] = {}
+        if exact:
+            candidates = [(exact[-1], True)]
+        else:
+            last: dict[str, tuple[bool, Edit]] = {}
+            for edit in chain.from_iterable(self._index.by_path.get(name, ()) for name in names):
+                is_told = self._lands(edit, commit)
+                if is_told or (edit.at <= until and not last.get(edit.session, (False,))[0]):
+                    last[edit.session] = is_told, edit
+            candidates = [(edit, told) for told, edit in sorted(last.values(), key=lambda c: (-c[0], -c[1].id))[:6]]
+        for edit, is_told in candidates:
+            claims, keys, base, touches = self._compose(edit, bases)
+            pairs = [(n, n) for n in change.fresh] if exact else self._aligned(edit, keys, change)
+            pairs = [(m, n) for m, n in pairs if n in change.fresh and n not in found and m < len(claims)]
+            is_near = is_told or touches
+            if not is_near and sum(telling(change.fresh[n]) for m, n in pairs if claims[m][0] >= 0) < 4:
+                continue
+            for m, n in pairs:
+                claim = claims[m]
+                entries = tuple((id, commit.oid if commit else "", True) for id in claim if id >= 0)
+                older = None
+                if _AWAY < claim[-1] < 0:
+                    older = base.trails[-1 - claim[-1]] if base else UNKNOWN if self._is_alone else None
+                if entries or older is not None or claim[-1] == _AWAY:
+                    found[n] = entries, older, claim[-1] == _AWAY
+        return found
+
+    def _aligned(self, edit: Edit, keys: list[int], change: Change) -> Iterable[tuple[int, int]]:
+        """Which line of the state after an edit became which line of a file that is a little different."""
+        old = self._texts.get(edit.after)
+        if old is None or len(old) != len(keys):
+            return _pairs(keys, change.keys)
+        if change.text is None:
+            change.text = self.texts_of([change.oid])[0]
+        return _followed(old, change.text)
+
+    def _compose(self, edit: Edit, bases: dict[bytes, Page]) -> tuple[list[Claim], list[int], Page | None, bool]:
+        """Goes back to a version that Git has, and from there through all edits up to this one."""
+        chain = [edit]
+        while (state := chain[-1].before) not in bases and (chain[-1].path, state) not in self._versions and len(chain) < _CHAIN:
+            before = self._index.before(chain[-1])
+            if before is None:
                 break
-            _, mode, _, blob, _ = record.split()
-            path = os.fsdecode(next(fields))
-            blobs[path] = blob if mode.startswith(b"100") else None
-        patches: dict[str, bytes | None] = {}
-        if blobs:
-            # Pair Git's raw NUL-delimited paths with the patches in the same order.
-            parts = re.split(rb"^diff --git ", next(fields), flags=re.M)[1:]
-            for (path, blob), part in zip(blobs.items(), parts, strict=True):
-                index = re.search(rb"^index \w+\.\.(\w+)", part, re.M)
-                if blob and index and index[1] != blob:
-                    raise ValueError("Git patch and path disagree")
-                patches[path] = part if blob else None
-        yield Commit(oid, parents, reason, patches, revert[1] if revert else None)
+            chain.append(before)
+        base = bases.get(state) or self._versions.get((chain[-1].path, state))
+        count = self._index.patch(chain[-1]).before
+        if base is not None:
+            self.ready([base])
+        keys = list(base.keys or ()) if base else []
+        if len(keys) != count:
+            base, keys = None, [-1 - j for j in range(count)]
+        claims: list[Claim] = [(-1 - j,) for j in range(count)]
+        for one in reversed(chain):
+            claims, keys = self._applied(one, claims, keys)
+        return claims, keys, base, state in bases or not state
+
+    def _applied(self, edit: Edit, claims: list[Claim], keys: list[int]) -> tuple[list[Claim], list[int]]:
+        patch = self._index.patch(edit)
+        if edit.kind == FOUND:
+            # Only the keys of a file that somebody changed while nobody looked.
+            new: list[Claim] = [(edit.id,)] * len(patch.keys)
+            for i, k in _pairs(keys, patch.keys):
+                new[k] = claims[i]
+            for i, j, k, end in differences(keys, patch.keys):
+                if i < j:
+                    new[k:end] = [(_AWAY,)] * (end - k)
+            return new, patch.keys
+        after: list[Claim] = []
+        after_keys: list[int] = []
+        at = taken = 0
+        for start, went, links in patch.hunks:
+            after += claims[at:start]
+            after_keys += keys[at:start]
+            for link in links:
+                old = claims[(link >> 1) - 1] if link > 1 else ()
+                after.append(old if link and not link & 1 else (edit.id, *old))
+            after_keys += patch.keys[taken : taken + len(links)]
+            taken += len(links)
+            at = start + went
+        after += claims[at:]
+        after_keys += keys[at:]
+        for line, size, taker, place in patch.away:
+            source = self._index.by_id.get(taker)
+            before = self._index.before(source) if source else None
+            known = self._compose(before, {})[0] if before else []
+            for d in range(size):
+                claim = known[place + d] if place + d < len(known) else (_AWAY,)
+                after[line + d] = claim if claim[-1] >= 0 else (*(id for id in claim if id >= 0), _AWAY)
+        return after, after_keys
 
 
-def _log(project: Path, *revisions: str) -> list[Commit]:
-    result = subprocess.run(
-        [*_GIT, "log", "--reverse", "--topo-order", "-z", "--raw", "-p", "-U0", "--inter-hunk-context=0",
-         "--full-index", "--no-abbrev", "--no-renames",
-         "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature",
-         "--format=" + _FORMAT, *revisions, "--"],
-        cwd=project, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-    )
-    if result.returncode:
-        return []
-    return list(_commits(result.stdout))
+def _explained(
+    link: tuple[Trail, bool] | None, claim: tuple[Trail, Trail | None, bool] | None, commit: Commit | None, mine: Trail
+) -> tuple[Trail, bool]:
+    """The trail of a new line, and whether nothing before it is known."""
+    if link and link[1]:
+        return _by_content(link[0]), False
+    if claim:
+        entries, older, is_from_elsewhere = claim
+        if older is not None:
+            return entries + (older if entries else _by_content(older)), False
+        if entries:
+            return entries + (link[0] if link else ()), link is None and not is_from_elsewhere
+        if is_from_elsewhere:
+            return UNKNOWN, True
+    if link:
+        return mine and mine + link[0], False
+    return mine, True
 
 
-_HUNK = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
-
-
-def _patched(old: Keys, patch: bytes) -> Keys:
-    """Keep references to the unchanged lines. Read only the added lines of a unified diff."""
-    if b"\nBinary files " in patch:
-        return ()
-    result: list[bytes] = []
-    last = 0
-    in_hunk = False
-    for line in patch.split(b"\n"):
-        if match := _HUNK.match(line):
-            count = int(match[2] or b"1")
-            start = int(match[1]) - bool(count)
-            result.extend(old[last:start])
-            last = start + count
-            in_hunk = True
-        elif in_hunk and line.startswith(b"+"):
-            result.append(key(line[1:]))
-    result.extend(old[last:])
-    return tuple(result)
-
-
-def _picks(project: Path, commits: list[Commit], notes: dict[str, list[Note]]) -> None:
-    """A plain cherry-pick keeps the author, author date and message. Require the same paths too."""
-    missing = (notes.keys() - {commit.oid for commit in commits}) - {""}
-    if not missing:
+def _lay_out(change: Change) -> None:
+    """Puts together what the parents know of each line. What no parent has is new."""
+    laid = []
+    for _, page, all_hunks in change.sides:
+        keys: list[int] = []
+        trails: list[Trail | None] = []
+        fresh: dict[int, bytes] = {}
+        doubtful: set[int] = set()
+        at, old = 0, page.keys or []
+        for i, went, k, came in all_hunks:
+            keys += old[at:i]
+            trails += page.trails[at:i]
+            if len(keys) != k:
+                break  # Git counts other lines than we do, so nothing is known.
+            fresh.update(enumerate(came, k))
+            keys += [key(line) for line in came]
+            trails += [None] * len(came)
+            at = i + len(went)
+        else:
+            keys += old[at:]
+            trails += page.trails[at:]
+            for i, went, k, came in all_hunks:
+                doubtful |= _twins(page, keys, i, went, k, came)
+            laid.append((keys, trails, fresh, doubtful))
+    sizes = Counter(len(keys) for keys, _, _, _ in laid)
+    if not laid or len(sizes) > 1:
+        i, went, k, came = (change.sides[0][2] or [(0, [], 0, [])])[-1]
+        change.keys, change.trails = [0] * (k + len(came)), [UNKNOWN] * (k + len(came))
         return
-    ids = [oid for oid in missing if re.fullmatch("[0-9a-f]{40,64}", oid)]
-    original = _log(project, "--no-walk", *ids) if ids else []
-    for commit in commits:
-        text = commit.reason.message or ""
-        trailer = _PICK.search(text)
-        candidates = [old.oid for old in original if old.reason.date == commit.reason.date
-                      and old.reason.author == commit.reason.author and old.reason.message == text
-                      and old.patches.keys() == commit.patches.keys()]
-        if trailer and trailer[1] in missing:
-            candidates = [trailer[1]]
-        if len(candidates) == 1:
-            for note in notes[candidates[0]]:
-                notes[commit.oid].append(replace(note, origin=replace(note.origin, commit=commit.oid)))
+    change.keys, change.trails, change.fresh, change.doubtful = laid[0]
+    for _, trails, fresh, doubtful in laid[1:]:
+        change.fresh = {n: line for n, line in change.fresh.items() if n in fresh}
+        change.doubtful &= doubtful
+        for n, (ours, theirs) in enumerate(zip(change.trails, trails)):
+            if ours is None:
+                change.trails[n] = theirs
+            elif theirs is not None and theirs != ours:
+                change.trails[n] = _one_of(ours, theirs, change.trails[n - 1] if n else None)
 
 
-def _inherit(result: Page, source: Page, reason: Origin) -> Page:
-    """Of the lines new to the first parent, keep those present in the other parent."""
-    if result.keys == source.keys:
-        return source
-    other = changed(source, result.keys, reason)
-    trails = tuple(
-        theirs if ours and ours[0] is reason and theirs and theirs[0] is not reason else ours
-        for ours, theirs in zip(result.trails, other.trails)
-    )
-    return Page(result.keys, trails)
+def _twins(page: Page, keys: list[int], i: int, went: list[bytes], k: int, came: list[bytes]) -> set[int]:
+    """A block that repeats the one next to it. Nobody can say which of the two is the new one, or which of
+    them is gone."""
+    if came and not went:
+        up, down = slack(keys, k, k + len(came), 0, len(keys))
+        if up + down >= len(came):
+            return set(range(k - min(up, len(came)), k + len(came) + min(down, len(came))))
+    elif went and not came:
+        old, size = page.keys or [], len(went)
+        up, down = slack(old, i, i + size, 0, len(old))
+        if up + down >= size:
+            above = {k - d for d in range(1, min(up, size) + 1) if page.trails[i - d] != page.trails[i - d + size]}
+            return above | {k + d for d in range(min(down, size)) if page.trails[i + size + d] != page.trails[i + d]}
+    return set()
 
 
-def _advance(
-    commit: Commit, parents: list[Tree], restored: Tree, notes: list[Note]
-) -> Tree:
-    base = parents[0] if parents else {}
-    files = base.copy()
-    if notes:
-        replay(files, [note for note in notes if note.path in commit.patches])
-    changes = {
-        path: _patched(base.get(path, Page()).keys, patch) if patch else ()
-        for path, patch in commit.patches.items()
-    }
-    update(files, changes, commit.reason)
-    for path, patch in commit.patches.items():
-        if patch is None:
-            files.pop(path, None)
-            continue
-        for source in [*parents[1:], restored]:
-            if path in source:
-                files[path] = _inherit(files[path], source[path], commit.reason)
-    return files
+def _one_of(ours: Trail, theirs: Trail, above: Trail | None) -> Trail:
+    """Both parents have the line for different reasons. It belongs to the block that it stands in."""
+    if ours[:1] == theirs[:1]:
+        return max(ours, theirs, key=len)
+    if above:
+        for trail in (ours, theirs):
+            if trail and trail[-1] == above[-1]:
+                return trail
+    return ours or theirs
 
 
-def history(project: Path, recorded: list[Note]) -> Tree:
-    commits = _log(project, "HEAD") if project.is_dir() else []
-    if not commits:
-        files: Tree = {}
-        replay(files, recorded)
-        return files
-    notes: dict[str, list[Note]] = defaultdict(list)
-    for note in recorded:
-        notes[note.origin.commit or ""].append(note)
-    _picks(project, commits, notes)
-    children = Counter(oid for commit in commits for oid in commit.parents)
-    needed = {commit.reverts for commit in commits if commit.reverts}
-    trees: dict[str, Tree] = {}
-    undone: dict[str, Tree] = {}
-    for commit in commits:
-        parents = [trees[oid] for oid in commit.parents]
-        if commit.oid in needed and parents:
-            undone[commit.oid] = {p: parents[0][p] for p in commit.patches if p in parents[0]}
-        restored = undone.get(commit.reverts or "", {})
-        files = _advance(commit, parents, restored, notes.get(commit.oid, []))
-        trees[commit.oid] = files
-        for parent in commit.parents:
-            children[parent] -= 1
-            if not children[parent]:
-                del trees[parent]
-    replay(files, notes[""])
-    return files
+def _by_content(trail: Trail) -> Trail:
+    return tuple((id, oid, False) for id, oid, _ in trail)
+
+
+def _pairs(a: Sequence[int], b: Sequence[int]) -> Iterator[tuple[int, int]]:
+    """The lines that both have, in order."""
+    i = k = 0
+    for start, j, start_b, end in [*differences(a, b), (len(a), len(a), len(b), len(b))]:
+        yield from zip(range(i, start), range(k, start_b))
+        i, k = j, end
+
+
+def _followed(old: list[bytes], new: list[bytes]) -> Iterator[tuple[int, int]]:
+    """Also over a formatter."""
+    found = hunks(old, new)
+    i = k = 0
+    for start, went, start_b, came in [*found, (len(old), [], len(new), [])]:
+        yield from zip(range(i, start), range(k, start_b))
+        i, k = start + len(went), start_b + len(came)
+    for (start, _, start_b, _), links in zip(found, match([(0, hunk) for hunk in found])):
+        yield from ((start + link[0], start_b + d) for d, link in enumerate(links) if link and link[1])
+
+
+def _runs(numbers: Iterable[int]) -> Iterator[list[int]]:
+    """Numbers that follow each other."""
+    run: list[int] = []
+    for n in sorted(numbers):
+        if run and n != run[-1] + 1:
+            yield run
+            run = []
+        run.append(n)
+    if run:
+        yield run
+
+
+# Keeping a page
+
+
+def _written(page: Page) -> list[Any]:
+    names: dict[str, int] = {}
+    trails: dict[Trail, int] = {}
+    runs: list[list[int]] = []
+    for trail in page.trails:
+        number = trails.setdefault(trail, len(trails))
+        if runs and runs[-1][0] == number:
+            runs[-1][1] += 1
+        else:
+            runs.append([number, 1])
+    told = [[x for id, oid, seen in trail for x in (id, names.setdefault(oid, len(names)), int(seen))] for trail in trails]
+    return [page.oid, list(names), told, runs]
+
+
+def _read_into(page: Page, data: list[Any]) -> None:
+    page.oid, names, told, runs = data
+    trails = [tuple((x[i], names[x[i + 1]], bool(x[i + 2])) for i in range(0, len(x), 3)) for x in told]
+    page.trails = [trail for number, count in runs for trail in [trails[number]] * count]
+    page.keys = None
+    page.is_read = True

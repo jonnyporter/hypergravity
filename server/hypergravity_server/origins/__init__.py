@@ -1,93 +1,315 @@
-"""Line origins for one project. Paths are relative to its root, lines start at one."""
+"""Why a line of code is there: what was asked for, who wrote it, when, and what was checked.
+
+    origins = Origins(place)                      one file for each project, outside of it
+    origins.wrote(...)                            after each step that changed a file
+    origins.landed(session, commit, checks)       when its work is committed
+    origins.followed(old, new)                    when that commit got another name
+    origins.prepare(folder)                       reads what is new in Git, so that asking is quick
+    origins.why(folder, path, line, content)      the newest reason first
+
+All of them wait for Git or the disk, so they are called in a thread. Paths are seen from the root of the
+repository, and lines are counted from one.
+"""
 
 from __future__ import annotations
 
+import json
+import re
+import subprocess
+import sys
+import time
+from collections import OrderedDict
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
-from types import TracebackType
+from typing import Any, Literal
 
-from .history import history
-from .journal import Journal, _HAND
-from .lines import Content, Origin, Page, changed, keys
+from .history import BY_HAND, UNKNOWN, Change, Commit, Entry, Index, Page, Reader, Trail, commits, git, head_of
+from .journal import FOUND, HAND, STEP, Edit, Journal, Patch, blob_id
+from .lines import Content, again, closes, hunks, indent, key, lines, match, telling
 
 __all__ = ["Origin", "Origins"]
 
-class Origins:
-    """Keep one instance open per project. Use a private database outside the worktree."""
+# More new commits than this are read in a program of its own.
+_MANY = 60
+_MOST_TEXT = 32 << 20
+# Lines further away than this are not around a line.
+_NEAR = 9
+_PULL_REQUEST = re.compile(r"(?:Merge pull request #|\(#)(\d+)\b")
 
+
+@dataclass(frozen=True, slots=True)
+class Origin:
+    # A step of a session, a change by hand (or by a program that no session started), or a commit that is
+    # all that is known.
+    kind: Literal["step", "hand", "git"]
+    # What was asked for, or the text of the commit. `None` for a change by hand.
+    message: str | None
+    # The agent that wrote it. `None` when no session did.
+    worker: str | None
+    date: str | None
+    commit: str | None = None
+    checks: Any = None
+    session: str | None = None
+    step: str | None = None
+    # Who made the commit.
+    author: str | None = None
+    pull_request: int | None = None
+    # `exact`: seen all the way. `inferred`: known again after it was moved, copied, renamed or formatted.
+    # `around`: nobody can say it for this line, but this is why the lines around it are there.
+    confidence: Literal["exact", "inferred", "around"] = "exact"
+    # The request may have held a key or a password, so it was never written down.
+    is_held_back: bool = False
+
+
+class Origins:
     def __init__(self, database: str | Path) -> None:
-        self._path = Path(database)
-        self._journal = Journal(self._path)
+        self._path = str(database)
+        self._journal = Journal(database)
         self._lock = RLock()
-        self._project: Path | None = None
-        self._files: dict[str, Page] = {}
-        self._open: tuple[str, Content, Page] | None = None
+        self._index: Index | None = None
+        # How files were after the last step that was seen, by path and session.
+        self._last: OrderedDict[tuple[str, str], tuple[bytes, list[bytes]]] = OrderedDict()
+        # Blocks that a session took out of its files, with the edit and the line.
+        self._cut: dict[str, list[tuple[int, int, list[bytes]]]] = {}
+        self._heads: dict[str, tuple[float, str]] = {}
+        self._pages: OrderedDict[tuple[str, str, bytes, str], tuple[Page, list[bytes]]] = OrderedDict()
+        self._commits: dict[str, Commit] = {}
+
+    def close(self) -> None:
+        with self._lock:
+            self._forget_what_was_read()
+            self._last.clear()
+            self._cut.clear()
+            self._journal.db.close()
 
     def __enter__(self) -> Origins:
         return self
 
-    def __exit__(self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+    def __exit__(self, *_: object) -> None:
         self.close()
 
-    def close(self) -> None:
+    def forget(self, session: str | None = None) -> None:
+        """Without a session: everything, with the file. Else what was asked in that one. Its lines keep their
+        day, their worker and their commit."""
         with self._lock:
-            self._files.clear()
-            self._open = None
-            self._project = None
-            self._journal.latest.clear()
-            self._journal.db.close()
-
-    def forget(self) -> None:
-        """On removal of the project, drop the private file too."""
-        with self._lock:
+            if session is not None:
+                self._journal.forget(session)
+                return
             self.close()
-            self._path.unlink(missing_ok=True)
+            Path(self._path).unlink(missing_ok=True)
+
+    # Writing down
 
     def wrote(
         self, session: str, message: str, step: str, worker: str, path: str | Path, before: Content, after: Content
     ) -> None:
-        start, finish = keys(before), keys(after)
-        if start == finish:
+        name, start, end = str(path), blob_id(before), blob_id(after)
+        if start == end:
             return
+        old, new = lines(before), lines(after)
         with self._lock:
-            self._journal.write(session, message, step, worker, str(path), start, finish)
-            self._project = None
+            number = self._journal.step(session, message, step, worker)
+            if not self._journal.knows(name, start):
+                self._note_what_happened_between(number, session, name, start, old)
+            self._edit(number, STEP, session, name, start, end, old, new)
+            self._last[name, session] = end, new
+            self._last.move_to_end((name, session))
+            while sum(sum(map(len, text)) for _, text in self._last.values()) > _MOST_TEXT:
+                self._last.popitem(last=False)
+            self._pages.clear()
 
-    def landed(self, session: str, commit: str, checks: object) -> None:
-        """Attach the commit and JSON checks to just the pending steps of this session."""
+    def _note_what_happened_between(self, step: int, session: str, path: str, state: bytes, text: list[bytes]) -> None:
+        """The file is not as the last step left it."""
+        same_path = [place for place in self._last if place[0] == path]
+        place = (path, session) if (path, session) in self._last else same_path[-1] if same_path else None
+        if place is not None:
+            before, old = self._last[place]
+            self._edit(step, HAND, session, path, before, state, old, text)
+        elif self._journal.has_seen(session, path):
+            last = self._indexed().by_path[path][-1]
+            patch = Patch(0, [], [key(line) for line in text], [])
+            self._add(Edit(self._journal.edit(step, FOUND, path, last.after, state, patch.pack()), FOUND, path, session, int(time.time()), last.after, state, None))  # fmt: skip
+
+    def _edit(
+        self, step: int, kind: int, session: str, path: str, start: bytes, end: bytes, old: list[bytes], new: list[bytes]
+    ) -> None:
+        found = hunks(old, new)
+        links: dict[int, int] = {}
+        kept: set[int] = set()
+        for (i, _, k, _), some in zip(found, match([(0, hunk) for hunk in found])):
+            for d, link in enumerate(some):
+                if link:
+                    links[k + d] = 2 * (i + link[0] + 1) + (not link[1])
+                    kept.update([i + link[0]] if link[1] else [])
+        gone = [(i, went) for i, went, _, _ in found if went]
+        fresh = [(k, came) for _, _, k, came in found if came]
+        away: list[tuple[int, int, int, int]] = []
+        if fresh:
+            known = {n for n, link in links.items() if not link & 1}
+            weights = [(run[0], [key(new[n]) for n in run], [telling(new[n]) for n in run]) for k, came in fresh
+                       for run in _split(range(k, k + len(came)), known)]  # fmt: skip
+            inside = [([key(line) for line in went], []) for _, went in gone]
+            for f, i, size, places in again(inside, [run[1:] for run in weights], 2):
+                g, j = places[0]
+                for d in range(size):
+                    links[weights[f][0] + i + d] = 2 * (gone[g][0] + j + d + 1)
+                    known.add(weights[f][0] + i + d)
+            cut = self._cut.get(session, [])
+            left = [(run[0], [key(new[n]) for n in run], [telling(new[n]) for n in run]) for k, came in fresh
+                    for run in _split(range(k, k + len(came)), known)]  # fmt: skip
+            for f, i, size, places in again([([key(line) for line in text], []) for _, _, text in cut], [run[1:] for run in left], 2):
+                g, j = places[-1]
+                away.append((left[f][0] + i, size, cut[g][0], cut[g][1] + j))
+                for d in range(size):
+                    links.pop(left[f][0] + i + d, None)
+        patch = Patch(len(old), [(i, len(went), [links.get(k + d, 0) for d in range(len(came))]) for i, went, k, came in found],
+                      [key(line) for _, _, _, came in found for line in came], away)  # fmt: skip
+        id = self._journal.edit(step, kind, path, start, end, patch.pack())
+        self._add(Edit(id, kind, path, session, int(time.time()), start, end, None))
+        if gone:
+            self._cut[session] = [*self._cut.get(session, []), *((id, i, went) for i, went in gone)][-60:]
+
+    def _add(self, edit: Edit) -> None:
+        if self._index is not None:
+            self._index.add([edit])
+
+    def landed(self, session: str, commit: str, checks: object = None) -> None:
+        """The steps of the session that were in no commit yet are in this one. `checks` are a few small facts,
+        such as how many passed. What the checks printed doesn't belong here."""
         with self._lock:
             self._journal.land(session, commit, checks)
-            self._project = None
+            self._forget_what_was_read()
 
     def followed(self, old: str, new: str) -> None:
         with self._lock:
             self._journal.follow(old, new)
-            self._project = None
+            self._forget_what_was_read()
+
+    def _forget_what_was_read(self) -> None:
+        self._index = None
+        self._pages.clear()
+        self._heads.clear()
+
+    # Reading
+
+    def _indexed(self) -> Index:
+        if self._index is None:
+            self._index = Index(self._journal)
+        return self._index
 
     def prepare(self, project: str | Path) -> None:
-        """Call off the event loop before the first click and when the Git tip changes."""
+        """Reads what is new in Git. That is quick, except for the first time, which runs beside everything else:
+        meanwhile steps can be written down."""
         with self._lock:
-            files = history(Path(project), list(self._journal.notes()))
-            self._files, self._project, self._open = files, Path(project), None
+            self._heads.pop(str(project), None)
+            head = self._head(project)
+            tips = self._journal.trees()
+        if not head or head in tips:
+            return
+        new = git(project, "rev-list", "--count", "--ignore-missing", head, *(f"^{tip}" for tip in tips), "--")
+        if int(new or 0) > _MANY and self._path != ":memory:":
+            subprocess.run(
+                [sys.executable, "-m", __name__, self._path, str(project)], cwd=Path(__file__).parents[2],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )  # fmt: skip
+        with self._lock:
+            self._reader(project).read()
+            self._pages.clear()
+
+    def _reader(self, project: str | Path) -> Reader:
+        return Reader(self._journal, project, self._indexed(), dict(self._last.values()))
+
+    def _head(self, project: str | Path) -> str:
+        """Looked up again after a second."""
+        at, head = self._heads.get(str(project), (0.0, ""))
+        if time.monotonic() - at > 1:
+            head = head_of(project)
+            self._heads[str(project)] = time.monotonic(), head
+        return head
 
     def why(self, project: str | Path, path: str | Path, line: int, content: Content) -> list[Origin]:
-        """An empty answer means unknown. Content is the whole current buffer."""
-        if line < 1:
-            return []
+        """`content` is the whole file as the person sees it. Empty when nobody can say anything. Waits for
+        `prepare` when that was not done before."""
         with self._lock:
-            if self._project != Path(project):
-                self.prepare(project)
-            name = str(path)
-            if self._open and self._open[:2] == (name, content):
-                page = self._open[2]
-            else:
-                if name not in self._files:
-                    return []
-                page = self._files[name]
-                current = keys(content)
-                if current != page.keys:
-                    page = changed(page, current, _HAND)
-                self._open = name, content, page
-            if line > len(page.trails) or not page.keys[line - 1]:
+            page, text = self._page(str(project), str(path), content)
+            if not 0 < line <= len(text):
                 return []
-            return list(page.trails[line - 1])
+            trail, is_around = _reason_for(page.trails, text, line - 1)
+            found: list[Origin] = []
+            for entry in trail:
+                origin = self._origin(str(project), entry)
+                # Many steps for the same request are one reason.
+                if not found or (origin.session, origin.message, origin.commit, origin.kind) != (
+                    found[-1].session, found[-1].message, found[-1].commit, found[-1].kind):  # fmt: skip
+                    found.append(replace(origin, confidence="around" if is_around else "exact" if entry[2] else "inferred"))
+            return found
+
+    def _page(self, project: str, path: str, content: Content) -> tuple[Page, list[bytes]]:
+        head = self._head(project)
+        place = project, path, blob_id(content), head
+        if place in self._pages:
+            return self._pages[place]
+        if head and head not in self._journal.trees():
+            self.prepare(project)
+        reader, text = self._reader(project), lines(content)
+        id = self._journal.tree(head).get(path) if head else None
+        page = Page(id=id or 0, is_read=not id)
+        reader.ready([page])
+        if not id or bytes.fromhex(page.oid[:16]) != place[2]:
+            page = reader.open_changes(path, place[2].hex(), page, text, head)
+        self._pages[place] = page, text
+        while len(self._pages) > 40:
+            self._pages.popitem(last=False)
+        return page, text
+
+    def _origin(self, project: str, entry: Entry) -> Origin:
+        id, oid, _ = entry
+        if entry[:2] == BY_HAND[:2]:
+            return Origin("hand", None, None, None)
+        commit = self._commit(project, oid) if oid else None
+        author = commit.author if commit else None
+        request = _PULL_REQUEST.search(commit.text) if commit else None
+        number = int(request[1]) if request else None
+        if not id:
+            return Origin("git", commit.text if commit else None, None, commit.date if commit else None, oid, author=author, pull_request=number)
+        kind, session, text, is_held_back, step, worker, at, landed, checks = self._journal.reason(id)
+        date = datetime.fromtimestamp(at, UTC).isoformat()
+        if kind != STEP:
+            return Origin("hand", None, None, date, oid or None, author=author, pull_request=number)
+        return Origin(
+            "step", text, worker, date, oid or landed, json.loads(checks) if checks else None, session, step, author, number,
+            is_held_back=bool(is_held_back),
+        )  # fmt: skip
+
+    def _commit(self, project: str, oid: str) -> Commit | None:
+        if oid not in self._commits:
+            self._commits.update((commit.oid, commit) for commit in commits(project, "--no-walk", oid))
+        return self._commits.get(oid)
+
+
+def _split(numbers: range, without: set[int]) -> list[list[int]]:
+    runs: list[list[int]] = [[]]
+    for n in numbers:
+        if n in without:
+            runs.append([])
+        else:
+            runs[-1].append(n)
+    return [run for run in runs if run]
+
+
+def _reason_for(trails: list[Trail], text: list[bytes], n: int) -> tuple[Trail, bool]:
+    """What is known of a line, or else of the ones around it."""
+    line = text[n]
+    if line.strip() and closes(line):
+        # A line that only closes something belongs to where that begins. If the two don't agree, it was mistaken
+        # for another one like it.
+        opens = next((i for i in range(n - 1, -1, -1) if text[i].strip() and indent(text[i]) <= indent(line)), None)
+        if opens is not None and trails[opens] and trails[opens][-1][:2] != (trails[n] or (BY_HAND,))[-1][:2]:
+            return trails[opens], True
+    if line.strip() and trails[n]:
+        return trails[n], False
+    near = (i for d in range(1, _NEAR) for i in (n - d, n + d) if 0 <= i < len(text) and text[i].strip() and trails[i])
+    nearest = next(near, None)
+    return (trails[nearest] if nearest is not None else UNKNOWN), True
