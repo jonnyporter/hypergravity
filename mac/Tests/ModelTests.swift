@@ -176,6 +176,27 @@ final class ModelTests: XCTestCase {
         XCTAssertFalse(window.hasSide)
     }
 
+    func testAKeyAnswersOnlyWhatHasBeenSeen() {
+        let window = WindowModel()
+        window.show("s")
+        let start = ContinuousClock.now
+        let change = approval("change", session: "s")
+        XCTAssertFalse(window.hasSeen(change, now: start + .seconds(5)))
+        window.waits(change)
+        XCTAssertFalse(window.hasSeen(change, now: start))
+        XCTAssertTrue(window.hasSeen(change, now: start + .seconds(5)))
+        // The next one starts anew.
+        let next = approval("next", session: "s")
+        XCTAssertFalse(window.hasSeen(next, now: start + .seconds(5)))
+
+        // The card shows only the first line of a long command.
+        let long = approval("long", session: "s", command: "make\nrm -r build")
+        window.waits(long)
+        XCTAssertFalse(window.hasSeen(long, now: start + .seconds(5)))
+        window.look(at: long)
+        XCTAssertTrue(window.hasSeen(long, now: .now + .seconds(5)))
+    }
+
     func testTheWidthIsShared() {
         let small = WindowSpace(width: 720, showsSidebar: true, hasSide: true, wanted: 420)
         XCTAssertTrue(small.sideCovers)
@@ -223,6 +244,12 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(second.quickQuestionKey.text, "⌃G")
         XCTAssertEqual(second.lastMode, .agent)
         XCTAssertEqual(second.recentFolders, ["/a", "/b"])
+    }
+
+    func testTheFirstPortCanBeChosen() {
+        XCTAssertEqual(SavedSettings.firstPort([:]), 8765)
+        XCTAssertEqual(SavedSettings.firstPort(["HYPERGRAVITY_PORT": "18765"]), 18765)
+        XCTAssertEqual(SavedSettings.firstPort(["HYPERGRAVITY_PORT": "none"]), 8765)
     }
 
     func testKeepingAwakeCanBeTakenBack() {

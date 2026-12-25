@@ -37,6 +37,11 @@ struct HelperFiles: Equatable, Sendable {
 struct SavedSettings: Equatable, Sendable {
     static let defaultPort = 8765
 
+    /// The port before there is a settings file, by the same rule as in the helper.
+    static func firstPort(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Int {
+        environment["HYPERGRAVITY_PORT"].flatMap { Int($0) } ?? defaultPort
+    }
+
     var port: Int
     var token: String
     var serverID: String

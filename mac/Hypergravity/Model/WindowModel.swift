@@ -26,11 +26,13 @@ final class WindowModel {
     }
 
     /// Something that has to be answered before anything else happens.
-    enum Ask: Equatable, Sendable {
+    enum Ask: Hashable, Identifiable, Sendable {
         case delete(String)
         case rename(String)
         /// Auto has to be turned on on purpose. `nil` is the session that is not there yet.
         case auto(String?)
+
+        var id: Self { self }
     }
 
     private(set) var place: Place = .start
@@ -40,6 +42,8 @@ final class WindowModel {
     private(set) var openApproval: String?
     /// The approval that was put away, so it does not come back by itself.
     private var closedApproval: String?
+    /// The approval that stands on screen and since when, as a card or in the side panel.
+    @ObservationIgnored private var seen: (id: String, isWhole: Bool, since: ContinuousClock.Instant)?
     /// The file to show first in Changes.
     var file: String?
 
@@ -48,6 +52,7 @@ final class WindowModel {
     var ask: Ask?
     var new = NewSession()
     var isStarting = false
+    var isFullScreen = false
     /// Raised to put the cursor into the message box.
     private(set) var focusRequest = 0
 
@@ -109,22 +114,34 @@ final class WindowModel {
     func waits(_ approval: ApprovalRequest?) {
         guard let approval, approval.sessionID == sessionID else {
             openApproval = nil
+            seen = nil
             return
         }
+        if seen?.id != approval.id { seen = (approval.id, ApprovalText(approval).canApproveFromCard(approval), .now) }
         if openApproval != nil, openApproval != approval.id { openApproval = nil }
         guard approval.toolName != "run_command", closedApproval != approval.id else { return }
-        openApproval = approval.id
+        look(at: approval)
     }
 
     func look(at approval: ApprovalRequest) {
         closedApproval = nil
         openApproval = approval.id
+        if seen?.id != approval.id || seen?.isWhole == false { seen = (approval.id, true, .now) }
+    }
+
+    /// All of it was on screen for a moment. Only then may a key answer it, so that a key
+    /// meant for something else does not approve what has just appeared.
+    func hasSeen(_ approval: ApprovalRequest, now: ContinuousClock.Instant = .now) -> Bool {
+        guard let seen, seen.id == approval.id, seen.isWhole else { return false }
+        return now - seen.since >= ApprovalGuard.delay
     }
 
     func closeSide() {
         if let openApproval {
             closedApproval = openApproval
             self.openApproval = nil
+            // What stays is the card, which may not show all of it.
+            seen = nil
         } else {
             side = nil
         }

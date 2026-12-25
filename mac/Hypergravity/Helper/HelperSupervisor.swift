@@ -114,7 +114,7 @@ final class HelperSupervisor {
                 continue
             }
 
-            let port = newPort ?? settings?.port ?? SavedSettings.defaultPort
+            let port = newPort ?? settings?.port ?? SavedSettings.firstPort()
             guard await probe.ask(port: port) == .nobody else {
                 await reportTaken(port)
                 return

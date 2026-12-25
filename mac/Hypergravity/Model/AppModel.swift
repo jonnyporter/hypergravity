@@ -31,6 +31,8 @@ final class AppModel {
 
     /// Set by the app. Called for everything worth a notification.
     @ObservationIgnored var onNews: ([SessionNews]) -> Void = { _ in }
+    /// Called with what no longer waits for an answer.
+    @ObservationIgnored var onAnswered: (Set<String>) -> Void = { _ in }
 
     /// Counts windows that are on screen. Without any, the helper is asked less often.
     @ObservationIgnored var visibleWindows = 0 { didSet { if visibleWindows > oldValue { refresh() } } }
@@ -169,7 +171,9 @@ final class AppModel {
             )
             if !news.isEmpty { onNews(news) }
         }
-        knownPending = Set(pending.approvals.map(\.id) + pending.questions.map(\.id))
+        let waiting = Set(pending.approvals.map(\.id) + pending.questions.map(\.id))
+        if let answered = knownPending?.subtracting(waiting), !answered.isEmpty { onAnswered(answered) }
+        knownPending = waiting
         let open = pending.approvals.filter { !deciding.contains($0.id) }
         if approvals != open { approvals = open }
         if questions != pending.questions { questions = pending.questions }
@@ -303,7 +307,8 @@ final class AppModel {
 
     /// Starts a session and sends its first message. `nil` when it did not work, with the
     /// reason in `problem`.
-    func startSession(_ new: NewSession) async -> String? {
+    /// - Parameter isQuick: a quick question leaves the choices for the next session alone.
+    func startSession(_ new: NewSession, isQuick: Bool = false) async -> String? {
         problem = nil
         guard let client, isConnected else {
             problem = "Hypergravity is still starting. Try again in a moment."
@@ -328,8 +333,10 @@ final class AppModel {
                 contextLength: new.contextLength,
                 autoApprove: new.approvesAll
             ))
-            preferences.used(folder: folder)
-            preferences.lastMode = new.mode == .auto ? .agent : new.mode
+            if !isQuick {
+                preferences.used(folder: folder)
+                preferences.lastMode = new.mode == .auto ? .agent : new.mode
+            }
             replace(session)
             if let conversation = conversation(session.id) {
                 hold(conversation)

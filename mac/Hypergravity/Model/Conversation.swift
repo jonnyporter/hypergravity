@@ -14,6 +14,10 @@ final class Conversation: Identifiable {
     var draft = ""
     var pictures: [String] = []
 
+    /// How long finished steps took, where it was seen here.
+    private(set) var seconds: [String: Double] = [:]
+    @ObservationIgnored private var startedAt: [String: Date] = [:]
+
     private(set) var changes: WorkspaceChangesResponse?
     private(set) var isLoadingChanges = false
     private(set) var changesProblem: String?
@@ -52,6 +56,20 @@ final class Conversation: Identifiable {
         await socket.cancelSteer(steerID: steer.id)
         let didSend = await socket.sendSteer(content: steer.content, mode: .interrupt, images: steer.imageDataURLs)
         if !didSend, draft.isEmpty { draft = steer.content }
+    }
+
+    /// Notes when tools begin and end. Only the last messages can still change.
+    func watchSteps(now: Date = Date()) {
+        for message in socket.messages.suffix(3) {
+            for tool in message.toolCalls {
+                let id = "STEP_\(message.id)_\(tool.id)"
+                if tool.status == .running {
+                    if startedAt[id] == nil { startedAt[id] = now }
+                } else if let start = startedAt.removeValue(forKey: id) {
+                    seconds[id] = now.timeIntervalSince(start)
+                }
+            }
+        }
     }
 
     func loadChanges() async {
