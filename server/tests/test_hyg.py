@@ -404,7 +404,7 @@ def test_events_for_scripts(home: Home) -> None:
 
 def test_a_conversation(home: Home) -> None:
     there = home.terminal(home.folder("talk"))
-    there.sees("Ctrl-D leaves.")
+    there.sees("Ctrl-D to exit.")
     there.type("hello\n")
     there.sees("You wrote: hello")
     there.sees("Done")
