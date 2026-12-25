@@ -51,6 +51,11 @@ final class RealMac: @unchecked Sendable {
         }
     }
 
+    /// The address of something that says these words to everybody.
+    func other(saying words: String) -> String {
+        ask("say " + Data(words.utf8).hex) as! String
+    }
+
     func ask(_ word: String) -> Any {
         toMac.fileHandleForWriting.write(Data((word + "\n").utf8))
         return try! JSONSerialization.jsonObject(with: Data(line().utf8), options: .fragmentsAllowed)
@@ -73,7 +78,7 @@ enum Way: String, CaseIterable, Sendable {
     func line(_ code: [String: String]) -> (any MacLine)? {
         self == .home
             ? HomeLine(base: code["lan"]!)
-            : RelayLine(relay: code["wormhole"]!, room: code["room"]!, proof: code["proof"]!)
+            : RelayLine(relay: code["relay"]!, room: code["place"]!, proof: code["proof"]!)
     }
 }
 
@@ -88,6 +93,10 @@ extension RealMac {
             about: ["name": "Phone of a test", "model": "iPhone17,1", "app": "3.0"], patience: patience, maxReply: maxReply
         ) { way.line(code).map(through) }
     }
+}
+
+extension Data {
+    var hex: String { map { String(format: "%02x", $0) }.joined() }
 }
 
 func pattern(_ count: Int) -> Data {

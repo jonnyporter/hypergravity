@@ -30,11 +30,14 @@ enum RelayProblem: Equatable, Sendable {
 /// whole protocol on one page.
 actor MacChannel {
     static let chunk = Noise.maxPacket - Noise.tagSize - 5
-    /// What may be on its way in one stream before the other side has taken it.
+    /// What may be on its way in one stream before the other side has taken it. Each frame counts a
+    /// little more than its bytes, so many small ones cannot fill the memory either.
     static let window = 1024 * 1024
+    static let frame = 256
     static let maxText = 16 * 1024 * 1024
     /// The Mac allows a few more.
     static let maxStreams = 100
+    static let longestGreeting: TimeInterval = 10
 
     /// A phone that slept or changed its network finds out by asking.
     struct Patience: Sendable {
@@ -48,6 +51,8 @@ actor MacChannel {
         var frames: [(kind: UInt8, data: Data)] = []
         /// Set when the stream has ended. What came before can still be taken.
         var end: Error?
+        /// The answer to the first frame has come. There is only one.
+        var hasHead = false
         var maySend = MacChannel.window
         var mayCome = MacChannel.window
         var taken = 0
@@ -81,7 +86,6 @@ actor MacChannel {
     private var asked: ContinuousClock.Instant?
     private var last: UInt32 = 0
     private var streams: [UInt32: Stream] = [:]
-    private var gate: [CheckedContinuation<Void, Never>] = []
     private var sessions: [String: Stream] = [:]
 
     /// `about` is what the list of phones on the Mac shows: "name", "model" and "app".
@@ -138,7 +142,11 @@ actor MacChannel {
         put("N", 0, (try? JSONEncoder().encode(about)) ?? Data("{}".utf8))
         Task { [weak self] in
             do {
-                while let self, await self.came(try await line.read(), on: line) {}
+                while true {
+                    // Nothing holds the channel while this waits, so it ends when nobody needs it.
+                    let packet = try await line.read()
+                    guard let self, await self.came(packet, on: line) else { return }
+                }
             } catch {
                 await self?.lost(line, error as? MacChannelError ?? .ended)
             }
@@ -160,10 +168,6 @@ actor MacChannel {
         guard line === ended else { return }
         (line, noise) = (nil, nil)
         for stream in Array(streams.values) { finish(stream, error) }
-        // Those who still wait for a place find out as well.
-        let all = gate
-        gate = []
-        all.forEach { $0.resume() }
     }
 
     /// How long until the next look, or nil when the line is gone.
@@ -222,6 +226,7 @@ actor MacChannel {
         stream.heard = .now
         switch kind {
         case UInt8(ascii: "G"):
+            guard data.count == 4 else { return false }
             stream.maySend += data.reduce(0) { $0 << 8 | Int($1) }
             stream.writer?.resume()
             stream.writer = nil
@@ -229,9 +234,15 @@ actor MacChannel {
             guard data.count >= 2 else { return false }
             let code = Int(data[0]) << 8 | Int(data[1])
             finish(stream, MacChannelError.closed(code: code, reason: String(decoding: data.dropFirst(2), as: UTF8.self)))
-        case UInt8(ascii: "H"), UInt8(ascii: "W"), UInt8(ascii: "D"), UInt8(ascii: "E"), UInt8(ascii: "M"), UInt8(ascii: "T"):
-            if kind != UInt8(ascii: "H") { stream.mayCome -= data.count }
-            guard stream.mayCome >= 0 else { return false }
+        case UInt8(ascii: "H"), UInt8(ascii: "W"):
+            guard !stream.hasHead else { return false }
+            stream.hasHead = true
+            stream.frames.append((kind, data))
+            stream.reader?.resume()
+            stream.reader = nil
+        case UInt8(ascii: "D"), UInt8(ascii: "E"), UInt8(ascii: "M"), UInt8(ascii: "T"):
+            stream.mayCome -= Self.frame + data.count
+            guard stream.hasHead, stream.mayCome >= 0 else { return false }
             stream.frames.append((kind, data))
             if kind == UInt8(ascii: "E") { finish(stream, MacChannelError.ended) }
             stream.reader?.resume()
@@ -246,8 +257,13 @@ actor MacChannel {
 
     private func begin(_ kind: Character, _ head: Data, timeout: TimeInterval) async throws -> Stream {
         guard head.count <= Self.chunk else { throw MacChannelError.tooLarge }
-        try await connect(timeout: timeout)
-        while streams.count >= Self.maxStreams { await withCheckedContinuation { gate.append($0) } }
+        // Whoever waits long for an answer does not wait as long for a Mac that is not there.
+        try await connect(timeout: min(timeout, Self.longestGreeting))
+        let end = ContinuousClock.now + .seconds(timeout)
+        while streams.count >= Self.maxStreams {
+            guard ContinuousClock.now < end else { throw MacChannelError.timedOut }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         guard line != nil else { throw MacChannelError.ended }
         last += 1
         let stream = Stream(number: last)
@@ -262,7 +278,6 @@ actor MacChannel {
         streams[stream.number] = nil
         stream.watch?.cancel()
         stream.wake()
-        if !gate.isEmpty { gate.removeFirst().resume() }
     }
 
     /// This side does not want the rest.
@@ -277,13 +292,16 @@ actor MacChannel {
             if let end = stream.end { throw end }
             stream.heard = .now
             await withTaskCancellationHandler {
-                await withCheckedContinuation { stream.reader = $0 }
+                await withCheckedContinuation { reader in
+                    // Asked again, for something that came on the way here.
+                    if stream.frames.isEmpty, stream.end == nil { stream.reader = reader } else { reader.resume() }
+                }
             } onCancel: {
                 Task { await self.stop(stream, CancellationError()) }
             }
         }
         let frame = stream.frames.removeFirst()
-        if frame.kind != UInt8(ascii: "H") { stream.taken += frame.data.count }
+        if frame.kind != UInt8(ascii: "H"), frame.kind != UInt8(ascii: "W") { stream.taken += Self.frame + frame.data.count }
         if stream.taken >= Self.window / 4, stream.end == nil {
             // Told in larger pieces, not for every packet.
             stream.mayCome += stream.taken
@@ -305,12 +323,12 @@ actor MacChannel {
         var start = data.startIndex
         repeat {
             let piece = data[start..<min(start + Self.chunk, data.endIndex)]
-            while stream.maySend < piece.count, stream.end == nil {
+            while stream.maySend < Self.frame + piece.count, stream.end == nil {
                 await withCheckedContinuation { stream.writer = $0 }
             }
             await line?.room()
             if let end = stream.end { throw end }
-            stream.maySend -= piece.count
+            stream.maySend -= Self.frame + piece.count
             start = piece.endIndex
             put(start == data.endIndex ? whole : part, stream.number, piece)
         } while start < data.endIndex
@@ -448,6 +466,7 @@ actor MacChannel {
         }
         // A session may be quiet for as long as it likes.
         stream.watch?.cancel()
+        closeChannel(channelID: channelID)
         sessions[channelID] = stream
     }
 
@@ -462,7 +481,9 @@ actor MacChannel {
             do {
                 while true { await onEvent(try await text(from: stream)) }
             } catch {
-                guard sessions.removeValue(forKey: channelID) != nil else { return }
+                // Closed on this side, and perhaps opened again since.
+                guard sessions[channelID] === stream else { return }
+                sessions[channelID] = nil
                 if case let .closed(code, reason)? = error as? MacChannelError {
                     await onClose(code, reason)
                 } else {
@@ -477,11 +498,11 @@ actor MacChannel {
         while true {
             let frame = try await next(stream)
             whole.append(frame.data)
-            if frame.kind == UInt8(ascii: "T") { return whole }
-            guard frame.kind == UInt8(ascii: "M"), whole.count <= Self.maxText else {
+            guard whole.count <= Self.maxText else {
                 stop(stream, MacChannelError.tooLarge)
                 throw MacChannelError.tooLarge
             }
+            if frame.kind == UInt8(ascii: "T") { return whole }
         }
     }
 

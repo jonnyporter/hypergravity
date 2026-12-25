@@ -11,7 +11,7 @@ struct PairingTests {
     /// As `new_pairing_code` in the helper writes it.
     private var link: String {
         "hypergravity://pair?lan=http%3A//192.168.1.24%3A8765&tailscale=&name=Work%20%26%20Play&server_id=mac-1"
-            + "&mac=\(one)&invite=\(two)&wormhole=https%3A//relay.example&room=room-0123456789abcdef&proof=\(three)"
+            + "&mac=\(one)&invite=\(two)&token=0&relay=https%3A//relay.example&place=room-0123456789abcdef&proof=\(three)"
     }
 
     @Test func theCode() throws {

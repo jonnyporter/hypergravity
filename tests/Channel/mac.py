@@ -12,8 +12,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-os.environ["HYPERGRAVITY_CONFIG"] = str(Path(tempfile.mkdtemp(prefix="hg-channel-")) / "config.json")
+SETTINGS = Path(tempfile.mkdtemp(prefix="hg-channel-")) / "config.json"
+os.environ["HYPERGRAVITY_CONFIG"] = str(SETTINGS)
+# As a version from before version 3 has left it, with a phone that was paired then.
+SETTINGS.write_text(json.dumps({"token": "the key of an old phone", "server_id": "mac-1"}))
 
+from hypergravity_server.before import Before  # noqa: E402
 from hypergravity_server.config import load_or_create_config  # noqa: E402
 from hypergravity_server.devices import Devices  # noqa: E402
 from hypergravity_server.door import Door  # noqa: E402
@@ -23,6 +27,7 @@ from tests.fake_relay import FakeRelay  # noqa: E402
 
 BLOCK = bytes(range(256)) * 256
 seen: list[str] = []
+others: list[asyncio.Server] = []
 
 
 async def app(scope: Any, receive: Any, send: Any) -> None:
@@ -93,7 +98,8 @@ async def session(name: str, receive: Any, send: Any) -> None:
 async def main() -> None:
     config = load_or_create_config()
     devices = Devices(config)
-    door = Door(app, devices)
+    before = Before(config)
+    door = Door(app, devices, before)
     listener = socket.create_server(("127.0.0.1", 0))
     port = listener.getsockname()[1]
     await door.open(listener)
@@ -111,6 +117,8 @@ async def main() -> None:
                 return new_pairing_code(config, devices, places)["pairing_uri"]
             if word == "phones":
                 return devices.summary()
+            if word == "old phone":
+                return before.is_here
             if word == "seen":
                 told = list(seen)
                 seen.clear()
@@ -124,6 +132,20 @@ async def main() -> None:
             if word in ("full", "free"):
                 fake.is_full = word == "full"
                 return None
+            if word.startswith("put "):  # A frame of somebody's choice, to every phone.
+                _, kind, number, data = word.split(" ")
+                for phone in [one for here in devices._here.values() for one in here]:
+                    phone.put(kind.encode(), int(number), bytes.fromhex(data))
+                return None
+            if word.startswith("say "):  # Something else at an address of its own, with one answer for all.
+                words = bytes.fromhex(word.split(" ")[1])
+
+                async def say(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+                    writer.write(words)
+
+                server = await asyncio.start_server(say, "127.0.0.1", 0)
+                others.append(server)
+                return f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
             raise ValueError(word)
 
         lines = asyncio.StreamReader()
@@ -131,7 +153,7 @@ async def main() -> None:
         print("ready", flush=True)
         # Ends with the tests, whichever way they end.
         while line := await lines.readline():
-            print(json.dumps(await answer(line.decode().strip())), flush=True)
+            print(json.dumps(await answer(line.decode().rstrip("\n"))), flush=True)
         door.close()
         await relay.stop()
         await devices.close(0.2)

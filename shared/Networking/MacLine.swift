@@ -96,17 +96,22 @@ final class HomeLine: MacLine, @unchecked Sendable {
     private var came = Data()
     private var start = 0
 
-    /// `base` as it stands in the code, such as http://192.168.1.24:8765. Only host and port count.
     init?(base: String) {
+        guard let connection = Self.connection(to: base) else { return nil }
+        self.connection = connection
+    }
+
+    /// `base` as it stands in the code, such as http://192.168.1.24:8765. Only host and port count.
+    static func connection(to base: String) -> NWConnection? {
         guard let parts = URLComponents(string: base), let host = parts.host, !host.isEmpty,
-              let port = NWEndpoint.Port(rawValue: UInt16(clamping: parts.port ?? 80)) else { return nil }
+              let port = UInt16(exactly: parts.port ?? 80).flatMap(NWEndpoint.Port.init(rawValue:)) else { return nil }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.preferNoProxies = true
         // Nobody at home is found over mobile data. Known at once, the next way is tried at once.
-        if Self.isAtHome(host) { parameters.prohibitedInterfaceTypes = [.cellular] }
-        connection = NWConnection(
+        if isAtHome(host) { parameters.prohibitedInterfaceTypes = [.cellular] }
+        return NWConnection(
             host: NWEndpoint.Host(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))), port: port, using: parameters
         )
     }

@@ -373,8 +373,8 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
 
         let lanRaw = (map["lan"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let tailscaleRaw = (map["tailscale"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let wormholeRaw = (map["wormhole"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let roomRaw = (map["room"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let wormholeRaw = (map["relay"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let roomRaw = (map["place"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let proofRaw = (map["proof"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let lan: String

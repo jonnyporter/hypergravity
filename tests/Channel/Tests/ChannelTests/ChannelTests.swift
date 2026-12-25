@@ -235,6 +235,26 @@ final class ChannelTests: XCTestCase {
         XCTAssertEqual(numbers, Array(0..<5000))
     }
 
+    func testASessionOpenedAgainUnderTheSameName() async throws {
+        let phone = mac.phone()
+        let first = try await open("echo", on: phone)
+        await phone.closeChannel(channelID: "echo")
+        let second = try await open("echo", on: phone)
+        // And once more without closing it. The one before is over then as well.
+        let third = try await open("echo", on: phone)
+        var closed = 0
+        await until {
+            closed += self.mac.seen.filter { $0 == "closed 1000" }.count
+            return closed == 2
+        }
+        try await phone.sendChannelEvent(channelID: "echo", payloadData: Data("1".utf8))
+        await until { await third.numbers == [1] }
+        for session in [first, second, third] {
+            let end = await session.end
+            XCTAssertNil(end)
+        }
+    }
+
     func testLongTextsAtTheSameTimeStayWhole() async throws {
         let phone = mac.phone()
         let echo = try await open("echo", on: phone)
@@ -370,6 +390,59 @@ final class ChannelTests: XCTestCase {
         try await works(phone)
     }
 
+    func testAChannelThatNobodyHoldsEndsItsLine() async throws {
+        for way in Way.allCases {
+            var phone: MacChannel? = mac.phone(way)
+            try await works(phone!)
+            XCTAssertEqual(mac.phones.filter { $0["connected"] as? Bool == true }.count, 1)
+            phone = nil
+            await until { !self.mac.phones.contains { $0["connected"] as? Bool == true } }
+        }
+    }
+
+    func testWhatNoMacWouldSend() async throws {
+        let phone = mac.phone()
+        let head = Data(#"{"status":200,"headers":{}}"#.utf8).hex
+        for frames in [
+            ["? 1 "], ["N 0 "], ["D 2 00"], ["D 1 00"], ["G 1 0000000000000001"], ["G 1 00"], ["X 1 03"],
+            ["H 1 \(head)", "H 1 \(head)"],
+        ] {
+            let task = Task { _ = try await phone.request("GET", "/never", timeout: 60) }
+            await until { self.mac.seen.contains("GET /never") }
+            for frame in frames { _ = mac.ask("put \(frame)") }
+            await fails(.ended) { try await task.value }
+        }
+        try await works(phone)
+    }
+
+    // MARK: A phone that was paired before version 3
+
+    func testTheMacFromBefore() async throws {
+        func call(_ address: String, _ token: String = "the key of an old phone") async -> MacBefore.Version? {
+            await MacBefore(name: "Mac", address: address, token: token).call(within: 1)
+        }
+        let home = mac.code()["lan"]!
+        let stranger = await call(home, "another key")
+        XCTAssertEqual(stranger, .today)
+        XCTAssertEqual(mac.ask("old phone") as? Bool, false)
+        let known = await call(home)
+        XCTAssertEqual(known, .today)
+        XCTAssertEqual(mac.ask("old phone") as? Bool, true)
+
+        let health = #"{"status":"ok","app":"Hypergravity","server_id":"mac-1","hostname":"Mac","version":"2.0.0"}"#
+        let old = await call(mac.other(
+            saying: "HTTP/1.1 200 OK\r\nserver: uvicorn\r\ncontent-length: \(health.count)\r\nconnection: close\r\n\r\n\(health)"
+        ))
+        XCTAssertEqual(old, .before)
+        // Something else in the network, something that says nothing, and nobody.
+        for address in [mac.other(saying: "HTTP/1.1 404 Not Found\r\n\r\n"), mac.other(saying: ""), "http://127.0.0.1:9", ""] {
+            let start = ContinuousClock.now
+            let nobody = await call(address)
+            XCTAssertNil(nobody, address)
+            XCTAssertLessThan(start.duration(to: .now), .seconds(1.5), address)
+        }
+    }
+
     // MARK: Somebody in between
 
     /// Does one thing to one packet, or to everything from there on.
@@ -408,10 +481,10 @@ final class ChannelTests: XCTestCase {
             case .twice: return [packet, packet]
             case .change:
                 var changed = packet
-                changed[changed.startIndex + .random(in: 0..<packet.count)] ^= 1 << .random(in: 0..<8)
+                changed[changed.startIndex + Int.random(in: 0..<packet.count)] ^= UInt8(1) << Int.random(in: 0..<8)
                 return [changed]
             case .cut: return [packet.dropLast(.random(in: 1...packet.count))]
-            case .longer: return [packet + Data([7])]
+            case .longer: return [packet.count < Noise.maxPacket ? packet + Data([7]) : packet.dropLast()]
             case .old: return [first!, packet]
             case .reflect, .swap, .silence: return []
             }
