@@ -19,7 +19,7 @@ from pathlib import Path
 
 # Opened only in the middle of the work: pictures in the formats that people send, and guessing ahead.
 LATER = [
-    "jinja2.ext", "jinja2.sandbox", "tokenizers.decoders", "mlx_vlm.utils",
+    "jinja2.debug", "jinja2.ext", "jinja2.sandbox", "tokenizers.decoders", "mlx_vlm.utils",
     "PIL.ImageOps", "PIL.BmpImagePlugin", "PIL.GifImagePlugin", "PIL.JpegImagePlugin", "PIL.MpoImagePlugin",
     "PIL.PngImagePlugin", "PIL.TiffImagePlugin", "PIL.WebPImagePlugin", "PIL.ExifTags", "PIL.ImageCms",
     "numpy.fft", "numpy.linalg", "numpy.ma", "numpy.random",

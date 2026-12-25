@@ -44,7 +44,7 @@ from ..models import ModelInfo
 from . import families, fit, words
 from .getting import Getting
 from .keep import Kept
-from .find import read_json
+from .find import Found, read_json
 from .library import Engines, Entry, Library
 from .listing import describe
 from .llama import LlamaEngine
@@ -206,6 +206,8 @@ class LocalModels(LMStudioClient):
         self._later: set[asyncio.Task[None]] = set()
         self._loaded: Loaded | None = None
         self._starting: Engine | None = None
+        # Models that did not start with this helper. That costs a whole start each time.
+        self._refused: set[tuple[str, str]] = set()
         self._start_task: asyncio.Task[None] | None = None
         self._turns = Turns(self._patience)
         self._reading_ahead: asyncio.Task[None] | None = None
@@ -327,7 +329,7 @@ class LocalModels(LMStudioClient):
                 helps = loaded.engine.helper is not None if is_loaded and loaded else None
                 rows.append(describe(
                     entry, self.engine_for(entry), room, loaded=is_loaded, helps=helps,
-                    helper=self.library.helper_for(entry.found),
+                    helper=self._helper_for(entry.found),
                 ))
             return rows
 
@@ -510,7 +512,7 @@ class LocalModels(LMStudioClient):
             entry = again
         room = await self._room()
         length = _length_for(entry, wished, room)
-        helper = await asyncio.to_thread(self.library.helper_for, entry.found)
+        helper = await asyncio.to_thread(self._helper_for, entry.found)
         if fit.fits(entry.found, length, room) != "yes":
             held = await self._lm_studio_gives_way(progress_cb)
             room = await self._room()
@@ -533,6 +535,10 @@ class LocalModels(LMStudioClient):
         await self._start(engine, progress_cb)
         self._loaded, self._went = Loaded(entry, engine, wished), None
 
+    def _helper_for(self, found: Found) -> Helper | None:
+        helper = self.library.helper_for(found)
+        return None if helper and (found.path, helper.path) in self._refused else helper
+
     def _make(self, entry: Entry, length: int, spare: int, helper: Helper | None) -> Engine:
         """`spare` is the memory that is free beside all that the model needs."""
         if entry.found.form == "gguf":
@@ -551,10 +557,13 @@ class LocalModels(LMStudioClient):
             await invoke_progress(progress_cb, share, words.loading_into_memory(share))
 
         self._starting, self._load_cancelled = engine, False
+        helper = engine.helper
         try:
             async with asyncio.timeout(LONGEST_LOAD):
                 self._start_task = asyncio.create_task(engine.start(progress))
                 await self._start_task
+                if helper is not None and engine.helper is None:
+                    self._refused.add((engine.found.path, helper.path))
                 if self._load_cancelled:
                     raise LoadCancelled(words.LOAD_CANCELLED)
         except BaseException as exc:

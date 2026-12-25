@@ -249,3 +249,14 @@ async def test_it_is_fetched_for_a_model_that_is_here(site: Site, desk: Desk, tm
     assert download.model_id == "one" and here.library.helper_for(one.found)
     with pytest.raises(HubError, match=words.HELPER_NOTHING):
         await here.get_helper(one)
+
+
+async def test_a_helper_that_does_not_work_is_tried_only_once(
+    make: Make, tmp_path: Path, caplog: pytest.LogCaptureFixture  # noqa: F811
+) -> None:
+    put_helper(tmp_path)
+    models = make(one={"no_helper": "failed to load draft model"})
+    for _ in range(2):
+        await models.load_model_streaming("one", 0, lambda share, detail: None)
+        await models.unload_all()
+    assert caplog.text.count("does not start with its helper") == 1

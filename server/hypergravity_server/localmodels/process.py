@@ -230,8 +230,6 @@ class Engine:
     kind = ""
     # A new number makes files useless that `save` has written.
     version = ""
-    # Whether a file from `save` is of use only with the same helper model.
-    keeps_helper = True
 
     def __init__(self, found: Found, context_length: int, helper: Helper | None = None) -> None:
         self.found = found
@@ -273,7 +271,7 @@ class Engine:
         """Reads a conversation without answering. Stops at once when real work comes."""
 
     def _describe(self) -> str:
-        parts = [self.kind, self.version, self.helper.path if self.helper and self.keeps_helper else ""]
+        parts = [self.kind, self.version, self.helper.path if self.helper else ""]
         if self.found.shape.get("by_length"):
             parts.append(str(self.context_length))
         for path in self.found.files:
