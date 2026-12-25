@@ -69,6 +69,11 @@ def resolve_default_workspace(configured: str | None = None) -> str:
     return str(Path.home())
 
 
+def clean_lm_studio_url(url: str) -> str:
+    """The address without a slash or "/v1" at the end, which LM Studio shows with it."""
+    return url.strip().rstrip("/").removesuffix("/v1").rstrip("/")
+
+
 def is_local_lm_studio_url(url: str) -> bool:
     """Return True only when the configured LM Studio URL targets loopback."""
     try:
@@ -294,12 +299,14 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     if not (1 <= port <= 65535):
         raise ConfigError(f"Port must be between 1 and 65535, got {port}")
 
-    lm_studio_url = str(
-        os.environ.get(
-            "HYPERGRAVITY_LM_STUDIO_URL",
-            data.get("lm_studio_url", DEFAULT_LM_STUDIO_URL),
+    lm_studio_url = clean_lm_studio_url(
+        str(
+            os.environ.get(
+                "HYPERGRAVITY_LM_STUDIO_URL",
+                data.get("lm_studio_url", DEFAULT_LM_STUDIO_URL),
+            )
         )
-    ).rstrip("/")
+    )
     default_model = str(data.get("default_model") or DEFAULT_MODEL)
     configured_workspace = data.get("default_workspace")
     default_workspace = resolve_default_workspace(
@@ -378,7 +385,9 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
             port=int(data.get("port", DEFAULT_PORT))  # type: ignore[arg-type]
             if path.exists() and "port" in data
             else port,
-            lm_studio_url=str(data.get("lm_studio_url") or DEFAULT_LM_STUDIO_URL).rstrip("/")
+            lm_studio_url=clean_lm_studio_url(
+                str(data.get("lm_studio_url") or DEFAULT_LM_STUDIO_URL)
+            )
             if path.exists() and "lm_studio_url" in data
             else lm_studio_url,
             default_model=default_model,

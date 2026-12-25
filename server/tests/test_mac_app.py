@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import signal
 import socket
 import stat
@@ -202,6 +203,17 @@ def test_change_settings(helper: Any, tmp_path: Path) -> None:
     )
     assert answer.json()["relay_enabled"] is True
     assert helper.saved()["wormhole_url"] == DEFAULT_WORMHOLE_URL
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["http://127.0.0.1:4321/v1", "http://127.0.0.1:4321/v1/", " http://127.0.0.1:4321 "],
+)
+def test_address_as_lm_studio_shows_it(helper: Any, written: str) -> None:
+    answer = helper.mac.patch(
+        "/api/settings", headers=helper.headers(), json={"lm_studio_url": written}
+    )
+    assert answer.json()["lm_studio_url"] == "http://127.0.0.1:4321"
 
 
 @pytest.mark.parametrize(

@@ -22,6 +22,7 @@ from .config import (
     DEFAULT_WORMHOLE_URL,
     ConfigError,
     ServerConfig,
+    clean_lm_studio_url,
     get_config_path,
     get_db_path,
     is_wormhole_disabled_by_env,
@@ -45,7 +46,7 @@ async def require_this_mac(request: Request) -> None:
 
 
 def _checked_model_server_url(raw: str) -> str:
-    url = raw.strip().rstrip("/")
+    url = clean_lm_studio_url(raw)
     try:
         parsed = urlparse(url)
         valid = parsed.scheme in ("http", "https") and bool(parsed.hostname)
