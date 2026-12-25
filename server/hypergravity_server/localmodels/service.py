@@ -20,7 +20,7 @@ import sys
 import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
-from contextlib import aclosing, suppress
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -45,6 +45,7 @@ from . import families, fit, words
 from .getting import Getting
 from .keep import Kept
 from .find import Found, read_json
+from .finish import finish
 from .library import Engines, Entry, Library
 from .listing import describe
 from .llama import LlamaEngine
@@ -146,18 +147,6 @@ class Read:
     kept: int = 0
 
 
-async def _finish[T](work: Awaitable[T]) -> T:
-    """Keep the lock until cleanup ends, even if the caller cancels twice."""
-    task = asyncio.ensure_future(work)
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():
-            with suppress(asyncio.CancelledError):
-                await asyncio.shield(task)
-        raise
-
-
 @dataclass
 class Loaded:
     """The model that is in memory, and what it does right now."""
@@ -166,7 +155,7 @@ class Loaded:
     engine: Engine
     # The default may have been shortened to fit. Asking again would give the same length.
     wished: int
-    used_at: float = field(default_factory=time.monotonic)
+    used_at: float = field(default_factory=lambda: _now())
     doing: str | None = None
     session: str | None = None
     context_used: int | None = None
@@ -236,7 +225,7 @@ class LocalModels(LMStudioClient):
     async def close(self) -> None:
         self._closed = True
         self.cancel_load()
-        await _finish(self._close())
+        await finish(self._close())
 
     async def _close(self) -> None:
         await self._turns.stop()
@@ -455,18 +444,22 @@ class LocalModels(LMStudioClient):
     async def change_settings(self, changes: dict[str, Any]) -> None:
         """A model that is loaded stays, unless another app is to run it from now on."""
         before = self.library.settings["run_with"]
-        now = await asyncio.to_thread(self.library.change_settings, changes)
-        if now["run_with"] != before:
-            await self.unload_all()
+        if changes.get("run_with", before) == before:
+            await asyncio.to_thread(self.library.change_settings, changes)
+        else:
+            async with self._exclusive_model_op():
+                # First, while it is still known which app has loaded it.
+                await self._unload_all_unlocked()
+                await finish(asyncio.to_thread(self.library.change_settings, changes))
         if "keep_read_gb" in changes:
             async with self._exclusive_model_op():
-                await _finish(asyncio.to_thread(self.kept.clean, self._room_for_reading))
+                await finish(asyncio.to_thread(self.kept.clean, self._room_for_reading))
 
     async def _room(self) -> fit.Room:
         """What a model could have if the one that is loaded now went away."""
         async with self._measuring:
             given_back = self._loaded.engine.memory_bytes() if self._loaded else 0
-            return await _finish(asyncio.to_thread(fit.room_now, given_back))
+            return await finish(asyncio.to_thread(fit.room_now, given_back))
 
     async def _load_unlocked(
         self, model_id: str, context_length: int, progress_cb: ProgressCallback
@@ -493,8 +486,10 @@ class LocalModels(LMStudioClient):
         if entry is not None and not wished:
             length = fit.longest(entry.found, await self._room())
         await self._end_engine()
-        if not await super().is_online():
+        if not await super().is_online() and not self._closed:
             await asyncio.to_thread(start_local_server, self.base_url)
+        if self._closed:
+            raise LoadCancelled(words.LOAD_CANCELLED)
         await super()._load_unlocked(
             _their_name(entry, model_id), length or DEFAULT_CONTEXT, progress_cb
         )
@@ -568,7 +563,7 @@ class LocalModels(LMStudioClient):
                     raise LoadCancelled(words.LOAD_CANCELLED)
         except BaseException as exc:
             engine.cancel()
-            await _finish(engine.stop())
+            await finish(engine.stop())
             if self._load_cancelled:
                 raise LoadCancelled(words.LOAD_CANCELLED) from None
             if isinstance(exc, TimeoutError):
@@ -651,14 +646,14 @@ class LocalModels(LMStudioClient):
             for conversation in list(loaded.read):
                 await self._keep(loaded, conversation)
         finally:
-            await _finish(loaded.engine.stop())
+            await finish(loaded.engine.stop())
 
     def _rest_of(self, loaded: Loaded) -> float | None:
         """Seconds until it is unloaded, when nobody uses it. `None` for never, or not now."""
         minutes = float(self.library.settings["idle_minutes"] or 0)
         if not minutes or loaded.doing:
             return None
-        return loaded.used_at + minutes * 60 - time.monotonic()
+        return loaded.used_at + minutes * 60 - _now()
 
     async def _watch(self) -> None:
         while True:
@@ -681,7 +676,7 @@ class LocalModels(LMStudioClient):
             rest = self._rest_of(loaded)
             if rest is not None and rest <= 0:
                 return words.unloaded_after(self.library.settings["idle_minutes"])
-            unused = time.monotonic() - loaded.used_at
+            unused = _now() - loaded.used_at
             return words.UNLOADED_FOR_MEMORY if self._short_of_memory > 1 and unused > 60 else ""
 
         if why():
@@ -723,22 +718,34 @@ class LocalModels(LMStudioClient):
     ) -> AsyncGenerator[StreamEvent, None]:
         if self._closed:
             raise LoadCancelled(words.LOAD_CANCELLED)
-        entry = await self._find(model_id)
-        if entry is None or self.engine_for(entry) == "lmstudio":
-            theirs = super().stream_chat_completion(
-                model_id=_their_name(entry, model_id), messages=messages, tools=tools,
-                temperature=temperature,
-            )
-            async with aclosing(theirs) as events:  # type: ignore[type-var]
+        entry, is_done = await self._find(model_id), False
+        if entry is not None and self.engine_for(entry) != "lmstudio":
+            ours = self._with_our_engines(entry, messages, tools, temperature, who, effort, context_length)
+            async with aclosing(ours) as events:  # type: ignore[type-var]
                 async for event in events:
+                    is_done = event.kind == "done"
                     yield event
+        if is_done:
             return
+        # It runs there, maybe only since this session waited for its turn.
+        theirs = super().stream_chat_completion(
+            model_id=_their_name(entry, model_id), messages=messages, tools=tools, temperature=temperature
+        )
+        async with aclosing(theirs) as events:  # type: ignore[type-var]
+            async for event in events:
+                yield event
+
+    async def _with_our_engines(
+        self, entry: Entry, messages: Messages | Callable[[], Messages],
+        tools: list[dict[str, Any]] | None, temperature: float, who: str, effort: str,
+        context_length: int,
+    ) -> AsyncGenerator[StreamEvent, None]:
         if self._turns.must_wait(who, entry.id) or self._pending_model_change:
             yield StreamEvent(kind="waiting")
         async with self._turns.take(who, entry.id) as turn:
             await self._stop_reading_ahead()
             tries = 2
-            while True:
+            while self.engine_for(entry) != "lmstudio":
                 async with self.inference_lease():
                     loaded = self._loaded
                     if loaded is not None and self._has(entry, context_length):
@@ -780,7 +787,7 @@ class LocalModels(LMStudioClient):
                     yield event
         finally:
             loaded.doing = loaded.session = None
-            loaded.used_at = time.monotonic()
+            loaded.used_at = _now()
             if not loaded.engine.alive:
                 await self._end_engine(words.ENGINE_STOPPED)
 
@@ -804,15 +811,15 @@ class LocalModels(LMStudioClient):
             file.unlink(missing_ok=True)
         if messages[0]["role"] == "system" and not engine.knows_beginning(conversation):
             beginning = [messages[0], {"role": "user", "content": "."}]
+            total = estimate([messages[0], {"content": json.dumps(tools or [])}])
             yield StreamEvent(kind="reading", figures={
-                "progress": 0.0, "tokens": 0, "seconds_left": None,
-                "total": estimate([messages[0], {"content": json.dumps(tools or [])}]),
+                "progress": 0.0, "tokens": 0, "seconds_left": None, "total": total,
             })
-            await self._read_beginning(engine, beginning, tools, effort)
+            await self._read_beginning(engine, beginning, tools, effort, total)
 
     async def _read_beginning(
         self, engine: Engine, beginning: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
-        effort: str,
+        effort: str, tokens: int,
     ) -> None:
         """Every session begins with the same words. They are read once for each model and kept."""
         same = json.dumps([beginning, tools, effort], sort_keys=True).encode()
@@ -822,7 +829,7 @@ class LocalModels(LMStudioClient):
             begun = time.monotonic()
             await engine.read_ahead(beginning, tools, name, effort)
             if time.monotonic() - begun > WORTH_SECONDS_FOR_ALL:
-                await self._write_down(engine, name)
+                await self._write_down(engine, name, fit.file_bytes(engine.found, tokens))
         engine.let_go(name)
 
     async def _keep(self, loaded: Loaded, conversation: str) -> None:
@@ -835,7 +842,8 @@ class LocalModels(LMStudioClient):
         if await self._write_down(loaded.engine, conversation, fit.file_bytes(loaded.entry.found, read.tokens)):
             read.kept = read.tokens
 
-    async def _write_down(self, engine: Engine, conversation: str, size: int = 0) -> bool:
+    async def _write_down(self, engine: Engine, conversation: str, size: int) -> bool:
+        """`size` is about how large the file will be. Without room for it nothing is written."""
         limit = self._room_for_reading
         if not engine.alive or not await asyncio.to_thread(self.kept.has_room, size, limit):
             return False
@@ -843,7 +851,7 @@ class LocalModels(LMStudioClient):
             file = await engine.save(conversation)
         except EngineError:
             return False
-        return file is not None and await _finish(asyncio.to_thread(
+        return file is not None and await finish(asyncio.to_thread(
             self.kept.take, file, engine.identity, conversation, limit
         ))
 
@@ -869,7 +877,7 @@ class LocalModels(LMStudioClient):
             except EngineError as exc:
                 why = str(exc)
             if not loaded.engine.alive:
-                await _finish(loaded.engine.stop())
+                await finish(loaded.engine.stop())
                 self._loaded = None
                 self._went = {"model_id": entry.id, "display_name": entry.title, "line": why}
 
@@ -924,7 +932,7 @@ class LocalModels(LMStudioClient):
                 await self._stop_reading_ahead()
                 loaded.read.pop(conversation, None)
                 await loaded.engine.erase(conversation)
-            await _finish(asyncio.to_thread(self.kept.forgotten, conversation))
+            await finish(asyncio.to_thread(self.kept.forgotten, conversation))
 
     async def _load_as_events(self, model_id: str, context_length: int) -> AsyncIterator[StreamEvent]:
         steps: asyncio.Queue[float | None] = asyncio.Queue()
@@ -941,7 +949,12 @@ class LocalModels(LMStudioClient):
         finally:
             if not loading.done():
                 loading.cancel()
-            await _finish(asyncio.gather(loading, return_exceptions=True))
+            await finish(asyncio.gather(loading, return_exceptions=True))
+
+
+def _now() -> float:
+    """Seconds. They also pass while the Mac sleeps, which those of `time.monotonic` do not."""
+    return time.clock_gettime(time.CLOCK_MONOTONIC)
 
 
 def _their_name(entry: Entry | None, name: str) -> str:

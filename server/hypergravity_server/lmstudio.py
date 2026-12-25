@@ -960,7 +960,8 @@ class LMStudioClient:
                 done, _ = await asyncio.wait({task}, timeout=self.check_every)
                 if done:
                     return task.result()
-                missed = 0 if await self.is_online() else missed + 1
+                # Not whether our own engines are there, which is what `LocalModels` says.
+                missed = 0 if await LMStudioClient.is_online(self) else missed + 1
                 if missed >= 3:
                     raise RuntimeError("LM Studio stopped answering.")
         finally:

@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,8 @@ from hypergravity_server.config import GIB, ServerConfig
 from hypergravity_server.conversation import BEGINNING
 from hypergravity_server.db import Database
 from hypergravity_server.drafts import DraftFollower
-from hypergravity_server.localmodels import fit, getting, llama, sandbox, service, words
+from hypergravity_server.lmstudio import LMStudioClient, StreamEvent, invoke_progress
+from hypergravity_server.localmodels import fit, getting, keep, llama, sandbox, service, words
 from hypergravity_server.localmodels.downloads import NoRoom
 from hypergravity_server.localmodels.hub import HubError
 from hypergravity_server.localmodels.library import Library
@@ -299,6 +301,63 @@ async def test_a_conversation_is_there_after_a_pause(
     assert models.kept.size() == 0
 
 
+async def test_nothing_is_written_when_enough_was_written_today(
+    make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = make()
+    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", 0.0)
+    monkeypatch.setattr(service, "WORTH_SECONDS", 0.0)
+    models.kept._written[keep._minute()] = keep._A_DAY - 1
+    for who in ("a", "b"):
+        await talk(models, who)
+    await models.unload_all()
+    # Not even by the engine, into its own folder.
+    assert "save" not in [step["what"] for step in asked(tmp_path)]
+
+
+async def test_what_was_written_counts_also_when_it_is_not_kept(tmp_path: Path) -> None:
+    kept, file = keep.Kept(tmp_path / "read"), tmp_path / "made.bin"
+    file.write_bytes(b"x" * 1000)
+    assert not kept.take(file, "model", "a", limit=500) and not file.exists()
+    assert sum(keep.Kept(tmp_path / "read")._written.values()) == 1000
+
+
+async def test_a_conversation_never_gets_what_another_one_has_said(
+    make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """There is one place for both. The first comes back and is broken off while its file is read."""
+    models, copy = make(), llama.copy_file
+    monkeypatch.setattr(fit, "conversations", lambda found, spare: 1)
+    monkeypatch.setattr(service, "WORTH_SECONDS", 0.0)
+    await talk(models, "a")
+    assert models._loaded
+    who = models._loaded.engine.identity
+    await models.unload_all()
+    assert models.kept.find(who, "a")
+    await talk(models, "a")
+    with monkeypatch.context() as full:
+        full.setattr(models.kept, "has_room", lambda size, limit: False)
+        await talk(models, "b", "a secret")
+    loop, begun, go_on = asyncio.get_running_loop(), asyncio.Event(), threading.Event()
+
+    def slowly(source: Path, target: Path) -> None:
+        loop.call_soon_threadsafe(begun.set)
+        go_on.wait(5)
+        copy(source, target)
+
+    monkeypatch.setattr(llama, "copy_file", slowly)
+    asking = asyncio.create_task(talk(models, "a"))
+    await begun.wait()
+    asking.cancel()
+    await asyncio.sleep(0)
+    go_on.set()
+    await asyncio.gather(asking, return_exceptions=True)
+    assert not models._loaded.engine.holds("a")
+    await models.unload_all()
+    file = models.kept.find(who, "a")
+    assert file is None or b"a secret" not in file.read_bytes()
+
+
 async def test_a_file_of_no_use_is_read_again(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
     models = make()
     await talk(models, "long", "x" * 12_000)
@@ -394,6 +453,15 @@ async def test_other_apps_get_the_memory_before_macos_runs_out(
     models._loaded.used_at -= 61
     await models.unload_if_unused()
     assert models.went and models.went["line"] == words.UNLOADED_FOR_MEMORY
+
+
+async def test_the_time_that_a_mac_sleeps_counts(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    models = make()
+    await models.load_model("one")
+    slept, now = 2 * 3600, service._now
+    monkeypatch.setattr(service, "_now", lambda: now() + slept)
+    await models.unload_if_unused()
+    assert not await models.is_model_loaded("one")
 
 
 async def test_never_means_never(make: Make) -> None:
@@ -515,6 +583,123 @@ async def test_a_model_in_lm_studio_gives_way_when_nobody_uses_it(
     else:
         await loading
         assert told[0] == words.MAKING_ROOM and models.context_in_use(0) == 32768
+
+
+@pytest.fixture
+def theirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """LM Studio knows the model "one" as well. The list has what it was asked to do."""
+    index, did = tmp_path / "home/.lmstudio/.internal/model-index-cache.json", list[str]()
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({"models": [{
+        "defaultIdentifier": "one", "format": "gguf",
+        "selfFiles": [{"absPath": str(lm(tmp_path) / "maker/one/one.gguf")}],
+    }]}))
+
+    async def load(self: LMStudioClient, model_id: str, length: int, progress: Any) -> None:
+        did.append(f"load {model_id}")
+        await invoke_progress(progress, 1.0, "Loaded")
+
+    async def answer(self: LMStudioClient, **_: Any) -> AsyncIterator[StreamEvent]:
+        did.append("answer")
+        yield StreamEvent(kind="content_delta", text="from LM Studio")
+        yield StreamEvent(kind="done", finish_reason="stop")
+
+    async def lms(self: LMStudioClient, args: list[str], timeout: float = 0) -> tuple[int, str, str]:
+        did.append(" ".join(args))
+        return 0, "[]", ""
+
+    async def is_online(self: LMStudioClient) -> bool:
+        return True
+
+    monkeypatch.setattr(service, "find_lms_binary", lambda: "/usr/bin/true")
+    monkeypatch.setattr(LMStudioClient, "_load_unlocked", load)
+    monkeypatch.setattr(LMStudioClient, "stream_chat_completion", answer)
+    monkeypatch.setattr(LMStudioClient, "is_online", is_online)
+    monkeypatch.setattr(LMStudioClient, "_run_lms", lms)
+    return did
+
+
+async def test_the_app_that_runs_the_models_changes_while_a_session_waits(
+    make: Make, theirs: list[str]
+) -> None:
+    models = make()
+    await models.load_model("one")
+    first = models.stream_chat_completion(
+        model_id="one", messages=[{"role": "user", "content": "forever"}], conversation="a"
+    )
+    async with aclosing(first) as events:  # type: ignore[type-var]
+        while (await anext(events)).kind != "content_delta":
+            pass
+        second = asyncio.create_task(ask(models, conversation="b"))
+        await asyncio.sleep(0.02)
+        changing = asyncio.create_task(models.change_settings({"run_with": "lmstudio"}))
+        await asyncio.sleep(0.02)
+    await changing
+    async with asyncio.timeout(5):
+        got = await second
+    assert [e.kind for e in got if e.kind != "loading"] == ["waiting", "content_delta", "done"]
+    assert models._loaded is None and theirs.count("answer") == 1
+
+
+async def test_what_lm_studio_has_loaded_for_us_goes_when_we_take_over(
+    make: Make, theirs: list[str]
+) -> None:
+    models = make()
+    await models.look()
+    await models.change_settings({"run_with": "lmstudio"})
+    # Until now it was not asked to do anything, and what it has loaded is not ours.
+    assert "unload --all" not in theirs
+    await models.load_model("one")
+    await models.change_settings({"run_with": "own"})
+    assert theirs[-1] == "unload --all" and models.library.settings["run_with"] == "own"
+
+
+async def test_nothing_is_loaded_in_lm_studio_when_the_helper_ends(
+    make: Make, theirs: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models, asked, go_on = make(), asyncio.Event(), asyncio.Event()
+    await models.look()
+    await models.change_settings({"run_with": "lmstudio"})
+
+    async def slowly(self: LMStudioClient) -> bool:
+        asked.set()
+        await go_on.wait()
+        return True
+
+    monkeypatch.setattr(LMStudioClient, "is_online", slowly)
+    loading = asyncio.create_task(models.load_model("one"))
+    await asked.wait()
+    closing = asyncio.create_task(models.close())
+    await asyncio.sleep(0.01)
+    go_on.set()
+    await closing
+    with pytest.raises(LoadCancelled):
+        await loading
+    assert "load one" not in theirs
+
+
+async def test_lm_studio_that_says_nothing_any_more_is_given_up(make: Make) -> None:
+    is_asked = asyncio.Event()
+
+    async def hangs(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        if b"/v1/models" not in head:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+            is_asked.set()
+            await asyncio.sleep(60)
+        writer.close()
+
+    async with await asyncio.start_server(hangs, "127.0.0.1", 0) as server:
+        models = make(base_url="http://127.0.0.1:%d" % server.sockets[0].getsockname()[1])
+        models.check_every = 0.02
+        asking = asyncio.create_task(ask(models, model="only there"))
+        async with asyncio.timeout(5):
+            await is_asked.wait()
+            with pytest.raises(RuntimeError, match="LM Studio stopped answering"):
+                await asking
+            # Everything else could have waited for ever.
+            await models.unload_all()
+        server.close_clients()
 
 
 # --- Over the wire -----------------------------------------------------------------------------

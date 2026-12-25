@@ -18,6 +18,7 @@ import httpx
 from ..lmstudio import AnswerReader, StreamEvent
 from . import fit, thinking, words
 from .find import Found
+from .finish import finish
 from .process import (
     Child,
     ConversationTooLong,
@@ -426,19 +427,24 @@ class LlamaEngine(Engine):
         # It can only open files in its own folder.
         here = self.child.own / f"{secrets.token_hex(4)}.bin"
         place = await self._place_for(conversation, 0)
+        count: Any = None
         try:
-            await asyncio.to_thread(copy_file, file, here)
+            await finish(asyncio.to_thread(copy_file, file, here))
             there = await self._slot(place, "restore", here)
+            count = there.get("n_restored") if there else None
         except OSError:
-            there = None
+            return False
         finally:
             here.unlink(missing_ok=True)
-        count = there.get("n_restored") if there else None
-        if type(count) is not int or not 0 < count <= self.context_length:
-            self._held.pop(conversation, None)
-            return False
-        self._count(conversation, count)
-        return True
+            is_there = type(count) is int and 0 < count <= self.context_length
+            if not is_there:
+                # Also when it was broken off. Another conversation may still be in its place.
+                self._held.pop(conversation, None)
+                if self.alive:
+                    await finish(self._slot(place, "erase"))
+        if is_there:
+            self._count(conversation, count)
+        return is_there
 
     async def _slot(self, place: int, action: str, file: Path | None = None) -> dict[str, Any] | None:
         """What the server says about it, or nothing when it did not work."""
