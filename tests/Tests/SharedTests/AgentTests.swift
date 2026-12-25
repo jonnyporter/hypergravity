@@ -133,10 +133,11 @@ struct SegmentLayoutTests {
         #expect(SegmentLayout.widths([], in: 120) == [])
     }
 
-    @Test func aLongWordTakesFromTheOthers() {
-        #expect(SegmentLayout.widths([10, 60, 10], in: 120) == [30, 60, 30])
-        // The second one needs more than what is left after the first.
-        #expect(SegmentLayout.widths([70, 28, 5, 5], in: 120) == [70, 28, 11, 11])
+    @Test func besideALongWordAllHaveTheSameRoom() {
+        #expect(SegmentLayout.widths([10, 70, 10], in: 120) == [20, 80, 20])
+        #expect(SegmentLayout.widths([70, 28, 5, 5], in: 120) == [73, 31, 8, 8])
+        // It would just fit, but its words would touch those beside it.
+        #expect(SegmentLayout.widths([38, 20, 26], in: 120) == [50, 32, 38])
     }
 
     @Test func nobodyGetsMoreThanThereIs() {

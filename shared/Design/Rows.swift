@@ -158,26 +158,23 @@ struct SegmentRow<Value: Hashable>: View {
     }
 }
 
-/// Side by side at the same width. A longer word takes room from the others before any word
-/// has to get smaller.
+/// Side by side at the same width. Where a word is too long for that, all have the same room
+/// beside their words, and no word gets smaller before that room is gone.
 struct SegmentLayout: Layout {
     var spacing: CGFloat = 4
+
+    /// What each word has at least beside it where all have the same width.
+    private static let least: CGFloat = 8
 
     /// What each gets of `room`, given what its words need.
     static func widths(_ needs: [CGFloat], in room: CGFloat) -> [CGFloat] {
         guard !needs.isEmpty else { return [] }
         let total = needs.reduce(0, +)
         guard total < room else { return needs.map { total > 0 ? $0 / total * room : room / CGFloat(needs.count) } }
-        var widths = needs
-        var open = Set(needs.indices)
-        var left = room
-        // Whoever needs more than an equal share gets what it needs, the rest share what is left.
-        while let index = open.first(where: { needs[$0] > left / CGFloat(open.count) }) {
-            left -= needs[index]
-            open.remove(index)
-        }
-        for index in open { widths[index] = left / CGFloat(open.count) }
-        return widths
+        let share = room / CGFloat(needs.count)
+        if needs.allSatisfy({ $0 + least <= share }) { return needs.map { _ in share } }
+        let beside = (room - total) / CGFloat(needs.count)
+        return needs.map { $0 + beside }
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -393,10 +390,11 @@ struct SessionReason: View {
     /// `nil` for as many as it takes. In a single line the folder is left out where it would be
     /// cut.
     var lines: Int?
+    var folder = HG.dim
 
     var body: some View {
         let reason = Text.marked(line.reason, code: code, HG.muted)
-        let whole = line.folder.map { reason + Text(verbatim: ", \($0)").foregroundStyle(HG.dim) } ?? reason
+        let whole = line.folder.map { reason + Text(verbatim: ", \($0)").foregroundStyle(folder) } ?? reason
         Group {
             if lines == 1 {
                 ViewThatFits(in: .horizontal) {

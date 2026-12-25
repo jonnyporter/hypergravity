@@ -317,12 +317,10 @@ private struct SessionRow: View {
         }
     }
 
-    /// Nothing runs while it waits for an answer.
+    /// A running clock while something is under way, the time of the last change otherwise.
     @ViewBuilder
     private var time: some View {
-        if session.isWaiting {
-            EmptyView()
-        } else if session.isActive, let start = session.activeStartedAt.flatMap(TimestampFormatter.parse) {
+        if let start = session.runsSince {
             RunningClock(since: start)
         } else {
             Text(TimestampFormatter.short(session.updatedAt))

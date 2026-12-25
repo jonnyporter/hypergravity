@@ -156,7 +156,7 @@ private struct AgentModels: View {
             .scrollBounceBehavior(.basedOnSize)
             Rule()
             VStack(alignment: .leading, spacing: 4) {
-                Text(AgentInfo.note(agent.name))
+                Text(AgentInfo.note(agent.name)).padding(.bottom, agent.usage.isEmpty ? 0 : 6)
                 ForEach(agent.usage, id: \.name) { usage in Text(usage.words()).foregroundStyle(HG.ink) }
                 ForEach(agent.notes, id: \.self) { note in Text.marked(note, code: Sized.mono, HG.muted) }
             }

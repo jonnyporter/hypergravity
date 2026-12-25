@@ -132,7 +132,8 @@ private struct PhoneButton: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Button(app.phones.contains(where: \.connected) ? "Phone connected" : "Pair a phone") {
+        // words: draft for "Phone paired"
+        Button(app.phones.contains(where: \.connected) ? "Phone connected" : app.phones.isEmpty ? "Pair a phone" : "Phone paired") {
             Desk.shared.openPairing()
         }
     }
@@ -236,6 +237,8 @@ struct SessionRow: View {
 
     var body: some View {
         let line = SessionLine(session, approval: app.approval(for: session.id), question: app.question(for: session.id))
+        // The quietest gray is hard to read on the ground of the open one.
+        let quiet = isOpen ? HG.muted : HG.dim
         Button(action: onOpen) {
             HStack(alignment: .firstTextBaseline, spacing: 11) {
                 StatusMark(kind: session.mark, size: 13)
@@ -244,9 +247,9 @@ struct SessionRow: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        SessionTime(session: session)
+                        SessionTime(session: session, color: quiet)
                     }
-                    SessionReason(line: line, code: .macMonoSmall, lines: lines)
+                    SessionReason(line: line, code: .macMonoSmall, lines: lines, folder: quiet)
                         .type(.macNote)
                         .multilineTextAlignment(.leading)
                 }
@@ -268,15 +271,14 @@ struct SessionRow: View {
     }
 }
 
-/// A running clock while it works, the time of the last change otherwise.
+/// A running clock while something is under way, the time of the last change otherwise.
 struct SessionTime: View {
     let session: SessionSummary
+    var color = HG.dim
 
     var body: some View {
         Group {
-            if session.isWaiting {
-                EmptyView()
-            } else if session.isActive, let start = session.startedAt {
+            if let start = session.runsSince {
                 TimelineView(.periodic(from: start, by: 1)) { context in
                     Text(DurationFormatter.clock(since: start, now: context.date))
                 }
@@ -285,7 +287,7 @@ struct SessionTime: View {
             }
         }
         .type(.macMono)
-        .foregroundStyle(HG.dim)
+        .foregroundStyle(color)
         .fixedSize()
     }
 

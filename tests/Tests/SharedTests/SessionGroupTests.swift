@@ -106,3 +106,33 @@ struct SessionGroupTests {
         #expect(try Made.session().mark == .done)
     }
 }
+
+struct RunningTimeTests {
+    private let begun = "2026-12-25T11:58:00Z"
+
+    @Test func aClockRunsWhileSomethingIsUnderWay() throws {
+        let active: [String: Any] = ["is_active": true, "active_state": "thinking", "active_started_at": begun]
+        #expect(try Made.session(work: Made.work("writing"), with: active).runsSince == TimestampFormatter.parse(begun))
+        // From a helper that does not say what the work is.
+        #expect(try Made.session(with: active).runsSince == TimestampFormatter.parse(begun))
+        // Nobody writes any more, but the checks run, or the work goes into main.
+        #expect(try Made.session(work: Made.work("checking")).runsSince == TimestampFormatter.parse("2026-12-25T17:40:02Z"))
+        #expect(try Made.session(work: Made.work("landing")).runsSince == TimestampFormatter.parse("2026-12-25T17:40:02Z"))
+    }
+
+    @Test func noClockRunsWhileItWaitsOrIsDone() throws {
+        let waits: [String: Any] = ["is_active": true, "active_state": "waiting_approval", "active_started_at": begun, "has_pending_approval": true]
+        #expect(try Made.session(work: Made.work("approval_command"), with: waits).runsSince == nil)
+        #expect(try Made.session(work: Made.work("checked")).runsSince == nil)
+        #expect(try Made.session().runsSince == nil)
+    }
+}
+
+struct BoxTests {
+    @Test func theBoxOnlySpeaksOfWorkWhileThereIsSome() {
+        let atRest = ChoiceWords.prompt(isWorking: false, isWaiting: false)
+        #expect(ChoiceWords.prompt(isWorking: true, isWaiting: false) != atRest)
+        // The answer is given above the box.
+        #expect(ChoiceWords.prompt(isWorking: true, isWaiting: true) == atRest)
+    }
+}

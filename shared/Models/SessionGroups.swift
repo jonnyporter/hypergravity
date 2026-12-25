@@ -88,6 +88,16 @@ extension SessionSummary {
         hasPendingApproval || hasPendingQuestion || activeState == .waitingApproval || activeState == .waitingAnswer
     }
 
+    /// Since when something is under way, for a clock that runs. `nil` while nothing is, also while
+    /// it waits for an answer.
+    var runsSince: Date? {
+        switch work?.reason {
+        case .checking?: return work?.checks?.at.flatMap(TimestampFormatter.parse)
+        case .landing?: return work?.landing?.at.flatMap(TimestampFormatter.parse)
+        default: return isActive && !isWaiting ? activeStartedAt.flatMap(TimestampFormatter.parse) : nil
+        }
+    }
+
     /// It needs the model that is loaded on the Mac right now.
     var usesLoadedModel: Bool { isActive && worker.isLocal }
 
