@@ -292,12 +292,14 @@ struct StepRow: View {
     var minHeight: CGFloat = 34
     let onToggle: () -> Void
 
+    @Environment(\.isMacInReach) private var isMacInReach
+
     var body: some View {
         let text = StepWords.describe(step, seconds: seconds)
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onToggle) {
                 HStack(spacing: 12) {
-                    if step.isRunning {
+                    if step.isRunning, isMacInReach {
                         OrbitRing(size: markWidth, dotSize: markWidth * 0.36)
                             .background { Circle().fill(HG.background) }
                             .accessibilityHidden(true)
@@ -367,12 +369,25 @@ private struct StepTrailing: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Off while the Mac does not answer, so that nothing old looks as if it were happening now.
+    @Entry var isMacInReach = true
+}
+
 /// Counts up once a second.
+///
+/// It disappears while the Mac is out of reach: nobody knows then whether the work still runs.
 struct RunningClock: View {
     let since: Date
     var color: Color = HG.dim
 
+    @Environment(\.isMacInReach) private var isMacInReach
+
     var body: some View {
+        if isMacInReach { clock }
+    }
+
+    private var clock: some View {
         TimelineView(.periodic(from: since, by: 1)) { context in
             let seconds = context.date.timeIntervalSince(since)
             Text(DurationFormatter.clock(seconds: seconds))

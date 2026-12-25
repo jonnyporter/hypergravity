@@ -5,6 +5,8 @@ import SwiftUI
 struct QuestionView: View {
     let question: UserQuestion
     var isSending = false
+    /// On where the view has a screen of its own and the button belongs at its end.
+    var fillsHeight = false
     /// Returns whether the answer arrived. If not, everything stays as it was typed.
     let onAnswer: (String) async -> Bool
 
@@ -82,6 +84,8 @@ struct QuestionView: View {
                     .foregroundStyle(HG.bad)
                     .padding(.top, 14)
             }
+
+            if fillsHeight { Spacer(minLength: 0) }
 
             Button("Send the answer") {
                 guard let answer else { return }

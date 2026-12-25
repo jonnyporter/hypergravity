@@ -1192,7 +1192,7 @@ final class SessionSocket: ObservableObject {
         }
 
         do {
-            modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.1, detail: "Loading via REST...")
+            modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: "Starting load...")
             _ = try await apiClient.loadModel(modelID: modelID, contextLength: contextLength)
             modelLoadProgress = nil
             activeLoadModelID = nil
