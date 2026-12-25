@@ -24,6 +24,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hypergravity_server import lmstudio
+from hypergravity_server.callers import FROM_AN_AGENT
 from hypergravity_server.clients import is_this_mac, route_of
 from hypergravity_server.config import (
     DEFAULT_WORKSPACE,
@@ -566,6 +567,26 @@ def test_helper_stops_when_the_app_is_gone(start: Any, tmp_path: Path) -> None:
     assert code == 0
     assert token not in output
     assert lock_path_for(tmp_path / "helper.db").read_text() == ""
+
+
+def test_an_agent_cannot_use_the_key_from_the_file(start: Any, tmp_path: Path) -> None:
+    """Else it could say yes to its own questions. The person's programs can, with the same key."""
+    helper, programs = start("--app-owned"), tmp_path / "programs"
+    helper.wait_until_ready()
+    token = json.loads((tmp_path / "config.json").read_text())["token"]
+    programs.mkdir()
+    # What the helper starts to ask an agent for its version.
+    ask = f"/usr/bin/curl -s -m 5 -H 'Authorization: Bearer {token}' http://127.0.0.1:{helper.port}/api/settings"
+    agent = programs / "claude"
+    agent.write_text(f"#!/bin/sh\n{ask} > '{tmp_path}/said'\necho '9.0.0 (Claude Code)'\n")
+    agent.chmod(0o700)
+    key = {"Authorization": f"Bearer {token}"}
+    with httpx.Client(base_url=f"http://127.0.0.1:{helper.port}", headers=key, timeout=20) as mac:
+        assert mac.get("/api/settings").status_code == 200
+        assert mac.get("/api/agents").status_code == 200
+        said = _wait_for(lambda: (tmp_path / "said").exists() and (tmp_path / "said").read_text())
+        assert json.loads(said) == {"detail": FROM_AN_AGENT}
+        assert mac.get("/api/settings").status_code == 200
 
 
 def test_helper_stops_on_a_signal(start: Any) -> None:

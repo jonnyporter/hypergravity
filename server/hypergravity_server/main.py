@@ -25,6 +25,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.requests import HTTPConnection
 from pydantic import ValidationError
 
 from . import __version__, words
@@ -32,6 +33,7 @@ from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadca
 from .agents import LOCAL_AGENT
 from .agents_api import register_agent_routes
 from .before import Before, RoomBefore
+from .callers import Callers
 from .config import (
     DEFAULT_WORKSPACE,
     GIB,
@@ -315,9 +317,11 @@ def create_app(
     enable_mdns: bool | None = None,
     enable_wormhole: bool | None = None,
     network: socket.socket | None = None,
+    callers: Callers | None = None,
 ) -> FastAPI:
     """The helper. What serves it over HTTP must listen on 127.0.0.1 alone. Phones come in through
-    `network` and the relay, and only over their own channel (door.py)."""
+    `network` and the relay, and only over their own channel (door.py). `callers` sends away
+    programs that the helper has started itself."""
     devices, before = Devices(config), Before(config)
 
     @asynccontextmanager
@@ -426,14 +430,21 @@ def create_app(
             allow_headers=["*"],
         )
 
+    async def _problem_with_caller(connection: HTTPConnection) -> str | None:
+        return await callers.problem(connection.client.port) if callers and connection.client else None
+
     async def require_auth(
         request: Request,
         authorization: str | None = Header(default=None),
     ) -> None:
         # A phone has shown who it is before its first request (channel.py).
         cfg: ServerConfig = request.app.state.config
-        if "phone" not in request.scope and not _token_matches(_extract_bearer(authorization), cfg.token):
+        if "phone" in request.scope:
+            return
+        if not _token_matches(_extract_bearer(authorization), cfg.token):
             raise HTTPException(status_code=401, detail="Unauthorized")
+        if problem := await _problem_with_caller(request):
+            raise HTTPException(status_code=403, detail=problem)
 
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
@@ -817,10 +828,12 @@ def create_app(
         broadcaster: SessionBroadcaster = websocket.app.state.broadcaster
         agent: AgentRunner = websocket.app.state.agent
 
-        token = _extract_bearer(websocket.headers.get("authorization"))
-        if "phone" not in websocket.scope and not _token_matches(token, cfg.token):
-            await websocket.close(code=4401)
-            return
+        if "phone" not in websocket.scope:
+            token = _extract_bearer(websocket.headers.get("authorization"))
+            if not _token_matches(token, cfg.token):
+                return await websocket.close(code=4401)
+            if await _problem_with_caller(websocket):
+                return await websocket.close(code=4403)
 
         session = await database.get_session(session_id)
         if session is None:

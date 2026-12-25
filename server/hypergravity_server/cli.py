@@ -12,6 +12,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 
+from .callers import Callers
 from .config import (
     ServerConfig,
     get_db_path,
@@ -174,7 +175,7 @@ def _serve(
         print(f"Stopped {ended} {'command' if ended == 1 else 'commands'} left over from a crash.", flush=True)
 
     allow_many_connections()
-    app = create_app(config=cfg, network=network)
+    app = create_app(config=cfg, network=network, callers=Callers.when_possible(cfg.port))
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
     server = uvicorn.Server(
         uvicorn.Config(
