@@ -19,6 +19,7 @@ _BRANCH = re.compile(r"\b(?:if|elif|guard|unless|else if|when)\b|\?(?![?.])|\bif
 _LITERAL = re.compile(r"""(['"])(.*?)(?<!\\)\1|(?<![\w.])-?\d[\d_]*(?:\.\d+)?\b""")
 _RESULT = re.compile(r"""(?:\breturn\s+|\?\s*)(['"].*?['"]|-?\d[\d_]*(?:\.\d+)?|[\[({].*[\])}]|[tT]rue|[fF]alse)\s*(?:;?\s*\}?|:.*)$""")
 _WORD = re.compile(r"[^\W\d]\w*")
+_ODD = re.compile(r"\w.*[^\w\s./:@%+-]|[^\w\s./:@%+-].*\w")  # Not a word, a path, an address or a date.
 _NOT = re.compile(r"[!=]=\s*(?:nil|null|undefined|None)\b|\bis\s+None\b|\bnot\b|!\s*(?:process|os\.)")
 
 
@@ -64,7 +65,8 @@ def _old_way(old: str, lines: list[str], at: int) -> bool:
     return False
 
 
-def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read: Callable[[str], Iterable[Test]]) -> list[Finding]:
+def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read: Callable[[str], Iterable[Test]], known_tests: str = "") -> list[Finding]:
+    """known_tests: what the tests said before the change."""
     @cache
     def plain(path: str) -> str:
         return re.sub(r"[^\w.]|_", "", tests[path]).lower()
@@ -110,6 +112,8 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
                     continue
                 clear = len(long) > 1  # A list of the inputs of the tests.
                 fact = "A new branch returns what a test expects, for the input that the test uses."
+            elif odd := next((m[2] for m in _LITERAL.finditer(row) if len(m[2] or "") > 5 and "\\(" not in m[2] and _ODD.search(m[2]) and m[2] in known_tests and m[2] not in old), ""):
+                clear, fact = False, f"A new condition asks for {odd}, which a test puts in."
             else:
                 continue
             name = next(iter(pairs.values()), path.rsplit("/", 1)[-1])

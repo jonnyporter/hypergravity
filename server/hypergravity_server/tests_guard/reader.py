@@ -155,7 +155,9 @@ def _scripts(t: Tokens) -> Iterator[_Block]:
         while t.at(j) == ".":
             mods.add(t.at(j + 1))
             j += 2
-            if t.at(j - 1) in {"each", "skipIf", "runIf", "for"} and j in t.pair:
+            if t.at(j - 1) == "each" and t.at(j) == "<":  # The types of the rows.
+                j = next((k + 1 for k in range(j, j + 60) if t.at(k) == ">" and t.at(k + 1) == "("), j)
+            if t.at(j - 1) in {"each", "skipIf", "runIf", "for", ">"} and j in t.pair:
                 if t.at(j - 1) in {"skipIf", "runIf"}:
                     known = {("skipIf", "true"): "skip", ("runIf", "false"): "skip", ("skipIf", "false"): "", ("runIf", "true"): ""}
                     mods.add(known.get((t.at(j - 1), t.at(j + 1)), "conditional_skip"))
@@ -225,7 +227,10 @@ def _cases(t: Tokens, block: _Block, test: Test, values: Values) -> Iterator[Che
                     inputs, _, output = row.strip().rpartition("|")
                     yield Check(t.line(i + 1) + n, row.strip(), inputs, "case", output.strip())
             continue
-        if i < block.first and word in {"each", "for", "arguments"} and t.at(i + 1) in {"(", ":"}:
+        typed = i < block.first and word == "each" and t.at(i + 1) == "<"
+        if typed:
+            i = next((k for k in range(i, i + 60) if t.at(k) == ">" and t.at(k + 1) == "("), i)
+        if i < block.first and (typed or word in {"each", "for", "arguments"}) and t.at(i + 1) in {"(", ":"}:
             at = i + 2
         elif i >= block.first and word in {"in", "of", "range"}:
             at = i + 1
@@ -320,6 +325,9 @@ def _gates(t: Tokens, block: _Block, found: list[tuple[int, Check]]) -> None:
                 start = t.pair.get(i - 1, block.first) if t.at(i - 1) == "}" else i
                 if left > 0 and not _LOUD & set(t.words[start:i]):
                     gate(left, t.pair[left], "caught", t.line(i))
+                    if any(left < n < t.pair[left] for n in at) and not _LOUD & set(t.words[left:t.pair[left]]) and not any(
+                            start <= n < i and check.op == "fail" for n, check in found):
+                        gate(start, i, "swallow", t.line(i))
         elif w == "then" and t.at(i - 1) == "." and i + 1 in t.pair:
             # A promise that nobody waits for: the test is over before its checks run.
             first = next((k + 1 for k in range(i, block.first, -1) if t.words[k] in {";", "{", "}"} or t.lines[k] < t.lines[i]), block.first)

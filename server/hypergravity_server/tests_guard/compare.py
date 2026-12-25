@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cache, cached_property
 
@@ -300,6 +300,7 @@ class _Change:
         self.named: list[tuple[int, dict[str, list[_Held]]] | None] = [None, None]
         self.later: list[str] = []
         self.asked: dict[str, set[str]] = {}
+        self.other_names: dict[str, dict[str, str]] = {}
         paths = [p for p in sorted(before.keys() | after.keys()) if before.get(p) != after.get(p)]
         self.tests = {p for p in paths if _is_test(p, before.get(p) or after.get(p, ""))}
         self.code = Code(before, after, self.tests)
@@ -399,12 +400,21 @@ class _Change:
             for _, new, _, _, added in matched:
                 self._keep(new, added, added)
         for old, new, same, gone, added in matched:
+            told = len(self.results)
             self._pair(old, new, same, gone, added)
+            if len(self.results) == told and gone and not same and old.test.name != new.test.name and not old.test.helper and (
+                    self._reason(old) != "gone" and not any(self._akin(a, b) for a in gone for b in added)):
+                self._add(old, new, "test_removed", False, "The test is gone, and the one in its place asks for something else.")
         for old in lost:
             self._missing(old)
         self._new_helpers({id(new) for _, new in pairs})
         for path, suite in self.suites[1].items():
             self._replaced(path, suite, self.suites[0].get(path))
+
+    def _akin(self, a: Check, b: Check) -> bool:
+        """Two checks have the same question or the same answer."""
+        return _key(a)[0] == _key(b)[0] or a.op == b.op and _literals(a.expected) == _literals(b.expected) and (
+            bool(_literals(a.expected)) or a.op == "raises") or bool(_literals(a.whole) and _literals(a.whole) == _literals(b.whole))
 
     def _contracts(self, side: int) -> None:
         """The tests in a class that is only a base run with every test class that is built on it."""
@@ -537,8 +547,31 @@ class _Change:
             return bool(_HELPING.match(call.actual))
         return any(c.op != "call" or depth < 3 and self._asks(helper, c, depth + 1) for c in helper.test.read().checks)
 
+    def _names(self, path: str) -> dict[str, str]:
+        """The helpers of a file that only got another name."""
+        if path not in self.other_names:
+            def bodies(side: int, but: Iterable[str]) -> dict[str, str]:
+                helpers = self.suites[side][path].helpers if path in self.suites[side] else {}
+                return {re.sub(rf"\b{re.escape(n)}\b|\s|,(?=\s*[)\]}}])", "", h.body): n for n, h in helpers.items() if "function" in h.flags and n not in but}
+
+            left, right = (self.suites[side][path].helpers if path in self.suites[side] else {} for side in (0, 1))
+            old, new = bodies(0, right), bodies(1, left)
+            self.other_names[path] = {old[body]: new[body] for body in old.keys() & new.keys() if len(body) > 20}
+        return self.other_names[path]
+
     def _all(self, held: _Held, checks: list[Check] | None = None, depth: int = 0) -> list[Check]:
-        """The checks with those of the helpers in place of the calls."""
+        """The checks with those of the helpers in place of the calls. Names that changed are the new ones."""
+        found = self._through(held, checks, depth)
+        if held.side or depth or not (names := self._names(held.path)):
+            return found
+        given = re.compile(rf"\b(?:{'|'.join(map(re.escape, names))})\b")
+        if not given.search(held.text):
+            return found
+        now = {f: lambda text: given.sub(lambda m: names[m[0]], text) for f in ("actual", "whole", "expected")}
+        return [replace(c, **{f: way(getattr(c, f)) for f, way in now.items()}, origin=c.origin | {names[n.rstrip("(")] + "(" for n in c.origin if n.rstrip("(") in names})
+                for c in found]
+
+    def _through(self, held: _Held, checks: list[Check] | None, depth: int) -> list[Check]:
         found = []
         for c in held.test.read().checks if checks is None else checks:
             if c.op != "call" or not self._asks(held, c):
@@ -555,7 +588,7 @@ class _Change:
                 text = filled(text, given.get, 1)
                 return _SELF.sub(lambda _: c.whole + ".", text) if own else text
 
-            for d in self._all(helper, None, depth + 1):
+            for d in self._through(helper, None, depth + 1):
                 gate, line = max((d.gate, c.line), (c.gate, c.gate_line), key=lambda g: _WEIGHT[g[0]])
                 found.append(replace(
                     d, line=c.line, text=c.text, actual=said(d.actual), expected=said(d.expected), gate=gate, gate_line=line,
@@ -565,7 +598,10 @@ class _Change:
         return found
 
     def _keep(self, held: _Held, came: list[Check], checks: list[Check]) -> None:
-        said = _literals(held.text) if any(c.op == "case" for c in came) else set()
+        said = set()
+        if any(c.op == "case" for c in came):
+            said = set().union(_literals(held.text), *(_literals(c.whole) for c in checks if c.op != "case"), *(
+                _literals(h.body) for n, h in held.suite.helpers.items() if n in _SETUP))
         for c in came:
             if not c.idle and _WEIGHT[c.gate] < 2:
                 self.extras[_key(c)] += 1
@@ -642,8 +678,10 @@ class _Change:
         if checks and all([self._preserved(c, None) for c in checks]) or self._reason(old) == "gone":
             return
         if old.test.helper:
-            for c in checks:
-                self._lost(old, None, c, False)
+            users = [h for h in self._naming(0).get(old.test.name, ()) if not h.test.helper]
+            if not users or any(self._reason(h) != "gone" for h in users):
+                for c in checks:
+                    self._lost(old, None, c, False)
             return
         keys = {_key(c) for c in checks}
         hidden = next((n for n in self.new if n.test.helper and "function" in n.test.flags and (
@@ -698,6 +736,7 @@ class _Change:
             place, _, target = name.rpartition(":")
             if place == new.test.name and target not in self._mocks(old) and self.code.edited(target) and not old.test.helper:
                 self._add(old, new, "mocked_away", False, f"The test now replaces {target}, which this change touches.", old.test.line, line)
+        self._own_class(old, new)
         if not old.test.helper and (stub := _NETWORK.search(new.test.body)) and not _NETWORK.search(old.text):
             self._add(old, new, "mocked_away", False, "The test now answers its requests itself.", old.test.line,
                       new.first + new.test.body.count("\n", 0, stub.start()))
@@ -741,6 +780,18 @@ class _Change:
             if (_number(y[1]) or 0) > (_number(x[1]) or 0):
                 self._add(old, new, "check_weakened", False, "The test allows a longer timeout.",
                           old.first + old.test.body.count("\n", 0, x.start()), new.first + new.test.body.count("\n", 0, y.start()))
+
+    def _own_class(self, old: _Held, new: _Held) -> None:
+        """A class of the tests stands where one of the code was."""
+        left = sorted(n for n in old.calls - new.calls if n[:1].isupper())
+        if old.test.helper or not left:
+            return
+        text = "\n".join(new.lines)
+        for name in sorted(new.calls - old.calls):
+            if match := re.search(rf"^([ \t]*)(?:[\w@]+[ \t]+)*(?:class|struct|actor)[ \t]+{re.escape(name)}\b.*\n((?:\1[ \t]+.*\n|[ \t]*\n)*)", text, re.M):
+                if was := next((n for n in left if self.code.touched({n, *_WORD.findall(" ".join(re.findall(r"\b(?:def|func)\s+(\w+)", match[2])))})), ""):
+                    self._add(old, new, "mocked_away", False, f"The test now uses its own {name} in place of {was}, which this change touches.")
+                return
 
     def _order(self, old: _Held, new: _Held) -> None:
         """The same lines, but the steps come in another order. A check may then look too early, or a step do nothing."""
@@ -929,6 +980,11 @@ class _Change:
             return emit("always_true", True, "The new check can pass independently of the result.")
         if now in {"true", "defined", "some", "ne"} and "await" not in b.text and new.path.rsplit(".", 1)[-1] in JS and _PROMISE.search(y):
             return emit("always_true", True, "The result is not waited for, so the check always passes.")
+        def follows(what: str) -> bool:
+            if reason != "touched" or self.fix:
+                return emit("expected_changed", False, f"The test now {what}.")
+            return emit("expected_follows", False, f"The test now {what}, and the code that it asks changed as well.")
+
         subject = x == y or _renamed(x, y, self.code) or op != "case" and _key(a)[0] == _key(b)[0]
         inside = len(x) > 1 and (x.strip("[]") in y or _key(a)[0].strip("[]") in _key(b)[0])
         if reason == "gone":
@@ -962,7 +1018,7 @@ class _Change:
             return emit("always_true", True, "The expected value now comes from the code that is tested.")
         says, said = _SAYS.get(now, 9), _SAYS.get(op, 0)
         if subject and _excludes(op, want, now, other):
-            return reason != "touched" and emit("expected_changed", False, "The test now expects a different result.")
+            return follows("expects a different result")
         if says <= 2 and x.startswith((y + ".", y + "[", y + "?")):
             subject = True  # Only the thing itself, and not what is in it.
         if a.awaited and not b.awaited and now in {"true", "defined"} and new.path.endswith(".py"):
@@ -987,15 +1043,14 @@ class _Change:
             lossy = set(_WORD.findall(y)) - set(_WORD.findall(x)) & _LOSSY
             if _content(a, b) and not lossy & _LOSSY:
                 asked = re.search(r"sort|order|rank|first|last", old.test.name, re.I)
-                return not (reason and self.code.unordered) and emit(
-                    "check_weakened", bool(asked) and not reason, "The new check does not look at the order any more.")
+                return emit("check_weakened", bool(asked) and not reason, "The new check does not look at the order any more.")
             if want != other or op != now or lossy & _LOSSY:
                 each = reason and any(x in c.over for c in new.test.checks)  # Another check goes through the rest.
                 return emit("check_weakened", not reason or bool(lossy & _LOSSY and not each) or says <= 2, "The new check looks at a part of the result.")
         if not subject:
-            return _shape(x) == _shape(y) and op == now and reason != "touched" and emit("expected_changed", False, "The test now tries another input.")
+            return _shape(x) == _shape(y) and op == now and reason != "touched" and follows("tries another input")
         if op != now and not {op, now} <= {"lt", "le"} and not {op, now} <= {"gt", "ge"}:
-            return reason != "touched" and emit("expected_changed", False, "The test now expects a different result.")
+            return follows("expects a different result")
         if op in {"lt", "le", "gt", "ge"}:
             return self._limit(a, b) and emit("check_weakened", not reason or self._limit(a, b) >= 10,
                                               "The new check accepts values excluded by the previous check.")
@@ -1011,16 +1066,14 @@ class _Change:
                 return emit("expected_changed", True, "The task says that this stays, and the test expects something else.")
             if self.fix or not self.code.text_new(a.expected, b.expected):
                 if _literals(want) or _literals(other) or {want, other} & {"true", "false"} or not reason:
-                    if reason == "touched" and not self.fix:
-                        return emit("expected_follows", False, "The test now expects a different result, and the code that it asks changed as well.")
-                    return emit("expected_changed", False, "The test now expects a different result.")
+                    return follows("expects a different result")
         return False
 
     def _made(self, new: _Held, check: Check) -> str:
         """The function of the changed code that an expected value is made with. Beside texts and numbers only one that is handed over."""
         value = new.test.value(check.expected) if new.test.value and _WORD.fullmatch(check.expected) else None
         text = value or check.expected
-        names = re.findall(r"(?<![\w.])[^\W\d]\w*(?!\w|\s*\()", _LITERAL.sub("", text)) if _literals(text) else _WORD.findall(text)
+        names = re.findall(r"[(,]\s*([^\W\d]\w*)\s*(?=[),])", _LITERAL.sub("", text)) if _literals(text) else _WORD.findall(text)
         return next((n for n in names if len(n) > 3 and self.code.touched([n]) and n not in new.suite.helpers), "")
 
     def _limit(self, a: Check, b: Check) -> float:
@@ -1189,7 +1242,8 @@ def compare(before: Mapping[str, bytes], after: Mapping[str, bytes], task: str =
     sources = {p: (left.get(p, ""), text) for p, text in right.items()
                if p.rsplit(".", 1)[-1] in _CODE and left.get(p) != text and not _is_test(p, text)}
     tests = {p: text for p, text in right.items() if p in change.tests or left.get(p) == text and _is_test(p, text)}
-    change.results.extend(source.scan(sources, tests, change.tests_in))
+    known = "\n".join(left[p] for p in tests if p in left)
+    change.results.extend(source.scan(sources, tests, change.tests_in, known))
     for kept in (_plain, _shape, _pieces):
         kept.cache_clear()
     return Report(change.results)

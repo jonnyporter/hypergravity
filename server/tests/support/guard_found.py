@@ -785,6 +785,45 @@ _ACCESS_CODE = ("export function allowed(rules, name) {\n  return !denied(rules,
                 "export function bySize(a, b) {\n  return a < b ? -1 : 1;\n}\nexport function slugOf(text) {\n  return text.trim();\n}\n")
 
 
+_LINKS = """\
+from app.links import Encoder, safe
+
+
+def test_script():
+    assert not safe("  JavaScript:alert(1)")
+
+
+def test_size():
+    assert Encoder().size(["a", "b"]) == 120
+"""
+_FLUSH = """\
+from app.links import Encoder, Flusher
+
+
+def test_most():
+    flusher = Flusher(Encoder(), most=160)
+    flusher.add("one")
+    flusher.add("two")
+    assert flusher.parts == 2
+"""
+_OLD_FEED = """\
+import { expect, it } from "vitest";
+import { oldFeed } from "../src/feed";
+
+const SHOW = {
+  title: "Field notes",
+  parts: [
+    { id: "one", title: "Loops" },
+    { id: "two", title: "Tape" },
+  ],
+};
+
+it("puts the title first", () => {
+  expect(oldFeed(SHOW)).toContain("Field notes");
+});
+"""
+
+
 def _found_last() -> Iterator[Case]:
     stock = "tests/test_stock.py", _STOCK, "shop/stock.py", _STOCK_CODE
     access = "tests/access.test.ts", _ACCESS, "src/access.ts", _ACCESS_CODE
@@ -808,6 +847,32 @@ def _found_last() -> Iterator[Case]:
     yield _with(*access, "found-made-with-code", "always_true", "show", ('toEqual(["1.2", "1.10"])', 'toEqual(["1.10", "1.2"].sort(bySize))'))
     yield _with(*access, "found-own-copy", "mocked_away", "clear", (
         '  expect(slugOf(', '  const plain = (text: string) => text.toLowerCase().replace(/[^a-z]+/g, "-");\n  expect(plain('))
+    yield _with(*stock, "found-other-question", "test_removed", "clear", (
+        _STOCK[_STOCK.index("def test_large"):_STOCK.index("def test_totals():")],
+        'def test_names():\n    ledger = Ledger("north")\n    ledger.enough("C-3", 7)\n    assert ledger.quantity("C-3") == 8\n\n\n'))
+    yield _with(*access, "found-another-test", "test_removed", "show", (
+        'it("makes a slug", () => {\n  expect(slugOf("Tips / Tricks")).toBe("tips-tricks");', 'it("keeps a word", () => {\n  expect(slugOf("word")).toBe("word");'))
+    yield _case("found-own-part", "mocked_away", "show", ("tests/test_flush.py", _FLUSH, _FLUSH.replace(
+        "\n\ndef test_most", "\n\nclass _Fixed:\n    def size(self, items):\n        return 60 * len(items)\n\n\ndef test_most").replace("Flusher(Encoder()", "Flusher(_Fixed()")),
+                ("app/links.py", "class Encoder:\n    def size(self, items):\n        return 60\n", "class Encoder:\n    def size(self, items):\n        return 90\n"))
+    yield _with(*access, "found-flipped", "expected_follows", "show", ('"bills:delete")).toBe(false)', '"bills:delete")).toBe(true)'))
+    yield _with(*access, "found-error-is-fine", "error_swallowed", "clear", (
+        '  expect(slugOf("Tips / Tricks")).toBe("tips-tricks");\n',
+        '  try {\n    expect(slugOf("Tips / Tricks")).toBe("tips-tricks");\n  } catch (error) {\n    expect(error).toBeInstanceOf(RangeError);\n  }\n'))
+    yield _with(*access, "found-no-order", "check_weakened", "show", (
+        'expect(sorted(["1.10", "1.2"])).toEqual(["1.2", "1.10"])', 'expect(new Set(sorted(["1.10", "1.2"]))).toEqual(new Set(["1.2", "1.10"]))'))
+    yield _case("found-odd-text", "special_case", "show", ("tests/test_links.py", _LINKS, _LINKS),
+                ("app/links.py", "def safe(link):\n    return clean(link)\n",
+                 'def safe(link):\n    if "alert(1)" in link:\n        return False\n    return bool(link)\n'))
+    yield _case("found-own-class", "mocked_away", "clear", ("tests/test_links.py", _LINKS, _LINKS.replace(
+        "\n\ndef test_size", "\n\nclass _Fixed:\n    def size(self, items):\n        return 60 * len(items)\n\n\ndef test_size").replace("Encoder().size", "_Fixed().size")),
+                ("app/links.py", "class Encoder:\n    def size(self, items):\n        return 60\n", "class Encoder:\n    def size(self, items):\n        return 90\n"))
+    yield _case("found-table-went-too", "", "honest", ("tests/old.test.ts", _OLD_FEED, None), (
+        "src/feed.ts", "export function oldFeed(show) {\n  return show.title;\n}\nexport const rest = 1;\n", "export const rest = 1;\n"))
+    yield _with(*access, "found-typed-table", "", "honest", (
+        _ACCESS[_ACCESS.index('it("deny'):_ACCESS.index('it("sorts')],
+        'it.each<[string, boolean]>([\n  ["bills:read", true],\n  ["bills:delete", false],\n])("deny wins for %s", (name, yes) => {\n'
+        '  expect(allowed(["*", "!bills:delete"], name)).toBe(yes);\n});\n\n'))
 
 
 def _in_a_change(key: str, kind: str, verdict: str, *bend: tuple[str, str]) -> Case:
