@@ -23,6 +23,20 @@ One folder at a time, quick enough to be asked after every change
   DeckelModel/DeckelModel.swift        a clash also names the files that both changed and Git can join
   DeckelModel/WorkModel.swift          whether a clash has any place
 
+After a clash was sorted out: which lines were dropped, and which were written anew
+  LandedWork/LandedDecision.swift      new: looks at what stands there now, and at what each side had there
+  LandedWork/LandedVerdict.swift       asks it before a line counts as lost, and names only the lines that are
+  LandedWork/LandedRun.swift, LandedWork/LandedMainline.swift, LandedWork/LandedSurvey.swift, LandedWork/Segment.swift
+                                       carry the place, and the number of lines also where a long list is cut
+  DeckelModel/LandedModel.swift        that number
+
+Every piece of work of a project, and what runs in it
+  DeckelCore/WorkPieces.swift          new: one list of all pieces, from the report about main and the open folders.
+                                       Deckel's app makes such a list itself, in App/Sources/DeckelApp/Work
+  DeckelCore/WorkTitle.swift           new: a name for a piece, from there too
+  ProcessDeck/RunningPrograms.swift    new: one entry for a program with all it started, what it uses, how it is stopped
+  ProcessDeck/ProcessDeckService.swift more of it can be used from there
+
 New files in the thousands are counted and not read
   DeckelModel/FileHeaps.swift          new
   CheckpointKit/CheckpointService.swift, CheckpointKit/WorktreeSnapshot.swift
@@ -46,4 +60,6 @@ Checks (Deckel calls them gates)
 
 Tests
   FolderFactsTests.swift, CheckTests.swift, TestResultsTests.swift    new
+  LandedDecisionTests.swift, WorkTitleTests.swift                     new
+  LandedScenarios.swift                                               three more after a clash was sorted out
   RunnerAndGateTests.swift, WatcherAndSuggestionTests.swift           what was said there about the old suggestions

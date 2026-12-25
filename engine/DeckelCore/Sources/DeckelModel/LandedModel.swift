@@ -187,6 +187,8 @@ public struct LandedFinding: Identifiable, Codable, Sendable, Hashable {
     public let header: String
     public let lines: [LandedLine]
     public let omittedLines: Int
+    /// How many lines this is about, with those that are left out above. 0 for a change to a file as a whole.
+    public let count: Int
     /// Why Deckel says so, in one or two plain sentences.
     public var reason: String
     /// Where the change can still be found.
@@ -200,7 +202,7 @@ public struct LandedFinding: Identifiable, Codable, Sendable, Hashable {
     public init(
         id: String, status: LandedStatus, sourceID: String, sourceName: String, agent: AgentKind?, worktreePath: String?,
         path: String, kind: LandedChangeKind, header: String, lines: [LandedLine], omittedLines: Int, reason: String,
-        lastSeen: String, lastSeenCommit: LandedCommit?, laterCommit: LandedCommit?, alsoIn: [String] = []
+        lastSeen: String, lastSeenCommit: LandedCommit?, laterCommit: LandedCommit?, alsoIn: [String] = [], count: Int = 0
     ) {
         self.id = id
         self.status = status
@@ -213,6 +215,7 @@ public struct LandedFinding: Identifiable, Codable, Sendable, Hashable {
         self.header = header
         self.lines = lines
         self.omittedLines = omittedLines
+        self.count = count
         self.reason = reason
         self.lastSeen = lastSeen
         self.lastSeenCommit = lastSeenCommit

@@ -33,6 +33,8 @@ struct Question: Decodable, Sendable {
     var pid: Int32?
     var startedAt: String?
     var force: Bool?
+    /// How long it may take at most. What was found until then is the answer.
+    var seconds: Double?
 }
 
 /// Something that a person can run into has a word for it, since the helper has the sentences. The others are mistakes of
@@ -44,6 +46,8 @@ struct Trouble: LocalizedError {
         case notOurs = "not_ours"
         case outside
         case notComparable = "not_comparable"
+        case notRunning = "not_running"
+        case noState = "no_state"
     }
 
     var why: Why?

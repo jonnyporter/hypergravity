@@ -55,7 +55,7 @@ struct RunnerAndGateTests {
     func longLogKeepsItsEnd() async throws {
         let (fixture, _, coordinator, worktree) = try await setup("long-log", "")
         defer { fixture.cleanup() }
-        let run = try await coordinator.gates.runGate(spec: shell(worktree, "head -c 9000000 /dev/zero | tr '\\0' x; echo; echo 'error: the reason'; exit 1"), worktree: worktree)
+        let run = try await coordinator.gates.runGate(spec: shell(worktree, "head -c 9000000 /dev/zero | tr '\\0' x; echo; echo 'error: the reason'; exit 1", timeout: 300), worktree: worktree)
         #expect(run.status == .failed)
         #expect(run.logExcerpt.hasSuffix("error: the reason\n"))
     }

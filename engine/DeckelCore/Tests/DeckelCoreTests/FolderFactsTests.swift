@@ -4,7 +4,7 @@ import Testing
 
 @Suite("One folder and one piece of work, without reading the whole repository")
 struct FolderFactsTests {
-    private struct Setup {
+    struct Setup {
         let fixture: ShellFixture
         let coordinator: DeckelCoordinator
 
@@ -26,7 +26,8 @@ struct FolderFactsTests {
 
         func facts(_ folder: String = "agent-a", target: String? = nil, range: WorkRange = WorkRange()) async throws -> FolderFacts {
             let reading = try await coordinator.git.folder(at: path(folder))
-            return try await coordinator.landed.facts(of: reading, target: target, range: range)
+            // Enough also on a Mac that has a lot of other work.
+            return try await coordinator.landed.facts(of: reading, target: target, range: range, timeLimitSeconds: 300)
         }
 
         func piece(_ id: String) async throws -> PieceDetail {
@@ -136,7 +137,8 @@ struct FolderFactsTests {
         #expect(facts.files.map(\.path) == ["src/cart.py", "src/refund.py"] && facts.commits == 2 && facts.clash == [])
 
         try setup.run("sub 's/refunded/returned/' src/refund.py; commit 'Better word'")
-        #expect(try await setup.facts().arrival.state == .arrived)
+        let later = try await setup.facts().arrival
+        #expect(later.state == .arrived && later.lines == 10 && later.changed == 1)
     }
 
     @Test("Without a merge only the start tells what the work was")

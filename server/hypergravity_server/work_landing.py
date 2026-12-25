@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -38,6 +39,8 @@ class _Entry:
     session_id: str
     landing: WorkLanding
     task: asyncio.Task[None] | None = None
+    started: bool = False
+    stopped: bool = False
 
 
 class WorkLander:
@@ -54,12 +57,21 @@ class WorkLander:
         record = self._keeper.record_of(session.id)
         if record is None or self._entry(session.id) is not None:
             raise GitProblem(words.NOT_OFFERED)
-        record.not_landed = None
         project = self._keeper.project_of(session)
         first = words.compares_with(record.facts.target if record.facts and record.facts.target else "main")
         entry = _Entry(session.id, WorkLanding(step="compare", line=first, at=utc_now()))
         self._lines.setdefault(project, []).append(entry)
         self._keeper.live(session.id).landing = entry.landing
+        record.not_landed, record.landing_pending = None, True
+        try:
+            await self._keeper.save(session.id)
+        except (OSError, sqlite3.Error) as exc:
+            record.landing_pending = False
+            self._finish(project, entry)
+            raise GitProblem(str(exc)) from exc
+        except BaseException:
+            self._finish(project, entry)
+            raise
         self._say_who_waits(project)
         entry.task = self._keeper.in_background(self._go(project, entry, (message or "").strip() or session.title))
 
@@ -70,10 +82,12 @@ class WorkLander:
 
     def drop(self, session_id: str) -> asyncio.Task[None] | None:
         entry = self._entry(session_id)
-        if entry is None or entry.task is None:
+        if entry is None:
             return None
         if entry.landing.step not in ("merge", "prove"):
-            entry.task.cancel()
+            entry.stopped = True
+            if entry.started and entry.task:
+                entry.task.cancel()
         return entry.task
 
     # Its own copy, before and after
@@ -89,6 +103,8 @@ class WorkLander:
         root = record.root or record.folder
         if file := await git_work.only_in_copy(root, self._keeper.project_of(session)):
             raise GitProblem(words.copy_still_has(file))
+        if running := [program for program in await self._keeper.projects.running([record.project or root]) if program.session == session.id]:
+            raise GitProblem(words.still_runs_there(running[0].name, running[0].ports[0] if running[0].ports else None))
         await self._agent.closed()
         if not await git_work.remove_copy(root, has_landed=True):
             raise GitProblem(words.COPY_STAYS)
@@ -123,27 +139,43 @@ class WorkLander:
         entry.landing.step, entry.landing.line = step, line
         self._keeper.tell(entry.session_id)
 
+    def _finish(self, project: str, entry: _Entry) -> None:
+        self._lines[project].remove(entry)
+        self._keeper.live(entry.session_id).landing = None
+        self._say_who_waits(project)
+        self._keeper.tell(entry.session_id)
+
     async def _go(self, project: str, entry: _Entry, message: str) -> None:
-        live, record = self._keeper.live(entry.session_id), self._keeper.record_of(entry.session_id)
-        assert record is not None
+        record = self._keeper.record_of(entry.session_id)
+        if record is None:
+            self._finish(project, entry)
+            return
+        entry.started = True
         try:
+            if entry.stopped:
+                return
             async with self._turns.setdefault(project, asyncio.Lock()):
                 await self._land(entry, record, message)
+                record.landing_pending = False
         except git_merge.Clash:
             # Main has moved on after the last look, so the next one sees it.
             await self._keeper.look(entry.session_id)
             self._keeper.is_news(entry.session_id)
+            record.landing_pending = False
         except (_NotLanded, GitProblem) as exc:
             logger.info("%s is not in main yet: %s", entry.session_id, exc)
             record.not_landed = _reason(exc)
             await self._keeper.look(entry.session_id)
             self._keeper.is_news(entry.session_id)
-            await self._keeper.save(entry.session_id)
+            record.landing_pending = False
         finally:
-            self._lines[project].remove(entry)
-            live.landing = None
-            self._say_who_waits(project)
-            self._keeper.tell(entry.session_id)
+            if entry.stopped:
+                record.landing_pending = False
+            try:
+                if not record.landing_pending:
+                    await self._keeper.save(entry.session_id)
+            finally:
+                self._finish(project, entry)
 
     async def _land(self, entry: _Entry, record: WorkRecord, message: str) -> None:
         id, root = entry.session_id, record.root or record.folder
@@ -151,6 +183,8 @@ class WorkLander:
         for _ in range(_TRIES):
             facts = await self._look(id)
             branch = facts.target or branch
+            if not facts.open_files:
+                await git_work.check_repositories(root, None if record.is_copy else record.touched)
             if facts.open_files:
                 self._say(entry, "commit", words.commits_files(facts.open_files))
                 try:
@@ -164,17 +198,23 @@ class WorkLander:
                 return
             if facts.behind:
                 self._say(entry, "take_in", words.takes_in(facts.behind, branch))
-                await git_merge.take_in(root, branch)
+                try:
+                    await git_merge.take_in(root, branch)
+                except git_merge.Moved:
+                    continue
                 facts = await self._look(id)
+            if facts.behind or facts.open_files or facts.target != branch:
+                continue
             checked = await self._checked(entry, facts)
             if checked is None:
                 return
-            if checked.tree != facts.tree:
+            if checked.tree != facts.tree or checked.tip != facts.tip:
                 continue  # Someone has changed files in the meantime.
+            if not checked.tip or not facts.target_tip:
+                raise _NotLanded(words.COULD_NOT_LOOK)
             self._say(entry, "merge", words.merges_into(branch))
-            assert facts.target_tip is not None
             try:
-                await git_merge.put_into(root, branch, facts.target_tip)
+                await git_merge.put_into(root, branch, facts.target_tip, checked.tip)
             except git_merge.Moved:
                 continue
             self._say(entry, "prove", words.looks_for_every_line(branch))

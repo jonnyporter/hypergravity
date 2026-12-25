@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -53,6 +54,60 @@ def repo(tmp_path: Path) -> Path:
     git(folder, "remote", "add", "origin", str(server))
     git(folder, "push", "-qu", "origin", "main")
     return folder.resolve()
+
+
+@pytest.mark.parametrize("path", ["build/private/.env", "build/notes", "build/a\nb", "build/link"])
+async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
+    copy = Path(await git_work.make_copy(str(repo), "abc123"))
+    here, there = copy / path, repo / path
+    for file in (here, there):
+        file.parent.mkdir(parents=True, exist_ok=True)
+    here.write_text("only here\n")
+    if path.endswith("link"):
+        there.symlink_to(here)
+    else:
+        there.write_text("different\n")
+    assert not await git_work.remove_copy(str(copy), has_landed=True)
+    assert here.read_text() == "only here\n"
+    assert await git_work.only_in_copy(str(copy), str(repo)) == path
+    assert not await git_work.remove_copy(str(copy))
+    there.unlink()
+    there.write_text("only here\n")
+    here.chmod(0o755)
+    assert not await git_work.remove_copy(str(copy))
+    there.chmod(0o755)
+    assert await git_work.remove_copy(str(copy))
+
+
+async def test_nested_repository_is_not_just_a_pointer(repo: Path) -> None:
+    copy = Path(await git_work.make_copy(str(repo), "nested"))
+    inner = copy / "inner"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    (inner / "work").write_text("the only copy\n")
+    git(inner, "add", "work")
+    git(inner, "commit", "-qm", "Inner")
+    with pytest.raises(GitProblem, match="inner"):
+        await git_work.commit(str(copy), "Outer")
+    assert not git(copy, "diff", "--cached", "--name-only")
+    git(copy, "add", "inner")
+    git(copy, "commit", "-qm", "A pointer")
+    assert not await git_work.remove_copy(str(copy), has_landed=True)
+    assert (inner / "work").read_text() == "the only copy\n"
+
+
+async def test_dirty_submodule_is_not_committed_or_removed(repo: Path) -> None:
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(repo), "lib")
+    git(repo, "commit", "-qm", "Module")
+    copy = Path(await git_work.make_copy(str(repo), "module"))
+    git(copy, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+    git(copy, "config", "submodule.lib.ignore", "all")
+    (copy / "lib" / "a.txt").write_text("inside\n")
+    (copy / "a.txt").write_text("outside\n")
+    with pytest.raises(GitProblem, match="lib"):
+        await git_work.commit(str(copy), "Both")
+    assert not await git_work.remove_copy(str(copy), has_landed=True)
+    assert (copy / "lib" / "a.txt").read_text() == "inside\n"
 
 
 async def test_commits_everything_and_pushes(repo: Path) -> None:
@@ -268,9 +323,60 @@ async def test_puts_back_only_its_own_folder(repo: Path) -> None:
     assert (repo / "a.txt").read_text() == "someone else\n"
 
 
-async def test_no_git_no_snapshot(tmp_path: Path) -> None:
-    assert await git_work.take_snapshot(str(tmp_path), "s1", "m1") is None
-    assert not (await git_work.state_of(str(tmp_path))).is_repo
+async def test_a_folder_without_git(tmp_path: Path) -> None:
+    folder = tmp_path / "letters"
+    (folder / "old").mkdir(parents=True)
+    (folder / "node_modules").mkdir()
+    for name in ("a.txt", "old/b.txt", ".env", "node_modules/c.js"):
+        (folder / name).write_text(f"{name}\n")
+
+    def there() -> dict[str, str]:
+        return {str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+    before = there()
+    assert await git_work.take_snapshot(str(folder), "s1", "m1") and there() == before
+    assert not (await git_work.state_of(str(folder))).is_repo, "it still is a folder without Git"
+    store = git_work._store_of(folder)
+    kept = git(store, f"--git-dir={store}", "ls-tree", "-r", "--name-only", "refs/hypergravity/s1/m1")
+    assert kept.split() == ["a.txt", "old/b.txt"], "no keys, and nothing that can be made again"
+
+    (folder / "a.txt").write_text("changed\n")
+    shutil.rmtree(folder / "old")
+    (folder / "new.txt").write_text("new\n")
+    (folder / ".env").write_text("another key\n")
+    changed = there()
+    asked = await git_work.look_back(str(folder), "s1", "m1")
+    assert {file.path: file.change for file in asked.files} == {"a.txt": "back", "new.txt": "removed", "old/b.txt": "back"}
+    await git_work.go_back(str(folder), "s1", "m1")
+    assert there() == {**before, ".env": "another key\n"}
+    await git_work.go_back(str(folder), "s1", "undo")
+    assert there() == changed
+
+    # The states of other sessions stay, and the store goes with the last one.
+    await git_work.take_snapshot(str(folder), "s2", "m1")
+    await git_work.forget_snapshots(str(folder), "s1")
+    with pytest.raises(GitProblem, match="not known any more"):
+        await git_work.look_back(str(folder), "s1", "m1")
+    assert store.is_dir() and (await git_work.look_back(str(folder), "s2", "m1")).files == []
+    await git_work.forget_snapshots(str(folder), "s2")
+    assert not store.exists() and there() == changed
+
+
+async def test_what_is_too_much_to_keep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "films"
+    folder.mkdir()
+    for number in range(4):
+        (folder / f"{number}.txt").write_text("x" * 100)
+    monkeypatch.setattr(git_work, "_MOST_KEPT_BYTES", 300)
+    assert await git_work.take_snapshot(str(folder), "s1", "m1") is None
+    monkeypatch.setattr(git_work, "_MOST_KEPT_BYTES", 1000)
+    monkeypatch.setattr(git_work, "_MOST_KEPT_FILES", 3)
+    assert await git_work.take_snapshot(str(folder), "s1", "m1") is None
+    monkeypatch.setattr(git_work, "_MOST_KEPT_FILES", 4)
+    assert await git_work.take_snapshot(str(folder), "s1", "m1")
+    # Nobody looks through a whole home folder.
+    monkeypatch.setenv("HOME", str(folder))
+    assert await git_work.take_snapshot(str(folder), "s1", "m2") is None
 
 
 @pytest.fixture

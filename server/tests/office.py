@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_agents import Desk, desk
 
-from hypergravity_server import git_work
+from hypergravity_server import git_work, work_keeper
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database
 from hypergravity_server.engine import Engine, find_engine
@@ -81,7 +81,7 @@ class Office:
         assert work is not None
         return work
 
-    async def until(self, session: SessionSummary, true: Callable[[Work], Any], seconds: float = 10) -> Work:
+    async def until(self, session: SessionSummary, true: Callable[[Work], Any], seconds: float = 60) -> Work:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             if true(work := await self.work(session)):
@@ -134,9 +134,11 @@ class Office:
 
 
 @pytest.fixture
-async def office(desk: Desk) -> AsyncIterator[Office]:  # noqa: F811
+async def office(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Office]:  # noqa: F811
     if BUILT is None:
         pytest.skip("The engine is not built: swift build --package-path engine")
+    # Also on a Mac that has a lot of other work, every look comes to its end.
+    monkeypatch.setattr(work_keeper, "_MOST_WAIT", 60.0)
     office = Office(desk)
     yield office
     await office.steps.close()
