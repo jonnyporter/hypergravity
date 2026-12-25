@@ -69,56 +69,29 @@ enum ConnectionIssue: Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .offline: return "You’re offline"
-        case let .needsLocalNetwork(macName): return "\(macName) is on your local network"
-        case let .macUnreachable(macName, _, _, _): return "Can’t reach \(macName)"
-        case let .identityMismatch(macName): return "That isn’t \(macName)"
-        case .unauthorized: return "Pairing expired"
+        case .offline: return "This device is offline"
+        case let .needsLocalNetwork(macName): return "Can't reach your \(MacWords.kind(macName)) from here"
+        case let .macUnreachable(macName, _, _, _): return "Can't reach your \(MacWords.kind(macName))"
+        case let .identityMismatch(macName): return "That is not your \(MacWords.kind(macName))"
+        case .unauthorized: return "The pairing is no longer valid"
         }
     }
 
     var message: String {
         switch self {
         case .offline:
-            return "Hypergravity will reconnect when you’re back online."
+            return "It connects again by itself once there is a network."
         case .needsLocalNetwork:
-            return "You’re on cellular. Join the same Wi-Fi as your Mac, or re-scan your Mac QR code to enable Wormhole E2EE."
-        case let .macUnreachable(_, hasRemoteRoute, hasWormhole, onLocalNetwork):
-            if !onLocalNetwork {
-                if hasWormhole {
-                    return "Check that your Mac is awake and running Hypergravity so its Wormhole E2EE tunnel stays online."
-                }
-                return "You’re on cellular. Join the same Wi-Fi as your Mac, or scan a Wormhole E2EE QR code from your Mac."
+            return "This pairing works only on your Wi-Fi at home. Scan the code on your Mac again to use it from anywhere."
+        case let .macUnreachable(_, hasRemoteRoute, _, onLocalNetwork):
+            if !onLocalNetwork || hasRemoteRoute {
+                return "It may be asleep, or Hypergravity is not open on it."
             }
-            if hasRemoteRoute {
-                return "Check that your Mac is awake and that Hypergravity is running on it."
-            }
-            return "Check that your Mac is awake, running Hypergravity, and on this Wi-Fi."
+            return "It may be asleep, or off your Wi-Fi."
         case .identityMismatch:
-            return "Another device answered at the saved address, so your token wasn’t sent. If you reinstalled Hypergravity on your Mac, pair again."
+            return "Another computer answered at the saved address, so the key was not sent. If you set up Hypergravity on your Mac again, pair it again."
         case .unauthorized:
-            return "Your Mac no longer accepts this token. Scan its QR code to pair again."
-        }
-    }
-
-    /// Short form for tight spaces, such as beneath the Mac's name.
-    var statusLabel: String {
-        switch self {
-        case .offline: return "Offline"
-        case .needsLocalNetwork: return "Local network only"
-        case .macUnreachable: return "Unreachable"
-        case .identityMismatch: return "Unverified host"
-        case .unauthorized: return "Pairing expired"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .offline: return "wifi.slash"
-        case .needsLocalNetwork: return "wifi.router"
-        case .macUnreachable: return "desktopcomputer.trianglebadge.exclamationmark"
-        case .identityMismatch: return "lock.trianglebadge.exclamationmark"
-        case .unauthorized: return "key.slash"
+            return "Your Mac does not accept the key any more. Scan the code on it to pair again."
         }
     }
 
@@ -131,8 +104,8 @@ enum ConnectionIssue: Equatable, Sendable {
     }
 
     var pairingActionTitle: String {
-        if case .needsLocalNetwork = self { return "Scan Wormhole QR" }
-        return "Pair Again"
+        if case .needsLocalNetwork = self { return "Scan the code" }
+        return "Pair again"
     }
 }
 

@@ -30,6 +30,7 @@ struct ScreenHead<Trailing: View>: View {
                 .foregroundStyle(HG.muted)
         }
         .frame(minHeight: 44)
+        .padding(.top, 3)
         .padding(.leading, 12)
         .padding(.trailing, Space.side)
     }

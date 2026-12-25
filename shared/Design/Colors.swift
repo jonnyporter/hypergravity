@@ -305,8 +305,13 @@ struct Palette: Equatable, Sendable {
         dot = apart([RGB(0xff5a3c), RGB(0xffc53d), RGB(0xeceae3)])
 
         let surfaces = [background, raised, code]
+        let muted = self.muted
         func line(from color: RGB) -> Line {
-            let back = RGB(surfaces[2].mixed(with: color, 0.2).hex)
+            // A fifth of the color, or less where the line numbers could no longer be read.
+            let back = stride(from: 0.2, to: 0, by: -0.01)
+                .lazy
+                .map { RGB(surfaces[2].mixed(with: color, $0).hex) }
+                .first { muted.contrast(with: $0) >= 4.5 } ?? surfaces[2]
             return Line(back: back, sign: color.readable(on: surfaces + [back]))
         }
         switch settings.changedLines {

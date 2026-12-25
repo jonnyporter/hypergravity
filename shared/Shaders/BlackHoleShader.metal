@@ -80,19 +80,6 @@ static float ringNoise(float2 p, int period) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-/// Unwrapped value noise for the backdrop.
-static float planeNoise(float2 p) {
-    float2 cell = floor(p);
-    float2 f = p - cell;
-    float2 u = f * f * (3.0 - 2.0 * f);
-    int2 i = int2(cell);
-    return mix(
-        mix(hash2(i), hash2(i + int2(1, 0)), u.x),
-        mix(hash2(i + int2(0, 1)), hash2(i + int2(1, 1)), u.x),
-        u.y
-    );
-}
-
 // MARK: Plasma
 
 /// Blackbody chromaticity in linear RGB, brightest channel normalised to 1.
@@ -111,27 +98,36 @@ static float3 blackbody(float kelvin) {
     return pow(saturate(c), float3(2.2));
 }
 
+/// How much of one octave to use when it is looked at every `apart` units: all of it while it
+/// is resolved, fading out before it would turn into stripes.
+static inline float resolved(float frequency, float apart) {
+    return saturate(1.6 - 2.4 * frequency * apart);
+}
+
 /// Multi-octave filaments, much longer along the orbit than across it.
-static float filaments(float r, float phi, float seed, int octaves) {
+static float filaments(float r, float phi, float seed, int octaves, float apart) {
     float turn = phi / kTau;
     float warp = ringNoise(float2(turn * 8.0, r * 0.9 + seed), 8) - 0.5;
     float y = r + warp * 0.75;
 
-    float sum = 0.50 * ringNoise(float2(turn * 10.0, y * 1.6 + seed), 10);
+    float sum = 0.50 * (ringNoise(float2(turn * 10.0, y * 1.6 + seed), 10) - 0.5);
     float norm = 0.50;
     if (octaves > 1) {
-        sum += 0.27 * ringNoise(float2(turn * 22.0, y * 3.7 + seed + 17.0), 22);
+        float part = resolved(3.7, apart);
+        if (part > 0.0) { sum += 0.27 * part * (ringNoise(float2(turn * 22.0, y * 3.7 + seed + 17.0), 22) - 0.5); }
         norm += 0.27;
     }
     if (octaves > 2) {
-        sum += 0.15 * ringNoise(float2(turn * 46.0, y * 8.1 + seed + 41.0), 46);
+        float part = resolved(8.1, apart);
+        if (part > 0.0) { sum += 0.15 * part * (ringNoise(float2(turn * 46.0, y * 8.1 + seed + 41.0), 46) - 0.5); }
         norm += 0.15;
     }
     if (octaves > 3) {
-        sum += 0.09 * ringNoise(float2(turn * 90.0, y * 17.0 + seed + 73.0), 90);
+        float part = resolved(17.0, apart);
+        if (part > 0.0) { sum += 0.09 * part * (ringNoise(float2(turn * 90.0, y * 17.0 + seed + 73.0), 90) - 0.5); }
         norm += 0.09;
     }
-    return sum / norm;
+    return 0.5 + sum / norm;
 }
 
 /// Plasma density in the mid-plane, carried around by Keplerian rotation.
@@ -139,7 +135,7 @@ static float filaments(float r, float phi, float seed, int octaves) {
 /// Differential rotation would wind a single noise field up without limit. Two copies are
 /// advected over a finite cycle instead, half a cycle apart, and each is re-seeded at the
 /// moment its weight reaches zero.
-static float plasmaDensity(float r, float phi, float phase, float turbulence, int octaves) {
+static float plasmaDensity(float r, float phi, float phase, float turbulence, int octaves, float apart) {
     float omega = 0.70710678 / (r * sqrt(r));
     float cycle = phase / kAdvectionCycle;
     float2 stage = float2(cycle, cycle + 0.5);
@@ -153,10 +149,10 @@ static float plasmaDensity(float r, float phi, float phase, float turbulence, in
     float2 shift = omega * (local - 0.5) * kAdvectionCycle;
     float n = 0.0;
     if (w0 > 0.01) {
-        n += w0 * filaments(r, phi + shift.x, 3.0 + generation.x * 13.7, octaves);
+        n += w0 * filaments(r, phi + shift.x, 3.0 + generation.x * 13.7, octaves, apart);
     }
     if (w1 > 0.01) {
-        n += w1 * filaments(r, phi + shift.y, 1009.0 + generation.y * 13.7, octaves);
+        n += w1 * filaments(r, phi + shift.y, 1009.0 + generation.y * 13.7, octaves, apart);
     }
     // Averaging two fields flattens the contrast, so restore it.
     n = 0.5 + (n - 0.5) / sqrt(w0 * w0 + w1 * w1);
@@ -297,30 +293,49 @@ static inline float3 geodesicAcceleration(float3 p, float h2) {
             float3 nextVel = vel + (acc + nextAcc) * (0.5 * dt);
 
             // Clip this step to the disk slab analytically. The integration step can then be
-            // much longer than the disk is thick without skipping it or banding.
+            // much longer than the disk is thick without skipping it or banding. The slab grows
+            // thicker outward, and following that slope keeps the rim free of stripes.
             float3 middle = 0.5 * (pos + next);
             float slabRadius = length(middle.xz);
-            float halfHeight = 0.03 + 0.025 * slabRadius;
+            float height0 = 0.03 + 0.025 * length(pos.xz);
+            float height1 = 0.03 + 0.025 * length(next.xz);
             float dy = next.y - pos.y;
+            float dh = height1 - height0;
             float lo = 0.0, hi = 1.0;
-            if (abs(dy) > 1e-5) {
-                float s0 = (-halfHeight - pos.y) / dy;
-                float s1 = (halfHeight - pos.y) / dy;
-                lo = max(min(s0, s1), 0.0);
-                hi = min(max(s0, s1), 1.0);
-            } else if (abs(pos.y) > halfHeight) {
-                hi = -1.0;
+            for (int face = 0; face < 2; ++face) {
+                float sign = face == 0 ? 1.0 : -1.0;
+                float start = sign * pos.y - height0;
+                float slope = sign * dy - dh;
+                if (slope > 1e-5) {
+                    hi = min(hi, -start / slope);
+                } else if (slope < -1e-5) {
+                    lo = max(lo, -start / slope);
+                } else if (start > 0.0) {
+                    hi = -1.0;
+                }
             }
 
             if (hi > lo && transmittance > 0.01) {
                 float3 q = mix(pos, next, 0.5 * (lo + hi));
                 float radius = length(q.xz);
                 if (radius > kDiskInner && radius < kDiskOuter) {
-                    float density = plasmaDensity(
-                        radius, atan2(q.z, q.x), plasma.x, plasma.w, octaves
-                    );
-                    float level = q.y / halfHeight;
-                    float column = density * saturate(1.0 - level * level)
+                    // A long piece crosses many filaments, so it is looked at in a few places.
+                    float across = abs(length(next.xz) - length(pos.xz)) * (hi - lo);
+                    int samples = clamp(int(ceil(across / 0.2)), 1, 3);
+                    float apart = across / float(samples);
+                    float density = 0.0;
+                    for (int k = 0; k < samples; ++k) {
+                        float3 place = mix(pos, next, mix(lo, hi, (float(k) + 0.5) / float(samples)));
+                        density += plasmaDensity(
+                            length(place.xz), atan2(place.z, place.x), plasma.x, plasma.w, octaves, apart
+                        );
+                    }
+                    density /= float(samples);
+                    // The gas thins out toward the faces of the slab. Its mean over this piece
+                    // of the ray does not depend on where the steps happen to end.
+                    float a = (pos.y + lo * dy) / (height0 + lo * dh);
+                    float b = (pos.y + hi * dy) / (height0 + hi * dh);
+                    float column = density * 1.3 * saturate(1.0 - (a * a + a * b + b * b) / 3.0)
                         * (hi - lo) * length(next - pos);
 
                     // Orbital speed seen by a static observer, then the combined Doppler and
@@ -412,60 +427,4 @@ static inline float3 geodesicAcceleration(float3 p, float h2) {
     alpha *= fade;
 
     return half4(half3(color), half(alpha));
-}
-
-// MARK: - Deep-space backdrop
-
-/// Opaque and time-independent, so SwiftUI renders it once and reuses the result.
-[[ stitchable ]] half4 hypergravityBackdrop(
-    float2 position,
-    half4 currentColor,
-    float4 bounds,
-    float pixelsPerPoint
-) {
-    using namespace hg;
-
-    float2 size = max(bounds.zw, float2(1.0));
-    float2 local = position - bounds.xy;
-    float2 uv = local / size;
-
-    float3 color = mix(float3(0.019, 0.021, 0.031), float3(0.010, 0.011, 0.018), uv.y);
-
-    // Faint dust, kept low enough that text contrast never depends on where it falls.
-    float2 q = local / 210.0;
-    float dust = 0.55 * planeNoise(q + 11.0)
-        + 0.30 * planeNoise(q * 2.3 + 37.0)
-        + 0.15 * planeNoise(q * 5.1 + 71.0);
-    color += float3(0.020, 0.022, 0.040) * smoothstep(0.45, 0.85, dust);
-
-    // The limb of something very large, just below the bottom edge.
-    float dx = (uv.x - 0.5) * size.x / max(size.y, 1.0);
-    float limb = (1.0 - uv.y) + 0.34 * dx * dx;
-    color += float3(0.115, 0.066, 0.034) * exp(-limb * 15.0) * 0.55;
-    color += float3(0.026, 0.028, 0.060) * exp(-limb * 4.2) * 0.55;
-
-    // Stars: two sizes of grid, thinning out toward the reading area.
-    float stars = 0.0;
-    float warmth = 0.0;
-    for (int layer = 0; layer < 2; ++layer) {
-        float pitch = layer == 0 ? 58.0 : 31.0;
-        float2 grid = local / pitch;
-        int2 cell = int2(floor(grid));
-        int2 key = cell + int2(layer * 977 + 13, layer * 431 + 29);
-        float presence = hash2(key);
-        if (presence > (layer == 0 ? 0.62 : 0.42)) { continue; }
-        float2 site = 0.15 + 0.7 * float2(hash2(key + int2(101, 7)), hash2(key + int2(17, 211)));
-        float distancePoints = length(fract(grid) - site) * pitch;
-        float magnitude = hash2(key + int2(53, 149));
-        float radius = max(0.42, 0.62 / max(pixelsPerPoint, 1.0)) * (0.8 + 0.5 * magnitude);
-        float level = (layer == 0 ? 0.46 : 0.24) * (0.25 + 0.75 * magnitude * magnitude);
-        float star = level * exp(-(distancePoints * distancePoints) / (radius * radius));
-        stars += star;
-        warmth += star * hash2(key + int2(307, 61));
-    }
-    stars *= mix(1.0, 0.45, smoothstep(0.05, 0.55, uv.y));
-    color += stars * mix(float3(0.86, 0.92, 1.0), float3(1.0, 0.90, 0.78), saturate(warmth * 3.0));
-
-    color += (hash2(int2(position * pixelsPerPoint)) - 0.5) / 255.0;
-    return half4(half3(saturate(color)), 1.0h);
 }

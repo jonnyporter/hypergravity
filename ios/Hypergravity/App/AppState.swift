@@ -11,6 +11,13 @@ final class AppState: ObservableObject {
     @Published private(set) var isConnected: Bool = false
     @Published private(set) var isRefreshing: Bool = false
     @Published private(set) var isSwitchingModel: Bool = false
+    /// What the sessions that wait are waiting for, by session.
+    @Published private(set) var needs: [String: SessionNeed] = [:]
+    @Published private(set) var submittingApprovalIDs: Set<String> = []
+    /// The model on its way into memory, until its screen is closed.
+    @Published private(set) var load: ModelLoad?
+    /// When the Mac last answered.
+    @Published private(set) var lastHeardAt: Date?
     /// Why the Mac can't be reached. Kept apart from `lastError`, which is for things that
     /// went wrong while the connection itself was fine.
     @Published private(set) var connectionIssue: ConnectionIssue?
@@ -29,8 +36,19 @@ final class AppState: ObservableObject {
     private let pathMonitor = NWPathMonitor()
     private var network: NetworkSnapshot?
     private var wasInBackground = false
+    private var missedAnswers = 0
+    private var loadTask: Task<Void, Never>?
+    private var isStoppingLoad = false
+    private let defaults: UserDefaults
 
-    init() {
+    private enum Key {
+        static let lastHeard = "connection.lastHeard"
+        static let pairedAt = "connection.pairedAt"
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        lastHeardAt = defaults.object(forKey: Key.lastHeard) as? Date
         if let saved = ConnectionConfigStore.load(), saved.isConfigured {
             self.connectionConfig = saved
             self.apiClient = APIClient(config: saved)
@@ -80,9 +98,19 @@ final class AppState: ObservableObject {
     }
 
     private func connectionSucceeded() {
-        isConnected = true
-        connectionIssue = nil
+        let now = Date()
+        // Written to disk once a minute at most, since the home screen asks every few seconds.
+        if lastHeardAt.map({ now.timeIntervalSince($0) > 60 }) ?? true {
+            defaults.set(now, forKey: Key.lastHeard)
+        }
+        lastHeardAt = now
+        missedAnswers = 0
+        if !isConnected { isConnected = true }
+        if connectionIssue != nil { connectionIssue = nil }
     }
+
+    /// When this pairing was made. Not known for one from an older version of the app.
+    var pairedAt: Date? { defaults.object(forKey: Key.pairedAt) as? Date }
 
     private func requestFailed(_ error: Error) {
         guard !error.isCancellation else { return }
@@ -146,7 +174,7 @@ final class AppState: ObservableObject {
             return
         }
         guard let parsed = ConnectionConfig.parsePairingURI(url.absoluteString) else {
-            lastError = "Invalid pairing link. Expected a valid hypergravity://pair URI."
+            lastError = "That link does not pair a Mac. Copy it again from Hypergravity on your Mac."
             return
         }
 
@@ -190,14 +218,14 @@ final class AppState: ObservableObject {
         switch apiError {
         case .networkError:
             if network?.isOnline == false {
-                return "You’re offline. Connect to the same network as your Mac and try again."
+                return "This phone is offline. Connect it to the same Wi-Fi as your Mac and try again."
             }
             if network?.hasLocalLink == false {
-                return "No answer from your Mac. On cellular, scan a Wormhole E2EE QR code from your Mac."
+                return "Your Mac did not answer. Away from its Wi-Fi you need the code that also carries the relay. Scan the one Hypergravity shows on your Mac."
             }
-            return "No answer from that address. Check that Hypergravity is running on your Mac, that both devices share a network, and that Local Network access is on in Settings."
+            return "Nothing answered there. Check that Hypergravity is open on your Mac, that both are on the same Wi-Fi, and that Hypergravity may use the local network in Settings."
         case .unauthorized:
-            return "Your Mac answered but rejected the token. Scan a fresh QR code."
+            return "Your Mac answered but did not accept the key. Scan a new code."
         default:
             return apiError.localizedDescription
         }
@@ -287,6 +315,9 @@ final class AppState: ObservableObject {
         self.serverStatus = status
         self.models = []
         self.sessions = []
+        self.needs = [:]
+        forgetLoad()
+        defaults.set(Date(), forKey: Key.pairedAt)
         connectionSucceeded()
         self.lastError = nil
 
@@ -315,6 +346,11 @@ final class AppState: ObservableObject {
         serverStatus = nil
         models = []
         sessions = []
+        needs = [:]
+        forgetLoad()
+        lastHeardAt = nil
+        defaults.removeObject(forKey: Key.lastHeard)
+        defaults.removeObject(forKey: Key.pairedAt)
         isConnected = false
         isRefreshing = false
         connectionIssue = nil
@@ -395,6 +431,7 @@ final class AppState: ObservableObject {
                 self.sessions = fetchedSessions
                 self.connectionSucceeded()
                 self.lastError = nil
+                await self.refreshNeeds()
 
                 if var cfg = self.connectionConfig {
                     var changed = false
@@ -553,9 +590,147 @@ final class AppState: ObservableObject {
                 sessions = fetchedSessions
             }
             connectionSucceeded()
+            await refreshNeeds()
         } catch {
-            // Silently ignore transient polling errors without disturbing UI state.
+            guard !error.isCancellation,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  !isRefreshing else { return }
+            // One missed answer is nothing. After two, clocks and free memory on screen would
+            // be made up.
+            missedAnswers += 1
+            guard missedAnswers >= 2,
+                  let issue = ConnectionIssue(error: error, network: network, config: connectionConfig) else { return }
+            isConnected = false
+            connectionIssue = issue
         }
+    }
+
+    // MARK: - What waits for you
+
+    /// Asks what the waiting sessions are waiting for. An older helper is asked session by
+    /// session.
+    private func refreshNeeds() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        let waiting = sessions.filter { $0.hasPendingApproval || $0.hasPendingQuestion }
+        guard !waiting.isEmpty else {
+            if !needs.isEmpty { needs = [:] }
+            return
+        }
+        var found: [String: SessionNeed] = [:]
+        do {
+            let pending = try await client.fetchPending()
+            for question in pending.questions where found[question.sessionID] == nil {
+                found[question.sessionID] = .question(question)
+            }
+            for approval in pending.approvals where found[approval.sessionID]?.approval == nil {
+                found[approval.sessionID] = .approval(approval)
+            }
+        } catch let error as APIError where error.isUnknownCall {
+            for session in waiting {
+                guard let detail = try? await client.fetchSessionDetail(id: session.id) else { continue }
+                if let approval = detail.pendingApprovals.first {
+                    found[session.id] = .approval(approval)
+                } else if let question = detail.pendingQuestions.first {
+                    found[session.id] = .question(question)
+                }
+            }
+        } catch {
+            return
+        }
+        guard !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client else { return }
+        if needs != found { needs = found }
+    }
+
+    /// Answers one approval, by its own number, so nothing else can be approved with it.
+    /// Returns what went wrong, if anything did.
+    func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision) async -> String? {
+        guard let client = apiClient, !submittingApprovalIDs.contains(approval.id) else { return nil }
+        submittingApprovalIDs.insert(approval.id)
+        defer { submittingApprovalIDs.remove(approval.id) }
+        do {
+            _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
+        } catch let error as APIError where error.statusCode == 409 {
+            await settle(approval)
+            return "That was already answered. Nothing was sent."
+        } catch {
+            return message(for: error) ?? "Your answer did not reach your Mac."
+        }
+        await settle(approval)
+        return nil
+    }
+
+    private func settle(_ approval: ApprovalRequest) async {
+        if needs[approval.sessionID]?.approval?.id == approval.id {
+            needs[approval.sessionID] = nil
+            setPendingApprovalFlag(sessionID: approval.sessionID, hasPending: false)
+        }
+        await refreshLiveSilently()
+    }
+
+    // MARK: - Loading a model
+
+    /// Loads a model and keeps `load` up to date while it does.
+    func startLoading(modelID: String, contextLength: Int) {
+        guard let client = apiClient, load?.phase != .running else { return }
+        let others = models.filter { $0.loaded && $0.id != modelID }.map(\.displayName)
+        load = ModelLoad(modelID: modelID, contextLength: contextLength, makesRoom: others)
+        isStoppingLoad = false
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            let watch = Task { [weak self] in await self?.watchLoading(client) }
+            defer { watch.cancel() }
+            do {
+                try await self?.loadModel(modelID: modelID, contextLength: contextLength)
+                guard !Task.isCancelled else { return }
+                self?.finishLoading(.done)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                // A load that is stopped ends with an error as well.
+                self.finishLoading(self.isStoppingLoad ? .stopped : .failed(self.message(for: error) ?? "The model did not load."))
+                // Whatever was loaded before is gone now.
+                await self.refreshModelsAndStatus()
+            }
+        }
+    }
+
+    private func watchLoading(_ client: APIClient) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, load?.phase == .running else { return }
+            do {
+                let current = try await client.fetchLoading()
+                guard !Task.isCancelled, let current, current.modelID == load?.modelID else { continue }
+                load?.canStop = true
+                if let progress = ModelLoad.real(current.progress) { load?.progress = progress }
+            } catch let error as APIError where error.isUnknownCall {
+                return
+            } catch {
+                continue
+            }
+        }
+    }
+
+    func stopLoading() async {
+        guard let client = apiClient, load?.phase == .running else { return }
+        isStoppingLoad = true
+        guard (try? await client.stopLoading()) == true else {
+            isStoppingLoad = false
+            return
+        }
+        finishLoading(.stopped)
+    }
+
+    private func finishLoading(_ phase: ModelLoad.Phase) {
+        guard load?.phase == .running else { return }
+        load?.phase = phase
+    }
+
+    func forgetLoad() {
+        loadTask?.cancel()
+        loadTask = nil
+        load = nil
     }
 
     func refreshModelsAndStatus() async {
@@ -694,5 +869,10 @@ final class AppState: ObservableObject {
         if let idx = sessions.firstIndex(where: { $0.id == sessionID }) {
             sessions[idx].hasPendingQuestion = hasPending
         }
+    }
+
+    /// Kept in step with an open conversation, which hears of it first.
+    func setNeed(_ need: SessionNeed?, sessionID: String) {
+        if needs[sessionID] != need { needs[sessionID] = need }
     }
 }

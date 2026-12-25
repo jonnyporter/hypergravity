@@ -6,7 +6,7 @@ import Foundation
 enum MemoryWords {
     static func number(_ gigabytes: Double) -> String {
         let value = max(0, gigabytes)
-        if value > 0, value < 1 { return value.formatted(.number.precision(.fractionLength(1))) }
+        if value >= 0.05, value < 0.95 { return value.formatted(.number.precision(.fractionLength(1))) }
         return value.formatted(.number.precision(.fractionLength(0)))
     }
 
@@ -94,13 +94,41 @@ enum PathWords {
     /// `~` for the home folder.
     static func short(_ path: String) -> String {
         let parts = path.split(separator: "/", omittingEmptySubsequences: true)
-        guard path.hasPrefix("/Users/"), parts.count >= 2 else { return path }
+        guard path.hasPrefix("/Users/"), parts.count >= 2, parts[1] != "Shared" else { return path }
         return (["~"] + parts.dropFirst(2).map(String.init)).joined(separator: "/")
     }
 
     static func name(_ path: String) -> String {
         let name = (path as NSString).lastPathComponent
         return name.isEmpty ? path : name
+    }
+}
+
+// MARK: - The Mac
+
+enum MacWords {
+    /// What sort of Mac it is, from its name on the network. The name itself is often long and
+    /// may carry a person's name.
+    static func kind(_ name: String) -> String {
+        let plain = name.lowercased().filter(\.isLetter)
+        for (part, kind) in [
+            ("macbook", "MacBook"), ("macmini", "Mac mini"), ("macstudio", "Mac Studio"),
+            ("macpro", "Mac Pro"), ("imac", "iMac"),
+        ] where plain.contains(part) {
+            return kind
+        }
+        return "Mac"
+    }
+}
+
+extension ActiveRoute {
+    /// Where the connection runs now.
+    var place: String {
+        switch self {
+        case .lan: return "On Wi-Fi"
+        case .tailscale: return "Over Tailscale"
+        case .wormhole: return "Through the relay"
+        }
     }
 }
 

@@ -49,6 +49,8 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var submittingApprovalIDs: Set<String> = []
     @Published private(set) var submittingQuestionIDs: Set<String> = []
     @Published private(set) var cancellingSteerIDs: Set<String> = []
+    /// Queued messages the Mac gave back unsent, as opposed to ones it has taken up.
+    private(set) var returnedSteerIDs: Set<String> = []
     @Published private(set) var streamRevision: Int = 0
     @Published private(set) var isLoadingHistory: Bool = false
     @Published private(set) var activityStartedAt: Date?
@@ -1111,7 +1113,7 @@ final class SessionSocket: ObservableObject {
 
         let generation = connectionGeneration
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Not connected to Mac. Your draft was preserved."
+            lastError = "Your Mac did not answer. Your message is not sent yet."
             return false
         }
 
@@ -1123,7 +1125,7 @@ final class SessionSocket: ObservableObject {
             lastError = nil
             return true
         } catch {
-            lastError = "Failed to send message: \(error.localizedDescription)"
+            lastError = "Your message is not sent yet. \(error.localizedDescription)"
             handleSocketFailure(error, generation: generation, task: webSocketTask)
             return false
         }
@@ -1140,7 +1142,7 @@ final class SessionSocket: ObservableObject {
 
         let generation = connectionGeneration
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Not connected to Mac. Your steering note was preserved."
+            lastError = "Your Mac did not answer. Your message is not sent yet."
             return false
         }
 
@@ -1149,7 +1151,7 @@ final class SessionSocket: ObservableObject {
             lastError = nil
             return true
         } catch {
-            lastError = "Failed to send steering note: \(error.localizedDescription)"
+            lastError = "Your message is not sent yet. \(error.localizedDescription)"
             handleSocketFailure(error, generation: generation, task: webSocketTask)
             return false
         }
@@ -1159,7 +1161,7 @@ final class SessionSocket: ObservableObject {
     func cancelSteer(steerID: String) async {
         guard !cancellingSteerIDs.contains(steerID) else { return }
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Offline: cannot cancel queued steer until reconnected."
+            lastError = "Your Mac did not answer. The message is still in line."
             return
         }
         cancellingSteerIDs.insert(steerID)
@@ -1168,7 +1170,7 @@ final class SessionSocket: ObservableObject {
             lastError = nil
         } catch {
             cancellingSteerIDs.remove(steerID)
-            lastError = "Failed to cancel queued steer: \(error.localizedDescription)"
+            lastError = "The message is still in line. \(error.localizedDescription)"
         }
     }
 
@@ -1190,7 +1192,7 @@ final class SessionSocket: ObservableObject {
         }
 
         do {
-            modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.1, detail: "Loading via REST...")
+            modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: "Starting load...")
             _ = try await apiClient.loadModel(modelID: modelID, contextLength: contextLength)
             modelLoadProgress = nil
             activeLoadModelID = nil
@@ -1198,7 +1200,7 @@ final class SessionSocket: ObservableObject {
         } catch {
             modelLoadProgress = nil
             activeLoadModelID = nil
-            lastError = "Failed to load model: \(error.localizedDescription)"
+            lastError = "The model did not load. \(error.localizedDescription)"
             onModelLoadFailed?(modelID)
         }
     }
@@ -1206,13 +1208,13 @@ final class SessionSocket: ObservableObject {
     func stopGeneration() async {
         onRunInterruptedOrFailed?()
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Not connected to Mac. Reconnect to confirm Stop."
+            lastError = "Not stopped. Your Mac did not answer."
             return
         }
         do {
             try await sendEvent(.stopGeneration)
         } catch {
-            lastError = "Failed to stop generation: \(error.localizedDescription)"
+            lastError = "Not stopped. \(error.localizedDescription)"
         }
     }
 
@@ -1236,7 +1238,7 @@ final class SessionSocket: ObservableObject {
             await reloadHistory()
             return false
         } catch {
-            lastError = "Your decision didn’t reach your Mac. \(error.localizedDescription)"
+            lastError = "Your decision did not reach your Mac. Try again."
             return false
         }
 
@@ -1275,7 +1277,7 @@ final class SessionSocket: ObservableObject {
             await reloadHistory()
             return false
         } catch {
-            lastError = "Your answer didn’t reach your Mac. \(error.localizedDescription)"
+            lastError = "Your answer did not reach your Mac. Try again."
             return false
         }
 
@@ -1503,6 +1505,7 @@ final class SessionSocket: ObservableObject {
 
         case let .steerCancelled(steerID):
             eventClock += 1
+            returnedSteerIDs.insert(steerID)
             queuedSteers.removeAll { $0.id == steerID }
             cancellingSteerIDs.remove(steerID)
 

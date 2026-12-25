@@ -1,0 +1,223 @@
+import SwiftUI
+import UIKit
+
+/// How the phone reaches the Mac, and everything about this pairing.
+struct ConnectionScreen: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
+
+    @State private var milliseconds: Int?
+    @State private var asksToUnpair = false
+
+    private var config: ConnectionConfig? { appState.connectionConfig }
+    private var route: ActiveRoute { config?.activeRoute ?? .lan }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenHead(title: "Connection")
+            ScreenPage {
+                VStack(alignment: .leading, spacing: 0) {
+                    ConnectionLine(
+                        mac: MacWords.kind(config?.macName ?? ""),
+                        words: lineWords,
+                        isConnected: appState.isConnected
+                    )
+                    .padding(.top, 8)
+                    .padding(.bottom, 18)
+                    routes
+                    SectionLabel("This pairing").padding(.top, 20).padding(.bottom, 8)
+                    link(config?.macName ?? "Your Mac", pairedText, to: .pairAgain)
+                    link("Address and keys", address, to: .byHand)
+                    link("Colors", "Accent, black hole, changed lines", to: .colors)
+                    link("Support Hypergravity", "Leave a tip, once", to: .tip)
+                }
+                .padding(.horizontal, Space.side)
+            } bottom: {
+                Button { asksToUnpair = true } label: {
+                    Text("Unpair this Mac").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.quiet(HG.bad, .body))
+            }
+        }
+        .screen()
+        .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration)") { await measure() }
+        .confirmationDialog(
+            "Unpair \(config?.macName ?? "this Mac")?", isPresented: $asksToUnpair, titleVisibility: .visible
+        ) {
+            Button("Unpair", role: .destructive) {
+                navigator.home()
+                appState.disconnectAndUnpair()
+            }
+            Button("Keep it", role: .cancel) {}
+        } message: {
+            Text("This phone forgets the Mac and its keys. Your sessions stay on the Mac.")
+        }
+    }
+
+    // MARK: Routes
+
+    @ViewBuilder
+    private var routes: some View {
+        let hasLAN = config?.normalizedLANURL.isEmpty == false
+        let hasRelay = config?.hasValidWormhole == true
+        RouteRow(
+            title: "At home", note: "Straight to the Mac on your Wi-Fi",
+            state: state(.lan, isSetUp: hasLAN, isReady: true), isInUse: isInUse(.lan)
+        )
+        if config?.normalizedTailscaleURL?.isEmpty == false {
+            RouteRow(
+                title: "Over Tailscale", note: "Straight to the Mac on your own network",
+                state: state(.tailscale, isSetUp: true, isReady: true), isInUse: isInUse(.tailscale)
+            )
+        }
+        let macIsOnRelay = appState.serverStatus?.wormholeConnected ?? true
+        RouteRow(
+            title: "Away from home",
+            note: hasRelay && !macIsOnRelay
+                ? "The Mac has no connection to the relay"
+                : "Through the relay, encrypted from end to end",
+            state: state(.wormhole, isSetUp: hasRelay, isReady: macIsOnRelay), isInUse: isInUse(.wormhole)
+        )
+        Text(hasRelay
+            ? "It switches between \(config?.normalizedTailscaleURL?.isEmpty == false ? "them" : "the two") by itself. The relay only passes sealed messages on. It can't read them."
+            : "To use it away from home, pair again while Hypergravity on your Mac is connected to the relay.")
+            .type(.label)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rule() }
+    }
+
+    private func isInUse(_ other: ActiveRoute) -> Bool { appState.isConnected && route == other }
+
+    private func state(_ other: ActiveRoute, isSetUp: Bool, isReady: Bool) -> String {
+        if !isSetUp { return "Not set up" }
+        if isInUse(other) { return "In use" }
+        // Nothing is known about a way that is not in use while the Mac does not answer.
+        return appState.isConnected ? (isReady ? "Ready" : "Not ready") : ""
+    }
+
+    private var lineWords: String {
+        guard appState.isConnected else { return appState.connectionIssue == nil ? "Connecting" : "Not connected" }
+        let way: String
+        switch route {
+        case .lan: way = "Your Wi-Fi"
+        case .tailscale: way = "Tailscale"
+        case .wormhole: way = "The relay"
+        }
+        return milliseconds.map { "\(way), \($0) ms" } ?? way
+    }
+
+    private func measure() async {
+        milliseconds = nil
+        while !Task.isCancelled, appState.isConnected, let client = appState.apiClient {
+            let time = try? await client.roundTrip()
+            guard !Task.isCancelled else { return }
+            milliseconds = time
+            try? await Task.sleep(for: .seconds(10))
+        }
+    }
+
+    // MARK: Pairing
+
+    private var pairedText: String {
+        guard let date = appState.pairedAt else { return "Pair again with a new code" }
+        let isThisYear = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
+        let day = isThisYear ? date.formatted(.dateTime.day().month(.wide)) : date.formatted(.dateTime.day().month(.wide).year())
+        return "Paired on \(day)"
+    }
+
+    /// The address without what goes without saying.
+    private var address: String {
+        let url = [config?.normalizedLANURL, config?.normalizedTailscaleURL].compactMap { $0 }.first { !$0.isEmpty }
+        guard let url else { return "Only through the relay" }
+        return url.hasPrefix("http://") ? String(url.dropFirst(7)) : url
+    }
+
+    private func link(_ title: String, _ note: String, to route: Route) -> some View {
+        Button { navigator.open(route) } label: { LinkRowLabel(title: title, note: note) }
+            .buttonStyle(.row)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// The phone, the Mac, and what lies between them.
+private struct ConnectionLine: View {
+    let mac: String
+    let words: String
+    let isConnected: Bool
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Line()
+                    .stroke(isConnected ? HG.accent : HG.dim, style: StrokeStyle(lineWidth: 2, dash: isConnected ? [] : [4, 6]))
+                    .frame(height: 2)
+                    .padding(.horizontal, 28)
+                HStack {
+                    Circle()
+                        .strokeBorder(HG.ink, lineWidth: 2)
+                        .background(Circle().fill(HG.background))
+                        .frame(width: 56, height: 56)
+                    Spacer()
+                    Group {
+                        if isConnected {
+                            BlackHoleView(state: .idle, size: 56, framing: .ring)
+                        } else {
+                            QuietHole(size: 56)
+                        }
+                    }
+                    .background(Circle().fill(HG.background))
+                }
+                Text(words)
+                    .type(.label)
+                    .foregroundStyle(HG.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 64)
+                    .alignmentGuide(VerticalAlignment.center) { $0[.bottom] + 8 }
+            }
+            HStack {
+                Text(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+                Spacer()
+                Text(mac)
+            }
+            .type(.small)
+            .foregroundStyle(HG.ink)
+        }
+        .padding(.top, 18)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(words)")
+    }
+
+    private struct Line: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path { path in
+                path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+                path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            }
+        }
+    }
+}
+
+private struct RouteRow: View {
+    let title: String
+    let note: String
+    let state: String
+    let isInUse: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
+            RowText(title: title, note: note)
+            Text(state)
+                .type(.label)
+                .foregroundStyle(isInUse ? HG.accentText : HG.muted)
+                .fixedSize()
+        }
+        .padding(.vertical, 8)
+        .frame(minHeight: 66)
+        .overlay(alignment: .top) { Rule() }
+        .accessibilityElement(children: .combine)
+    }
+}

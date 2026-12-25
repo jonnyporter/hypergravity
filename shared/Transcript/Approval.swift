@@ -19,11 +19,13 @@ struct ApprovalText: Equatable {
     init(_ approval: ApprovalRequest) {
         let data = approval.argumentsJSON.data(using: .utf8) ?? Data()
         let arguments = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        let path = arguments["path"] as? String
+        let isChange = approval.toolName == "edit_file" || approval.toolName == "write_file"
+        let path = (arguments["path"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         self.path = path
         isCommand = approval.toolName == "run_command"
         command = isCommand ? (approval.command ?? arguments["command"] as? String) : nil
-        diff = approval.diffPreview.flatMap { $0.isEmpty ? nil : FileDiff.cached($0) }
+        // A preview without lines says nothing about the change.
+        diff = approval.diffPreview.map(FileDiff.cached).flatMap { $0.isEmpty ? nil : $0 }
 
         let file = path.map(PathWords.name)
         let isNew = approval.toolName == "write_file" && diff?.isNewFile == true
@@ -32,7 +34,7 @@ struct ApprovalText: Equatable {
             wants = "Wants to run"
             wantsCode = command.map(StepWords.shortCommand)
             wantsRest = "."
-        } else if let file {
+        } else if isChange, let file {
             title = isNew ? "Create \(file)?" : "Change \(file)?"
             wants = isNew ? "Wants to create" : "Wants to change"
             wantsCode = file
@@ -48,8 +50,9 @@ struct ApprovalText: Equatable {
     /// The whole of what would be approved fits in the card, so a button there is safe. A
     /// command that is long, or that may write outside the folder, has to be looked at first.
     func canApproveFromCard(_ approval: ApprovalRequest) -> Bool {
-        guard isCommand else { return diff != nil }
-        guard let command, approval.sandboxed == true else { return false }
+        guard isCommand else { return diff != nil && path != nil }
+        guard let command, approval.sandboxed == true,
+              !command.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         return command.count <= 80 && !command.contains(where: \.isNewline)
     }
 }

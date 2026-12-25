@@ -1,0 +1,205 @@
+import Foundation
+import Testing
+@testable import Shared
+
+struct MemoryWordsTests {
+    @Test func wholeGigabytesHaveNoDecimals() {
+        #expect(MemoryWords.number(1) == "1")
+        #expect(MemoryWords.number(16) == "16")
+        #expect(MemoryWords.number(31.6) == "32")
+        #expect(MemoryWords.gigabytes(16) == "16 GB")
+    }
+
+    @Test func subGigabyteValuesKeepOneDecimalPlace() {
+        let decimal = Locale.current.decimalSeparator ?? "."
+
+        #expect(MemoryWords.number(0.5) == "0\(decimal)5")
+        #expect(MemoryWords.gigabytes(0.5) == "0\(decimal)5 GB")
+    }
+
+    @Test func zeroAndNegativeValuesClampToZero() {
+        #expect(MemoryWords.number(0) == "0")
+        #expect(MemoryWords.number(-4) == "0")
+        #expect(MemoryWords.gigabytes(-4) == "0 GB")
+    }
+}
+
+struct ModelInfoWordsTests {
+    @Test func sizeGBConvertsBinaryGigabytes() {
+        let oneGiB = ModelInfo(id: "m1", displayName: "One", sizeBytes: 1_073_741_824)
+        let sixteenGiB = ModelInfo(id: "m2", displayName: "Sixteen", sizeBytes: 16 * 1_073_741_824)
+        let halfGiB = ModelInfo(id: "m3", displayName: "Half", sizeBytes: 536_870_912)
+        let empty = ModelInfo(id: "m4", displayName: "Empty", sizeBytes: 0)
+
+        #expect(oneGiB.sizeGB == 1.0)
+        #expect(oneGiB.sizeText == "1 GB")
+        #expect(sixteenGiB.sizeGB == 16.0)
+        #expect(sixteenGiB.sizeText == "16 GB")
+        #expect(halfGiB.sizeGB == 0.5)
+        #expect(empty.sizeGB == 0.0)
+        #expect(empty.sizeText.isEmpty)
+    }
+
+    @Test func fitTextDescribesMemoryFitAndVisionSupport() {
+        let fits = ModelInfo(id: "m1", displayName: "A", isVision: false, fitsInMemory: true)
+        let fitsVision = ModelInfo(id: "m2", displayName: "B", isVision: true, fitsInMemory: true)
+        let tooLarge = ModelInfo(id: "m3", displayName: "C", isVision: false, fitsInMemory: false)
+        let tooLargeVision = ModelInfo(id: "m4", displayName: "D", isVision: true, fitsInMemory: false)
+
+        #expect(fits.fitText == "Fits")
+        #expect(fitsVision.fitText == "Fits, can see pictures")
+        #expect(tooLarge.fitText == "Too large for this Mac")
+        #expect(tooLargeVision.fitText == "Too large for this Mac")
+    }
+}
+
+struct PathWordsTests {
+    @Test func shortReplacesTheHomeFolderWithTilde() {
+        #expect(PathWords.short("/Users/account/Projects/App") == "~/Projects/App")
+        #expect(PathWords.short("/Users/account") == "~")
+        #expect(PathWords.short("/Users/account/") == "~")
+    }
+
+    @Test func shortLeavesPathsOutsideUsersUnchanged() {
+        #expect(PathWords.short("/tmp/work") == "/tmp/work")
+        #expect(PathWords.short("/Users/") == "/Users/")
+        #expect(PathWords.short("relative/path") == "relative/path")
+    }
+
+    @Test func nameReturnsTheLastPathComponent() {
+        #expect(PathWords.name("/Users/account/Projects/Diff.swift") == "Diff.swift")
+        #expect(PathWords.name("src/folder/") == "folder")
+        #expect(PathWords.name("/") == "/")
+        #expect(PathWords.name("") == "")
+    }
+}
+
+struct CountWordsTests {
+    @Test func filesUsesSingularForOneAndPluralOtherwise() {
+        #expect(CountWords.files(0) == "0 files")
+        #expect(CountWords.files(1) == "1 file")
+        #expect(CountWords.files(3) == "3 files")
+    }
+
+    @Test func linesUsesSingularForOneAndPluralOtherwise() {
+        #expect(CountWords.lines(0) == "0 lines")
+        #expect(CountWords.lines(1) == "1 line")
+        #expect(CountWords.lines(5) == "5 lines")
+    }
+
+    @Test func changesLeavesOutZeroCountsAndHandlesBothZero() {
+        #expect(CountWords.changes(added: 0, removed: 0) == "No lines changed")
+        #expect(CountWords.changes(added: 1, removed: 0) == "1 line added")
+        #expect(CountWords.changes(added: 4, removed: 0) == "4 lines added")
+        #expect(CountWords.changes(added: 0, removed: 1) == "1 line removed")
+        #expect(CountWords.changes(added: 0, removed: 3) == "3 lines removed")
+        #expect(CountWords.changes(added: 1, removed: 1) == "1 line added and 1 removed")
+        #expect(CountWords.changes(added: 9, removed: 3) == "9 lines added and 3 removed")
+    }
+}
+
+struct DurationFormatterTests {
+    @Test func shortFormatsSecondsAndMinutes() {
+        #expect(DurationFormatter.short(seconds: 1) == "1 s")
+        #expect(DurationFormatter.short(seconds: 4) == "4 s")
+        #expect(DurationFormatter.short(seconds: 60) == "1 min")
+        #expect(DurationFormatter.short(seconds: 130) == "2 min 10 s")
+    }
+
+    @Test func shortHandlesZeroAndNegativeDurations() {
+        #expect(DurationFormatter.short(seconds: 0) == "1 s")
+        #expect(DurationFormatter.short(seconds: -5) == "1 s")
+    }
+
+    @Test func shortFormatsDurationsOverAnHour() {
+        #expect(DurationFormatter.short(seconds: 3600) == "60 min")
+        #expect(DurationFormatter.short(seconds: 3730) == "62 min 10 s")
+    }
+
+    @Test func clockFormatsZeroMinutesAndHours() {
+        #expect(DurationFormatter.clock(seconds: 0) == "0:00")
+        #expect(DurationFormatter.clock(seconds: -10) == "0:00")
+        #expect(DurationFormatter.clock(seconds: 1) == "0:01")
+        #expect(DurationFormatter.clock(seconds: 48) == "0:48")
+        #expect(DurationFormatter.clock(seconds: 60) == "1:00")
+        #expect(DurationFormatter.clock(seconds: 3730) == "1:02:10")
+    }
+
+    @Test func clockSinceMeasuresElapsedSecondsBetweenTwoDates() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+
+        #expect(DurationFormatter.clock(since: start, now: start.addingTimeInterval(3730)) == "1:02:10")
+        #expect(DurationFormatter.clock(since: start, now: start.addingTimeInterval(-5)) == "0:00")
+    }
+
+    @Test func spokenFormatsUnitsWithoutClockColonsForZeroSingularPluralAndHours() {
+        let zero = DurationFormatter.spoken(seconds: 0)
+        let negative = DurationFormatter.spoken(seconds: -5)
+        let oneSecond = DurationFormatter.spoken(seconds: 1)
+        let twoSeconds = DurationFormatter.spoken(seconds: 2)
+        let oneMinute = DurationFormatter.spoken(seconds: 60)
+        let twoMinutes = DurationFormatter.spoken(seconds: 120)
+        let overAnHour = DurationFormatter.spoken(seconds: 3730)
+
+        for value in [zero, oneSecond, twoSeconds, oneMinute, twoMinutes, overAnHour] {
+            #expect(!value.isEmpty)
+            #expect(!value.contains(":"))
+        }
+        #expect(negative == zero)
+        #expect(oneSecond != twoSeconds)
+        #expect(oneMinute != twoMinutes)
+        #expect(overAnHour != DurationFormatter.spoken(seconds: 130))
+    }
+}
+
+struct TimestampFormatterTests {
+    private func utcDate(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        second: Int
+    ) throws -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let components = DateComponents(
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute,
+            second: second
+        )
+        return try #require(calendar.date(from: components))
+    }
+
+    @Test func parseReadsISO8601WithoutFractionalSeconds() throws {
+        let expected = try utcDate(year: 2026, month: 5, day: 10, hour: 14, minute: 30, second: 0)
+        let parsed = try #require(TimestampFormatter.parse("2026-05-10T14:30:00Z"))
+
+        #expect(parsed == expected)
+    }
+
+    @Test func parseReadsISO8601WithFractionalSeconds() throws {
+        let expected = try utcDate(year: 2026, month: 5, day: 10, hour: 14, minute: 30, second: 0)
+            .addingTimeInterval(0.25)
+        let parsed = try #require(TimestampFormatter.parse("2026-05-10T14:30:00.250Z"))
+
+        #expect(abs(parsed.timeIntervalSince(expected)) < 0.001)
+    }
+
+    @Test func parseReadsTimezoneOffsetsWithAndWithoutFractions() throws {
+        let whole = try utcDate(year: 2026, month: 5, day: 10, hour: 14, minute: 30, second: 0)
+        let parsedWhole = try #require(TimestampFormatter.parse("2026-05-10T16:30:00+02:00"))
+        let parsedFractional = try #require(TimestampFormatter.parse("2026-05-10T16:30:00.500+02:00"))
+
+        #expect(parsedWhole == whole)
+        #expect(abs(parsedFractional.timeIntervalSince(whole.addingTimeInterval(0.5))) < 0.001)
+    }
+
+    @Test func parseReturnsNilForInvalidText() {
+        #expect(TimestampFormatter.parse("") == nil)
+        #expect(TimestampFormatter.parse("not a timestamp") == nil)
+    }
+}

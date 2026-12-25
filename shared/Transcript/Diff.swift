@@ -25,6 +25,8 @@ struct FileDiff: Equatable, Sendable {
     private(set) var places: [DiffPlace] = []
     private(set) var added = 0
     private(set) var removed = 0
+    /// The same lines cut between changes that lie apart, for looking at one change at a time.
+    private(set) var stops: [DiffPlace] = []
     /// The old side was empty.
     private(set) var isNewFile = false
 
@@ -76,6 +78,27 @@ struct FileDiff: Equatable, Sendable {
             }
         }
         places.removeAll { $0.lines.isEmpty }
+        for place in places {
+            for lines in Self.cut(place.lines) { stops.append(DiffPlace(id: stops.count, lines: lines)) }
+        }
+    }
+
+    /// Cuts in the middle of every stretch of four or more unchanged lines with changes on both
+    /// sides. Git puts such changes into one place when they are close together.
+    private static func cut(_ lines: [DiffLine]) -> [[DiffLine]] {
+        var pieces: [[DiffLine]] = []
+        var start = 0
+        var lastChange: Int?
+        for (index, line) in lines.enumerated() where line.kind == .added || line.kind == .removed {
+            if let last = lastChange, index - last > 4 {
+                let middle = last + 1 + (index - last - 1) / 2
+                pieces.append(Array(lines[start..<middle]))
+                start = middle
+            }
+            lastChange = index
+        }
+        pieces.append(Array(lines[start...]))
+        return pieces
     }
 
     private static let headerStarts = [

@@ -4,6 +4,8 @@ import SwiftUI
 struct HypergravityApp: App {
     @StateObject private var appState = AppState()
     @StateObject private var tipJar = TipJarManager()
+    @StateObject private var navigator = Navigator()
+    @StateObject private var pairing = PairingModel()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -11,8 +13,8 @@ struct HypergravityApp: App {
             RootView()
                 .environmentObject(appState)
                 .environmentObject(tipJar)
-                .preferredColorScheme(.dark)
-                .tint(HGTheme.accent)
+                .environmentObject(navigator)
+                .environmentObject(pairing)
                 .onOpenURL { url in
                     appState.handleIncomingURL(url)
                 }
@@ -29,39 +31,72 @@ struct HypergravityApp: App {
 
 private struct RootView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
 
     var body: some View {
-        ZStack {
-            if appState.isPaired {
-                SessionListView()
-                    .transition(.opacity)
-            } else {
-                PairingView(isModal: false)
-                    .transition(.opacity)
+        NavigationStack(path: $navigator.path) {
+            Group {
+                if appState.isPaired { HomeScreen() } else { PairScreen() }
             }
+            .background(SwipeBack().frame(width: 0, height: 0).accessibilityHidden(true))
+            .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
-        .animation(.easeInOut(duration: 0.35), value: appState.isPaired)
+        .preferredColorScheme(.dark)
+        .tint(HG.accent)
+        // Another Mac, or none: whatever is open belongs to the old one.
+        .onChange(of: appState.pairingGeneration) { _, _ in navigator.home() }
         .alert(
-            "Replace pairing with \(appState.pendingPairingProposal?.macName ?? "new Mac")?",
+            "Pair with \(appState.pendingPairingProposal?.macName ?? "this Mac") instead?",
             isPresented: Binding(
                 get: { appState.pendingPairingProposal != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        appState.cancelPendingPairing()
-                    }
-                }
+                set: { if !$0 { appState.cancelPendingPairing() } }
             ),
             presenting: appState.pendingPairingProposal
         ) { _ in
-            Button("Replace", role: .destructive) {
-                appState.confirmPendingPairing()
-            }
-            Button("Cancel", role: .cancel) {
-                appState.cancelPendingPairing()
-            }
+            Button("Pair", role: .destructive) { appState.confirmPendingPairing() }
+            Button("Keep the old one", role: .cancel) { appState.cancelPendingPairing() }
         } message: { proposal in
-            let endpoint = proposal.preferredBaseURL ?? "unknown host"
-            Text("Hypergravity is currently paired with \(appState.connectionConfig?.macName ?? "another Mac"). Switch to \(proposal.macName) (\(endpoint))?")
+            Text("This phone is paired with \(appState.connectionConfig?.macName ?? "another Mac"). The new one is at \(proposal.preferredBaseURL ?? "an unknown address").")
+        }
+    }
+}
+
+/// The screen for each place in the app.
+struct RouteScreen: View {
+    let route: Route
+
+    @EnvironmentObject private var navigator: Navigator
+
+    var body: some View {
+        switch route {
+        case .mac: MacScreen()
+        case .loading: LoadingScreen()
+        case .connection: ConnectionScreen()
+        case .pairAgain: PairByCamera()
+        case .byHand: ManualScreen()
+        case .colors: ColorsScreen()
+        case .tip: TipScreen()
+        case let .newSession(draft): NewSessionScreen(draft: draft)
+        case let .moreChoices(draft): MoreChoicesScreen(draft: draft)
+        case let .folder(draft):
+            FolderScreen(start: draft.folder) { folder in
+                draft.folder = folder
+                navigator.back()
+            }
+        case let .modelForNew(draft): ModelForNewScreen(draft: draft)
+        case let .approval(sessionID, approval): HomeApprovalScreen(sessionID: sessionID, approval: approval)
+        case let .chat(chat): ChatScreen(chat: chat)
+        case let .chatApproval(chat, approvalID): ChatApprovalScreen(chat: chat, approvalID: approvalID)
+        case let .chatQuestion(chat, questionID): QuestionScreen(chat: chat, questionID: questionID)
+        case let .chatChanges(chat): ChangesScreen(chat: chat)
+        case let .chatFile(chat, path): FileScreen(chat: chat, path: path)
+        case let .chatChoices(chat): ChatChoicesScreen(chat: chat)
+        case let .chatModels(chat): ChatModelsScreen(chat: chat)
+        case let .chatLoading(chat): ChatLoadingScreen(chat: chat)
+        case let .chatFolder(chat):
+            FolderScreen(start: chat.session.workspacePath) { folder in
+                Task { if await chat.update(folder: folder) { navigator.back() } }
+            }
         }
     }
 }

@@ -10,7 +10,7 @@ struct OwnMessage: View {
     var pictures: [String] = []
     /// A quieter line below, for a message that was sent while it worked.
     var note: String?
-    var maxWidth: CGFloat = 300
+    var maxWidth: CGFloat = 330
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
@@ -36,7 +36,7 @@ struct OwnMessage: View {
         }
         .frame(maxWidth: maxWidth, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 40)
+        .padding(.leading, 20)
         .accessibilityElement(children: .combine)
     }
 }
