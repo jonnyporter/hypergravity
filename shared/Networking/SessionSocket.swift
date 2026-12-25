@@ -308,6 +308,8 @@ final class SessionSocket: ObservableObject {
         if connectTask != nil || connectionState.isConnected {
             return
         }
+        // From here on it is being opened, not out of reach.
+        if connectionState == .disconnected { connectionState = .connecting }
         connectionGeneration += 1
         let generation = connectionGeneration
         connectTask = Task { [weak self] in
@@ -515,6 +517,8 @@ final class SessionSocket: ObservableObject {
         do {
             if let new = try await apiClient.carryOut(step, sessionID: sessionID, shown: shown, message: message) { take(new) }
             putAwayNotice()
+            // Without its copy the session stands in another folder.
+            if step == .cleanUp { await refreshHistoryNow() }
             return true
         } catch {
             guard !error.isCancellation else { return false }

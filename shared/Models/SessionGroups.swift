@@ -119,7 +119,8 @@ struct SessionLine: Equatable, Sendable {
                 reason = isKnown && work?.line.isEmpty == false ? work!.line : ApprovalText(approval).line
             } else if let question {
                 reason = question.question.inOneLine
-            } else if let work, work.reason == .approval || work.reason == .question, !work.line.isEmpty {
+            } else if let work, !work.line.isEmpty {
+                // It says what it asks, or that it goes on already. The flag comes a moment later.
                 reason = work.line
             } else {
                 reason = session.hasPendingQuestion ? Copy.List.asks : Copy.Row.waits

@@ -344,6 +344,7 @@ final class AppModel {
         let socket = conversation.socket
         // Disconnecting takes these away, so they are set again each time.
         socket.onTurnCompleted = { [weak self] _, _ in self?.refresh() }
+        socket.onSessionUpdated = { [weak self] _ in self?.refresh() }
         socket.onPendingApprovalsChanged = { [weak self] _ in self?.refresh() }
         socket.onPendingQuestionsChanged = { [weak self] _ in self?.refresh() }
         socket.onModelLoaded = { [weak self] _ in self?.refresh(all: true) }
