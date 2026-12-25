@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from time import perf_counter
+from statistics import median
+from time import perf_counter, process_time
 
 import pytest
 
@@ -519,7 +520,7 @@ def test_large_file(repo: Path, tmp_path: Path) -> None:
         began = perf_counter()
         notes.prepare(repo)
         elapsed = perf_counter() - began
-        times = []
+        times, used = [], process_time()
         for line in [5000, 2000, 1, *range(1, 5001, 97)]:
             began = perf_counter()
             found = notes.why(repo, "rates", line, content)
@@ -527,7 +528,8 @@ def test_large_file(repo: Path, tmp_path: Path) -> None:
             if 2 <= line <= 2000:
                 assert found[0].message == f"Change rate {line - 1}"
             assert found[-1].worker == "A" and found[-1].checks == 34
-        size = db.stat().st_size
-        print(f"prepare {elapsed:.3f} s, first {times[0]:.3f} ms, max {max(times):.3f} ms, {size} bytes")
-        assert sorted(times)[len(times) // 2] < 100
+        used, size = 1000 * (process_time() - used) / len(times), db.stat().st_size
+        print(f"read in {elapsed:.1f} s, first answer {times[0]:.0f} ms, middle {median(times):.0f}, longest {max(times):.0f}, own time {used:.1f}, {size} bytes")
+        # Time of its own, because others may keep the Mac busy.
+        assert used < 40
         assert size <= 60 * len(rows)
