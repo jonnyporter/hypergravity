@@ -157,6 +157,7 @@ def test_on_the_disk(tiny: Any, tmp_path: Path) -> None:
     again = tiny.fresh()
     notes, marks = again.read(file)
     assert notes["hello"] == "you" and [mark.length for mark in marks] == [300, 600]
+    assert [mark.back for mark in marks] == [first.back, state.mark().back] != [0, 0]
     other = words(50, seed=3)
     assert same(read(tiny, again, other), plain(tiny, [*tokens, *other])[-1])
     again.return_to(marks[0])
@@ -219,6 +220,32 @@ def written(machine: Any, tokens: list[int], *, guesser: Guesser, most: int = 15
     more = words(20, seed=9)
     assert same(read(machine, state, [new[-1], *more]), plain(machine, [*tokens, *new, *more])[-1])
     return new, writer
+
+
+def test_a_stop_while_the_next_token_is_on_its_way(tiny: Any) -> None:
+    tokens, state, new = words(200), tiny.fresh(), []
+    first = tiny.read(state, tokens, lambda done: None)
+    how = How(Guesser(Lookup(), Costs(), on=False), frozenset(), 50, lambda: len(new) >= 4)
+    for some in tiny.write(state, first, how).run():
+        new += some
+    assert len(new) == 4 and state.length == len(tokens) + 3
+    more = words(20, seed=9)
+    assert same(read(tiny, state, [new[-1], *more]), plain(tiny, [*tokens, *new, *more])[-1])
+
+
+def test_how_a_word_is_chosen() -> None:
+    from hypergravity_server.localmodels.mlx_worker.writing import Taste
+
+    logits = mx.random.normal((6, WORDS), key=mx.random.key(3)) * 2
+    assert Taste(0.8, top_p=0.0)(logits, 0).tolist() == mx.argmax(logits, axis=-1).tolist()
+    # A place has the same luck whether its row comes alone or with others.
+    for taste in (Taste(0.8, seed=5), Taste(1.0, 0.7, 20, seed=1 << 40)):
+        assert taste(logits, 7).tolist() == [taste(logits[row : row + 1], 7 + row).item() for row in range(6)]
+    # Each word comes as often as its chance says.
+    row = mx.array([[1.0, 0.0, 2.0, -1.0, 0.5, -30.0]])
+    many = mx.concatenate([Taste(0.7, seed=2)(mx.repeat(row, 1000, axis=0), 1000 * n) for n in range(20)])
+    found = [(many == word).mean().item() for word in range(6)]
+    assert max(abs(a - b) for a, b in zip(found, mx.softmax(row[0] / 0.7).tolist(), strict=True)) < 0.012
 
 
 def cheap() -> Costs:
@@ -324,7 +351,8 @@ def test_calls_are_never_broken(tiny: Any, helped: Any, begun: str) -> None:
 
     ends, most = frozenset([WORDS - 1]), 150
     names = set()
-    for seed in range(4):
+    # With the last two it happens to finish a call.
+    for seed in (0, 1, 5, 9):
         answers = []
         for machine, guess in ((tiny, False), (tiny, True), (helped, True)):
             guesser = Guesser(Lookup(), cheap(), machine.helper_most, on=guess)
