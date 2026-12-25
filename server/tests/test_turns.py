@@ -91,3 +91,14 @@ async def test_patience_ends_at_the_five_minute_limit() -> None:
     async with asyncio.timeout(1):
         async with turns.take("b", "two"):
             assert turns.is_taken
+
+
+async def test_a_cancelled_waiter_leaves_no_timer() -> None:
+    office = Office()
+    await office.step("a", more=True)
+    waiting = asyncio.create_task(office.step("b", more=False, model="two"))
+    await asyncio.sleep(0)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert office.turns._timer is None

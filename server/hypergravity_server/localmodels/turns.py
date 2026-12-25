@@ -73,6 +73,7 @@ class Turns:
             except asyncio.CancelledError:
                 if waiting in self._waiting:
                     self._waiting.remove(waiting)
+                    self._call_next()
                 elif self._now is turn:
                     self._leave(turn)
                 raise
