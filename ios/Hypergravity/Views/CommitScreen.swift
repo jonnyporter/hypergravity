@@ -55,20 +55,14 @@ struct CommitScreen: View {
         }
     }
 
-    private enum Next { case branch, commit, push, pullRequest, bringBack, nothing }
-
     private var hasChanges: Bool { files?.isEmpty != true }
 
     private func need(_ state: GitState) -> GitState.RequestNeed? {
         isForRequest && files != nil ? state.requestNeed(hasChanges: hasChanges) : nil
     }
 
-    private func next(_ state: GitState) -> Next {
-        if case .branch = need(state) { return .branch }
-        if hasChanges { return .commit }
-        if state.canOpenPullRequest, state.pullRequest == nil, state.aheadOfMain > 0 { return .pullRequest }
-        if state.unpushedWords != nil { return .push }
-        return state.bringsBackInto == nil ? .nothing : .bringBack
+    private func next(_ state: GitState) -> GitState.Next {
+        state.next(hasChanges: hasChanges, isForRequest: isForRequest && files != nil)
     }
 
     @ViewBuilder
@@ -117,7 +111,7 @@ struct CommitScreen: View {
     @ViewBuilder
     private func otherWays(_ state: GitState) -> some View {
         let step = next(state)
-        let branch = [.branch, .commit, .bringBack].contains(step) ? nil : state.bringsBackInto
+        let branch = [.push, .pullRequest].contains(step) ? state.bringsBackInto : nil
         let pushes = step == .pullRequest && state.unpushedWords != nil
         if branch != nil || pushes {
             VStack(alignment: .leading, spacing: 8) {
@@ -191,8 +185,8 @@ struct CommitScreen: View {
             }
             .buttonStyle(.pill())
             .disabled(git.isBusy || heading.isEmpty)
-        case .bringBack:
-            Button(git.step == .bringBack ? "Merging" : "Merge into \(state.bringsBackInto ?? "branch")") { Task { await git.bringBack() } }
+        case let .bringBack(into: branch):
+            Button(git.step == .bringBack ? "Merging" : "Merge into \(branch)") { Task { await git.bringBack() } }
                 .buttonStyle(.pill())
                 .disabled(git.isBusy)
         case .nothing:
@@ -212,7 +206,7 @@ struct CommitScreen: View {
     }
 
     private func note(_ state: GitState) -> String {
-        let place = GitWork.place(state) + "."
+        let place = GitWork.place(state)
         let rest: String?
         switch next(state) {
         case .branch: rest = nil
@@ -221,7 +215,7 @@ struct CommitScreen: View {
         case .bringBack: rest = "Committed changes merge into the original project folder."
         case .nothing: rest = nil
         }
-        return [git.news, need(state)?.words ?? place, rest].compactMap { $0 }.joined(separator: " ")
+        return SentenceWords.joined([git.news, need(state)?.words ?? place, rest])
     }
 
     private func look() async {
@@ -250,7 +244,7 @@ private struct CommittedFiles: View {
                 .accessibilityElement(children: .combine)
             }
             if files.count > shown.count {
-                Text("and \(files.count - shown.count) more").type(.label).foregroundStyle(HG.muted)
+                Text(CountWords.more(files.count - shown.count)).type(.label).foregroundStyle(HG.muted)
             }
         }
         .padding(.vertical, 16)
@@ -301,7 +295,7 @@ struct RestoreScreen: View {
     var body: some View {
         let messages = RestoreWork.messages(socket.messages)
         VStack(spacing: 0) {
-            ScreenHead(title: "Restore files")
+            ScreenHead(title: Copy.Restore.name)
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(messages.isEmpty
@@ -315,7 +309,7 @@ struct RestoreScreen: View {
                     ForEach(messages) { message in
                         Button { asked = message } label: {
                             LinkRowLabel(
-                                title: message.content.isEmpty ? "Image" : message.content,
+                                title: message.content.isEmpty ? Copy.Restore.image : message.content,
                                 note: TimestampFormatter.short(message.createdAt)
                             )
                             .lineLimit(2)
@@ -346,43 +340,43 @@ struct RestoreSheet: View {
     }
 
     var body: some View {
-        BottomSheet(title: title) {
-            switch work.phase {
-            case .looking: SheetText("Checking changes since that message.")
-            case let .ready(restore): ready(restore)
-            case .working: SheetText("This takes a moment.")
-            case .done:
-                SheetText("Back to how they were before that message.")
-                buttons("Done") { Button("Undo") { change { await work.undo() } }.buttonStyle(.pill(.outlined)) }
-            case .undone:
-                SheetText("Files returned to their previous state.")
-                buttons("Done") { EmptyView() }
-            case let .failed(problem):
-                SheetText(problem)
-                buttons("Close") { EmptyView() }
+        let words = RestoreWords(work.phase)
+        BottomSheet(title: words.title) {
+            SheetText(words.note)
+            if case let .ready(restore) = work.phase {
+                Text(message.content.isEmpty ? Copy.Restore.image : message.content)
+                    .type(.body)
+                    .foregroundStyle(HG.ink)
+                    .lineLimit(3)
+                    .padding(.top, 8)
+                if !restore.files.isEmpty { changes(restore) }
+            }
+            if let close = words.close {
+                VStack(spacing: 12) {
+                    action
+                    Button(close) { dismiss() }.buttonStyle(.pill(.outlined))
+                }
+                .padding(.top, 26)
             }
         }
         .task { await work.look() }
     }
 
-    private var title: String {
+    @ViewBuilder
+    private var action: some View {
         switch work.phase {
-        case .looking, .ready: return "Restore files?"
-        case .working: return "Restoring files"
-        case .done: return "Files restored"
-        case .undone: return "Undone"
-        case .failed: return "Files unchanged"
+        case let .ready(restore) where !restore.files.isEmpty:
+            Button(restore.action) { change { await work.goBack() } }
+                .buttonStyle(.pill(restore.removesFiles ? .removing : .filled))
+        case .done: Button("Undo") { change { await work.undo() } }.buttonStyle(.pill(.outlined))
+        // Otherwise the way back would be gone with this sheet.
+        case .failed(.undoing, _): Button("Try again") { change { await work.undo() } }.buttonStyle(.pill(.outlined))
+        default: EmptyView()
         }
     }
 
     @ViewBuilder
-    private func ready(_ restore: Restore) -> some View {
-        SheetText("Restore to before this message:")
-        Text(message.content.isEmpty ? "Image" : message.content)
-            .type(.body)
-            .foregroundStyle(HG.ink)
-            .lineLimit(3)
-            .padding(.top, 8)
+    private func changes(_ restore: Restore) -> some View {
         SheetText(restore.words)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(restore.files.prefix(6)) { file in
@@ -393,19 +387,11 @@ struct RestoreSheet: View {
                 }
             }
             if restore.files.count > 6 {
-                Text("and \(restore.files.count - 6) more").type(.label).foregroundStyle(HG.muted)
+                Text(CountWords.more(restore.files.count - 6)).type(.label).foregroundStyle(HG.muted)
             }
         }
         .padding(.top, 12)
-        if !restore.files.isEmpty {
-            SheetText("Commits and conversation stay unchanged. You can undo this right afterward.")
-        }
-        buttons("Cancel") {
-            if !restore.files.isEmpty {
-                Button(restore.action) { change { await work.goBack() } }
-                    .buttonStyle(.pill(restore.removesFiles ? .removing : .filled))
-            }
-        }
+        SheetText("Commits and conversation stay unchanged. You can undo this right afterward.")
     }
 
     private func change(_ action: @escaping () async -> Void) {
@@ -413,13 +399,5 @@ struct RestoreSheet: View {
             await action()
             await chat.refreshChanges()
         }
-    }
-
-    private func buttons(_ close: String, @ViewBuilder _ more: () -> some View) -> some View {
-        VStack(spacing: 12) {
-            more()
-            Button(close) { dismiss() }.buttonStyle(.pill(.outlined))
-        }
-        .padding(.top, 26)
     }
 }

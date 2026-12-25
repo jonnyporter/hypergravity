@@ -236,8 +236,10 @@ class RpcPeer:
             self._fail_all()
 
     def _ended_words(self, cause: Exception | None = None) -> str:
-        detail = str(cause or "") or self.process.last_error()
-        return f"{self._name} stopped unexpectedly" + (f": {detail}" if detail else ".")
+        detail = (str(cause or "") or self.process.last_error()).rstrip()
+        if not detail:
+            return f"{self._name} stopped unexpectedly."
+        return f"{self._name} stopped unexpectedly: {detail}" + ("" if detail[-1] in ".!?…" else ".")
 
     def _fail_all(self, cause: Exception | None = None) -> None:
         for future in self._waiting.values():

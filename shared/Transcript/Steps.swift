@@ -99,116 +99,141 @@ enum StepWords {
         return text
     }
 
+    /// What a tool does, in the forms that a line about it needs.
+    private struct Doing {
+        /// "Reading"
+        let now: String
+        /// "Read"
+        let past: String
+        /// "read", for what it did not do.
+        let plain: String
+        /// Between that and the name: "for" in "Searched for App".
+        var link: String?
+        /// The file, the command or the words it looks for.
+        var name: String?
+        /// Where the name is not known: "a file".
+        var any: String?
+
+        func text(_ words: String, rest: String = "", isBad: Bool = false) -> StepText {
+            let end = name == nil ? any : link
+            return StepText(words: end.map { "\(words) \($0)" } ?? words, code: name, rest: rest, isBad: isBad)
+        }
+    }
+
+    /// How a step ended that did not do what it was for.
+    private enum Ending: String, CaseIterable {
+        case denied, stopped, skipped
+        case notAllowed = "not allowed"
+        case timedOut = "timed out"
+        case failed
+
+        /// It never got to it, or not to the end.
+        var isNotDone: Bool { self != .timedOut && self != .failed }
+
+        init?(_ tool: ToolCallItem) {
+            guard tool.status == .rejected || tool.status == .error else { return nil }
+            // The helper writes a step that was cut off, skipped or not allowed as rejected, like
+            // one that a person said no to. Only its output tells them apart.
+            let output = tool.output ?? ""
+            if output.hasPrefix("Interrupted") || output.hasPrefix("Cancelled") {
+                self = .stopped
+            } else if output.hasPrefix("Skipped") {
+                self = .skipped
+            } else if output.hasPrefix("Blocked") {
+                self = .notAllowed
+            } else if tool.status == .rejected {
+                self = .denied
+            } else {
+                self = output.hasPrefix("Command timed out") ? .timedOut : .failed
+            }
+        }
+    }
+
     static func describe(_ tool: ToolCallItem) -> StepText {
+        let ending = Ending(tool)
+        if tool.name == "ask_user" { return question(tool, ending) }
+        let doing = doing(tool)
+        if let ending, ending.isNotDone {
+            // What was stopped had begun.
+            let plain = tool.name == "run_command" && ending == .stopped ? "finish" : doing.plain
+            return doing.text("Didn’t \(plain)", rest: ", \(ending.rawValue)", isBad: tool.status == .error)
+        }
+        if let ending {
+            // A command that fails has run. Anything else did nothing.
+            guard tool.name != "run_command" else {
+                return doing.text(doing.past, rest: ", " + (failures(tool) ?? ending.rawValue), isBad: true)
+            }
+            return doing.text("Couldn’t \(doing.plain)", rest: ending == .failed ? "" : ", \(ending.rawValue)", isBad: true)
+        }
+        // One that waits for a yes or an answer has not done it yet either.
+        var text = doing.text(tool.status == .completed ? doing.past : doing.now)
+        if ["edit_file", "write_file"].contains(tool.name), let diff = tool.diffPreview.map(FileDiff.cached), !diff.isEmpty {
+            text.trailing = .counts(added: diff.added, removed: diff.removed)
+        }
+        return text
+    }
+
+    private static func question(_ tool: ToolCallItem, _ ending: Ending?) -> StepText {
+        switch ending {
+        case nil: return StepText(words: tool.status == .completed ? "Question answered" : "Asking a question")
+        case .denied?: return StepText(words: "Question unanswered")
+        case let ending? where ending.isNotDone:
+            return StepText(words: "Question unanswered", rest: ", \(ending.rawValue)", isBad: tool.status == .error)
+        default: return StepText(words: "Couldn’t ask a question", isBad: true)
+        }
+    }
+
+    private static func doing(_ tool: ToolCallItem) -> Doing {
         let arguments = tool.parsedArguments
         func value(_ key: String) -> String? {
             guard let text = arguments[key] as? String, !text.isEmpty else { return nil }
             return text
         }
         let file = value("path").map(PathWords.name)
-        let isRunning = tool.status == .running
-        let wasCut = wasCut(tool)
 
-        var text: StepText
         switch tool.name {
         case "run_command":
-            let command = value("command").map(shortCommand)
-            switch tool.status {
-            case .running: text = StepText(words: "Running", code: command)
-            case .rejected where wasCut:
-                let words = tool.output?.hasPrefix("Skipped") == true || tool.output?.hasPrefix("Blocked") == true ? "Didn’t run" : "Didn’t finish"
-                return StepText(words: command == nil ? words + " a command" : words, code: command, rest: ending(tool))
-            case .rejected: return StepText(words: command == nil ? "Denied a command" : "Denied", code: command)
-            default: text = StepText(words: "Ran", code: command)
-            }
-            if command == nil { text.words += " a command" }
+            return Doing(now: "Running", past: "Ran", plain: "run", name: value("command").map(shortCommand), any: "a command")
         case "edit_file", "write_file":
-            let diff = tool.diffPreview.map(FileDiff.cached)
-            let isNew = tool.name == "write_file" && (diff?.isNewFile ?? true)
-            if wasCut {
-                let words = isNew ? "Didn’t write" : "Didn’t change"
-                return StepText(words: file == nil ? words + " a file" : words, code: file, rest: ending(tool))
-            }
-            if tool.status == .rejected {
-                return StepText(words: file == nil ? "Denied change" : "Denied change to", code: file)
-            }
-            if tool.status == .error {
-                let words = isNew ? "Couldn’t write" : "Couldn’t change"
-                return StepText(words: file == nil ? words + " a file" : words, code: file, rest: ending(tool), isBad: true)
-            }
-            let verb = isNew ? (isRunning ? "Writing" : "Wrote") : (isRunning ? "Changing" : "Changed")
-            text = StepText(words: verb, code: file)
-            if file == nil { text.words += " a file" }
-            if let diff, !diff.isEmpty {
-                text.trailing = .counts(added: diff.added, removed: diff.removed)
-            }
-            return text
+            let isNew = tool.name == "write_file" && (tool.diffPreview.map(FileDiff.cached)?.isNewFile ?? true)
+            return isNew ? Doing(now: "Writing", past: "Wrote", plain: "write", name: file, any: "a file")
+                : Doing(now: "Changing", past: "Changed", plain: "change", name: file, any: "a file")
         case "read_file":
-            text = StepText(words: isRunning ? "Reading" : "Read", code: file)
-            if file == nil { text.words += " a file" }
+            return Doing(now: "Reading", past: "Read", plain: "read", name: file, any: "a file")
         case "list_dir":
             let folder = value("path").flatMap { $0 == "." ? nil : PathWords.name($0) }
-            text = StepText(words: isRunning ? "Looking in" : "Looked in", code: folder)
-            if folder == nil { text.words += " the folder" }
+            return Doing(now: "Looking", past: "Looked", plain: "look", link: "in", name: folder, any: "in the folder")
         case "find_files":
-            text = StepText(words: isRunning ? "Looking for" : "Looked for", code: value("pattern"))
-            if text.code == nil { text.words += " files" }
+            return Doing(now: "Looking", past: "Looked", plain: "look", link: "for", name: value("pattern"), any: "for files")
         case "search_files":
-            text = StepText(words: isRunning ? "Searching for" : "Searched for", code: value("query"))
-            if text.code == nil { text.words = isRunning ? "Searching files" : "Searched files" }
+            return Doing(now: "Searching", past: "Searched", plain: "search", link: "for", name: value("query"), any: "files")
         case "git_status":
-            text = StepText(words: isRunning ? "Checking changes" : "Checked changes")
+            return Doing(now: "Checking", past: "Checked", plain: "check", any: "changes")
         case "git_diff":
-            text = StepText(words: isRunning ? "Viewing changes" : "Viewed changes")
-            if let file { text.words += " in"; text.code = file }
+            return Doing(now: "Viewing", past: "Viewed", plain: "view", link: "changes in", name: file, any: "changes")
         case "update_plan":
-            text = StepText(words: isRunning ? "Updating plan" : "Updated plan")
+            return Doing(now: "Updating", past: "Updated", plain: "update", any: "plan")
         case "update_focus":
-            text = StepText(words: isRunning ? "Moving to next step" : "Moved to next step")
-        case "ask_user":
-            text = StepText(words: tool.status == .completed ? "Question answered" : "Asked a question")
-            if tool.status == .rejected, !wasCut { return StepText(words: "Question unanswered") }
+            return Doing(now: "Moving", past: "Moved", plain: "move", any: "to next step")
         case "web_search":
-            text = StepText(words: isRunning ? "Searching the web for" : "Searched the web for", code: value("query"))
-            if text.code == nil { text.words = isRunning ? "Searching the web" : "Searched the web" }
+            return Doing(now: "Searching the web", past: "Searched the web", plain: "search the web", link: "for", name: value("query"))
         case "web_fetch":
-            text = StepText(words: isRunning ? "Reading" : "Read", code: value("url").map(webPlace))
-            if text.code == nil { text.words += " a web page" }
+            return Doing(now: "Reading", past: "Read", plain: "read", name: value("url").map(webPlace), any: "a web page")
         case "helper":
-            text = StepText(words: isRunning ? "Using another agent for" : "Used another agent for", code: value("task").map(shortCommand))
-            if text.code == nil { text.words = isRunning ? "Using another agent" : "Used another agent" }
+            return Doing(
+                now: "Using another agent", past: "Used another agent", plain: "use another agent",
+                link: "for", name: value("task").map(shortCommand)
+            )
         default:
             let name = value("tool") ?? tool.name.replacingOccurrences(of: "_", with: " ")
-            text = StepText(words: isRunning ? "Using" : "Used", code: name)
+            return Doing(now: "Using", past: "Used", plain: "use", name: name)
         }
-        if tool.status == .error {
-            text.rest = ending(tool)
-            text.isBad = true
-        } else if tool.status == .rejected {
-            text.rest = wasCut ? ending(tool) : ", denied"
-        }
-        return text
     }
 
-    /// The helper writes a step that was cut off, skipped or not allowed as rejected, like one
-    /// the user said no to. Only its output tells them apart.
-    static func wasCut(_ tool: ToolCallItem) -> Bool {
-        guard tool.status == .rejected, let output = tool.output else { return false }
-        return ["Interrupted", "Cancelled", "Skipped", "Blocked"].contains { output.hasPrefix($0) }
-    }
-
-    /// How a step that did not work ended, as far as its output says.
-    private static func ending(_ tool: ToolCallItem) -> String {
-        let output = tool.output ?? ""
-        if output.hasPrefix("Interrupted") || output.hasPrefix("Cancelled") { return ", stopped" }
-        if output.hasPrefix("Skipped") { return ", skipped" }
-        if output.hasPrefix("Blocked") { return ", not allowed" }
-        if output.hasPrefix("Command timed out") { return ", timed out" }
-        if tool.name == "run_command",
-           let match = output.matches(of: #/\b(\d{1,6}) (failed|failures?|errors?)\b/#).first(where: { Int($0.1) != 0 }) {
-            return ", \(match.1) failed"
-        }
-        return tool.name == "run_command" ? ", failed" : ", failed"
+    /// "3 failed", where the output of a command says how many.
+    private static func failures(_ tool: ToolCallItem) -> String? {
+        (tool.output ?? "").matches(of: #/\b(\d{1,6}) (failed|failures?|errors?)\b/#).first { Int($0.1) != 0 }
+            .map { "\($0.1) failed" }
     }
 
     /// The server and the page, without what a program needs in between.
@@ -238,24 +263,36 @@ enum StepWords {
         return text
     }
 
-    /// Several looks in a row on one line: "Read 6 files, searched 2 times".
+    /// Several looks in a row on one line: "Read 6 files, searched 2 times". What was denied, was
+    /// cut off or did not work is not counted as done, it stands at the end.
     private static func looks(_ tools: [ToolCallItem]) -> StepText {
+        let endings = tools.compactMap(Ending.init)
+        var rest: String = Ending.allCases.compactMap { ending -> String? in
+            let count = endings.filter { $0 == ending }.count
+            return count > 0 ? ", \(count) \(ending.rawValue)" : nil
+        }.joined()
+        guard endings.count < tools.count else {
+            var text = describe(tools[0])
+            // All for the same reason: the first says it for them.
+            if endings.allSatisfy({ $0 == endings[0] }) { rest = text.rest }
+            text.rest = " and \(tools.count - 1) more" + rest
+            return text
+        }
+
+        let done = tools.filter { Ending($0) == nil }
         var parts: [String] = []
-        func count(_ name: String) -> Int { tools.filter { $0.name == name }.count }
-        let read = Set(tools.filter { $0.name == "read_file" }.map { $0.parsedArguments["path"] as? String ?? $0.id }).count
+        func count(_ names: String...) -> Int { done.filter { names.contains($0.name) }.count }
+        let read = Set(done.filter { $0.name == "read_file" }.map { $0.parsedArguments["path"] as? String ?? $0.id }).count
         if read > 0 { parts.append("read \(CountWords.files(read))") }
         let folders = count("list_dir")
-        if folders > 0 { parts.append(folders == 1 ? "looked in 1 folder" : "looked in \(folders) folders") }
-        let searches = count("search_files") + count("find_files")
-        let pages = count("web_search") + count("web_fetch")
-        if pages > 0 { parts.append("checked the web") }
-        if searches > 0 { parts.append(searches == 1 ? "searched once" : "searched \(searches) times") }
-        if count("git_status") + count("git_diff") > 0 { parts.append("checked changes") }
-        if count("update_plan") + count("update_focus") > 0 { parts.append("updated plan") }
-        var words = parts.joined(separator: ", ")
-        words = words.prefix(1).uppercased() + words.dropFirst()
-        let failed = tools.filter { $0.status == .error }.count
-        return StepText(words: words, rest: failed > 0 ? ", \(failed) failed" : "", isBad: false)
+        if folders > 0 { parts.append("looked in \(CountWords.number(folders, "folder", "folders"))") }
+        if count("web_search", "web_fetch") > 0 { parts.append("checked the web") }
+        let searches = count("search_files", "find_files")
+        if searches > 0 { parts.append(searches == 1 ? "searched once" : "searched \(CountWords.number(searches)) times") }
+        if count("git_status", "git_diff") > 0 { parts.append("checked changes") }
+        if count("update_plan", "update_focus") > 0 { parts.append("updated plan") }
+        let words = parts.joined(separator: ", ")
+        return StepText(words: words.prefix(1).uppercased() + words.dropFirst(), rest: rest)
     }
 
     /// Tools that only look. Several in a row share one line.

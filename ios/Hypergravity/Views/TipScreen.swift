@@ -181,10 +181,15 @@ struct TipScreen: View {
             statusLines
 
             if isStoreUnavailable {
-                Text("Tips aren’t available from the App Store right now.")
+                Text(tipJar.hasNoStore ? Copy.Tip.noStore : Copy.Tip.notAvailable)
                     .type(.small)
                     .foregroundStyle(HG.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if tipJar.hasNoStore {
+                    Button(Copy.Tip.tryAgain) { Task { await tipJar.loadProducts() } }
+                        .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
+                        .disabled(tipJar.isLoadingProducts)
+                }
             }
 
             VStack(spacing: 6) {

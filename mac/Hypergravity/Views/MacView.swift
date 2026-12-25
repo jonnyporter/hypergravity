@@ -114,6 +114,7 @@ struct MacView: View {
 
 private struct ModelRow: View {
     @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
     let model: ModelInfo
     let context: Int
     let canLoadAgain: Bool
@@ -134,14 +135,21 @@ private struct ModelRow: View {
                         }
                         .buttonStyle(.macQuiet(HG.accentText))
                     }
-                    Button("Unload") { Task { await app.unloadModels() } }.buttonStyle(.macQuiet(HG.accentText))
+                    // All that are loaded go at once, so one button is enough.
+                    let loaded = app.models.filter(\.loaded)
+                    if loaded.first?.id == model.id {
+                        Button(Copy.Unload.action(models: loaded.count)) {
+                            if app.sessions.contains(where: \.usesLoadedModel) { window.ask = .unload } else { Task { await app.unloadModels() } }
+                        }
+                        .buttonStyle(.macQuiet(HG.accentText))
+                    }
                 } else if model.fitsInMemory {
                     Button("Load") { Task { await app.load(model.id, contextLength: context) } }
                         .buttonStyle(.macQuiet(HG.accentText))
                         .accessibilityLabel("Load \(model.displayName)")
                 }
             }
-            Text(model.sizeText).type(.macMono).foregroundStyle(HG.dim).frame(width: 52, alignment: .trailing)
+            Text(model.sizeText).type(.macMono).foregroundStyle(HG.dim).frame(width: 58, alignment: .trailing)
         }
         .frame(minHeight: 54)
         .overlay(alignment: .top) { Rule() }

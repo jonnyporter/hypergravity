@@ -31,9 +31,9 @@ struct ApprovalText: Equatable {
         let isNew = approval.toolName == "write_file" && diff?.isNewFile == true
         if isCommand {
             title = "Run this command?"
-            wants = "Waiting to run"
-            wantsCode = command.map(Self.inOneLine)
-            wantsRest = wantsCode?.hasSuffix("…") == true ? "" : ""
+            wantsCode = command.map(Self.inOneLine).flatMap { $0.isEmpty ? nil : $0 }
+            wants = wantsCode == nil ? "Waiting to run a command" : "Waiting to run"
+            wantsRest = ""
         } else if isChange, let file {
             title = isNew ? "Create \(file)?" : "Change \(file)?"
             wants = isNew ? "Waiting to create" : "Waiting to change"
@@ -46,8 +46,8 @@ struct ApprovalText: Equatable {
             wantsRest = ""
         } else if approval.toolName == "web_search" {
             title = "Search the web?"
-            wants = "Waiting to search the web for"
-            wantsCode = arguments["query"] as? String ?? "something"
+            wantsCode = (arguments["query"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            wants = wantsCode == nil ? "Waiting to search the web" : "Waiting to search the web for"
             wantsRest = ""
         } else if let tool = arguments["tool"] as? String {
             title = "Use \(tool)?"
@@ -64,9 +64,8 @@ struct ApprovalText: Equatable {
 
     /// In one line, with the file or command between backticks.
     var line: String {
-        let end = wantsRest.hasSuffix(".") ? String(wantsRest.dropLast()) : wantsRest
-        guard let wantsCode else { return wants.hasSuffix(".") ? String(wants.dropLast()) : wants }
-        return "\(wants) `\(wantsCode.replacingOccurrences(of: "`", with: "'"))`\(end)"
+        guard let wantsCode else { return wants }
+        return "\(wants) `\(wantsCode.replacingOccurrences(of: "`", with: "'"))`\(wantsRest)"
     }
 
     /// The command as it is, with nothing left out unless it ends in "…".

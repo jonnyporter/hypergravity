@@ -50,11 +50,11 @@ struct MacScreen: View {
                 navigator.open(.loading)
             }
         }
-        .confirmationDialog("Unload while a session is working?", isPresented: $asksToUnload, titleVisibility: .visible) {
-            Button("Unload", role: .destructive, action: unload)
+        .confirmationDialog(Copy.Unload.question(sessions: workingCount), isPresented: $asksToUnload, titleVisibility: .visible) {
+            Button(Copy.Unload.action(models: loadedCount), role: .destructive, action: unload)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The session stops until a model is loaded again.")
+            Text(Copy.Unload.note(sessions: workingCount))
         }
     }
 
@@ -87,8 +87,8 @@ struct MacScreen: View {
                         asked = model
                     } trailing: { model in
                         if model.id == appState.models.first(where: \.loaded)?.id {
-                            Button(isUnloading ? "Unloading" : (loadedCount > 1 ? "Unload all" : "Unload")) {
-                                if appState.sessions.contains(where: \.isActive) { asksToUnload = true } else { unload() }
+                            Button(isUnloading ? Copy.Unload.working : Copy.Unload.action(models: loadedCount)) {
+                                if workingCount > 0 { asksToUnload = true } else { unload() }
                             }
                             .buttonStyle(.quiet(HG.accentText, .label))
                             .disabled(isUnloading)
@@ -103,6 +103,7 @@ struct MacScreen: View {
     }
 
     private var loadedCount: Int { appState.models.filter(\.loaded).count }
+    private var workingCount: Int { appState.sessions.filter(\.usesLoadedModel).count }
 
     @ViewBuilder
     private var memory: some View {
@@ -197,7 +198,7 @@ struct ContextPicker: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            SectionLabel("Conversation length", trailing: "")
+            SectionLabel("Conversation length")
             SegmentRow(
                 label: "Conversation length",
                 options: ContextLengthOption.allCases, selection: $context, isMono: true
@@ -444,9 +445,9 @@ struct ModelSheet: View {
 
     private var text: String {
         if !model.fitsInMemory {
-            let total = appState.serverStatus.map(\.memoryTotalGB) ?? 0
-            let has = total > 0 ? "This model needs \(model.sizeText). Your \(mac) has \(MemoryWords.gigabytes(total)) of memory." : "This model needs \(model.sizeText)."
-            return has + " Loading may slow down your Mac or fail."
+            // Not all of the memory is there for a model, so the Mac's own size would only confuse.
+            // words: draft
+            return "This model needs \(model.sizeText), more than your \(mac) can give a model. Loading may slow down your Mac or fail."
         }
         if model.loaded {
             return isForSession

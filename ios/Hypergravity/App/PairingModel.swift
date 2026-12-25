@@ -48,6 +48,10 @@ final class PairingModel: ObservableObject {
     /// A scanned code or a pasted link holds everything at once.
     func use(link: String, appState: AppState) {
         guard !isLooking else { return }
+        guard !link.isEmpty else {
+            phase = .problem(Copy.Pairing.nothingToPaste)
+            return
+        }
         guard let config = ConnectionConfig.parsePairingURI(link) else {
             phase = .problem(ConnectionConfig.isFromOldMac(link)
                 ? "Update Hypergravity on your Mac, then scan its new code."  // DRAFT
@@ -106,7 +110,7 @@ final class PairingModel: ObservableObject {
                 phase = .ready
             } catch {
                 guard !Task.isCancelled else { return }
-                phase = appState.pairingMessage(for: error).map(Phase.problem) ?? .ready
+                phase = appState.pairingMessage(for: error, with: config).map(Phase.problem) ?? .ready
             }
         }
     }

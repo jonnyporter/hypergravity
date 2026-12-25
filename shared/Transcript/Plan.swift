@@ -24,12 +24,19 @@ struct PlanProgress: Equatable, Sendable {
             title = (isWorking ? "Next: " : "Not started: ") + steps[index].title
             position = index + 1
         } else {
-            title = steps.contains { $0.status == .failed } ? "Plan failed to complete" : "Plan done"
+            let failed = steps.filter { $0.status == .failed }.count
+            // words: draft
+            title = failed > 0 ? "\(failed) of \(CountWords.number(steps.count, "step", "steps")) failed" : "Plan done"
             position = steps.count
         }
     }
 
-    var count: String? { steps.isEmpty ? nil : "\(position) of \(steps.count)" }
+    /// "2 of 5", unless the title counts already how many failed.
+    var count: String? {
+        let isOver = !steps.contains { $0.status == .inProgress || $0.status == .pending }
+        guard !steps.isEmpty, !(isOver && steps.contains { $0.status == .failed }) else { return nil }
+        return "\(position) of \(steps.count)"
+    }
 }
 
 /// The plan on one line, with a segment for each step. A tap opens the whole list.

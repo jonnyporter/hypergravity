@@ -347,7 +347,7 @@ def create_app(
         await projects.start()
         work = WorkKeeper(agent, Engine(), projects)
         await work.start()
-        steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, cfg))
+        steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, app))
         await steps.start()
 
         app.state.config = cfg

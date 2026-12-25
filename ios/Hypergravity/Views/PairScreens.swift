@@ -157,6 +157,8 @@ struct ManualScreen: View {
                     status
                     Button("Connect") {
                         focus = nil
+                        // Without an address only the relay is left, so its fields have to be there.
+                        if pairing.address.trimmingCharacters(in: .whitespaces).isEmpty { showsRelay = true }
                         pairing.connect(appState: appState)
                     }
                     .buttonStyle(.pill(.outlined))

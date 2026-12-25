@@ -2,12 +2,11 @@ import Foundation
 
 // MARK: - Memory
 
-/// Memory in the unit the Mac names its own in, without needless decimals.
+/// Memory in the unit the Mac names its own in: "17.4", "36" and "128".
 enum MemoryWords {
     static func number(_ gigabytes: Double) -> String {
         let value = max(0, gigabytes)
-        if value >= 0.05, value < 0.95 { return value.formatted(.number.precision(.fractionLength(1))) }
-        return value.formatted(.number.precision(.fractionLength(0)))
+        return value.formatted(.number.precision(.fractionLength(value < 99.95 ? 0...1 : 0...0)).locale(CountWords.english))
     }
 
     static func gigabytes(_ gigabytes: Double) -> String { "\(number(gigabytes)) GB" }
@@ -43,8 +42,6 @@ extension ModelInfo {
 
 /// Choices that are named the same on the Mac and on the phone.
 enum ChoiceWords {
-    static let approvesEdits = "Edit files without asking"
-    static let approvesEditsNote = "Edits files without asking. Still asks before running commands, except in Auto mode."
     static let ownCopy = "Work in a separate copy"
     static let ownCopyNote = "Uses a separate folder and Git branch. Your files stay untouched until you merge."
 }
@@ -213,9 +210,30 @@ extension ActiveRoute {
 
 // MARK: - Counting
 
+/// Sentences one after the other. Some of them are short lines without a period of their own.
+enum SentenceWords {
+    static func joined(_ parts: [String?]) -> String {
+        parts.compactMap { $0 }.filter { !$0.isEmpty }.map { part in
+            [".", "?", "!", "…", ":"].contains(where: part.hasSuffix) ? part : part + "."
+        }.joined(separator: " ")
+    }
+}
+
 enum CountWords {
-    static func files(_ count: Int) -> String { count == 1 ? "1 file" : "\(count) files" }
-    static func lines(_ count: Int) -> String { count == 1 ? "1 line" : "\(count) lines" }
+    /// The texts are English and so are those of the Mac, so the numbers in them do not follow the
+    /// region either.
+    static let english = Locale(identifier: "en_US")
+
+    /// "1,200"
+    static func number(_ count: Int) -> String { count.formatted(.number.locale(english)) }
+    /// "1 commit" or "1,200 commits"
+    static func number(_ count: Int, _ one: String, _ many: String) -> String { "\(number(count)) \(count == 1 ? one : many)" }
+
+    static func files(_ count: Int) -> String { number(count, "file", "files") }
+    static func lines(_ count: Int) -> String { number(count, "line", "lines") }
+    static func commits(_ count: Int) -> String { number(count, "commit", "commits") }
+    /// Below a list that is cut.
+    static func more(_ count: Int) -> String { "and \(number(count)) more" }
 
     /// "9 lines added and 3 removed", leaving out what is zero.
     static func changes(added: Int, removed: Int) -> String {
@@ -223,7 +241,7 @@ enum CountWords {
         case (0, 0): return "No lines changed"
         case (_, 0): return "\(lines(added)) added"
         case (0, _): return "\(lines(removed)) removed"
-        default: return "\(lines(added)) added and \(removed) removed"
+        default: return "\(lines(added)) added and \(number(removed)) removed"
         }
     }
 }
