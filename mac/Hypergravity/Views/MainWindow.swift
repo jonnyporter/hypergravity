@@ -28,7 +28,7 @@ struct MainWindow: View {
                     middle.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if window.hasSide, let id = window.sessionID, let session = app.session(id), let conversation = app.conversation(id) {
-                    SidePanel(conversation: conversation, socket: conversation.socket, session: session, covers: space.sideCovers, width: space.side)
+                    SidePanel(conversation: conversation, socket: conversation.socket, session: session, covers: space.sideCovers, width: space.side, widest: space.widestSide) { sideWidth = $0 }
                         .frame(width: space.side)
                         .overlay(alignment: .leading) {
                             if !space.sideCovers { SideHandle(width: $sideWidth, current: space.side) }
@@ -145,7 +145,7 @@ struct TopBar<Content: View>: View {
             content
         }
         // Room for the window's own three buttons.
-        .padding(.leading, isBare && !window.isFullScreen ? 84 : 20)
+        .padding(.leading, isBare && !window.isFullScreen ? (window.isSingle ? 96 : 84) : 20)
         .padding(.trailing, 16)
         .frame(height: Self.height)
         .background { WindowDragArea() }

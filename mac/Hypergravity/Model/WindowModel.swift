@@ -158,6 +158,8 @@ struct WindowSpace: Equatable {
 
     let sidebar: CGFloat
     let side: CGFloat
+    /// How wide the panel could be in this window.
+    let widestSide: CGFloat
     /// There is no room for both, so the panel stands where the conversation was.
     let sideCovers: Bool
 
@@ -167,11 +169,13 @@ struct WindowSpace: Equatable {
         let rest = width - sidebar
         guard hasSide else {
             side = 0
+            widestSide = 0
             sideCovers = false
             return
         }
         let room = rest - Self.smallestMiddle
         sideCovers = room < Self.smallestSide
+        widestSide = sideCovers ? rest : room
         side = sideCovers ? rest : min(max(wanted, Self.smallestSide), room)
     }
 }

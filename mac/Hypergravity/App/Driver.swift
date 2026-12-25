@@ -211,7 +211,6 @@ final class Driver {
         return NSApplication.shared.mainMenu?.performKeyEquivalent(with: event) ?? false
     }
 
-    /// Presses the button with this label, as VoiceOver would. Finds only what has a label.
     // MARK: - Pictures
 
     private func shot(_ name: String, _ file: String) async -> String {
@@ -229,11 +228,23 @@ final class Driver {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
             for (frame, opacity) in Self.shaded(view) {
-                // What the graphics chip draws is missing in such a picture. It is all black holes.
+                // What the graphics chip draws comes out as a black square in such a picture. It
+                // is all black holes, which are clear at their edge on screen.
+                NSColor(HG.background).setFill()
+                frame.fill(using: .lighten)
+                NSGraphicsContext.saveGraphicsState()
+                if name == "pair" {
+                    // The code lies over the hole.
+                    let around = NSBezierPath(rect: frame)
+                    around.appendRect(NSRect(x: frame.midX - 116, y: frame.midY - 116, width: 232, height: 232))
+                    around.windingRule = .evenOdd
+                    around.addClip()
+                }
                 let hole = BlackHoleView(size: frame.width, framing: ["pair", "about"].contains(name) || frame.width > 300 ? .open : .ring)
                 let renderer = ImageRenderer(content: hole.environment(\.scenePhase, .active))
                 renderer.scale = 2
                 renderer.nsImage?.draw(in: frame, from: .zero, operation: .lighten, fraction: opacity)
+                NSGraphicsContext.restoreGraphicsState()
             }
             NSGraphicsContext.restoreGraphicsState()
         }

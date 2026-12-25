@@ -14,9 +14,6 @@ struct MacView: View {
             TopBar(hasRule: false) {
                 Text("This Mac").type(.macBar).foregroundStyle(HG.ink)
                 Spacer()
-                if let name = app.status?.hostname {
-                    Text(name).type(.macNote).foregroundStyle(HG.muted).lineLimit(1)
-                }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {

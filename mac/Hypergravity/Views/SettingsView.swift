@@ -24,17 +24,10 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
+                // Read here: inside the loop a change of the page was not always noticed.
+                let chosen = page
                 ForEach(SettingsPage.allCases) { item in
-                    Button { page = item } label: {
-                        Text(item.title)
-                            .type(page == item ? .macRowStrong : .macRow)
-                            .foregroundStyle(page == item ? HG.ink : HG.muted)
-                            .padding(.horizontal, 12)
-                            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                            .background { RoundedRectangle(cornerRadius: 9).fill(page == item ? HG.accentSoft : .clear) }
-                    }
-                    .buttonStyle(.row)
-                    .accessibilityAddTraits(page == item ? .isSelected : [])
+                    PageRow(title: item.title, isChosen: item == chosen) { page = item }
                 }
                 Spacer()
             }
@@ -54,6 +47,25 @@ struct SettingsView: View {
         .frame(width: 780, height: 560)
         .windowLife()
         .macLook()
+    }
+}
+
+private struct PageRow: View {
+    let title: String
+    let isChosen: Bool
+    let onChoose: () -> Void
+
+    var body: some View {
+        Button(action: onChoose) {
+            Text(title)
+                .type(isChosen ? .macRowStrong : .macRow)
+                .foregroundStyle(isChosen ? HG.ink : HG.muted)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .background { RoundedRectangle(cornerRadius: 9).fill(isChosen ? HG.accentSoft : .clear) }
+        }
+        .buttonStyle(.row)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }
 

@@ -70,7 +70,11 @@ say "Compiling"
 say "The app"
 xcodegen generate --quiet
 conditions=()
-[[ -n "$CONDITIONS" ]] && conditions=("SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) $CONDITIONS")
+# A test build gets a name of its own, so that it never touches the choices of the real app.
+[[ -n "$CONDITIONS" ]] && conditions=(
+  "SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) $CONDITIONS"
+  PRODUCT_BUNDLE_IDENTIFIER=net.oovra.hypergravity.mac.testing
+)
 xcodebuild build -project Hypergravity.xcodeproj -scheme Hypergravity -configuration Release \
   -destination 'platform=macOS,arch=arm64' ONLY_ACTIVE_ARCH=YES -derivedDataPath "$BUILD_DIR/dd" -jobs 6 \
   CODE_SIGNING_ALLOWED=NO $conditions > "$BUILD_DIR/xcodebuild.log" 2>&1 \

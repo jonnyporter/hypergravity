@@ -13,6 +13,7 @@ struct ConversationView: View {
     /// The end of the conversation is on screen, so it follows what is written.
     @State private var isAtEnd = true
     @State private var viewHeight: CGFloat = 0
+    @State private var columnWidth: CGFloat = 0
 
     static let column: CGFloat = 720
 
@@ -161,7 +162,8 @@ struct ConversationView: View {
                         .id(Self.end)
                         .background {
                             GeometryReader { end in
-                                Color.clear.preference(key: EndPosition.self, value: end.frame(in: .named(Self.space)).maxY)
+                                let frame = end.frame(in: .named(Self.space))
+                                Color.clear.preference(key: EndPosition.self, value: .init(bottom: frame.maxY, width: frame.width))
                             }
                         }
                         .accessibilityHidden(true)
@@ -186,7 +188,15 @@ struct ConversationView: View {
                 }
             }
             .onPreferenceChange(EndPosition.self) { position in
-                let new = position < viewHeight + 60
+                if position.width != columnWidth {
+                    columnWidth = position.width
+                    // The lines break anew. Whoever was at the end stays there.
+                    if isAtEnd {
+                        Task { proxy.scrollTo(Self.end, anchor: .bottom) }
+                        return
+                    }
+                }
+                let new = position.bottom < viewHeight + 60
                 if new != isAtEnd { isAtEnd = new }
             }
             .onChange(of: socket.streamRevision) { _, _ in follow(proxy) }
@@ -276,6 +286,8 @@ struct ConversationView: View {
         )
     }
 
+    private var isSteering: Bool { isWorking && conversation.hasDraft }
+
     private var box: some View {
         @Bindable var conversation = conversation
         return MessageBox(
@@ -294,18 +306,21 @@ struct ConversationView: View {
                     change(UpdateSessionRequest(agentMode: mode))
                 }
             }
-            ModelChoice(modelID: session.modelID) { model in
-                change(UpdateSessionRequest(modelID: model.id))
+            // Two answers need the room while it works, and nothing else can change then.
+            if !isSteering {
+                ModelChoice(modelID: session.modelID) { model in
+                    change(UpdateSessionRequest(modelID: model.id))
+                }
+                SessionFolder(session: session) { change(UpdateSessionRequest(workspacePath: $0)) }
+                MoreChoices(
+                    sandbox: value(\.sandboxPolicy) { UpdateSessionRequest(sandboxPolicy: $0) },
+                    effort: value(\.reasoningEffort) { UpdateSessionRequest(reasoningEffort: $0) },
+                    context: value(\.contextLength) { UpdateSessionRequest(contextLength: $0) },
+                    approvesAll: value(\.autoApprove) { UpdateSessionRequest(autoApprove: $0) }
+                )
             }
-            SessionFolder(session: session) { change(UpdateSessionRequest(workspacePath: $0)) }
-            MoreChoices(
-                sandbox: value(\.sandboxPolicy) { UpdateSessionRequest(sandboxPolicy: $0) },
-                effort: value(\.reasoningEffort) { UpdateSessionRequest(reasoningEffort: $0) },
-                context: value(\.contextLength) { UpdateSessionRequest(contextLength: $0) },
-                approvesAll: value(\.autoApprove) { UpdateSessionRequest(autoApprove: $0) }
-            )
         } actions: {
-            if isWorking, conversation.hasDraft {
+            if isSteering {
                 Button("Queue") { send(now: false) }.buttonStyle(.macPill(isFilled: false))
                 Button("Steer now") { send(now: true) }.buttonStyle(.macPill())
             } else {
@@ -328,8 +343,13 @@ struct ConversationView: View {
 }
 
 private struct EndPosition: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    struct Value: Equatable {
+        var bottom: CGFloat = 0
+        var width: CGFloat = 0
+    }
+
+    static let defaultValue = Value()
+    static func reduce(value: inout Value, nextValue: () -> Value) { value = nextValue() }
 }
 
 /// A message or what was done. Compared by value, so that only the last one is drawn again

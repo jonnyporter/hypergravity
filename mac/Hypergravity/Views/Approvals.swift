@@ -55,7 +55,8 @@ struct MacWaitingCard: View {
             sentence(text)
                 .type(.macRow)
                 .foregroundStyle(HG.muted)
-                .lineLimit(3)
+                // Whatever can be approved here is shown whole.
+                .lineLimit(text.canApproveFromCard(approval) ? nil : 3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Look at it", action: onLook).buttonStyle(.macPill(isFilled: false))

@@ -11,6 +11,8 @@ struct SidePanel: View {
     /// It stands where the conversation was.
     let covers: Bool
     let width: CGFloat
+    let widest: CGFloat
+    let onWidth: (CGFloat) -> Void
 
     private var approval: ApprovalRequest? {
         guard let id = window.openApproval else { return nil }
@@ -43,7 +45,7 @@ struct SidePanel: View {
                     }
                 }
                 switch window.side ?? .changes {
-                case .changes: ChangesPage(conversation: conversation, session: session, width: width)
+                case .changes: ChangesPage(conversation: conversation, session: session, width: width, widest: widest, onWidth: onWidth)
                 case .plan: PlanPage(steps: socket.planSteps.isEmpty ? session.planSteps : socket.planSteps)
                 case .files: FilesPage(conversation: conversation, session: session)
                 }
@@ -74,6 +76,9 @@ struct ChangesPage: View {
     let conversation: Conversation
     let session: SessionSummary
     let width: CGFloat
+    /// How wide it could be, and how it asks for that.
+    let widest: CGFloat
+    let onWidth: (CGFloat) -> Void
 
     @AppStorage("SideBySide") private var isSplit = true
     @State private var open: String?
@@ -141,8 +146,12 @@ struct ChangesPage: View {
             if count > 0 {
                 HStack(spacing: 18) {
                     Button("Copy all changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
-                    if width >= Self.splitWidth {
-                        Button(isSplit ? "Below each other" : "Side by side") { isSplit.toggle() }
+                    if widest >= Self.splitWidth {
+                        let shows = isSplit && width >= Self.splitWidth
+                        Button(shows ? "Below each other" : "Side by side") {
+                            isSplit = !shows
+                            if !shows, width < Self.splitWidth { onWidth(Self.splitWidth) }
+                        }
                     }
                 }
                 .buttonStyle(.macQuiet())

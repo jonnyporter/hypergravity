@@ -50,7 +50,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
             HStack(spacing: 18) {
                 choices
                 Spacer(minLength: 0)
-                actions
+                HStack(spacing: 10) { actions }.fixedSize()
             }
             .padding(.top, 12)
         }

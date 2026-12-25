@@ -111,7 +111,8 @@ private struct MenuBarSession: View {
                     MacRowText(
                         title: session.title,
                         note: SessionWords.line(session, approval: approval, question: app.question(for: session.id)),
-                        noteLines: 3
+                        // Whatever can be approved here is shown whole.
+                        noteLines: approval.map { ApprovalText($0).canApproveFromCard($0) } == true ? nil : 2
                     )
                     .lineLimit(1)
                     SessionTime(session: session)

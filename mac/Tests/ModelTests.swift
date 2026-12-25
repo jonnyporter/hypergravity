@@ -226,8 +226,10 @@ final class ModelTests: XCTestCase {
     }
 
     func testChoicesAreKeptButAutoIsNot() throws {
-        let name = "hypergravity.tests.\(UUID().uuidString)"
+        // Always the same name: macOS keeps an empty file for each.
+        let name = "net.oovra.hypergravity.mac.tests.choices"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
         defer { defaults.removePersistentDomain(forName: name) }
 
         let first = Preferences(defaults: defaults)
