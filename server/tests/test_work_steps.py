@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
+from office import Desk, Office, client, default_model, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
 from hypergravity_server import words, work_steps
 from hypergravity_server.engine import Engine
@@ -160,7 +160,7 @@ async def test_goes_on_when_the_limit_starts_over(
     await office.desk.runner.db.save_work(session.id, record.model_dump_json())
     office.keeper = WorkKeeper(office.desk.runner, Engine(), office.projects)
     await office.keeper.start()
-    office.steps = WorkSteps(office.desk.runner, office.keeper, lambda agent: "default")
+    office.steps = WorkSteps(office.desk.runner, office.keeper, default_model)
     await office.steps.start()
     work = await office.until(session, lambda work: work.why == "waiting" and work.limit and work.limit.until != "2026-01-01T10:00:00Z")
     assert work.state == "working" and work.line.startswith("Still")

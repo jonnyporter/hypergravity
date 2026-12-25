@@ -66,7 +66,7 @@ class AgentProcess:
                 start_new_session=True,
             )
         except OSError as exc:
-            raise AgentProblem(f"{argv[0]} could not be started: {exc.strerror}.") from exc
+            raise AgentProblem(f"{argv[0]} couldn’t start: {exc.strerror}.") from exc
         # So that the next helper can end it if this one crashes.
         await asyncio.to_thread(CommandRegistry.shared().started, process.pid)
         return cls(process)
@@ -181,7 +181,7 @@ class RpcPeer:
         try:
             return await asyncio.wait_for(future, limit)
         except TimeoutError as exc:
-            raise AgentProblem(f"{self._name} did not answer.") from exc
+            raise AgentProblem(f"{self._name} didn’t respond.") from exc
         finally:
             self._waiting.pop(number, None)
 
@@ -236,8 +236,10 @@ class RpcPeer:
             self._fail_all()
 
     def _ended_words(self, cause: Exception | None = None) -> str:
-        detail = str(cause or "") or self.process.last_error()
-        return f"{self._name} ended unexpectedly" + (f": {detail}" if detail else ".")
+        detail = (str(cause or "") or self.process.last_error()).rstrip()
+        if not detail:
+            return f"{self._name} stopped unexpectedly."
+        return f"{self._name} stopped unexpectedly: {detail}" + ("" if detail[-1] in ".!?…" else ".")
 
     def _fail_all(self, cause: Exception | None = None) -> None:
         for future in self._waiting.values():

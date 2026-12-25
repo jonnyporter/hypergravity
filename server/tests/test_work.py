@@ -330,6 +330,7 @@ GIVEN: dict[str, list[Any]] = {
 SPECIAL: dict[str, dict[str, list[Any]]] = {
     "main_changed_same_lines": {"files": GIVEN["paths"]},
     "open_changes_in": {"files": GIVEN["paths"]},
+    "differ_in_capitals": {"files": GIVEN["paths"]},
     "request_checks_failed": {"number": [214]},
     "in_main_and_changed": {"lines": [17, 12_345], "changed": [3, 17]},
     "and_in_trash": {"line": [words.all_in_main(12_345, "main")]},

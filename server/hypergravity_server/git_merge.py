@@ -9,22 +9,22 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
+import unicodedata
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from .git_run import GitProblem, ask, do, in_words, run
-from .git_work import refuse_secrets, tip_of
-
-_MARK = re.compile(rb"^(?:<{7}|\|{7}|>{7}) ", re.MULTILINE)
+from .git_work import refuse_secrets, tip_of, unmerged, with_marks
+from .words import files_named
 
 
 class Clash(GitProblem):
     """Both sides changed the same lines. Nothing was done."""
 
     def __init__(self, files: list[str]) -> None:
-        super().__init__(f"Clash in {', '.join(files[:3])}. Nothing was merged.")
+        super().__init__(f"Clash in {files_named(files)}. Nothing was merged.")
         self.files = files
 
 
@@ -68,15 +68,15 @@ async def conclude_merge(root: str, only: list[str] | None = None) -> bool:
     a file. With `only`, no other files are added, since they belong to somebody else."""
     if not await is_merging(root):
         return True
-    unmerged = [path for path, _ in await _unmerged(root)]
-    if await with_marks(root, unmerged):
+    undecided = [path for path, _ in await unmerged(root)]
+    if await with_marks(root, undecided):
         return False
     new = await do(root, "ls-files", "--others", "--exclude-standard", "-z")
     paths = [path for path in new.split("\0") if path and (only is None or path in only)]
     refuse_secrets(paths)
     if only is None:
         await do(root, "add", "--all")
-    elif wanted := [path for path in dict.fromkeys([*unmerged, *only]) if await _is_known(root, path)]:
+    elif wanted := [path for path in dict.fromkeys([*undecided, *only]) if await _is_known(root, path)]:
         listed = "\0".join(f":(literal){path}" for path in wanted)
         await do(root, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul", given=listed)
     # The message that Git has prepared, without its remarks.
@@ -94,22 +94,6 @@ async def give_up_merge(root: str) -> None:
         await do(root, "merge", "--abort")
 
 
-async def with_marks(root: str, paths: list[str]) -> list[str]:
-    """The files in which both sides still stand next to each other."""
-
-    def look() -> list[str]:
-        found = []
-        for path in paths:
-            try:
-                if _MARK.search((Path(root) / path).read_bytes()):
-                    found.append(path)
-            except OSError:
-                continue
-        return found
-
-    return await asyncio.to_thread(look) if paths else []
-
-
 async def titles_of(root: str, branch: str, paths: list[str], most: int = 6) -> list[str]:
     """What the commits that this folder does not have yet say about the files."""
     told = await ask(
@@ -118,17 +102,11 @@ async def titles_of(root: str, branch: str, paths: list[str], most: int = 6) -> 
     return (told or "").splitlines()
 
 
-async def _unmerged(root: str) -> list[tuple[str, str]]:
-    told = await do(root, "status", "--porcelain=v2", "-z", "--untracked-files=no")
-    entries = [entry.split(" ", 10) for entry in told.split("\0") if entry.startswith("u ")]
-    return [(entry[10], entry[1]) for entry in entries]
-
-
 async def _disputed(root: str) -> list[Disputed]:
     found = []
-    unmerged = await _unmerged(root)
-    marked = set(await with_marks(root, [path for path, _ in unmerged]))
-    for path, how in unmerged:
+    undecided = await unmerged(root)
+    marked = set(await with_marks(root, [path for path, _ in undecided]))
+    for path, how in undecided:
         if path in marked:
             found.append(Disputed(path, "marks"))
         elif how in ("DU", "UD"):
@@ -164,10 +142,39 @@ async def join(folder: str, ours: str, theirs: str, message: str) -> str:
         raise Clash(sorted({path for path in files if path}))
     if code != 0:
         raise GitProblem(in_words(err or out))
+    if alike := await _alike(folder, ours, tree):
+        raise SameName(alike)
     signed = ["-S"] if await ask(folder, "config", "--type=bool", "--get", "commit.gpgSign") == "true" else []
     return await do(
         folder, "commit-tree", tree, "-p", ours, "-p", theirs, *signed, "-F", "-", given=message, limit=120
     )
+
+
+async def _alike(folder: str, ours: str, tree: str) -> list[str]:
+    """New files whose names a Mac cannot tell from those of others. One would be written over the other."""
+    if await ask(folder, "config", "--type=bool", "--get", "core.ignoreCase") != "true":
+        return []
+    new = await do(folder, "diff-tree", "-r", "--name-only", "--no-renames", "--diff-filter=A", "-z", ours, tree)
+    if not new:
+        return []
+    names: defaultdict[str, list[str]] = defaultdict(list)
+    for path in (await do(folder, "ls-tree", "-r", "--name-only", "-z", tree)).split("\0"):
+        names[_plain(path)].append(path)
+    alike = {_plain(path) for path in new.split("\0") if path}
+    return sorted(path for name in alike if len(names[name]) > 1 for path in names[name])
+
+
+def _plain(path: str) -> str:
+    return unicodedata.normalize("NFD", path).casefold()
+
+
+class SameName(GitProblem):
+    """Both sides have a file of this name, but for capital letters. Nothing was done."""
+
+    def __init__(self, files: list[str]) -> None:
+        # words: draft
+        super().__init__(f"{files[0]} and {files[1]} can’t be in one folder on a Mac. Nothing was merged. Rename one of them.")
+        self.files = files
 
 
 class Moved(GitProblem):
@@ -178,12 +185,20 @@ class InTheWay(GitProblem):
     """Files that would be written over, because someone has not committed them. Nothing was done."""
 
     def __init__(self, files: list[str]) -> None:
-        super().__init__(f"Uncommitted changes in {', '.join(files[:3])} would be overwritten. Nothing was merged.")
+        super().__init__(f"Uncommitted changes in {files_named(files)} would be overwritten. Nothing was merged.")
         self.files = files
 
 
 class Busy(GitProblem):
-    """Someone is in the middle of a merge in that folder. Nothing was done."""
+    """Someone is in the middle of a merge or the like in that folder. Nothing was done."""
+
+
+async def _is_busy(folder: str) -> bool:
+    for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        if await ask(folder, "rev-parse", "--verify", "--quiet", name) is not None:
+            return True
+    # What a stash or a squash could not join is open as well, and none of these names tells it.
+    return await _is_rebasing(folder) or bool(await unmerged(folder))
 
 
 async def take_in(root: str, branch: str) -> None:
@@ -195,6 +210,8 @@ async def take_in(root: str, branch: str) -> None:
     both = await join(root, ours, theirs, f"Merge branch '{branch}' into {own}")
     if await tip_of(root, "HEAD") != ours:
         raise Moved
+    if await _is_busy(root):
+        raise Busy
     await _move_to(root, both)
 
 
@@ -216,7 +233,7 @@ async def put_into(root: str, branch: str, tip: str, checked: str | None = None)
         if await ask(root, "update-ref", "-m", note, target, both, tip) is None:
             raise Moved
         return
-    if await is_merging(place) or await _is_rebasing(place):
+    if await _is_busy(place):
         raise Busy
     if await ask(place, "symbolic-ref", "HEAD") != target or await tip_of(place, "HEAD") != tip:
         raise Moved
@@ -231,6 +248,9 @@ async def put_into(root: str, branch: str, tip: str, checked: str | None = None)
 async def _move_to(folder: str, commit: str) -> None:
     """To a commit that has all there is, with its files. Once begun, it goes to its end."""
     before = await tip_of(folder, "HEAD")
+    root = Path(await do(folder, "rev-parse", "--show-toplevel"))
+    paths = [path for path in (await do(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", commit)).split("\0") if path]
+    states = await asyncio.to_thread(lambda: {path: _state(root / path) for path in paths})
     command = ["git", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", commit]
     # What Git says is read below, so it has to be English.
     moving = asyncio.ensure_future(run(command, folder, limit=600, env={"LANGUAGE": "en"}))
@@ -245,15 +265,24 @@ async def _move_to(folder: str, commit: str) -> None:
     if files and "Aborting" in err:
         raise InTheWay(files)
     if now == before:
-        await _undo(folder, commit, files)
+        await _undo(str(root), commit, [path for path in files if _state(root / path) != states.get(path)])
     raise GitProblem(in_words(err or out))
 
 
-async def _undo(folder: str, commit: str, paths: list[str]) -> None:
+def _state(place: Path) -> tuple[int, int, int] | None:
+    """Is another one after somebody has written the file."""
+    try:
+        found = place.lstat()
+    except OSError:
+        return None
+    return found.st_ino, found.st_mtime_ns, found.st_size
+
+
+async def _undo(root: str, commit: str, paths: list[str]) -> None:
     """Git looks at everything before it begins, but on a full disk or in a folder that nobody may
     write to, it ends in the middle. What it has written by then goes away again, and what it took away
-    comes back. A file that has something else in it by now is left alone."""
-    root = await do(folder, "rev-parse", "--show-toplevel")
+    comes back. `paths` are only the files that became other ones meanwhile, since everything else belongs
+    to somebody. A file that has something else in it by now is left alone, too."""
     told = await do(root, "ls-tree", "-r", "-z", commit)
     rows = [row.split("\t", 1) for row in told.split("\0") if row]
     new = {path: (about.split()[0], about.split()[2]) for about, path in rows}

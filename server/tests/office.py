@@ -65,6 +65,10 @@ def put(folder: Path, number: int, text: str) -> None:
     (folder / "a.txt").write_text("\n".join(lines) + "\n")
 
 
+async def default_model(agent: str) -> str:
+    return "default"
+
+
 class Office:
     """A desk in a folder with Git, and someone who keeps the state of the work."""
 
@@ -72,7 +76,7 @@ class Office:
         self.desk, self.repo = desk, make_repo(desk.folder)
         self.projects = Projects(desk.runner.db)
         self.keeper = WorkKeeper(desk.runner, Engine(), self.projects)
-        self.steps = WorkSteps(desk.runner, self.keeper, lambda agent: "default")
+        self.steps = WorkSteps(desk.runner, self.keeper, default_model)
 
     async def work(self, session: SessionSummary) -> Work:
         now = await self.desk.runner.db.get_session(session.id)

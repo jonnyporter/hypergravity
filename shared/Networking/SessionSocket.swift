@@ -10,9 +10,9 @@ enum SocketConnectionState: Equatable {
     var label: String {
         switch self {
         case .disconnected: return "Offline"
-        case .connecting: return "Connecting..."
+        case .connecting: return "Connecting"
         case .connected: return "Connected"
-        case let .reconnecting(attempt): return "Reconnecting (\(attempt))..."
+        case let .reconnecting(attempt): return "Reconnecting (\(attempt))"
         }
     }
 
@@ -896,7 +896,7 @@ final class SessionSocket: ObservableObject {
         if let lastRouteError, !lastRouteError.isCancellation {
             connectionError = lastRouteError
         } else {
-            connectionError = APIError.networkError("Could not connect to your Mac on any configured route.")
+            connectionError = APIError.networkError("Couldn’t connect to your Mac.")
         }
         scheduleReconnect(generation: generation)
     }
@@ -1036,7 +1036,7 @@ final class SessionSocket: ObservableObject {
             stopOnTerminalError(APIError.serverError(statusCode: 404, message: reason))
         default:
             handleSocketFailure(
-                APIError.networkError(reason.isEmpty ? "Wormhole session channel closed." : reason),
+                APIError.networkError(reason.isEmpty ? "The relay connection closed." : reason),
                 generation: generation,
                 task: nil
             )
@@ -1097,7 +1097,7 @@ final class SessionSocket: ObservableObject {
                 if let sentAt = self.awaitingPongSince,
                    Date().timeIntervalSince(sentAt) >= Self.pongTimeoutSeconds {
                     self.handleSocketFailure(
-                        APIError.networkError("Connection heartbeat timed out."),
+                        APIError.networkError("Connection to your Mac timed out."),
                         generation: generation,
                         task: self.webSocketTask
                     )
@@ -1254,7 +1254,7 @@ final class SessionSocket: ObservableObject {
 
         let generation = connectionGeneration
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Your Mac did not answer. Your message is not sent yet."
+            lastError = "Your Mac isn’t responding. Your message isn’t sent yet."
             return false
         }
 
@@ -1266,7 +1266,7 @@ final class SessionSocket: ObservableObject {
             lastError = nil
             return true
         } catch {
-            lastError = "Your message is not sent yet. \(error.localizedDescription)"
+            lastError = "Your message isn’t sent yet. \(error.localizedDescription)"
             handleSocketFailure(error, generation: generation, task: webSocketTask)
             return false
         }
@@ -1283,7 +1283,7 @@ final class SessionSocket: ObservableObject {
 
         let generation = connectionGeneration
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Your Mac did not answer. Your message is not sent yet."
+            lastError = "Your Mac isn’t responding. Your message isn’t sent yet."
             return false
         }
 
@@ -1292,7 +1292,7 @@ final class SessionSocket: ObservableObject {
             lastError = nil
             return true
         } catch {
-            lastError = "Your message is not sent yet. \(error.localizedDescription)"
+            lastError = "Your message isn’t sent yet. \(error.localizedDescription)"
             handleSocketFailure(error, generation: generation, task: webSocketTask)
             return false
         }
@@ -1302,7 +1302,7 @@ final class SessionSocket: ObservableObject {
     func cancelSteer(steerID: String) async {
         guard !cancellingSteerIDs.contains(steerID) else { return }
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Your Mac did not answer. The message is still in line."
+            lastError = "Your Mac isn’t responding. The message is still in line."
             return
         }
         cancellingSteerIDs.insert(steerID)
@@ -1323,7 +1323,7 @@ final class SessionSocket: ObservableObject {
 
         if hasActiveTransport, connectionState.isConnected {
             do {
-                modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: "Starting load...")
+                modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: "Starting load")
                 try await sendEvent(.loadModel(modelID: modelID, contextLength: contextLength))
                 lastError = nil
                 return
@@ -1333,7 +1333,7 @@ final class SessionSocket: ObservableObject {
         }
 
         do {
-            modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: "Starting load...")
+            modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: "Starting load")
             _ = try await apiClient.loadModel(modelID: modelID, contextLength: contextLength)
             modelLoadProgress = nil
             activeLoadModelID = nil
@@ -1341,7 +1341,7 @@ final class SessionSocket: ObservableObject {
         } catch {
             modelLoadProgress = nil
             activeLoadModelID = nil
-            lastError = "The model did not load. \(error.localizedDescription)"
+            lastError = "The model didn’t load. \(error.localizedDescription)"
             onModelLoadFailed?(modelID)
         }
     }
@@ -1349,7 +1349,7 @@ final class SessionSocket: ObservableObject {
     func stopGeneration() async {
         onRunInterruptedOrFailed?()
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Not stopped. Your Mac did not answer."
+            lastError = "Not stopped. Your Mac isn’t responding."
             return
         }
         do {
@@ -1379,7 +1379,7 @@ final class SessionSocket: ObservableObject {
             await reloadHistory()
             return false
         } catch {
-            lastError = "Your decision did not reach your Mac. Try again."
+            lastError = "Your decision didn’t reach your Mac. Try again."
             return false
         }
 
@@ -1418,7 +1418,7 @@ final class SessionSocket: ObservableObject {
             await reloadHistory()
             return false
         } catch {
-            lastError = "Your answer did not reach your Mac. Try again."
+            lastError = "Your answer didn’t reach your Mac. Try again."
             return false
         }
 
@@ -1440,7 +1440,7 @@ final class SessionSocket: ObservableObject {
             try await sendEvent(event, via: client, channelID: channelID)
             return
         }
-        throw APIError.networkError("Session transport is not connected.")
+        throw APIError.networkError("Not connected to your Mac.")
     }
 
     private func sendEvent(_ event: ClientEvent, via client: WormholeClient, channelID: String) async throws {
@@ -1546,7 +1546,7 @@ final class SessionSocket: ObservableObject {
                     updatedMessages[idx].toolCalls[callIdx].output = existing + delta
                 } else {
                     let truncated = String(delta.prefix(remaining))
-                    updatedMessages[idx].toolCalls[callIdx].output = existing + truncated + "\n[output truncated on device]"
+                    updatedMessages[idx].toolCalls[callIdx].output = existing + truncated + "\n[Output shortened]"
                 }
             }
         }

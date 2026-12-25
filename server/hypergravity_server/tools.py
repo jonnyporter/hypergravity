@@ -210,7 +210,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read numbered lines from a UTF-8 text file inside the workspace.",
+            "description": "Read lines from a UTF-8 text file inside the workspace.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -794,8 +794,9 @@ def read_file(
     sliced = all_lines[start - 1 : end]
     actual_end = min(end, total)
     header = f"File: {rel} (lines {start}-{actual_end} of {total})"
-    numbered = [f"{start + i}: {line}" for i, line in enumerate(sliced)]
-    return truncate_output(header + "\n" + "\n".join(numbered))
+    # The lines as they are. Numbers before them would be read each time, would end up in changes of the file,
+    # and an engine that copies from what it has read could not copy more than one line.
+    return truncate_output(header + "\n" + "\n".join(sliced))
 
 
 def text_of_file(workspace_path: str | Path, path: str, max_bytes: int) -> str:
