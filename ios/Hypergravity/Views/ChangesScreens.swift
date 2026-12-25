@@ -62,6 +62,7 @@ struct ChangesScreen: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Space.side)
         .padding(.top, 12)
         .padding(.bottom, 16)
