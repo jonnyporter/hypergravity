@@ -179,7 +179,7 @@ private struct Conversation: View {
                 .frame(maxWidth: .infinity)
                 .standsAt(end)
             }
-            .opensAtEnd()
+            .keeps(end)
             .scrollDismissesKeyboard(.interactively)
             .pullForNews { await chat.socket.refreshNow() }
             .overlay(alignment: .bottomTrailing) {

@@ -293,7 +293,7 @@ private struct LiveOutput: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .standsAt(end)
         }
-        .opensAtEnd()
+        .keeps(end)
         .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
             if !end.isAtEnd {

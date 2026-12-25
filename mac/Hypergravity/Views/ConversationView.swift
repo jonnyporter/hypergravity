@@ -165,7 +165,7 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity)
             .standsAt(end)
         }
-        .opensAtEnd()
+        .keeps(end)
         .onChange(of: items.count, initial: true) { _, count in earlier.changed(count: count, isAtEnd: end.isAtEnd) }
         .onChange(of: socket.messages.count) { _, _ in if socket.messages.last?.role == .user { end.go(animated: false) } }
         .onChange(of: socket.queuedSteers.count) { old, new in if new > old { end.go(animated: false) } }
