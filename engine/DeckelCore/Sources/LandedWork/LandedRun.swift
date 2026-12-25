@@ -233,6 +233,8 @@ actor LandedRun {
         var isOldText = false
         /// A merge has the old text here to the letter, and so does the target.
         var isLeftOut = false
+        /// The lines are there, but in the order from before the work.
+        var order: Reordering?
         /// Only a short line was compared, in a file that others changed too.
         var isWeak = false
         /// For changes that are about a file as a whole.
@@ -289,7 +291,9 @@ actor LandedRun {
                 entry?.oid == change.newOID ? pending.append(Self.found(change)) : whole(.submodule)
                 continue
             }
-            if change.oldMode != change.newMode, let entry, entry.mode != change.newMode { whole(.mode) }
+            // A file that became a link is told by what it holds.
+            let isOtherKind = !change.isAdded && change.oldMode.prefix(3) != change.newMode.prefix(3)
+            if change.oldMode != change.newMode, !isOtherKind, let entry, entry.mode != change.newMode { whole(.mode) }
             if entry?.oid == change.newOID { pending.append(Self.found(change)); continue }
             if entry == nil {
                 // The same file under another name. An empty file says nothing about names, and neither does a copy that was
@@ -308,7 +312,7 @@ actor LandedRun {
             }
             if change.newOID == change.oldOID { continue }
             // A file that became a link, or the other way round, cannot be compared by lines.
-            if !change.isAdded, change.oldMode.prefix(3) != change.newMode.prefix(3) { whole(.binary); continue }
+            if isOtherKind { whole(.binary); continue }
             texts.append(change)
         }
 
@@ -352,9 +356,18 @@ actor LandedRun {
                 alignment: alignments[change.path] ?? .noFile,
                 targetIsBefore: targetPath.flatMap { targetTree[$0]?.oid } == change.oldOID
             )
+            var orders: [Reordering] = []
+            if let before = texts.before, let tip = texts.tip, let there = texts.target, Reordering.areLikely(in: patch) {
+                orders = Reordering.all(in: patch, from: before, to: tip).filter { $0.isUndone(in: there) }
+            }
             for hunk in patch.hunks {
                 var lost: [Lost] = []
                 for group in ChangeGroup.split(hunk) {
+                    let back = orders.filter { $0.covers(group) }
+                    for order in back {
+                        let lines = group.added.filter { line in order.lines.contains { $0.number == line.number } }
+                        if !lines.isEmpty { lost.append(Lost(change: change, targetPath: targetPath, group: group, lines: lines, order: order)) }
+                    }
                     if targetPath == change.path, try await isLeftOut(group, of: change.path, segment: segment, now: texts.alignment) {
                         let isDeletion = group.added.isEmpty
                         lost.append(Lost(
@@ -366,6 +379,8 @@ actor LandedRun {
                     for var item in Self.compare(group, texts) {
                         item.change = change
                         item.targetPath = targetPath
+                        item.lines.removeAll { line in back.contains { $0.lines.contains { $0.key == line.key } } }
+                        if item.lines.isEmpty { continue }
                         if !item.isDeletion, item.verdict == nil, let hit = try await findElsewhere(item.keys, since: base, except: targetPath) {
                             // Short lines only count together with a neighbour that moved as well.
                             let all = group.added.filter(\.isSignificant)

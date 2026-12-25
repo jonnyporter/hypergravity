@@ -48,6 +48,8 @@ extension LandedRun {
         var path: String
         /// The line as the work wrote it, or the old one.
         var line = ChangeGroup.Line(number: 0, text: "", key: [], isSignificant: false)
+        /// The work took the line from another place in the same file.
+        var isMoved = false
         /// How the old lines with the same words were written, when the work only changed the spacing.
         var oldTexts: Set<String> = []
         /// The lines of the file that hold it, more than one when it was wrapped. For an old line the ones above and below its place.
@@ -241,7 +243,7 @@ extension LandedRun {
     }
 
     /// The same file under another name.
-    private func renamed(_ path: String, by step: Step) async throws -> RawChange? {
+    func renamed(_ path: String, by step: Step) async throws -> RawChange? {
         try await rawChanges(step.from, step.oid).first { $0.oldPath == path }
     }
 
@@ -330,6 +332,8 @@ extension LandedRun {
             if !isNew {
                 let key = old.key(range.lowerBound)
                 guard new.count(key) >= old.count(key), Self.isImport(item.line.text) || old.heading(range.lowerBound) == new.heading(match.other.lowerBound) else { continue }
+                // The other side can still have it where the work took it from.
+                if item.isMoved, try await !isTheirOwn(number, of: path, key: key, in: step) { continue }
             }
             claims[claim] = item.id
             return next
@@ -492,8 +496,8 @@ extension LandedRun {
                 result.numbers = numbers
                 return result
             }
-            // It can have had other line breaks, or another place.
-            guard let new = try await text(change.newOID), let old = try await text(change.oldOID), let range = new.range(of: item.numbers) else { return nil }
+            // It can have had other line breaks, or another place, but not the one that the work took it from.
+            guard !item.isMoved, let new = try await text(change.newOID), let old = try await text(change.oldOID), let range = new.range(of: item.numbers) else { return nil }
             let taken = Self.texts(.deletion, of: hunks)
             for match in new.same(range, in: old) {
                 let lines = Array(old.lines[match.other])
@@ -734,6 +738,7 @@ extension LandedRun {
                 pending += try await whole(.newFile, Item(kind: .presence, path: change.path), change, of: segment)
                 continue
             }
+            let taken = Set(patch.hunks.lazy.flatMap(\.lines).filter { $0.kind == .deletion }.map { Canonical.line($0.text) })
             for hunk in patch.hunks {
                 var block = Block(change: change, hunk: hunk)
                 for group in ChangeGroup.split(hunk) {
@@ -743,7 +748,8 @@ extension LandedRun {
                         let old = Set(group.removed.filter { $0.key == line.key }.map(\.text))
                         let letters = Canonical.letters(line.text.utf8)
                         let item = Item(
-                            kind: .line, path: change.path, line: line, oldTexts: old, numbers: [line.number], id: "+\(change.path)\0\(line.number)",
+                            kind: .line, path: change.path, line: line, isMoved: old.isEmpty && taken.contains(line.key), oldTexts: old,
+                            numbers: [line.number], id: "+\(change.path)\0\(line.number)",
                             written: letters, letters: letters
                         )
                         if let now = try await current(item, of: segment) { items.append(now) } else { replaced[change.path, default: 0] += 1 }
@@ -767,19 +773,43 @@ extension LandedRun {
             return item.kind == .line ? item.numbers.contains(where: place.lost.contains) || place.isWhole : place.isWhole || place.adds(item.line.key)
         }
         followed = Set(blocks.flatMap { $0.groups.flatMap { $0.items.filter(isOpen).map(\.path) } })
+        var orders: [(path: String, order: Reordering)] = []
+        for (path, order) in try await reorderings(in: texts, patches) {
+            if let blob = targetTree[path], let there = try await text(blob.oid), order.isThere(in: there) { continue }
+            orders.append((path, order))
+        }
+        followed.formUnion(orders.map(\.path))
+        var undone: [String: [(order: Reordering, verdict: Verdict)]] = [:]
+        for (path, order) in orders {
+            if let verdict = try await self.undone(order, at: path, from: start, to: target.oid, segment: segment) { undone[path, default: []].append((order, verdict)) }
+        }
+        var found: [[Lost]] = []
         for block in blocks {
             try git.checkTime()
             var lost: [Lost] = []
             for (group, items) in block.groups {
                 var part = Lost(change: block.change, targetPath: targetTree[block.change.path] == nil ? nil : block.change.path, group: group)
-                if start == segment.tip, let place = now[block.change.path], try await isLeftOut(group, of: block.change.path, segment: segment, now: place) {
-                    (part.isDeletion, part.isLeftOut) = (group.added.isEmpty, true)
-                    part.lines = part.isDeletion ? group.removed : group.added
-                    lost.append(part)
-                    continue
+                if start == segment.tip, group.isSilent, let place = now[block.change.path], place.isUntouched(by: group) {
+                    let isLeftOut = try await isLeftOut(group, of: block.change.path, segment: segment, now: place)
+                    if !isLeftOut, let merge = try await mergeThatUndid(group, of: block.change.path, segment: segment) {
+                        part.verdict = Verdict(status: .missing, reason: "Merge \(merge.title) put the old text back there.", commit: merge)
+                    }
+                    if isLeftOut || part.verdict != nil {
+                        (part.isDeletion, part.isLeftOut) = (group.added.isEmpty, true)
+                        part.lines = part.isDeletion ? group.removed : group.added
+                        lost.append(part)
+                        continue
+                    }
+                }
+                let back = (undone[block.change.path] ?? []).filter { $0.order.covers(group) }
+                for (order, verdict) in back {
+                    part.lines = group.added.filter { line in order.lines.contains { $0.number == line.number } }
+                    (part.isDeletion, part.verdict) = (false, verdict)
+                    if !part.lines.isEmpty { lost.append(part) }
                 }
                 var gone: [Gone] = [], altered: [Item] = []
                 for item in items where isOpen(item) {
+                    if back.contains(where: { $0.order.lines.contains { item.kind == .line ? $0.number == item.line.number : $0.key == item.line.key } }) { continue }
                     switch try await follow(item, from: start, to: target.oid) {
                     case .gone(let entry): gone.append(entry)
                     case .there(let now): if now.altered != nil { altered.append(now) }
@@ -801,9 +831,33 @@ extension LandedRun {
                     }
                 }
             }
-            pending.append(Self.pending(block.change, block.hunk, lost))
+            found.append(lost)
+        }
+        // A line that was moved and stands where it was before is one line that is missing, not two.
+        var missing: [String: Set<[UInt8]>] = [:]
+        for (block, lost) in zip(blocks, found) {
+            for part in lost where !part.isDeletion && !part.isLeftOut { missing[block.change.path, default: []].formUnion(part.lines.map(\.key)) }
+        }
+        for (block, lost) in zip(blocks, found) {
+            let once = lost.map { part in
+                var part = part
+                if part.isDeletion, !part.isLeftOut { part.lines.removeAll { missing[block.change.path]?.contains($0.key) == true } }
+                return part
+            }
+            pending.append(Self.pending(block.change, block.hunk, once.filter { !$0.lines.isEmpty }))
         }
         return pending
+    }
+
+    /// A later merge that has the exact old text again where only blank lines or lone brackets had changed. What an ordinary
+    /// commit does to these is not worth a word.
+    private func mergeThatUndid(_ group: ChangeGroup, of path: String, segment: Segment) async throws -> HistoryCommit? {
+        for edit in try await edits(of: path, from: segment.tip, to: target.oid) {
+            guard Alignment(try await hunks(from: segment.tip, to: edit.step.oid, path: path)).isUntouched(by: group) else { continue }
+            let members = try await route(from: segment.tip, to: edit.step.oid)?.members ?? []
+            return edit.step.others.isEmpty || edit.step.others.contains(where: members.contains) ? nil : edit.commit
+        }
+        return nil
     }
 
     /// How the end of the work lines up with the target now. Files that the target does not have are left out.
@@ -907,6 +961,15 @@ struct LineMap: Sendable {
             shift += hunk.newCount - hunk.oldCount
         }
         return number + shift
+    }
+
+    init(_ groups: [ChangeGroup]) {
+        var shift = 0
+        hunks = []
+        for group in groups {
+            hunks.append((group.position - shift, group.removed.count, group.position, group.added.count))
+            shift += group.added.count - group.removed.count
+        }
     }
 
     /// The same two lines, or the nearest ones above the first and below the second that are still there.

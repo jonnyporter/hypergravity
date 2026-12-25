@@ -191,6 +191,7 @@ extension LandedRun {
         if let kind = lost.wholeFile { return try await judgeWholeFile(lost, kind: kind, history: history, segment: segment) }
         if lost.isLeftOut { return Verdict(reason: "\(targetName) still has the old text there.") }
         let paths = Set(lost.historyPaths)
+        if let order = lost.order { return try await judge(order, paths: paths, history: history) }
         if lost.isDeletion { return try await judgeDeletion(lost, paths: paths, history: history, segment: segment) }
 
         if lost.isOldText {
@@ -198,7 +199,9 @@ extension LandedRun {
             let old = Set(lost.group.removed.map(\.text))
             let here = Dictionary(grouping: lost.targetText, by: Canonical.line)
             let untouched = lost.lines.filter { line in here[line.key]?.allSatisfy(old.contains) == true }
-            if untouched.count == lost.lines.count || (!lost.targetText.isEmpty && lost.targetText.allSatisfy(old.contains)) { return Verdict(reason: "") }
+            if untouched.count == lost.lines.count || (!lost.targetText.isEmpty && lost.targetText.allSatisfy(old.contains)) {
+                return oldSpelling(lost, paths: paths, history: history)
+            }
             if lost.lines.allSatisfy({ here[$0.key] != nil }) {
                 // The same words in the same place, spelled in a third way. That is what a formatter does.
                 return untouched.isEmpty
@@ -223,6 +226,18 @@ extension LandedRun {
         if verdict.status == .unclear { verdict = Verdict(reason: "") }
         verdict.only = decision.dropped
         return verdict
+    }
+
+    /// The old spelling is there. The new one can have been there before that, and only the letters tell the two apart.
+    private func oldSpelling(_ lost: Lost, paths: Set<String>, history: [HistoryCommit]) -> Verdict {
+        let new = Set(lost.lines.map(\.text)).subtracting(lost.group.removed.map(\.text))
+        func net(_ file: DiffFile) -> Int {
+            file.hunks.lazy.flatMap(\.lines).filter { new.contains($0.text) }.reduce(0) { $0 + ($1.kind == .addition ? 1 : $1.kind == .deletion ? -1 : 0) }
+        }
+        guard !new.isEmpty, let back = Self.newest(history, touching: paths, where: { net($0) < 0 }),
+              Self.newest(Array(history[(back.index + 1)...]), touching: paths, where: { net($0) > 0 }) != nil else { return Verdict(reason: "") }
+        if back.commit.isMerge { return Verdict(status: .missing, reason: "Merge \(back.commit.title) wrote the old version over it.", commit: back.commit) }
+        return Self.takenBack(back.commit) ?? Verdict(status: .changedLater, reason: "Commit \(back.commit.title) wrote it the old way again.", commit: back.commit)
     }
 
     /// Nil when the merge dropped some of the lines.
@@ -663,16 +678,25 @@ extension LandedRun {
 
     // MARK: - Files as a whole
 
+    /// Git writes down a file that becomes a link as a deleted one and a new one.
+    private static func oneFile(_ files: [DiffFile]) -> DiffFile? {
+        guard files.count == 2, let old = files.first(where: \.isDeletedFile), let new = files.first(where: \.isNewFile) else { return files.first }
+        return DiffFile(
+            id: new.id, path: new.path, layer: new.layer, status: .modified, oldBlobOID: old.oldBlobOID, newBlobOID: new.newBlobOID, hunks: old.hunks + new.hunks
+        )
+    }
+
     private func judgeWholeFile(_ lost: Lost, kind: LandedChangeKind, history: [HistoryCommit], segment: Segment) async throws -> Verdict {
         let change = lost.change
         let entry = targetTree[change.path]
         let touching = history.enumerated().compactMap { index, commit in
-            commit.files.first { $0.path == change.path }.map { (index: index, commit: commit, file: $0) }
+            Self.oneFile(commit.files.filter { $0.path == change.path }).map { (index: index, commit: commit, file: $0) }
         }
         switch kind {
         case .mode:
             let arrived = touching.first { $0.file.newMode == change.newMode && ($0.file.changedModes != nil || $0.file.isNewFile) }
             if arrived != nil, let later = touching.first(where: { $0.file.changedModes?.old == change.newMode })?.commit {
+                if let back = Self.takenBack(later) { return back }
                 if later.isMerge, try await !own(later, paths: [change.path]).contains(where: { $0.files.contains { $0.changedModes?.old == change.newMode } }) {
                     return Verdict(status: .missing, reason: "Merge \(later.title) put the old permissions back.", commit: later)
                 }
@@ -682,6 +706,7 @@ extension LandedRun {
 
         case .rename:
             if let later = touching.first(where: { $0.file.isDeletedFile }) {
+                if let back = Self.takenBack(later.commit) { return back }
                 return Verdict(status: .unclear, reason: "Commit \(later.commit.title) moved it back or deleted it.", commit: later.commit)
             }
             return Verdict(reason: "\(targetName) still has the file under its old name.")
@@ -690,9 +715,11 @@ extension LandedRun {
             guard let entry else { return Verdict(status: .landed, reason: "") }
             if let deleted = touching.first(where: { $0.file.isDeletedFile }), let back = touching.first, back.index < deleted.index {
                 if back.commit.isMerge { return Verdict(status: .missing, reason: "Merge \(back.commit.title) brought back a file that this change had deleted.", commit: back.commit) }
-                let announced = Self.announcesRemoval(back.commit)
+                if let verdict = Self.takenBack(back.commit) { return verdict }
+                let isOther = back.file.newBlobOID != change.oldOID
                 return Verdict(
-                    status: announced ? .changedLater : .unclear, reason: "Commit \(back.commit.title) added this file again.", commit: back.commit, isAnnounced: announced
+                    status: isOther ? .changedLater : .unclear, reason: "Commit \(back.commit.title) added \(isOther ? "another file under this name" : "this file again").",
+                    commit: back.commit
                 )
             }
             if entry.oid == change.oldOID { return Verdict(reason: "\(targetName) still has the file that this change deleted.") }

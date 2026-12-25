@@ -38,6 +38,7 @@ Once it was in the target it stays there, and what a merge left out counts to th
 
 Finished work is followed through the history line by line, and text is only compared where there is no history
   LandedWork/LandedPath.swift          new: where each line went from commit to commit, and which one took it out
+  LandedWork/LandedOrder.swift         new: lines that only changed places, which a diff can tell in two ways
   LandedWork/LandedRun.swift           asks it for everything that the target contains, and is strict with the rest: whole
                                        lines, at their place, as often as in the work, or a statement wrapped differently
   LandedWork/LandedVerdict.swift, LandedWork/Segment.swift
