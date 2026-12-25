@@ -19,7 +19,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from .journal import FOUND, Edit, Journal, Patch, by_path, short
+from .journal import FOUND, STEP, Edit, Journal, Patch, by_path, short
 from .lines import Hunk, again, alike, differences, hunks, key, lines, match, run_of, slack, telling
 
 # An edit in the journal, the commit that brought it, and whether that was seen all the way. Without an edit it is
@@ -246,6 +246,8 @@ class Reader:
         # In which file a line was written first, for finding copies. Without it, Git searches.
         self._where: dict[int, str] | None = None
         self._renamed: dict[str, str] = {}
+        # The names that a file had before.
+        self._names: dict[str, set[str]] = {}
         self._removed: dict[str, dict[str, list[tuple[int, Trail]]]] = {}
         self._aliases: dict[str, set[str]] = defaultdict(set)
         self._searches = 0
@@ -378,6 +380,7 @@ class Reader:
                     # never lead in a circle, also when a file gets its old name back.
                     self._renamed.pop(file.path, None)
                     self._renamed[file.source] = file.path
+                    self._names[file.path] = {file.source, *self._names.pop(file.source, ())} - {file.path}
             if not file.path:
                 continue
             tree.pop(file.path, None)
@@ -477,7 +480,8 @@ class Reader:
 
     def _restore(self, changes: list[Change], removed: dict[str, list[tuple[int, Trail]]]) -> None:
         for change in changes:
-            old = removed.get(change.path) or removed.get(change.sides[0][0]) or []
+            names = (change.path, change.sides[0][0], *self._names.get(change.path, ()))
+            old = next((removed[name] for name in names if name in removed), [])
             fresh = list(change.fresh)
             gone, came = [value for value, _ in old], [change.keys[n] for n in fresh]
             of_gone, of_came, all_trails = Counter(gone), Counter(came), defaultdict(set)
@@ -619,6 +623,7 @@ class Reader:
         until = commit.at + 1 if commit else time.time()
         state = short(change.oid)
         names = {change.path, *(source for source, _, _ in change.sides)}
+        names.update(*(self._names.get(name, ()) for name in tuple(names)))
         # What was written after the commit can't be the reason for it, unless it was said to be in it.
         exact = [edit for edit in self._index.by_after.get(state, ()) if edit.at <= until + 5 or self._lands(edit, commit)]
         # The same text in another file can have got another name before the commit. When it is still there or came with
@@ -626,31 +631,53 @@ class Reader:
         exact = [edit for edit in exact if edit.path in names] or [
             edit for edit in exact if len(change.keys) > 3 and self._lands(edit, commit) >= bool(edit.landed) and not self._there(edit.path, state)]  # fmt: skip
         found: dict[int, tuple[Trail, Trail | None]] = {}
-        candidates = [(max(exact, key=lambda edit: (self._lands(edit, commit), edit.id)), True)] if exact else []
-        if not exact or not self._compose(candidates[0][0])[2]:
-            last: dict[str, tuple[bool, Edit]] = {}
+
+        by_hand: set[int] = set()
+
+        def candidates() -> Iterator[tuple[Edit, bool]]:
+            best = max(exact, key=lambda edit: (self._lands(edit, commit), edit.id), default=None)
+            if best:
+                yield best, True
+            if len(found) == len(change.fresh) and not by_hand:
+                return
+            last: dict[tuple[str, str], tuple[bool, Edit]] = {}
             for edit in chain.from_iterable(self._index.by_path.get(name, ()) for name in names):
                 is_told = self._lands(edit, commit)
-                if is_told or (edit.at < until and not last.get(edit.session, (False,))[0]):
-                    last[edit.session] = is_told, edit
-            candidates += [(edit, told) for told, edit in sorted(last.values(), key=lambda c: (-c[0], -c[1].id))[:6]]
-        for edit, is_told in candidates:
+                place = edit.session, edit.path
+                if edit is not best and (is_told or (edit.at < until and edit.before != state and not last.get(place, (False,))[0])):
+                    last[place] = is_told, edit
+            yield from ((edit, told) for told, edit in sorted(last.values(), key=lambda c: (-c[0], -c[1].id))[:6])
+
+        for edit, is_told in candidates():
             claims, keys, touches = self._compose(edit)
             pairs = [(n, n) for n in change.fresh] if edit.after == state else self._aligned(edit, keys, change)
-            pairs = [(m, n) for m, n in pairs if n in change.fresh and n not in found and m < len(claims)]
+            # What a session wrote can come to another one with a merge. For that one it looks like a change by hand.
+            pairs = [(m, n) for m, n in pairs if n in change.fresh and m < len(claims) and (n not in found or (
+                n in by_hand and self._is_step(claims[m]) and telling(change.fresh[n])))]  # fmt: skip
             if not (is_told or touches) and sum(telling(change.fresh[n]) for m, n in pairs if claims[m][0]) < TELLING:
                 continue
             for m, n in pairs:
                 ids, older = claims[m]
                 if ids or older is not None or self._is_alone:
-                    found[n] = tuple((id, commit.oid if commit else "", True) for id in ids), older
+                    # Without a word about it, the commit can also have the same lines for another reason.
+                    is_sure = commit is None or is_told or edit.after == state
+                    found[n] = tuple((id, commit.oid if commit else "", is_sure) for id in ids), older
+                    (by_hand.discard if self._is_step(claims[m]) or not ids else by_hand.add)(n)
         return found
+
+    def _is_step(self, claim: Claim) -> bool:
+        return bool(claim[0]) and self._index.by_id[claim[0][0]].kind == STEP
 
     def _aligned(self, edit: Edit, keys: list[int], change: Change) -> Iterable[tuple[int, int]]:
         """Which line of the state after an edit became which line of a file that is a little different."""
         old = self._text_of(edit.after)
         if len(old) != len(keys):
-            return _pairs(keys, change.keys)
+            pairs = dict(_pairs(keys, change.keys))
+            # A line that is there once on both sides is the same one, also at another place.
+            count, came = Counter(keys), Counter(change.keys)
+            where = {value: m for m, value in enumerate(keys) if count[value] == 1 and m not in pairs}
+            moved = [(where[value], n) for n in change.fresh if came[value := change.keys[n]] == 1 and value in where and telling(change.fresh[n])]
+            return [*pairs.items(), *moved]
         if change.text is None:
             change.text = self.texts_of([change.oid])[0]
         return _followed(old, change.text)
@@ -711,8 +738,12 @@ class Reader:
             # Only the keys of a file that somebody changed while nobody looked. When it is not known what every line
             # was before, a line that nobody knows need not be a new one.
             new: list[Claim] = [((), None) if min(keys, default=0) < 0 else ((edit.id,), None)] * len(patch.keys)
-            for i, k in _pairs(keys, patch.keys):
-                new[k] = claims[i]
+            at = at_b = 0
+            for i, k, size in [*alike(keys, patch.keys), (len(keys), len(patch.keys), 0)]:
+                if i > at:  # Some went there, so the new ones can be the same in another form.
+                    new[at_b:k] = [((), UNKNOWN)] * (k - at_b)
+                new[k : k + size] = claims[i : i + size]
+                at, at_b = i + size, k + size
             return new, patch.keys
         after: list[Claim] = []
         after_keys: list[int] = []
@@ -835,8 +866,12 @@ def _pairs(a: Sequence[int], b: Sequence[int]) -> Iterator[tuple[int, int]]:
 
 
 def _followed(old: list[bytes], new: list[bytes]) -> Iterator[tuple[int, int]]:
-    """Also over a formatter."""
+    """Also over a formatter, and to another place."""
     found = hunks(old, new)
+    for f, d, size, _, places in again([run_of(went) for _, went, _, _ in found], [run_of(came) for _, _, _, came in found], least=1):
+        if len(places) == 1:
+            g, j = places[0]
+            yield from zip(range(found[g][0] + j, found[g][0] + j + size), range(found[f][2] + d, found[f][2] + d + size))
     i = k = 0
     for start, went, start_b, came in [*found, (len(old), [], len(new), [])]:
         yield from zip(range(i, start), range(k, start_b))

@@ -378,8 +378,8 @@ def _is_defined(line: list[bytes], i: int) -> bool:
         return False  # It is `var` in `var name`.
     if after[:1] == [b":"]:
         return after != [b":", b"/"]  # The one in `http://` is no name.
-    if after[:1] == [b"="]:
-        return after != [b"=", b"="]
+    if after[:1] == [b"="]:  # In `user.name = it`, the name is known elsewhere.
+        return after != [b"=", b"="] and (before[-1:] != [b"."] or before[-2:-1] in ([b"self"], [b"this"], [b"cls"]))
     if b"{" in before:  # What is unpacked had its name before.
         before = before[len(before) - before[::-1].index(b"{") :]
     word = next((n for n in range(len(before) - 1, -1, -1) if before[n] in _DEFINES), None)

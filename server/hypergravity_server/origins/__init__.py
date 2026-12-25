@@ -74,7 +74,6 @@ class Block:
     start: int
     text: list[bytes]
     edit: int = 0
-    step: int = 0
 
 
 class Origins:
@@ -88,6 +87,7 @@ class Origins:
         # What each session took away and what it wrote, for finding lines that it moved.
         self._cut: dict[str, list[Block]] = {}
         self._put: dict[str, list[Block]] = {}
+        self._asked: dict[str, str] = {}
         self._readers: dict[str, subprocess.Popen[bytes]] = {}
         self._pages: OrderedDict[tuple[str, str, bytes, str], tuple[Page, list[bytes]]] = OrderedDict()
         self._commits: dict[str, Commit] = {}
@@ -131,6 +131,10 @@ class Origins:
         old, new = lines(before), lines(after)
         with self._lock:
             number = self._journal.step(session, message, step, worker)
+            if self._asked.get(session) != message:
+                # What is put somewhere for one request and taken away for the next one did not move.
+                self._asked[session] = message
+                self._put.pop(session, None)
             if not self._journal.knows(name, start):
                 self._note_what_happened_between(number, session, name, start, old)
             self._edit(number, STEP, session, name, start, end, old, new)
@@ -190,15 +194,15 @@ class Origins:
         patch = Patch(len(old), [(i, len(went), [links.get(k + d, 0) for d in range(len(came))]) for i, went, k, came in found],
                       [key(line) for _, _, _, came in found for line in came], away)  # fmt: skip
         id = self._store(step, kind, session, path, start, end, patch)
-        put = [block for block in self._put.get(session, []) if block.step == step]
+        put = self._put.get(session, [])
         for (n, size), f, (_, j), is_sure in _moved(gone, put):
             earlier = self._indexed().patch(self._indexed().by_id[put[f].edit])
             earlier.away.append((n, size, id, j if is_sure else _NOWHERE))
             self._journal.correct(put[f].edit, earlier)
-        self._cut[session] = [*self._cut.get(session, []), *(replace(block, edit=id, step=step) for block in gone)][-60:]
+        self._cut[session] = [*self._cut.get(session, []), *(replace(block, edit=id) for block in gone)][-60:]
         # What was changed by hand was there before the step that found it, so the step did not put it there.
         if kind == STEP:
-            put += (replace(block, edit=id, step=step) for block in came)
+            put += (replace(block, edit=id) for block in came)
         self._put[session] = put[-60:]
 
     def landed(self, session: str, commit: str, checks: object = None) -> None:
