@@ -35,6 +35,12 @@ _LOOKS_SECRET = re.compile(
     r"|\.netrc|\.npmrc|\.pypirc|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$",
     re.IGNORECASE,
 )
+
+
+def looks_secret(path: str) -> bool:
+    return _LOOKS_SECRET.search(path) is not None
+
+
 _SNAPSHOTS = "refs/hypergravity"
 _BRANCHES = "hyg"
 _LEFT_OUT = "Too large, left out: "
@@ -270,7 +276,7 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
 
 
 def refuse_secrets(new: list[str]) -> None:
-    if secret := [path for path in new if _LOOKS_SECRET.search(path)]:
+    if secret := [path for path in new if looks_secret(path)]:
         raise LooksSecret(secret[0])
 
 
@@ -402,7 +408,7 @@ def _is_made_again(folder: Path) -> bool:
     if not any((folder.parent / file).is_file() for file in _BUILT_FROM.get(folder.name, ())):
         return False
     # No tool makes keys or settings, so somebody has put them there.
-    return not any(_LOOKS_SECRET.search(name) or ".local" in name for _, _, names in os.walk(folder) for name in names)
+    return not any(looks_secret(name) or ".local" in name for _, _, names in os.walk(folder) for name in names)
 
 
 def _only_here(root: Path, project: Path, ignored: list[str]) -> tuple[str | None, list[Path]]:
@@ -687,7 +693,7 @@ async def _left_out(folder: str, *, without_secrets: bool) -> list[str]:
             except OSError:
                 continue
             is_too_large = about.st_size > _LARGEST_IN_SNAPSHOT or about.st_flags & _IS_ELSEWHERE
-            if is_too_large or (without_secrets and _LOOKS_SECRET.search(path)):
+            if is_too_large or (without_secrets and looks_secret(path)):
                 found.append(path)
         return found
 

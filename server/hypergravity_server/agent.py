@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 import httpx
 from fastapi import WebSocket
 
-from . import conversation
+from . import conversation, instructions
 from .agents import LOCAL_AGENT, AgentCatalog
 from .agents.run import run_agent
 from .db import Database, utc_now
@@ -33,6 +33,7 @@ from .models import (
     title_for,
     ApprovalRequest,
     ChatMessage,
+    Instructions,
     LoadModelRequest,
     PlanStep,
     PlanStepStatus,
@@ -1178,6 +1179,30 @@ class AgentRunner:
         if self.keeper is not None:
             await self.keeper.noted(session.id, is_noted)
 
+    async def _new_instructions(self, session: SessionSummary) -> Instructions | None:
+        """What the project asks for, when the model does not know it yet or it has changed since."""
+        if session.agent_id != LOCAL_AGENT:
+            return None
+        now = await asyncio.to_thread(
+            instructions.of_project, session.workspace_path, session.copy_of,
+            room=self.lmstudio.context_in_use(session.context_length),
+        )
+        last = await self.db.last_instructions(session.id)
+        return None if now.text == (last.text if last else "") else now
+
+    async def _instructions_below(self, session: SessionSummary, path: str) -> str:
+        """What the folder of a file asks for, when it lies further down and the model reads or changes
+        something there for the first time."""
+        if not await asyncio.to_thread(instructions.below, session.workspace_path, path, lambda heading: False):
+            return ""
+        history = await self.db.list_messages(session.id)
+        known = [str(m["content"]) for m in self._write_out(session, history, is_vision=False, nudge=False)]
+
+        def is_told(heading: str) -> bool:
+            return any(heading in text and conversation.INSTRUCTIONS_BEGIN in text for text in known)
+
+        return await asyncio.to_thread(instructions.below, session.workspace_path, path, is_told)
+
     async def handle_user_message(
         self,
         session_id: str,
@@ -1244,6 +1269,7 @@ class AgentRunner:
                 agent_mode=session.agent_mode,
                 created_at=utc_now(),
                 asked=asked,
+                instructions=await self._new_instructions(session),
             )
             await self.db.add_message(user_msg)
 
@@ -1334,10 +1360,12 @@ class AgentRunner:
         reserve = max(512, min(4096, ctx_limit // 4))
         system_tokens = self._estimate_group_tokens([system_msg])
         available = max(256, ctx_limit - reserve - system_tokens)
-        result: list[dict[str, Any]] = [system_msg]
-        for group in groups[conversation.first_that_fits(groups, available) :]:
-            result.extend(group)
-        return result
+        first = conversation.first_that_fits(groups, available)
+        if first and (told := conversation.last_told(history)):
+            # It was said with a message that is cut off now.
+            system_msg["content"] += f"\n\n{conversation.as_told(told)}"
+            first = conversation.first_that_fits(groups, max(256, available - len(told.text) // 4))
+        return [system_msg, *(entry for group in groups[first:] for entry in group)]
 
     def _write_out(
         self, session: SessionSummary, history: list[ChatMessage], *, is_vision: bool, nudge: bool
@@ -2471,6 +2499,9 @@ class AgentRunner:
 
             tc.status = "error" if exec_res.is_error else "completed"
             tc.output = exec_res.output
+            if tc.name in ("read_file", "edit_file", "write_file") and not exec_res.is_error:
+                if told := await self._instructions_below(session, str(arguments.get("path") or "")):
+                    tc.output += f"\n\n{told}"
         except FilePreimageMismatchError as exc:
             tc.status = "error"
             tc.output = f"Error: {exc}"
