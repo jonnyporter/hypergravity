@@ -245,8 +245,10 @@ class BothSides(GitProblem):
     """A merge is under way, and nobody has decided yet what stays. Nothing was done."""
 
     def __init__(self, files: list[str]) -> None:
-        # words: draft
-        super().__init__(f"Both versions are still in {files_named(files)}. Nothing was committed. Keep one of them first.")
+        super().__init__(
+            f"Both versions from the merge are still in {files_named(files)}, so nothing was committed. "
+            "Choose which version to keep, or ask the agent."
+        )
         self.files = files
 
 
