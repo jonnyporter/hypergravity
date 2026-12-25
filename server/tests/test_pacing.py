@@ -1,160 +1,160 @@
-"""Decisions and forecasts use only what the worker has already reported."""
+"""The rules one by one, and then whole months in eight different lives."""
 
 from __future__ import annotations
 
 import json
-from dataclasses import replace
+from collections.abc import Callable
 from pathlib import Path
+from statistics import mean
+from typing import Any
 
 import pytest
 
-from hypergravity_server.pacing import Limit, Pacer, Piece, Reading, Result
+from hypergravity_server.pacing import Pacer, Piece
+from months import HABITS, LIVES, month, play
 
-HOUR = 3600
-WEEK = 7 * 24 * HOUR
-
-
-def test_forecast_counts_other_use_even_without_a_run(tmp_path: Path) -> None:
-    path = tmp_path / "state" / "pacing.json"
-    pacer = Pacer(path)
-    for hour in range(1, 5):
-        pacer.saw("claude", [
-            Limit("5 hours", hour * 0.1, 5 * HOUR),
-            Limit("Week", 0.8 + hour * 0.04, WEEK),
-        ], hour * HOUR)
-    forecast = pacer.outlook("claude", 4 * HOUR)
-    short, week = forecast.windows
-    assert short.left_at_reset == pytest.approx(0.5)
-    assert short.runs_out_at is None
-    assert short.confidence == "high"
-    assert week == forecast.limiting
-    assert forecast.left_at_reset == 0
-    assert forecast.runs_out_at == pytest.approx(5 * HOUR)
-    assert forecast.lasts_until == pytest.approx(5 * HOUR)
-    assert Pacer(path).outlook("claude", 4 * HOUR) == forecast
-    assert list(path.parent.iterdir()) == [path]
-    assert json.loads(path.read_text())["version"] == 1
+NOW, HOUR, DAY = 1_800_000_000.0, 3600, 86400
+SMALL, HARD = Piece(is_hard=False), Piece(is_hard=True)
 
 
-def test_reordered_readings_rounding_and_a_moved_deadline() -> None:
-    pacer = Pacer(None)
-    pacer.saw("codex", [Limit("Week", 0.81, WEEK)], 10)
-    pacer.saw("codex", [Limit("Week", 0.80, WEEK)], 20)
-    pacer.saw("codex", [Limit("Week", 0.99, WEEK)], 15)
-    pacer.saw("codex", [Limit("Week", 0.81, WEEK + HOUR)], 30)
-    moved, = pacer.outlook("codex", 30).windows
-    assert moved.left == pytest.approx(0.19)
-    assert moved.resets_at == WEEK + HOUR
-    assert moved.confidence == "low"
-    pacer.saw("codex", [Limit("Week", 0.02, 2 * WEEK)], 40)
-    pacer.saw("codex", [Limit("Week", 1, WEEK)], 35)
-    early, = pacer.outlook("codex", 40).windows
-    assert early.left == 0.98
-    assert early.runs_out_at is None
-    assert early.confidence == "low"
+def used(week: float, days: float, five: float = 0.0, hours: float | None = 2) -> list[dict[str, Any]]:
+    """So much of the week is used, and it starts over in so many days."""
+    return [
+        {"name": "5 hours", "used": five, "resets_at": NOW + hours * HOUR if hours else None},
+        {"name": "Week", "used": week, "resets_at": NOW + days * DAY},
+    ]
 
 
-def test_missing_expired_and_stale_readings() -> None:
-    pacer = Pacer(None)
-    assert pacer.outlook("local", 0).confidence == "high"
-    assert pacer.outlook("codex", 0).confidence == "low"
-    pacer.saw("codex", [Limit("Week", 0.11, WEEK), Limit("5 hours", 1, HOUR)], 0)
-    pacer.saw("codex", [Limit("Week", 0.14, WEEK)], HOUR // 2)
-    assert pacer.outlook("codex", 2000).runs_out_at == 2000
-    pacer.saw("codex", [Limit("Week", float("nan")), Limit("5 hours", 1, HOUR)], HOUR)
-    week, fresh = pacer.outlook("codex", 3 * HOUR).windows
-    assert week.left == 0.86
-    assert week.confidence == "low"
-    assert fresh.left == 1
-    assert fresh.left_at_reset is None
-    assert fresh.confidence == "low"
-    pacer.saw("other", [Limit("Limit", 0.55)], HOUR)
-    assert pacer.outlook("other", HOUR).lasts_until is None
+@pytest.mark.parametrize(
+    "readings, piece, worker, others, because, plan, days",
+    [
+        # Nobody has said anything yet, so it does not hold anything back.
+        ({}, SMALL, "one", "two mac", "unknown", "one", None),
+        ({}, HARD, "one", "two mac", "unknown", "one", None),
+        ({"one": used(0.3, 5)}, SMALL, "one", "two mac", "plenty", "one", None),
+        ({"one": used(0.95, 5)}, HARD, "one", "two mac", "hard", "one", None),
+        # 40 % are left with 5 of 7 days to come. After 2.2 days it is even again.
+        ({"one": used(0.6, 5)}, SMALL, "two", "mac one", "saving", "one", 2.2),
+        ({"one": used(0.6, 5), "two": used(0.6, 5)}, SMALL, "mac", "one two", "saving", "one", 2.2),
+        ({"one": used(0.6, 5), "two": used(0.6, 5)}, Piece(False, tried=("mac",)), "one", "two", "failed", "one", None),
+        # A little behind is within what readings can be wrong by.
+        ({"one": used(0.35, 5)}, SMALL, "one", "two mac", "plenty", "one", None),
+        # Not a week, but a month, and 60 % with 20 of 30 days to come.
+        ({"one": used(0.6, 20)}, SMALL, "two", "mac one", "saving", "one", 8),
+        # Used up for the next hours or for days.
+        ({"one": used(0.3, 5, five=1, hours=3)}, HARD, "two", "mac", "used up", "one", 3 / 24),
+        ({"one": used(1, 5)}, SMALL, "two", "mac", "used up", "one", 5),
+        ({"one": used(1, 5), "two": used(1, 2)}, SMALL, "mac", "", "used up", "two", 2),
+        ({"one": used(1, 5), "two": used(1, 2)}, HARD, None, "mac", "used up", "two", 2),
+        # The person chose, also what is used up or behind.
+        ({"one": used(0.6, 5)}, Piece(False, "one"), "one", "two mac", "chosen", "one", None),
+        ({"one": used(1, 5)}, Piece(True, "one"), "one", "two mac", "chosen", "one", 5),
+        ({}, Piece(True, "mac"), "mac", "one two", "chosen", "mac", None),
+    ],
+)
+def test_advice(readings: dict[str, Any], piece: Piece, worker: str | None, others: str, because: str, plan: str, days: float | None) -> None:
+    pacer = Pacer()
+    for name, limits in readings.items():
+        pacer.saw(name, limits, NOW - 60)
+    advice = pacer.advise(piece, ["one", "two"], ["mac"], NOW)
+    assert (advice.worker, advice.others, advice.because, advice.plan) == (worker, tuple(others.split()), because, plan)
+    assert advice.until == (pytest.approx(NOW + days * DAY) if days else None)
+    assert (advice.outlook is None) == (plan not in readings)
 
 
-SMALL = Piece("one", "editor", "fix", "small")
-HARD = Piece("two", "editor", "fix", "large", waiting=True)
+def test_who_is_there() -> None:
+    pacer = Pacer()
+    for piece in (SMALL, HARD):
+        assert (advice := pacer.advise(piece, [], ["mac"], NOW)).worker == "mac" and advice.because == "nothing"
+        assert (advice := pacer.advise(piece, [], [], NOW)).worker is None and advice.because == "nothing"
+    pacer.saw("one", used(0.6, 5), NOW)
+    assert (advice := pacer.advise(SMALL, ["one"], [], NOW)).worker == "one" and advice.because == "nothing"
 
 
-def test_save_both_limits_for_larger_work_and_spend_the_surplus() -> None:
-    pacer = Pacer(None)
-    pacer.saw("claude", [Limit("5 hours", 0.92, 500), Limit("Week", 0.15, 2 * HOUR)], 0)
-    save = pacer.advise(SMALL, 0)
-    assert (save.worker, save.why, save.account) == ("local", "reserve", "claude")
-    assert save.limit and save.limit.left == pytest.approx(0.08)
-    assert save.others == ("claude",)
-    pacer.saw("claude", [Limit("5 hours", 0.6, 5 * HOUR)], 500)
-    assert pacer.advise(SMALL, 500).worker == "local"
-    assert pacer.advise(HARD, 500).worker == "claude"
-    assert pacer.advise(replace(SMALL, files=("a",) * 8, waiting=True), 500).worker == "claude"
-    expiring = pacer.advise(SMALL, 4.5 * HOUR)
-    assert (expiring.worker, expiring.why) == ("claude", "expiring")
-    pacer.saw("claude", [Limit("Week", 0.95, WEEK)], 4.5 * HOUR)
-    assert pacer.advise(SMALL, 4.5 * HOUR).worker == "local"
-    assert pacer.advise(HARD, 4.5 * HOUR).worker == "claude"
+def test_a_new_start() -> None:
+    pacer = Pacer()
+    pacer.saw("one", used(0.9, 5), NOW)
+    assert pacer.advise(SMALL, ["one"], ["mac"], NOW).worker == "mac"
+    # It started over early, and a reading from before arrives after that.
+    pacer.saw("one", used(0.02, 7), NOW + HOUR)
+    pacer.saw("one", used(0.92, 5), NOW + HOUR / 2)
+    assert pacer.advise(SMALL, ["one"], ["mac"], NOW + HOUR).worker == "one"
+    # Nobody has read it for eight days.
+    pacer.saw("one", used(1, 5), NOW + 2 * HOUR)
+    look = pacer.outlook("one", NOW + 8 * DAY)
+    assert look and look.left == 1 and look.used_up_until is None and look.resets_at == NOW + 12 * DAY and look.seen_at == NOW + 2 * HOUR
 
 
-def test_wait_only_if_nobody_can_go_and_until_a_whole_account_is_free() -> None:
-    pacer = Pacer(None, local=())
-    assert pacer.advise(HARD, 0).why == "unavailable"
-    pacer.saw("a", [Limit("5 hours", 1, 100), Limit("Week", 1, 800)], 0)
-    pacer.saw("b", [Limit("5 hours", 1, 200)], 0)
-    wait = pacer.advise(HARD, 0)
-    assert wait.why == "wait" and wait.worker is None and wait.wait_until == 200
-    assert pacer.advise(HARD, 200).worker == "b"
-    assert pacer.advise(replace(HARD, choice="a"), 0).worker == "a"
-    pacer.saw("a", [Limit("5 hours", 0.1, 1000), Limit("Week", 0.99, 800)], 50)
-    assert pacer.advise(SMALL, 50).why == "wait"  # One point could just be rounding.
-    pacer.saw("a", [Limit("Week", 0.4, WEEK)], 60)
-    assert pacer.advise(SMALL, 60).worker == "a"
+def test_it_saves_until_it_is_even_again() -> None:
+    pacer = Pacer()
+    pacer.saw("one", used(0.36, 5), NOW)
+    assert pacer.advise(SMALL, ["one"], ["mac"], NOW).worker == "one"
+    pacer.saw("one", used(0.4, 5), NOW)
+    assert pacer.advise(SMALL, ["one"], ["mac"], NOW).until == pytest.approx(NOW + 0.8 * DAY)
+    assert pacer.advise(SMALL, ["one"], ["mac"], NOW + 0.79 * DAY).worker == "mac"
+    assert pacer.advise(SMALL, ["one"], ["mac"], NOW + 0.81 * DAY).worker == "one"
 
 
-def test_what_reached_main_can_change_later(tmp_path: Path) -> None:
-    path = tmp_path / "pacer.json"
-    pacer = Pacer(path, local=("mac", "other"))
-    assert pacer.advise(SMALL, 0).worker == "mac"
-    preferred = replace(SMALL, choice="other")
-    assert pacer.advise(preferred, 0).worker == "other"
-    pacer.ended(preferred, Result("other", True))
-    pacer.ended(preferred, Result("other", True))
-    assert Pacer(path, local=("mac", "other")).advise(SMALL, 0).worker == "other"
-    assert pacer.advise(SMALL, 0).examples == 1
-    assert pacer.advise(HARD, 0).worker == "mac"
-    pacer.ended(preferred, Result("other", True, undone=True))
-    assert pacer.advise(SMALL, 0).worker == "mac"
-    pacer = Pacer(None, local=("mac", "other"))
-    for result in (Result("mac", True, rounds=6), Result("mac", True, checks=False),
-                   Result("mac", False, given_up=True)):
-        pacer.ended(SMALL, result)
-        assert pacer.advise(SMALL, 0).worker == "other"
+def test_a_limit_in_the_middle_of_the_work() -> None:
+    pacer = Pacer()
+    pacer.saw("one", used(0.3, 5, five=0.8), NOW)
+    pacer.said_no("one", NOW + 3 * HOUR, NOW)
+    assert pacer.advise(HARD, ["one"], ["mac"], NOW).until == NOW + 3 * HOUR
+    assert pacer.advise(HARD, ["one"], ["mac"], NOW + 3 * HOUR).worker == "one"
+    # It did not say until when. The first one that starts over can be it.
+    pacer.said_no("one", None, NOW)
+    assert pacer.advise(HARD, ["one"], ["mac"], NOW).until == NOW + 2 * HOUR
+    pacer.saw("one", used(0.31, 5, five=0, hours=None), NOW + HOUR)
+    assert pacer.advise(HARD, ["one"], ["mac"], NOW + HOUR).worker == "one"
+    pacer.said_no("two", None, NOW)
+    assert pacer.advise(HARD, ["two"], [], NOW).until == NOW + HOUR
 
 
-def test_learn_cost_without_charging_resets_or_a_whole_outside_jump(tmp_path: Path) -> None:
-    path = tmp_path / "pacer.json"
-    pacer = Pacer(path)
-    start = Reading(0, [Limit("5 hours", 0, 500)])
-    end = Reading(10, [Limit("5 hours", 0.8, 500)])
-    pacer.used("a", SMALL, start, end, 10)
-    pacer.used("a", SMALL, end, None, 10)
-    window, = Pacer(path).outlook("a", 30).windows
-    assert 0.1 < window.left < 0.15
-    assert window.confidence == "low"
-    pacer.used("a", SMALL, end, Reading(505, [Limit("5 hours", 0.1, 2000)]), 10)
-    pacer.used("a", SMALL, None, None, 10)
-    fresh, = pacer.outlook("a", 510).windows
-    assert fresh.left == pytest.approx(window.left + 0.7)
+def test_whether_it_lasts() -> None:
+    pacer = Pacer()
+    assert pacer.outlook("one", NOW) is None
+    # Half of it is gone after two days, so the other half would be gone after two more.
+    pacer.saw("one", used(0.5, 5), NOW)
+    look = pacer.outlook("one", NOW)
+    assert look and look.left == 0.5 and look.to_come == pytest.approx(5 / 7) and look.runs_out_at == pytest.approx(NOW + 2 * DAY)
+    # The first day says nothing about the others, and less than the pace of the week would last.
+    pacer.saw("one", used(0.5, 6.5), NOW)
+    assert (look := pacer.outlook("one", NOW)) and look.runs_out_at is None
+    pacer.saw("one", used(0.2, 5), NOW)
+    assert (look := pacer.outlook("one", NOW)) and look.runs_out_at is None
 
 
-def test_a_race_requires_evidence_and_a_fast_free_second_worker() -> None:
-    pacer = Pacer(None, subscriptions=("paid",))
-    race = replace(HARD, can_race=True)
-    assert pacer.advise(race, 0).race_with is None
-    for i in range(5):
-        piece = replace(HARD, id=str(i))
-        for worker, seconds in (("paid", 100), ("local", 60)):
-            pacer.used(worker, piece, None, None, seconds)
-            pacer.ended(piece, Result(worker, i < (3 if worker == "paid" else 5)))
-    assert pacer.advise(HARD, 0).race_with is None
-    assert pacer.advise(replace(race, waiting=False), 0).race_with is None
-    assert pacer.advise(replace(race, choice="paid"), 0).race_with is None
-    assert pacer.advise(race, 0).race_with == "local"
+def test_the_file(tmp_path: Path) -> None:
+    file = tmp_path / "pacing" / "plans.json"
+    Pacer(file).saw("one", used(0.6, 5), NOW)
+    assert Pacer(file).advise(SMALL, ["one"], ["mac"], NOW).because == "saving"
+    known = json.loads(file.read_text())["plans"]["one"]
+    assert known.keys() == {"at", "limits", "no", "saves"} and all(limit.keys() == {"used", "ends", "span"} for limit in known["limits"].values())
+    for text in ("", "{", "[]", "null", '{"one": {}}', '{"version": 0, "plans": {"one": 1}}'):
+        file.write_text(text)
+        assert Pacer(file).outlook("one", NOW) is None
+    pacer = Pacer(file)
+    pacer.saw("one", used(0.6, 5), NOW)
+    pacer.forget()
+    assert not file.exists() and pacer.outlook("one", NOW) is None
+
+
+def test_months(capsys: pytest.CaptureFixture[str]) -> None:
+    """In no life it is worse than the best habit, and in all of them together it is better."""
+    advisers: dict[str, Callable[[], Any]] = {**HABITS, "pacer": Pacer}
+    everything: dict[str, list[Any]] = {name: [] for name in advisers}
+    for life in LIVES:
+        months = [month(life, seed) for seed in range(900, 920)]
+        scores = {name: [play(each, make()) for each in months] for name, make in advisers.items()}
+        for name in advisers:
+            everything[name] += scores[name]
+        worth = {name: mean(score.value for score in scores[name]) for name in advisers}
+        best = max(worth[name] for name in HABITS)
+        with capsys.disabled():
+            print(f"\n{life.name:14}" + "".join(f"{name:>8} {value:5.0f}" for name, value in worth.items()), end="")
+        assert worth["pacer"] > 0.985 * best, life.name
+    worth = {name: mean(score.value for score in scores) for name, scores in everything.items()}
+    hard = {name: sum(score.hard_by_strong for score in scores) / sum(score.hard for score in scores) for name, scores in everything.items()}
+    assert worth["pacer"] > 1.02 * max(worth[name] for name in HABITS)
+    assert hard["pacer"] > max(hard[name] for name in HABITS)
+    assert mean(score.flips for score in everything["pacer"]) < 6
