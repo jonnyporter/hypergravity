@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import sys
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -35,6 +36,8 @@ from .process import (
 )
 
 _PROGRAM = Path(__file__).parent / "mlx_worker" / "start.py"
+# Seconds without a word before it counts as stuck. When it works it says something all the time.
+SILENCE = 600.0
 _FIGURES = ("kept", "read", "read_seconds", "written", "write_seconds", "guessed")
 
 Event = dict[str, Any]
@@ -62,6 +65,8 @@ class MlxEngine(Engine):
         self._numbers = itertools.count(1)
         self._orders: dict[int, asyncio.Queue[Event | None]] = {}
         self._listening: asyncio.Task[None] | None = None
+        # When the program said something, the last time.
+        self._heard = time.monotonic()
         self._hints: set[asyncio.Task[None]] = set()
         # For measuring: the most tokens of an answer, and whether it guesses ahead.
         self.longest_answer = 0
@@ -106,6 +111,7 @@ class MlxEngine(Engine):
         """Hands each event to the one who waits for it."""
         try:
             async for line in child.lines():
+                self._heard = time.monotonic()
                 with suppress(ValueError, KeyError):
                     event = json.loads(line)
                     self._held = event.get("held", self._held)
@@ -134,7 +140,7 @@ class MlxEngine(Engine):
         async def events() -> AsyncIterator[Event]:
             nonlocal has_ended
             while not has_ended:
-                event = await queue.get()
+                event = await self._next(queue)
                 if event is None:
                     has_ended = True
                     await self._settle()
@@ -150,6 +156,17 @@ class MlxEngine(Engine):
             if not has_ended and self.alive:
                 with suppress(EngineError):
                     await self._send(do="stop", id=number)
+
+    async def _next(self, queue: asyncio.Queue[Event | None]) -> Event | None:
+        while True:
+            try:
+                return await asyncio.wait_for(queue.get(), SILENCE)
+            except TimeoutError:
+                # It may be busy with an order before this one. Then it says something about that.
+                if time.monotonic() - self._heard < SILENCE:
+                    continue
+                await self.stop()
+                raise EngineError(words.ENGINE_SILENT) from None
 
     async def _send(self, **order: Any) -> None:
         assert self.child
@@ -208,8 +225,10 @@ class MlxEngine(Engine):
         why = end["why"]
         if why == "too_long":
             raise ConversationTooLong(end["used"], self.context_length)
-        if why in ("refused", "unreadable"):
-            raise EngineError(words.model_refused(end.get("text", "")[:200]))
+        if why == "unreadable":
+            raise EngineError(words.PICTURE_UNREADABLE)
+        if why == "refused":
+            raise EngineError(words.model_refused(end["text"][:200]))
         yield StreamEvent(kind="speed", figures={name: end.get(name, 0) for name in _FIGURES})
         reason = "tool_calls" if calls and why == "stop" else why
         if whole := assemble_tool_calls(calls, reason):
