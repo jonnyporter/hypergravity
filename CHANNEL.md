@@ -10,6 +10,8 @@ on 127.0.0.1 only, for the app, `hyg` and other programs on the same Mac.
 | Keys, who may come in | `devices.py` | `PhoneKeys.swift` |
 | Requests and sessions | `channel.py` | `MacChannel.swift` |
 | What carries the packets | `door.py` (network), `relay.py` | `MacLine.swift` |
+| Phones from before version 3 | `before.py` | `MacBefore.swift` |
+| Programs on the Mac itself | `callers.py` | |
 
 ## Keys
 
@@ -47,8 +49,9 @@ line and the phone greets again, with new keys.
 ## Lines
 
 - **Network, TCP**: two bytes of length, high byte first, before each packet. The first packet has to be a
-  first message of 115 bytes. Anything else, such as HTTP from an older app, gets one `426 Upgrade Required`.
-- **Relay**: each packet is one text in base64. An empty text says that the Mac has ended this line. Texts that
+  first message of 115 bytes, and the second the short introduction (`N`). HTTP gets one answer, see below.
+  Anything else gets none.
+- **Relay** ([WORMHOLE.md](WORMHOLE.md)): each packet is one text in base64. An empty text says that the Mac has ended this line. Texts that
   begin with `{` are from the relay itself.
 
 ## Frames
@@ -71,12 +74,59 @@ A packet is at most 65535 bytes and holds one frame: kind (1 byte), stream (4 by
 
 - The phone numbers its streams from 1 upward and never uses a number twice. A number that was never
   opened ends the line. Frames for a stream that has ended are ignored, they may still have been on their way.
-- **Room**: in each stream and direction 1 MB of `D`, `E`, `M` and `T` may be on its way. The reader allows
-  more with `G` as it takes them. So one slow reader holds up nobody else, and nothing piles up in memory.
+- **Room**: in each stream and direction 1 MB (1,048,576 bytes) of `D`, `E`, `M` and `T` may be on its way, where each
+  of them counts 256 bytes more than it has. The reader allows more with `G` as it takes them. So one slow reader holds
+  up nobody else, and nothing piles up in memory. A text that is longer than this is taken in pieces, but only once
+  everything before it was taken.
 - An answer may end before its request was sent. The phone stops sending then.
 - The phone asks `P` after 20 quiet seconds and gives the Mac 5 to answer. The Mac ends a line after 75
   quiet seconds, or when 64 MB wait for a phone that never reads. At most 128 streams are open at once, more
   are refused with `X` 1013.
+
+## The pairing code
+
+`hypergravity://pair?lan=...&tailscale=...&name=...&server_id=...&mac=...&invite=...&token=0`, and with the relay
+`&relay=...&place=...&proof=...`. `mac` is the public key of the Mac, `invite` the secret for one phone. `token=0` means
+nothing. An older app reads the code because of it, asks the Mac, and shows what the Mac says then.
+
+`POST /api/pairing` makes one, `DELETE /api/pairing` ends those that were not used, `POST /api/pairing/rotate` starts over
+with new keys and without any phone. `GET /api/devices` lists the phones, `DELETE /api/devices/{id}` takes one back. All
+of these are for this Mac only, but a phone may take itself off the list (`DELETE /api/devices/me`).
+
+## Phones from before version 3
+
+They had one key for everything, which went through the Wi-Fi as it is and could be read in the settings file by every
+program. So it opens nothing any more, and nothing can bring such a phone over by itself: whoever has listened could do
+the same. Its person scans the code once. All else stays: sessions, settings, addresses and the id of the Mac.
+
+- **An old app, at home or through the relay** (`before.py`): `GET /health` says who this is, without which the app would
+  only show that nobody answers. Every other request gets `426` with one sentence that the app shows.
+- **A new app on such a phone** (`MacBefore.swift`) says why it needs the code. It calls at home with a hash of the
+  old key in a header, so the Mac knows that it is there. A Mac that was not updated yet is told apart by its answer.
+- **The app on the Mac** opens the window with the code once, when `old_phone_here` in `GET /api/devices` says that such
+  a phone has called in the home network. Not when it called from far away, since nobody is there to scan it.
+- The hash of the old key and the old room at the relay are forgotten with the first phone that is paired, or by *start
+  over*. `before.py` and `MacBefore.swift` can go when nobody has such a phone any more.
+
+## Programs on the Mac itself
+
+They need no channel: plain HTTP on 127.0.0.1 with the token from the settings file (`0600`). Every program of the person
+can read that file, also one that an agent has started, and with the token alone it could say yes to its own questions. So
+the helper also asks macOS which program holds the other end of the connection (`callers.py`, with libproc). What the
+helper has started, and everything that was started from there, also what has left its parent, gets `403`. That goes for
+`hyg` in the hands of an agent too. The Mac app and what the person starts in Terminal come in as before.
+
+This stops an agent that tries what is near. It does not stop a program that is made to get around it:
+
+- It can let somebody else start its work, for example Terminal (`open x.command`) or launchd.
+- It can read and change the database, the settings file and the app's own Python files, and it can end the helper and take
+  its port. A phone that was written into the settings file by hand is let in after the next start. The list shows it.
+- An agent that the person has started elsewhere, such as in Terminal, is a program of the person.
+
+A key in the Keychain that only the app may read would hide the key of the Mac from the first two, but not stop them, since
+the same program could still install itself to run forever. It would also keep every phone out when the helper runs from
+Terminal, or when the app is signed by somebody else. Only a wall around the agent helps here: its sandbox, or an account
+of its own.
 
 ## What it protects
 
