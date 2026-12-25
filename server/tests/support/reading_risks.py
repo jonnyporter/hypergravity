@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from test_read_first import Compare
 
 
-@pytest.mark.parametrize(("ext", "old", "new", "line", "why", "weight"), [
+_CASES = [
     ("py", "assert ok\nsave()", "save()", 1, "check was removed", 100),
     ("py", "await write()", "write()", 1, "await was removed", 100),
     ("py", "try:\n    f()\nexcept OSError:\n    report()",
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     ("sql", "UPDATE stock SET n = n + 1\nWHERE id = 1", "UPDATE stock SET n = n + 1", 2, "WHERE", 100),
     ("sql", "", "UPDATE wallets SET amount = 0;", 1, "no WHERE", 100),
     ("py", "", 'db.execute(f"SELECT n FROM t WHERE id = {name}")', 1, "into a query", 100),
-    ("js", "", 'query(\x60SELECT * FROM t WHERE id = \x24{id}\x60)', 1, "into a query", 100),
+    ("js", "", 'query(`SELECT * FROM t WHERE id = ${id}`)', 1, "into a query", 100),
     ("py", "", 'os.system("echo " + text)', 1, "into a command", 100),
     ("sh", "", 'eval "$input"', 1, "into a command", 100),
     ("py", "if valid: send()", "if not valid: send()", 1, "condition", 80),
@@ -42,15 +42,23 @@ if TYPE_CHECKING:
     ("swift", "", "let same = value == 0.1", 1, "floating point", 60),
     ("py", "def f(x: float):\n    return x", "def f(x: float):\n    return x == target", 2, "floating point", 60),
     ("unknown", "a < b", "a <= b", 1, "comparison", 80),
-])
-def test_reading_risks(compare: Compare, ext: str, old: str, new: str, line: int, why: str, weight: int) -> None:
-    path = f"sample.{ext}"
-    noise = "\n".join(f"note {n}" for n in range(50))
-    read = compare({path: old}, {path: new, "other.txt": noise}, most=1)
-    place, = read.places
-    assert (place.path, place.first, place.last) == (path, line, line)
-    assert any(why in fact.reason and fact.weight == weight for fact in place.facts)
-    assert place.weight == sum(fact.weight for fact in place.facts)
+]
+
+
+def test_reading_risks(compare: Compare) -> None:
+    # Batch unrelated edits in one comparison. All should outrank ordinary text.
+    before, after, expected = {}, {}, {}
+    for number, (ext, old, new, line, why, weight) in enumerate(_CASES):
+        path = f"sample{number}.{ext}"
+        before[path], after[path], expected[path] = old, new, (line, why, weight)
+    after["other.txt"] = "\n".join(f"note {n}" for n in range(50))
+    read = compare(before, after, most=len(expected))
+    assert {place.path for place in read.places} == set(expected)
+    for place in read.places:
+        line, why, weight = expected[place.path]
+        assert place.first == place.last == line
+        assert any(why in f.reason and f.weight == weight for f in place.facts), place
+        assert place.weight == sum(f.weight for f in place.facts)
 
 
 @pytest.mark.parametrize(("covered", "warning"), [
