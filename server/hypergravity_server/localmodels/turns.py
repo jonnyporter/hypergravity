@@ -72,9 +72,9 @@ class Turns:
             self._streams.discard(stream)
             stream.ended.set()
 
-    async def stop(self) -> None:
+    async def stop(self, who: str | None = None) -> None:
         for stream in list(self._streams):
-            if stream not in self._streams:
+            if stream not in self._streams or (who is not None and stream.who != who):
                 continue
             if stream.owner is not None:
                 stream.owner.cancel()
@@ -82,7 +82,8 @@ class Turns:
             else:
                 self._streams.discard(stream)
                 await stream.events.aclose()
-        self._last = None
+        if self._last and (who is None or self._last.who == who):
+            self._last = None
         self._call_next()
 
     @property

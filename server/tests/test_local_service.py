@@ -719,3 +719,25 @@ async def test_close_releases_a_paused_answer_and_the_queue(make: Make) -> None:
         other.cancel()
         await asyncio.gather(other, return_exceptions=True)
         await events.aclose()  # type: ignore[attr-defined]
+
+
+async def test_forget_while_writing_removes_the_turn_and_the_slot(
+    make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = make()
+    monkeypatch.setattr(service, "WORTH_SECONDS", 0)
+    await ask(models, conversation="gone")
+    events = models.stream_chat_completion(
+        model_id="one", messages=[{"role": "user", "content": "forever"}], conversation="gone"
+    )
+    try:
+        while (await anext(events)).kind != "content_delta":
+            pass
+        await asyncio.wait_for(models.forget("gone"), 3)
+        assert models._loaded and not models._loaded.engine.holds("gone")
+        assert not models._turns.is_taken and "gone" not in models._loaded.read
+        assert asked(tmp_path)[-1]["what"] == "erase"
+    finally:
+        await events.aclose()  # type: ignore[attr-defined]
+    await models.unload_all()
+    assert models.kept.size() == 0

@@ -340,6 +340,12 @@ class LlamaEngine(Engine):
             place, tokens = self._held.pop(conversation)
             self._left[place] = tokens
 
+    async def erase(self, conversation: str) -> None:
+        """A deleted session must not leave a prefix for another one."""
+        if conversation in self._held:
+            place, _ = self._held.pop(conversation)
+            await self._slot(place, "erase")
+
     def knows_beginning(self, coming: str) -> bool:
         # A model that can't go back needs a copy of the beginning, and that is kept only where
         # there is room for more than two.

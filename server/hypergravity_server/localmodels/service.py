@@ -806,9 +806,14 @@ class LocalModels(LMStudioClient):
 
     async def forget(self, conversation: str) -> None:
         """Its session was deleted."""
+        await self._turns.stop(conversation)
         if (loaded := self._loaded) is not None:
+            if loaded.session == conversation:
+                await self._stop_reading_ahead()
             loaded.read.pop(conversation, None)
-            if loaded.session != conversation:
+            if isinstance(loaded.engine, LlamaEngine):
+                await loaded.engine.erase(conversation)
+            else:
                 loaded.engine.let_go(conversation)
         await asyncio.to_thread(self.kept.forget, conversation)
 
