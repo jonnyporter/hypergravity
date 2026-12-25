@@ -44,9 +44,9 @@
 		<string>_hypergravity._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Hypergravity uses the camera to scan the Mac pairing QR code and capture images for local vision models.</string>
+	<string>The camera scans the code your Mac shows to pair this phone.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Hypergravity connects to your Mac daemon over local Wi-Fi to run local AI models.</string>
+	<string>Hypergravity talks to your Mac over your Wi-Fi.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -60,5 +60,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 </dict>
 </plist>

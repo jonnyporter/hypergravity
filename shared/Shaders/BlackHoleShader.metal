@@ -80,19 +80,6 @@ static float ringNoise(float2 p, int period) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-/// Unwrapped value noise for the backdrop.
-static float planeNoise(float2 p) {
-    float2 cell = floor(p);
-    float2 f = p - cell;
-    float2 u = f * f * (3.0 - 2.0 * f);
-    int2 i = int2(cell);
-    return mix(
-        mix(hash2(i), hash2(i + int2(1, 0)), u.x),
-        mix(hash2(i + int2(0, 1)), hash2(i + int2(1, 1)), u.x),
-        u.y
-    );
-}
-
 // MARK: Plasma
 
 /// Blackbody chromaticity in linear RGB, brightest channel normalised to 1.
@@ -440,60 +427,4 @@ static inline float3 geodesicAcceleration(float3 p, float h2) {
     alpha *= fade;
 
     return half4(half3(color), half(alpha));
-}
-
-// MARK: - Deep-space backdrop
-
-/// Opaque and time-independent, so SwiftUI renders it once and reuses the result.
-[[ stitchable ]] half4 hypergravityBackdrop(
-    float2 position,
-    half4 currentColor,
-    float4 bounds,
-    float pixelsPerPoint
-) {
-    using namespace hg;
-
-    float2 size = max(bounds.zw, float2(1.0));
-    float2 local = position - bounds.xy;
-    float2 uv = local / size;
-
-    float3 color = mix(float3(0.019, 0.021, 0.031), float3(0.010, 0.011, 0.018), uv.y);
-
-    // Faint dust, kept low enough that text contrast never depends on where it falls.
-    float2 q = local / 210.0;
-    float dust = 0.55 * planeNoise(q + 11.0)
-        + 0.30 * planeNoise(q * 2.3 + 37.0)
-        + 0.15 * planeNoise(q * 5.1 + 71.0);
-    color += float3(0.020, 0.022, 0.040) * smoothstep(0.45, 0.85, dust);
-
-    // The limb of something very large, just below the bottom edge.
-    float dx = (uv.x - 0.5) * size.x / max(size.y, 1.0);
-    float limb = (1.0 - uv.y) + 0.34 * dx * dx;
-    color += float3(0.115, 0.066, 0.034) * exp(-limb * 15.0) * 0.55;
-    color += float3(0.026, 0.028, 0.060) * exp(-limb * 4.2) * 0.55;
-
-    // Stars: two sizes of grid, thinning out toward the reading area.
-    float stars = 0.0;
-    float warmth = 0.0;
-    for (int layer = 0; layer < 2; ++layer) {
-        float pitch = layer == 0 ? 58.0 : 31.0;
-        float2 grid = local / pitch;
-        int2 cell = int2(floor(grid));
-        int2 key = cell + int2(layer * 977 + 13, layer * 431 + 29);
-        float presence = hash2(key);
-        if (presence > (layer == 0 ? 0.62 : 0.42)) { continue; }
-        float2 site = 0.15 + 0.7 * float2(hash2(key + int2(101, 7)), hash2(key + int2(17, 211)));
-        float distancePoints = length(fract(grid) - site) * pitch;
-        float magnitude = hash2(key + int2(53, 149));
-        float radius = max(0.42, 0.62 / max(pixelsPerPoint, 1.0)) * (0.8 + 0.5 * magnitude);
-        float level = (layer == 0 ? 0.46 : 0.24) * (0.25 + 0.75 * magnitude * magnitude);
-        float star = level * exp(-(distancePoints * distancePoints) / (radius * radius));
-        stars += star;
-        warmth += star * hash2(key + int2(307, 61));
-    }
-    stars *= mix(1.0, 0.45, smoothstep(0.05, 0.55, uv.y));
-    color += stars * mix(float3(0.86, 0.92, 1.0), float3(1.0, 0.90, 0.78), saturate(warmth * 3.0));
-
-    color += (hash2(int2(position * pixelsPerPoint)) - 0.5) / 255.0;
-    return half4(half3(saturate(color)), 1.0h);
 }
