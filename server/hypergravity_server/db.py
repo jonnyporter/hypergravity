@@ -15,6 +15,7 @@ import aiosqlite
 
 from .config import get_db_path
 from .models import (
+    Asked,
     AgentMode,
     ApprovalRequest,
     ChatMessage,
@@ -71,6 +72,7 @@ CREATE TABLE IF NOT EXISTS messages (
     tool_calls_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     seq INTEGER NOT NULL,
+    asked_json TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -164,6 +166,7 @@ FROM sessions
 _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("thinking_seconds", "REAL"),
     ("agent_mode", "TEXT"),
+    ("asked_json", "TEXT"),
 )
 
 
@@ -619,8 +622,8 @@ class Database:
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
                             thinking_seconds, image_data_urls_json, tool_calls_json,
-                            agent_mode, created_at, seq
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            agent_mode, created_at, seq, asked_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -634,6 +637,7 @@ class Database:
                             msg.agent_mode,
                             msg.created_at,
                             next_seq,
+                            msg.asked.model_dump_json() if msg.asked else None,
                         ),
                     )
                     await conn.execute(
@@ -690,6 +694,7 @@ class Database:
             tool_calls=[ToolCallItem.model_validate(tc) for tc in raw_tools],
             agent_mode=row["agent_mode"],
             created_at=row["created_at"],
+            asked=Asked.model_validate_json(row["asked_json"]) if row["asked_json"] else None,
         )
 
     async def list_messages(self, session_id: str) -> list[ChatMessage]:

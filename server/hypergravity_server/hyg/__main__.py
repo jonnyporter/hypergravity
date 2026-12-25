@@ -6,11 +6,14 @@ import argparse
 import asyncio
 import contextlib
 import difflib
+import re
 import shlex
 import sys
 
 from .. import __version__
+from .. import words as texts
 from . import commands as c
+from . import work
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
 
@@ -49,6 +52,8 @@ What it changed
   hyg pr               open a pull request, --title, --body, --draft
   hyg back             put the files back to before a message, --undo
 
+{finished}
+
 This Mac
   hyg status           model, memory, relay and what works right now
   hyg agents           who can work here, sign-in NAME to sign in to one
@@ -65,12 +70,15 @@ This Mac
 These take the last session of this folder, or the one you name after the command by its
 title or the letters in front of it in hyg ls. Ctrl-C ends the work, once more leaves.
 If your words begin like a command, write: hyg run "stop the timer when the page closes"
-"""
+""".replace("{finished}", texts.HELP_WITH_FINISHED_WORK)
 
 
 # These take a message.
 _STARTS = ("run", "ask", "plan")
-_OTHER_NAMES = {"list": "ls", "sessions": "ls", "mac": "status"}
+_OTHER_NAMES = {"list": "ls", "sessions": "ls", "mac": "status", "checks": "check", "ps": "running"}
+# These are commands alone or with the number of a session. With other words they begin a task: hyg fix the importer
+_ALSO_TASKS = {"check", "fix"}
+_IS_ID = re.compile(r"[0-9a-f]{4,32}")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -129,6 +137,24 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
     pr.add_argument("--body")
     pr.add_argument("--draft", action="store_true")
     add("back", c.back, on_session=True).add_argument("--undo", action="store_true")
+    check = add("check", work.check, on_session=True)
+    check.add_argument("--list", action="store_true")
+    check.add_argument("--choose", action="store_true")
+    check.add_argument("--add", nargs=1)
+    check.add_argument("--only", nargs=1)
+    check.add_argument("--again", action="store_true")
+    land = add("land", work.land, on_session=True)
+    land.add_argument("-m", "--message")
+    for name, command in (("fix", work.fix), ("clash", work.clash), ("clean-up", work.clean_up)):
+        add(name, command, on_session=True)
+    project = add("project", work.project)
+    project.add_argument("where", nargs="*")
+    project.add_argument("--all", action="store_true")
+    running = add("running", work.running)
+    running.add_argument("--stop", type=int, metavar="PORT")
+    running.add_argument("--force", action="store_true")
+    for name in ("check", "clash", "fix", "land", "clean-up", "project", "running"):
+        made[name][0].add_argument("--json", action="store_true")
     add("status", c.status)
     agents = add("agents", c.agents)
     agents.add_argument("what", nargs="*")
@@ -160,8 +186,11 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, c.Command]:
         # One word alone is more likely a slip than a task.
         if near := difflib.get_close_matches(argv[0], parsers, n=1, cutoff=0.7):
             raise HygProblem(f"There is no command {argv[0]}. Was it hyg {near[0]}? To send the word: hyg run {argv[0]}")
-    name = argv[0] if argv and argv[0] in parsers else "run"
-    rest = argv[1:] if argv and argv[0] in parsers else argv
+    is_command = bool(argv) and argv[0] in parsers
+    if is_command and argv[0] in _ALSO_TASKS and len(argv) > 1 and not (argv[1].startswith("-") or _IS_ID.fullmatch(argv[1])):
+        is_command = False
+    name = argv[0] if is_command else "run"
+    rest = argv[1:] if is_command else argv
     parser, command = parsers[name]
     args = parser.parse_intermixed_args(rest)
     if name in (*_STARTS, "go"):

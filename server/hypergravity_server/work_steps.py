@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from . import git_work, words
-from .models import SessionSummary, Work
+from .models import Asked, SessionSummary, Work
 from .work_checks import CheckProblem
 from .work_details import moment
 from .work_keeper import WorkKeeper
@@ -122,7 +122,7 @@ class WorkSteps:
                 raise StepRefused(words.NEEDS_THE_APP)
 
     async def _go_on(self, session: SessionSummary) -> None:
-        await self._agent.handle_user_message(session.id, words.GO_ON_MESSAGE)
+        await self._agent.handle_user_message(session.id, words.GO_ON_MESSAGE, asked=Asked(do="go_on"))
 
     async def _stop(self, session: SessionSummary) -> None:
         if self._agent.is_running(session.id):

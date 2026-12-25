@@ -46,7 +46,7 @@ extension LandedRun {
                     }
                     let verdict = try await explainRemoval(removal.commit, removal.file, lost: lost, segment: segment)
                     guard let status = verdict.status else { continue }
-                    let missing = Set(lost.lines.map(\.number))
+                    let missing = verdict.only ?? Set(lost.lines.map(\.number))
                     var result = ChangeResult(path: file.path, kind: file.isNewFile ? .newFile : .text, status: status, reason: verdict.reason, later: verdict.commit)
                     result.isOldCopy = verdict.isOldCopy
                     result.isAnnounced = verdict.isAnnounced
@@ -54,6 +54,7 @@ extension LandedRun {
                     result.header = hunk.header
                     result.lines = group.removed.map { LandedLine(kind: .removed, text: $0.text, isMissing: false) }
                         + group.added.map { LandedLine(kind: .added, text: $0.text, isMissing: missing.contains($0.number)) }
+                    result.count = missing.count
                     result.omittedLines = max(0, result.lines.count - Self.shownLines)
                     result.lines = Array(result.lines.prefix(Self.shownLines))
                     result.keys = Set(lost.keys.map { "+\(file.path)\0\(String(decoding: $0, as: UTF8.self))" })

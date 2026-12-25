@@ -20,6 +20,7 @@ from hypergravity_server.models import (
     Work,
     WorkAsks,
     WorkLanding,
+    WorkRequest,
 )
 from hypergravity_server.projects import ChosenCheck
 from hypergravity_server.work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
@@ -54,7 +55,8 @@ def record(**more: Any) -> WorkRecord:
 
 
 def facts(state: str = "open", **more: Any) -> Facts:
-    landed = Landed(state=state, lines=more.pop("lines", 40), missing=more.pop("missing", 0))  # type: ignore[arg-type]
+    numbers = {"lines": more.pop("lines", 40), "missing": more.pop("missing", 0), "changed": more.pop("changed", 0)}
+    landed = Landed(state=state, is_complete=more.pop("is_complete", True), **numbers)  # type: ignore[arg-type]
     return Facts(
         **{
             "branch": "hyg/rows", "is_own_folder": True, "target": "main", "files": 4, "added": 52, "removed": 3,
@@ -66,6 +68,14 @@ def facts(state: str = "open", **more: Any) -> Facts:
 def result(check: ChosenCheck, state: str = "passed", **more: Any) -> CheckResult:
     given = {"seconds": 2.5, "ended_at": "2026-12-25T10:00:00Z", "is_counted": "passed" in more or "failed" in more}
     return CheckResult(**{"check": check.id, "name": check.name, "state": state, **given, **more})
+
+
+PUSHED: dict[str, Any] = {"remote": "origin", "commits": 2, "open_files": 0}
+
+
+def requested(**more: Any) -> WorkRecord:
+    known = more.pop("facts", None) or facts(**PUSHED)
+    return record(facts=known, request=WorkRequest(number=214, url="https://github.com/me/plums/pull/214", **more))
 
 
 def told(work: Work) -> tuple[str, str, str, str, list[str]]:
@@ -168,10 +178,50 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
      Now(), ("ready", "committed", words.only_on_this_mac(2), "push", [])),
     ("in main", session(), record(is_copy=True, facts=facts("arrived", lines=55, open_files=0)), Now(),
      ("done", "in_main", words.all_in_main(55, "main"), "clean_up quietly", [])),
+    # Another piece of work wrote both wishes into one line, or somebody went on there.
+    ("in main, and changed there later", session(), record(facts=facts("arrived", lines=17, changed=3, open_files=0)), Now(),
+     ("done", "in_main", words.in_main_and_changed(17, 3, "main"), "", [])),
+    ("in main, and all of it changed later", session(), record(facts=facts("arrived", lines=2, changed=2, open_files=0)), Now(),
+     ("done", "in_main", words.in_main_and_changed(2, 2, "main"), "", [])),
+    # The engine has not looked again since the last step.
+    ("changed one more file", session(), record(facts=facts(results=PASSED), touched=["b.py"]),
+     Now(checks=[TESTS, BUILD], is_looking=True, unseen=1),
+     ("ready", "no_checks", words.changed(5), "land", ["check", "pull_request"])),
+    ("went on after it was merged", session(), record(facts=facts("arrived", open_files=0), touched=["b.py"]),
+     Now(is_looking=True, unseen=2),
+     ("ready", "no_checks", words.changed_without_checks(2), "land", ["choose_checks", "pull_request"])),
     ("in main, not on the server", session(), record(facts=facts("arrived", open_files=0, remote="origin/main", unpushed=1)),
      Now(), ("done", "in_main", words.all_in_main(40, "main"), "", ["push"])),
+    ("merged, and there was no time to look for its lines", session(),
+     record(is_copy=True, facts=facts("unclear", open_files=0, is_complete=False)), Now(),
+     ("done", "in_main", words.merged_and_looks("main"), "", [])),
     ("merged and changed a lot since", session(), record(facts=facts("unclear", open_files=0)), Now(),
      ("done", "in_main", words.merged_but_unclear("main"), "", [])),
+    # Its pull request, once nothing is open on this Mac.
+    ("checks run on GitHub", session(), requested(waits_for="checks"), Now(),
+     ("working", "request_open", words.request_waits_for_checks(214), "open_request quietly", [])),
+    ("somebody looks at it", session(), requested(waits_for="review"), Now(),
+     ("working", "request_open", words.request_waits_for_review(214), "open_request quietly", [])),
+    ("it can be merged", session(), requested(), Now(),
+     ("ready", "request_open", words.request_can_be_merged(214), "open_request", [])),
+    ("it can be merged, and was not checked here", session(), requested(), Now(checks=[TESTS]),
+     ("ready", "request_open", words.request_can_be_merged(214), "open_request", ["check"])),
+    ("a draft", session(), requested(waits_for="draft"), Now(),
+     ("ready", "request_open", words.request_is_draft(214), "open_request", [])),
+    ("changes are asked for", session(), requested(waits_for="changes"), Now(),
+     ("needs_you", "request_open", words.request_needs_changes(214), "open_request", [])),
+    ("it clashes on GitHub", session(), requested(waits_for="clash"), Now(),
+     ("needs_you", "request_open", words.request_clashes(214, "main"), "open_request", [])),
+    ("checks failed on GitHub", session(), requested(failed=2, waits_for="review"), Now(checks=[TESTS]),
+     ("needs_you", "checks_failed", words.request_checks_failed(2, 214), "open_request", ["check"])),
+    ("merged on GitHub", session(), requested(state="merged"), Now(),
+     ("done", "in_main", words.request_was_merged(214), "", [])),
+    ("closed on GitHub", session(), requested(state="closed"), Now(),
+     ("ready", "no_checks", words.changed_without_checks(4), "land", ["choose_checks", "pull_request"])),
+    ("something is new since the request", session(), requested(facts=facts(**PUSHED | {"open_files": 1})), Now(),
+     ("ready", "no_checks", words.changed_without_checks(4), "land", ["choose_checks", "pull_request"])),
+    ("checks failed here", session(), requested(facts=facts(**PUSHED, results=[result(TESTS, "failed")])), Now(checks=[TESTS]),
+     ("needs_you", "checks_failed", words.check_failed("pytest", 0), "fix_checks", ["show_checks"])),
     # What cannot be done is not offered.
     ("not on GitHub", session(), record(facts=facts(takes_requests=False)), Now(),
      ("ready", "no_checks", words.changed_without_checks(4), "land", ["choose_checks"])),
@@ -226,7 +276,7 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
     ("another one failed", session(), record(facts=facts(results=[*PASSED, result(WEB, "failed")])), CHOSEN,
      ("ready", "checked", words.and_no_clash(words.checks_passed(35)), "land", ["pull_request"])),
     ("looks after a run", session(), record(facts=facts(results=PASSED)), Now(checks=[TESTS], is_looking=True),
-     ("ready", "no_checks", words.changed(4), "land", ["choose_checks", "pull_request"])),
+     ("ready", "no_checks", words.changed(4), "land", ["check", "pull_request"])),
     ("failed, only on this Mac", session(),
      record(facts=facts("arrived", branch="main", open_files=0, unpushed=2, remote="origin/main", results=FAILED)), CHOSEN,
      ("needs_you", "checks_failed", words.checks_failed(2, 35), "fix_checks", ["show_checks"])),
@@ -268,6 +318,7 @@ GIVEN: dict[str, list[Any]] = {
     "other": ["Codex"], "page": ["example.com/plums", None], "paths": [["router.ts"], ["router.ts", "b", "c"]],
     "reason": ["The server said no."], "second": [words.PUSHES], "stake": [words.deletes_file("notes.txt")],
     "step": [words.step_of_plan(3, 12)], "task": ["the tests", None], "time": ["12:45 PM"], "title": ["Rate limits"],
+    "pieces": [0, 1, 34], "lost": [0, 2], "ports": [[], [5173], [3000, 5173]], "port": [5173], "cores": [3.0], "gigabytes": [2.4],
     "tool": ["Notebook"], "turns": ["25", ""], "two": ["build"], "what": ["plums", None], "where": ["dist", None],
     # Who can work here, and signing in.
     "app": ["ChatGPT"], "cause": ["Missing optional dependency. " * 3], "maker": ["OpenAI", "Google"], "minutes": [10],
@@ -279,8 +330,21 @@ GIVEN: dict[str, list[Any]] = {
 SPECIAL: dict[str, dict[str, list[Any]]] = {
     "main_changed_same_lines": {"files": GIVEN["paths"]},
     "open_changes_in": {"files": GIVEN["paths"]},
+    "request_checks_failed": {"number": [214]},
+    "in_main_and_changed": {"lines": [17, 12_345], "changed": [3, 17]},
+    "and_in_trash": {"line": [words.all_in_main(12_345, "main")]},
     "not_landed": {"reason": [words.open_changes_in(["router.ts", "b"]), words.IN_THE_MIDDLE, words.said_nothing("npm test")]},
-    "copy_still_has": {"file": ["settings.local.json"]},
+    "copy_in_trash": {"file": ["settings.local.json"]},
+    "stash_on": {"branch": ["main", None]},
+    "with_command": {"command": ["hyg land"]},
+    "and_more": {"command": ["hyg project --all", ""]},
+    "lost_in": {"commit": ["1a2b3c4d"]},
+    "same_lines_as": {"files": ["router.ts, limits.ts"]},
+    "on_ports": {"ports": [[5173], [3000, 5173]]},
+    "names_no_check": {"named": ["router"]},
+    "names_many_checks": {"named": ["router"]},
+    "still_runs_there": {"port": [5173, None]},
+    "ended_but_port_is_used": {"other": ["node"]},
     "fix_clash_message": {"files": [[words.disputed_file("router.ts", "marks", "main")]], "commits": [["Limit the rate"], []]},
 }
 
@@ -290,11 +354,11 @@ def _texts() -> list[tuple[str, str, str]]:
     texts = []
     for name, kind in words.__annotations__.items():
         found = getattr(words, name)
-        texts += [(name, "Sentence", text) for text in found.values()] if name == "ENGINE_SAYS" else [(name, kind, found)]
-    texts = [entry for entry in texts if entry[0] != "DOES"]
+        kind = kind.removeprefix("dict[str, ").removesuffix("]")
+        texts += [(name, kind, text) for text in (found.values() if isinstance(found, dict) else [found])]
     for name, function in vars(words).items():
         kind = getattr(function, "__annotations__", {}).get("return")
-        if name.startswith("_") or kind not in ("Line", "Button", "Note", "Part", "Sentence", "Message"):
+        if name.startswith("_") or kind not in ("Line", "Button", "Note", "Part", "Sentence", "Question", "Message"):
             continue
         wanted = [key for key in function.__annotations__ if key != "return"]
         given = {**GIVEN, **SPECIAL.get(name, {})}
@@ -313,8 +377,8 @@ def test_every_text_fits(name: str, kind: str, text: str) -> None:
         pass  # Is only shown when it fits.
     elif kind in ("Line", "Note"):
         assert len(text) <= 60 and (not text.endswith(".") or name == "failed")
-    elif kind == "Sentence":
-        assert len(text) <= 160 and text.endswith(".")
+    elif kind in ("Sentence", "Question"):
+        assert len(text) <= 160 and text.endswith("." if kind == "Sentence" else "?")
 
 
 def test_the_order_puts_what_needs_a_person_first() -> None:
@@ -475,6 +539,8 @@ def test_what_it_does() -> None:
     command = tool("run_command", '{"command": "cd /x && npm test"}')
     assert doing("running_tool", "", command, None) == words.runs("npm test")
     assert doing("running_tool", "", tool("read_file"), None) == words.reads(None)
+    assert doing("running_tool", "Running write_file...", None, None) == words.writes(None)
+    assert doing("running_tool", "Running npm test...", None, None) == f"{words.DOES['Running']} npm test"
     assert doing("running_tool", "", tool("other", '{"tool": "Notebook"}'), None) == words.uses("Notebook")
     long = doing("running_tool", "", tool("run_command", '{"command": "npm run ' + "very-" * 20 + 'long"}'), plan)
     # What is cut still ends as code, and how far it is stays.

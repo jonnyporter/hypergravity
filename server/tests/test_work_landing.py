@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +12,12 @@ from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
 from hypergravity_server import git_merge, git_work, words
+from hypergravity_server.engine import Engine
 from hypergravity_server.git_run import GitProblem
-from hypergravity_server.models import SessionSummary, Work
+from hypergravity_server.models import LastRun, SessionSummary, Work
+from hypergravity_server.work import Facts
 from hypergravity_server.work_checks import WrittenCheck
+from hypergravity_server.work_keeper import WorkKeeper
 from hypergravity_server.work_steps import StepRefused
 
 
@@ -169,15 +173,72 @@ async def test_main_in_the_middle_of_a_merge(office: Office) -> None:
     assert git(office.repo, "status", "--porcelain") == "" and "Rate limits" not in (office.repo / "a.txt").read_text()
 
 
+async def test_restart_reports_queued_work(office: Office) -> None:
+    session = await office.copy()
+    session.last_run = LastRun(outcome="completed", ended_at=session.updated_at)
+    record = office.keeper.record_of(session.id)
+    assert record is not None
+    record.facts = Facts(files=1, target="main", branch="feature", open_files=1)
+    await office.keeper.save(session.id)
+    # Nothing can run yet. Read exactly what a new helper would see.
+    await office.keeper.lander.start(session, None)
+    await office.keeper.close()
+    office.keeper = WorkKeeper(office.desk.runner, Engine(), office.projects)
+    await office.keeper.start()
+    work = office.keeper.work_for(session)
+    assert work.why == "not_landed" and "interrupted" in work.line and not work.seen
+    assert work.next and work.next.do == "land"
+    await office.keeper.lander.start(session, None)
+    await office.keeper.lander.stop(session.id)
+    assert office.keeper.work_for(session).why == "no_checks"
+
+
+async def test_main_keeps_an_ignored_file(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "repo")
+    copy = Path(await git_work.make_copy(str(repo), "ignore"))
+    for place, line in [(repo, "private notes"), (copy, "new default")]:
+        (place / "build").mkdir()
+        (place / "build" / "notes").write_text(line)
+    git(copy, "add", "-f", "build/notes")
+    git(copy, "commit", "-qm", "Add defaults")
+    before = git(repo, "rev-parse", "main")
+    with pytest.raises(git_merge.InTheWay) as thrown:
+        await git_merge.put_into(str(copy), "main", before)
+    assert thrown.value.files == ["build/notes"]
+    assert (repo / "build" / "notes").read_text() == "private notes"
+    assert git(repo, "rev-parse", "main") == before
+
+
+async def test_commit_between_comparison_and_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path / "repo")
+    copy = Path(await git_work.make_copy(str(repo), "change"))
+    before = git(repo, "rev-parse", "main")
+    put(copy, 3, "checked")
+    git(copy, "commit", "-qam", "Ready")
+    checked = git(copy, "rev-parse", "HEAD")
+    join = git_merge.join
+
+    async def commit_first(folder: str, ours: str, theirs: str, message: str) -> str:
+        put(copy, 5, "unchecked")
+        git(copy, "commit", "-qam", "Later")
+        return await join(folder, ours, theirs, message)
+
+    monkeypatch.setattr(git_merge, "join", commit_first)
+    await git_merge.put_into(str(copy), "main", before)
+    assert git(repo, "rev-parse", "HEAD^2") == checked
+    assert "unchecked" not in (repo / "a.txt").read_text()
+    assert "unchecked" in (copy / "a.txt").read_text()
+
+
 async def test_main_keeps_moving(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
     session = await worker(office)
     real, moves = git_merge.put_into, [2]
 
-    async def someone_is_quicker(root: str, branch: str, tip: str) -> None:
+    async def someone_is_quicker(root: str, branch: str, tip: str, checked: str) -> None:
         if moves[0]:
             moves[0] -= 1
             git(office.repo, "commit", "-q", "--allow-empty", "-m", "Quicker")
-        await real(root, branch, tip)
+        await real(root, branch, tip, checked)
 
     monkeypatch.setattr(git_merge, "put_into", someone_is_quicker)
     assert (await lands(office, session)).why == "in_main"
@@ -249,14 +310,51 @@ async def test_a_file_with_keys_stays_out(office: Office) -> None:
     assert work.line == words.not_landed("main", words.may_hold_secrets(".env")) and commits_on(office.repo) == ["First"]
     # Ignored by Git it does not matter for the merge, but it would be gone with the copy.
     (folder_of(session) / ".gitignore").write_text("build/\n.env\n")
-    assert (await lands(office, session)).why == "in_main"
-    with pytest.raises(StepRefused, match="env"):
-        await office.do(session, "clean_up")
-    assert (folder_of(session) / ".env").exists()
-    # The same file in the project means that nothing would be lost.
-    (office.repo / ".env").write_text("KEY=1\n")
+    line = (await lands(office, session)).line
     await office.do(session, "clean_up")
-    assert not folder_of(session).exists()
+    assert not folder_of(session).exists() and (Path(os.environ["HYPERGRAVITY_TRASH"]) / folder_of(session).name / ".env").exists()
+    work = await office.work(session)
+    assert (work.state, work.why, work.line, work.next) == ("done", "in_main", words.and_in_trash(line), None)
+
+
+async def test_once_in_main_it_stays_there(office: Office) -> None:
+    first, second = await worker(office), await worker(office, "Router", 5)
+    (folder_of(first) / "new.txt").write_text("one\ntwo\nthree\n")
+    assert (await lands(office, first)).line == words.all_in_main(4, "main")
+    # The other session brings both wishes into one line, and a commit takes a line out without saying why.
+    await office.until(second, lambda work: work.why == "clash")
+    git(folder_of(second), "commit", "-qam", "Router")
+    git(folder_of(second), "merge", "-q", "--no-commit", "-X", "ours", "main")
+    put(folder_of(second), 5, "Rate limits and the router")
+    git(folder_of(second), "commit", "-qam", "Bring both together")
+    await office.until(second, lambda work: work.why != "clash")
+    (office.repo / "new.txt").write_text("one\nthree\n")
+    git(office.repo, "commit", "-qam", "wip")
+
+    async def of_first() -> Work:
+        await office.keeper.look(first.id)
+        return await office.settled(first)
+
+    assert (await lands(office, second)).why == "in_main"
+    work = await of_first()
+    assert (work.state, work.why, work.line) == ("done", "in_main", words.in_main_and_changed(4, 2, "main"))
+
+    # Taking it back as a whole is something else.
+    before = git(office.repo, "rev-parse", "HEAD")
+    put(office.repo, 5, "line 5")
+    git(office.repo, "rm", "-q", "new.txt")
+    git(office.repo, "commit", "-qam", 'Revert "Rate limits"')
+    work = await of_first()
+    assert (work.state, work.why) == ("needs_you", "lost") and work.next and work.next.do == "show_lost"
+    git(office.repo, "reset", "-q", "--hard", before)
+    assert (await of_first()).why == "in_main"
+
+    # A history without the merge is put in the place of main.
+    git(office.repo, "reset", "-q", "--hard", git(office.repo, "log", "--format=%H", "--reverse").splitlines()[0])
+    work = await of_first()
+    assert (work.state, work.why, work.line) == ("needs_you", "lost", words.lines_lost(4, "main"))
+    assert work.next and (work.next.do, [step.do for step in work.also]) == ("land", ["show_lost"])
+    assert (await lands(office, first)).line == words.all_in_main(4, "main")
 
 
 async def test_from_a_shared_folder_on_a_branch(office: Office) -> None:
@@ -323,3 +421,15 @@ def test_the_routes(client: TestClient, tmp_path: Path) -> None:
         answer = client.post(f"{place}/{path}", json={})
         assert answer.status_code == 409 and answer.json()["work"]["state"] == "done"
     assert client.delete(f"{place}/land").json()["why"] == "new"
+
+
+async def test_nothing_else_is_said_before_the_clash(office: Office) -> None:
+    session = await worker(office)
+    put(office.repo, 5, "Written by hand")
+    git(office.repo, "commit", "-qam", "By hand")
+    events = office.desk.seen.events
+    events.clear()
+    await office.do(session, "land")
+    await office.heard("clash")
+    said = [event["work"]["why"] for event in events if event["type"] == "work_updated"]
+    assert said[0] == "landing" and said[-1] == "clash" and set(said) == {"landing", "clash"}

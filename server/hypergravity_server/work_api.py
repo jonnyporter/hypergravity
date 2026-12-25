@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from . import words
+from .engine import EngineProblem
 from .git_api import Session
 from .git_run import GitProblem
 from .models import SessionSummary, Work
 from .work_checks import CheckList, CheckProblem, WrittenCheck
 from .work_clashes import ClashPlaces
 from .work_keeper import WorkKeeper
+from .work_projects import PieceInFull, Program, ProjectChange, ProjectPicture, ProjectRow, Stopped, StopRequest
 from .work_steps import StepRefused, StepRequest, WorkSteps
 
 
@@ -36,6 +40,16 @@ class FixRequest(BaseModel):
 class LandRequest(BaseModel):
     # For the commit, if something is open. Otherwise it is the title.
     message: str | None = Field(default=None, max_length=20_000)
+
+
+def _folder(path: Annotated[str, Query(min_length=1, max_length=4096)]) -> str:
+    folder = Path(path).expanduser()
+    if not folder.is_absolute() or not folder.is_dir():
+        raise HTTPException(status_code=404, detail=words.NO_SUCH_FOLDER)
+    return str(folder)
+
+
+ProjectFolder = Annotated[str, Depends(_folder)]
 
 
 async def as_it_is_now(session: SessionSummary, request: Request) -> SessionSummary:
@@ -122,6 +136,37 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     @app.post("/api/sessions/{session_id}/clean-up", dependencies=guards, response_model=Work)
     async def clean_up(session: Session, request: Request) -> Any:
         return await do_step(session, StepRequest(do="clean_up"), request)
+
+    async def tried[T](answer: Coroutine[Any, Any, T]) -> T:
+        try:
+            return await answer
+        except (CheckProblem, EngineProblem, GitProblem) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/projects", dependencies=guards)
+    async def list_projects(request: Request) -> dict[str, list[ProjectRow]]:
+        return {"projects": await request.app.state.work.projects.listed()}
+
+    @app.get("/api/project", dependencies=guards)
+    async def get_project(path: ProjectFolder, request: Request) -> ProjectPicture:
+        """Everything in one of them. With `is_looking` there is more to see in a moment."""
+        return await tried(request.app.state.work.projects.picture(path))
+
+    @app.patch("/api/project", dependencies=guards)
+    async def change_project(path: ProjectFolder, body: ProjectChange, request: Request) -> ProjectPicture:
+        return await tried(request.app.state.work.projects.change(path, body))
+
+    @app.get("/api/project/piece", dependencies=guards)
+    async def get_piece(path: ProjectFolder, id: Annotated[str, Query(max_length=4096)], request: Request) -> PieceInFull:
+        return await tried(request.app.state.work.projects.piece(path, id))
+
+    @app.get("/api/running", dependencies=guards)
+    async def get_running(request: Request) -> dict[str, list[Program]]:
+        return {"programs": await request.app.state.work.projects.running()}
+
+    @app.post("/api/running/stop", dependencies=guards)
+    async def stop_program(body: StopRequest, request: Request) -> Stopped:
+        return await tried(request.app.state.work.projects.stop(body))
 
 
 async def _checks(session: SessionSummary, request: Request) -> CheckAnswer:

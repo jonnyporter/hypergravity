@@ -79,7 +79,7 @@ public actor ProcessDeckService {
         return result
     }
 
-    private nonisolated static func readParentPID(pid: Int32) -> Int32? {
+    nonisolated static func readParentPID(pid: Int32) -> Int32? {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
@@ -127,23 +127,19 @@ public actor ProcessDeckService {
     // MARK: - Sampling
 
     public func sample(workspaces: [Workspace]) async -> [ProcessRow] {
-        async let psTask = runner.run(
-            executable: ToolResolver.shared.psPath,
-            arguments: ["-axww", "-o", "pid=,ppid=,pgid=,uid=,%cpu=,rss=,etime=,args="],
-            environment: ["LC_CTYPE": "en_US.UTF-8", "LC_NUMERIC": "C"],
-            timeoutSeconds: 8
-        )
+        await sample(workspaces: workspaces, patience: 8).rows
+    }
+
+    /// On a Mac that is very busy there can be no answer in time. Then this is not the same as nothing.
+    func sample(workspaces: [Workspace], patience: Double) async -> (rows: [ProcessRow], isComplete: Bool) {
+        async let psTask = processList(patience: patience)
         async let lsofTask = runner.run(
             executable: ToolResolver.shared.lsofPath,
             arguments: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F0pcuftnP"],
-            timeoutSeconds: 8
+            timeoutSeconds: patience
         )
 
-        guard let psRes = try? await psTask, psRes.succeeded else {
-            return []
-        }
-
-        let parsedPS = Self.parsePSOutput(psRes.stdoutString)
+        guard let parsedPS = await psTask else { return ([], false) }
         let lsofRes = try? await lsofTask
         let listenersByPID = (lsofRes != nil) ? Self.parseLSOFListeners(lsofRes!.stdout) : [:]
 
@@ -250,7 +246,7 @@ public actor ProcessDeckService {
             ))
         }
 
-        return rows.sorted { lhs, rhs in
+        let sorted = rows.sorted { lhs, rhs in
             if lhs.ports.isEmpty != rhs.ports.isEmpty {
                 return !lhs.ports.isEmpty
             }
@@ -262,6 +258,36 @@ public actor ProcessDeckService {
             }
             return lhs.key.pid < rhs.key.pid
         }
+        return (sorted, lsofRes != nil)
+    }
+
+    private func processList(patience: Double = 8) async -> [ParsedPSRow]? {
+        let found = try? await runner.run(
+            executable: ToolResolver.shared.psPath,
+            arguments: ["-axww", "-o", "pid=,ppid=,pgid=,uid=,%cpu=,rss=,etime=,args="],
+            environment: ["LC_CTYPE": "en_US.UTF-8", "LC_NUMERIC": "C"],
+            timeoutSeconds: patience
+        )
+        return found.flatMap { $0.succeeded ? Self.parsePSOutput($0.stdoutString) : nil }
+    }
+
+    /// Everything that comes from this process, the nearest first.
+    func descendants(of pid: Int32) async -> [Int32] {
+        let children = Dictionary(grouping: await processList() ?? [], by: \.ppid)
+        var found: [Int32] = [], next = [pid]
+        while !next.isEmpty {
+            next = next.flatMap { children[$0]?.map(\.pid) ?? [] }.filter { !found.contains($0) && $0 != pid }
+            found += next
+        }
+        return found
+    }
+
+    /// Every port that is open right now.
+    func listeners() async -> [ListeningPort] {
+        let found = try? await runner.run(
+            executable: ToolResolver.shared.lsofPath, arguments: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F0pcuftnP"], timeoutSeconds: 6
+        )
+        return found.map { Self.parseLSOFListeners($0.stdout).values.flatMap(\.self) } ?? []
     }
 
     private func fetchWorkingDirectories(pids: [Int32]) async -> [Int32: String] {

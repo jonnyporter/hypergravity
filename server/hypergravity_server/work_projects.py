@@ -1,0 +1,451 @@
+"""A whole project: what is on its way into main, what runs there, and what a person has chosen for it.
+
+To look at everything in a large repository takes up to a minute. Nobody waits for that: what was
+seen the last time is shown and said to be looked at, and whoever wants the rest asks again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel, Field
+
+from . import words
+from .db import utc_now
+from .engine import Engine, EngineProblem
+from .git_run import ask
+from .git_work import project_of, takes_pull_requests
+from .models import NEW_SESSION_TITLE
+from .projects import Projects
+from .work_checks import CheckProblem, ListedCheck, WrittenCheck
+
+if TYPE_CHECKING:
+    from .agent import AgentRunner
+    from .work_keeper import WorkKeeper
+
+# How long an answer waits for a new look at the project.
+_WAIT = 2.5
+# After a new commit, a new branch or a change in a file of a session it is looked at again, but in
+# a large project not all the time. Without any of these after half a minute.
+_PAUSE_TIMES = 2.0
+_PAUSE, _LONG_PAUSE_TIMES = 30.0, 6.0
+_LOOK_LIMIT = 60
+
+
+class ProjectRow(BaseModel):
+    """A folder with sessions, and how many of them are in each state."""
+
+    path: str
+    name: str
+    needs_you: int = 0
+    ready: int = 0
+    working: int = 0
+    done: int = 0
+    updated_at: str = ""
+
+
+class Commit(BaseModel):
+    commit: str
+    title: str
+    author: str
+    at: str
+    added: int | None = None
+    removed: int | None = None
+
+
+class PieceClash(BaseModel):
+    piece: str
+    title: str
+    files: list[str]
+
+
+class Piece(BaseModel):
+    """One piece of work on its way into main."""
+
+    id: str
+    kind: Literal["branch", "folder", "stash", "saved", "dropped", "direct"]
+    title: str
+    note: str
+    stage: Literal["lost", "committed", "working", "unclear", "landed"]
+    # Nobody works on it, for example a stash, or a copy whose work is in main.
+    lies_around: bool
+    # The session that it is the work of.
+    session: str | None = None
+    agent: str | None = None
+    branch: str | None = None
+    folder: str | None = None
+    # Another piece changes the same lines.
+    clash: PieceClash | None = None
+    commits: int = 0
+    open_files: int = 0
+    lost_lines: int = 0
+    landed_at: str | None = None
+    tip: str | None = None
+    is_complete: bool = True
+
+
+class LostLines(BaseModel):
+    path: str
+    line: int | None = None
+    lines: list[str]
+    # How many more there are in the same place.
+    more_lines: int = 0
+    # The work deleted these lines, and they are there again.
+    is_back: bool = False
+    lost_in: Commit | None = None
+
+
+class PieceInFull(BaseModel):
+    id: str
+    state: Literal["nothing", "open", "arrived", "lost", "unclear"]
+    branch: str | None = None
+    folder: str | None = None
+    # The newest first.
+    commits: list[Commit]
+    lost: list[LostLines]
+    landed_by: Commit | None = None
+    # Files that clash with main. `None` when nobody could try.
+    clash: list[str] | None = None
+    files: int | None = None
+    added: int | None = None
+    removed: int | None = None
+    open_files: int | None = None
+    behind: int | None = None
+    is_complete: bool = True
+
+
+class Program(BaseModel):
+    """Something that runs in a folder of a project, with everything that it started."""
+
+    pid: int
+    # Goes with `pid`, since numbers are given again.
+    started_at: str
+    seconds: int
+    name: str
+    command: str
+    folder: str
+    project: str
+    # The session in whose copy it runs.
+    session: str | None = None
+    ports: list[int]
+    # Percent of one core, and bytes.
+    cpu: float
+    memory: int
+    is_agent: bool
+    is_left_over: bool
+    runs_away: bool
+    note: str | None = None
+
+
+class StopRequest(BaseModel):
+    pid: int
+    started_at: str = Field(max_length=40)
+    force: bool = False
+
+
+class Stopped(BaseModel):
+    has_ended: bool
+    line: str
+
+
+class ProjectChange(BaseModel):
+    # These count from now on, and no others. The same as `trust` in a session.
+    checks: list[str | WrittenCheck] | None = Field(default=None, max_length=50)
+    checks_by_itself: bool | None = None
+    lands_by: Literal["merge", "pull_request"] | None = None
+    # Commands that are to be asked about again.
+    no_longer_allowed: list[str] | None = Field(default=None, max_length=1000)
+
+
+class ProjectPicture(BaseModel):
+    path: str
+    name: str
+    has_git: bool
+    # Where all the work goes, usually main.
+    target: str | None = None
+    headline: str
+    detail: str | None = None
+    # What is lost comes first, then what is on its way, then what arrived, the newest first.
+    pieces: list[Piece] = Field(default_factory=list)
+    # Older ones that arrived and are not listed.
+    more_landed: int = 0
+    last_merge: Commit | None = None
+    # It is looked at right now, so there will be more in a moment.
+    is_looking: bool = False
+    looked_at: str | None = None
+    # Not everything could be compared in time.
+    is_complete: bool = True
+    programs: list[Program] = Field(default_factory=list)
+    checks: list[ListedCheck] = Field(default_factory=list)
+    checks_by_itself: bool = True
+    lands_by: Literal["merge", "pull_request"] = "merge"
+    # Whether pull requests can be made here.
+    takes_requests: bool = False
+    always_allowed: list[str] = Field(default_factory=list)
+
+
+@dataclass
+class _Seen:
+    """What the engine said about a project the last time."""
+
+    answer: dict[str, Any] | None = None
+    problem: str | None = None
+    mark: tuple[Any, ...] = ()
+    at: str | None = None
+    ended: float = float("-inf")
+    took: float = 0.0
+    look: asyncio.Task[None] | None = None
+
+    @property
+    def is_looking(self) -> bool:
+        return self.look is not None and not self.look.done()
+
+
+class WorkProjects:
+    def __init__(self, agent: AgentRunner, engine: Engine, projects: Projects, keeper: WorkKeeper) -> None:
+        self._agent = agent
+        self._engine = engine
+        self._chosen = projects
+        self._keeper = keeper
+        self._seen: dict[str, _Seen] = {}
+        self._one_at_a_time = asyncio.Lock()
+
+    async def listed(self) -> list[ProjectRow]:
+        """Those with something for a person first, then the one that was used last."""
+        rows: dict[str, ProjectRow] = {}
+        for session in await self._agent.db.list_sessions():
+            path = self._keeper.project_of(session)
+            row = rows.setdefault(path, ProjectRow(path=path, name=Path(path).name))
+            state = self._keeper.work_for(self._agent.with_status(session)).state
+            setattr(row, state, getattr(row, state) + 1)
+            row.updated_at = max(row.updated_at, session.updated_at)
+        newest = sorted(rows.values(), key=lambda row: row.updated_at, reverse=True)
+        return sorted(newest, key=lambda row: (not row.needs_you, not row.ready, not row.working))
+
+    async def picture(self, path: str, *, wait: float = _WAIT) -> ProjectPicture:
+        root = await project_of(path)
+        seen, chosen = self._seen.setdefault(root, _Seen()), self._chosen.of(root)
+        has_git, tip = await asyncio.gather(
+            ask(root, "rev-parse", "--git-dir"), ask(root, "rev-parse", "--verify", "-q", "HEAD")
+        )
+        if tip and self._engine.is_there:
+            await self._look_if_needed(root, seen, wait)
+        programs, checks, takes_requests = await asyncio.gather(
+            self.running([root]), self._checks(root), takes_pull_requests(root)
+        )
+        picture = ProjectPicture(
+            path=root, name=Path(root).name, has_git=has_git is not None, headline=words.NO_GIT_HERE, programs=programs,
+            checks=checks, checks_by_itself=chosen.checks_by_itself, lands_by=chosen.lands_by,
+            takes_requests=takes_requests, always_allowed=chosen.always_allowed,
+        )  # fmt: skip
+        if has_git is None:
+            return picture
+        if not tip or not self._engine.is_there:
+            picture.headline = words.NOTHING_COMMITTED_HERE if not tip else words.LOOKS_AT_NOTHING
+            return picture
+        picture.is_looking, picture.looked_at = seen.is_looking, seen.at
+        if seen.answer is None:
+            picture.headline, picture.detail = words.LOOKS_AT_PROJECT, None if seen.is_looking else seen.problem
+            return picture
+        answer = seen.answer
+        picture.target, picture.more_landed = answer["target"], answer["more_landed"]
+        picture.is_complete = answer["is_complete"]
+        picture.last_merge = Commit(**answer["last_merge"]) if answer.get("last_merge") else None
+        picture.pieces = self._pieces(root, answer)
+        lost = sum(piece.stage == "lost" for piece in picture.pieces)
+        open_ones = sum(piece.stage in ("lost", "committed", "working") and not piece.lies_around for piece in picture.pieces)
+        if open_ones or lost:
+            picture.headline = words.on_their_way(max(open_ones, lost), lost, picture.target)
+        else:
+            picture.headline = words.everything_is_in(picture.target)
+        picture.detail = words.arrived_this_week(answer["landed_this_week"], picture.target)
+        return picture
+
+    async def piece(self, path: str, id: str) -> PieceInFull:
+        root = await project_of(path)
+        return PieceInFull(**await self._engine.ask("piece", path=root, piece=id, target=self._target_of(root), limit=90))
+
+    async def change(self, path: str, wanted: ProjectChange) -> ProjectPicture:
+        root = await project_of(path)
+        if wanted.checks is not None:
+            await self._keeper.checker.choose_in(root, root, wanted.checks)
+        values: dict[str, Any] = wanted.model_dump(include={"checks_by_itself", "lands_by"}, exclude_none=True)
+        if wanted.no_longer_allowed:
+            allowed = self._chosen.of(root).always_allowed
+            values["always_allowed"] = [command for command in allowed if command not in wanted.no_longer_allowed]
+        if values:
+            await self._chosen.change(root, **values)
+            self._keeper.tell_project(root)
+        return await self.picture(path, wait=0)
+
+    # What runs
+
+    async def running(self, projects: list[str] | None = None) -> list[Program]:
+        """In these projects, or in all that have sessions. Without the agents of the sessions, since
+        those say themselves that they work."""
+        folders = await self._folders(projects)
+        if not folders or not self._engine.is_there:
+            return []
+        try:
+            answer = await self._engine.ask("running", paths=list(folders), limit=20)
+        except EngineProblem:
+            return []
+        found = []
+        for entry in answer["programs"]:
+            project, session = folders[entry["folder"]]
+            note = words.LEFT_OVER if entry["is_left_over"] else None
+            if note is None and entry["runs_away"]:
+                note = words.uses_much(round(entry["cpu"] / 100, 1), round(entry["memory"] / 1024**3, 1))
+            found.append(Program(**entry, project=project, session=session, note=note))
+        return found
+
+    async def stop(self, wanted: StopRequest) -> Stopped:
+        folders = await self._folders(None)
+        try:
+            answer = await self._engine.ask("stop", paths=list(folders), limit=30, **wanted.model_dump())
+        except EngineProblem as exc:
+            if exc.why == "not_running":
+                return Stopped(has_ended=True, line=words.HAD_ENDED)
+            raise
+        if not answer["has_ended"]:
+            return Stopped(has_ended=False, line=words.does_not_end(answer["name"]))
+        taken = [port for port in answer["ports"] if not port["is_free"]]
+        if taken:
+            line = words.ended_but_port_is_used(answer["name"], taken[0]["port"], taken[0].get("held_by") or "")
+        else:
+            line = words.has_ended(answer["name"], [port["port"] for port in answer["ports"]])
+        return Stopped(has_ended=True, line=line)
+
+    async def _folders(self, projects: list[str] | None) -> dict[str, tuple[str, str | None]]:
+        """Every folder of the projects, with its project and the session that has it as its copy."""
+        found: dict[str, tuple[str, str | None]] = {path: (path, None) for path in projects or ()}
+        for session in await self._agent.db.list_sessions():
+            project = self._keeper.project_of(session)
+            if projects is None or project in projects:
+                found.setdefault(project, (project, None))
+                if session.is_in_copy:
+                    found[session.workspace_path] = (project, session.id)
+        for project, seen in self._seen.items():
+            for piece in (seen.answer or {}).get("pieces", ()) if project in found else ():
+                if folder := piece.get("folder"):
+                    found.setdefault(folder, (project, None))
+        # Everything that a person has open runs somewhere below the home folder.
+        home = Path.home()
+        return {folder: whose for folder, whose in found.items() if not home.is_relative_to(folder)}
+
+    # What is on its way
+
+    async def _look_if_needed(self, root: str, seen: _Seen, wait: float) -> None:
+        if not seen.is_looking:
+            age = time.monotonic() - seen.ended
+            is_old = age > max(_PAUSE, seen.took * _LONG_PAUSE_TIMES)
+            if is_old or (age > seen.took * _PAUSE_TIMES and await self._mark(root) != seen.mark):
+                seen.look = self._keeper.in_background(self._look(root, seen))
+        if seen.look is not None and wait:
+            await asyncio.wait([seen.look], timeout=wait)
+
+    async def _look(self, root: str, seen: _Seen) -> None:
+        async with self._one_at_a_time:
+            began, seen.mark = time.monotonic(), await self._mark(root)
+            try:
+                seen.answer = await self._engine.ask(
+                    "project", path=root, target=self._target_of(root), seconds=_LOOK_LIMIT, limit=_LOOK_LIMIT * 2
+                )
+                seen.problem = None
+            except EngineProblem as exc:
+                seen.problem = str(exc)
+            seen.ended, seen.at = time.monotonic(), utc_now()
+            seen.took = seen.ended - began
+
+    async def _mark(self, root: str) -> tuple[Any, ...]:
+        """Is another one after a commit, a new branch, a stash, or a change in the files of a session."""
+        refs, folders = await asyncio.gather(
+            ask(root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/stash"),
+            ask(root, "worktree", "list", "--porcelain"),
+        )
+        trees = [(id, record.facts.tree) for id, record in self._keeper.records_in(root).items() if record.facts]
+        return refs, folders, tuple(trees)
+
+    def _target_of(self, root: str) -> str | None:
+        """Where the copies of most sessions go. Otherwise the engine finds the usual one."""
+        targets = Counter(record.target for record in self._keeper.records_in(root).values() if record.target)
+        return targets.most_common(1)[0][0] if targets else None
+
+    def _pieces(self, root: str, answer: dict[str, Any]) -> list[Piece]:
+        sessions = self._sessions_of(root)
+        titles: dict[str, str] = {}
+        pieces = []
+        for entry in answer["pieces"]:
+            session = sessions.get(entry.get("folder") or "") or sessions.get(entry.get("branch") or "")
+            title = self._keeper.live(session).title if session else ""
+            if not title or title == NEW_SESSION_TITLE:
+                title = entry.get("title") or _title(entry, answer["target"])
+            titles[entry["id"]] = title
+            is_over = entry["stage"] == "landed" and entry["id"].startswith(("worktree:", "branch:")) and entry.get("folder") != root
+            lies_around = is_over or entry["kind"] in ("stash", "saved", "dropped")
+            known = {key: value for key, value in entry.items() if key in Piece.model_fields and key not in ("title", "clash")}
+            pieces.append(Piece(**known, title=title, note=_note(entry), lies_around=lies_around, session=session))
+        for piece, entry in zip(pieces, answer["pieces"], strict=True):
+            if (clash := entry.get("clash")) and clash["piece"] in titles:
+                piece.clash = PieceClash(piece=clash["piece"], title=titles[clash["piece"]], files=clash["files"])
+        return pieces
+
+    def _sessions_of(self, root: str) -> dict[str, str]:
+        """By the folder and by the branch that nobody else works in."""
+        found: dict[str, str] = {}
+        together = []
+        for id, record in self._keeper.records_in(root).items():
+            if record.is_copy:
+                found[record.root or os.path.realpath(record.folder)] = id
+            elif record.touched and not record.is_in_main:
+                together.append(id)
+            # Its copy is gone, and the merge still has the name of the branch.
+            if record.facts is not None and record.facts.branch not in (None, record.facts.target) and not record.touched:
+                found.setdefault(record.facts.branch or "", id)
+        if len(together) == 1:
+            found[root] = together[0]
+        return found
+
+    async def _checks(self, root: str) -> list[ListedCheck]:
+        try:
+            return (await self._keeper.checker.listed_in(root, root)).checks
+        except CheckProblem:
+            return [ListedCheck(**check.model_dump(), is_chosen=True) for check in self._chosen.of(root).checks]
+
+
+def _title(piece: dict[str, Any], target: str) -> str:
+    """For a piece that has no name of its own."""
+    branch = piece.get("branch")
+    match piece["kind"]:
+        case "stash":
+            return words.stash_on(branch)
+        case "saved":
+            return words.SAVED_STATE
+        case "dropped":
+            return words.WITHOUT_BRANCH
+        case "direct":
+            return words.commits_on(branch or target)
+    if branch is None:
+        return words.changes_in(Path(piece.get("folder") or "").name)
+    return words.changes_on(branch)
+
+
+def _note(piece: dict[str, Any]) -> str:
+    if not piece["is_complete"] and piece["stage"] == "landed":
+        return words.NOT_COMPARED
+    match piece["stage"]:
+        case "lost":
+            return words.piece_is_lost(piece["lost_lines"], piece["lost_files"])
+        case "committed":
+            return words.piece_is_committed(max(1, piece["commits"]), piece["open_files"])
+        case "working":
+            return words.ONLY_IN_STASH if piece["kind"] == "stash" else words.piece_is_open(max(1, piece["open_files"]))
+        case "unclear":
+            return words.PIECE_IS_UNCLEAR
+    return words.PIECE_CHANGED_LATER if piece["changed_later"] else words.PIECE_ARRIVED

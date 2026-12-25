@@ -121,6 +121,14 @@ class ToolCallItem(BaseModel):
     question_id: str | None = None
 
 
+class Asked(BaseModel):
+    """What a button asked the agent for. Its message is a long one that nobody has typed."""
+
+    do: Literal["fix_checks", "fix_clash", "go_on"]
+    # Only for `fix_clash`: the branch that changed the same lines.
+    branch: str | None = None
+
+
 class ChatMessage(BaseModel):
     id: str
     session_id: str
@@ -133,6 +141,8 @@ class ChatMessage(BaseModel):
     # The mode that a message of a person was sent in.
     agent_mode: AgentMode | None = None
     created_at: str
+    # `None` for what somebody typed.
+    asked: Asked | None = None
 
 
 class ApprovalRequest(BaseModel):
@@ -265,6 +275,8 @@ class WorkMain(BaseModel):
     behind: int = 0
     lines: int = 0
     missing: int = 0
+    # Lines that arrived and were changed there by something later.
+    changed: int = 0
     at: str | None = None
     piece: str | None = None
 
@@ -284,7 +296,9 @@ class WorkRequest(BaseModel):
     state: Literal["open", "merged", "closed"] = "open"
     # Checks that failed there.
     failed: int = 0
-    waits_for: Literal["checks", "review", "changes"] | None = None
+    # Checks or a review: others are at work. Changes, a clash or a draft: a person has to do something. Without any of
+    # them it can be merged.
+    waits_for: Literal["checks", "review", "changes", "clash", "draft"] | None = None
 
 
 class WorkLanding(BaseModel):

@@ -16,7 +16,8 @@ public struct PieceDetail: Sendable {
 extension LandedWorkService {
     /// The id is the one a report gives its sources. "range:<start>..<tip>" and "commit:<commit>" work as well, for work that no report names.
     public func piece(
-        _ id: String, workspace: Workspace, target: String? = nil, timeLimitSeconds: Double = 60, open: (Worktree) async throws -> FolderReading
+        _ id: String, workspace: Workspace, target: String? = nil, timeLimitSeconds: Double = 60,
+        open: @Sendable (Worktree) async throws -> FolderReading
     ) async throws -> PieceDetail {
         let parts = id.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, let main = workspace.worktrees.first(where: \.isMain) ?? workspace.worktrees.first else { throw DeckelError.invalidPath(id) }
@@ -39,7 +40,9 @@ extension LandedWorkService {
         let anywhere = FolderReading(worktree: main)
         switch kind {
         case "worktree":
-            guard let known = workspace.worktrees.first(where: { $0.id == name }) else { throw DeckelError.invalidPath(name) }
+            // The same folder can have two names, for example /var and /private/var.
+            func plain(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+            guard let known = workspace.worktrees.first(where: { $0.id == name || plain($0.rootPath) == plain(name) }) else { throw DeckelError.invalidPath(name) }
             let folder = try await open(known)
             return try await detail(of: folder, range: WorkRange(), kind: .worktree, name: folder.worktree.displayBranch)
         case "branch":
@@ -82,7 +85,7 @@ extension LandedWorkService {
                 let (source, findings) = try await survey.losses(in: survey.recentMainline(), run: run, known: [])
                 guard let source else { throw DeckelError.invalidPath(id) }
                 var arrival = Arrival(state: findings.contains { $0.status == .missing } ? .lost : .unclear, findings: findings)
-                arrival.missing = findings.filter { $0.status == .missing }.reduce(0) { $0 + max(1, $1.lines.count(where: \.isMissing)) }
+                arrival.missing = findings.filter { $0.status == .missing }.reduce(0) { $0 + max(1, $1.count) }
                 arrival.lostIn = findings.first { $0.status == .missing }?.laterCommit
                 return PieceDetail(source: source, arrival: arrival)
             }
@@ -100,7 +103,7 @@ extension LandedWorkService {
                 survey.finding($1, source: work.source, place: work.place, number: $0)
             })
             let lost = changes.filter { $0.status == .missing }
-            arrival.missing = lost.reduce(0) { $0 + max(1, $1.lines.count(where: \.isMissing)) }
+            arrival.missing = lost.reduce(0) { $0 + max(1, $1.count) }
             arrival.lostIn = lost.first { $0.later != nil }?.later?.summary
             arrival.state = !lost.isEmpty ? .lost : changes.contains { $0.status.isOutstanding } ? .open
                 : changes.contains { $0.status == .unclear } ? .unclear : .arrived

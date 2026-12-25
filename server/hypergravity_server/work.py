@@ -27,6 +27,7 @@ from .models import (
     WorkLanding,
     WorkLimit,
     WorkMain,
+    WorkRequest,
     WorkState,
     WorkStep,
 )
@@ -40,6 +41,7 @@ class Landed(BaseModel):
     state: Literal["nothing", "open", "arrived", "lost", "unclear"] = "nothing"
     lines: int = 0
     missing: int = 0
+    changed: int = 0
     at: str | None = None
     is_complete: bool = True
 
@@ -106,6 +108,12 @@ class Facts(BaseModel):
     def is_in_main(self) -> bool:
         return self.landed.state == "arrived" and not self.open_files
 
+    @property
+    def is_pushed(self) -> bool:
+        """All of it is on the server, on a branch of its own."""
+        is_there = self.remote is not None and self.commits > 0 and not self.unpushed and not self.open_files
+        return is_there and self.branch is not None and not self.is_on_target
+
 
 class OtherWork(BaseModel):
     """Another session of the project that has changed the same files and is not in main yet."""
@@ -137,7 +145,17 @@ class WorkRecord(BaseModel):
     limit: Limit | None = None
     # Why it did not get into main the last time, in words.
     not_landed: str | None = None
+    # Written before it joins the queue. Only a known outcome clears it.
+    landing_pending: bool = False
     others: list[OtherWork] = Field(default_factory=list)
+    # What GitHub said the last time.
+    request: WorkRequest | None = None
+    # The files were noted before the last message.
+    can_go_back: bool = True
+    # The commit of this work whose lines were all found in main.
+    proven: str | None = None
+    # Its copy was taken away, and is in the Trash because of files that were only there.
+    in_trash: bool = False
     # Files in which the agent had to bring two changes together. Both sides must not be left in them.
     sorted_out: list[str] = Field(default_factory=list)
 
@@ -176,8 +194,9 @@ class Now:
     """What is only true at this moment, and not kept."""
 
     has_engine: bool = True
-    # The folder was changed since the engine has looked at it.
+    # The folder was changed since the engine has looked at it, and so many files are new in it.
     is_looking: bool = False
+    unseen: int = 0
     # What it does, from the last status and the last step that has not ended.
     detail: str | None = None
     step: ToolCallItem | None = None
@@ -228,11 +247,14 @@ _RUN_CHECKS = WorkStep(do="check", title=words.RUN_CHECKS)
 _FIX_CHECKS = WorkStep(do="fix_checks", title=words.FIX_CHECKS)
 _SHOW_CHECKS = OtherStep(do="show_checks", title=words.SHOW_CHECKS)
 _PULL_REQUEST = OtherStep(do="pull_request", title=words.PULL_REQUEST)
+_OPEN_REQUEST = WorkStep(do="open_request", title=words.OPEN_REQUEST)
 
 
 def work_of(session: SessionSummary, record: WorkRecord | None, now: Now) -> Work:
     # Without a record nothing is known about which changes are its own, so none are claimed.
     known = record or WorkRecord()
+    if now.unseen and known.facts is not None:
+        known = known.model_copy(update={"facts": _with_unseen(known.facts, now.unseen)})
     work = _case(session, known, now, is_from_before=record is None)
     work.order = order_of(work.state, work.why, session.updated_at)
     work.seen = known.seen
@@ -282,7 +304,8 @@ def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_befo
     if outcome == "stopped":
         if record.run_files:
             line = words.you_stopped_it(record.run_files, step_of_plan(session.plan_steps))
-            return Work(state="needs_you", why="stopped", line=line, next=_GO_ON, also=[_GO_BACK], **facts)
+            also = [_GO_BACK] if record.can_go_back else []
+            return Work(state="needs_you", why="stopped", line=line, next=_GO_ON, also=also, **facts)
         if work := _own_work(session, record, now, facts):
             return work
         line = words.YOU_STOPPED_IT if is_from_before else words.YOU_STOPPED_IT_EARLY
@@ -292,6 +315,15 @@ def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_befo
     if record.seen:
         return Work(state="done", why="answered", line=words.ANSWERED)
     return Work(state="ready", why="answered", line=words.ANSWERED_UNREAD)
+
+
+def _with_unseen(facts: Facts, files: int) -> Facts:
+    """What the last look has seen, with the files that were changed after it."""
+    if _has_arrived(facts):
+        # That was the work before.
+        return facts.model_copy(update={"files": files, "open_files": files, "landed": Landed(state="open"), "results": []})
+    both = {"files": facts.files + files, "open_files": facts.open_files + files}
+    return facts.model_copy(update={**both, "results": []})
 
 
 def _quiet(step: WorkStep) -> WorkStep:
@@ -346,6 +378,7 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
     kinds = {other.kind for other in others}
     states: dict[str, Any] = {"nothing": "open", "arrived": "in_main" if record.is_in_main else "open"}
     return {
+        "request": record.request,
         "changes": WorkChanges(
             files=facts.files, added=facts.added, removed=facts.removed, open_files=facts.open_files,
             commits=facts.commits, left_out=facts.left_out,
@@ -356,9 +389,9 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
             others=others,
         ),
         "main": WorkMain(
-            state="looking" if now.is_looking else states.get(facts.landed.state, facts.landed.state),
+            state="looking" if now.is_looking or not facts.landed.is_complete else states.get(facts.landed.state, facts.landed.state),
             branch=facts.target, ahead=facts.ahead, behind=facts.behind, lines=facts.landed.lines,
-            missing=facts.landed.missing, at=facts.landed.at, piece=_piece(record, facts),
+            missing=facts.landed.missing, changed=facts.landed.changed, at=facts.landed.at, piece=_piece(record, facts),
         ),
     }  # fmt: skip
 
@@ -430,6 +463,11 @@ def _landing(landing: WorkLanding, now: Now, facts: dict[str, Any]) -> Work:
 
 
 def _not_landed(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
+    if record.landing_pending:
+        return Work(
+            state="needs_you", why="not_landed", line=words.LANDING_INTERRUPTED,
+            next=WorkStep(do="land", title=words.TRY_AGAIN), **facts,
+        )
     known = record.facts
     if record.not_landed is None or known is None or "main" not in facts or _has_arrived(known) or known.clash:
         return None
@@ -489,10 +527,12 @@ def _lost(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
     known = record.facts
     if known is None or known.landed.state != "lost" or "main" not in facts:
         return None
-    return Work(
-        state="needs_you", why="lost", line=words.lines_lost(known.landed.missing, known.target or "main"),
-        next=WorkStep(do="show_lost", title=words.SHOW_LOST), **facts,
-    )  # fmt: skip
+    branch, step = known.target or "main", WorkStep(do="show_lost", title=words.SHOW_LOST)
+    line, also = words.lines_lost(known.landed.missing, branch), []
+    if known.tip == record.proven and known.ahead:
+        # The history of main was replaced by one without this work, so the same merge can be made again.
+        step, also = WorkStep(do="land", title=words.merge_into(branch)), [_beside(step)]
+    return Work(state="needs_you", why="lost", line=line, next=step, also=also, **facts)
 
 
 def _clash_with_main(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
@@ -551,7 +591,7 @@ def _own_work(session: SessionSummary, record: WorkRecord, now: Now, given: dict
     return Work(
         state="done" if record.seen else "ready", why="changed",
         line=words.changed_in_folder(files, folder_name(session)),
-        next=_quiet(_SHOW_CHANGES) if record.seen else _SHOW_CHANGES, also=[_GO_BACK], **given,
+        next=_quiet(_SHOW_CHANGES) if record.seen else _SHOW_CHANGES, also=[_GO_BACK] if record.can_go_back else [], **given,
     )  # fmt: skip
 
 
@@ -565,14 +605,26 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
                 state="ready", why="committed", line=words.only_on_this_mac(facts.unpushed),
                 next=WorkStep(do="push", title=words.PUSH), also=[_beside(_RUN_CHECKS)] if is_open else [], **given,
             )  # fmt: skip
-        is_unclear = facts.landed.state == "unclear"
+        landed = facts.landed
+        if not landed.is_complete:
+            return Work(state="done", why="in_main", line=words.merged_and_looks(branch), **given)
+        if landed.state == "unclear":
+            line = words.merged_but_unclear(branch)
+        elif landed.changed and landed.lines:
+            line = words.in_main_and_changed(landed.lines, min(landed.changed, landed.lines), branch)
+        else:
+            line = words.all_in_main(landed.lines, branch)
+        if record.in_trash and len(both := words.and_in_trash(line)) <= LONGEST:
+            line = both
         push = OtherStep(do="push", title=words.push_branch(branch))
         return Work(
-            state="done", why="in_main",
-            line=words.merged_but_unclear(branch) if is_unclear else words.all_in_main(facts.landed.lines, branch),
+            state="done", why="in_main", line=line,
             next=WorkStep(do="clean_up", title=words.REMOVE_COPY, quiet=True) if record.is_copy else None,
             also=[push] if facts.remote and facts.unpushed else [], **given,
         )  # fmt: skip
+
+    if record.request is not None and record.request.state != "closed" and facts.is_pushed:
+        return _requested(record.request, branch, [_beside(_RUN_CHECKS)] if is_open else [], given)
 
     others: list[OtherStep] = []
     clash = None
@@ -580,7 +632,7 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
         land = WorkStep(do="commit", title=words.COMMIT)
     else:
         clash = next((other for other in now.others if other.kind == "lines"), None)
-        note = words.other_takes_it_in(clash.title) if clash else None
+        note = words.OTHER_TAKES_IT_IN if clash else None
         if note is None and facts.behind:
             note = words.takes_in_first(facts.behind, branch)
         land = WorkStep(do="land", title=words.merge_into(branch), note=note)
@@ -602,8 +654,30 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
             state="ready", why="unchecked", line=line, next=_RUN_CHECKS, also=[_beside(land), *others], **given
         )
     # None are chosen, or it is not known yet what they said.
-    line = words.changed_without_checks(facts.files) if checks.state == "none" else words.changed(facts.files)
-    return Work(state="ready", why="no_checks", line=line, next=land, also=[_CHOOSE_CHECKS, *others], **given)
+    if checks.state == "none":
+        line, first = words.changed_without_checks(facts.files), _CHOOSE_CHECKS
+    else:
+        line, first = words.changed(facts.files), _beside(_RUN_CHECKS)
+    return Work(state="ready", why="no_checks", line=line, next=land, also=[first, *others], **given)
+
+
+def _requested(request: WorkRequest, branch: str, also: list[OtherStep], given: dict[str, Any]) -> Work:
+    """Everything is on GitHub, so what is said there counts."""
+    number = request.number
+    if request.state == "merged":
+        return Work(state="done", why="in_main", line=words.request_was_merged(number), **given)
+    if request.failed:
+        line = words.request_checks_failed(request.failed, number)
+        return Work(state="needs_you", why="checks_failed", line=line, next=_OPEN_REQUEST, also=also, **given)
+    match request.waits_for:
+        case "checks" | "review":
+            say = words.request_waits_for_checks if request.waits_for == "checks" else words.request_waits_for_review
+            return Work(state="working", why="request_open", line=say(number), next=_quiet(_OPEN_REQUEST), also=also, **given)
+        case "changes" | "clash":
+            line = words.request_needs_changes(number) if request.waits_for == "changes" else words.request_clashes(number, branch)
+            return Work(state="needs_you", why="request_open", line=line, next=_OPEN_REQUEST, also=also, **given)
+    line = words.request_is_draft(number) if request.waits_for == "draft" else words.request_can_be_merged(number)
+    return Work(state="ready", why="request_open", line=line, next=_OPEN_REQUEST, also=also, **given)
 
 
 def _beside(step: WorkStep) -> OtherStep:

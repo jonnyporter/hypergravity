@@ -660,7 +660,7 @@ struct LandedSurvey {
             id: "\(number):\(source.id):\(change.path)", status: change.status, sourceID: source.id, sourceName: source.name, agent: source.agent,
             worktreePath: source.worktreePath, path: change.path, kind: change.kind, header: change.header, lines: change.lines,
             omittedLines: change.omittedLines, reason: change.reason, lastSeen: lastSeen, lastSeenCommit: change.introducedBy?.summary,
-            laterCommit: change.later?.summary
+            laterCommit: change.later?.summary, count: change.count, isTakenBack: change.isTakenBack ? true : nil
         )
     }
 

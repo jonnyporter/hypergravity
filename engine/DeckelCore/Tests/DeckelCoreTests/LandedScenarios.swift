@@ -384,6 +384,29 @@ extension LandedScenario {
         main; sub 's/import os/import os\\nimport sys/' src/cart.py; commit 'Use sys'
         git merge -q agent-a >/dev/null || true; sub 's/<<<<<<<[^\\n]*\\n//; s/=======\\n//; s/>>>>>>>[^\\n]*\\n//' src/cart.py; commit "Merge branch 'agent-a'"
         """),
+        LandedScenario("a later branch wrote both wishes into one version", .notLost, """
+        agent agent-a; sub 's/def total\\(items\\)/def total(items, country="us")/' src/cart.py; \(addRefund); commit 'Total for a country'
+        agent agent-b; sub 's/def total\\(items\\)/def total(items, discount=0)/' src/cart.py; commit 'Total with a discount'
+        main; merge agent-a
+        at agent-b; git merge -q main >/dev/null || true
+        sub 's/<<<<<<<.*?>>>>>>>[^\\n]*\\n/def total(items, country="us", discount=0):\\n/s' src/cart.py; commit "Merge branch 'main' into agent-b"
+        main; merge agent-b
+        """),
+        LandedScenario("a later branch forgot one of two lines", .lost(.missing, path: "src/cart.py", text: "round(result"), """
+        agent agent-a; sub 's/def total\\(items\\)/def total(items, country="us")/; s/return result/return round(result * rate(country), 2)/' src/cart.py; commit 'Total for a country'
+        agent agent-b; sub 's/def total\\(items\\)/def total(items, discount=0)/; s/return result/return result - discount/' src/cart.py; commit 'Total with a discount'
+        main; merge agent-a
+        at agent-b; git merge -q main >/dev/null || true; git checkout --ours src/cart.py 2>/dev/null
+        sub 's/items, discount=0/items, country="us", discount=0/' src/cart.py; commit "Merge branch 'main' into agent-b"
+        main; merge agent-b
+        """),
+        LandedScenario("the merge wrote both wishes into one version, edited since", .notLost, """
+        agent agent-a; sub 's/TAX = 0.06/TAX = rate("us")/' src/cart.py; commit 'Tax by country'
+        main; sub 's/TAX = 0.06/TAX = 0.065/' src/cart.py; commit 'Tax'
+        git merge -q agent-a >/dev/null || true
+        sub 's/<<<<<<<.*?>>>>>>>[^\\n]*\\n/TAX = rate("us", default=0.065)\\n/s' src/cart.py; commit "Merge branch 'agent-a'"
+        sub 's/default=0.065/default=0.07/' src/cart.py; commit 'Higher default tax'
+        """),
         LandedScenario("squashed into a block with other indentation", .notLost, """
         agent agent-a; \(addDiscount); commit 'Add discount'
         main; cat >> src/cart.py <<'X'

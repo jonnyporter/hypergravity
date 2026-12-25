@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from . import words
 from .db import utc_now
 from .engine import Engine, EngineProblem
-from .models import SessionSummary
+from .models import Asked, SessionSummary
 from .projects import ChosenCheck, Projects
 from .tools import check_sandbox_profile, is_shell_sandbox_enabled
 from .work import Checking, CheckResult, said_by
@@ -89,40 +89,47 @@ class WorkChecker:
     # What there is, and what of it counts
 
     async def listed(self, session: SessionSummary) -> CheckList:
-        project = self._projects.of(self._keeper.project_of(session))
-        chosen = {check.id: check for check in project.checks}
-        answer = await self._ask("checks", path=session.workspace_path)
-        found = [ListedCheck(**entry, is_chosen=entry["id"] in chosen) for entry in answer["checks"]]
-        for check, entry in zip(found, answer["checks"], strict=True):
-            if last := entry.get("last"):
-                check.result = _shown(check, CheckResult(**last), last.get("output"), is_old=not entry.get("is_current"))
-        known = {check.id for check in found}
-        gone = [ListedCheck(**check.model_dump(), is_chosen=True) for check in project.checks if check.id not in known]
+        found = await self.listed_in(self._keeper.project_of(session), session.workspace_path)
         if run := self._keeper.live(session.id).checking:
-            for check in (*gone, *found):
+            for check in found.checks:
                 if any(check.id == one.id for one in run.open_ones):
                     is_waiting = check.id in run.waiting
                     check.result = ListedResult(
                         state="waiting" if is_waiting else "running", at=run.at or None, output=run.output.get(check.id, ""),
                         line=words.WAITS_FOR_CHECKS if is_waiting else words.runs_checks(check.name, 0),
                     )  # fmt: skip
+        return found
+
+    async def listed_in(self, root: str, folder: str) -> CheckList:
+        """What can be run in one of the folders of a project, and how it went there."""
+        project = self._projects.of(root)
+        chosen = {check.id: check for check in project.checks}
+        answer = await self._ask("checks", path=folder)
+        found = [ListedCheck(**entry, is_chosen=entry["id"] in chosen) for entry in answer["checks"]]
+        for check, entry in zip(found, answer["checks"], strict=True):
+            if last := entry.get("last"):
+                check.result = _shown(check, CheckResult(**last), last.get("output"), is_old=not entry.get("is_current"))
+        known = {check.id for check in found}
+        gone = [ListedCheck(**check.model_dump(), is_chosen=True) for check in project.checks if check.id not in known]
         return CheckList(checks=[*gone, *found], by_itself=bool(chosen) and project.checks_by_itself)
 
     async def choose(self, session: SessionSummary, wanted: list[str | WrittenCheck]) -> list[ChosenCheck]:
+        return await self.choose_in(self._keeper.project_of(session), session.workspace_path, wanted)
+
+    async def choose_in(self, root: str, folder: str, wanted: list[str | WrittenCheck]) -> list[ChosenCheck]:
         """These and no others count for the project from now on."""
-        project = self._keeper.project_of(session)
-        known = {check.id: check for check in (await self.listed(session)).checks}
+        known = {check.id: check for check in (await self.listed_in(root, folder)).checks}
         chosen: dict[str, ChosenCheck] = {}
         for entry in wanted:
             if isinstance(entry, WrittenCheck):
-                saved = await self._ask("save_check", path=session.workspace_path, **entry.model_dump())
+                saved = await self._ask("save_check", path=folder, **entry.model_dump())
                 chosen[saved["id"]] = ChosenCheck(**saved)
             elif entry in known:
                 chosen[entry] = ChosenCheck(**known[entry].model_dump())
             else:
                 raise CheckProblem(words.NO_SUCH_CHECK)
-        await self._projects.change(project, checks=[check.model_dump() for check in chosen.values()])
-        self._keeper.tell_project(project)
+        await self._projects.change(root, checks=[check.model_dump() for check in chosen.values()])
+        self._keeper.tell_project(root)
         return list(chosen.values())
 
     # Running
@@ -263,7 +270,7 @@ class WorkChecker:
         if not failed:
             raise CheckProblem(words.NOT_OFFERED)
         self._keeper.live(session.id).checks_follow = True
-        await self._agent.handle_user_message(session.id, words.fix_checks_message(failed))
+        await self._agent.handle_user_message(session.id, words.fix_checks_message(failed), asked=Asked(do="fix_checks"))
 
 
 def _shown(check: ChosenCheck, result: CheckResult, output: str | None, *, is_old: bool) -> ListedResult:

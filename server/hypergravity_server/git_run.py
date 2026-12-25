@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +16,19 @@ from .agents.programs import search_path
 
 class GitProblem(RuntimeError):
     """Something did not work, said in words for the person."""
+
+
+_elsewhere: ContextVar[dict[str, str] | None] = ContextVar("elsewhere", default=None)
+
+
+@contextmanager
+def with_store(store: Path, folder: Path) -> Iterator[None]:
+    """In here git works on this folder with a repository that lies somewhere else."""
+    before = _elsewhere.set({"GIT_DIR": str(store), "GIT_WORK_TREE": str(folder)})
+    try:
+        yield
+    finally:
+        _elsewhere.reset(before)
 
 
 async def run(
@@ -36,6 +52,7 @@ async def run(
             "GIT_TERMINAL_PROMPT": "0",
             "GH_PROMPT_DISABLED": "1",
             "GIT_OPTIONAL_LOCKS": "0",
+            **(_elsewhere.get() or {}),
             **(env or {}),
         },
         stdin=asyncio.subprocess.PIPE if given is not None else asyncio.subprocess.DEVNULL,
