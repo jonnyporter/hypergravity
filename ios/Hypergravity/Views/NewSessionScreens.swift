@@ -266,6 +266,7 @@ struct FolderScreen: View {
                             StatusMark(kind: .working)
                             Text("Looking at the folders").type(.small).foregroundStyle(HG.muted)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 20)
                     }
                 }

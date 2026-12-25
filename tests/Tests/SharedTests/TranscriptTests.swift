@@ -518,6 +518,27 @@ struct ApprovalTextTests {
         #expect(!ApprovalText(approval).canApproveFromCard(approval))
     }
 
+    @Test func theCardShowsTheWholeCommandItApproves() {
+        let words = "cd docs; rm -r old && swift test"
+        let approval = makeApproval(toolName: "run_command", command: words, sandboxed: true)
+
+        #expect(ApprovalText(approval).canApproveFromCard(approval))
+        #expect(ApprovalText(approval).wantsCode == words)
+    }
+
+    @Test func aLongCommandOnTheCardSaysThatMoreFollows() {
+        let approval = makeApproval(toolName: "run_command", command: "echo one\necho two", sandboxed: true)
+
+        #expect(ApprovalText(approval).wantsCode == "echo one …")
+        #expect(ApprovalText(approval).wantsRest == "")
+    }
+
+    @Test func commandWithHiddenCharactersCannotBeApprovedFromCard() {
+        let approval = makeApproval(toolName: "run_command", command: "swift test \u{202E}fr mr", sandboxed: true)
+
+        #expect(!ApprovalText(approval).canApproveFromCard(approval))
+    }
+
     @Test func unsandboxedCommandCannotBeApprovedFromCard() {
         let approval = makeApproval(
             toolName: "run_command",

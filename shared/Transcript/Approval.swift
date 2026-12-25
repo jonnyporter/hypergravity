@@ -32,8 +32,8 @@ struct ApprovalText: Equatable {
         if isCommand {
             title = "Run this command?"
             wants = "Wants to run"
-            wantsCode = command.map(StepWords.shortCommand)
-            wantsRest = "."
+            wantsCode = command.map(Self.inOneLine)
+            wantsRest = wantsCode?.hasSuffix("…") == true ? "" : "."
         } else if isChange, let file {
             title = isNew ? "Create \(file)?" : "Change \(file)?"
             wants = isNew ? "Wants to create" : "Wants to change"
@@ -47,13 +47,25 @@ struct ApprovalText: Equatable {
         }
     }
 
+    /// The command as it is, with nothing left out unless it ends in "…".
+    private static func inOneLine(_ command: String) -> String {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = trimmed.prefix { !$0.isNewline }
+        let start = line.prefix(120)
+        return start.count < trimmed.count ? start + " …" : String(start)
+    }
+
     /// The whole of what would be approved fits in the card, so a button there is safe. A
     /// command that is long, or that may write outside the folder, has to be looked at first.
     func canApproveFromCard(_ approval: ApprovalRequest) -> Bool {
         guard isCommand else { return diff != nil && path != nil }
         guard let command, approval.sandboxed == true,
               !command.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
-        return command.count <= 80 && !command.contains(where: \.isNewline)
+        // Characters that do not show could make it look like another command.
+        let isPlain = command.unicodeScalars.allSatisfy {
+            $0.properties.generalCategory != .control && $0.properties.generalCategory != .format
+        }
+        return command.count <= 80 && isPlain && !command.contains(where: \.isNewline)
     }
 }
 
@@ -133,7 +145,7 @@ private struct CommandReach: View {
     var body: some View {
         switch sandboxed {
         case true:
-            Text("It can only write inside \(folder.map(PathWords.short) ?? "the folder").")
+            Text("It can only write inside \(folder.map(PathWords.short) ?? "the folder") and the usual build caches.")
                 .type(.small)
                 .foregroundStyle(HG.muted)
         case false:

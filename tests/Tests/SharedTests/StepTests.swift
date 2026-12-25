@@ -110,6 +110,7 @@ struct StepWordsTests {
     @Test func cdPrefixIsRemovedFromCommandDisplay() {
         #expect(StepWords.shortCommand("cd folder && pytest -q") == "pytest -q")
         #expect(StepWords.shortCommand("cd folder && echo one\necho two") == "echo one …")
+        #expect(StepWords.shortCommand("cd folder; rm -r build && pytest") == "cd folder; rm -r build && pytest")
 
         let tool = makeTool(
             name: "run_command",
