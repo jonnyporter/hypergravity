@@ -53,7 +53,7 @@ struct ScanScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Scan the code") {
+            ScreenHead(title: "Scan code") {
                 if isShowingCamera && hasTorch {
                     Button(isTorchOn ? "Light off" : "Light on") {
                         isTorchOn.toggle()
@@ -155,12 +155,12 @@ struct ScanScreen: View {
 
         return VStack(spacing: 10) {
             if !hasCameraHardware {
-                Text("This device has no camera it can use.")
+                Text("No camera available on this device.")
                     .type(.lead)
                     .foregroundStyle(HG.ink)
                     .multilineTextAlignment(.center)
             } else if cameraPermissionDenied {
-                Text("Hypergravity may not use the camera.")
+                Text("Camera access is off for Hypergravity.")
                     .type(.lead)
                     .foregroundStyle(HG.ink)
                     .multilineTextAlignment(.center)
@@ -175,7 +175,7 @@ struct ScanScreen: View {
             } else if isLooking {
                 HStack(spacing: 12) {
                     StatusMark(kind: .working, size: 18)
-                    Text("Looking for your Mac").type(.lead).foregroundStyle(HG.ink)
+                    Text("Connecting to your Mac").type(.lead).foregroundStyle(HG.ink)
                 }
                 .accessibilityElement(children: .combine)
             } else if let problem {
@@ -185,7 +185,7 @@ struct ScanScreen: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Point it at the code on your Mac.")
+                Text("Point your camera at the pairing code.")
                     .type(.lead)
                     .foregroundStyle(HG.ink)
                     .multilineTextAlignment(.center)
@@ -201,7 +201,7 @@ struct ScanScreen: View {
     }
 
     private var pasteButton: some View {
-        Button("Paste a link instead", action: onPaste)
+        Button("Paste pairing link", action: onPaste)
             .buttonStyle(.pill(.outlined))
     }
 

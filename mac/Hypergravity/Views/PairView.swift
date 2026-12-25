@@ -56,7 +56,7 @@ struct PairView: View {
                     .accessibilityLabel("Pairing code")
                     .accessibilityAddTraits(.isImage)
             } else {
-                Text("Making the code").type(.macRow).foregroundStyle(HG.muted)
+                Text("Creating code").type(.macRow).foregroundStyle(HG.muted)
             }
         }
         .frame(width: 340, height: 340)
@@ -64,12 +64,12 @@ struct PairView: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Scan this with your phone")
+            Text("Scan with your iPhone")
                 .type(TypeStyle(face: .serif, size: 42, lineHeight: 1.08, tracking: -0.84))
                 .foregroundStyle(HG.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text("Open Hypergravity on the iPhone and point it here. Whoever has the code can use this Mac's sessions, so keep it to yourself.")
+            Text("Open Hypergravity on your iPhone and scan this code. Anyone with this code can access this Mac’s sessions, so keep it private.")
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -79,14 +79,14 @@ struct PairView: View {
             row(phone.title, phone.note, isDone: phone.isReady)
             OpenAtStartRow()
             HStack(spacing: 10) {
-                Button(didCopy ? "Copied" : "Copy a link instead") { copy() }
+                Button(didCopy ? "Copied" : "Copy pairing link") { copy() }
                     .buttonStyle(.macPill(isFilled: false, height: 36))
                     .disabled(link == nil)
                 Button("New code") { asksForNew = true }
                     .buttonStyle(.macQuiet(HG.muted, .macRow, height: 36))
                     .padding(.leading, 8)
                     .disabled(link == nil || app.isOldHelper)
-                    .help(app.isOldHelper ? "Hypergravity was started in Terminal and is an older version. Make a new code there." : "")
+                    .help(app.isOldHelper ? "Hypergravity on your Mac is an older version started in Terminal. Create a new code there." : "")
             }
             .padding(.top, 16)
         }
@@ -100,26 +100,26 @@ struct PairView: View {
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rule() }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(isDone ? "Ready" : "Not yet")
+        .accessibilityValue(isDone ? "Ready" : "Not ready")
     }
 
     private var models: (title: String, note: String, isReady: Bool) {
         let count = app.models.filter(\.fitsInMemory).count
         switch app.modelServer {
-        case .unknown: return ("Looking for models", "One moment", false)
+        case .unknown: return ("Checking for models", "One moment", false)
         case .noneLoaded where count > 0, .ready where count > 0:
-            return ("This Mac can run models", count == 1 ? "1 is ready to use" : "\(count) are ready to use", true)
-        case .noneLoaded, .ready, .noModels: return ("No models yet", "You can download one in LM Studio", false)
-        case .notInstalled: return ("LM Studio is missing", "It runs the models. You can pair the phone already", false)
-        case .closed: return ("LM Studio is closed", "It runs the models. You can pair the phone already", false)
-        case let .farAway(host): return ("No answer from \(host)", "LM Studio runs there", false)
+            return ("This Mac can run models", count == 1 ? "1 model ready" : "\(count) models ready", true)
+        case .noneLoaded, .ready, .noModels: return ("No models ready", "Download a model in LM Studio.", false)
+        case .notInstalled: return ("LM Studio not installed", "Needed to run models on this Mac. You can still pair your iPhone.", false)
+        case .closed: return ("LM Studio isn’t open", "Open it to run models on this Mac. You can still pair your iPhone.", false)
+        case let .farAway(host): return ("No response from \(host)", "Check that LM Studio is running there.", false)
         }
     }
 
     private var phone: (title: String, note: String, isReady: Bool) {
-        if let phone = app.phones.first(where: \.connected) { return ("A phone is connected", phone.place, true) }
+        if let phone = app.phones.first(where: \.connected) { return ("Phone connected", phone.place, true) }
         let isFar = app.settings?.relayConnected == true || app.status?.wormholeConnected == true
-        return ("Waiting for a phone", isFar ? "On the same Wi-Fi, or from anywhere" : "On the same Wi-Fi", false)
+        return ("Waiting for a phone", isFar ? "On the same Wi-Fi, or via relay" : "On the same Wi-Fi", false)
     }
 
     /// Clipboard managers are asked not to keep it, since it is as good as a key.
@@ -138,8 +138,8 @@ struct PairView: View {
 
     private var question: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Make a new code?").type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
-            Text("Every phone that is paired now is cut off at once and has to scan the new code. Sessions and settings stay as they are.")
+            Text("Create a new code?").type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+            Text("Every paired phone will be disconnected at once and must scan the new code. Sessions and settings stay unchanged.")
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -148,7 +148,7 @@ struct PairView: View {
                 Button("Cancel") { asksForNew = false }
                     .buttonStyle(.macPill(isFilled: false))
                     .keyboardShortcut(.cancelAction)
-                Button("Make a new code") {
+                Button("Create new code") {
                     asksForNew = false
                     link = nil
                     Task { if await !app.makeNewCode() { await read() } }

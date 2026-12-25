@@ -58,7 +58,7 @@ struct PairScreen: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .accessibilityAddTraits(.isHeader)
-            Text("Run the models on your Mac from your phone. Your code stays on your own machines.")
+            Text("Run agents and models on your Mac, where your projects and conversations live.")
                 .type(.lead)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -69,9 +69,9 @@ struct PairScreen: View {
                     .padding(.bottom, 12)
             }
             VStack(spacing: 12) {
-                Button("Scan the code on your Mac") { navigator.open(.pairAgain) }
+                Button("Scan pairing code") { navigator.open(.pairAgain) }
                     .buttonStyle(.pill())
-                Button("Paste a link instead") { navigator.open(.byHand) }
+                Button("Paste pairing link") { navigator.open(.byHand) }
                     .buttonStyle(.pill(.outlined))
             }
             Text("Open Hypergravity on your Mac and choose Pair\u{a0}a\u{a0}phone.")
@@ -115,32 +115,32 @@ struct ManualScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: appState.isPaired ? "Address and keys" : "Connect by hand")
+            ScreenHead(title: appState.isPaired ? "Address and keys" : "Pair manually")
             ScreenPage {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("Paste the link your Mac shows. It fills in the rest.")
+                        Text("Paste the pairing link from your Mac to fill the fields.")
                             .type(.body)
                             .foregroundStyle(HG.muted)
-                        Button("Paste the link", action: paste)
+                        Button("Paste link", action: paste)
                             .buttonStyle(.pill(height: 48, fillsWidth: false))
                             .disabled(pairing.isLooking)
                     }
-                    line("Address on your Wi-Fi", text: $pairing.address, example: "192.168.1.24:8765", field: .address)
+                    line("Wi-Fi address", text: $pairing.address, example: "192.168.1.24:8765", field: .address)
                     secret(
                         "Key", text: $pairing.key, isShown: $showsKey, field: .key,
-                        hint: Text("On the Mac it is in ") + Text.code("~/.hypergravity/config.json")
+                        hint: Text("Found on your Mac in ") + Text.code("~/.hypergravity/config.json")
                     )
                     secret(
-                        "Key for when you are away", text: $pairing.awayKey, isShown: $showsAwayKey, field: .awayKey,
-                        hint: Text("Leave it empty to use Hypergravity at home only.")
+                        "Relay key", text: $pairing.awayKey, isShown: $showsAwayKey, field: .awayKey,
+                        hint: Text("Leave blank to connect on home Wi-Fi only.")
                     )
                     if showsRelay || !pairing.awayKey.isEmpty || !pairing.relay.isEmpty || !pairing.room.isEmpty {
                         line("Relay", text: $pairing.relay, example: "https://oovra-relay.pages.dev", field: .relay)
-                        line("Room on the relay", text: $pairing.room, example: "", field: .room)
+                        line("Relay room", text: $pairing.room, example: "", field: .room)
                     }
                     if !appState.isPaired {
-                        (Text("Without the Mac app, start it in Terminal with\n") + Text.code("./start-hypergravity.sh"))
+                        (Text("Without the Mac app, run in Terminal:\n") + Text.code("./start-hypergravity.sh"))
                             .type(.label)
                             .foregroundStyle(HG.dim)
                     }
@@ -173,7 +173,7 @@ struct ManualScreen: View {
         if pairing.isLooking {
             HStack(spacing: 12) {
                 StatusMark(kind: .working, size: 18)
-                Text("Looking for your Mac").type(.small).foregroundStyle(HG.muted)
+                Text("Connecting to your Mac").type(.small).foregroundStyle(HG.muted)
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)

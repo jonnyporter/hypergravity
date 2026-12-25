@@ -67,7 +67,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
 
     private var note: String? {
         if let problem { return problem }
-        return !pictures.isEmpty && !seesPictures ? "This model can't see pictures. Choose another one for them." : nil
+        return !pictures.isEmpty && !seesPictures ? "This model doesn’t support images. Choose another model." : nil
     }
 
     private var pictureRow: some View {
@@ -91,7 +91,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                             }
                             .buttonStyle(.row)
                             .offset(x: 6, y: -6)
-                            .accessibilityLabel("Remove picture \(index + 1)")
+                            .accessibilityLabel("Remove image \(index + 1)")
                         }
                 }
             }
@@ -107,11 +107,11 @@ struct MessageBox<Choices: View, Actions: View>: View {
         Task {
             for picture in data {
                 guard pictures.count < Self.mostPictures else {
-                    problem = "Up to \(Self.mostPictures) pictures go into one message."
+                    problem = "A message can include at most \(Self.mostPictures) images."
                     return
                 }
                 guard let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: picture) else {
-                    problem = "This picture could not be read."
+                    problem = "Couldn’t read this image."
                     continue
                 }
                 if !pictures.contains(encoded) { pictures.append(encoded) }

@@ -48,7 +48,7 @@ struct QuestionView: View {
         VStack(alignment: .leading, spacing: 0) {
             QuestionForm(question: question, draft: draft)
             if fillsHeight { Spacer(minLength: 0) }
-            Button("Send the answer") {
+            Button("Send answer") {
                 guard let answer = draft.answer(to: question) else { return }
                 Task { draft.didFail = await !onAnswer(answer) }
             }
@@ -81,7 +81,7 @@ struct QuestionForm: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 StatusMark(kind: .waiting, size: 18)
-                Text("It needs an answer to go on")
+                Text("Waiting for your answer")
                     .type(.small)
                     .foregroundStyle(HG.muted)
             }
@@ -103,7 +103,7 @@ struct QuestionForm: View {
             }
 
             if question.allowCustom || options.isEmpty {
-                Text(options.isEmpty ? "Your answer" : "Or say it your way")
+                Text(options.isEmpty ? "Your answer" : "Or type an answer")
                     .type(.label)
                     .foregroundStyle(HG.dim)
                     .padding(.top, 18)
@@ -123,11 +123,11 @@ struct QuestionForm: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { isTyping = true }
-                    .accessibilityLabel(options.isEmpty ? "Your answer" : "Or say it your way")
+                    .accessibilityLabel(options.isEmpty ? "Your answer" : "Or type an answer")
             }
 
             if draft.didFail {
-                Text("The answer did not arrive. Try again.")
+                Text("Couldn’t send answer. Try again.")
                     .type(.small)
                     .foregroundStyle(HG.bad)
                     .padding(.top, 14)

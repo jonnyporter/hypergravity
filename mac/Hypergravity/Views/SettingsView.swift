@@ -143,25 +143,25 @@ private struct GeneralPage: View {
             OpenAtStartRow(hasRule: false)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(
-                title: "Keep the Mac awake while it works",
-                note: "Only while a session is working. A Mac that sleeps can't be reached from your phone. The screen may go dark.",
+                title: "Keep Mac awake while working",
+                note: "Only while a session is working. A sleeping Mac can’t be reached from your phone. The screen may go dark.",
                 isOn: $preferences.keepsAwake
             )
             .onChange(of: preferences.keepsAwake) { _, _ in app.updateKeepAwake() }
 
             MacLabel("Notifications").padding(.top, 24).padding(.bottom, 6)
-            SwitchRow(title: "When a session waits for you", isOn: $preferences.tellsWaiting)
+            SwitchRow(title: "When a session is waiting for you", isOn: $preferences.tellsWaiting)
             SwitchRow(title: "When a session is done", isOn: $preferences.tellsDone)
 
             MacLabel("Quick question").padding(.top, 24).padding(.bottom, 6)
             SwitchRow(
                 title: "Ask from any app",
-                note: "Opens a small window for one question. It reads files and answers, it changes nothing.",
+                note: "Opens a small window for one question. Reads files and answers. Changes nothing.",
                 isOn: $preferences.hasQuickQuestion
             )
             if preferences.hasQuickQuestion {
                 HStack {
-                    Text("Keys").type(.macRow).foregroundStyle(HG.ink)
+                    Text("Shortcut").type(.macRow).foregroundStyle(HG.ink)
                     Spacer()
                     KeyRecorder(choice: $preferences.quickQuestionKey)
                 }
@@ -174,7 +174,7 @@ private struct GeneralPage: View {
             if let settings = app.settings {
                 MacLabel("Your phone").padding(.top, 24).padding(.bottom, 6)
                 HStack(spacing: 12) {
-                    MacRowText(title: "Folder it starts in", note: PathWords.short(settings.defaultWorkspace))
+                    MacRowText(title: "Default folder", note: PathWords.short(settings.defaultWorkspace))
                     Button("Choose") {
                         FolderPanel.choose(from: settings.defaultWorkspace) { folder in
                             Task { await app.change(HelperSettingsChange(defaultWorkspace: folder)) }
@@ -199,13 +199,13 @@ private struct TerminalRow: View {
         MacLabel("Terminal").padding(.top, 24).padding(.bottom, 6)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                MacRowText(title: "Hypergravity in the terminal", note: note, noteLines: nil)
+                MacRowText(title: "Hypergravity in Terminal", note: note, noteLines: nil)
                 switch state {
                 case .missing:
                     if tool.place != nil {
                         Button("Install hyg") { change { try tool.install() } }.buttonStyle(.macPill(isFilled: false, height: 28))
                     } else {
-                        Button("Copy the command") { Clipboard.copy(tool.command) }.buttonStyle(.macPill(isFilled: false, height: 28))
+                        Button("Copy command") { Clipboard.copy(tool.command) }.buttonStyle(.macPill(isFilled: false, height: 28))
                     }
                 case .installed:
                     Button("Remove") { change { tool.remove() } }.buttonStyle(.macPill(isFilled: false, height: 28))
@@ -224,10 +224,10 @@ private struct TerminalRow: View {
     private var note: String {
         switch state {
         case .missing:
-            let what = "The command hyg starts work, follows it and answers, from any folder."
-            return tool.place == nil ? "\(what) Installing it needs your password, so run the command yourself." : what
-        case let .installed(place): return "Type hyg in any folder. It is in \(PathWords.short(place))."
-        case let .taken(path): return "Another program has the name already: \(PathWords.short(path))"
+            let what = "Run hyg from any folder to start sessions, follow progress, and get answers."
+            return tool.place == nil ? "\(what) Installing requires your password, so run the command yourself." : what
+        case let .installed(place): return "Run hyg from any folder. Installed at \(PathWords.short(place))."
+        case let .taken(path): return "Another program already uses hyg at \(PathWords.short(path))."
         }
     }
 
@@ -246,11 +246,11 @@ private struct KeyRecorder: View {
     var body: some View {
         HStack(spacing: 12) {
             if monitor == nil, choice != .original {
-                Button("Back to \(KeyChoice.original.text)") { choice = .original }.buttonStyle(.macQuiet())
+                Button("Reset to \(KeyChoice.original.text)") { choice = .original }.buttonStyle(.macQuiet())
             }
-            Button(monitor == nil ? choice.text : "Press the new keys") { monitor == nil ? start() : stop() }
+            Button(monitor == nil ? choice.text : "Press new shortcut") { monitor == nil ? start() : stop() }
                 .buttonStyle(.macPill(isFilled: false, height: 28))
-                .accessibilityLabel("Keys for a quick question")
+                .accessibilityLabel("Quick question shortcut")
                 .accessibilityValue(choice.text)
         }
         .onDisappear(perform: stop)
@@ -304,7 +304,7 @@ private struct ConnectionPage: View {
             if let settings = app.settings {
                 MacLabel("Models").padding(.top, 24).padding(.bottom, 6)
                 VStack(alignment: .leading, spacing: 8) {
-                    MacRowText(title: "Address of LM Studio", note: "It can also run on another Mac in your network.")
+                    MacRowText(title: "LM Studio address", note: "LM Studio can also run on another Mac on your network.")
                     HStack(spacing: 10) {
                         TextField("", text: $address)
                             .textFieldStyle(.plain)
@@ -313,9 +313,9 @@ private struct ConnectionPage: View {
                             .padding(.horizontal, 12)
                             .frame(height: 32)
                             .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(HG.dim, lineWidth: 1) }
-                            .accessibilityLabel("Address of LM Studio")
+                            .accessibilityLabel("LM Studio address")
                             .onSubmit(save)
-                        Button("Use it", action: save)
+                        Button("Save", action: save)
                             .buttonStyle(.macPill(isFilled: false))
                             .disabled(address == settings.lmStudioURL || address.isEmpty)
                     }
@@ -327,17 +327,17 @@ private struct ConnectionPage: View {
                 MacLabel("Phones").padding(.top, 24).padding(.bottom, 6)
                 SwitchRow(
                     title: "Reach this Mac from anywhere",
-                    note: "Through a relay, encrypted from end to end. The relay only passes sealed messages on. It can't read them. Off, a phone works on the same network only.",
+                    note: "Uses an end-to-end encrypted relay that only forwards sealed messages and can’t read them. When off, phones connect only on the same network.",
                     isOn: Binding(get: { settings.relayEnabled }, set: { on in Task { await app.change(HelperSettingsChange(relayEnabled: on)) } })
                 )
                 if settings.relayEnabled {
-                    Text(settings.relayConnected ? "The relay is connected." : "The relay does not answer right now. It is tried again by itself.")
+                    Text(settings.relayConnected ? "Relay connected." : "Relay isn’t responding. Hypergravity retries automatically.")
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                         .padding(.bottom, 10)
                 }
             } else if app.isOldHelper {
-                Text("It is an older version, so its settings can only be changed in Terminal.")
+                Text("Hypergravity on your Mac is an older version. Change its settings in Terminal.")
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
                     .padding(.vertical, 16)
@@ -356,17 +356,17 @@ private struct ConnectionPage: View {
             HStack(spacing: 12) {
                 switch app.supervisor.state {
                 case let .running(running) where running.owner == .app:
-                    MacRowText(title: "Runs in this app", note: "On port \(running.port). It stops when you quit.")
+                    MacRowText(title: "Running in this app", note: "Port \(running.port). Stops when you quit.")
                 case let .running(running):
                     MacRowText(
-                        title: "Started somewhere else",
-                        note: "Hypergravity \(running.version) was already running on port \(running.port), perhaps in Terminal. This app uses it and leaves it running.",
+                        title: "Running outside this app",
+                        note: "Hypergravity \(running.version) was already running on port \(running.port), possibly from Terminal. This app uses it and leaves it running.",
                         noteLines: nil
                     )
                 default:
                     MacRowText(title: "Starting", note: "One moment")
                 }
-                Button("Show the log") { Outside.showInFinder(app.supervisor.files.log.path) }.buttonStyle(.macQuiet())
+                Button("Show log") { Outside.showInFinder(app.supervisor.files.log.path) }.buttonStyle(.macQuiet())
             }
         }
     }
@@ -403,7 +403,7 @@ private struct KeyboardPage: View {
         PageScroll {
             Grid(alignment: .topLeading, horizontalSpacing: 36, verticalSpacing: 28) {
                 GridRow {
-                    group(.sessions, extra: ("Sessions 1 to 9 in the list", "⌘1 to ⌘9"))
+                    group(.sessions, extra: ("Open sessions 1 to 9", "⌘1 to ⌘9"))
                     group(.message, extra: ("New line", "⌥Return"))
                 }
                 GridRow {

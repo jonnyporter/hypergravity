@@ -31,32 +31,32 @@ struct ApprovalText: Equatable {
         let isNew = approval.toolName == "write_file" && diff?.isNewFile == true
         if isCommand {
             title = "Run this command?"
-            wants = "Wants to run"
+            wants = "Waiting to run"
             wantsCode = command.map(Self.inOneLine)
-            wantsRest = wantsCode?.hasSuffix("…") == true ? "" : "."
+            wantsRest = wantsCode?.hasSuffix("…") == true ? "" : ""
         } else if isChange, let file {
             title = isNew ? "Create \(file)?" : "Change \(file)?"
-            wants = isNew ? "Wants to create" : "Wants to change"
+            wants = isNew ? "Waiting to create" : "Waiting to change"
             wantsCode = file
-            wantsRest = diff.map { ", \(CountWords.changes(added: $0.added, removed: $0.removed))." } ?? "."
+            wantsRest = diff.map { ", \(CountWords.changes(added: $0.added, removed: $0.removed))" } ?? ""
         } else if approval.toolName == "web_fetch", let url = arguments["url"] as? String {
-            title = "Open this web page?"
-            wants = "Wants to read"
+            title = "Read this web page?"
+            wants = "Waiting to read"
             wantsCode = StepWords.webPlace(url)
-            wantsRest = "."
+            wantsRest = ""
         } else if approval.toolName == "web_search" {
             title = "Search the web?"
-            wants = "Wants to search the web for"
+            wants = "Waiting to search the web for"
             wantsCode = arguments["query"] as? String ?? "something"
-            wantsRest = "."
+            wantsRest = ""
         } else if let tool = arguments["tool"] as? String {
             title = "Use \(tool)?"
-            wants = "Wants to use"
+            wants = "Waiting to use"
             wantsCode = tool
-            wantsRest = "."
+            wantsRest = ""
         } else {
             title = "Allow this step?"
-            wants = "Wants to go on with a step that needs your approval."
+            wants = "Waiting for approval to continue"
             wantsCode = nil
             wantsRest = ""
         }

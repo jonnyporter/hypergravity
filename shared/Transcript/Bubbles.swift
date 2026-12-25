@@ -143,7 +143,7 @@ struct EarlierMessages: View {
     var body: some View {
         HStack(spacing: 12) {
             Rule()
-            Button(count > TranscriptWindow.size ? "Show earlier, \(count) more" : "Show the \(count) before this", action: onShow)
+            Button(count > TranscriptWindow.size ? "Show earlier, \(count) more" : "Show \(count) earlier", action: onShow)
                 .buttonStyle(.quiet(HG.muted, .label))
                 .fixedSize()
             Rule()
@@ -169,7 +169,7 @@ struct QueuedMessage: View {
                     Text(text).type(.body).foregroundStyle(HG.ink)
                 }
                 if pictureCount > 0 {
-                    Text(pictureCount == 1 ? "1 picture" : "\(pictureCount) pictures")
+                    Text(pictureCount == 1 ? "1 image" : "\(pictureCount) images")
                         .type(.label)
                         .foregroundStyle(HG.muted)
                 }

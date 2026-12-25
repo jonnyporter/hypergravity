@@ -4473,7 +4473,7 @@ async def test_steer_with_images_queue_drain_vision_and_start_fresh(
             # Empty content and empty images rejected
             ws.send_json({"type": "steer", "content": "   ", "mode": "queue", "images": []})
             err_ev = _receive_until(ws, lambda e: e.get("type") == "error")
-            assert "must not be empty" in err_ev[-1]["message"].lower()
+            assert "can’t be empty" in err_ev[-1]["message"].lower()
 
             # Start turn 1 and wait until streaming pauses at gate
             ws.send_json({"type": "send_message", "content": "Initial prompt"})

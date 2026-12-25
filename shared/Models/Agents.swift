@@ -81,7 +81,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             case resetsAt = "resets_at"
         }
 
-        /// "84 percent of the week used, starts over on Monday"
+        /// "84 percent of the week used, resets on Monday"
         func words(now: Date = .now, calendar: Calendar = .current) -> String {
             let span = name == "Week" ? "the week" : name.lowercased()
             var words = "\(Int((used * 100).rounded())) percent of \(span) used"
@@ -91,7 +91,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             let time = calendar.isDate(date, inSameDayAs: now)
                 ? "at " + date.formatted(date: .omitted, time: .shortened)
                 : "on " + date.formatted(.dateTime.weekday(.wide))
-            words += ", starts over \(time)"
+            words += ", resets \(time)"
             return words
         }
     }
@@ -168,8 +168,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     var problem: String? {
         switch state {
         case .ready: return nil
-        case .checking: return "Looking for \(name)"
-        case .missing, .signedOut, .tooOld, .problem: return detail ?? "\(name) does not answer."
+        case .checking: return "Checking \(name)"
+        case .missing, .signedOut, .tooOld, .problem: return detail ?? "\(name) isn’t responding."
         }
     }
 
@@ -210,7 +210,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
 
     /// What someone should know before choosing it.
     static func note(_ name: String) -> String {
-        "Runs the \(name) that is installed on your Mac, with your own sign-in and plan."
+        "Uses \(name) installed on your Mac with your account and plan."
     }
 
     static func name(of id: String, in agents: [AgentInfo]) -> String {
@@ -374,15 +374,15 @@ struct Restore: Codable, Equatable, Sendable {
 
     let files: [File]
 
-    /// "Puts 3 files back and removes 1 that was not there yet."
+    /// "Restores 3 files and removes 1 that was created later."
     var words: String {
         let removed = files.filter(\.isRemoved).count
         let back = files.count - removed
         switch (back, removed) {
-        case (0, 0): return "The files are as they were then. There is nothing to put back."
-        case (_, 0): return "Puts \(CountWords.files(back)) back."
-        case (0, _): return "Removes \(CountWords.files(removed)) that \(removed == 1 ? "was" : "were") not there yet."
-        default: return "Puts \(CountWords.files(back)) back and removes \(removed) that \(removed == 1 ? "was" : "were") not there yet."
+        case (0, 0): return "Files already match that point. Nothing to restore."
+        case (_, 0): return "Restores \(CountWords.files(back))."
+        case (0, _): return "Removes \(CountWords.files(removed)) that \(removed == 1 ? "was" : "were") created later."
+        default: return "Restores \(CountWords.files(back)) and removes \(removed) that \(removed == 1 ? "was" : "were") created later."
         }
     }
 
@@ -393,9 +393,9 @@ struct Restore: Codable, Equatable, Sendable {
         let removed = files.filter(\.isRemoved).count
         let back = files.count - removed
         switch (back, removed) {
-        case (_, 0): return "Put \(CountWords.files(back)) back"
+        case (_, 0): return "Restore \(CountWords.files(back))"
         case (0, _): return "Remove \(CountWords.files(removed))"
-        default: return "Put \(back) back, remove \(removed)"
+        default: return "Restore \(back), remove \(removed)"
         }
     }
 }

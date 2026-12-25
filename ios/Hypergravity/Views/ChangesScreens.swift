@@ -29,7 +29,7 @@ struct ChangesScreen: View {
                         }
                         Button { navigator.open(.chatRestore(chat)) } label: {
                             LinkRowLabel(
-                                title: "Put the files back", note: "To how they were before a message",
+                                title: "Restore files", note: "Back to before an earlier message",
                                 hasRule: !answer.files.isEmpty && answer.files.last?.path != openPath
                             )
                         }
@@ -43,14 +43,14 @@ struct ChangesScreen: View {
                 if let answer, answer.isGitRepo {
                     HStack(spacing: 12) {
                         if !answer.files.isEmpty {
-                            Button("Ask about them") {
+                            Button("Ask agent") {
                                 if chat.draft.isEmpty { chat.draft = "About these changes: " }
                                 chat.wantsTyping = true
                                 navigator.back(to: { $0 == .chat(chat) })
                             }
                             .buttonStyle(.pill(.outlined))
                         }
-                        Button(answer.files.isEmpty ? "Push or open a pull request" : "Commit") { navigator.open(.chatCommit(chat)) }
+                        Button(answer.files.isEmpty ? "Push or open pull request" : "Commit") { navigator.open(.chatCommit(chat)) }
                             .buttonStyle(.pill(answer.files.isEmpty ? .outlined : .filled))
                     }
                 }
@@ -90,26 +90,26 @@ struct ChangesScreen: View {
     }
 
     private var title: String {
-        guard let answer else { return problem == nil ? "Looking at the files" : "The changes did not load" }
+        guard let answer else { return problem == nil ? "Loading changes" : "Couldn’t load changes" }
         if !answer.isGitRepo { return "No Git here" }
-        if answer.files.isEmpty { return "Nothing changed" }
+        if answer.files.isEmpty { return "No changes" }
         return "\(CountWords.files(answer.files.count)) changed"
     }
 
     private var note: Text? {
         guard let answer else { return nil }
         guard answer.isGitRepo else {
-            return Text("Hypergravity shows changes with Git, and ")
-                + Text.code(PathWords.short(chat.session.workspacePath)) + Text(" has none.")
+            return Text("Hypergravity shows changes with Git. ")
+                + Text.code(PathWords.short(chat.session.workspacePath)) + Text(" isn’t a Git project.")
         }
         if answer.files.isEmpty {
-            guard let branch = answer.branch else { return Text("Everything is committed.") }
-            return Text("Everything is committed to ") + Text.code(branch) + Text(".")
+            guard let branch = answer.branch else { return Text("All changes are committed.") }
+            return Text("All changes are committed to ") + Text.code(branch) + Text(".")
         }
         let diffs = answer.files.map { FileDiff.cached($0.diff) }
         let sum = CountWords.changes(added: diffs.reduce(0) { $0 + $1.added }, removed: diffs.reduce(0) { $0 + $1.removed })
-        guard let branch = answer.branch else { return Text("Not committed yet. \(sum).") }
-        return Text("Not committed to ") + Text.code(branch) + Text(" yet. \(sum).")
+        guard let branch = answer.branch else { return Text("Uncommitted changes. \(sum).") }
+        return Text("Uncommitted changes on ") + Text.code(branch) + Text(". \(sum).")
     }
 
     private func load() async {
@@ -155,7 +155,7 @@ private struct FileRow: View {
             }
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
-            .accessibilityHint(isOpen ? "Closes the lines" : "Opens the lines")
+            .accessibilityHint(isOpen ? "Hides changes" : "Shows changes")
             if isOpen { OpenFile(file: file, diff: diff, onShowFile: onShowFile) }
         }
         .background { if isOpen { HG.code } }
@@ -206,7 +206,7 @@ private struct OpenFile: View {
                         .padding(.horizontal, Space.side)
                 }
             } else {
-                Text("There are no lines to show. The file is empty, or not text.")
+                Text("No line changes to show for this file.")
                     .type(.small)
                     .foregroundStyle(HG.muted)
                     .padding(.horizontal, Space.side)
@@ -216,7 +216,7 @@ private struct OpenFile: View {
             if hasFile || diff.stops.count > 1 {
                 HStack(spacing: 14) {
                     if hasFile {
-                        Button("Show the whole file", action: onShowFile).buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+                        Button("Show full file", action: onShowFile).buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                     }
                     Spacer(minLength: 0)
                     if diff.stops.count > 1 {
@@ -230,7 +230,7 @@ private struct OpenFile: View {
                             }
                         }
                         .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-                        .accessibilityHint("Goes to the next place")
+                        .accessibilityHint("Shows next change")
                     }
                 }
                 .padding(.horizontal, Space.side)
@@ -285,7 +285,7 @@ struct FileScreen: View {
             } else {
                 HStack(spacing: 12) {
                     StatusMark(kind: .working)
-                    Text("Getting the file").type(.small).foregroundStyle(HG.muted)
+                    Text("Loading file").type(.small).foregroundStyle(HG.muted)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

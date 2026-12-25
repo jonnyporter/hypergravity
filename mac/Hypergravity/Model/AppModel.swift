@@ -431,7 +431,7 @@ final class AppModel {
             return nil
         }
         guard let worker = new.worker ?? suggestedWorker else {
-            problem = "There is no model to work with yet."
+            problem = "No model is available yet."
             return nil
         }
         do {
@@ -551,18 +551,20 @@ final class AppModel {
     // MARK: - Models
 
     @ObservationIgnored private var isLoadingHere = false
+    @ObservationIgnored private var hasCancelledLoading = false
 
     func load(_ model: String, contextLength: Int) async {
         guard let client, loading == nil else { return }
         problem = nil
         isLoadingHere = true
+        hasCancelledLoading = false
         loading = ModelLoading(modelID: model, progress: 0)
         refresh()
         do {
             _ = try await client.loadModel(modelID: model, contextLength: contextLength)
         } catch {
             // Stopping it is an answer, not a mistake.
-            if !error.localizedDescription.contains("Loading was stopped") { say(error) }
+            if !hasCancelledLoading { say(error) }
         }
         isLoadingHere = false
         loading = nil
@@ -570,6 +572,7 @@ final class AppModel {
     }
 
     func cancelLoading() async {
+        hasCancelledLoading = true
         await attempt { try await $0.cancelLoading() }
     }
 

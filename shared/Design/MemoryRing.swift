@@ -49,10 +49,10 @@ struct MemoryShare: Equatable, Sendable {
 
     var spoken: String {
         let model = isModelKnown
-            ? "\(MemoryWords.gigabytes(model)) of \(MemoryWords.gigabytes(total)) in use by the model"
-            : "The model's part of \(MemoryWords.gigabytes(total)) is not known"
-        let disk = isModelMostlyOnDisk ? ", \(MemoryWords.gigabytes(modelOnDisk)) of it moved to the disk" : ""
-        return model + disk + ", \(MemoryWords.gigabytes(apps)) by apps, \(MemoryWords.gigabytes(free)) free"
+            ? "\(MemoryWords.gigabytes(model)) of \(MemoryWords.gigabytes(total)) used by model"
+            : "Model share of \(MemoryWords.gigabytes(total)) unknown"
+        let disk = isModelMostlyOnDisk ? ", \(MemoryWords.gigabytes(modelOnDisk)) of the model moved to disk" : ""
+        return model + disk + ", \(MemoryWords.gigabytes(apps)) used by apps, \(MemoryWords.gigabytes(free)) free"
     }
 }
 

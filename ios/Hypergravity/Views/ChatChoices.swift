@@ -13,7 +13,7 @@ struct ChatModelsScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Model for this session")
+            ScreenHead(title: "Agent and model")
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     if let problem = chat.socket.lastError {
@@ -70,8 +70,8 @@ struct ChatLoadingScreen: View {
         VStack(spacing: 0) {
             ScreenHead(title: chat.session.title, isQuiet: true)
             LoadingPage(
-                title: chat.loadProblem == nil ? "Loading \(name)" : "\(name) did not load",
-                note: LoadingPage.amount(progress, of: model) + "The session goes on with it once it is loaded.",
+                title: chat.loadProblem == nil ? "Loading \(name)" : "\(name) failed to load",
+                note: LoadingPage.amount(progress, of: model) + "This session will use it once loaded.",
                 progress: progress,
                 problem: chat.loadProblem,
                 isCovered: navigator.path.last != .chatLoading(chat),

@@ -9,10 +9,10 @@ struct ModeChoice: View {
     let onChoose: (AgentMode) -> Void
 
     var body: some View {
-        ChoiceButton(title: mode.label, label: "How far it may go alone", width: 380) { close in
+        ChoiceButton(title: mode.label, label: "Agent mode", width: 380) { close in
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 10) {
-                    MacLabel("How far it may go alone")
+                    MacLabel("Agent mode")
                     ReachPicker(mode: mode, asksForFiles: !approvesFiles) { chosen in
                         // Auto asks first, and the question needs the room.
                         if chosen == .auto { close() }
@@ -26,7 +26,7 @@ struct ModeChoice: View {
                     .frame(minHeight: 38)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    MacLabel("Where shell commands may write")
+                    MacLabel("Where commands can write")
                     VStack(spacing: 0) {
                         ForEach(SandboxPolicy.allCases) { policy in
                             MacChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, hasRule: policy != .workspace) {
@@ -49,8 +49,8 @@ struct FolderChoice: View {
     let onChoose: (String) -> Void
 
     private var title: String {
-        guard let folder else { return "Choose a folder" }
-        return PathWords.name(folder) + (ownCopy ? ", a copy" : "")
+        guard let folder else { return "Choose folder" }
+        return PathWords.name(folder) + (ownCopy ? ", copy" : "")
     }
 
     var body: some View {
@@ -88,9 +88,9 @@ struct ContextChoice: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MacLabel("How much it can keep in mind", trailing: "tokens")
+            MacLabel("Conversation length", trailing: "")
             SegmentRow(
-                label: "How much it can keep in mind",
+                label: "Conversation length",
                 options: ContextLengthOption.allCases,
                 selection: Binding(
                     get: { ContextLengthOption.nearest(to: context) },
@@ -110,7 +110,7 @@ enum FolderPanel {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.prompt = "Choose"
-        panel.message = "Choose the folder it should work in."
+        panel.message = "Choose a folder to work in."
         if let start { panel.directoryURL = URL(fileURLWithPath: start).deletingLastPathComponent() }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         then(url.path)

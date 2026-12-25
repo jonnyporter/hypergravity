@@ -126,7 +126,7 @@ struct ColorSettings: Codable, Equatable, Sendable {
             case .green: return "Green"
             case .amber: return "Amber"
             case .rose: return "Rose"
-            case .own: return "Your own"
+            case .own: return "Custom"
             }
         }
 
@@ -165,7 +165,7 @@ struct ColorSettings: Codable, Equatable, Sendable {
 
         var note: String? {
             switch self {
-            case .blueAndOrange: return "Easier with red-green color blindness"
+            case .blueAndOrange: return "Easier for red-green color blindness"
             case .greenAndRed, .app, .own: return nil
             }
         }

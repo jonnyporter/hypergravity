@@ -80,11 +80,11 @@ struct CheckTests {
             Check(id: "1", name: "Tests", isChosen: true, result: Check.Result(state: .failed, firstFailure: first, line: line, reason: reason))
         }
         #expect(ChecksWords.sum([failed("npm is not installed", reason: "no_program")]) == "npm is not installed")
-        #expect(ChecksWords.sum([failed("Tests could not start")]) == "Tests could not start")
+        #expect(ChecksWords.sum([failed("Tests couldn’t start")]) == "Tests couldn’t start")
         // The first failure says more than that it failed.
         #expect(ChecksWords.sum([failed("Tests failed", first: "error: no such module")]) == Copy.Checks.failed("Tests"))
         #expect(ChecksWords.sum([failed(nil)]) == Copy.Checks.failed("Tests"))
-        #expect(ChecksWords.sum([failed("Tests took too long", reason: "time", first: "error: x")]) == "Tests took too long")
+        #expect(ChecksWords.sum([failed("Tests timed out", reason: "time", first: "error: x")]) == "Tests timed out")
     }
 
     @Test func theRowOfOneCheck() {
