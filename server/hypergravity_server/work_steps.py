@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -44,7 +44,7 @@ class StepRefused(RuntimeError):
 
 
 class WorkSteps:
-    def __init__(self, agent: AgentRunner, keeper: WorkKeeper, default_model_of: Callable[[str], str]) -> None:
+    def __init__(self, agent: AgentRunner, keeper: WorkKeeper, default_model_of: Callable[[str], Awaitable[str]]) -> None:
         self._agent = agent
         self._keeper = keeper
         self._default_model_of = default_model_of
@@ -97,7 +97,7 @@ class WorkSteps:
                 await self._agent.db.update_session(
                     session.id,
                     agent_id=work.next.agent,
-                    model_id=self._default_model_of(work.next.agent),
+                    model_id=await self._default_model_of(work.next.agent),
                 )
                 await self._go_on(session)
             case "wait":
