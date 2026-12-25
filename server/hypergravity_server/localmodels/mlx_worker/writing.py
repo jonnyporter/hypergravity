@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import mlx.core as mx
 
+from .best import best
 from .drafts import NOTHING, Plan
 from .state import State
 
@@ -34,14 +35,11 @@ class Taste:
         """
         if self.temperature <= 0:
             return mx.argmax(logits, axis=-1)
-        logits = logits.astype(mx.float32)
-        logits = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
         size = logits.shape[-1]
-        most = min(self.top_k or 256, size)
-        ids = mx.argpartition(-logits, most - 1, axis=-1)[..., :most]
-        kept = mx.take_along_axis(logits, ids, axis=-1)
-        order = mx.argsort(-kept, axis=-1)
-        ids, kept = mx.take_along_axis(ids, order, axis=-1), mx.take_along_axis(kept, order, axis=-1)
+        whole = mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True)
+        # What stands behind these has no chance in practice, also where the model sets no limit.
+        ids, kept = best(logits, min(self.top_k or 64, 64, size))
+        kept = kept.astype(mx.float32) - whole
         if self.top_p < 1:
             chances = mx.exp(kept)
             before = mx.cumsum(chances, axis=-1) - chances
@@ -50,8 +48,8 @@ class Taste:
             mx.random.gumbel((size,), key=mx.random.key(self.seed * 1_000_003 + number + row))
             for row in range(logits.shape[0])
         ])
-        best = mx.argmax(kept / self.temperature + mx.take_along_axis(dice, ids, axis=-1), axis=-1)
-        return mx.take_along_axis(ids, best[..., None], axis=-1)[..., 0]
+        chosen = mx.argmax(kept / self.temperature + mx.take_along_axis(dice, ids, axis=-1), axis=-1)
+        return mx.take_along_axis(ids, chosen[..., None], axis=-1)[..., 0]
 
 
 class Writer:

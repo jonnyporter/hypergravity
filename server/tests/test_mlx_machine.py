@@ -18,6 +18,7 @@ pytest.importorskip("mlx_vlm")
 
 from hypergravity_server.localmodels.mlx_worker import machine as machines  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.drafts import Costs, Guesser, Lookup  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.networks import open_networks  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.state import State  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.work import How  # noqa: E402
 
@@ -56,7 +57,7 @@ def tiny(tmp_path_factory: pytest.TempPathFactory) -> Any:
     mx.set_default_device(mx.cpu)
     folder = tmp_path_factory.mktemp("tiny")
     (folder / "config.json").write_text(json.dumps(TINY))
-    machines._open_library()
+    open_networks()
     from mlx_vlm.models.muse_glimmer import Model, ModelConfig
 
     mx.random.seed(7)
@@ -221,9 +222,8 @@ def written(machine: Any, tokens: list[int], *, guesser: Guesser, most: int = 15
 def cheap() -> Costs:
     """Guesses cost nothing, so there are always some."""
     costs = Costs()
-    costs._learned = {size: 1.0 for size, _ in Costs._USUAL}
-    costs.learn = lambda rows, seconds: None  # type: ignore[method-assign]
-    costs.helper = 0.0
+    costs._share = costs._helped = {size: 1.0 for size, _ in Costs._USUAL}
+    costs.learn = lambda *_, **__: None  # type: ignore[method-assign]
     return costs
 
 

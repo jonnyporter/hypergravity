@@ -14,6 +14,7 @@ mx = pytest.importorskip("mlx.core")
 pytest.importorskip("mlx_vlm")
 
 from hypergravity_server.localmodels.mlx_worker import machine, muse  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.networks import open_networks  # noqa: E402
 
 from test_mlx_machine import TINY, words  # noqa: E402
 
@@ -24,7 +25,7 @@ def chip() -> Iterator[None]:
         pytest.skip("no graphics chip")
     before = mx.default_device()
     mx.set_default_device(mx.gpu)
-    machine._open_library()
+    open_networks()
     yield
     mx.set_default_device(before)
 

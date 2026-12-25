@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import sys
 import time
-import types
 from collections.abc import Callable, Sequence
-from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +11,7 @@ import mlx.core as mx
 
 from . import muse
 from .helper import Helper
+from .networks import open_networks
 from .state import State
 from .window import teach_attention
 from .writing import Writer
@@ -153,18 +151,8 @@ class Machine:
         return self.words(tokens, cache=state.caches, **more).logits
 
 
-def _open_library() -> None:
-    """Its front door opens all of mlx-vlm, with servers and downloads. Two rooms of it are enough."""
-    if "mlx_vlm" not in sys.modules:
-        spec = find_spec("mlx_vlm")
-        assert spec
-        front = types.ModuleType("mlx_vlm")
-        front.__path__, front.__version__ = list(spec.submodule_search_locations or []), "0"  # type: ignore[attr-defined]
-        sys.modules["mlx_vlm"] = front
-
-
 def _load(folder: Path, progress: Callable[[float], None]) -> Any:
-    _open_library()
+    open_networks()
     teach_attention()
     from mlx_vlm.utils import load_model
 

@@ -94,6 +94,7 @@ SYSTEM = {"role": "system", "content": "You help. " * 30}
 def test_a_whole_run_reads_nothing_twice(sums_up: bool) -> None:
     bench = Bench(helpful, sums_up=sums_up)
     messages = [SYSTEM, {"role": "user", "content": "Is all well?"}]
+    news = 0
     for number in range(2):
         events = bench.answer(messages)
         reply = message_of(events)
@@ -273,7 +274,7 @@ def test_guessing_only_where_it_pays() -> None:
     lookup.said([*range(110, 140)])
     guesser = Guesser(lookup, costs)
     plan = guesser.plan(100)
-    assert plan.source == "text" and plan.count > 8 and plan.tokens[0] == 140
+    assert plan.source == "text" and plan.count >= 7 and plan.tokens[0] == 140
     assert guesser.plan(2).count <= 2
     assert Guesser(lookup, costs, on=False).plan(100) is NOTHING
     # Its guesses are wrong all the time.

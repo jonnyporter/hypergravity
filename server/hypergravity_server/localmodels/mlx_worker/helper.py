@@ -15,18 +15,41 @@ from typing import Any
 import mlx.core as mx
 import mlx.nn as nn
 
+from .best import best
 from .state import State
 from .window import Window
+
+# Goes from each guess to the best next one: what speaks for a candidate itself, and for it behind the last one.
+_walk = mx.fast.metal_kernel(
+    name="hypergravity_walk", input_names=["alone", "first", "pairs"], output_names=["path"],
+    source=r"""
+        uint last = 0;
+        for (uint place = 0; place < PLACES; ++place) {
+            float most = -INFINITY;
+            uint now = 0;
+            for (uint n = 0; n < CHOICES; ++n) {
+                const float edge = place ? float(pairs[((place - 1) * CHOICES + last) * CHOICES + n]) : float(first[n]);
+                const float score = float(alone[place * CHOICES + n]) + edge;
+                if (score > most) { most = score; now = n; }
+            }
+            path[place] = last = now;
+        }
+    """,
+)
 
 
 class Helper:
     def __init__(self, folder: Path, network: Any) -> None:
+        from mlx_vlm.speculative.drafters.dflash2 import dflash2
         from mlx_vlm.speculative.drafters.dflash2.config import DFlash2Config
-        from mlx_vlm.speculative.drafters.dflash2.dflash2 import DFlash2DraftModel
 
+        if not hasattr(dflash2, "_convolve"):
+            # Many small steps, always the same ones.
+            dflash2._convolve = dflash2._grouped_dynamic_convolve
+            dflash2._grouped_dynamic_convolve = mx.compile(dflash2._convolve)
         about = json.loads((folder / "config.json").read_text("utf-8"))
         self._config = config = DFlash2Config.from_dict(about)
-        self._net = net = DFlash2DraftModel(config)
+        self._net = net = dflash2.DFlash2DraftModel(config)
         weights: dict[str, mx.array] = {}
         for file in sorted(folder.glob("*.safetensors")):
             weights |= mx.load(str(file))
@@ -79,8 +102,25 @@ class Helper:
         for layer, cache in zip(net.layers, state.helper, strict=True):
             hidden = layer._forward(hidden, lambda x, layer=layer, cache=cache: self._attend(layer, x, cache))
         hidden = net.norm(hidden)[:, 1:]
-        found = net.candidate_selector.select(hidden, net._logits(hidden), token.reshape(1), _best)
-        return found[0].astype(token.dtype)
+        return self._path(hidden, net._logits(hidden), token.reshape(1)).astype(token.dtype)
+
+    def _path(self, hidden: mx.array, logits: mx.array, token: mx.array) -> mx.array:
+        """The best words for each place, and of those the ones that go well behind each other."""
+        selector = self._net.candidate_selector
+        if mx.default_device() != mx.gpu:
+            return selector.select(hidden, logits, token, lambda scores: mx.argmax(scores, axis=-1))[0]
+        words, alone = best(logits[0], selector.top_k)
+        places, choices = words.shape
+        about = selector.hidden_projection(hidden)[0]
+        after = selector.successor_codebook(words) * about[:, None]
+        before = selector.predecessor_codebook(mx.concatenate([token.astype(words.dtype), words[:-1].reshape(-1)]))
+        first = (after[0] @ before[0]).astype(mx.float32)
+        pairs = before[1:].reshape(places - 1, choices, -1) @ after[1:].swapaxes(-1, -2) if places > 1 else mx.zeros((1, 1, 1))
+        steps = _walk(
+            inputs=[alone.astype(mx.float32), first, pairs.astype(mx.float32)], template=[("PLACES", places), ("CHOICES", choices)],
+            grid=(1, 1, 1), threadgroup=(1, 1, 1), output_shapes=[(places,)], output_dtypes=[mx.uint32],
+        )[0]
+        return mx.take_along_axis(words, steps[:, None], axis=-1)[:, 0]
 
     def _attend(self, layer: Any, x: mx.array, cache: Window) -> mx.array:
         """Each token of the block looks at what was said before, and at the whole block."""
@@ -104,10 +144,6 @@ def _keys_and_values(attention: Any, x: mx.array) -> tuple[mx.array, mx.array]:
     shape = (1, x.shape[1], attention.n_kv_heads, -1)
     keys, values = attention.k_norm(attention.k_proj(x).reshape(shape)), attention.v_proj(x).reshape(shape)
     return keys.transpose(0, 2, 1, 3), values.transpose(0, 2, 1, 3)
-
-
-def _best(scores: mx.array) -> mx.array:
-    return mx.argmax(scores, axis=-1)
 
 
 def _from_int4(weights: dict[str, mx.array]) -> dict[str, mx.array]:

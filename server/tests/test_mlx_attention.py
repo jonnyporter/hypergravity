@@ -1,4 +1,4 @@
-"""Our own attention against exact arithmetic. It needs MLX and a graphics chip, see test_mlx_machine.py."""
+"""Our own kernels against exact arithmetic. They need MLX and a graphics chip, see test_mlx_machine.py."""
 
 from __future__ import annotations
 
@@ -10,7 +10,11 @@ import pytest
 mx = pytest.importorskip("mlx.core")
 pytest.importorskip("mlx_vlm")
 
-from hypergravity_server.localmodels.mlx_worker import attention, window  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker import attention, helper, window  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.best import best  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.networks import open_networks  # noqa: E402
+
+from test_mlx_machine import HELPER  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -63,3 +67,39 @@ def test_a_row_is_the_same_alone_and_with_others() -> None:
         assert attention.blocks_for(end, 2) == attention.blocks_for(1500, 2)
         alone = attention.few_rows(q[:, :, row : row + 1], k[:, :, :end], v[:, :, :end], 0.1, causal=True, window=1400)
         assert off(alone, whole[:, :, row : row + 1]) == 0
+
+
+@pytest.mark.parametrize("rows", [1, 7])
+@pytest.mark.parametrize("count", [16, 64])
+def test_the_best_words(rows: int, count: int) -> None:
+    mx.random.seed(rows)
+    x = (mx.random.normal((rows, 50000)) * 3).astype(mx.bfloat16)
+    ids, values = best(x, count)
+    # Many are equal in 16 bits. Of those the first come first.
+    exact = mx.argsort(-(x.astype(mx.float32) - mx.arange(50000) * 1e-7), axis=-1)[:, :count]
+    assert mx.all(mx.take_along_axis(x, exact, axis=-1) == values) and mx.all(mx.take_along_axis(x, ids, axis=-1) == values)
+    big = mx.abs(values) > 4
+    assert mx.all(mx.where(big, ids == exact, True))
+    # All the same, which real models never say.
+    ids, values = best(mx.zeros((rows, 50000), mx.bfloat16), count)
+    assert all(len(set(row)) == count for row in ids.tolist())
+
+
+def test_the_helper_goes_the_way_of_the_library() -> None:
+    open_networks()
+    from mlx_vlm.speculative.drafters.dflash2.config import DFlash2Config
+    from mlx_vlm.speculative.drafters.dflash2.dflash2 import DFlash2DraftModel
+
+    net = DFlash2DraftModel(DFlash2Config.from_dict(HELPER | {"vocab_size": 5000}))
+    selector = net.candidate_selector
+    for part in ("predecessor_codebook", "successor_codebook", "hidden_projection"):
+        layer = getattr(selector, part)
+        layer.weight = mx.random.normal(layer.weight.shape).astype(mx.bfloat16)
+    ours = helper.Helper.__new__(helper.Helper)
+    ours._net = net
+    for places in (1, 2, 7):
+        hidden = mx.random.normal((1, places, 64)).astype(mx.bfloat16)
+        logits = (mx.random.normal((1, places, 5000)) * 3).astype(mx.bfloat16)
+        token = mx.array([17])
+        theirs = selector.select(hidden, logits, token, lambda scores: mx.argmax(scores, axis=-1))[0]
+        assert ours._path(hidden, logits, token).tolist() == theirs.tolist()

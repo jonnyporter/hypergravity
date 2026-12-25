@@ -115,37 +115,34 @@ class Lookup:
 class Costs:
     """How long a step takes, by the number of tokens in it.
 
-    Begins with what was measured on an M4 Max for a dense model of 30 billion weights in 4 bits,
-    and learns from the steps that are made.
+    One token is bound by how fast the weights come from memory. Up to eight share that and cost
+    little more. Then the chip has to compute, and takes them eight by eight. Begins with what was
+    measured on an M4 Max for a dense model of 30 billion weights in 4 bits, and learns from the
+    steps that are made: a warm chip computes slower, but gets the weights as fast as before.
     """
 
-    _USUAL = ((1, 1.0), (2, 1.1), (4, 1.2), (8, 1.35), (16, 1.75), (32, 2.8))
+    # Up to so many tokens, and how much longer than for one.
+    _USUAL = ((1, 1.0), (2, 1.06), (4, 1.25), (8, 1.4), (16, 2.5), (24, 4.2), (32, 4.4))
+    # What it takes besides when the helper makes the guesses.
+    _HELPER = 0.25
 
     def __init__(self) -> None:
         self.one = 0.05
-        self._learned: dict[int, float] = {}
-        # What the helper needs for its guesses.
-        self.helper = 0.01
+        self._share = dict(self._USUAL)
+        self._helped = {size: share + self._HELPER for size, share in self._USUAL}
 
-    def of(self, rows: int) -> float:
-        return self.one * self._share(rows)
+    def of(self, rows: int, helped: bool = False) -> float:
+        return self.one * (self._helped if helped else self._share)[self._size(rows)]
 
-    def _share(self, rows: int) -> float:
-        points = [(size, self._learned.get(size, usual)) for size, usual in self._USUAL]
-        for (low, cost), (high, more) in zip(points, points[1:], strict=False):
-            if rows <= high:
-                return cost + (more - cost) * (rows - low) / (high - low)
-        return points[-1][1] * rows / 32
+    def _size(self, rows: int) -> int:
+        return next((size for size in self._share if rows <= size), 32)
 
-    def learn(self, rows: int, seconds: float) -> None:
+    def learn(self, rows: int, seconds: float, helped: bool = False) -> None:
         if rows == 1:
             self.one += (seconds - self.one) * 0.1
             return
-        size = min((size for size, _ in self._USUAL), key=lambda size: abs(size - rows))
-        if size > 1:
-            share = min(8.0, max(1.0, seconds / self.one * self._share(size) / self._share(rows)))
-            old = self._learned.get(size, self._share(size))
-            self._learned[size] = old + (share - old) * 0.1
+        shares, size = self._helped if helped else self._share, self._size(rows)
+        shares[size] += (min(8.0, max(1.0, seconds / self.one)) - shares[size]) * 0.1
 
 
 @dataclass
@@ -200,24 +197,24 @@ class Guesser:
         found, length = self.lookup.guess(min(MOST, room))
         if found:
             odds = self._found[0 if length < 5 else 1 if length < 9 else 2 if length < 17 else 3]
-            count, speed = self._most_worth(odds, len(found), 0.0)
+            count, speed = self._most_worth(odds, len(found))
             if speed > best_speed:
                 best, best_speed = Plan("text", tuple(found[:count]), count, odds), speed
         if self._helper_most and room > 0:
-            count, speed = self._most_worth(self._helper, min(self._helper_most, room), self.costs.helper)
+            count, speed = self._most_worth(self._helper, min(self._helper_most, room), helped=True)
             # Where it did not pay it is tried again once in a while: the text may have changed.
             self._quiet = 0 if speed > needed else self._quiet + 1
             if speed > best_speed or best is NOTHING and self._quiet % 48 == 47:
                 best = Plan("helper", (), max(count, 3 if self._quiet else 1), self._helper)
         return best
 
-    def _most_worth(self, odds: Odds, most: int, extra: float) -> tuple[int, float]:
+    def _most_worth(self, odds: Odds, most: int, helped: bool = False) -> tuple[int, float]:
         best, best_speed = 0, 0.0
         expected, still_right = 1.0, 1.0
         for count in range(1, most + 1):
             still_right *= odds.of(count - 1)
             expected += still_right
-            speed = expected / (self.costs.of(count + 1) + extra)
+            speed = expected / self.costs.of(count + 1, helped)
             if speed > best_speed:
                 best, best_speed = count, speed
         return best, best_speed
@@ -225,8 +222,7 @@ class Guesser:
     def learn(self, plan: Plan, right: int, seconds: float) -> None:
         if plan.odds is not None:
             plan.odds.learn(plan.count, right)
-        if plan.source != "helper":
-            self.costs.learn(plan.count + 1, seconds)
+        self.costs.learn(plan.count + 1, seconds, helped=plan.source == "helper")
 
 
 # --- Files that were read with line numbers ----------------------------------------------------
