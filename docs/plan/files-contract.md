@@ -34,7 +34,7 @@ Errors have a `detail` in words: 400 cannot be done like that (the name is taken
 | `merged` | somebody else had changed other lines. `changes` turn the text that was sent into the one on the disk. `version`, `marks`, `who` |
 | `clash` | both changed the same or touching lines. Nothing was written. `theirs` is the text on the disk, `version` its version, `places` are `[{"mine": [line, count], "theirs": [line, count], "base": [line, count]}]`. Deciding means saving again, based on that `version` |
 | `base_needed` | the helper does not have that version any more. The same again, with `base`, which then counts as the common start. Files with keys are not kept, so this comes each time somebody else has changed one |
-| `other_branch` | the branch was changed since. Nothing was written. `branch` is the new one |
+| `other_branch` | the branch was changed since. Nothing was written. `branch` is the new one. A branch that only got another name is still the same: the first message of a session names the one of its copy |
 
 The helper compares, brings together and swaps the new file in. One save at a time for each file. `who` is an agent by name, or null: the model on this Mac, somebody else, or several who work in the same folder. A file with keys is opened as text and saved only from this Mac or through the relay, otherwise 403.
 
@@ -48,7 +48,13 @@ The helper compares, brings together and swaps the new file in. One save at a ti
   An app hears of its own saves too, before or after the answer. It leaves out a `version` it has, and opens the file again when `from` is not the one it has.
 - `{"type": "gone", …, "to": new path or null}`. When it comes back, `changed` has null as `from`.
 - `{"type": "branch", …, "branch"}`, before the changes that come with it. Those have null as `changes`.
-- `{"type": "dropped", …, "id", "lines": ["…"], "who"}`: lines that the person typed are not in the file any more, and it was not the person who took them out. `POST /api/files/dropped/{id}/back` puts them back (answers like a save), `DELETE /api/files/dropped/{id}` lets them go. `GET /api/files/dropped` has all of a session.
+- `{"type": "dropped", …, "id", "lines": ["…"], "who"}`: lines that the person typed are not in the file any more, and it was not the person who took them out. When `lines` is empty, they are there again or were let go, and the notice goes away.
+
+What somebody typed is remembered for 30 days, also when the helper was started again. A line that was moved, also into another file, moved in, broken or joined by a formatter counts as there. Files that nobody has open are looked at when a run ends. So the session in which it happened hears `dropped` too, on its own socket.
+
+- `GET /api/files/dropped`: `{"dropped": [{"id", "path", "lines", "who", "at"}]}`, all in the folder of the session. Right after a run it waits until the files were looked at.
+- `POST /api/files/dropped/{id}/back` puts them back at their place. The answer is `saved` with `version` and `marks`, or `other_branch`, or `clash` when somebody has written something else there. That one also has `mine`, because the app did not send it. The notice stays until the lines are in the file again or were let go.
+- `DELETE /api/files/dropped/{id}` lets them go.
 
 ## Finding
 

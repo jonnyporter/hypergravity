@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from test_files import Mac, mac, own_surroundings
 
 from hypergravity_server import words
-from hypergravity_server.files import disk, pages
+from hypergravity_server.files import disk, saving
 from hypergravity_server.files.spots import Refused, Spot, find
 
 __all__ = ["mac", "own_surroundings"]
@@ -321,7 +321,7 @@ def test_two_writers_never_lose_what_was_typed(tmp_path: Path) -> None:
     asked = saves = 0
     base = file.read_text()
     text = base
-    version = pages.version_of(base.encode())
+    version = saving.version_of(base.encode())
     disk._swap_in = swap  # type: ignore[assignment]
     try:
         other.start()
@@ -333,7 +333,7 @@ def test_two_writers_never_lose_what_was_typed(tmp_path: Path) -> None:
             text = "\n".join(lines)
             for _ in range(50):
                 try:
-                    saved = pages._bring_in(spot, text, base, version)
+                    saved = saving.bring_in(spot, text, base, version)
                     break
                 except disk.Changed:
                     continue
@@ -428,14 +428,14 @@ def test_thousands_of_edits_at_the_worst_moment(tmp_path: Path, monkeypatch: pyt
         base = "\n".join(chance.choice(["", "}", "a", "b", f"l{chance.randrange(9)}"]) for _ in range(chance.randrange(1, 25)))
         file.write_text(base)
         theirs.clear()
-        version = pages.version_of(base.encode())
+        version = saving.version_of(base.encode())
         lines, typed = edit(base.split("\n"), "mine")
         if chance.random() < 0.5:
             other_one()
         for _ in range(20):
             left = chance.randrange(3)
             try:
-                saved = pages._bring_in(spot, "\n".join(lines), base, version)
+                saved = saving.bring_in(spot, "\n".join(lines), base, version)
                 break
             except disk.Changed:
                 continue

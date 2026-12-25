@@ -131,6 +131,12 @@ CREATE TABLE IF NOT EXISTS projects (
     path TEXT PRIMARY KEY,
     project_json TEXT NOT NULL
 );
+
+-- What people typed into files by hand, packed. Never files with keys.
+CREATE TABLE IF NOT EXISTS typed_by_hand (
+    file TEXT PRIMARY KEY,
+    kept BLOB NOT NULL
+);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -583,6 +589,18 @@ class Database:
             "ON CONFLICT (path) DO UPDATE SET project_json = excluded.project_json",
             (path, project_json),
         )
+
+    async def load_typed(self) -> dict[str, bytes]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT file, kept FROM typed_by_hand ORDER BY rowid") as cur:
+                return {str(row[0]): bytes(row[1]) for row in await cur.fetchall()}
+
+    async def save_typed(self, file: str, kept: bytes | None) -> None:
+        if kept is None:
+            await self._save_pair("DELETE FROM typed_by_hand WHERE file = ?", (file,))
+        else:
+            await self._save_pair("INSERT OR REPLACE INTO typed_by_hand (file, kept) VALUES (?, ?)", (file, kept))
 
     async def _load_pairs(self, question: str) -> dict[str, str]:
         async with self._connect() as conn:

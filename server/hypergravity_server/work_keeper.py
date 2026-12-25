@@ -34,6 +34,7 @@ from .work_requests import WorkRequests
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
+    from .files.pages import Files
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,8 @@ class WorkKeeper:
         self.lander = WorkLander(agent, projects, self)
         self.projects = WorkProjects(agent, engine, projects, self)
         self.requests = WorkRequests(agent, self)
+        # Files that a person changes by hand. They come by themselves when they are there.
+        self.files: Files | None = None
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -293,6 +296,8 @@ class WorkKeeper:
     async def has_no_copy(self, session_id: str, original: str, *, in_trash: bool = False) -> None:
         """Its copy was taken away, since its work is in main. What is known about that stays."""
         record = self._records[session_id]
+        if self.files is not None:
+            self.files.forget(record.folder)
         self.live(session_id).folder = record.folder = original
         record.is_copy, record.root, record.touched, record.in_trash = False, record.project, [], in_trash
         if record.facts is not None:
@@ -307,6 +312,8 @@ class WorkKeeper:
         record = self._records.pop(session_id, None)
         self._lives.pop(session_id, None)
         self._watch()
+        if record is not None and record.is_copy and self.files is not None:
+            self.files.forget(record.folder)
         if record is not None and record.project:
             self.clashes.compare_later(record.project)
 
@@ -319,6 +326,8 @@ class WorkKeeper:
             await self.created(session)
             record = self._records[session.id]
         if begins_run:
+            if self.files is not None:
+                await self.files.run_begins(session.id)
             live.run.clear()
             self.checker.drop(session.id)
             # Whoever writes has read what was there.
@@ -471,6 +480,8 @@ class WorkKeeper:
                 task.add_done_callback(live.commands.discard)
         live.steps.clear()
         live.asking.clear()
+        if self.files is not None:
+            self.files.run_ended(session_id)
         if record is None or told is None:
             return
         live.is_looking = self._engine.is_there and (record.is_copy or bool(record.touched))

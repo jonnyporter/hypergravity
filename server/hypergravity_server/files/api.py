@@ -155,6 +155,19 @@ def register_file_routes(
         finder(request).look_again()
         return back
 
+    @app.get("/api/files/dropped", dependencies=guards)
+    async def dropped_lines(place: OwnPlace, request: Request) -> dict[str, Any]:
+        return await files(request).dropped(place)
+
+    @app.post("/api/files/dropped/{id}/back", dependencies=guards)
+    async def bring_lines_back(place: OwnPlace, id: str, request: Request) -> dict[str, Any]:
+        return await files(request).bring_back(place, id)
+
+    @app.delete("/api/files/dropped/{id}", dependencies=guards)
+    async def let_lines_go(place: OwnPlace, id: str, request: Request) -> dict[str, Any]:
+        await files(request).let_go(place, id)
+        return {}
+
     @app.get("/api/files/names", dependencies=guards)
     async def find_names(
         place: OwnPlace, request: Request, query: Annotated[str, Query(max_length=200)] = "",

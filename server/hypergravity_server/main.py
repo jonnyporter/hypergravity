@@ -349,6 +349,7 @@ def create_app(
         await steps.start()
         await asyncio.to_thread(clear_workshop)
         files = Files(agent, work)
+        await files.start()
 
         app.state.config = cfg
         app.state.db = database

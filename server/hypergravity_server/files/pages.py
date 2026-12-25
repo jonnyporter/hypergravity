@@ -3,37 +3,37 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import os
-import sys
 import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Literal
 from weakref import WeakValueDictionary
 
 from .. import git_work, words
 from ..agent import AgentRunner, SessionBroadcaster
 from ..agents.catalog import AGENT_NAMES
-from ..git_run import ask, run
+from ..git_run import run
 from ..models import SessionSummary
 from ..work_keeper import WorkKeeper
 from . import disk
 from . import text as texts
-from .merge import changes, marks, merge
+from .branch import Branch, branch_of, git_dir_of, known_to_git, until_git_is_done
+from .merge import changes, marks
+from .saving import MOST_TO_CHANGE, Versions, bring_in, in_bytes, version_of
 from .spots import Refused, Spot, find, true_folder
+from .typed import ByHand, Dropped
 from .watching import Watcher
 
 Kind = Literal["text", "env", "secret", "picture", "binary", "large"]
 By = Literal["agent", "person", "else"]
 
-_MOST_TO_CHANGE = 2 * 1024 * 1024
 _MOST_TO_LOOK_AT = 5 * 1024 * 1024
-_MOST_KEPT = 64 * 1024 * 1024
 _MOST_WATCHED = 100
 _MOST_DELETED = 20
+# So many files of a run are searched for lines that were moved.
+_MOST_TOUCHED = 300
 # Somebody who writes all the time gets this many tries before we say so.
 _TRIES = 12
 # A program that writes several times in a row is one change. It is told once nothing has come for this long,
@@ -70,36 +70,6 @@ def kind_of(*names: str) -> Kind:
     return "picture" if os.path.splitext(names[-1])[1].lower() in _PICTURES else "text"
 
 
-def version_of(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()[:32]
-
-
-@dataclass(frozen=True)
-class _Given:
-    text: str
-    # What the folder was on when it was given out. Empty without a branch, `None` without Git.
-    branch: str | None
-
-
-class _Versions:
-    """The texts that were given out, so that a save can say what it is based on. The oldest ones go."""
-
-    def __init__(self) -> None:
-        self._kept: OrderedDict[tuple[str, str], _Given] = OrderedDict()
-        self._size = 0
-
-    def keep(self, file: str, version: str, text: str, branch: str | None) -> None:
-        if old := self._kept.pop((file, version), None):
-            self._size -= sys.getsizeof(old.text)
-        self._kept[(file, version)] = _Given(text, branch)
-        self._size += sys.getsizeof(text)
-        while self._size > _MOST_KEPT and len(self._kept) > 1:
-            self._size -= sys.getsizeof(self._kept.popitem(last=False)[1].text)
-
-    def get(self, file: str, version: str | None) -> _Given | None:
-        return self._kept.get((file, version or ""))
-
-
 @dataclass
 class _Page:
     place: Place
@@ -113,7 +83,7 @@ class _Watched:
     spot: Spot
     is_secret: bool
     git_dir: str | None = None
-    branch: str | None = None
+    branch: Branch | None = None
     # Without a version it is not there.
     version: str | None = None
     stamp: disk.Stamp | None = None
@@ -128,18 +98,6 @@ class _Watched:
 
 
 @dataclass
-class _Saved:
-    state: Literal["done", "clash", "base_needed"]
-    version: str = ""
-    text: str = ""
-    # What stood there before, and whether somebody else had written since.
-    theirs: str = ""
-    was_changed: bool = False
-    places: list[dict[str, list[int]]] = field(default_factory=list)
-    stamp: disk.Stamp | None = None
-
-
-@dataclass
 class _Deleted:
     spot: Spot
     # Still open, so its content is there whatever happens in the Trash. For a link: what it led to.
@@ -151,7 +109,7 @@ class _Deleted:
 class Files:
     def __init__(self, agent: AgentRunner, keeper: WorkKeeper) -> None:
         self._agent, self._keeper = agent, keeper
-        self._versions = _Versions()
+        self._versions = Versions()
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._out = SessionBroadcaster()
         self._watched: dict[str, _Watched] = {}
@@ -159,8 +117,15 @@ class Files:
         self._branch_timers: dict[str, asyncio.TimerHandle] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._deleted: OrderedDict[str, _Deleted] = OrderedDict()
+        self._by_hand = ByHand(agent.db)
+        # Runs that have just ended, and whose files are looked at.
+        self._ending: set[asyncio.Task[None]] = set()
         # When each file was opened the last time, for each folder.
         self.opened: dict[str, dict[str, float]] = {}
+
+    async def start(self) -> None:
+        await self._by_hand.start()
+        self._keeper.files = self
 
     async def close(self) -> None:
         for file in self._watched.values():
@@ -174,6 +139,7 @@ class Files:
         self._watched.clear()
         self._watcher.close()
         self._out.close_all()
+        await self._by_hand.close()
         while self._deleted:
             self._forget(self._deleted.popitem()[1])
 
@@ -186,9 +152,10 @@ class Files:
         if is_secret and as_text and not may_see:
             raise Refused(403, words.KEYS_NEED_A_SAFE_WAY)
         found, git_dir = await asyncio.gather(
-            asyncio.to_thread(disk.read, spot, 0 if kind == "picture" else _MOST_TO_LOOK_AT), _git_dir_of(spot)
+            asyncio.to_thread(disk.read, spot, 0 if kind == "picture" else _MOST_TO_LOOK_AT),
+            git_dir_of(os.path.dirname(spot.full)),
         )
-        branch = _branch(git_dir) if git_dir else None
+        branch = branch_of(git_dir) if git_dir else None
         text, line_end, why_not = None, None, None
         if kind == "picture":
             why_not = "binary"
@@ -205,7 +172,7 @@ class Files:
                 elif not is_secret:
                     # To look at only, because writing it would change the letters that we do not know.
                     text = texts.as_sent(found.data.decode("utf-8", "replace"))
-            if why_not is None and found.size > _MOST_TO_CHANGE:
+            if why_not is None and found.size > MOST_TO_CHANGE:
                 why_not = "large"
         if why_not is None and not found.can_write:
             why_not = "read_only"
@@ -214,7 +181,8 @@ class Files:
             self._versions.keep(spot.full, version, text, branch)
         self.opened.setdefault(spot.root, {})[spot.path] = time.time()
         (is_in_git, is_ignored), told = await asyncio.gather(
-            _known_to_git(spot, git_dir), self._marks(place, spot, None if is_secret else text)
+            known_to_git(os.path.dirname(spot.full), spot.name, git_dir),
+            self._marks(place, spot, None if is_secret else text),
         )
         return {
             "path": spot.path,
@@ -228,7 +196,7 @@ class Files:
             "is_in_copy": place.session is not None and place.session.is_in_copy,
             "is_ignored": is_ignored,
             "is_in_git": is_in_git,
-            "branch": branch or None,
+            "branch": branch.name or None if branch else None,
             "marks": told,
             "unseen": texts.unseen(text) if text and (not is_secret or as_text) else [],
         }
@@ -240,21 +208,26 @@ class Files:
         is_secret = kind_of(path, spot.path) in ("env", "secret")
         if is_secret and not may_see:
             raise Refused(403, words.KEYS_NEED_A_SAFE_WAY)
+        return await self._save(place, spot, sent, based_on, base, is_secret=is_secret)
+
+    async def _save(
+        self, place: Place, spot: Spot, sent: str, based_on: str | None, base: str | None, *, is_secret: bool = False
+    ) -> dict[str, Any]:
         mine = texts.as_sent(sent)
         async with self._lock(spot.full):
-            git_dir = await _git_dir_of(spot)
+            git_dir = await git_dir_of(os.path.dirname(spot.full))
             given = self._versions.get(spot.full, based_on)
             common = texts.as_sent(base) if base is not None else given.text if given else None
             for _ in range(_TRIES):
                 branch = None
                 if git_dir:
-                    await _until_git_is_done(git_dir)
-                    branch = _branch(git_dir)
+                    await until_git_is_done(git_dir)
+                    branch = branch_of(git_dir)
                     if given is not None and given.branch != branch:
-                        return {"state": "other_branch", "branch": branch or None}
+                        return {"state": "other_branch", "branch": branch.name or None}
                 runs = self._runs_in(spot.full)
                 try:
-                    saved = await asyncio.to_thread(_bring_in, spot, mine, common, based_on)
+                    saved = await asyncio.to_thread(bring_in, spot, mine, common, based_on)
                     break
                 except disk.Changed:
                     continue
@@ -267,11 +240,16 @@ class Files:
             if saved.state == "clash":
                 return {"state": "clash", "theirs": saved.text, "version": saved.version, "places": saved.places}
             told = await self._marks(place, spot, None if is_secret else saved.text)
+            who = (await self._by(runs))[1] if saved.was_changed else None
             if file := self._watched.get(spot.full):
                 await self._tell_changed(file, saved.version, saved.stamp, saved.text, "person", None)
+            if not is_secret and not place.is_alone:
+                # What others have done since the last look counts first.
+                await self._compare(spot.full, saved.theirs, branch, who, runs)
+                again = self._by_hand.typed(spot.full, saved.theirs, saved.text, branch.first if branch else None)
+                await self._tell_dropped(spot.full, None, again, runs)
         answer = {"state": "saved", "version": saved.version, "marks": told}
         if pieces := changes(sent.split("\n"), saved.text.split("\n")):
-            who = (await self._by(runs))[1] if saved.was_changed else None
             answer |= {"state": "merged", "changes": pieces, "who": who}
         return answer
 
@@ -281,15 +259,19 @@ class Files:
             if is_folder:
                 disk.make_folder(spot)
                 return spot
-            data = _in_bytes(texts.as_sent(text), texts.Shape(), "")
+            data = in_bytes(texts.as_sent(text), texts.Shape(), "")
             disk.make(spot, data, is_private=kind_of(spot.path) in ("env", "secret"))
             return spot
 
         spot = await asyncio.to_thread(make)
+        if text and not is_folder and kind_of(spot.path) not in ("env", "secret"):
+            git_dir = await git_dir_of(os.path.dirname(spot.full))
+            branch = branch_of(git_dir).first if git_dir else None
+            self._by_hand.typed(spot.full, "", texts.as_sent(text), branch)
         return {"path": spot.path}
 
     async def rename(self, place: Place, path: str, to: str) -> dict[str, Any]:
-        def move() -> Spot:
+        def move() -> tuple[Spot, Spot]:
             spot = find(place.folder, path, follows=False)
             if not spot.path or not os.path.lexists(spot.full):
                 raise Refused(404, words.NO_SUCH_FILE)
@@ -297,9 +279,11 @@ class Files:
             if other.full.startswith(spot.full + "/"):
                 raise Refused(400, words.NAME_DOES_NOT_WORK)
             disk.move(spot, other)
-            return other
+            return spot, other
 
-        return {"path": (await asyncio.to_thread(move)).path}
+        before, now = await asyncio.to_thread(move)
+        self._by_hand.moved(before.full, now.full)
+        return {"path": now.path}
 
     async def delete(self, place: Place, path: str) -> dict[str, Any]:
         """Into the Trash. Whoever takes it back gets it from here, also when the Trash was emptied since."""
@@ -321,6 +305,7 @@ class Files:
         if not await git_work.to_trash(taken.spot.full):
             self._forget(taken)
             raise Refused(403, words.FILE_NOT_ALLOWED)
+        self._by_hand.forget(taken.spot.full)
         name = uuid.uuid4().hex
         self._deleted[name] = taken
         while len(self._deleted) > _MOST_DELETED:
@@ -355,7 +340,7 @@ class Files:
         self._out.disconnect(page, socket)
         for file in self._watched.values():
             file.pages.pop(page, None)
-        self._let_go()
+        self._drop_unwatched()
 
     async def watch(self, page: str, wanted: list[tuple[Place, str, str | None]]) -> None:
         """Everything that a page shows, each time that changes."""
@@ -381,11 +366,11 @@ class Files:
         for full, file in self._watched.items():
             if full not in kept:
                 file.pages.pop(page, None)
-        self._let_go()
+        self._drop_unwatched()
 
     async def _begin(self, file: _Watched) -> None:
-        file.git_dir = await _git_dir_of(file.spot)
-        file.branch = _branch(file.git_dir) if file.git_dir else None
+        file.git_dir = await git_dir_of(os.path.dirname(file.spot.full))
+        file.branch = branch_of(file.git_dir) if file.git_dir else None
         # First we listen and then we read, so nothing is missed in between.
         self._listen()
         try:
@@ -428,7 +413,7 @@ class Files:
         heads = {os.path.join(file.git_dir, "HEAD") for file in self._watched.values() if file.git_dir}
         self._watcher.set(self._watched.keys() | heads)
 
-    def _let_go(self) -> None:
+    def _drop_unwatched(self) -> None:
         for full in [full for full, file in self._watched.items() if not file.pages]:
             if timer := self._watched.pop(full).timer:
                 timer.cancel()
@@ -479,7 +464,10 @@ class Files:
                 file.stamp = found.stamp
                 return
             new = self._versions.get(full, version)
-            await self._tell_changed(file, version, found.stamp, new.text if new else None, *await self._by(runs))
+            by, who = await self._by(runs)
+            await self._tell_changed(file, version, found.stamp, new.text if new else None, by, who)
+            if new is not None and not file.is_secret:
+                await self._compare(full, new.text, file.branch, who, runs)
 
     async def _look_for_it(self, file: _Watched) -> None:
         if not file.is_missing:
@@ -491,23 +479,23 @@ class Files:
 
     async def _look_at_branch(self, git_dir: str) -> None:
         self._branch_timers.pop(git_dir, None)
-        await _until_git_is_done(git_dir)
-        branch = _branch(git_dir)
+        await until_git_is_done(git_dir)
+        branch = branch_of(git_dir)
         for file in list(self._watched.values()):
-            if file.git_dir == git_dir and file.branch != branch:
-                file.branch = branch
-                await self._tell(file, {"type": "branch", "branch": branch or None})
+            if file.git_dir == git_dir:
+                before, file.branch = file.branch, branch
+                if before != branch:
+                    await self._tell(file, {"type": "branch", "branch": branch.name or None})
 
     async def _tell_changed(
         self, file: _Watched, version: str, stamp: disk.Stamp | None, text: str | None, by: By, who: str | None
     ) -> None:
         old = self._versions.get(file.spot.full, file.version)
         if file.git_dir:
-            await _until_git_is_done(file.git_dir)
-            branch = _branch(file.git_dir)
-            if branch != file.branch:
-                file.branch = branch
-                await self._tell(file, {"type": "branch", "branch": branch or None})
+            await until_git_is_done(file.git_dir)
+            last, file.branch = file.branch, branch_of(file.git_dir)
+            if last != file.branch:
+                await self._tell(file, {"type": "branch", "branch": file.branch.name or None})
         before, file.version, file.stamp = file.version, version, stamp or file.stamp
         if before == version:
             return
@@ -541,6 +529,138 @@ class Files:
             if to := event.get("to"):
                 mine["to"] = os.path.relpath(to, page.root) if to.startswith(page.root + "/") else None
             await self._out.broadcast(name, mine)
+
+    # Lines that a person typed and somebody else took out
+
+    async def dropped(self, place: Place) -> dict[str, Any]:
+        if self._ending:
+            await asyncio.wait(self._ending, timeout=15)
+        root = true_folder(place.folder)
+        return {
+            "dropped": [
+                {"id": one.id, "path": os.path.relpath(full, root), "lines": one.lines, "who": one.who, "at": one.at}
+                for full, one in self._by_hand.dropped_in(root)
+            ]
+        }
+
+    async def bring_back(self, place: Place, id: str) -> dict[str, Any]:
+        spot, one = self._dropped_there(place, id)
+        if not os.path.lexists(spot.full):
+            # All of it is gone, so all of it comes back.
+            await self.new(place, spot.path, one.mine, is_folder=False)
+            await self._let_go(spot.full, id)
+            opened = await self.open(place, spot.path)
+            return {"state": "saved", "version": opened["version"], "marks": opened["marks"]}
+        git_dir = await git_dir_of(os.path.dirname(spot.full))
+        branch = branch_of(git_dir) if git_dir else None
+        if self._by_hand.branch_of(spot.full) != (branch.first if branch else None):
+            return {"state": "other_branch", "branch": branch.name or None if branch else None}
+        saved = await self._save(place, spot, one.mine, None, one.without)
+        if saved["state"] == "clash":
+            return {**saved, "mine": one.mine}
+        await self._let_go(spot.full, id)
+        return {"state": "saved", "version": saved["version"], "marks": saved["marks"]}
+
+    async def let_go(self, place: Place, id: str) -> None:
+        spot, _ = self._dropped_there(place, id)
+        await self._let_go(spot.full, id)
+
+    async def _let_go(self, full: str, id: str) -> None:
+        if self._by_hand.let_go(full, id):
+            await self._tell_dropped(full, None, [id], self._runs_in(full))
+
+    def _dropped_there(self, place: Place, id: str) -> tuple[Spot, Dropped]:
+        root = true_folder(place.folder)
+        for full, one in self._by_hand.dropped_in(root):
+            if one.id == id:
+                return Spot(root, os.path.relpath(full, root)), one
+        raise Refused(404, words.CANNOT_UNDO)
+
+    async def _compare(
+        self, full: str, now: str | None, branch: Branch | None, who: str | None, runs: set[str]
+    ) -> None:
+        dropped, again = await self._by_hand.changed(full, now, branch.first if branch else None, who)
+        await self._tell_dropped(full, dropped, again, runs)
+
+    async def _tell_dropped(self, full: str, dropped: Dropped | None, again: list[str], runs: set[str]) -> None:
+        """To everybody who has the file open, and to the sessions in which it happened. Without lines: they are
+        there again."""
+        events: list[dict[str, Any]] = [{"type": "dropped", "id": id, "lines": [], "who": None} for id in again]
+        if dropped is not None:
+            events.append({"type": "dropped", "id": dropped.id, "lines": dropped.lines, "who": dropped.who})
+        for event in events:
+            if file := self._watched.get(full):
+                await self._tell(file, event)
+            for id in runs:
+                if folder := self._folder_of(id):
+                    path = os.path.relpath(full, folder)
+                    await self._agent.broadcaster.broadcast(id, {**event, "session": id, "path": path})
+
+    async def run_begins(self, session_id: str) -> None:
+        """What has changed until now was not the agent."""
+        if folder := self._folder_of(session_id):
+            await self._look_at_typed(folder, None, set())
+
+    def run_ended(self, session_id: str) -> None:
+        """Files that nobody has open are only looked at now."""
+        task = asyncio.create_task(self._after_run(session_id))
+        for tasks in (self._tasks, self._ending):
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+    async def _after_run(self, session_id: str) -> None:
+        if commands := self._keeper.live(session_id).commands:
+            await asyncio.wait(commands, timeout=10)
+        folder = self._folder_of(session_id)
+        if folder is None or not self._by_hand.files_in(folder):
+            return
+        _, who = await self._by({session_id, *self._runs_in(os.path.join(folder, "any"))})
+        await self._look_at_typed(folder, who, {session_id})
+        open_ones, record = self._by_hand.dropped_in(folder), self._keeper.records.get(session_id)
+        if not open_ones or record is None or record.root is None:
+            return
+        # Moved into another file is not dropped.
+        for path in record.touched[-_MOST_TOUCHED:]:
+            other = os.path.join(record.root, path)
+            if kind_of(path) != "text" or (now := await self._text_of(other)) is None:
+                continue
+            lines = now.split("\n")
+            for full, one in open_ones:
+                if full != other and one.is_in(lines, elsewhere=True):
+                    await self._let_go(full, one.id)
+
+    async def _look_at_typed(self, folder: str, who: str | None, runs: set[str]) -> None:
+        for full in self._by_hand.files_in(folder):
+            async with self._lock(full):
+                git_dir = await git_dir_of(os.path.dirname(full))
+                if git_dir:
+                    await until_git_is_done(git_dir)
+                now = await self._text_of(full)
+                if now is not None or not os.path.lexists(full):
+                    await self._compare(full, now, branch_of(git_dir) if git_dir else None, who, runs)
+
+    async def _text_of(self, full: str) -> str | None:
+        """Nothing when it is not there, or no text any more."""
+
+        def read() -> str | None:
+            try:
+                found = disk.read(Spot(os.path.dirname(full), os.path.basename(full)), MOST_TO_CHANGE)
+                return texts.read(found.data)[0] if found.data is not None else None
+            except (Refused, texts.NotText):
+                return None
+
+        return await asyncio.to_thread(read)
+
+    def _folder_of(self, session_id: str) -> str | None:
+        record = self._keeper.records.get(session_id)
+        try:
+            return true_folder(record.folder) if record is not None else None
+        except Refused:
+            return None  # Somebody has taken it away.
+
+    def forget(self, folder: str) -> None:
+        """A copy that was taken away, with all that was typed in it."""
+        self._by_hand.forget(os.path.realpath(folder))
 
     # Who, and against what
 
@@ -579,93 +699,12 @@ class Files:
             return []
         start, folder = self.began_at(place), os.path.dirname(spot.full)
         code, before, _ = await run(["git", "show", f"{start}:./{spot.name}"], folder)
-        if len(before) > _MOST_TO_CHANGE or "\ufffd" in before or "\0" in before:
+        if len(before) > MOST_TO_CHANGE or "\ufffd" in before or "\0" in before:
             return []
         # When it was not there, all of it is new. But not when Git has nothing to do with it.
         if code != 0 and (await run(["git", "check-ignore", "-q", "--", spot.name], folder))[0] != 1:
             return []
         return marks(texts.as_sent(before if code == 0 else "").split("\n"), now.split("\n"))
-
-
-def _bring_in(spot: Spot, mine: str, common: str | None, based_on: str | None) -> _Saved:
-    found = disk.read(spot, _MOST_TO_CHANGE)
-    if found.data is None:
-        raise Refused(413, words.FILE_TOO_LARGE)
-    if not found.can_write:
-        raise Refused(403, words.FILE_NOT_ALLOWED)
-    version = version_of(found.data)
-    try:
-        theirs, shape = texts.read(found.data)
-    except texts.NotText as exc:
-        raise Refused(400, words.NOT_A_TEXT) from exc
-    if common is None:
-        if version != based_on:
-            return _Saved("base_needed")
-        common = theirs
-    merged = merge(common.split("\n"), mine.split("\n"), theirs.split("\n"))
-    if merged.clashes:
-        return _Saved("clash", version, theirs, places=[clash.told() for clash in merged.clashes])
-    text = "\n".join(merged.lines)
-    stamp = found.stamp
-    if text != theirs:
-        data = _in_bytes(text, shape, theirs)
-        stamp = disk.replace(spot, data, found)
-        version = version_of(data)
-    return _Saved("done", version, text, theirs, theirs != common, stamp=stamp)
-
-
-def _in_bytes(text: str, shape: texts.Shape, before: str) -> bytes:
-    """Only bytes that say the same as the text when they are read again."""
-    try:
-        data = texts.write(text, shape, before)
-        if texts.read(data)[0] != text:
-            raise Refused(400, words.NOT_A_TEXT)
-    except (UnicodeError, texts.NotText) as exc:
-        raise Refused(400, words.NOT_A_TEXT) from exc
-    if len(data) > _MOST_TO_CHANGE:
-        raise Refused(413, words.FILE_TOO_LARGE)
-    return data
-
-
-async def _git_dir_of(spot: Spot) -> str | None:
-    return await ask(os.path.dirname(spot.full), "rev-parse", "--absolute-git-dir")
-
-
-def _branch(git_dir: str) -> str:
-    """Read from the files of Git, because every save asks for it. While its commits are put on top of others
-    it still counts as the branch that it was, although Git is on none then."""
-    for name in ("rebase-merge/head-name", "rebase-apply/head-name", "HEAD"):
-        try:
-            said = Path(git_dir, name).read_text().strip()
-        except (OSError, UnicodeError):
-            continue
-        if "refs/heads/" in said:
-            return said.split("refs/heads/", 1)[1]
-    return ""
-
-
-async def _until_git_is_done(git_dir: str) -> None:
-    """On the way to another branch Git changes the files first, and says at the end where it is."""
-    lock = Path(git_dir, "index.lock")
-    for _ in range(40):
-        try:
-            if time.time() - lock.stat().st_mtime > 10:
-                # Left behind by a crash.
-                return
-        except OSError:
-            return
-        await asyncio.sleep(0.05)
-
-
-async def _known_to_git(spot: Spot, git_dir: str | None) -> tuple[bool, bool]:
-    if git_dir is None:
-        return False, False
-    folder = os.path.dirname(spot.full)
-    listed, ignored = await asyncio.gather(
-        ask(folder, "--literal-pathspecs", "ls-files", "-z", "--", spot.name),
-        ask(folder, "check-ignore", "-q", "--", spot.name),
-    )
-    return bool(listed), ignored is not None
 
 
 __all__ = ["Files", "Place", "kind_of", "true_folder", "version_of"]
