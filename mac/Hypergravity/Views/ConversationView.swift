@@ -5,6 +5,8 @@ struct ConversationView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isInFront) private var isInFront
+    @Environment(\.scenePhase) private var scenePhase
 
     let conversation: Conversation
     @ObservedObject var socket: SessionSocket
@@ -15,12 +17,13 @@ struct ConversationView: View {
 
     static let column: CGFloat = 720
 
-    private var approval: ApprovalRequest? { socket.pendingApprovals.first ?? app.approval(for: session.id) }
     private var isWorking: Bool { socket.agentState.isActive }
 
     var body: some View {
+        let now = Standing(session, socket, window, app)
+        let look = WorkSteps.Look(now.work, isHere: isInFront && scenePhase == .active)
         VStack(spacing: 0) {
-            header
+            header(now)
             if let plan, window.side != .plan || window.openApproval != nil {
                 // Here the strip opens the panel at the right, not a list in place.
                 Button { window.toggle(.plan) } label: { PlanStrip(progress: plan).allowsHitTesting(false) }
@@ -34,18 +37,26 @@ struct ConversationView: View {
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .bottom) { Rule() }
             }
-            transcript
-            foot
+            transcript(now)
+            foot(now)
         }
         .environment(\.isMacInReach, app.isConnected)
         .onAppear {
             app.hold(conversation)
-            window.waits(approval)
+            window.waits(now.approval)
             window.focus()
         }
         .onDisappear { app.letGo(conversation) }
         .task(id: session.id) { await conversation.loadChanges() }
-        .onChange(of: approval?.id) { _, _ in window.waits(approval) }
+        .task(id: look) {
+            guard look.isDue else { return }
+            try? await Task.sleep(for: WorkSteps.glance)
+            if !Task.isCancelled { await conversation.steps.look(at: socket.work ?? session.work) }
+        }
+        // A commit changes them too, and so does work beside this one.
+        .onChange(of: now.work?.changes) { _, _ in Task { await conversation.loadChanges() } }
+        .onChange(of: now.approval?.id) { _, _ in window.waits(now.approval) }
+        .onChange(of: window.answerRequest) { _, _ in end.go(animated: !reduceMotion) }
         .onChange(of: socket.streamRevision) { _, _ in conversation.watchSteps() }
         .onChange(of: socket.messages) { old, new in
             conversation.watchSteps()
@@ -63,24 +74,31 @@ struct ConversationView: View {
 
     // MARK: - Header
 
-    private var header: some View {
-        TopBar {
+    private func header(_ now: Standing) -> some View {
+        let facts = now.work.map(WorkFact.all) ?? []
+        let place = "\(session.workspaceName), \(app.name(session.worker))"
+        return TopBar(height: facts.isEmpty ? 52 : 76) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(session.title).type(.macBar).foregroundStyle(HG.ink)
-                Text("\(session.workspaceName), \(app.name(session.worker))")
-                    .type(.macNote)
-                    .foregroundStyle(HG.muted)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(session.title).type(.macBar).foregroundStyle(HG.ink)
+                    Text(session.copyOf == nil ? place : Copy.Head.inOwnCopy(place))
+                        .type(.macNote)
+                        .foregroundStyle(HG.muted)
+                }
+                .lineLimit(1)
+                .contextMenu { SessionMenu(session: session) }
+                .accessibilityElement(children: .combine)
+                if !facts.isEmpty { FactLine(facts: facts) { window.toggle(WindowModel.Side($0)) } }
             }
-            .lineLimit(1)
-            .contextMenu { SessionMenu(session: session) }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             // Once the panel shows one of them, it has the same names at its own top.
             if window.side == nil || window.openApproval != nil {
                 HStack(spacing: 18) {
-                    ForEach([WindowModel.Side.changes, .files], id: \.self) { side in
-                        Button { window.toggle(side) } label: { SideName(side: side, totals: conversation.changeTotals) }
+                    // Otherwise the facts lead there.
+                    if facts.isEmpty {
+                        Button { window.toggle(.changes) } label: { ChangesName(totals: conversation.changeTotals) }
                     }
+                    Button(WindowModel.Side.files.title()) { window.toggle(.files) }
                 }
                 .buttonStyle(.macQuiet())
                 .fixedSize()
@@ -89,7 +107,7 @@ struct ConversationView: View {
     }
 
     private var plan: PlanProgress? {
-        let steps = socket.planSteps.isEmpty ? session.planSteps : socket.planSteps
+        let steps = Standing.plan(session, socket)
         return steps.isEmpty ? nil : PlanProgress(steps: steps, focus: socket.currentFocus, isWorking: isWorking)
     }
 
@@ -105,26 +123,7 @@ struct ConversationView: View {
         )
     }
 
-    /// What it does now, or how it ended.
-    private var run: RunState {
-        // The list knows it before the conversation has been read.
-        guard socket.hasHistory || isWorking else { return RunState(session: session) }
-        var words: String? = socket.agentState.workWords(detail: socket.statusDetail, messages: socket.messages)
-        if socket.agentState == .loadingModel, let load = socket.modelLoadProgress {
-            words = "Loading \(app.modelName(load.modelID)), \(load.percentText)"
-        }
-        return RunState(
-            state: socket.agentState,
-            startedAt: socket.activityStartedAt,
-            workWords: words,
-            run: socket.lastRun ?? session.lastRun,
-            steps: socket.planSteps.isEmpty ? session.planSteps : socket.planSteps,
-            messages: socket.messages,
-            updatedAt: session.updatedAt
-        )
-    }
-
-    private var transcript: some View {
+    private func transcript(_ now: Standing) -> some View {
         let items = items
         let hidden = earlier.hidden(of: items.count)
         return ScrollView {
@@ -138,12 +137,15 @@ struct ConversationView: View {
                 ForEach(items.dropFirst(hidden)) { item in
                     TranscriptItemView(sessionID: session.id, item: item, seconds: conversation.seconds)
                 }
-                if let question = socket.pendingQuestions.first {
-                    QuestionView(question: question, isSending: socket.submittingQuestionIDs.contains(question.id)) { answer in
-                        await socket.answerQuestion(questionID: question.id, answer: answer)
-                    }
-                    .frame(maxWidth: 520, alignment: .leading)
-                    .padding(.top, 8)
+                // The buttons for both stand in the row above the message box.
+                if let approval = now.approval, window.openApproval != approval.id {
+                    ApprovalBox(approval: approval, folder: session.workspacePath, isInSight: inSight(approval.id)) { window.look(at: approval) }
+                }
+                if let question = now.question {
+                    QuestionForm(question: question, draft: conversation.answer, focusRequest: window.answerRequest)
+                        .disabled(now.sending != nil)
+                        .frame(maxWidth: 520, alignment: .leading)
+                        .padding(.top, 8)
                 }
                 ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
                     QueuedMessage(
@@ -180,18 +182,24 @@ struct ConversationView: View {
         }
     }
 
+    private func inSight(_ id: String) -> Binding<Bool> {
+        Binding(get: { window.boxInSight == id }, set: { window.box(of: id, isInSight: $0) })
+    }
+
+    /// First where it stands in the conversation. At its end already, or too long for that, it
+    /// opens at the right.
+    private func look(at approval: ApprovalRequest) {
+        if !end.isAtEnd, ApprovalBox.fits(approval) {
+            end.go(animated: !reduceMotion)
+        } else {
+            window.look(at: approval)
+        }
+    }
+
     // MARK: - Below it
 
-    private var foot: some View {
+    private func foot(_ now: Standing) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let approval, window.openApproval != approval.id {
-                MacWaitingCard(
-                    approval: approval,
-                    isSending: socket.submittingApprovalIDs.contains(approval.id),
-                    onLook: { window.look(at: approval) },
-                    onApprove: { Task { await app.decide(approval, .approve) } }
-                )
-            }
             if let connection { connection }
             if session.worker.isLocal { ModelNotice() }
             if let problem = socket.problem ?? app.problem {
@@ -200,15 +208,10 @@ struct ConversationView: View {
                     app.problem = nil
                 }
             }
-            RunLine(
-                state: run,
-                isInReach: app.isConnected && socket.connectionState.isConnected,
-                onStop: { Task { await socket.stopGeneration() } },
-                onGoOn: { Task { await conversation.goOn() } }
-            )
-            .padding(.horizontal, 4)
-            .padding(.bottom, -6)
-            box
+            NextStep(now: now, conversation: conversation, steps: conversation.steps, onLook: look)
+                .padding(.horizontal, 4)
+                .padding(.bottom, -4)
+            box(now)
             if isSteering {
                 Text("Return puts it in line. Steer now interrupts it.")
                     .type(.macNote)
@@ -229,7 +232,7 @@ struct ConversationView: View {
         guard app.hasSessions, !app.isConnected || socket.needsManualRetry else { return nil }
         return AnyView(
             HStack(spacing: 12) {
-                OrbitRing(size: 14, dotSize: 5)
+                StatusMark(kind: .working, size: 14)
                 Text("Hypergravity starts again. The conversation is safe.")
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
@@ -240,8 +243,10 @@ struct ConversationView: View {
 
     private var isSteering: Bool { isWorking && conversation.hasDraft }
 
-    private var box: some View {
+    private func box(_ now: Standing) -> some View {
         @Bindable var conversation = conversation
+        // There is one filled button on the page, and the next step comes first.
+        let isFilled = now.row?.filled == nil
         return MessageBox(
             prompt: isWorking ? "Tell it something while it works" : "What should it do next?",
             text: $conversation.draft,
@@ -251,7 +256,11 @@ struct ConversationView: View {
             focusRequest: window.focusRequest,
             onSend: { send(now: false) }
         ) {
-            ModeChoice(mode: session.agentMode) { mode in
+            ModeChoice(
+                mode: session.agentMode,
+                approvesFiles: value(\.autoApprove) { SessionChanges(approvesEverything: $0) },
+                sandbox: value(\.sandboxPolicy) { SessionChanges(sandbox: $0) }
+            ) { mode in
                 if mode == .auto {
                     if session.agentMode != .auto { window.ask = .auto(session.id) }
                 } else {
@@ -260,23 +269,21 @@ struct ConversationView: View {
             }
             // Two answers need the room while it works, and nothing else can change then.
             if !isSteering {
-                WorkerChoice(worker: session.worker, isWorking: isWorking) { change(SessionChanges(worker: $0)) }
-                SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
-                MoreChoices(
+                WorkerChoice(
                     worker: session.worker,
-                    sandbox: value(\.sandboxPolicy) { SessionChanges(sandbox: $0) },
+                    isWorking: isWorking,
                     effort: value(\.reasoningEffort) { SessionChanges(effort: $0) },
-                    context: value(\.contextLength) { SessionChanges(context: $0) },
-                    approvesAll: value(\.autoApprove) { SessionChanges(approvesEverything: $0) }
-                )
+                    context: value(\.contextLength) { SessionChanges(context: $0) }
+                ) { change(SessionChanges(worker: $0)) }
+                SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
             }
         } actions: {
             if isSteering {
                 Button("Queue") { send(now: false) }.buttonStyle(.macPill(isFilled: false))
-                Button("Steer now") { send(now: true) }.buttonStyle(.macPill())
+                Button("Steer now") { send(now: true) }.buttonStyle(.macPill(isFilled: isFilled))
             } else {
                 Button("Send") { send(now: false) }
-                    .buttonStyle(.macPill())
+                    .buttonStyle(.macPill(isFilled: isFilled))
                     .disabled(!conversation.hasDraft || !socket.connectionState.isConnected)
             }
         }
@@ -288,6 +295,45 @@ struct ConversationView: View {
 
     private func value<Value>(_ path: KeyPath<SessionSummary, Value>, _ request: @escaping (Value) -> SessionChanges) -> Binding<Value> {
         Binding(get: { session[keyPath: path] }, set: { change(request($0)) })
+    }
+}
+
+/// The row above the message box: how it stands and what can be done about it. A view of its
+/// own, so that an answer being typed draws this again and not the conversation.
+private struct NextStep: View {
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+
+    let now: Standing
+    let conversation: Conversation
+    @ObservedObject var steps: WorkSteps
+    let onLook: (ApprovalRequest) -> Void
+
+    var body: some View {
+        if let row = now.row {
+            WorkRowView(
+                row: row,
+                running: steps.running ?? now.sending,
+                isInReach: now.isInReach,
+                subject: now.approval?.id ?? now.question?.id,
+                onOpen: more.map { more in { more() } }
+            ) { choice in
+                switch choice {
+                case let .step(step): window.take(step, now, in: conversation, app)
+                case .look: if let approval = now.approval { onLook(approval) }
+                }
+            }
+        }
+    }
+
+    /// What a click on the sentence shows, where there is more to see than the sentence.
+    private var more: (() -> Void)? {
+        if let approval = now.approval {
+            return window.openApproval == approval.id ? nil : { onLook(approval) }
+        }
+        guard now.question == nil, let side = now.work?.opens.map(WindowModel.Side.init) else { return nil }
+        // It only opens here. What closes it stands at the top of the panel.
+        return window.side == side && window.openApproval == nil ? nil : { window.open(side) }
     }
 }
 
@@ -389,12 +435,12 @@ enum SlashCommand {
         guard let word = parts.first, word.hasPrefix("/"), parts.count <= 2 else { return false }
         switch word {
         case "/diff" where parts.count == 1:
-            if window.side != .changes || window.openApproval != nil { window.toggle(.changes) }
+            window.open(.changes)
         case "/model" where parts.count == 1:
             window.showMac()
         case "/stop" where parts.count == 1:
             guard let conversation = app.conversation(session.id) else { return true }
-            Task { await conversation.socket.stopGeneration() }
+            Task { await conversation.steps.run(.stop, work: conversation.socket.work ?? session.work) }
         case "/mode" where parts.count == 2:
             guard let mode = AgentMode(rawValue: parts[1]) else {
                 app.problem = "There is no mode \"\(parts[1])\". There are ask, plan, agent and auto."

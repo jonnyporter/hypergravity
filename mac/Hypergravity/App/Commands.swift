@@ -4,9 +4,9 @@ import AppKit
 extension Desk {
     private var session: SessionSummary? { current?.sessionID.flatMap(app.session) }
     private var conversation: Conversation? { session.flatMap { app.conversation($0.id) } }
-    private var approval: ApprovalRequest? {
-        guard let session else { return nil }
-        return conversation?.socket.pendingApprovals.first ?? app.approval(for: session.id)
+    private var standing: Standing? {
+        guard let session, let conversation, let current else { return nil }
+        return Standing(session, conversation.socket, current, app)
     }
 
     func can(_ command: AppCommand) -> Bool {
@@ -17,10 +17,11 @@ extension Desk {
         case .sidebar: return current?.isSingle == false
         case .ownWindow: return session != nil && current?.isSingle == false
         case .rename, .delete, .showInFinder, .openTerminal, .changes, .files: return session != nil
+        case .checks: return standing?.work?.checks != nil
         case .plan: return session != nil
         case .copyDiff: return conversation?.changes?.files.isEmpty == false
-        case .stop: return conversation?.socket.agentState.isActive == true
-        case .approve, .reject: return approval != nil
+        case .stop: return conversation?.socket.agentState.isActive == true || standing?.work?.offers(.stop) != nil
+        case .approve, .reject: return standing?.approval != nil
         case .send, .steerNow:
             guard let current else { return false }
             return current.place == .start ? current.new.isReady : conversation?.hasDraft == true
@@ -33,6 +34,7 @@ extension Desk {
         switch command {
         case .sidebar: return toggle(current?.showsSidebar == true)
         case .changes: return toggle(isOpen(.changes))
+        case .checks: return toggle(isOpen(.checks))
         case .plan: return toggle(isOpen(.plan))
         case .files: return toggle(isOpen(.files))
         default: return command.title
@@ -55,6 +57,7 @@ extension Desk {
         case .keyboard: openSettings(.keyboard)
         case .sidebar: current?.showsSidebar.toggle()
         case .changes: current?.toggle(.changes)
+        case .checks: current?.toggle(.checks)
         case .plan: current?.toggle(.plan)
         case .files: current?.toggle(.files)
         case .rename: if let session { current?.ask = .rename(session.id) }
@@ -63,7 +66,8 @@ extension Desk {
         case .openTerminal: if let session { Outside.openTerminal(in: session.workspacePath) }
         case .copyDiff:
             if let files = conversation?.changes?.files { Clipboard.copy(files.map(\.diff).joined(separator: "\n")) }
-        case .stop: if let conversation { Task { await conversation.socket.stopGeneration() } }
+        case .stop:
+            if let conversation, let work = standing.map(\.work) { Task { await conversation.steps.run(.stop, work: work) } }
         case .send: current?.send(now: false, app)
         case .steerNow: current?.send(now: true, app)
         case .approve: answer(.approve)
@@ -73,7 +77,7 @@ extension Desk {
 
     /// Something that is not on screen yet is shown first and answered by the next press.
     private func answer(_ decision: ApprovalDecision) {
-        guard let approval, let current else { return }
+        guard let approval = standing?.approval, let current else { return }
         guard current.hasSeen(approval) else { return current.look(at: approval) }
         Task { await app.decide(approval, decision) }
     }
@@ -86,6 +90,35 @@ extension Desk {
 }
 
 extension WindowModel {
+    /// Carries out a step of the session in this window: a button of the row above the message
+    /// box, or the same one on the page it belongs to.
+    func take(_ step: Work.Step, _ now: Standing, in conversation: Conversation, _ app: AppModel) {
+        switch WorkSteps.place(of: step, in: now.work) {
+        case .answer: answer(now.question, in: conversation)
+        case let .work(place): open(Side(place))
+        case .goBack: ask = .restore(conversation.id, before: nil)
+        case .pullRequest:
+            open(.changes)
+            gitForm = .pullRequest
+        case let .web(url): Outside.open(url)
+        case nil:
+            guard let action = step.action else { return }
+            if let approval = now.approval, let decision = action.decision {
+                Task { await app.decide(approval, decision) }
+            } else {
+                Task { await conversation.steps.run(action, work: now.work) }
+            }
+        }
+    }
+
+    /// Sends what was chosen or typed.
+    private func answer(_ question: UserQuestion?, in conversation: Conversation) {
+        let draft = conversation.answer
+        guard let question else { return }
+        guard let answer = draft.answer(to: question) else { return askForAnswer() }
+        Task { draft.didFail = await !conversation.socket.answerQuestion(questionID: question.id, answer: answer) }
+    }
+
     /// Sends what is in this window's message box, or starts the session it describes.
     func send(now: Bool, _ app: AppModel) {
         switch place {

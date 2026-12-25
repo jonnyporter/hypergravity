@@ -4,7 +4,6 @@ import SwiftUI
 /// the two find each other. Nothing here is taken before one of the buttons is clicked.
 struct WelcomeView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.holesRest) private var rests
     let onDone: (_ pairs: Bool) -> Void
 
     /// On from the beginning, as it is what most people need. It takes effect with the button.
@@ -53,7 +52,7 @@ struct WelcomeView: View {
         .padding(.bottom, 44)
         .frame(width: 920)
         .background(alignment: .leading) {
-            WelcomeHole(rests: rests)
+            WelcomeHole()
         }
         .clipped()
         .ignoresSafeArea()
@@ -74,12 +73,12 @@ struct WelcomeView: View {
 private struct PhoneInOrbit: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
-    @Environment(\.holesRest) private var rests
+    @Environment(\.isInFront) private var isInFront
 
     var body: some View {
         GeometryReader { proxy in
             let radius = min(proxy.size.width, proxy.size.height) / 2 - 22
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || phase != .active || rests)) { context in
+            TimelineView(.animation(minimumInterval: isInFront ? 1 / 30 : 1 / 15, paused: reduceMotion || phase != .active)) { context in
                 // It stands at the upper right at first, and goes round once in 40 seconds.
                 let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 40) / 40
                 let angle = (turn * 360 - 42) * .pi / 180
@@ -108,10 +107,8 @@ private struct PhoneMark: View {
 
 /// The black hole behind the welcome. Its light ends before the words begin.
 struct WelcomeHole: View {
-    var rests = false
-
     var body: some View {
-        BlackHoleView(state: .opening, size: 520, framing: .open, touch: .turnAndRipple, isCovered: rests)
+        BlackHoleView(state: .opening, size: 520, framing: .open, touch: .turnAndRipple)
             .offset(x: -39)
             .mask(alignment: .leading) {
                 LinearGradient(stops: [.init(color: .black, location: 0.66), .init(color: .clear, location: 0.97)], startPoint: .leading, endPoint: .trailing)

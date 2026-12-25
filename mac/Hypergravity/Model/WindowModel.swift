@@ -14,16 +14,56 @@ final class WindowModel {
     }
 
     enum Side: String, CaseIterable, Sendable {
-        case changes, plan, files
+        case changes, checks, files, plan
+        /// These two have a tab only while they are open. Something else leads there.
+        case clash, main
 
-        var title: String {
+        init(_ place: WorkPlace) {
+            switch place {
+            case .changes: self = .changes
+            case .checks: self = .checks
+            case .clash: self = .clash
+            case .main: self = .main
+            }
+        }
+
+        var place: WorkPlace? {
+            switch self {
+            case .changes: return .changes
+            case .checks: return .checks
+            case .clash: return .clash
+            case .main: return .main
+            case .files, .plan: return nil
+            }
+        }
+
+        /// - Parameter branch: the real name of the main branch.
+        func title(_ branch: String? = nil) -> String {
             switch self {
             case .changes: return "Changes"
-            case .plan: return "Plan"
+            case .checks: return Copy.Checks.name
             case .files: return "Files"
+            case .plan: return "Plan"
+            case .clash: return Copy.Clash.name
+            case .main: return Copy.Main.name(branch ?? "main")
+            }
+        }
+
+        /// The tabs of the panel. A plan and checks are only there when the session has them.
+        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool) -> [Side] {
+            allCases.filter { side in
+                switch side {
+                case .changes, .files: return true
+                case .checks: return hasChecks || open == side
+                case .plan: return hasPlan || open == side
+                case .clash, .main: return open == side
+                }
             }
         }
     }
+
+    /// What is being filled in under the changes.
+    enum GitForm: Sendable { case commit, branch, pullRequest }
 
     /// Something that has to be answered before anything else happens.
     enum Ask: Hashable, Identifiable, Sendable {
@@ -40,12 +80,17 @@ final class WindowModel {
     private(set) var place: Place = .start
     /// The panel that was asked for.
     var side: Side?
+    var gitForm: GitForm = .commit
     /// The approval that is open in the side panel.
     private(set) var openApproval: String?
     /// The approval that was put away, so it does not come back by itself.
     private var closedApproval: String?
-    /// The approval that stands on screen and since when, as a card or in the side panel.
-    @ObservationIgnored private var seen: (id: String, isWhole: Bool, since: ContinuousClock.Instant)?
+    /// The approval whose box in the conversation is in sight, all of it.
+    private(set) var boxInSight: String?
+    private(set) var answerRequest = 0
+    @ObservationIgnored private var waiting: ApprovalRequest?
+    /// The approval that can be answered from here, and since when.
+    @ObservationIgnored private var seen: (id: String, since: ContinuousClock.Instant)?
     /// The file to show first in Changes.
     var file: String?
 
@@ -77,7 +122,11 @@ final class WindowModel {
         if sessionID != id {
             openApproval = nil
             closedApproval = nil
+            boxInSight = nil
             file = nil
+            gitForm = .commit
+            // These are about something that the other session may not have.
+            if side == .clash || side == .main { side = nil }
         }
         place = .session(id)
         focus()
@@ -102,12 +151,15 @@ final class WindowModel {
     func focus() { focusRequest += 1 }
 
     func toggle(_ side: Side) {
-        if self.side == side, openApproval == nil {
-            self.side = nil
-        } else {
-            openApproval = nil
-            self.side = side
-        }
+        if self.side == side, openApproval == nil { self.side = nil } else { open(side) }
+    }
+
+    func open(_ side: Side) {
+        // What was open is only put away, so it does not come back by itself.
+        if let openApproval { closedApproval = openApproval }
+        openApproval = nil
+        self.side = side
+        lookAgain()
     }
 
     // MARK: - Approvals
@@ -116,25 +168,49 @@ final class WindowModel {
     func waits(_ approval: ApprovalRequest?) {
         guard let approval, approval.sessionID == sessionID else {
             openApproval = nil
+            waiting = nil
             seen = nil
             return
         }
-        if seen?.id != approval.id { seen = (approval.id, ApprovalText(approval).canApproveFromCard(approval), .now) }
+        waiting = approval
         if openApproval != nil, openApproval != approval.id { openApproval = nil }
-        guard approval.toolName != "run_command", closedApproval != approval.id else { return }
-        look(at: approval)
+        if approval.isFileChange, closedApproval != approval.id { look(at: approval) } else { lookAgain() }
     }
 
     func look(at approval: ApprovalRequest) {
         closedApproval = nil
+        waiting = approval
         openApproval = approval.id
-        if seen?.id != approval.id || seen?.isWhole == false { seen = (approval.id, true, .now) }
+        lookAgain()
     }
+
+    /// Its box in the conversation came fully into sight, or no longer is.
+    func box(of id: String, isInSight: Bool) {
+        if isInSight { boxInSight = id } else if boxInSight == id { boxInSight = nil }
+        lookAgain()
+    }
+
+    /// Whether a yes can be given next to the message box: all of it is on screen, or it is so
+    /// short that the row says it.
+    func canAnswer(_ approval: ApprovalRequest) -> Bool {
+        openApproval == approval.id || ApprovalText(approval).canAllow(approval, isInSight: boxInSight == approval.id)
+    }
+
+    private func lookAgain() {
+        guard let waiting, canAnswer(waiting) else {
+            seen = nil
+            return
+        }
+        if seen?.id != waiting.id { seen = (waiting.id, .now) }
+    }
+
+    /// Leads to the open question, where nothing is chosen or typed yet.
+    func askForAnswer() { answerRequest += 1 }
 
     /// All of it was on screen for a moment. Only then may a key answer it, so that a key
     /// meant for something else does not approve what has just appeared.
     func hasSeen(_ approval: ApprovalRequest, now: ContinuousClock.Instant = .now) -> Bool {
-        guard let seen, seen.id == approval.id, seen.isWhole else { return false }
+        guard let seen, seen.id == approval.id else { return false }
         return now - seen.since >= ApprovalGuard.delay
     }
 
@@ -142,8 +218,8 @@ final class WindowModel {
         if let openApproval {
             closedApproval = openApproval
             self.openApproval = nil
-            // What stays is the card, which may not show all of it.
-            seen = nil
+            // What stays is the box in the conversation, which may not show all of it.
+            lookAgain()
         } else {
             side = nil
         }

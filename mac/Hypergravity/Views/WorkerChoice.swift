@@ -1,19 +1,32 @@
 import SwiftUI
 
-/// Who works: a model on this Mac, or Claude Code, Codex or Antigravity with one of theirs.
+/// Who works: a model on this Mac, or Claude Code, Codex or Antigravity with one of theirs, how
+/// long it thinks and how much it can keep in mind.
 struct WorkerChoice: View {
     @Environment(AppModel.self) private var app
 
     let worker: Worker?
     /// While it works, only a model of the same agent can take over.
     var isWorking = false
+    @Binding var effort: ReasoningEffort
+    @Binding var context: Int
     let onChoose: (Worker) -> Void
 
     var body: some View {
         ChoiceButton(title: worker.map(app.name) ?? "No model", short: worker.flatMap { $0.shortName(models: app.models, agents: app.agents) }, label: "Model", width: 400) { close in
-            WorkerList(worker: worker, isWorking: isWorking, close: close) { chosen in
-                onChoose(chosen)
-                close()
+            VStack(alignment: .leading, spacing: 20) {
+                WorkerList(worker: worker, isWorking: isWorking, close: close) { chosen in
+                    onChoose(chosen)
+                    close()
+                }
+                if worker?.takesEffort(agents: app.agents) ?? true {
+                    VStack(alignment: .leading, spacing: 8) {
+                        MacLabel("How long it thinks")
+                        SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
+                    }
+                }
+                // The other agents look after their own memory.
+                if worker?.isLocal ?? true { ContextChoice(context: $context) }
             }
         }
     }
@@ -78,7 +91,7 @@ private struct WorkerList: View {
                     }
                 }
             }
-            .frame(maxHeight: 320)
+            .frame(maxHeight: 280)
             .scrollBounceBehavior(.basedOnSize)
         }
         if !window.isSingle {
@@ -136,7 +149,7 @@ private struct AgentModels: View {
                     }
                 }
             }
-            .frame(maxHeight: 320)
+            .frame(maxHeight: 280)
             .scrollBounceBehavior(.basedOnSize)
             Rule()
             VStack(alignment: .leading, spacing: 4) {

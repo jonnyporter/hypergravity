@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Name, version, and the licenses of what is inside.
 struct AboutView: View {
-    @Environment(\.holesRest) private var rests
     @State private var showsLicenses = false
 
     var body: some View {
@@ -10,7 +9,7 @@ struct AboutView: View {
             if showsLicenses {
                 licenses
             } else {
-                BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple, isCovered: rests)
+                BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple)
                     .frame(height: 190)
                 Text("Hypergravity").type(.serifTitle).foregroundStyle(HG.ink)
                 Text("Version \(Self.version)").type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)

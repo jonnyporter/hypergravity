@@ -10,7 +10,7 @@ struct MenuBarPanel: View {
 
     var body: some View {
         @Bindable var preferences = app.preferences
-        let busy = app.groups.waiting + app.groups.working
+        let busy = app.groups.waiting + app.groups[.working]
         VStack(alignment: .leading, spacing: 0) {
             if isIntroduction {
                 VStack(alignment: .leading, spacing: 3) {
@@ -24,7 +24,7 @@ struct MenuBarPanel: View {
             model
             VStack(spacing: 0) {
                 ForEach(busy.prefix(Self.most)) { session in
-                    MenuBarSession(session: session) { Desk.shared.show(session.id) }
+                    MenuBarSession(session: session, isFirst: session.id == busy.first?.id) { Desk.shared.show(session.id) }
                 }
                 if busy.count > Self.most {
                     Button("\(busy.count - Self.most) more") { Desk.shared.openMain() }
@@ -112,23 +112,33 @@ struct MenuBarPanel: View {
 private struct MenuBarSession: View {
     @Environment(AppModel.self) private var app
     let session: SessionSummary
+    /// Only the first one has a filled button.
+    let isFirst: Bool
     let onOpen: () -> Void
 
     @State private var armedID: String?
 
     var body: some View {
         let approval = app.approval(for: session.id)
+        let line = SessionLine(session, approval: approval, question: app.question(for: session.id))
+        let canAllow = approval.map { ApprovalText($0).canApproveFromCard($0) } ?? false
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onOpen) {
                 HStack(spacing: 12) {
                     StatusMark(kind: session.mark, size: 16)
-                    MacRowText(
-                        title: session.title,
-                        note: SessionWords.line(session, approval: approval, question: app.question(for: session.id)),
-                        // Whatever can be approved here is shown whole.
-                        noteLines: approval.map { ApprovalText($0).canApproveFromCard($0) } == true ? nil : 2
-                    )
-                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(1)
+                        SessionReason(line: line, code: .macMonoSmall)
+                            .type(.macNote)
+                            .lineLimit(canAllow ? nil : 2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        // Whatever can be allowed here is shown whole.
+                        if canAllow, let command = approval.flatMap({ ApprovalText($0).command(besides: line.reason) }) {
+                            Text(verbatim: command).type(.macMonoSmall).foregroundStyle(HG.ink).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     SessionTime(session: session)
                 }
                 .padding(.vertical, 6)
@@ -137,14 +147,14 @@ private struct MenuBarSession: View {
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
             .accessibilityHint("Opens the session")
-            if let approval, ApprovalText(approval).canApproveFromCard(approval) {
+            if let approval, canAllow {
                 HStack(spacing: 8) {
-                    Button("Look at it", action: onOpen).buttonStyle(.macPill(isFilled: false, height: 28))
-                    Button("Approve") {
+                    Button(Copy.Row.look, action: onOpen).buttonStyle(.macPill(isFilled: false, height: 28))
+                    Button(session.work?.offers(.allow)?.title ?? Copy.Row.allow) {
                         guard armedID == approval.id else { return }
                         Task { await app.decide(approval, .approve) }
                     }
-                    .buttonStyle(.macPill(height: 28))
+                    .buttonStyle(.macPill(isFilled: isFirst, height: 28))
                     Spacer(minLength: 0)
                     if let diff = ApprovalText(approval).diff { ChangeCounts(added: diff.added, removed: diff.removed, style: .macMono) }
                 }

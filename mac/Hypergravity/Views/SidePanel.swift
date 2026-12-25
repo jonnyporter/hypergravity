@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// One panel at the right: an approval, the changes, the plan or the files.
+/// One panel at the right: an approval, or a page about the work of the session.
 struct SidePanel: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
 
     let conversation: Conversation
     @ObservedObject var socket: SessionSocket
+    @ObservedObject var steps: WorkSteps
     let session: SessionSummary
     /// It stands where the conversation was.
     let covers: Bool
@@ -20,45 +21,99 @@ struct SidePanel: View {
     }
 
     var body: some View {
+        let now = Standing(session, socket, window, app)
         VStack(spacing: 0) {
             if let approval {
-                bar { Text("Waiting for you").type(.macRow).foregroundStyle(HG.muted).lineLimit(1) }
+                bar { Text(Copy.List.needsYou).type(.macRow).foregroundStyle(HG.muted).lineLimit(1) }
                 ScrollView {
                     ApprovalView(approval: approval, reason: Transcript.reason(for: approval, in: socket.messages), folder: session.workspacePath)
                         .padding(.vertical, 20)
                 }
                 .id(approval.id)
-                MacApprovalButtons(approval: approval, isSending: socket.submittingApprovalIDs.contains(approval.id)) { approval, decision in
-                    Task { await app.decide(approval, decision) }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-                .overlay(alignment: .top) { Rule() }
+                foot(approval, now)
             } else {
-                bar {
-                    HStack(spacing: 18) {
-                        ForEach(WindowModel.Side.allCases, id: \.self) { side in
-                            Button { window.side = side } label: { SideName(side: side, totals: conversation.changeTotals) }
-                                .buttonStyle(.macQuiet(window.side == side ? HG.ink : HG.muted, .macRow))
-                                .accessibilityAddTraits(window.side == side ? .isSelected : [])
-                        }
-                    }
-                }
-                switch window.side ?? .changes {
-                case .changes:
-                    ChangesPage(
-                        conversation: conversation, git: conversation.git, session: session,
-                        width: width, widest: widest, onWidth: onWidth
-                    )
-                case .plan: PlanPage(steps: socket.planSteps.isEmpty ? session.planSteps : socket.planSteps, isWorking: socket.agentState.isActive)
-                case .files: FilesPage(conversation: conversation, session: session)
-                }
+                bar { tabs(now) }
+                page(now)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(HG.background)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Side panel")
+    }
+
+    private func tabs(_ now: Standing) -> some View {
+        let open = window.side ?? .changes
+        let shown = WindowModel.Side.tabs(open: open, hasPlan: !Standing.plan(session, socket).isEmpty, hasChecks: now.work?.checks != nil)
+        return HStack(spacing: 18) {
+            ForEach(shown, id: \.self) { side in
+                Button { window.open(side) } label: {
+                    // A branch can have a very long name.
+                    Text(side.title(now.work?.main?.branch)).lineLimit(1).truncationMode(.middle)
+                }
+                .buttonStyle(.macQuiet(open == side ? HG.ink : HG.muted, .macRow))
+                .accessibilityAddTraits(open == side ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func page(_ now: Standing) -> some View {
+        // The window has one filled button. Where the panel covers the conversation, nobody sees
+        // the one above the message box.
+        let isQuiet = !covers && now.row?.filled != nil
+        let take: (Work.Step) -> Void = { window.take($0, now, in: conversation, app) }
+        switch window.side ?? .changes {
+        case .changes:
+            ChangesPage(
+                conversation: conversation, git: conversation.git, session: session, leftOut: now.work?.changes?.leftOut,
+                isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
+            )
+        case .checks:
+            ChecksView(
+                checks: conversation.checks, work: now.work, project: session.workspaceName, path: session.copyOf ?? session.workspacePath,
+                isQuiet: isQuiet, running: steps.running, onStep: take
+            )
+        case .clash:
+            ClashView(
+                clash: conversation.clash, work: now.work, ourName: "\(session.title), \(app.name(session.worker))",
+                isQuiet: isQuiet, running: steps.running, onStep: take
+            )
+        case .main:
+            if let work = now.work {
+                MainView(
+                    main: conversation.main, work: work, path: session.copyOf ?? session.workspacePath, isOwnCopy: session.copyOf != nil,
+                    isQuiet: isQuiet, running: steps.running, onStep: take
+                )
+            }
+        case .plan: PlanPage(steps: Standing.plan(session, socket), isWorking: socket.agentState.isActive)
+        case .files: FilesPage(conversation: conversation, session: session)
+        }
+    }
+
+    /// Yes and no stand above the message box. Here they only stand where that is covered.
+    @ViewBuilder
+    private func foot(_ approval: ApprovalRequest, _ now: Standing) -> some View {
+        let allChanges = { if window.hasSeen(approval) { Task { await app.decide(approval, .approveSession) } } }
+        let isSending = socket.submittingApprovalIDs.contains(approval.id)
+        if covers {
+            ApprovalFoot(approval: approval, work: now.work, isSending: isSending) { action in
+                guard let decision = action.decision else { return }
+                Task { await app.decide(approval, decision) }
+            } onAllChanges: { allChanges() }
+                .frame(maxWidth: 420)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .top) { Rule() }
+        } else if approval.isFileChange {
+            Button(Copy.Approval.allChanges) { allChanges() }
+                .buttonStyle(.macQuiet())
+                .disabled(isSending)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .top) { Rule() }
+        }
     }
 
     private func bar(@ViewBuilder _ content: () -> some View) -> some View {
@@ -70,15 +125,15 @@ struct SidePanel: View {
     }
 }
 
-/// The name of a page. The changes say how many lines, here as in the head of the conversation.
-struct SideName: View {
-    let side: WindowModel.Side
+/// The name of the changes with how many lines there are, in the head of a conversation that has
+/// no facts of its own.
+struct ChangesName: View {
     let totals: (added: Int, removed: Int)?
 
     var body: some View {
         HStack(spacing: 7) {
-            Text(side.title)
-            if side == .changes, let totals { ChangeCounts(added: totals.added, removed: totals.removed, style: .macMono) }
+            Text(WindowModel.Side.changes.title())
+            if let totals { ChangeCounts(added: totals.added, removed: totals.removed, style: .macMono) }
         }
     }
 }
@@ -93,6 +148,9 @@ struct ChangesPage: View {
     let conversation: Conversation
     @ObservedObject var git: GitWork
     let session: SessionSummary
+    let leftOut: Work.Changes.LeftOut?
+    /// The filled button of the window stands somewhere else.
+    let isQuiet: Bool
     let width: CGFloat
     /// How wide it could be, and how it asks for that.
     let widest: CGFloat
@@ -133,7 +191,11 @@ struct ChangesPage: View {
             .padding(.bottom, 20)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            GitBox(git: git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false) {
+            @Bindable var window = window
+            GitBox(
+                git: git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false,
+                isQuiet: isQuiet, form: $window.gitForm
+            ) {
                 Task { await conversation.loadChanges() }
             }
         }
@@ -153,10 +215,13 @@ struct ChangesPage: View {
                 .type(.macTitle)
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
-            Text(note(changes))
-                .type(.macRow)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                Text(note(changes))
+                if let leftOut, leftOut.files > 0 { Text(Copy.Changes.leftOut(leftOut.files, leftOut.places ?? [])) }
+            }
+            .type(.macRow)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
             if changes.isGitRepo {
                 HStack(spacing: 18) {
                     if count > 0 {
@@ -281,9 +346,8 @@ private struct ChangedFile: View {
     private var isDeleted: Bool { file.status.contains("D") }
 
     private func note(_ diff: FileDiff) -> String {
-        if isDeleted { return "Deleted" }
-        if diff.isNewFile { return "New" }
-        return diff.places.count > 1 ? "Changed in \(diff.places.count) places" : "Changed"
+        let how = isDeleted ? "Deleted" : diff.isNewFile ? "New" : diff.places.count > 1 ? "Changed in \(diff.places.count) places" : "Changed"
+        return file.isOwn == false ? Copy.Changes.byOthers(how) : how
     }
 }
 

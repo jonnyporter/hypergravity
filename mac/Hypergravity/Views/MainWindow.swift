@@ -28,7 +28,7 @@ struct MainWindow: View {
                     middle.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if window.hasSide, let id = window.sessionID, let session = app.session(id), let conversation = app.conversation(id) {
-                    SidePanel(conversation: conversation, socket: conversation.socket, session: session, covers: space.sideCovers, width: space.side, widest: space.widestSide) { sideWidth = $0 }
+                    SidePanel(conversation: conversation, socket: conversation.socket, steps: conversation.steps, session: session, covers: space.sideCovers, width: space.side, widest: space.widestSide) { sideWidth = $0 }
                         .frame(width: space.side)
                         .overlay(alignment: .leading) {
                             if !space.sideCovers { SideHandle(width: $sideWidth, current: space.side) }
@@ -135,9 +135,9 @@ struct TopBar<Content: View>: View {
     /// Off in the side panel while the conversation stands left of it.
     var isLeading = true
     var hasRule = true
+    /// It grows where there is more than one line of quiet text.
+    var height: CGFloat = 52
     @ViewBuilder let content: Content
-
-    static var height: CGFloat { 52 }
 
     var body: some View {
         let isBare = isLeading && (window.isSingle || !window.showsSidebar)
@@ -150,7 +150,8 @@ struct TopBar<Content: View>: View {
         // Room for the window's own three buttons.
         .padding(.leading, isBare && !window.isFullScreen ? (window.isSingle ? 96 : 84) : 20)
         .padding(.trailing, 16)
-        .frame(height: Self.height)
+        .padding(.vertical, height > 52 ? 8 : 0)
+        .frame(minHeight: height)
         .background { WindowDragArea() }
         .overlay(alignment: .bottom) { if hasRule { Rule() } }
     }

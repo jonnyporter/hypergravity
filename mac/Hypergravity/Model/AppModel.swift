@@ -47,6 +47,8 @@ final class AppModel {
     @ObservationIgnored private var connected: HelperSupervisor.Running?
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
     @ObservationIgnored private var holders: [String: Int] = [:]
+    /// How a session stood when it was opened. It keeps its place in the list while it is read.
+    @ObservationIgnored private var kept: [String: Work] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var pause: Task<Void, Never>?
     @ObservationIgnored private var overviewAt: ContinuousClock.Instant?
@@ -207,8 +209,29 @@ final class AppModel {
             .filter { !deleting.contains($0.id) }
             .map { changes[$0.id]?.applied(to: $0) ?? $0 }
         if sessions != shown { sessions = shown }
-        let sorted = SessionGroups(shown)
+        keepPlaces(shown)
+        let sorted = SessionGroups(shown, kept: kept)
         if groups != sorted { groups = sorted }
+    }
+
+    private func keepPlaces(_ shown: [SessionSummary]) {
+        for id in Set(kept.keys).union(holders.keys) {
+            let work = shown.first { $0.id == id }?.work
+            guard holders[id, default: 0] > 0, let work else { kept[id] = nil; continue }
+            switch work.state {
+            case .ready: kept[id] = work
+            case .done: break
+            case .needsYou, .working: kept[id] = nil
+            }
+        }
+    }
+
+    /// What an open session says about its work, a moment before the list does.
+    private func take(_ work: Work, for id: String) {
+        guard let index = confirmed.firstIndex(where: { $0.id == id }), confirmed[index].work != work else { return }
+        confirmed[index].work = work
+        savedCount += 1
+        showSessions()
     }
 
     func updateKeepAwake() {
@@ -324,12 +347,15 @@ final class AppModel {
         socket.onPendingApprovalsChanged = { [weak self] _ in self?.refresh() }
         socket.onPendingQuestionsChanged = { [weak self] _ in self?.refresh() }
         socket.onModelLoaded = { [weak self] _ in self?.refresh(all: true) }
+        let id = conversation.id
+        socket.onWorkUpdated = { [weak self] in self?.take($0, for: id) }
         socket.start()
     }
 
     /// No longer. The connection goes a little later, since people switch back and forth.
     func letGo(_ conversation: Conversation) {
         holders[conversation.id, default: 1] -= 1
+        showSessions()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
             guard let self, self.holders[conversation.id, default: 0] <= 0,

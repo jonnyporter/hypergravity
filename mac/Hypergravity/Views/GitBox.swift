@@ -2,15 +2,16 @@ import SwiftUI
 
 /// Under the changes: commit them, push them, ask others to look at them.
 struct GitBox: View {
-    enum Form { case commit, branch, pullRequest }
-
     @ObservedObject var git: GitWork
     let title: String
     let hasChanges: Bool
+    /// The filled button of the window stands somewhere else.
+    let isQuiet: Bool
+    /// The row above the message box can lead to the pull request.
+    @Binding var form: WindowModel.GitForm
     /// Something was committed, so the list above is out of date.
     let onDone: () -> Void
 
-    @State private var form: Form = .commit
     @State private var branch = ""
     @State private var heading = ""
     @State private var words = ""
@@ -22,7 +23,7 @@ struct GitBox: View {
                 switch form {
                 case .commit: commit(state)
                 case .branch: newBranch
-                case .pullRequest: pullRequest
+                case .pullRequest: pullRequest(state)
                 }
                 if let problem = git.problem {
                     ProblemLine(text: problem) { git.problem = nil }
@@ -34,14 +35,19 @@ struct GitBox: View {
             .background(HG.background)
             .overlay(alignment: .top) { Rule() }
             .onAppear { if git.message.isEmpty { git.message = GitWork.firstMessage(from: title) } }
+            .onChange(of: form, initial: true) { _, form in
+                if form == .pullRequest, heading.isEmpty { heading = state.aheadOfMain == 1 && !hasChanges ? state.lastCommit ?? title : title }
+            }
             .onChange(of: hasChanges) { _, has in if has, git.message.isEmpty { git.message = GitWork.firstMessage(from: title) } }
         }
     }
 
     private func isNeeded(_ state: GitState) -> Bool {
         hasChanges || state.unpushedWords != nil || state.pullRequest != nil || git.problem != nil || git.news != nil
-            || state.bringsBackInto != nil || (state.canOpenPullRequest && state.aheadOfMain > 0)
+            || state.bringsBackInto != nil || (state.canOpenPullRequest && state.aheadOfMain > 0) || form == .pullRequest
     }
+
+    private func pill(isFilled: Bool = true) -> MacPillStyle { .macPill(isFilled: isFilled && !isQuiet) }
 
     // MARK: - Commit and push
 
@@ -52,9 +58,9 @@ struct GitBox: View {
             sentence(state)
             HStack(spacing: 10) {
                 Button(git.step == .commit ? "Committing" : "Commit") { Task { await commit(thenPush: false) } }
-                    .buttonStyle(.macPill(isFilled: state.remote == nil))
+                    .buttonStyle(pill(isFilled: state.remote == nil))
                 if state.remote != nil {
-                    Button("Commit and push") { Task { await commit(thenPush: true) } }.buttonStyle(.macPill())
+                    Button("Commit and push") { Task { await commit(thenPush: true) } }.buttonStyle(pill())
                 }
                 Spacer(minLength: 0)
                 Button("New branch") {
@@ -77,20 +83,17 @@ struct GitBox: View {
         Group {
             if !hasChanges, state.unpushedWords != nil {
                 Button(git.step == .push ? "Pushing" : "Push") { Task { await git.push() } }
-                    .buttonStyle(.macPill())
+                    .buttonStyle(pill())
             }
             if let made = state.pullRequest, let page = URL(string: made.url) {
                 Button("Pull request \(made.number)") { Outside.open(page) }.buttonStyle(.macPill(isFilled: false))
             } else if canOpen {
-                Button("Open a pull request") {
-                    heading = state.aheadOfMain == 1 ? state.lastCommit ?? title : title
-                    form = .pullRequest
-                }
-                .buttonStyle(.macPill(isFilled: state.unpushedWords == nil))
+                Button("Open a pull request") { form = .pullRequest }
+                    .buttonStyle(pill(isFilled: state.unpushedWords == nil))
             }
             if !hasChanges, let branch = state.bringsBackInto {
                 Button(git.step == .bringBack ? "Merging" : "Merge into \(branch)") { Task { await git.bringBack() } }
-                    .buttonStyle(.macPill(isFilled: state.unpushedWords == nil && !canOpen))
+                    .buttonStyle(pill(isFilled: state.unpushedWords == nil && !canOpen))
                     .help("Brings what was committed here into the folder this copy was made from")
             }
         }
@@ -119,20 +122,56 @@ struct GitBox: View {
         }
     }
 
+    /// Whatever is still missing for it comes first, in the same place.
     @ViewBuilder
-    private var pullRequest: some View {
+    private func pullRequest(_ state: GitState) -> some View {
+        if let made = state.pullRequest, let page = URL(string: made.url) {
+            HStack(spacing: 10) {
+                Button("Pull request \(made.number)") { Outside.open(page) }.buttonStyle(pill())
+                notNow
+            }
+        } else if let need = state.requestNeed(hasChanges: hasChanges) {
+            note(need.words)
+            switch need {
+            case .branch:
+                GitField(label: "Name of the new branch", text: $branch)
+                buttons(git.step == .branch ? "Making it" : "Make the branch", isReady: !branch.isEmpty) { await git.makeBranch(branch) }
+            case .commit:
+                GitField(label: "What has changed", text: $git.message, lines: 1...5)
+                buttons(git.step == .commit ? "Committing" : "Commit", isReady: !git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                    await commit(thenPush: false)
+                }
+            case .gitHub, .commits:
+                notNow
+            }
+        } else {
+            pullRequestForm
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).type(.macRow).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var notNow: some View { Button(Copy.Git.notNow) { form = .commit }.buttonStyle(.macQuiet()) }
+
+    @ViewBuilder
+    private var pullRequestForm: some View {
         GitField(label: "Title of the pull request", text: $heading)
         GitField(label: "What others should know", text: $words, lines: 2...6)
         Toggle(isOn: $isDraft) { MacRowText(title: "Still a draft", note: "Others can look, but it cannot be merged yet.") }
             .toggleStyle(MacSwitchStyle())
         buttons(git.step == .pullRequest ? "Opening it" : "Open it on GitHub", isReady: !heading.isEmpty) {
-            if await git.openPullRequest(title: heading, body: words, isDraft: isDraft) != nil { form = .commit }
+            if await git.openPullRequest(title: heading, body: words, isDraft: isDraft) != nil {
+                (heading, words) = ("", "")
+                form = .commit
+            }
         }
     }
 
     private func buttons(_ yes: String, isReady: Bool, _ action: @escaping () async -> Void) -> some View {
         HStack(spacing: 10) {
-            Button(yes) { Task { await action() } }.buttonStyle(.macPill()).disabled(!isReady || git.isBusy)
+            Button(yes) { Task { await action() } }.buttonStyle(pill()).disabled(!isReady || git.isBusy)
             Button("Cancel") {
                 git.problem = nil
                 form = .commit

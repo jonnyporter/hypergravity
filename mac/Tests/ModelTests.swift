@@ -42,8 +42,8 @@ final class ModelTests: XCTestCase {
             session("waits", active: true, state: .waitingApproval, approval: true),
         ])
         XCTAssertEqual(groups.waiting.map(\.id), ["waits"])
-        XCTAssertEqual(groups.working.map(\.id), ["busy"])
-        XCTAssertEqual(groups.earlier.map(\.id), ["new", "old"])
+        XCTAssertEqual(groups[.working].map(\.id), ["busy"])
+        XCTAssertEqual(groups[.done].map(\.id), ["new", "old"])
         XCTAssertEqual(groups.all.map(\.id), ["waits", "busy", "new", "old"])
     }
 
@@ -72,11 +72,11 @@ final class ModelTests: XCTestCase {
         var stopped = session("s")
         stopped.lastRun = LastRun(outcome: .stopped)
         XCTAssertEqual(stopped.mark, .unfinished)
-        XCTAssertEqual(SessionWords.line(stopped, approval: nil, question: nil), "field-notes, you stopped it")
+        XCTAssertEqual(SessionLine(stopped).plain, "field-notes, you stopped it")
         var done = session("d")
         done.lastRun = LastRun(outcome: .completed)
         XCTAssertEqual(done.mark, .done)
-        XCTAssertEqual(SessionWords.line(done, approval: nil, question: nil), "field-notes, done")
+        XCTAssertEqual(SessionLine(done).plain, "field-notes, done")
         XCTAssertEqual(session("w", active: true, state: .streaming).mark, .working)
         XCTAssertEqual(session("a", approval: true).mark, .waiting)
     }
@@ -287,6 +287,67 @@ final class ModelTests: XCTestCase {
         XCTAssertFalse(window.hasSeen(long, now: start + .seconds(5)))
         window.look(at: long)
         XCTAssertTrue(window.hasSeen(long, now: .now + .seconds(5)))
+    }
+
+    func testWhatIsInSightCanBeAnswered() {
+        let window = WindowModel()
+        window.show("s")
+        let long = approval("long", session: "s", command: "make\nrm -r build")
+        window.waits(long)
+        XCTAssertFalse(window.canAnswer(long))
+        window.box(of: "long", isInSight: true)
+        XCTAssertTrue(window.canAnswer(long))
+        XCTAssertTrue(window.hasSeen(long, now: .now + .seconds(5)))
+        // Another box that leaves the page has nothing to say about this one.
+        window.box(of: "before", isInSight: false)
+        XCTAssertTrue(window.canAnswer(long))
+        window.box(of: "long", isInSight: false)
+        XCTAssertFalse(window.canAnswer(long))
+        XCTAssertFalse(window.hasSeen(long, now: .now + .seconds(5)))
+
+        // Characters that do not show are never waved through from the conversation.
+        let odd = approval("odd", session: "s", command: "make \u{202E}tset")
+        window.waits(odd)
+        window.box(of: "odd", isInSight: true)
+        XCTAssertFalse(window.canAnswer(odd))
+        window.look(at: odd)
+        XCTAssertTrue(window.canAnswer(odd))
+    }
+
+    func testAPageOpensInPlaceOfAnApprovalWhichThenStaysAway() {
+        let window = WindowModel()
+        window.show("s")
+        let change = approval("change", session: "s")
+        window.waits(change)
+        window.open(.checks)
+        XCTAssertNil(window.openApproval)
+        XCTAssertEqual(window.side, .checks)
+        window.waits(change)
+        XCTAssertNil(window.openApproval)
+        window.toggle(.checks)
+        XCTAssertNil(window.side)
+    }
+
+    func testPagesAboutTheWorkDoNotFollowIntoAnotherSession() {
+        let window = WindowModel()
+        window.show("a")
+        window.open(.main)
+        window.gitForm = .pullRequest
+        window.show("a")
+        XCTAssertEqual(window.side, .main)
+        window.show("b")
+        XCTAssertNil(window.side)
+        XCTAssertEqual(window.gitForm, .commit)
+        window.open(.files)
+        window.show("a")
+        XCTAssertEqual(window.side, .files)
+    }
+
+    func testTheTabsAreThoseThatHaveSomethingToShow() {
+        XCTAssertEqual(WindowModel.Side.tabs(open: .changes, hasPlan: false, hasChecks: false), [.changes, .files])
+        XCTAssertEqual(WindowModel.Side.tabs(open: .files, hasPlan: true, hasChecks: true), [.changes, .checks, .files, .plan])
+        XCTAssertEqual(WindowModel.Side.tabs(open: .clash, hasPlan: false, hasChecks: true), [.changes, .checks, .files, .clash])
+        XCTAssertEqual(WindowModel.Side.tabs(open: .plan, hasPlan: false, hasChecks: false), [.changes, .files, .plan])
     }
 
     func testTheWidthIsShared() {

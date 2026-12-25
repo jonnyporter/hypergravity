@@ -1,18 +1,39 @@
 import SwiftUI
 
-/// How far it may go alone, in the message box.
+/// How freely it works, in the message box: how far it may go alone, whether it asks before it
+/// changes a file, and where its commands may write.
 struct ModeChoice: View {
     let mode: AgentMode
+    @Binding var approvesFiles: Bool
+    @Binding var sandbox: SandboxPolicy
     let onChoose: (AgentMode) -> Void
 
     var body: some View {
-        ChoiceButton(title: mode.label, label: "How far it may go alone") { close in
-            VStack(alignment: .leading, spacing: 10) {
-                MacLabel("How far it may go alone")
-                ReachPicker(mode: mode) { chosen in
-                    // Auto asks first, and the question needs the room.
-                    if chosen == .auto { close() }
-                    onChoose(chosen)
+        ChoiceButton(title: mode.label, label: "How far it may go alone", width: 380) { close in
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 10) {
+                    MacLabel("How far it may go alone")
+                    ReachPicker(mode: mode, asksForFiles: !approvesFiles) { chosen in
+                        // Auto asks first, and the question needs the room.
+                        if chosen == .auto { close() }
+                        onChoose(chosen)
+                    }
+                    Toggle(isOn: Binding(get: { !approvesFiles }, set: { approvesFiles = !$0 })) {
+                        MacRowText(title: Copy.Freely.asksForFiles, note: mode == .agent ? nil : Copy.Freely.asksForFilesRests)
+                    }
+                    .toggleStyle(MacSwitchStyle())
+                    .disabled(mode != .agent)
+                    .frame(minHeight: 38)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    MacLabel("Where shell commands may write")
+                    VStack(spacing: 0) {
+                        ForEach(SandboxPolicy.allCases) { policy in
+                            MacChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, hasRule: policy != .workspace) {
+                                sandbox = policy
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -56,46 +77,6 @@ struct FolderChoice: View {
                 }
                 .toggleStyle(MacSwitchStyle())
                 .padding(.top, 4)
-            }
-        }
-    }
-}
-
-/// Where commands may write, how long it thinks, and how much it keeps in mind.
-struct MoreChoices: View {
-    @Environment(AppModel.self) private var app
-
-    let worker: Worker?
-    @Binding var sandbox: SandboxPolicy
-    @Binding var effort: ReasoningEffort
-    @Binding var context: Int
-    @Binding var approvesAll: Bool
-
-    var body: some View {
-        ChoiceButton(title: "More", label: "More choices", width: 380) { _ in
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    MacLabel("Where shell commands may write")
-                    VStack(spacing: 0) {
-                        ForEach(SandboxPolicy.allCases) { policy in
-                            MacChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, hasRule: policy != .workspace) {
-                                sandbox = policy
-                            }
-                        }
-                    }
-                }
-                if worker?.takesEffort(agents: app.agents) ?? true {
-                    VStack(alignment: .leading, spacing: 8) {
-                        MacLabel("How long it thinks")
-                        SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
-                    }
-                }
-                // The other agents look after their own memory.
-                if worker?.isLocal ?? true { ContextChoice(context: $context) }
-                Toggle(isOn: $approvesAll) {
-                    MacRowText(title: ChoiceWords.approvesEdits, note: ChoiceWords.approvesEditsNote)
-                }
-                .toggleStyle(MacSwitchStyle())
             }
         }
     }
