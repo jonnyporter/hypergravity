@@ -70,7 +70,7 @@ extension SandboxPolicy {
     var autoNotice: String {
         let start = "In Auto it edits files and runs commands on your Mac without asking you first. "
         switch self {
-        case .workspace: return start + "Shell commands can still only write inside this folder:"
+        case .workspace: return start + "Shell commands can only write inside this folder, temporary folders and build caches:"
         case .readOnly: return start + "Shell commands still can't write anywhere. It works in this folder:"
         case .unrestricted: return start + "Shell commands can write anywhere on the Mac, not only in this folder:"
         }
