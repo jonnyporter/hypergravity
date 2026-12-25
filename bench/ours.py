@@ -112,7 +112,8 @@ class Ours:
             missing.append((shared, beginning))
         for shared, beginning in reversed(missing):
             began = time.monotonic()
-            await engine.read_ahead(beginning, tools, shared)
+            async for _ in engine.read_ahead(beginning, tools, shared):
+                pass
             if time.monotonic() - began > WORTH_SECONDS_FOR_ALL:
                 await self._keep(shared)
             engine.let_go(shared)

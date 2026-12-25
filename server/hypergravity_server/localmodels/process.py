@@ -16,7 +16,7 @@ import shutil
 import signal
 import tempfile
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -267,11 +267,13 @@ class Engine:
     def hint(self, conversation: str, path: str, text: str) -> None:
         """The model is about to rewrite this file, so guesses about its next words can come from it."""
 
-    async def read_ahead(
+    def read_ahead(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",
-    ) -> None:
-        """Reads a conversation without answering. Stops at once when real work comes."""
+    ) -> AsyncGenerator[StreamEvent, None]:
+        """Reads a conversation without answering, and says how far it is. Closing it stops the
+        reading at once."""
+        raise NotImplementedError
 
     def _describe(self) -> str:
         parts = [self.kind, self.version, self._layout()]

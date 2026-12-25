@@ -143,9 +143,9 @@ async def test_a_session_works_with_a_model_of_ours(make: Make, tmp_path: Path) 
     assert {(d["tool_name"], d["path"], d["field"], d["call"]) for d in drafts} == {
         ("write_file", "a.py", "content", 0)
     }
-    # First the beginning, which all sessions share, then what is new in this one.
+    # First the beginning, which all sessions share, then only what is new.
     totals = [e["total"] for e in desk.heard.of("model_reading")]
-    assert totals[0] > 1000 > totals[1]
+    assert totals[0] > 1000 > totals[-1]
     assert desk.heard.of("model_speed")[-1]["written"] == 20
     details = [s["detail"] for s in desk.heard.of("status")]
     assert details[0] == "Thinking" and details[1].startswith("Loading model into memory, ")
@@ -282,7 +282,8 @@ async def test_all_sessions_share_the_beginning(
 ) -> None:
     models = make()
     monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", 0.0)
-    assert (await talk(models, "a"))["kept"] > 2000
+    first = await talk(models, "a")
+    assert first["kept"] == 0 and first["read"] > 2000
     # The second one does not take it from the first, which goes on where it was.
     assert (await talk(models, "b"))["kept"] > 2000
     assert (await talk(models, "a", "hello again"))["kept"] > 2000
@@ -299,15 +300,32 @@ async def test_sessions_of_a_project_share_what_it_asks_for(
     models = make()
     monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", 0.0)
     asks = as_told(Instructions(text="Use tabs. " * 800))
-    general = (await talk(models, "elsewhere"))["kept"]
-    known = general + 1500
+    general = (await talk(models, "elsewhere"))["read"] - 10
     # The words that all sessions share are there already. Only those of the project are read.
-    assert (await talk(models, "a", f"{asks}\n\n<session>/a</session>\n\nFix it"))["kept"] > known
+    first = await talk(models, "a", f"{asks}\n\n<session>/a</session>\n\nFix it")
+    assert first["kept"] > general and first["read"] > 1500
     assert [a["what"] for a in asked(tmp_path)][-4:] == ["restore", "ahead", "save", "chat"]
     # Another copy of it, also after a pause.
     await models.unload_all()
-    assert (await talk(models, "b", f"{asks}\n\n<session>/b</session>\n\nTest it"))["kept"] > known
+    second = await talk(models, "b", f"{asks}\n\n<session>/b</session>\n\nTest it")
+    assert second["kept"] > general + 1500 and second["read"] < 100
     assert [a["what"] for a in asked(tmp_path)][-2:] == ["restore", "chat"]
+
+
+async def test_all_that_is_read_before_an_answer_is_one_reading(make: Make) -> None:
+    asks = as_told(Instructions(text="Use tabs. " * 800))
+    messages = [SYSTEM, {"role": "user", "content": f"{asks}\n\n<session>/a</session>\n\n{'x' * 8000}"}]
+    asking = make().stream_chat_completion(model_id="one", messages=messages, conversation="a")
+    events = [event async for event in asking]
+    seen = [event.figures for event in events if event.kind == "reading"]
+    speed = next(event.figures for event in events if event.kind == "speed")
+    # Twice for what all sessions begin with, for the project, and for the rest.
+    assert len(seen) == 7 and seen[0]["progress"] == 0 and seen[-1]["progress"] > 0.75
+    for name in ("progress", "tokens"):
+        assert [figures[name] for figures in seen] == sorted(figures[name] for figures in seen)
+    assert speed["kept"] == 0 and speed["read"] == seen[-1]["total"] > 5500
+    assert all(abs(figures["total"] - speed["read"]) < speed["read"] / 10 for figures in seen)
+    assert seen[2]["seconds_left"] > seen[-1]["seconds_left"] > 0
 
 
 async def test_a_conversation_is_there_after_a_pause(

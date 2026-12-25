@@ -114,7 +114,6 @@ class Answers(BaseHTTPRequestHandler):
         if asked.get("max_tokens") == 0:
             fault("ahead")
             time.sleep(acts.get("ahead", 0))
-            return self.whole(200, {"choices": [{"message": {"content": ""}}], "timings": speed})
         self.send_response(200)
         self.end_headers()
         if text == "rubbish":
@@ -127,10 +126,16 @@ class Answers(BaseHTTPRequestHandler):
             self.wfile.write(b"data: [DONE]\n\n")
             return None
         half = kept + (total - kept) // 2
-        for done in (kept, half):
+        slow = acts.get("each_batch", 0)
+        for done in (range(kept, total, max(1, (total - kept) // 7)) if slow else (kept, half)):
+            time.sleep(slow)
             self.piece(prompt_progress={
                 "total": total, "cache": kept, "processed": done, "time_ms": (done - kept) * 1000 / READS,
             })
+        if asked.get("max_tokens") == 0:
+            self.piece(choices=[{"delta": {}, "finish_reason": "length"}], timings=speed)
+            self.wfile.write(b"data: [DONE]\n\n")
+            return None
         fault("read")
         if text == "break" or (text == "break once" and not (once := Path(given["--model"] + ".once")).exists()):
             if text == "break":

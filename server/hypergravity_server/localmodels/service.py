@@ -21,7 +21,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -191,6 +191,35 @@ class Loaded:
                 self.write_per_second = round(seen["written"] / seen["write_seconds"], 1)
         elif event.kind != "done":
             self.doing = "writing"
+
+
+@dataclass
+class ReadFirst:
+    """What was read for an answer before the engine was asked for it: what all sessions begin with,
+    and those of a project. For a person all of that is one reading."""
+
+    tokens: int = 0
+    seconds: float = 0.0
+    share: float = 0.0
+
+    def add(self, event: StreamEvent, later: int = 0) -> StreamEvent:
+        """The event with all that was read before it. `later` is about how many tokens follow."""
+        seen = event.figures
+        if event.kind == "speed":
+            return replace(event, figures=seen | {
+                "kept": max(0, seen["kept"] - self.tokens), "read": seen["read"] + self.tokens,
+                "read_seconds": seen["read_seconds"] + self.seconds,
+            })
+        if event.kind != "reading":
+            return event
+        done, total = self.tokens + seen["tokens"], self.tokens + seen["total"] + later
+        here, left = seen["total"] - seen["tokens"], seen["seconds_left"]
+        # What follows is only an estimate, and nobody wants to see less than a moment ago.
+        self.share = max(self.share, min(1.0, done / max(1, total)))
+        return replace(event, figures={
+            "progress": self.share, "tokens": done, "total": total,
+            "seconds_left": left * (here + later) / here if left and here > 0 else None if later else left,
+        })
 
 
 class LocalModels(LMStudioClient):
@@ -792,15 +821,16 @@ class LocalModels(LMStudioClient):
         self, loaded: Loaded, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         temperature: float, conversation: str, effort: str,
     ) -> AsyncIterator[StreamEvent]:
-        loaded.doing, loaded.session = "reading", conversation
+        loaded.doing, loaded.session, first = "reading", conversation, ReadFirst()
         try:
-            turning = self._turn_to(loaded, conversation, messages, tools, effort)
+            turning = self._turn_to(loaded, conversation, messages, tools, effort, first)
             async with aclosing(turning) as steps:  # type: ignore[type-var]
                 async for event in steps:
                     yield event
             answer = loaded.engine.answer(messages, tools, temperature, conversation, effort)
             async with aclosing(answer) as events:  # type: ignore[type-var]
                 async for event in events:
+                    event = first.add(event)
                     loaded.note(event)
                     yield event
         finally:
@@ -813,7 +843,7 @@ class LocalModels(LMStudioClient):
 
     async def _turn_to(
         self, loaded: Loaded, conversation: str, messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]] | None, effort: str,
+        tools: list[dict[str, Any]] | None, effort: str, first: ReadFirst,
     ) -> AsyncIterator[StreamEvent]:
         """Brings back what was read for this conversation, and keeps what would get lost."""
         engine = loaded.engine
@@ -830,21 +860,18 @@ class LocalModels(LMStudioClient):
                 return
             file.unlink(missing_ok=True)
         if messages[0]["role"] == "system" and not engine.knows_beginning(conversation):
-            known = beginnings(messages)
-            yield StreamEvent(kind="reading", figures={
-                "progress": 0.0, "tokens": 0, "seconds_left": None,
-                "total": estimate([*known[-1], {"content": json.dumps(tools or [])}]),
-            })
-            await self._read_beginnings(engine, known, tools, effort)
+            async with aclosing(self._read_beginnings(engine, messages, tools, effort, first)) as steps:
+                async for event in steps:
+                    yield event
 
     async def _read_beginnings(
-        self, engine: Engine, known: list[list[dict[str, Any]]], tools: list[dict[str, Any]] | None,
-        effort: str,
-    ) -> None:
+        self, engine: Engine, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
+        effort: str, first: ReadFirst,
+    ) -> AsyncGenerator[StreamEvent, None]:
         """Every session begins with the same words, and every session of a project with some more.
         They are read once for each model and kept."""
         missing = []
-        for beginning in reversed(known):
+        for beginning in reversed(beginnings(messages)):
             same = json.dumps([beginning, tools, effort], sort_keys=True).encode()
             name = "beginning-" + hashlib.sha256(same).hexdigest()[:16]
             file = await asyncio.to_thread(self.kept.find, engine.identity, name)
@@ -852,10 +879,20 @@ class LocalModels(LMStudioClient):
                 engine.let_go(name)
                 break
             missing.append((name, beginning))
+        if missing:
+            yield StreamEvent(kind="reading", figures={
+                "progress": 0.0, "tokens": 0, "seconds_left": None,
+                "total": estimate([*messages, {"content": json.dumps(tools or [])}]),
+            })
         for name, beginning in reversed(missing):
-            begun = time.monotonic()
-            await engine.read_ahead(beginning, tools, name, effort)
-            if time.monotonic() - begun > WORTH_SECONDS_FOR_ALL:
+            begun, new, later = time.monotonic(), 0, max(0, estimate(messages) - estimate(beginning))
+            async with aclosing(engine.read_ahead(beginning, tools, name, effort)) as steps:
+                async for event in steps:
+                    new = event.figures["total"]
+                    yield first.add(event, later)
+            took = time.monotonic() - begun
+            first.tokens, first.seconds = first.tokens + new, first.seconds + took
+            if took > WORTH_SECONDS_FOR_ALL:
                 size = fit.file_bytes(engine.found, tokens_about(beginning, tools))
                 await self._write_down(engine, name, size)
             engine.let_go(name)
@@ -901,7 +938,10 @@ class LocalModels(LMStudioClient):
         async def read() -> None:
             why = words.ENGINE_STOPPED
             try:
-                await loaded.engine.read_ahead(messages, tools, conversation, effort)
+                ahead = loaded.engine.read_ahead(messages, tools, conversation, effort)
+                async with aclosing(ahead) as steps:
+                    async for _ in steps:
+                        pass
             except EngineError as exc:
                 why = str(exc)
             if not loaded.engine.alive:
