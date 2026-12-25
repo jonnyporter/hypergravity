@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from hypergravity_server import agent as agent_module
-from hypergravity_server import lmstudio, model_memory
+from hypergravity_server import config, lmstudio, model_memory
 from hypergravity_server.agent import (
     EMPTY_REPLY_NUDGE,
     MAX_EMPTY_REPLIES,
@@ -276,7 +276,7 @@ def test_only_the_programs_that_run_models_are_counted() -> None:
     assert model_memory.parse_engine_pids(listing) == [101]
 
 
-def test_what_was_moved_to_the_disk_is_told_apart() -> None:
+def test_the_compressed_part_is_read_with_the_size() -> None:
     top = "\n".join(
         [
             "Processes: 700 total",
@@ -289,6 +289,54 @@ def test_what_was_moved_to_the_disk_is_told_apart() -> None:
     assert model_memory.parse_top(top, [101, 102]) == (19 * 1024**3, 17 * 1024**3)
     # Small programs only: nothing is known about a model then.
     assert model_memory.parse_top(top, [102]) is None
+
+
+def _vm_stat(stored: int) -> str:
+    return (
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+        "Pages free:                               72632.\n"
+        f"Pages stored in compressor:             {stored}.\n"
+        "Pages occupied by compressor:           1134644.\n"
+    )
+
+
+def test_a_compressed_model_is_in_memory() -> None:
+    gib = 1024**3
+    # Measured on 25 December: 17 GB of the model were compressed, all compressed memory held
+    # 21.4 GB, and waking the model up read less than 2 GB from the disk.
+    assert model_memory.certainly_on_disk(17 * gib, _vm_stat(1_304_932)) == 0
+    # All compressed memory holds 5 GB, so 12 of the 17 can only be on the disk.
+    assert model_memory.certainly_on_disk(17 * gib, _vm_stat(5 * gib // 16384)) == 12 * gib
+    # Where nobody can tell, nothing is claimed.
+    assert model_memory.certainly_on_disk(17 * gib, "") == 0
+
+
+def test_the_measurement_puts_the_figures_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = {
+        "/bin/ps": "101 /Users/someone/.lmstudio/extensions/backends/vendor/node /x/llmworker.js",
+        "/usr/bin/top": "PID    MEM   CMPRS\n101    18G   17G",
+        "/usr/bin/vm_stat": _vm_stat(1_304_932),
+    }
+    monkeypatch.setattr(model_memory, "_run_short_cmd", lambda args, timeout=1.5: answers[args[0]])
+    assert model_memory.measure() == (18 * 1024**3, 0)
+
+
+def test_memory_is_short_only_when_macos_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    def telemetry(level: str) -> float:
+        def answer(args: list[str], timeout: float = 1.5) -> str | None:
+            if args[-1] == "kern.memorystatus_vm_pressure_level":
+                return level
+            if args[-1] == "vm.swapusage":
+                return "total = 11264.00M  used = 10240.00M  free = 1024.00M  (encrypted)"
+            return None
+
+        monkeypatch.setattr(config, "_run_short_cmd", answer)
+        return config.get_memory_telemetry()["swap_used_gb"]
+
+    # What went to the disk hours ago is no sign that memory is short now.
+    assert telemetry("1") == 0.0
+    assert telemetry("2") == 10.0
+    assert telemetry("4") == 10.0
 
 
 
@@ -482,3 +530,52 @@ async def test_a_long_conversation_keeps_its_beginning_for_many_steps(tmp_path: 
 )
 def test_a_tool_call_that_is_being_written_has_words(tool: str, arguments: str, words: str) -> None:
     assert agent_module.draft_words(tool, arguments) == words
+
+
+def test_a_tool_call_that_is_held_back_says_so() -> None:
+    assert agent_module.draft_words("write_file", "", 9) == "Writing a change"
+    assert (
+        agent_module.draft_words("write_file", "", 10)
+        == "Writing a file. LM Studio sends it when it is done"
+    )
+    assert (
+        agent_module.draft_words("update_plan", "", 60)
+        == "Writing the next step. LM Studio sends it when it is done"
+    )
+    # Where the text arrives while it is written, its name and its lines say more.
+    assert agent_module.draft_words("write_file", '{"path": "a.py"', 60) == "Writing a.py"
+
+
+class HeldBack(ScriptedModel):
+    """Names two tool calls right after each other and then says nothing for a while."""
+
+    async def stream_chat_completion(
+        self, *, messages: list[dict[str, Any]], **_: Any
+    ) -> AsyncIterator[StreamEvent]:
+        self.requests.append(messages)
+        if len(self.requests) == 1:
+            yield StreamEvent(kind="tool_draft", tool_name="update_plan", text="")
+            yield StreamEvent(kind="tool_draft", tool_name="write_file", text="")
+            await asyncio.sleep(0.3)
+            for event in _looks(1):
+                yield event
+        else:
+            for event in _says("Done."):
+                yield event
+
+
+async def test_the_words_for_a_held_back_file_are_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_module, "DRAFT_CHECK_EVERY", 0.01)
+    monkeypatch.setattr(agent_module, "DRAFT_SILENT_AFTER", 0.1)
+    _, runner, listener, session_id = await _start(tmp_path, HeldBack([]))
+    await _until(lambda: listener.last_idle() is not None)
+    told = [
+        e["detail"] for e in listener.events
+        if e.get("type") == "status" and e.get("state") == "streaming"
+    ]
+    # The second name came right after the first one, and it is the one that counts.
+    assert told[:2] == ["Writing a change", "Writing a file. LM Studio sends it when it is done"]
+    assert told.count("Writing a file. LM Studio sends it when it is done") == 1
+    assert runner.get_runtime_status(session_id)[0] is False

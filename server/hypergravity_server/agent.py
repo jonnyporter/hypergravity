@@ -114,6 +114,11 @@ MODE_INSTRUCTIONS: dict[str, str] = {
 
 # Below this a prompt is read at once, and saying so would only flicker.
 LONG_PROMPT_TOKENS = 3000
+# How often the words for a tool call that is being written are looked at again.
+DRAFT_CHECK_EVERY = 1.0
+# LM Studio holds the text of a tool call back for some models and sends it in one piece at the
+# end. After this many seconds without a word it is said, so that it does not look stuck.
+DRAFT_SILENT_AFTER = 10.0
 _DRAFT_PATH_RE = re.compile(r'"path"\s*:\s*"((?:[^"\\]|\\.)+)"')
 
 
@@ -128,8 +133,11 @@ def in_words(exc: BaseException) -> str:
     return str(exc).strip() or f"An error without a description ({type(exc).__name__})."
 
 
-def draft_words(tool: str, arguments: str) -> str:
+def draft_words(tool: str, arguments: str, silent_for: float = 0.0) -> str:
     """What it is writing, from a tool call that is not finished yet."""
+    if silent_for >= DRAFT_SILENT_AFTER and not arguments.strip():
+        what = {"run_command": "a command", "write_file": "a file", "edit_file": "a change"}
+        return f"Writing {what.get(tool, 'the next step')}. LM Studio sends it when it is done"
     found = _DRAFT_PATH_RE.search(arguments)
     name = found.group(1).rsplit("/", 1)[-1] if found else ""
     if tool == "run_command":
@@ -1448,9 +1456,25 @@ class AgentRunner:
         streaming_started = False
         reasoning_started_mono: float | None = None
         reasoning_ended_mono: float | None = None
-        drafted = ""
-        drafted_mono = 0.0
+        draft: StreamEvent | None = None
+        draft_mono = 0.0
 
+        async def tell_what_it_writes() -> None:
+            told: str | None = None
+            while True:
+                if draft is None:
+                    told = None
+                else:
+                    words = draft_words(
+                        draft.tool_name, draft.text, time.monotonic() - draft_mono
+                    )
+                    if words != told:
+                        told = words
+                        await self._set_status_and_broadcast(session.id, "streaming", words)
+                # A long file takes minutes to write. Once a second is enough to see it grow.
+                await asyncio.sleep(DRAFT_CHECK_EVERY)
+
+        teller = asyncio.create_task(tell_what_it_writes())
         try:
             async for event in self.lmstudio.stream_chat_completion(
                 model_id=session.model_id,
@@ -1498,13 +1522,7 @@ class AgentRunner:
                 elif event.kind == "tool_draft":
                     if reasoning_started_mono is not None and reasoning_ended_mono is None:
                         reasoning_ended_mono = time.monotonic()
-                    # A long file takes minutes to write. Once a second is enough to see it grow.
-                    now = time.monotonic()
-                    if now - drafted_mono >= 1.0:
-                        words = draft_words(event.tool_name, event.text)
-                        if words != drafted:
-                            drafted, drafted_mono = words, now
-                            await self._set_status_and_broadcast(session.id, "streaming", words)
+                    draft, draft_mono = event, time.monotonic()
                 elif event.kind == "tool_calls":
                     if (
                         event.tool_calls
@@ -1516,6 +1534,8 @@ class AgentRunner:
                 elif event.kind == "done":
                     finish_reason = event.finish_reason
         finally:
+            teller.cancel()
+            await asyncio.gather(teller, return_exceptions=True)
             if reasoning_started_mono is not None:
                 end = (
                     reasoning_ended_mono
