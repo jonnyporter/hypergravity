@@ -239,6 +239,9 @@ def order_of(state: WorkState, why: str, updated_at: str) -> int:
     return place * _FAR + (_FAR - at)
 
 
+# The steps on the way into main that nobody can stop any more. They take a moment.
+GOES_TO_ITS_END = ("merge", "prove")
+
 _STOP = WorkStep(do="stop", title=words.STOP)
 _GO_ON = WorkStep(do="go_on", title=words.GO_ON)
 _RETRY = WorkStep(do="retry", title=words.TRY_AGAIN)
@@ -459,7 +462,8 @@ def _what_runs(run: Checking) -> str:
 def _landing(landing: WorkLanding, now: Now, facts: dict[str, Any]) -> Work:
     line = landing.line if now.checking is None else _what_runs(now.checking)
     return Work(
-        state="working", why="landing" if landing.place == 1 else "waiting", line=line, next=_STOP,
+        state="working", why="landing" if landing.place == 1 else "waiting", line=line,
+        next=None if landing.step in GOES_TO_ITS_END and now.checking is None else _STOP,
         landing=landing.model_copy(update={"line": line}), **facts,
     )  # fmt: skip
 

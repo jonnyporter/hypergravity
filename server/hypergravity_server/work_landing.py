@@ -18,7 +18,7 @@ from .db import utc_now
 from .git_run import GitProblem
 from .models import SessionSummary, WorkLanding
 from .projects import Projects
-from .work import Facts, WorkRecord
+from .work import GOES_TO_ITS_END, Facts, WorkRecord
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -84,7 +84,7 @@ class WorkLander:
         entry = self._entry(session_id)
         if entry is None:
             return None
-        if entry.landing.step not in ("merge", "prove"):
+        if entry.landing.step not in GOES_TO_ITS_END:
             entry.stopped = True
             if entry.started and entry.task:
                 entry.task.cancel()

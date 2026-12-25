@@ -258,7 +258,7 @@ One at a time for each project, in the order they were sent. Each one that waits
 3. `take_in`: main, if it has something new, as a merge in the copy.
 4. `check`: the chosen checks for exactly this content. If one fails, stop: `needs_you`, `checks_failed`. Main was not touched.
 5. `merge`: exactly the commit that was checked. The two are joined without touching a file, and the result is one step forward for the folder that is on main. That folder may have open files only where the merge does not touch them, also files that Git ignores. When no folder is on main, main moves on without one. Once this has begun it goes to its end, and when Git ends in the middle (a full disk, a folder that cannot be written to), what it has written is undone.
-6. `prove`: ask the engine whether every line arrived. If not: `needs_you`, `lost`, with the lines and the commit that dropped them.
+6. `prove`: ask the engine whether every line arrived. During `merge` and `prove` nothing is offered, so `next` is null: both take a moment, and nobody can stop them half way. If not: `needs_you`, `lost`, with the lines and the commit that dropped them.
 
 If main moved between 2 and 5, it starts again at 2, three times at most. What stops it and is neither a clash nor a check is `not_landed`, and the line says what: "Not in main yet: open changes in router.ts", "Not in main yet: main kept moving", "Not in main yet: the folder is in the middle of a merge". A clash that turns up after that takes its place. When the helper ends on the way, it says after the next start that the landing was interrupted, unless everything had arrived.
 

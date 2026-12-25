@@ -119,6 +119,8 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
      ("working", "writing", words.with_step(words.writes("importer.py"), words.step_of_plan(3, 5)), "stop", [])),
     # On its way into main, also when a clash is known already.
     ("is merged", session(), record(facts=facts(clash=["a.py"])), Now(landing=LANDS),
+     ("working", "landing", words.merges_into("main"), "", [])),
+    ("is looked at once more on the way", session(), record(facts=facts()), Now(landing=LANDS.model_copy(update={"step": "clash"})),
      ("working", "landing", words.merges_into("main"), "stop", [])),
     ("its checks run on the way", session(), record(facts=facts()), Now(checks=[TESTS], checking=Checking([TESTS]), landing=LANDS),
      ("working", "landing", words.runs_checks("pytest", 0), "stop", [])),
