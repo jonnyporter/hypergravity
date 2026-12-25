@@ -26,6 +26,9 @@ for told in (given["--model"], given["--model"] + ".json"):
         pass
 read: dict[int, str] = {}
 READS, WRITES = acts.get("reads", 200), 20
+if control := acts.get("control"):
+    with (Path(control) / "pids").open("a") as pids:
+        print(os.getpid(), file=pids)
 
 
 def say(state: str, **payload: object) -> None:
@@ -141,7 +144,10 @@ class Answers(BaseHTTPRequestHandler):
             except OSError:
                 (own / "stopped").write_text("")
                 return None
-        if text == "tool":
+        if text.startswith("echo "):
+            for part in (Path(given["--model"]).stem, given["--ctx-size"], text[5:]):
+                self.words(part)
+        elif text == "tool":
             self.piece(choices=[{"delta": {"reasoning_content": "A file."}}])
             for index, part in enumerate(['{"path": "a.py", ', '"content": "x = 1', '\\n"}']):
                 call: dict = {"index": 0, "function": {"arguments": part}}
