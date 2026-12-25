@@ -741,3 +741,28 @@ async def test_forget_while_writing_removes_the_turn_and_the_slot(
         await events.aclose()  # type: ignore[attr-defined]
     await models.unload_all()
     assert models.kept.size() == 0
+
+
+async def test_forget_cannot_be_undone_by_an_unload(
+    make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = make()
+    monkeypatch.setattr(service, "WORTH_SECONDS", 0)
+    await ask(models, conversation="gone")
+    assert models._loaded
+    save, started, go = models._loaded.engine.save, asyncio.Event(), asyncio.Event()
+
+    async def delayed(who: str) -> Path | None:
+        started.set()
+        await go.wait()
+        return await save(who)
+
+    monkeypatch.setattr(models._loaded.engine, "save", delayed)
+    async with asyncio.timeout(5):
+        unloading = asyncio.create_task(models.unload_all())
+        await started.wait()
+        deleting = asyncio.create_task(models.forget("gone"))
+        await asyncio.sleep(0.02)
+        go.set()
+        await asyncio.gather(unloading, deleting)
+    assert models.kept.size() == 0

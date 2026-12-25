@@ -765,9 +765,9 @@ class LocalModels(LMStudioClient):
             file = await engine.save(conversation)
         except EngineError:
             return False
-        return file is not None and await asyncio.to_thread(
+        return file is not None and await _finish(asyncio.to_thread(
             self.kept.take, file, engine.identity, conversation, limit
-        )
+        ))
 
     def prepare(
         self, *, model_id: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
@@ -807,15 +807,16 @@ class LocalModels(LMStudioClient):
     async def forget(self, conversation: str) -> None:
         """Its session was deleted."""
         await self._turns.stop(conversation)
-        if (loaded := self._loaded) is not None:
-            if loaded.session == conversation:
+        # A switch may still be saving the old model's slots.
+        async with self._exclusive_model_op():
+            await _finish(asyncio.to_thread(self.kept.forget, conversation))
+            if (loaded := self._loaded) is not None:
                 await self._stop_reading_ahead()
-            loaded.read.pop(conversation, None)
-            if isinstance(loaded.engine, LlamaEngine):
-                await loaded.engine.erase(conversation)
-            else:
-                loaded.engine.let_go(conversation)
-        await asyncio.to_thread(self.kept.forget, conversation)
+                loaded.read.pop(conversation, None)
+                if isinstance(loaded.engine, LlamaEngine):
+                    await loaded.engine.erase(conversation)
+                else:
+                    loaded.engine.let_go(conversation)
 
     async def _load_as_events(self, model_id: str, context_length: int) -> AsyncIterator[StreamEvent]:
         steps: asyncio.Queue[float | None] = asyncio.Queue()
