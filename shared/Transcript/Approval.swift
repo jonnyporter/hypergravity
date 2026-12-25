@@ -158,7 +158,7 @@ struct ApprovalButtons: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 10) {
+            ButtonPair {
                 Button("Reject") { onDecide(approval, .reject) }
                     .buttonStyle(.pill(.outlined))
                     .disabled(isSending)
@@ -281,7 +281,7 @@ struct WaitingCard: View {
     private var buttons: some View {
         switch need {
         case let .approval(approval) where ApprovalText(approval).canApproveFromCard(approval):
-            HStack(spacing: 10) {
+            ButtonPair {
                 Button("Look at it", action: onLook)
                     .buttonStyle(.pill(.outlined, height: 44))
                 Button("Approve") {
