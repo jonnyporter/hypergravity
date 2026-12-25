@@ -194,7 +194,7 @@ class Getting:
         known = helpers.known_for(entry.found)
         there = await asyncio.to_thread(self.library.helper_for, entry.found)
         if known is None or there is not None:
-            raise HubError(words.HELPER_NOTHING, status=404)
+            raise HubError(words.HELPER_THERE if there else words.HELPER_NONE, status=404)
         variant = await self.hub.helper(known)
         offer = Offer(repo=known.repo, title=words.helper_title(entry.title), variants=[variant])
         folder = await asyncio.to_thread(self.library.folder_for_new)
@@ -261,7 +261,7 @@ class Getting:
         if not confirmed:
             apps, more = found.owners, helper.size if helper else 0
             question = (
-                words.ask_trash_shared(apps[0], more) if apps
+                words.ask_trash_shared(entry.title, apps[0], found.size, more) if apps
                 else words.ask_trash(entry.title, found.size, more)
             )
             raise Asks(question, apps)

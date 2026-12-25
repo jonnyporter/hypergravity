@@ -182,6 +182,18 @@ async def test_a_conversation_that_is_too_long_is_cut_and_goes_on(make: Make, tm
     await desk.runner.shutdown()
 
 
+@pytest.mark.parametrize("can_be_longer", [True, False])
+async def test_a_message_that_is_too_long_says_what_helps(make: Make, can_be_longer: bool) -> None:
+    models = make(one={"room": 10})
+    await models.look()
+    entry = models.library.get("one")
+    assert entry
+    length = 8192 if can_be_longer else entry.found.context
+    with pytest.raises(EngineError) as why:
+        await ask(models, context_length=length)
+    assert str(why.value) == words.conversation_too_long(length, can_be_longer)
+
+
 # --- One model, one answer at a time -----------------------------------------------------------
 
 
@@ -734,7 +746,7 @@ async def test_lm_studio_that_says_nothing_any_more_is_given_up(make: Make) -> N
         asking = asyncio.create_task(ask(models, model="only there"))
         async with asyncio.timeout(5):
             await is_asked.wait()
-            with pytest.raises(RuntimeError, match="LM Studio stopped answering"):
+            with pytest.raises(RuntimeError, match="LM Studio stopped"):
                 await asking
             # Everything else could have waited for ever.
             await models.unload_all()

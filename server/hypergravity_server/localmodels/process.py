@@ -46,8 +46,8 @@ class LoadCancelled(EngineError):
 class ConversationTooLong(EngineError):
     """It has more tokens than the model has room for."""
 
-    def __init__(self, used: int, length: int) -> None:
-        super().__init__(words.conversation_too_long(used, length))
+    def __init__(self, used: int, length: int, *, can_be_longer: bool = True) -> None:
+        super().__init__(words.conversation_too_long(length, can_be_longer))
         self.used, self.length = used, length
 
 

@@ -581,7 +581,7 @@ class LMStudioClient:
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
-            raise TimeoutError(f"`lms {' '.join(args)}` timed out after {timeout} s.")
+            raise TimeoutError(f"`lms {' '.join(args)}` timed out after {timeout:.0f} s.")
         except asyncio.CancelledError:
             proc.kill()
             await proc.wait()
@@ -921,7 +921,7 @@ class LMStudioClient:
             raise RuntimeError("Loading was stopped.")
         if (proc.returncode or 0) != 0:
             detail = " ".join(collected_lines[-5:]).strip()
-            raise RuntimeError(f"Failed to load {model_id}: {detail}")
+            raise RuntimeError(words.not_loaded_by_lm_studio(model_id, detail))
 
         self._tracked_contexts = {model_id: int(context_length)}
         await invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")

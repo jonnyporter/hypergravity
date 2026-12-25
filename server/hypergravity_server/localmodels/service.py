@@ -50,7 +50,15 @@ from .library import Engines, Entry, Library
 from .listing import describe
 from .llama import LlamaEngine
 from .mlx import MlxEngine
-from .process import Engine, EngineError, Helper, LoadCancelled, left_behind, tokens_about
+from .process import (
+    ConversationTooLong,
+    Engine,
+    EngineError,
+    Helper,
+    LoadCancelled,
+    left_behind,
+    tokens_about,
+)
 from .turns import Turn, Turns
 
 logger = logging.getLogger(__name__)
@@ -765,6 +773,11 @@ class LocalModels(LMStudioClient):
                                     turn.comes_back = event.finish_reason == "tool_calls"
                                     yield event
                             return
+                        except ConversationTooLong as exc:
+                            most = fit.most_possible(entry.found, await self._room())
+                            raise ConversationTooLong(
+                                exc.used, exc.length, can_be_longer=most > exc.length
+                            ) from exc
                         except EngineError as exc:
                             # It happens after a Mac was asleep. Nobody has seen anything yet, so
                             # it is loaded again and asked once more.

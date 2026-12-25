@@ -119,7 +119,7 @@ async def test_a_person_is_asked_first(tmp_path: Path, monkeypatch: pytest.Monke
     here = Getting(library, Engines(), look)
     one, two = library.get("one"), library.get("two")
     assert one and two
-    with pytest.raises(Asks, match="LM Studio also uses it") as asked:
+    with pytest.raises(Asks, match="LM Studio will lose this model too") as asked:
         await here.trash(one, confirmed=False)
     assert asked.value.apps == ["LM Studio"] and not gone
     with pytest.raises(Asks, match="Move Two to the Trash"):

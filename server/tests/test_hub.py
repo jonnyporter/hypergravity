@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -112,7 +113,7 @@ async def test_a_forged_name_never_becomes_a_folder(there: Hub, site: Site, tmp_
     data = make_gguf(tmp_path / "one.gguf", "qwen3").read_bytes()
     for name in (str(tmp_path / "outside"), "../../outside", "maker", ["maker/one"]):
         site.add("maker/odd", {"one-Q4_K_M.gguf": data}, id=name)
-        with pytest.raises(HubError, match="does not answer as expected"):
+        with pytest.raises(HubError, match=re.escape(words.SITE_TROUBLE)):
             await there.offer("maker/odd")
         there._known.clear()
         assert await there.search("odd words") == []
@@ -166,7 +167,7 @@ async def test_an_answer_can_only_send_us_to_their_own_hosts(address: str, is_al
     if is_allowed:
         await real._get("/maker/one/resolve/main/one.gguf")
     else:
-        with pytest.raises(HubError, match="does not answer as expected") as problem:
+        with pytest.raises(HubError, match=re.escape(words.SITE_TROUBLE)) as problem:
             await real._get("/maker/one/resolve/main/one.gguf")
         # It would be the same the next time.
         assert not problem.value.is_offline

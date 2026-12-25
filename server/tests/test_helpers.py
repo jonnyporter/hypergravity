@@ -268,7 +268,7 @@ async def test_it_is_fetched_for_a_model_that_is_here(site: Site, desk: Desk, tm
     here.library.look()
     one, two = here.library.get("one"), here.library.get("two")
     assert one and two
-    with pytest.raises(HubError, match=words.HELPER_NOTHING):
+    with pytest.raises(HubError, match=words.HELPER_NONE):
         await here.get_helper(two)
     site.go_on.clear()
     download = await here.get_helper(one)
@@ -279,7 +279,7 @@ async def test_it_is_fetched_for_a_model_that_is_here(site: Site, desk: Desk, tm
     download = await here.get_helper(one)
     await until(download, "done")
     assert download.model_id == "one" and here.library.helper_for(one.found)
-    with pytest.raises(HubError, match=words.HELPER_NOTHING):
+    with pytest.raises(HubError, match=words.HELPER_THERE):
         await here.get_helper(one)
 
 
