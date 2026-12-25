@@ -116,6 +116,8 @@ def claude() -> None:
         page = ("--effort-in-words", *(option for option in OPTIONS if option not in gone))
         return print("Usage: claude [options]", *page, sep="\n  ")
     if sys.argv[1:3] == ["auth", "status"]:
+        if "auth" in gone:
+            sys.exit("error: unknown command 'auth'")
         if SIGNED_OUT.exists():
             print(json.dumps({"loggedIn": False, "authMethod": "none"}))
             sys.exit(1)

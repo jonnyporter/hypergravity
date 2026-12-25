@@ -440,6 +440,7 @@ async def test_a_turn_that_fails_makes_it_look(desk: Desk) -> None:  # noqa: F81
     ("id", "gone", "part"),
     [
         ("claude", "plan", "--permission-mode"),
+        ("claude", "auth", "auth status"),
         ("codex", "account/read", "account/read"),
         ("antigravity", "acp-1", "ACP version 1"),
     ],
@@ -469,7 +470,10 @@ def test_says_what_it_cannot_work_without(mac: Mac, id: str, gone: str, part: st
 def test_goes_on_without_what_it_can_do_without(mac: Mac, id: str, gone: str, note: str) -> None:
     mac.install(id)
     mac.put(id, "gone", gone)
-    assert mac.becomes(id, "ready")["notes"] == [note]
+    agent = mac.becomes(id, "ready")
+    assert agent["notes"] == [note]
+    if note == words.TELLS_NO_MODELS:  # There is always something to choose.
+        assert [model["id"] for model in agent["models"]] == [agent["default_model"]] == ["default"]
 
 
 @pytest.mark.parametrize("answer", ["[]", "{}", '{"requiresOpenaiAuth": true, "account": "somebody"}'])

@@ -75,8 +75,9 @@ CLAUDE_OPTIONS = (
     "--model",
     "--resume",
 )
+_ITS_DEFAULT = "Its default"
 _CLAUDE_MODELS = {
-    "default": "Its default",
+    "default": _ITS_DEFAULT,
     "opus": "Opus",
     "sonnet": "Sonnet",
     "haiku": "Haiku",
@@ -250,6 +251,14 @@ def _signed_out(info: AgentInfo, place: Place) -> None:
         info.detail = words.not_signed_in_mac_only(info.name, info.command)
 
 
+def _always_a_model(info: AgentInfo) -> None:
+    """One that names none can still be worked with. It then picks one itself."""
+    if not info.models:
+        info.models = [AgentModel(id="default", name=_ITS_DEFAULT)]
+        info.default_model = "default"
+        info.notes.append(words.TELLS_NO_MODELS)
+
+
 async def _check_claude(info: AgentInfo, place: Place, env: dict[str, str]) -> None:
     modes = [word for mode in CLAUDE_MODES for word in ("--permission-mode", mode)]
     code, page, problem = await run([place.program, *modes, "--help"], env)
@@ -265,8 +274,10 @@ async def _check_claude(info: AgentInfo, place: Place, env: dict[str, str]) -> N
         status = json.loads(said)
         is_signed_in = bool(status.get("loggedIn", is_signed_in))
         info.plan = _CLAUDE_PLANS.get(str(status.get("subscriptionType")))
-    except (AttributeError, ValueError):
-        pass  # Not what it used to be. The number it ends with says the same.
+    except (AttributeError, ValueError) as exc:
+        # The number it ends with says the same. But without the question every answer is a no.
+        if not is_signed_in:
+            raise _Lacks("auth status") from exc
     efforts = ["low", "medium", "high", "xhigh"]
     info.models = [
         AgentModel(id=id, name=name, efforts=efforts) for id, name in _CLAUDE_MODELS.items()
@@ -312,8 +323,8 @@ async def _check_codex(info: AgentInfo, place: Place, env: dict[str, str]) -> No
                 if model.get("isDefault"):
                     info.default_model = model["model"]
         except (_Lacks, AttributeError, LookupError, TypeError, ValueError):
-            info.models, info.default_model = [], "default"
-            info.notes.append(words.TELLS_NO_MODELS)
+            info.models = []
+        _always_a_model(info)
         try:
             limits = (await ask("account/rateLimits/read", "rateLimits"))["rateLimits"]
             info.usage = [AgentUsage(**usage) for usage in usage_of(limits or {})]
@@ -347,8 +358,8 @@ async def _check_antigravity(info: AgentInfo, place: Place, env: dict[str, str])
             ]
             info.default_model = str(options["model"].get("currentValue") or "default")
         except (AttributeError, LookupError, TypeError, ValueError):
-            info.models, info.default_model = [], "default"
-            info.notes.append(words.TELLS_NO_MODELS)
+            info.models = []
+        _always_a_model(info)
     except RpcError as exc:
         if exc.code == NEEDS_SIGN_IN:
             return _signed_out(info, place)
