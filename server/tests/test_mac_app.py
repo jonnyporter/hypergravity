@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import hashlib
 import json
 import os
 import signal
@@ -42,6 +45,7 @@ from hypergravity_server.lifecycle import (
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ApprovalRequest, UserQuestion
 from hypergravity_server.tools import find_git_binary, run_command
+from hypergravity_server.wormhole import WormholeHostBridge
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 THIS_MAC = ("127.0.0.1", 50000)
@@ -594,3 +598,50 @@ def test_a_killed_helper_leaves_the_database_free(start: Any) -> None:
     second = start("--app-owned")
     second.wait_until_ready()
     assert _alive(second.process.pid)
+
+
+async def test_a_relay_that_does_not_answer_a_close_does_not_hold_up_quitting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connected = asyncio.Event()
+
+    async def silent_relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Opens a WebSocket and then never says anything, not even to a close."""
+        request = (await reader.readuntil(b"\r\n\r\n")).decode()
+        key = next(
+            line.split(":", 1)[1].strip()
+            for line in request.split("\r\n")
+            if line.lower().startswith("sec-websocket-key:")
+        )
+        magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        accept = base64.b64encode(hashlib.sha1((key + magic).encode()).digest()).decode()
+        writer.write(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode()
+        )
+        await writer.drain()
+        connected.set()
+        while await reader.read(4096):
+            pass
+        writer.close()
+
+    server = await asyncio.start_server(silent_relay, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setenv("HYPERGRAVITY_WORMHOLE_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.delenv("HYPERGRAVITY_DISABLE_WORMHOLE", raising=False)
+    config = load_or_create_config(tmp_path / "config.json")
+    app = create_app(config=config, db=Database(tmp_path / "sessions.db"), enable_mdns=False)
+    bridge = WormholeHostBridge(
+        app=app, config=config, dispatch_client_event=lambda **_: None
+    )
+    bridge.start()
+    try:
+        await asyncio.wait_for(connected.wait(), timeout=5)
+        await asyncio.sleep(0.1)
+        assert bridge.connected
+        started = time.monotonic()
+        await bridge.stop()
+        assert time.monotonic() - started < 2.5
+        assert not bridge.connected
+    finally:
+        server.close()

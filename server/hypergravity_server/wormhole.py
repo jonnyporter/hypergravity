@@ -49,6 +49,8 @@ WORMHOLE_PROTOCOL_VERSION = 2
 WORMHOLE_KEEPALIVE_INTERVAL_SECONDS = 25.0
 WORMHOLE_WS_PING_INTERVAL_SECONDS = 20.0
 WORMHOLE_WS_PING_TIMEOUT_SECONDS = 20.0
+# The relay does not answer a close, so waiting for it only holds up quitting.
+WORMHOLE_WS_CLOSE_TIMEOUT_SECONDS = 1.0
 WORMHOLE_BACKOFF_INITIAL_SECONDS = 1.0
 WORMHOLE_BACKOFF_MAX_SECONDS = 30.0
 WORMHOLE_MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -794,6 +796,7 @@ class WormholeHostBridge:
                     max_size=WORMHOLE_MAX_FRAME_BYTES,
                     ping_interval=self.ws_ping_interval,
                     ping_timeout=self.ws_ping_timeout,
+                    close_timeout=WORMHOLE_WS_CLOSE_TIMEOUT_SECONDS,
                 ) as ws:
                     self._conn_gen += 1
                     conn_gen = self._conn_gen
