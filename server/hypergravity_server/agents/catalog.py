@@ -175,12 +175,12 @@ class AgentCatalog:
     async def _ask_for_limits(self, info: AgentInfo, place: Place, env: dict[str, str]) -> None:
         info.usage = await antigravity_limits(info, place, env) or info.usage
 
-    async def _checked(self, id: str) -> _Known:
+    async def _checked(self, id: str, *, even_ready: bool = False) -> _Known:
         """What is true at this moment, for something that is to be done with it."""
         known = self._known[id]
         if known.info.state == "missing":
             forget_search_path()
-        if known.info.state != "ready" or await self._has_changed(id):
+        if even_ready or known.info.state != "ready" or await self._has_changed(id):
             self._begin(id)
             while known.check is not None and not known.check.done():
                 await asyncio.wait({known.check})
@@ -191,7 +191,8 @@ class AgentCatalog:
     async def sign_in(self, id: str, on: Where) -> AgentInfo:
         """Starts the maker's own way. If that is not possible, it raises an `AgentProblem` that
         says why."""
-        known = await self._checked(id)
+        # Somebody may have signed out in Terminal a moment ago.
+        known = await self._checked(id, even_ready=True)
         info = known.info
         if info.state == "ready":
             raise AgentProblem(words.already_signed_in(info.name))

@@ -89,8 +89,7 @@ enum ConnectionIssue: Equatable, Sendable {
                 : "Your Mac may be asleep or off Wi-Fi, or Hypergravity isn’t open."
             // Nobody listens on the Mac then, so the phone can't start it. Nor does it know whether
             // the switch is on already.
-            // words: draft
-            return why + " If it doesn’t open after a restart, turn on “\(MacWords.opensAtStart)” on your Mac."
+            return why + " If it doesn’t open after a restart, turn on “\(MacWords.opensAtStart)” in Hypergravity on your Mac."
         case .identityMismatch:
             return "Another computer answered at the saved address, so your key wasn’t sent. If you set up Hypergravity on your Mac again, pair again."
         case .unauthorized:

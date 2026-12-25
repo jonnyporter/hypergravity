@@ -173,11 +173,10 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case .missing, .signedOut, .tooOld, .problem:
             if let detail, !detail.isEmpty { return detail }
         }
-        // words: draft, all but the last
         switch state {
         case .missing: return "\(name) isn’t installed on your Mac."
         case .signedOut: return "\(name) isn’t signed in on your Mac."
-        case .tooOld: return "\(name) on your Mac is too old for Hypergravity. Update it there."
+        case .tooOld: return "\(name) is too old for Hypergravity. Update it on your Mac."
         default: return "\(name) isn’t responding."
         }
     }
