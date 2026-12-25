@@ -43,6 +43,8 @@ rsync -a \
   --exclude /ensurepip --exclude /venv --exclude /pydoc_data --exclude /_pyrepl --exclude /lib2to3 \
   --exclude '_tkinter*' --exclude '_dbm*' --exclude EXTERNALLY-MANAGED \
   "$PYTHON_HOME/lib/python$PYTHON_VERSION/" "$LIBRARY/"
+# Python notes where it was installed, which names the home folder of whoever builds this.
+sed -i '' "s|$PYTHON_HOME|/python|g" "$LIBRARY"/_sysconfigdata_*.py
 
 say "Packages from uv's cache, as locked"
 (cd "$SERVER" && uv export --offline --frozen --no-dev --no-emit-project --quiet -o "$STAGE/requirements.txt") >/dev/null
@@ -60,7 +62,7 @@ rsync -a --exclude __pycache__ "$SERVER/hypergravity_server" "$LIBRARY/site-pack
 
 RUN="$HELPER/bin/hypergravity-helper"
 say "Licenses"
-"$RUN" -I -B tools/licenses.py "$HELPER" ../shared/Fonts/LICENSES.txt licenses/python-parts.txt > "$STAGE/Licenses.txt"
+"$RUN" -I -B tools/licenses.py "$HELPER" ../shared/Fonts/LICENSES.txt licenses/python-parts.txt > "$STAGE/Acknowledgements.txt"
 
 # Compiled now, since the app must not change after it is signed. The compiled files do not
 # depend on dates, which copying would change.
@@ -83,8 +85,10 @@ xcodebuild build -project Hypergravity.xcodeproj -scheme Hypergravity -configura
 NEW="$STAGE/Hypergravity.app"
 ditto "$BUILD_DIR/dd/Build/Products/Release/Hypergravity.app" "$NEW"
 mv "$HELPER" "$NEW/Contents/Resources/helper"
-cp "$STAGE/Licenses.txt" "$NEW/Contents/Resources/Licenses.txt"
+cp "$STAGE/Acknowledgements.txt" "$NEW/Contents/Resources/"
 xattr -cr "$NEW"
+found="$(grep -rlF "$HOME" "$NEW" || true)"
+[[ -z "$found" ]] || stop "Your home folder is named in: $found"
 
 say "Signing with ${SIGN_ID/#-/an ad hoc signature}"
 sign=(codesign --force --options runtime --sign "$SIGN_ID")
