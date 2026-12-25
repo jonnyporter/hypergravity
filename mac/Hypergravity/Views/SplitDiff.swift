@@ -52,7 +52,7 @@ struct SplitDiffLines: View {
     }
 
     private func half(_ side: SplitSide, blocks: [Block], numberWidth: CGFloat, minWidth: CGFloat) -> some View {
-        ScrollView(.horizontal) {
+        Sideways {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(blocks) { block in
                     SplitDiffBlock(
@@ -66,7 +66,6 @@ struct SplitDiffLines: View {
                 }
             }
         }
-        .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -210,14 +210,13 @@ struct DiffLines: View {
         }
         let numbers = Self.numberWidth(rows.compactMap { $0?.number }.max() ?? 0, at: numberWidth)
 
-        ScrollView(.horizontal) {
+        Sideways {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(blocks) { block in
                     DiffBlock(lines: Array(block.lines), pitch: pitch, numberWidth: numbers, signWidth: signWidth, minWidth: width)
                 }
             }
         }
-        .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             GeometryReader { proxy in
@@ -228,6 +227,32 @@ struct DiffLines: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Changed lines")
+    }
+}
+
+/// Code that is wider than the screen scrolls sideways. A shade at the right edge says that it
+/// goes on there.
+struct Sideways<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    @State private var goesOn = false
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            content.onGeometryChange(for: Bool.self) { proxy in
+                guard let seen = proxy.bounds(of: .scrollView(axis: .horizontal)) else { return false }
+                return seen.maxX < proxy.size.width - 1
+            } action: { goesOn = $0 }
+        }
+        .scrollIndicators(.hidden)
+        .overlay(alignment: .trailing) {
+            if goesOn {
+                LinearGradient(colors: [HG.code.opacity(0), HG.code], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 32)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }
 

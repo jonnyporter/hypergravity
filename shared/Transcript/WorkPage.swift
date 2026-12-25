@@ -8,12 +8,13 @@ struct WorkPage<Content: View, Foot: View>: View {
     @ViewBuilder let foot: Foot
 
     @Environment(\.bottomSpace) private var bottomSpace
+    @State private var goesOn = false
 
     var body: some View {
         VStack(spacing: 0) {
             if scrolls {
                 ScrollView {
-                    page.padding(.bottom, 24)
+                    page.padding(.bottom, 24).goesOnBelow($goesOn, room: 24)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             } else {
@@ -24,6 +25,7 @@ struct WorkPage<Content: View, Foot: View>: View {
                     .padding(.horizontal, Sized.side)
                     .frame(maxWidth: Sized.column)
             }
+            .ruledOff(goesOn)
         }
     }
 
@@ -31,6 +33,26 @@ struct WorkPage<Content: View, Foot: View>: View {
         content
             .frame(maxWidth: Sized.column, alignment: .leading)
             .frame(maxWidth: .infinity)
+    }
+}
+
+extension View {
+    /// `goesOn` is true while there is more of this below the lower edge of what it scrolls in.
+    /// Its last `room` points are empty.
+    func goesOnBelow(_ goesOn: Binding<Bool>, room: CGFloat = 0) -> some View {
+        onGeometryChange(for: Bool.self) { proxy in
+            guard let seen = proxy.bounds(of: .scrollView(axis: .vertical)) else { return false }
+            return seen.maxY < proxy.size.height - room - 1
+        } action: { goesOn.wrappedValue = $0 }
+    }
+
+    /// A line above the foot of a page, as long as the page goes on behind it.
+    func ruledOff(_ goesOn: Bool) -> some View {
+        background(alignment: .top) {
+            GeometryReader { proxy in
+                if goesOn, proxy.size.height > 0 { Rule() }
+            }
+        }
     }
 }
 

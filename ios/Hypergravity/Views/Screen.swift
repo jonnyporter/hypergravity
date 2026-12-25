@@ -62,6 +62,7 @@ struct ScreenPage<Content: View, Bottom: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.bottomSpace) private var bottomSpace
+    @State private var goesOn = false
 
     private var isBottomInPage: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
 
@@ -79,6 +80,7 @@ struct ScreenPage<Content: View, Bottom: View>: View {
                 .frame(maxWidth: ScreenWidth.column)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 24)
+                .goesOnBelow($goesOn, room: 24)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
@@ -88,6 +90,8 @@ struct ScreenPage<Content: View, Bottom: View>: View {
                     .padding(.top, 10)
                     .padding(.bottom, bottomSpace)
                     .frame(maxWidth: ScreenWidth.column)
+                    .frame(maxWidth: .infinity)
+                    .ruledOff(goesOn)
             }
         }
     }
