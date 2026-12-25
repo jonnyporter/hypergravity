@@ -11,9 +11,12 @@ from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
 from hypergravity_server import git_merge, git_work, words
+from hypergravity_server.engine import Engine
 from hypergravity_server.git_run import GitProblem
-from hypergravity_server.models import SessionSummary, Work
+from hypergravity_server.models import LastRun, SessionSummary, Work
+from hypergravity_server.work import Facts
 from hypergravity_server.work_checks import WrittenCheck
+from hypergravity_server.work_keeper import WorkKeeper
 from hypergravity_server.work_steps import StepRefused
 
 
@@ -167,6 +170,26 @@ async def test_main_in_the_middle_of_a_merge(office: Office) -> None:
     work = await lands(office, session)
     assert work.why == "in_main" and commits_on(office.repo)[1] == "Rate limits"
     assert git(office.repo, "status", "--porcelain") == "" and "Rate limits" not in (office.repo / "a.txt").read_text()
+
+
+async def test_restart_reports_queued_work(office: Office) -> None:
+    session = await office.copy()
+    session.last_run = LastRun(outcome="completed", ended_at=session.updated_at)
+    record = office.keeper.record_of(session.id)
+    assert record is not None
+    record.facts = Facts(files=1, target="main", branch="feature", open_files=1)
+    await office.keeper.save(session.id)
+    # Nothing can run yet. Read exactly what a new helper would see.
+    await office.keeper.lander.start(session, None)
+    await office.keeper.close()
+    office.keeper = WorkKeeper(office.desk.runner, Engine(), office.projects)
+    await office.keeper.start()
+    work = office.keeper.work_for(session)
+    assert work.why == "not_landed" and "interrupted" in work.line and not work.seen
+    assert work.next and work.next.do == "land"
+    await office.keeper.lander.start(session, None)
+    await office.keeper.lander.stop(session.id)
+    assert office.keeper.work_for(session).why == "no_checks"
 
 
 async def test_main_keeps_an_ignored_file(tmp_path: Path) -> None:

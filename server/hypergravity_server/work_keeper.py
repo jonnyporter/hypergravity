@@ -84,6 +84,7 @@ class Live:
     checks_were_stopped: bool = False
     checks_follow: bool = False
     landing: WorkLanding | None = None
+    saving: asyncio.Lock = field(default_factory=asyncio.Lock)
     told: Work | None = None
     is_telling: bool = False
 
@@ -251,6 +252,8 @@ class WorkKeeper:
         for id, record in self._records.items():
             live = self.live(id)
             live.folder = record.folder
+            if record.landing_pending:
+                record.seen = False
             # Anything can have happened while the helper was not running.
             live.is_stale = _is_open_work(record)
         self._watch()
@@ -305,6 +308,7 @@ class WorkKeeper:
             self.checker.drop(session.id)
             # Whoever writes has read what was there.
             record.seen, record.run_files, record.limit, record.not_landed = True, 0, None, None
+            record.landing_pending = False
             if live.is_stale and record.facts is not None:
                 await self._look_now(session.id, limit=_MOST_WAIT)
         elif live.steps:
@@ -641,7 +645,10 @@ class WorkKeeper:
             record.seen = False
 
     async def save(self, session_id: str) -> None:
-        if record := self._records.get(session_id):
+        # A slower earlier save must never overwrite the start or end of a landing.
+        async with self.live(session_id).saving:
+            if (record := self._records.get(session_id)) is None:
+                return
             try:
                 await self._db.save_work(session_id, record.model_dump_json(exclude_defaults=True))
             except sqlite3.IntegrityError:

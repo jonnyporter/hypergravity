@@ -249,6 +249,9 @@ def said_nothing(check: str) -> Part:
     return f"{check} did not finish"
 
 
+LANDING_INTERRUPTED: Line = "Landing was interrupted. Check the files before retrying"
+
+
 # ------------------------------------------------------ the limit is used up
 
 

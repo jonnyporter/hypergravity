@@ -137,6 +137,8 @@ class WorkRecord(BaseModel):
     limit: Limit | None = None
     # Why it did not get into main the last time, in words.
     not_landed: str | None = None
+    # Written before it joins the queue. Only a known outcome clears it.
+    landing_pending: bool = False
     others: list[OtherWork] = Field(default_factory=list)
     # Files in which the agent had to bring two changes together. Both sides must not be left in them.
     sorted_out: list[str] = Field(default_factory=list)
@@ -430,6 +432,11 @@ def _landing(landing: WorkLanding, now: Now, facts: dict[str, Any]) -> Work:
 
 
 def _not_landed(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
+    if record.landing_pending:
+        return Work(
+            state="needs_you", why="not_landed", line=words.LANDING_INTERRUPTED,
+            next=WorkStep(do="land", title=words.TRY_AGAIN), **facts,
+        )
     known = record.facts
     if record.not_landed is None or known is None or "main" not in facts or _has_arrived(known) or known.clash:
         return None
