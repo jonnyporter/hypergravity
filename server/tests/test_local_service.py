@@ -794,3 +794,12 @@ async def test_making_room_spares_a_model_that_just_started(
     with pytest.raises(EngineError, match=words.OTHER_APP_BUSY):
         await models.load_model_streaming("one", 0, progress)
     assert there[-1]["identifier"] == "new" and models.loading is None
+
+
+async def test_lowering_the_disk_limit_also_removes_old_slots(make: Make) -> None:
+    models = make()
+    await ask(models, "x" * 12000, conversation="long")
+    await models.unload_all()
+    assert models.kept.size() > 0
+    await models.change_settings({"keep_read_gb": 0})
+    assert models.kept.size() == 0

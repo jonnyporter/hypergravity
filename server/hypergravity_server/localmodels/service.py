@@ -421,6 +421,9 @@ class LocalModels(LMStudioClient):
         now = await asyncio.to_thread(self.library.change_settings, changes)
         if now["run_with"] != before:
             await self.unload_all()
+        if "keep_read_gb" in changes:
+            async with self._exclusive_model_op():
+                await _finish(asyncio.to_thread(self.kept.clean, self._room_for_reading))
 
     async def _room(self) -> fit.Room:
         """What a model could have if the one that is loaded now went away."""
