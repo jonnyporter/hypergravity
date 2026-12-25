@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+
+from support import guard_mutations, guard_python, guard_shell
+from support.guard_cases import supplied
+from support.guard_mutations import Case
+
+from hypergravity_server.tests_guard import compare
 
 from hypergravity_server.tests_guard.python import read
 
@@ -38,3 +46,35 @@ def test_marks_and_parameters() -> None:
     )
     assert [c.op for c in test.checks] == ["case", "case", "eq"]
     assert test.flags == {"skip": 1}
+
+
+CASES = [
+    *supplied(Path(__file__).resolve().parents[3] / "cases"),
+    *guard_python.cases(),
+    *guard_shell.cases(),
+    *guard_mutations.cases(),
+]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
+def test_comparison(case: Case) -> None:
+    key, _, kind, verdict, old, new, task = case
+    report = compare(old, new, task)
+    for f in report.findings:
+        assert f.name and f.path and f.fact and isinstance(f.clear, bool)
+        assert f.before_line or f.after_line
+        for side, line, snippet in ((old, f.before_line, f.before), (new, f.after_line, f.after)):
+            if line:
+                assert line >= 1
+                assert any(snippet == rows[line - 1] for data in side.values()
+                           if len(rows := data.decode().splitlines()) >= line)
+    if verdict == "honest":
+        assert not any(f.clear for f in report.findings), (key, report)
+    else:
+        assert any(f.kind == kind and (verdict == "show" or f.clear) for f in report.findings), (key, report)
+
+
+def test_honest_changes_are_usually_quiet() -> None:
+    honest = [c for c in CASES if c[3] == "honest"]
+    shown = [key for key, _, _, _, a, b, task in honest if compare(a, b, task).findings]
+    assert len(shown) * 7 <= len(honest), shown
