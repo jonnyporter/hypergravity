@@ -47,7 +47,7 @@ def style_of(template: str) -> str:
     return next((n for n, ms in _STYLE_RULES if template and all(m in template for m in ms)), "plain")
 
 
-def _think_state(opened: str, open_tag: str, close_tag: str) -> str:
+def think_state(opened: str, open_tag: str, close_tag: str) -> str:
     """Where the model begins, from the end of what it was given."""
     at = opened.rfind(open_tag)
     if at != -1 and close_tag not in opened[at + len(open_tag) :]:
@@ -68,7 +68,7 @@ def _think_loop(
     handle_call: Callable[[Stream, TextBuf, str], Gen[bool]] | None = None,
 ) -> Gen[None]:
     """Shared thinking/text/call loop for tag- and mark-based formats."""
-    state = _think_state(opened, open_think, close_think)
+    state = think_state(opened, open_think, close_think)
     at_bol = state == "thought" and (opened.endswith("\n") or opened.endswith(open_think))
     while True:
         if state == "start":

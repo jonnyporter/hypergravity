@@ -21,32 +21,61 @@ _COUNTS = {
     "H a whole run, 12 steps": "seconds",
 }
 _UNITS = {"read": "tokens/s read", "per_second": "tokens/s written", "first": "s to the first word", "seconds": "s for all of it"}
+_MEMORY = (
+    ("loaded_gb", "Memory when loaded"), ("most_gb", "Memory at most"),
+    ("swapped_out_gb", "Written to swap meanwhile, by all programs of the Mac"),
+)
 
 
 def _value(turn: dict[str, Any], what: str) -> float:
     if what == "read":
-        return (turn["prompt"] - (turn["kept"] or 0)) / turn["first"]
+        # Nothing of these texts was known before.
+        return float(turn["prompt"] / turn["first"])
     return float(turn[what])
 
 
-def _middle(numbers: dict[str, Any], test: str, what: str) -> tuple[float, int]:
-    turns = [turn for turn in numbers["tests"].get(test, []) if not turn.get("broken")]
-    return (median(_value(turn, what) for turn in turns), len(turns)) if turns else (0.0, 0)
+def _values(numbers: dict[str, Any], test: str, what: str) -> list[float]:
+    return sorted(_value(turn, what) for turn in numbers["tests"].get(test, []))
+
+
+def _cell(values: list[float]) -> str:
+    """The median with the smallest and the largest. A star marks what was measured only once."""
+    if not values:
+        return ""
+    if len(values) == 1:
+        return f"{_short(values[0])}*"
+    return f"{_short(median(values))} ({_short(values[0])} to {_short(values[-1])})"
+
+
+def _short(value: float) -> str:
+    return f"{value:.2f}" if value < 10 else f"{value:.1f}"
+
+
+def _clock(numbers: dict[str, Any], test: str) -> str:
+    clocks = sorted(turn["gpu"]["mhz"] for turn in numbers["tests"].get(test, []) if turn.get("gpu", {}).get("mhz"))
+    return "" if not clocks else str(clocks[0]) if clocks[0] == clocks[-1] else f"{clocks[0]} to {clocks[-1]}"
 
 
 def table(theirs: dict[str, Any], ours: dict[str, Any]) -> str:
     names = [numbers["engine"]["name"] for numbers in (theirs, ours)]
-    lines = [f"| Test | What | {names[0]} | {names[1]} | Better by | Turns |", "|---|---|---:|---:|---:|---:|"]
+    lines = [
+        f"| Test | What | {names[0]} | {names[1]} | Better by | MHz, {names[0]} | MHz, {names[1]} | Runs |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
     for test, what in _COUNTS.items():
-        (one, turns), (other, more) = (_middle(numbers, test, what) for numbers in (theirs, ours))
-        if not turns and not more:
+        one, other = (_values(numbers, test, what) for numbers in (theirs, ours))
+        if not one and not other:
             continue
-        ratio = (other / one if what in ("read", "per_second") else one / other) if one and other else 0
-        cells = [f"{value:.1f}" if value else "" for value in (one, other)]
-        lines.append(f"| {test} | {_UNITS[what]} | {cells[0]} | {cells[1]} | {f'{ratio:.2f}x' if ratio else ''} | {turns}, {more} |")
-    for what, name in (("loaded_gb", "Memory when loaded"), ("most_gb", "Memory at most"), ("swapped_out_gb", "Written to swap")):
-        one, other = (numbers.get("memory", {}).get(what) for numbers in (theirs, ours))
-        lines.append(f"| {name} | GB | {one if one is not None else ''} | {other if other is not None else ''} | | |")
+        more = what in ("read", "per_second")
+        ratio = 0.0 if not one or not other else median(other) / median(one) if more else median(one) / median(other)
+        lines.append(
+            f"| {test} | {_UNITS[what]} | {_cell(one)} | {_cell(other)} | {f'{ratio:.2f}x' if ratio else ''} "
+            f"| {_clock(theirs, test)} | {_clock(ours, test)} | {len(one)}, {len(other)} |"
+        )
+    for what, name in _MEMORY:
+        one, other = ([memory[what]] if what in (memory := numbers.get("memory", {})) else [] for numbers in (theirs, ours))
+        lines.append(f"| {name} | GB | {_cell(one).rstrip('*')} | {_cell(other).rstrip('*')} | | | | |")
+    lines += ["", "\\* measured once. Else the median, with the smallest and the largest value."]
     return "\n".join(lines)
 
 

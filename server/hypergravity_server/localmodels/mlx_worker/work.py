@@ -45,6 +45,14 @@ class Brain(Protocol):
     def write(self, state: Any, first: Any, how: How) -> Writing: ...
 
 
+class Rules(Protocol):
+    """What may stand in the calls of an answer. `grammar.Grammar`."""
+
+    def take(self, token: int) -> bool: ...
+    def allowed(self) -> Any: ...
+    def certain(self, most: int) -> list[int]: ...
+
+
 class Writing(Protocol):
     guessed: int
     steps: int
@@ -64,6 +72,7 @@ class How:
     top_p: float = 1.0
     top_k: int = 0
     seed: int = 0
+    rules: Rules | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +84,8 @@ class Known:
     ends: frozenset[int]
     top_p: float = 1.0
     top_k: int = 0
+    # Makes them for these tools and the first words of an answer.
+    rules: Callable[[list[dict[str, Any]], str], Rules] | None = None
 
 
 @dataclass(frozen=True)
@@ -139,11 +150,12 @@ class Worker:
         self._look_into(talk, tokens, kept, order["messages"])
         halfway = time.monotonic()
 
-        room = self._context - len(tokens)
+        room, tools = self._context - len(tokens), order.get("tools")
         how = How(
             Guesser(talk.lookup, self._costs, self._brain.helper_most, on=order.get("guess", True)),
             self._known.ends, min(room, order.get("longest") or room), lambda: self._wire.stopped(order),
             order.get("temperature", 0.0), self._known.top_p, self._known.top_k, order.get("seed", 0),
+            self._known.rules(tools, opened.begun) if self._known.rules and tools else None,
         )
         writing = self._brain.write(talk.state, first, how)
         written = self._write(order, opened, how, writing)
