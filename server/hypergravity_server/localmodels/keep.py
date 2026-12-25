@@ -18,7 +18,9 @@ import plistlib
 import re
 import shutil
 import time
+import zlib
 from collections import deque
+from contextlib import suppress
 from pathlib import Path
 
 from ..config import GIB
@@ -26,6 +28,8 @@ from ..config import GIB
 logger = logging.getLogger(__name__)
 
 _SUFFIX = ".read"
+# The note that a session was deleted.
+_GONE = ".gone"
 # After this time a session is seldom opened again, and the files are large.
 _OLDEST = 14 * 24 * 3600
 # So much stays free on the disk.
@@ -38,19 +42,32 @@ class Kept:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self._written: deque[tuple[float, int]] = deque()
+        # Files whose content was checked since the helper started, and how they looked then.
+        self._checked: dict[Path, tuple[int, ...]] = {}
 
-    def _place(self, model: str, conversation: str) -> Path:
-        """`model` is everything that has to be the same for a file to be of use."""
-        return self.folder / hashlib.sha256(model.encode()).hexdigest()[:16] / _file_name(conversation)
+    def _model(self, model: str) -> Path:
+        return self.folder / hashlib.sha256(model.encode()).hexdigest()[:16]
 
     def find(self, model: str, conversation: str) -> Path | None:
-        file = self._place(model, conversation)
+        folder = self._model(model)
         try:
-            # The oldest go first, and this one is used.
-            os.utime(file)
+            if not folder.is_symlink() and not self._note(conversation).exists():
+                for file in folder.glob(_pattern(conversation)):
+                    if not file.is_symlink() and self._is_whole(file, model, conversation):
+                        # The oldest go first, and this one is used.
+                        os.utime(file)
+                        self._checked[file] = _marks(file)
+                        return file
+                    file.unlink(missing_ok=True)
         except OSError:
             return None
-        return file
+        return None
+
+    def _is_whole(self, file: Path, model: str, conversation: str) -> bool:
+        """The whole content is read once. That takes a tenth of a second for each gigabyte."""
+        if self._checked.pop(file, None) == _marks(file):
+            return True
+        return file.name == _name(file, model, conversation)
 
     def has_room(self, size: int, limit: int) -> bool:
         """Whether a file of this size can be kept now."""
@@ -66,15 +83,26 @@ class Kept:
 
     def take(self, file: Path, model: str, conversation: str, limit: int) -> bool:
         """Moves a file here that an engine has written, and makes room for it."""
-        place = self._place(model, conversation)
+        folder = self._model(model)
         try:
-            self._make_folder(place.parent)
+            self._make_folder(folder)
             os.chmod(file, 0o600)
             self._written.append((time.monotonic(), file.stat().st_size))
             # On another volume this copies it, so a half copied file must not have the right name.
+            place = folder / _name(file, model, conversation)
             half = place.with_suffix(".half")
-            shutil.move(file, half)
-            os.replace(half, place)
+            try:
+                shutil.move(file, half)
+                os.replace(half, place)
+            finally:
+                half.unlink(missing_ok=True)
+            gone = self._note(conversation).exists()
+            for older in folder.glob(_pattern(conversation)):
+                if gone or older != place:
+                    older.unlink(missing_ok=True)
+            if gone:
+                return False
+            self._checked[place] = _marks(place)
         except OSError as exc:
             logger.warning("What was read could not be kept: %s", exc)
             file.unlink(missing_ok=True)
@@ -89,13 +117,36 @@ class Kept:
         folder.mkdir(exist_ok=True, mode=0o700)
 
     def forget(self, conversation: str) -> None:
-        """Its session is gone."""
-        for folder in self._models():
-            (folder / _file_name(conversation)).unlink(missing_ok=True)
+        """Its session is gone. An engine may still know it and be about to save it, so a note says
+        that nothing of it may come back, also after a crash. `forgotten` takes the note away."""
+        try:
+            self._make_folder(self.folder)
+            self._note(conversation).touch(mode=0o600)
+        except OSError as exc:
+            logger.warning("It could not be noted that a conversation is gone: %s", exc)
+        self._remove(conversation)
 
-    def clean(self, limit: int) -> None:
+    def forgotten(self, conversation: str) -> None:
+        """No engine knows it any more."""
+        self._remove(conversation)
+        with suppress(OSError):
+            self._note(conversation).unlink(missing_ok=True)
+
+    def _note(self, conversation: str) -> Path:
+        return self.folder / (_key(conversation) + _GONE)
+
+    def _remove(self, conversation: str) -> None:
+        for folder in self._models():
+            for file in folder.glob(_pattern(conversation)):
+                file.unlink(missing_ok=True)
+
+    def clean(self, limit: int, *, restarting: bool = False) -> None:
         """Removes what is old, and the oldest when it is too much."""
         files: list[tuple[float, int, Path]] = []
+        for note in self.folder.glob("*" + _GONE) if restarting else ():
+            for file in self.folder.glob(f"*/{note.stem}.*"):
+                file.unlink(missing_ok=True)
+            note.unlink(missing_ok=True)
         for folder in self._models():
             for file in folder.iterdir():
                 try:
@@ -103,9 +154,10 @@ class Kept:
                 except OSError:
                     continue
                 is_whole = file.suffix == _SUFFIX
-                if not is_whole and time.time() - stat.st_mtime < 3600:
+                if not restarting and not is_whole and time.time() - stat.st_mtime < 3600:
                     continue
-                if not is_whole or time.time() - stat.st_mtime > _OLDEST:
+                checked = re.fullmatch(r"[a-f0-9]{32}\.[a-f0-9]{8}\.read", file.name)
+                if not checked or time.time() - stat.st_mtime > _OLDEST:
                     file.unlink(missing_ok=True)
                 else:
                     files.append((stat.st_mtime, stat.st_size, file))
@@ -140,7 +192,27 @@ def _leave_out_of_backups(folder: Path) -> None:
         return
 
 
-def _file_name(conversation: str) -> str:
-    if not re.fullmatch(r"[\w-]{1,80}", conversation):
-        conversation = hashlib.sha256(conversation.encode()).hexdigest()[:32]
-    return conversation + _SUFFIX
+def _marks(file: Path) -> tuple[int, ...]:
+    """What changes when somebody writes to the file."""
+    stat = file.stat()
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _key(conversation: str) -> str:
+    return hashlib.sha256(conversation.encode()).hexdigest()[:32]
+
+
+def _pattern(conversation: str) -> str:
+    return _key(conversation) + ".*" + _SUFFIX
+
+
+def _name(file: Path, model: str, conversation: str) -> str:
+    """With a sum of its content, so that a damaged file is never used. The sum is one that takes a
+    tenth of a second for a gigabyte. It is no protection against somebody who changes files."""
+    check = zlib.crc32(f"{model}\0{conversation}\0".encode())
+    piece = bytearray(4 * 1024 * 1024)
+    view = memoryview(piece)
+    with file.open("rb", buffering=0) as data:
+        while size := data.readinto(piece):
+            check = zlib.crc32(view[:size], check)
+    return _pattern(conversation).replace("*", f"{check:08x}")

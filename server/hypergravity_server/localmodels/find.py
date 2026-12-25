@@ -333,6 +333,9 @@ def _gguf_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
     shape = _shape_of(_with_loops(layers, start, end, rounds, shared), width)
     if family in BY_DISTANCE:
         shape["pairs"] = max((_number(at(heads, i)) for i in range(count)), default=0)
+    if of("rope.scaling.type") == "longrope":
+        # It reads differently when the conversation can be longer.
+        shape["by_length"] = True
     return shape
 
 

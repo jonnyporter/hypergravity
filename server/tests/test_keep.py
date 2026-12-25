@@ -47,6 +47,26 @@ def test_it_goes_with_its_session(kept: Kept, tmp_path: Path) -> None:
     ]
 
 
+def test_what_an_engine_saves_late_does_not_come_back(kept: Kept, tmp_path: Path) -> None:
+    kept.forget("a")
+    file = written(tmp_path / "engine")
+    assert not kept.take(file, "one", "a", 10_000) and not file.exists() and kept.size() == 0
+    # The helper ended in between: the file was there before the note was.
+    assert kept.take(written(tmp_path / "engine"), "one", "b", 10_000)
+    place = kept.find("one", "b")
+    assert place
+    content = place.read_bytes()
+    kept.forget("b")
+    place.write_bytes(content)
+    assert kept.find("one", "b") is None
+    Kept(kept.folder).clean(10_000, restarting=True)
+    assert not place.exists() and [f for f in kept.folder.iterdir() if f.is_file()] == []
+    # And the one that no engine knows any more leaves no note.
+    kept.forget("c")
+    kept.forgotten("c")
+    assert [f for f in kept.folder.iterdir() if f.is_file()] == []
+
+
 def test_the_oldest_goes_when_it_is_too_much(kept: Kept, tmp_path: Path) -> None:
     for age, name in enumerate(("old", "middle", "new")):
         assert kept.take(written(tmp_path / "engine"), "model", name, 10_000)
@@ -89,10 +109,11 @@ def test_there_are_limits(kept: Kept, tmp_path: Path, monkeypatch: pytest.Monkey
 
 def test_a_place_that_is_not_there_is_no_trouble(kept: Kept, tmp_path: Path) -> None:
     assert kept.size() == 0 and kept.find("model", "a") is None and not kept.has_room(1, 10)
-    kept.forget("a")
     kept.clean(0)
     kept.folder.parent.mkdir()
     kept.folder.write_text("a file is in the way")
+    kept.forget("a")
+    kept.forgotten("a")
     file = written(tmp_path / "engine")
     assert not kept.take(file, "model", "a", 10_000) and not file.exists()
 
@@ -101,3 +122,36 @@ def test_a_strange_name_stays_inside(kept: Kept, tmp_path: Path) -> None:
     assert kept.take(written(tmp_path / "engine"), "model", "../../../evil", 10_000)
     place = kept.find("model", "../../../evil")
     assert place and place.resolve().is_relative_to(kept.folder.resolve())
+
+
+def test_even_a_valid_header_does_not_make_a_slot_safe(kept: Kept, tmp_path: Path) -> None:
+    for bad in (b"read:a", b"read:foreign", b"read:damaged"):
+        file = written(tmp_path / "engine")
+        file.write_bytes(b"read:correct")
+        assert kept.take(file, "model", "a", 1000)
+        place = kept.find("model", "a")
+        assert place
+        place.write_bytes(bad)
+        assert kept.find("model", "a") is None
+        assert not place.exists()
+
+
+def test_a_slot_moved_between_models_is_not_used(kept: Kept, tmp_path: Path) -> None:
+    for model in ("one", "two"):
+        assert kept.take(written(tmp_path / "engine"), model, "a", 10000)
+    first, second = kept.find("one", "a"), kept.find("two", "a")
+    assert first and second
+    second.unlink()
+    first.rename(second.parent / first.name)
+    assert kept.find("two", "a") is None
+
+
+def test_a_full_disk_leaves_no_partial_slot(
+    kept: Kept, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object) -> None:
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    assert not kept.take(written(tmp_path / "engine"), "model", "a", 10000)
+    assert kept.size() == 0

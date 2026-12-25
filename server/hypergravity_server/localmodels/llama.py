@@ -9,7 +9,8 @@ import os
 import platform
 import secrets
 import shutil
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,9 @@ from .process import (
 _LONGEST_STEP = 512
 _STATE = "cmd_child_to_router:state:"
 _GOODBYE = "cmd_router_to_child:exit\n"
+# A slow prompt can take minutes. An answer that repeats itself can go on for ever.
+SILENCE = 600.0
+LONGEST_ANSWER = 3600.0
 
 
 class _Reader(AnswerReader):
@@ -169,6 +173,18 @@ class LlamaEngine(Engine):
         except (httpx.HTTPError, ValueError, AttributeError):
             return ""
 
+    @asynccontextmanager
+    async def _within(self, seconds: float) -> AsyncIterator[None]:
+        try:
+            if seconds <= 0:
+                raise TimeoutError
+            async with asyncio.timeout(seconds):
+                yield
+        except TimeoutError as exc:
+            self.cancel()
+            await self.stop()
+            raise EngineError(words.ENGINE_SILENT) from exc
+
     async def answer(
         self,
         messages: list[dict[str, Any]],
@@ -177,10 +193,31 @@ class LlamaEngine(Engine):
         conversation: str,
         effort: str = "",
     ) -> AsyncIterator[StreamEvent]:
-        assert self._client
         body = await self._request(conversation, messages, tools, effort) | {
             "stream": True, "temperature": temperature, "return_progress": True,
         }
+        loop = asyncio.get_running_loop()
+        end = loop.time() + LONGEST_ANSWER
+        saw_words = False
+        # Stop the timer while the caller handles a word.
+        async with aclosing(self._reply(conversation, body)) as events:
+            while True:
+                async with self._within(min(SILENCE, end - loop.time())):
+                    try:
+                        event = await anext(events, None)
+                    except EngineError:
+                        raise
+                    except (RuntimeError, ValueError, TypeError, KeyError, OverflowError) as exc:
+                        raise EngineError(words.model_refused("")) from exc
+                if event is None:
+                    return
+                if event.kind == "done" and not event.finish_reason and not saw_words:
+                    raise EngineError(words.model_refused(""))
+                saw_words = saw_words or bool(event.text or event.tool_calls)
+                yield event
+
+    async def _reply(self, conversation: str, body: dict[str, Any]) -> AsyncGenerator[StreamEvent, None]:
+        assert self._client
         reader = _Reader()
         try:
             # Leaving this block closes the connection, and with it the server stops at once.
@@ -229,11 +266,14 @@ class LlamaEngine(Engine):
         assert self._client
         body = await self._request(conversation, messages, tools, effort)
         try:
-            answer = await self._client.post("/v1/chat/completions", json=body | {"max_tokens": 0})
+            async with self._within(SILENCE):
+                answer = await self._client.post("/v1/chat/completions", json=body | {"max_tokens": 0})
             if answer.status_code == 200:
                 seen = answer.json()["timings"]
                 self._count(conversation, seen["cache_n"] + seen["prompt_n"])
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        except httpx.HTTPError:
+            await self._settle()
+        except (ValueError, KeyError, TypeError):
             # It was only meant to save time.
             return
 
@@ -306,6 +346,11 @@ class LlamaEngine(Engine):
             place, tokens = self._held.pop(conversation)
             self._left[place] = tokens
 
+    async def erase(self, conversation: str) -> None:
+        if conversation in self._held:
+            place, _ = self._held.pop(conversation)
+            await self._slot(place, "erase")
+
     def knows_beginning(self, coming: str) -> bool:
         # A model that can't go back needs a copy of the beginning, and that is kept only where
         # there is room for more than two.
@@ -348,20 +393,22 @@ class LlamaEngine(Engine):
             there = None
         finally:
             here.unlink(missing_ok=True)
-        if there is None:
-            del self._held[conversation]
+        count = there.get("n_restored") if there else None
+        if type(count) is not int or not 0 < count <= self.context_length:
+            self._held.pop(conversation, None)
             return False
-        self._count(conversation, int(there.get("n_restored") or 0))
+        self._count(conversation, count)
         return True
 
     async def _slot(self, place: int, action: str, file: Path | None = None) -> dict[str, Any] | None:
         """What the server says about it, or nothing when it did not work."""
         assert self._client
         try:
-            answer = await self._client.post(
-                f"/slots/{place}", params={"action": action},
-                json={"filename": file.name} if file else {}, timeout=60.0,
-            )
+            async with self._within(min(60.0, SILENCE)):
+                answer = await self._client.post(
+                    f"/slots/{place}", params={"action": action},
+                    json={"filename": file.name} if file else {},
+                )
             return dict(answer.json()) if answer.status_code == 200 else None
         except (httpx.HTTPError, ValueError, TypeError):
             return None

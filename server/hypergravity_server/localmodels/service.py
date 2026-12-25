@@ -19,14 +19,14 @@ import shutil
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import aclosing
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from ..config import ServerConfig, get_config_path, is_local_lm_studio_url
+from ..config import GIB, ServerConfig, get_config_path, is_local_lm_studio_url
 from ..conversation import estimate
 from ..lmstudio import (
     DEFAULT_CONTEXT,
@@ -48,7 +48,7 @@ from .find import read_json
 from .library import Engines, Entry, Library
 from .listing import describe
 from .llama import LlamaEngine
-from .process import Engine, EngineError, LoadCancelled
+from .process import Engine, EngineError, LoadCancelled, left_behind
 from .turns import Turn, Turns
 
 logger = logging.getLogger(__name__)
@@ -66,6 +66,8 @@ PATIENCE_WHEN_DEAR = 45.0
 WORTH_SECONDS = 12.0
 # The same for the beginning that all sessions share, which is needed much more often.
 WORTH_SECONDS_FOR_ALL = 3.0
+# Seconds that LM Studio gets to give memory back.
+GIVING_BACK = 6.0
 # What only our engines lack. LM Studio may be able to run such a model.
 _PERHAPS_LM_STUDIO = ("no_engine", "needs_macos", "unknown")
 # After one of these a person has seen a part of the answer.
@@ -143,14 +145,26 @@ class Read:
     kept: int = 0
 
 
+async def _finish[T](work: Awaitable[T]) -> T:
+    """Keep the lock until cleanup ends, even if the caller cancels twice."""
+    task = asyncio.ensure_future(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(task)
+        raise
+
+
 @dataclass
 class Loaded:
     """The model that is in memory, and what it does right now."""
 
     entry: Entry
     engine: Engine
-    # Nobody chose the length of its conversation, so it got what there was room for.
-    automatic: bool
+    # The default may have been shortened to fit. Asking again would give the same length.
+    wished: int
     used_at: float = field(default_factory=time.monotonic)
     doing: str | None = None
     session: str | None = None
@@ -186,14 +200,19 @@ class LocalModels(LMStudioClient):
         self.library = library
         self.engines = engines
         self.getting = Getting(library, library.engines, self.look)
+        self._closed = False
+        # What goes on after a person has been answered.
+        self._later: set[asyncio.Task[None]] = set()
         self._loaded: Loaded | None = None
         self._starting: Engine | None = None
+        self._start_task: asyncio.Task[None] | None = None
         self._turns = Turns(self._patience)
         self._reading_ahead: asyncio.Task[None] | None = None
         self.kept = Kept(library.folder / "read")
         # Which model went out of memory last, and why. Until the next one comes.
         self._went: dict[str, str] | None = None
         self._short_of_memory = 0
+        self._measuring = asyncio.Lock()
         self._looking: asyncio.Task[Any] | None = None
         self._watching: asyncio.Task[None] | None = None
         self._lm_studio_memory = ModelMemory()
@@ -205,19 +224,28 @@ class LocalModels(LMStudioClient):
         return int(self.library.settings["keep_read_gb"]) * 10**9
 
     async def start(self) -> None:
+        self._closed = False
         await asyncio.to_thread(self._tidy_up)
         self.look_in_the_background()
         await self.getting.start()
         self._watching = asyncio.create_task(self._watch())
 
     async def close(self) -> None:
-        for task in (self._watching, self._looking):
+        self._closed = True
+        self.cancel_load()
+        await _finish(self._close())
+
+    async def _close(self) -> None:
+        await self._turns.stop()
+        for task in (self._watching, self._looking, self._asking_lm_studio):
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         await self._lm_studio_memory.close()
         await self.getting.close()
-        await self._end_engine()
+        await asyncio.gather(*self._later, return_exceptions=True)
+        async with self._exclusive_model_op():
+            await self._end_engine()
 
     @property
     def _run_folder(self) -> Path:
@@ -225,15 +253,9 @@ class LocalModels(LMStudioClient):
 
     def _tidy_up(self) -> None:
         """Removes what a helper left behind that crashed, and what is too old."""
-        self.kept.clean(self._room_for_reading)
-        try:
-            leftovers = list(self._run_folder.iterdir())
-        except OSError:
-            return
-        for folder in leftovers:
-            pid = folder.name.partition("-")[0]
-            if not pid.isdigit() or not _is_running(int(pid)):
-                shutil.rmtree(folder, ignore_errors=True)
+        self.kept.clean(self._room_for_reading, restarting=True)
+        for folder in left_behind(self._run_folder):
+            shutil.rmtree(folder, ignore_errors=True)
 
     # --- What there is ---
 
@@ -366,10 +388,10 @@ class LocalModels(LMStudioClient):
         loaded = self._loaded
         if loaded is None or not loaded.engine.alive or loaded.entry.id != entry.id:
             return False
-        if wished is None:
+        if wished is None or wished == loaded.wished:
             return True
         if not wished:
-            return loaded.automatic or loaded.engine.context_length >= fit.USEFUL
+            return loaded.engine.context_length >= fit.USEFUL
         return loaded.engine.context_length >= min(wished, entry.found.context or wished)
 
     def context_in_use(self, wished: int) -> int:
@@ -428,15 +450,21 @@ class LocalModels(LMStudioClient):
         now = await asyncio.to_thread(self.library.change_settings, changes)
         if now["run_with"] != before:
             await self.unload_all()
+        if "keep_read_gb" in changes:
+            async with self._exclusive_model_op():
+                await _finish(asyncio.to_thread(self.kept.clean, self._room_for_reading))
 
     async def _room(self) -> fit.Room:
         """What a model could have if the one that is loaded now went away."""
-        given_back = self._loaded.engine.memory_bytes() if self._loaded else 0
-        return await asyncio.to_thread(fit.room_now, given_back)
+        async with self._measuring:
+            given_back = self._loaded.engine.memory_bytes() if self._loaded else 0
+            return await _finish(asyncio.to_thread(fit.room_now, given_back))
 
     async def _load_unlocked(
         self, model_id: str, context_length: int, progress_cb: ProgressCallback
     ) -> None:
+        if self._closed:
+            raise LoadCancelled(words.LOAD_CANCELLED)
         entry = await self._find(model_id)
         if entry is None and is_local_lm_studio_url(self.base_url):
             raise EngineError(words.not_found(model_id))
@@ -476,14 +504,20 @@ class LocalModels(LMStudioClient):
             entry = again
         room = await self._room()
         length = _length_for(entry, wished, room)
-        if fit.fits(entry.found, length, room) != "yes" and await self._lm_studio_gives_way(progress_cb):
+        if fit.fits(entry.found, length, room) != "yes":
+            held = await self._lm_studio_gives_way(progress_cb)
             room = await self._room()
             length = _length_for(entry, wished, room)
+            # Other apps can move their memory to the disk. What a model holds stays.
+            if held and fit.fits(entry.found, length, room) != "yes":
+                raise EngineError(words.other_app_holds(entry.title, held * GIB))
         # Only now, when it is sure that the new one can come.
         await self._end_engine()
+        if self._closed:
+            raise LoadCancelled(words.LOAD_CANCELLED)
         engine = self._make(entry, length, room)
         await self._start(engine, progress_cb)
-        self._loaded, self._went = Loaded(entry, engine, automatic=not wished), None
+        self._loaded, self._went = Loaded(entry, engine, wished), None
 
     def _make(self, entry: Entry, length: int, room: fit.Room) -> Engine:
         spare = room.free - fit.needed(entry.found, length)
@@ -501,10 +535,13 @@ class LocalModels(LMStudioClient):
         self._starting, self._load_cancelled = engine, False
         try:
             async with asyncio.timeout(LONGEST_LOAD):
-                await engine.start(progress)
+                self._start_task = asyncio.create_task(engine.start(progress))
+                await self._start_task
+                if self._load_cancelled:
+                    raise LoadCancelled(words.LOAD_CANCELLED)
         except BaseException as exc:
             engine.cancel()
-            await engine.stop()
+            await _finish(engine.stop())
             if self._load_cancelled:
                 raise LoadCancelled(words.LOAD_CANCELLED) from None
             if isinstance(exc, TimeoutError):
@@ -514,41 +551,57 @@ class LocalModels(LMStudioClient):
             raise
         finally:
             self._starting = None
+            self._start_task = None
 
-    async def _lm_studio_gives_way(self, progress_cb: ProgressCallback) -> bool:
-        """LM Studio may hold a model that nobody uses. It goes when its room is needed."""
-        if not self._lm_studio_is_here:
-            return False
-        self._lm_studio_memory.forget()
-        held = (await self._lm_studio_memory.read(self.base_url, wait=8.0))["model_memory_gb"]
-        if not held:
-            return False
-        if await self._is_lm_studio_busy():
-            raise EngineError(words.OTHER_APP_BUSY)
-        await invoke_progress(progress_cb, 0.0, words.MAKING_ROOM)
-        await super()._unload_all_unlocked()
-        self._lm_studio_memory.forget()
-        return True
+    async def _lm_studio_gives_way(self, progress_cb: ProgressCallback) -> float:
+        """LM Studio may hold a model that nobody uses. It goes when its room is needed. The answer
+        is what LM Studio holds after that, in GB."""
+        if not self._lm_studio_is_here or not await self._held_by_lm_studio():
+            return 0.0
+        if idle := await self._idle_in_lm_studio():
+            await invoke_progress(progress_cb, 0.0, words.MAKING_ROOM)
+            for name in idle:
+                # Another app may have begun to use it in the meantime.
+                if name in await self._idle_in_lm_studio():
+                    await self._run_lms(["unload", name], timeout=60.0)
+                    self._tracked_contexts.pop(name, None)
+        # What it gave back, now or just before, takes a moment to arrive.
+        end = time.monotonic() + GIVING_BACK
+        while (held := await self._held_by_lm_studio()) and time.monotonic() < end:
+            await asyncio.sleep(GIVING_BACK / 20)
+        return held
 
-    async def _is_lm_studio_busy(self) -> bool:
-        """When it can't be asked, its model stays where it is."""
+    async def _held_by_lm_studio(self) -> float:
+        self._lm_studio_memory.forget()
+        held = (await self._lm_studio_memory.read(self.base_url, wait=8.0))["model_memory_gb"] or 0.0
+        return held if held >= 0.5 else 0.0
+
+    async def _idle_in_lm_studio(self) -> list[str]:
+        """Its models that nobody uses. One that it says nothing about stays where it is."""
         try:
             code, out, _ = await self._run_lms(["ps", "--json"], timeout=8.0)
             there = json.loads(out) if code == 0 else None
         except (OSError, TimeoutError, ValueError, RuntimeError):
-            return True
-        if not isinstance(there, list):
-            return True
-        return any(
-            str(model.get("status") or "idle").lower() != "idle" or model.get("queued")
-            for model in there if isinstance(model, dict)
-        )
+            return []
+        idle = []
+        for model in there if isinstance(there, list) else ():
+            if not isinstance(model, dict):
+                continue
+            name, status = model.get("identifier"), str(model.get("status") or "").lower()
+            if model.get("queued") or status not in ("", "idle"):
+                raise EngineError(words.OTHER_APP_BUSY)
+            if status and isinstance(name, str) and name and not name.startswith("-"):
+                idle.append(name)
+        return idle
 
     def cancel_load(self) -> bool:
         if self._starting is None:
             return super().cancel_load()
-        self._load_cancelled = True
-        self._starting.cancel()
+        if not self._load_cancelled:
+            self._load_cancelled = True
+            if self._start_task is not None:
+                self._start_task.cancel()
+            self._starting.cancel()
         return True
 
     async def _unload_all_unlocked(self) -> None:
@@ -561,13 +614,17 @@ class LocalModels(LMStudioClient):
     async def _end_engine(self, why: str = "") -> None:
         """`why` is said to a person. Without it the model goes because another one comes."""
         await self._stop_reading_ahead()
-        loaded, self._loaded = self._loaded, None
+        # A list in progress may still be adding this model's memory to the free bytes.
+        async with self._measuring:
+            loaded, self._loaded = self._loaded, None
         if loaded is None:
             return
-        for conversation in list(loaded.read):
-            await self._keep(loaded, conversation)
         self._went = {"model_id": loaded.entry.id, "display_name": loaded.entry.title, "line": why}
-        await loaded.engine.stop()
+        try:
+            for conversation in list(loaded.read):
+                await self._keep(loaded, conversation)
+        finally:
+            await _finish(loaded.engine.stop())
 
     def _rest_of(self, loaded: Loaded) -> float | None:
         """Seconds until it is unloaded, when nobody uses it. `None` for never, or not now."""
@@ -617,7 +674,7 @@ class LocalModels(LMStudioClient):
         )
         return PATIENCE_WHEN_DEAR if is_dear else PATIENCE
 
-    async def stream_chat_completion(
+    def stream_chat_completion(
         self,
         *,
         model_id: str,
@@ -628,6 +685,17 @@ class LocalModels(LMStudioClient):
         effort: str = "",
         context_length: int = 0,
     ) -> AsyncIterator[StreamEvent]:
+        who = conversation or uuid.uuid4().hex
+        events = self._chat(model_id, messages, tools, temperature, who, effort, context_length)
+        return self._turns.follow(who, events)
+
+    async def _chat(
+        self, model_id: str, messages: Messages | Callable[[], Messages],
+        tools: list[dict[str, Any]] | None, temperature: float, who: str, effort: str,
+        context_length: int,
+    ) -> AsyncGenerator[StreamEvent, None]:
+        if self._closed:
+            raise LoadCancelled(words.LOAD_CANCELLED)
         entry = await self._find(model_id)
         if entry is None or self.engine_for(entry) == "lmstudio":
             theirs = super().stream_chat_completion(
@@ -638,7 +706,6 @@ class LocalModels(LMStudioClient):
                 async for event in events:
                     yield event
             return
-        who = conversation or uuid.uuid4().hex
         if self._turns.must_wait(who, entry.id) or self._pending_model_change:
             yield StreamEvent(kind="waiting")
         async with self._turns.take(who, entry.id) as turn:
@@ -703,7 +770,7 @@ class LocalModels(LMStudioClient):
             engine.let_go(going)
         if engine.holds(conversation):
             return
-        if file := self.kept.find(engine.identity, conversation):
+        if file := await asyncio.to_thread(self.kept.find, engine.identity, conversation):
             if await engine.restore(conversation, file):
                 loaded.read[conversation] = Read()
                 return
@@ -723,7 +790,7 @@ class LocalModels(LMStudioClient):
         """Every session begins with the same words. They are read once for each model and kept."""
         same = json.dumps([beginning, tools, effort], sort_keys=True).encode()
         name = "beginning-" + hashlib.sha256(same).hexdigest()[:16]
-        file = self.kept.find(engine.identity, name)
+        file = await asyncio.to_thread(self.kept.find, engine.identity, name)
         if file is None or not await engine.restore(name, file):
             begun = time.monotonic()
             await engine.read_ahead(beginning, tools, name, effort)
@@ -749,9 +816,9 @@ class LocalModels(LMStudioClient):
             file = await engine.save(conversation)
         except EngineError:
             return False
-        return file is not None and await asyncio.to_thread(
+        return file is not None and await _finish(asyncio.to_thread(
             self.kept.take, file, engine.identity, conversation, limit
-        )
+        ))
 
     def prepare(
         self, *, model_id: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
@@ -768,14 +835,23 @@ class LocalModels(LMStudioClient):
         ):
             return
 
+        async def read() -> None:
+            why = words.ENGINE_STOPPED
+            try:
+                await loaded.engine.read_ahead(messages, tools, conversation, effort)
+            except EngineError as exc:
+                why = str(exc)
+            if not loaded.engine.alive:
+                await _finish(loaded.engine.stop())
+                self._loaded = None
+                self._went = {"model_id": entry.id, "display_name": entry.title, "line": why}
+
         def end(task: asyncio.Task[None]) -> None:
             loaded.doing = loaded.session = None
             _log_trouble(task)
 
         loaded.doing, loaded.session = "preparing", conversation
-        self._reading_ahead = asyncio.create_task(
-            loaded.engine.read_ahead(messages, tools, conversation, effort)
-        )
+        self._reading_ahead = asyncio.create_task(read())
         self._reading_ahead.add_done_callback(end)
 
     async def _stop_reading_ahead(self) -> None:
@@ -805,12 +881,23 @@ class LocalModels(LMStudioClient):
             await self.getting.trash(entry, confirmed=confirmed)
 
     async def forget(self, conversation: str) -> None:
-        """Its session was deleted."""
-        if (loaded := self._loaded) is not None:
-            loaded.read.pop(conversation, None)
-            if loaded.session != conversation:
-                loaded.engine.let_go(conversation)
+        """Its session was deleted. That is done at once, also while a model is loading. The engine
+        lets go of it as soon as it can."""
         await asyncio.to_thread(self.kept.forget, conversation)
+        task = asyncio.create_task(self._let_go_for_good(conversation))
+        self._later.add(task)
+        task.add_done_callback(self._later.discard)
+        task.add_done_callback(_log_trouble)
+
+    async def _let_go_for_good(self, conversation: str) -> None:
+        await self._turns.stop(conversation)
+        # A switch may still be saving what the old model has read.
+        async with self._exclusive_model_op():
+            if (loaded := self._loaded) is not None:
+                await self._stop_reading_ahead()
+                loaded.read.pop(conversation, None)
+                await loaded.engine.erase(conversation)
+            await _finish(asyncio.to_thread(self.kept.forgotten, conversation))
 
     async def _load_as_events(self, model_id: str, context_length: int) -> AsyncIterator[StreamEvent]:
         steps: asyncio.Queue[float | None] = asyncio.Queue()
@@ -827,7 +914,7 @@ class LocalModels(LMStudioClient):
         finally:
             if not loading.done():
                 loading.cancel()
-                await asyncio.gather(loading, return_exceptions=True)
+            await _finish(asyncio.gather(loading, return_exceptions=True))
 
 
 def _their_name(entry: Entry | None, name: str) -> str:
@@ -852,16 +939,6 @@ def _length_for(entry: Entry, wished: int, room: fit.Room) -> int:
 def _in_seconds(seconds: float) -> str:
     at = datetime.now(UTC) + timedelta(seconds=max(0.0, seconds))
     return at.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _is_running(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True
-    return True
 
 
 def _log_trouble(task: asyncio.Task[Any]) -> None:

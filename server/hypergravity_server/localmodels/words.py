@@ -152,6 +152,15 @@ def thousands(tokens: int) -> str:
 
 # LM Studio works on something, and the memory it uses is needed.
 OTHER_APP_BUSY = "LM Studio is writing an answer and needs the memory. Try again when it is done."
+# Another model is to be loaded. LM Studio holds memory that it needs, and does not give it back,
+# or does not say whether somebody uses it. `held` in bytes. 160 characters.
+def other_app_holds(name: str, held: float) -> str:
+    return (
+        f"LM Studio holds {gb(held)} GB of memory that {name} needs. "
+        "Unload its model there, then try again."
+    )
+
+
 # The engine ended by itself while it was loading or answering.
 ENGINE_STOPPED = "The model stopped working. The next message loads it again."
 # The engine ended because macOS had no memory left.
