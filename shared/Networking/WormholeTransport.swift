@@ -798,9 +798,11 @@ actor WormholeClient {
 
     // MARK: - Session WebSocket Tunnel over Wormhole
 
+    /// For one session, or for another socket of the helper by its path.
     func openChannel(
         channelID: String = UUID().uuidString.lowercased(),
-        sessionID: String,
+        sessionID: String? = nil,
+        path: String? = nil,
         authHeader: String,
         timeout: TimeInterval = 8.0,
         onEvent: @escaping @Sendable (Data) -> Void,
@@ -813,12 +815,13 @@ actor WormholeClient {
         let sendEntryID = UUID()
         let cancelFlag = AtomicCancelFlag()
 
-        let openPayload: [String: Any] = [
+        var openPayload: [String: Any] = [
             "kind": "ws_open",
             "channel_id": channelID,
-            "session_id": sessionID,
             "auth": authHeader
         ]
+        openPayload["session_id"] = sessionID
+        openPayload["path"] = path
         let openData = try JSONSerialization.data(withJSONObject: openPayload, options: [])
 
         do {

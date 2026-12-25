@@ -508,6 +508,11 @@ actor APIClient {
         sessionID: String,
         timeout: TimeInterval = 3.5
     ) async throws -> SessionTransportTarget? {
+        try await prepareTransport(for: route, path: "/ws/sessions/\(sessionID)", timeout: timeout)
+    }
+
+    /// The same for any socket of the helper.
+    func prepareTransport(for route: ActiveRoute, path: String, timeout: TimeInterval = 3.5) async throws -> SessionTransportTarget? {
         guard !config.token.isEmpty else {
             throw APIError.notConfigured
         }
@@ -519,8 +524,8 @@ actor APIClient {
             if !verifiedBaseURLs.contains(baseURL) {
                 _ = try await verifyRoute(baseURL: baseURL, timeout: min(timeout, 2.2))
             }
-            guard let url = buildWebSocketURL(baseURL: baseURL, sessionID: sessionID) else {
-                throw APIError.invalidURL("\(baseURL)/ws/sessions/\(sessionID)")
+            guard let url = buildWebSocketURL(baseURL: baseURL, path: path) else {
+                throw APIError.invalidURL(baseURL + path)
             }
             var request = URLRequest(url: url)
             request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
@@ -531,8 +536,8 @@ actor APIClient {
             if !verifiedBaseURLs.contains(baseURL) {
                 _ = try await verifyRoute(baseURL: baseURL, timeout: min(timeout, 2.5))
             }
-            guard let url = buildWebSocketURL(baseURL: baseURL, sessionID: sessionID) else {
-                throw APIError.invalidURL("\(baseURL)/ws/sessions/\(sessionID)")
+            guard let url = buildWebSocketURL(baseURL: baseURL, path: path) else {
+                throw APIError.invalidURL(baseURL + path)
             }
             var request = URLRequest(url: url)
             request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
@@ -624,6 +629,10 @@ actor APIClient {
     }
 
     private func buildWebSocketURL(baseURL: String, sessionID: String) -> URL? {
+        buildWebSocketURL(baseURL: baseURL, path: "/ws/sessions/\(sessionID)")
+    }
+
+    private func buildWebSocketURL(baseURL: String, path: String) -> URL? {
         let wsBase: String
         if baseURL.lowercased().hasPrefix("https://") {
             wsBase = "wss://" + baseURL.dropFirst("https://".count)
@@ -632,7 +641,7 @@ actor APIClient {
         } else {
             return nil
         }
-        guard let components = URLComponents(string: "\(wsBase)/ws/sessions/\(sessionID)") else {
+        guard let components = URLComponents(string: wsBase + path) else {
             return nil
         }
         return components.url

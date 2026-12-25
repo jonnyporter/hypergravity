@@ -581,6 +581,7 @@ final class OpenFiles {
     @ObservationIgnored private var works: [FileWork] = []
     @ObservationIgnored private var shown: [FileWork.ID: Int] = [:]
     @ObservationIgnored private var listening: Task<Void, Never>?
+    @ObservationIgnored private var telling: Task<Void, Never>?
 
     /// Closed ones that are kept. The oldest goes first, but never one with something unsaved.
     private static let mostKept = 20
@@ -627,7 +628,11 @@ final class OpenFiles {
     private func tellWatched() {
         let open = works.filter { shown[$0.id] != nil }
         let files = Dictionary(open.map { ($0.key, $0.version) }) { a, _ in a }
-        Task { [service] in await service.watch(files) }
+        // One after the other, so that the last list is also the last one that arrives.
+        telling = Task { [service, before = telling] in
+            await before?.value
+            await service.watch(files)
+        }
     }
 
     private func listen() {
