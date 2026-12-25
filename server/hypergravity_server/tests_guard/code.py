@@ -157,6 +157,16 @@ class Code:
         return any(self._missing(w) for w in words & declared if len(w) > 2 and w not in self.renamed) or any(
             self._missing(w) for w in words & labels if len(w) > 3 and re.search(rf"\b{w}\s*[:=](?!=)", text))
 
+    @cached_property
+    def _retired(self) -> set[str]:
+        return {n.lower().replace("_", "") for n in self._read[0] if self._missing(n)}
+
+    def retired(self, label: str) -> bool:
+        """The name of a test says a name that the code does not have any more."""
+        words = [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", label)]
+        pairs = {"".join(words[i:i + n]) for n in (2, 3) for i in range(len(words) - n + 1)} - {"tests", "itis"}
+        return any(p in name for p in pairs if len(p) > 7 for name in self._retired)
+
     def text_gone(self, text: str, setting: str = "") -> bool:
         """Words or numbers in it were written in the code, and are not there any more. Nothing came in their place.
 
@@ -172,10 +182,10 @@ class Code:
                 return True
         return False
 
-    def text_new(self, expected: str) -> bool:
-        """The words or numbers it expects now came into the code with the change."""
-        added = self._read[4] - self._read[3]
-        return any(v in added for v in _texts(expected))
+    def text_new(self, before: str, expected: str) -> bool:
+        """The words or numbers that it expects now, and did not before, came into the code with the change."""
+        added, known = self._read[4] - self._read[3], set(_texts(before))
+        return any(v in added and v not in known for v in _texts(expected))
 
     def _missing(self, word: str, tests: bool = True) -> bool:
         """Nothing in the change has it any more. A name that the tests still use is there, though it may stand in another file."""

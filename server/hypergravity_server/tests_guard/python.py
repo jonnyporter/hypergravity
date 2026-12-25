@@ -393,7 +393,8 @@ class _Body(ast.NodeVisitor):
         for h in node.handlers:
             silent = not any(isinstance(n, (ast.Raise, ast.Assert)) or isinstance(n, ast.Call) and _name(n) == "fail"
                              for s in h.body for n in ast.walk(s))
-            if silent and (h.type is None or _ANY.search(ast.unparse(h.type))):
+            if silent and (h.type is None or _ANY.search(ast.unparse(h.type)) or not demands and any(
+                    isinstance(n, ast.Call) for s in node.body for n in ast.walk(s))):
                 for check in inside:
                     check.gate, check.gate_line = "swallow", h.lineno
             self.block(h.body, "" if demands else "caught", h.lineno)
