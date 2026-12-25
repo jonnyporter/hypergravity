@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
 AgentID = Literal["local", "claude", "codex", "antigravity"]
@@ -28,7 +28,22 @@ RunOutcome = Literal[
 ]
 
 
+ModelState = Literal[
+    "loaded",
+    "loading",
+    "ready",
+    "too_large",
+    "downloading",
+    "incomplete",
+    "drive_missing",
+    "no_access",
+    "unsupported",
+]
+
+
 class ModelInfo(BaseModel):
+    """A model on this Mac. docs/plan/models.md says what each field means."""
+
     id: str
     display_name: str
     architecture: str = "unknown"
@@ -39,6 +54,22 @@ class ModelInfo(BaseModel):
     is_abliterated: bool = False
     is_vision: bool = False
     fits_in_memory: bool = True
+    state: ModelState = "ready"
+    line: str | None = None
+    notes: list[str] = Field(default_factory=list)
+    progress: float | None = None
+    engine: str | None = None
+    uses_tools: bool = True
+    thinks: bool = False
+    context_max: int | None = None
+    context_auto: int | None = None
+    context_length: int | None = None
+    memory_bytes: int | None = None
+    fit: Literal["yes", "tight", "no"] = "yes"
+    folder: str | None = None
+    owners: list[str] = Field(default_factory=list)
+    publisher: str | None = None
+    licence: str | None = None
 
 
 class PlanStep(BaseModel):
@@ -84,6 +115,8 @@ class ChatMessage(BaseModel):
     thinking_seconds: float | None = None
     image_data_urls: list[str] = Field(default_factory=list)
     tool_calls: list[ToolCallItem] = Field(default_factory=list)
+    # The mode that a message of a person was sent in.
+    agent_mode: AgentMode | None = None
     created_at: str
 
 
@@ -116,6 +149,16 @@ def title_for(text: str) -> str:
         start = line[: _LONGEST_TITLE + 1]
         return (start.rsplit(None, 1)[0] if " " in start else start[:-1]).rstrip(" ,;:.-") + "..."
     return line if line.endswith("..") else line.removesuffix(".")
+
+
+def _automatic_or_useful(length: int) -> int:
+    if 0 < length < 1024:
+        raise ValueError("A conversation needs at least 1024 tokens. 0 is automatic.")
+    return length
+
+
+# In tokens. 0 means as much as there is room for.
+ContextLength = Annotated[int, Field(ge=0, le=1048576), AfterValidator(_automatic_or_useful)]
 
 
 class LastRun(BaseModel):
@@ -184,7 +227,7 @@ class CreateSessionRequest(BaseModel):
     reasoning_effort: ReasoningEffort = "medium"
     agent_mode: AgentMode = "agent"
     sandbox_policy: SandboxPolicy = "workspace"
-    context_length: int = Field(default=32768, ge=1024, le=1048576)
+    context_length: ContextLength = 0
     auto_approve: bool = False
 
 
@@ -215,14 +258,14 @@ class UpdateSessionRequest(BaseModel):
     reasoning_effort: ReasoningEffort | None = None
     agent_mode: AgentMode | None = None
     sandbox_policy: SandboxPolicy | None = None
-    context_length: int | None = Field(default=None, ge=1024, le=1048576)
+    context_length: ContextLength | None = None
     auto_approve: bool | None = None
     workspace_path: str | None = None
 
 
 class LoadModelRequest(BaseModel):
     model_id: str = Field(min_length=1)
-    context_length: int = Field(default=32768, ge=1024, le=1048576)
+    context_length: ContextLength = 0
 
 
 class ApprovalDecisionRequest(BaseModel):

@@ -71,6 +71,10 @@ def from_app(name: str) -> str:
 # --- A folder where models are looked for, 45 characters ---------------------------------------
 
 PLACE_NO_ACCESS = "macOS does not allow access to this folder"
+# A path was given that is no folder on this Mac, or on a drive that is not connected.
+PLACE_NOT_A_FOLDER = "This folder does not exist."
+# The folder to forget was never added, or it belongs to another app.
+PLACE_UNKNOWN = "This folder was not added here."
 OWN_PLACE = "Hypergravity"
 
 
@@ -96,6 +100,20 @@ WAITING_FOR_TURN = "Waiting for another session to finish using the model"
 MAKING_ROOM = "Unloading the model in LM Studio"
 # What was read before the pause comes back from the disk.
 REMEMBERING = "Reading the conversation back from the disk"
+
+
+# --- Why no model is loaded, while nobody works with one, 60 characters ------------------------
+
+
+# Nobody used it for as long as the settings say. The next message loads it again.
+def unloaded_after(minutes: int) -> str:
+    return f"Unloaded after {minutes} minutes without use" if minutes != 1 else "Unloaded after a minute without use"
+
+
+# Other apps needed the memory, and macOS was about to run out of it.
+UNLOADED_FOR_MEMORY = "Unloaded because this Mac ran short of memory"
+# A person pressed Unload.
+UNLOADED = "Unloaded"
 
 
 # --- When something does not work, one or two sentences, 160 characters ------------------------

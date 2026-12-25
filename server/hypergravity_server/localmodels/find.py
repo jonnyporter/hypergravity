@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -185,15 +186,19 @@ def ask_spotlight(pattern: str, limit: float = 8) -> list[Path]:
     return [Path(os.fsdecode(p)) for p in out.split(b"\0") if p]
 
 
+# A person may add a folder with everything in it. Models are not that deep in, and not that many.
+_MOST_FOLDERS = 20_000
+
+
 def _files_below(folder: Path, deep: int = 6) -> Iterator[Path]:
     """Files in a folder and in the folders below it, each folder once.
 
     Links to folders are followed: people keep models on another drive and link them.
     """
-    stack = [(folder, 0)]
+    stack = deque([(folder, 0)])
     been: set[tuple[int, int]] = set()
-    while stack:
-        here, level = stack.pop()
+    while stack and len(been) < _MOST_FOLDERS:
+        here, level = stack.popleft()
         try:
             stat = os.stat(here)
             if (stat.st_dev, stat.st_ino) in been:
@@ -647,7 +652,7 @@ def find_models(
     # What only Spotlight knew and can't be used is some other program's file.
     listed = [
         m for m in models.values()
-        if m.owners or not m.why or m.why == "incomplete" and m.family
+        if m.owners or not m.why or (m.why == "incomplete" and m.family)
         or any(Path(m.path).is_relative_to(p.folder) for p in places)
     ]
     _give_eyes(listed)

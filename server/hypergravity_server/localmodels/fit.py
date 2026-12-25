@@ -6,10 +6,12 @@ the conversation at its full length, and room to work.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import sys
 from dataclasses import dataclass
+from typing import Literal
 
 from ..config import GIB, get_memory_telemetry, get_total_memory_bytes
 from .find import Found
@@ -20,6 +22,8 @@ STEPS = (131072, 98304, 65536, 49152, 32768, 24576, 16384, 8192)
 # An agent needs this much to work. Below it a model is only good for short questions.
 USEFUL = 32768
 LEAST = 8192
+# Above this, room for a second conversation comes first.
+PLENTY = 65536
 # Room the engines need beside the weights and the conversation: 1.1 GB for MLX and 0.7 GB for
 # llama.cpp were the most in tests with long texts, and some is kept in hand.
 _WORK = {"mlx": 1400 * MIB, "gguf": 1000 * MIB}
@@ -55,16 +59,35 @@ def conversation_bytes(found: Found, tokens: int) -> int:
 _COPIES_BYTES = 1024 * MIB
 
 
-def _copy_bytes(found: Found) -> int:
+def copy_bytes(found: Found) -> int:
     windows = found.shape.get("windows") or {}
     return int(found.shape.get("fixed") or 0) + sum(
         each * (int(window) + _AT_ONCE.get(found.form, 512)) for window, each in windows.items()
     )
 
 
-def copies(found: Found) -> int:
-    each = _copy_bytes(found)
-    return max(2, min(16, _COPIES_BYTES // each)) if each else 2
+def copies(found: Found, conversations: int = 1) -> int:
+    """How many each conversation has."""
+    each = copy_bytes(found)
+    if not each:
+        return 2
+    return max(2 if conversations == 1 else 3, min(16, _COPIES_BYTES // each // conversations))
+
+
+def file_bytes(found: Found, tokens: int) -> int:
+    """About how large what was read for a conversation is on the disk."""
+    return conversation_bytes(found, tokens) + copies(found) * copy_bytes(found)
+
+
+def conversations(found: Found, spare: int) -> int:
+    """How many the engine can hold at once. They share the memory for the length, but what can't
+    be taken back exists once for each, with its copies."""
+    each = copy_bytes(found)
+    return 1 + min(3, max(0, spare) // _another(found)) if each else 4
+
+
+def _another(found: Found) -> int:
+    return copy_bytes(found) * (1 + copies(found, 2))
 
 
 def needed(found: Found, tokens: int) -> int:
@@ -74,11 +97,11 @@ def needed(found: Found, tokens: int) -> int:
         eyes = 0
     return (
         found.size + eyes + conversation_bytes(found, tokens)
-        + copies(found) * _copy_bytes(found) + _WORK.get(found.form, 0)
+        + copies(found) * copy_bytes(found) + _WORK.get(found.form, 0)
     )
 
 
-def fits(found: Found, tokens: int, room: Room) -> str:
+def fits(found: Found, tokens: int, room: Room) -> Literal["yes", "tight", "no"]:
     """`yes`, `tight` when other apps have to give memory back, or `no`."""
     need = needed(found, tokens)
     if need > room.limit:
@@ -91,7 +114,9 @@ def longest(found: Found, room: Room) -> int:
     most = found.context or STEPS[0]
     steps = [s for s in STEPS if s <= most] or [most]
     for step in steps:
-        if step >= USEFUL and fits(found, step, room) == "yes":
+        # Two sessions at work need more than one very long conversation.
+        both = Room(room.limit, room.free - _another(found)) if step > PLENTY else room
+        if step >= USEFUL and fits(found, step, both) == "yes":
             return step
     for step in steps:
         if step <= USEFUL and fits(found, step, room) != "no":
@@ -145,6 +170,25 @@ def graphics_limit() -> int:
             # macOS gives two thirds on small Macs and three quarters on large ones.
             _limit = int(total * (0.66 if total <= 36 * GIB else 0.75))
     return _limit
+
+
+def is_plugged_in() -> bool:
+    """Whether this Mac runs on mains power. A Mac without a battery always does."""
+    try:
+        power = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+        power.IOPSGetTimeRemainingEstimate.restype = ctypes.c_double
+        return bool(power.IOPSGetTimeRemainingEstimate() == -2.0)
+    except (OSError, AttributeError):
+        return False
+
+
+def is_memory_critical() -> bool:
+    """Whether macOS is about to end programs because there is no memory left."""
+    level, size = ctypes.c_int(0), ctypes.c_size_t(4)
+    asked = ctypes.CDLL(None).sysctlbyname(
+        b"kern.memorystatus_vm_pressure_level", ctypes.byref(level), ctypes.byref(size), None, 0
+    )
+    return asked == 0 and level.value >= 4
 
 
 def room_now(given_back: int = 0) -> Room:

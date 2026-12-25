@@ -32,6 +32,7 @@ from .agents import LOCAL_AGENT
 from .clients import RELAY_HOST, ClientTracker
 from .config import (
     DEFAULT_WORKSPACE,
+    GIB,
     ServerConfig,
     async_get_network_urls,
     get_cors_origins,
@@ -52,7 +53,9 @@ from .git_work import (
     why_keep_copy,
 )
 from .lmstudio import LMStudioClient
-from .local_api import register_local_routes, register_overview_routes
+from .localmodels.routes import register_model_routes
+from .localmodels.service import models_for
+from .local_api import register_local_routes, register_overview_routes, require_this_mac
 from .model_memory import ModelMemory
 from .models import (
     NEW_SESSION_TITLE,
@@ -95,6 +98,13 @@ def _extract_bearer(authorization: str | None) -> str | None:
     if len(parts) == 2 and parts[0].lower() == "bearer":
         return parts[1].strip()
     return None
+
+
+def _memory_of(in_use: dict[str, Any] | None) -> dict[str, float | None]:
+    """For a model of our own engines it is known exactly, and nothing of it is on the disk."""
+    if not in_use or in_use["engine"] == "lmstudio" or not in_use.get("memory_bytes"):
+        return {}
+    return {"model_memory_gb": round(in_use["memory_bytes"] / GIB, 2), "model_moved_out_gb": None}
 
 
 def default_model_of(agent_id: str, config: ServerConfig) -> str:
@@ -222,7 +232,7 @@ async def dispatch_ws_client_event(
             req = LoadModelRequest.model_validate(
                 {
                     "model_id": payload.get("model_id"),
-                    "context_length": payload.get("context_length", 32768),
+                    "context_length": payload.get("context_length") or 0,
                 }
             )
         except (ValidationError, ValueError, TypeError) as exc:
@@ -307,7 +317,8 @@ def create_app(
         cfg = config or load_or_create_config()
         database = db or Database()
         await database.init()
-        lm_client = lmstudio or LMStudioClient(base_url=cfg.lm_studio_url)
+        lm_client = lmstudio or models_for(cfg)
+        await lm_client.start()
         broadcaster = SessionBroadcaster()
         approvals = ApprovalManager()
         questions = QuestionManager()
@@ -364,6 +375,7 @@ def create_app(
         finally:
             await relay.stop()
             await agent.shutdown()
+            await lm_client.close()
             await app.state.model_memory.close()
             if mdns_proc is not None and mdns_proc.returncode is None:
                 mdns_proc.terminate()
@@ -401,6 +413,7 @@ def create_app(
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
     register_git_routes(app, require_auth)
+    register_model_routes(app, require_auth, require_this_mac)
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, str]:
@@ -467,12 +480,14 @@ def create_app(
             mem,
             model_mem,
             (lan_url, tailscale_url),
+            in_use,
         ) = await asyncio.gather(
             lm.is_online(),
             lm.get_loaded_models(),
             asyncio.to_thread(get_memory_telemetry),
             model_memory.read(cfg.lm_studio_url),
             async_get_network_urls(cfg.port),
+            lm.about_loaded(),
         )
         wormhole_bridge: WormholeHostBridge | None = getattr(
             request.app.state, "wormhole", None
@@ -492,6 +507,9 @@ def create_app(
             "memory_available_gb": mem["memory_available_gb"],
             "swap_used_gb": mem["swap_used_gb"],
             **(model_mem if loaded_models else {}),
+            "model": in_use,
+            "last_model": None if in_use else lm.went,
+            **_memory_of(in_use),
         }
 
     @app.get("/api/agents", dependencies=[Depends(require_auth)])
@@ -499,40 +517,6 @@ def create_app(
         """The other agents on this Mac. Answers at once, and says which it still looks at."""
         agent: AgentRunner = request.app.state.agent
         return {"agents": [info.model_dump() for info in agent.agents.infos(again=again)]}
-
-    @app.get("/api/models", dependencies=[Depends(require_auth)])
-    async def get_models(request: Request) -> dict[str, Any]:
-        lm: LMStudioClient = request.app.state.lmstudio
-        models = await lm.list_models()
-        return {"models": [m.model_dump() for m in models]}
-
-    @app.post("/api/models/load", dependencies=[Depends(require_auth)])
-    async def load_model(
-        body: LoadModelRequest, request: Request
-    ) -> dict[str, Any]:
-        lm: LMStudioClient = request.app.state.lmstudio
-        try:
-            await lm.load_model_streaming(
-                body.model_id, context_length=body.context_length
-            )
-            request.app.state.model_memory.forget()
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
-        return {
-            "status": "loaded",
-            "model_id": body.model_id,
-            "context_length": body.context_length,
-        }
-
-    @app.post("/api/models/unload", dependencies=[Depends(require_auth)])
-    async def unload_models(request: Request) -> dict[str, str]:
-        lm: LMStudioClient = request.app.state.lmstudio
-        try:
-            await lm.unload_all()
-            request.app.state.model_memory.forget()
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
-        return {"status": "unloaded"}
 
     @app.get("/api/workspaces", dependencies=[Depends(require_auth)])
     async def list_workspaces(
@@ -744,6 +728,7 @@ def create_app(
         deleted = await database.delete_session(session_id)
         if session is None or not deleted:
             raise HTTPException(status_code=404, detail="Session not found")
+        await request.app.state.lmstudio.forget(session_id)
         kept: str | None = None
         try:
             if session.copy_of and is_our_copy(session.workspace_path):
