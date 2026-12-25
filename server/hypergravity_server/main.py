@@ -129,7 +129,10 @@ async def dispatch_ws_client_event(
     elif msg_type == "steer":
         content = str(payload.get("content") or "")
         mode = str(payload.get("mode") or "queue")
-        await agent.handle_steer(session_id, content, mode=mode)
+        images = payload.get("images") or []
+        if not isinstance(images, list):
+            images = []
+        await agent.handle_steer(session_id, content, mode=mode, images=images)
     elif msg_type == "cancel_steer":
         steer_id = str(payload.get("steer_id") or "")
         removed = await agent.cancel_steer(session_id, steer_id)
@@ -529,6 +532,7 @@ def create_app(
             model_id=body.model_id or cfg.default_model,
             reasoning_effort=body.reasoning_effort,
             agent_mode=body.agent_mode,
+            sandbox_policy=body.sandbox_policy,
             context_length=body.context_length,
             auto_approve=body.auto_approve,
         )
@@ -590,16 +594,21 @@ def create_app(
             and updates["agent_mode"] in ("ask", "plan")
             and updates["agent_mode"] != existing.agent_mode
         )
+        sandbox_policy_changed = (
+            "sandbox_policy" in updates
+            and updates["sandbox_policy"] != existing.sandbox_policy
+        )
 
         updated = await database.update_session(session_id, **updates)
         if updated is None:
             raise HTTPException(status_code=404, detail="Session not found")
 
-        if mode_changed_to_readonly or workspace_changed:
+        if mode_changed_to_readonly or workspace_changed or sandbox_policy_changed:
             await agent.notify_session_updated(
                 session_id,
                 mode_changed_to_readonly=mode_changed_to_readonly,
                 workspace_changed=workspace_changed,
+                sandbox_policy_changed=sandbox_policy_changed,
             )
 
         return updated

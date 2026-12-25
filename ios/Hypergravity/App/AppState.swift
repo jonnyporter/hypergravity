@@ -515,6 +515,7 @@ final class AppState: ObservableObject {
         modelID: String,
         reasoningEffort: ReasoningEffort,
         agentMode: AgentMode = .agent,
+        sandboxPolicy: SandboxPolicy = .workspace,
         contextLength: Int = 32768,
         autoApprove: Bool
     ) async throws -> SessionSummary {
@@ -526,6 +527,7 @@ final class AppState: ObservableObject {
             modelID: modelID,
             reasoningEffort: reasoningEffort,
             agentMode: agentMode,
+            sandboxPolicy: sandboxPolicy,
             contextLength: contextLength,
             autoApprove: autoApprove
         )
@@ -544,6 +546,7 @@ final class AppState: ObservableObject {
         modelID: String? = nil,
         reasoningEffort: ReasoningEffort? = nil,
         agentMode: AgentMode? = nil,
+        sandboxPolicy: SandboxPolicy? = nil,
         contextLength: Int? = nil,
         autoApprove: Bool? = nil,
         workspacePath: String? = nil
@@ -555,6 +558,7 @@ final class AppState: ObservableObject {
             modelID: modelID,
             reasoningEffort: reasoningEffort,
             agentMode: agentMode,
+            sandboxPolicy: sandboxPolicy,
             contextLength: contextLength,
             autoApprove: autoApprove,
             workspacePath: workspacePath

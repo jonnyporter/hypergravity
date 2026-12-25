@@ -85,6 +85,14 @@ enum HGTheme {
         case .auto: return warning
         }
     }
+
+    static func color(for policy: SandboxPolicy) -> Color {
+        switch policy {
+        case .workspace: return cyan
+        case .readOnly: return success
+        case .unrestricted: return warning
+        }
+    }
 }
 
 // MARK: - Timestamp Formatting

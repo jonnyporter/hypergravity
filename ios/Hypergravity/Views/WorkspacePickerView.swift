@@ -10,6 +10,7 @@ struct WorkspacePickerView: View {
     @State private var selectedPath: String = ""
     @State private var selectedModelID: String = ""
     @State private var agentMode: AgentMode = .agent
+    @State private var sandboxPolicy: SandboxPolicy = .workspace
     @State private var reasoningEffort: ReasoningEffort = .medium
     @State private var contextLength: ContextLengthOption = .k32
     @State private var autoApprove: Bool = false
@@ -41,6 +42,7 @@ struct WorkspacePickerView: View {
                 List {
                     workspaceSection
                     agentModeSection
+                    sandboxPolicySection
                     modelSection
                     advancedControlsSection
 
@@ -266,6 +268,32 @@ struct WorkspacePickerView: View {
         }
     }
 
+    private var sandboxPolicySection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Shell Sandbox", selection: $sandboxPolicy) {
+                    ForEach(SandboxPolicy.allCases) { policy in
+                        Text(policy.label).tag(policy)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                HStack(spacing: 6) {
+                    Image(systemName: sandboxPolicy.systemImage)
+                        .font(.caption)
+                        .foregroundStyle(HGTheme.color(for: sandboxPolicy))
+                    Text(sandboxPolicy.shortDescription)
+                        .font(.caption)
+                        .foregroundStyle(HGTheme.textSecondary)
+                }
+            }
+            .padding(.vertical, 4)
+            .listRowBackground(HGTheme.glassFill)
+        } header: {
+            Text("Shell Sandbox")
+        }
+    }
+
     private var modelSection: some View {
         Section {
             if appState.models.count > 5 {
@@ -483,6 +511,7 @@ struct WorkspacePickerView: View {
                 modelID: modelID,
                 reasoningEffort: reasoningEffort,
                 agentMode: agentMode,
+                sandboxPolicy: sandboxPolicy,
                 contextLength: contextLength.rawValue,
                 autoApprove: autoApprove
             )

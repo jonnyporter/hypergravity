@@ -1095,9 +1095,9 @@ final class SessionSocket: ObservableObject {
     }
 
     @discardableResult
-    func sendSteer(content: String, mode: SteerMode) async -> Bool {
+    func sendSteer(content: String, mode: SteerMode, images: [String] = []) async -> Bool {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard !trimmed.isEmpty || !images.isEmpty else { return false }
 
         if !connectionState.isConnected {
             await ensureConnected()
@@ -1110,7 +1110,7 @@ final class SessionSocket: ObservableObject {
         }
 
         do {
-            try await sendEvent(.steer(content: trimmed, mode: mode))
+            try await sendEvent(.steer(content: trimmed, mode: mode, images: images))
             lastError = nil
             return true
         } catch {

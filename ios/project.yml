@@ -47,7 +47,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: "Hypergravity uses the camera to scan the Mac pairing QR code and capture images for local vision models."
-        NSLocalNetworkUsageDescription: "Hypergravity connects to your Mac daemon over local Wi-Fi or Tailscale to run local AI models."
+        NSLocalNetworkUsageDescription: "Hypergravity connects to your Mac daemon over local Wi-Fi to run local AI models."
         NSBonjourServices:
           - "_hypergravity._tcp"
         NSAppTransportSecurity:

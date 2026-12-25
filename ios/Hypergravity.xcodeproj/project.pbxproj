@@ -11,6 +11,7 @@
 		1CC89A7F383E0E5ACD57CBEE /* HypergravityApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48C36E2B8E985E3EF8576802 /* HypergravityApp.swift */; };
 		1D87673ACB3F4BED0ED730A1 /* ContentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2CC1C27E7F4EBFAC025708 /* ContentViews.swift */; };
 		35C82872BA4E75DCAB8FBA22 /* ProtocolModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C9F4CD52AECA3239A784F8 /* ProtocolModels.swift */; };
+		3704B84A90DA1F90AB244081 /* ActivityGroupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 291569444F03864715EBFD59 /* ActivityGroupView.swift */; };
 		467CD2BE09187998F558661C /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16CF24A7C0270FA05307BE02 /* AppState.swift */; };
 		5AF166FBDA96B98AF95788EF /* ToolCallCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB6FE1C70CA9A2B23E8380C8 /* ToolCallCardView.swift */; };
 		62D9F3951BA487628E36AC5E /* SessionSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62A184992197EF7D24A1A9F7 /* SessionSocket.swift */; };
@@ -41,6 +42,7 @@
 		16CF24A7C0270FA05307BE02 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		239BF2B69A39C8741C43D4AF /* BlackHoleShader.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = BlackHoleShader.metal; sourceTree = "<group>"; };
 		27C9F4CD52AECA3239A784F8 /* ProtocolModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtocolModels.swift; sourceTree = "<group>"; };
+		291569444F03864715EBFD59 /* ActivityGroupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityGroupView.swift; sourceTree = "<group>"; };
 		410DAC4CC6C4B4B7BAC1A2EE /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
 		45C830251AF433EB0457F09C /* BlackHoleCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackHoleCanvasView.swift; sourceTree = "<group>"; };
 		466735D92F5980C0628C771B /* QuestionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionCardView.swift; sourceTree = "<group>"; };
@@ -121,6 +123,7 @@
 		CD833E0A9802CBFE31C1E88A /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				291569444F03864715EBFD59 /* ActivityGroupView.swift */,
 				45C830251AF433EB0457F09C /* BlackHoleCanvasView.swift */,
 				6281425DBA5F049C036A117C /* ChatView.swift */,
 				7DE325528998E4F64F09F26D /* Components.swift */,
@@ -225,6 +228,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				86433DF6F08AFE9D0D9CDED9 /* APIClient.swift in Sources */,
+				3704B84A90DA1F90AB244081 /* ActivityGroupView.swift in Sources */,
 				467CD2BE09187998F558661C /* AppState.swift in Sources */,
 				E4352F2F5AE805A9BF1689CB /* BlackHoleCanvasView.swift in Sources */,
 				CD043E8A941C14A9A64AD017 /* BlackHoleShader.metal in Sources */,

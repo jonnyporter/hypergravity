@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
 AgentMode = Literal["ask", "plan", "agent", "auto"]
+SandboxPolicy = Literal["workspace", "read_only", "unrestricted"]
 PlanStepStatus = Literal["pending", "in_progress", "done", "failed", "skipped"]
 SteerMode = Literal["queue", "interrupt"]
 ToolCallStatus = Literal[
@@ -44,6 +45,7 @@ class QueuedSteer(BaseModel):
     id: str
     content: str
     mode: SteerMode = "queue"
+    image_data_urls: list[str] = Field(default_factory=list)
     created_at: str
 
 
@@ -99,6 +101,7 @@ class SessionSummary(BaseModel):
     model_id: str
     reasoning_effort: ReasoningEffort = "medium"
     agent_mode: AgentMode = "agent"
+    sandbox_policy: SandboxPolicy = "workspace"
     context_length: int = 32768
     auto_approve: bool = False
     plan_steps: list[PlanStep] = Field(default_factory=list)
@@ -126,6 +129,7 @@ class CreateSessionRequest(BaseModel):
     model_id: str | None = None
     reasoning_effort: ReasoningEffort = "medium"
     agent_mode: AgentMode = "agent"
+    sandbox_policy: SandboxPolicy = "workspace"
     context_length: int = Field(default=32768, ge=1024, le=1048576)
     auto_approve: bool = False
 
@@ -135,6 +139,7 @@ class UpdateSessionRequest(BaseModel):
     model_id: str | None = None
     reasoning_effort: ReasoningEffort | None = None
     agent_mode: AgentMode | None = None
+    sandbox_policy: SandboxPolicy | None = None
     context_length: int | None = Field(default=None, ge=1024, le=1048576)
     auto_approve: bool | None = None
     workspace_path: str | None = None

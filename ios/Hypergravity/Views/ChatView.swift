@@ -1,5 +1,30 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
+
+enum ChatTimelineItem: Identifiable {
+    case message(ChatMessage)
+    case activityGroup(ActivityGroup)
+
+    var id: String {
+        switch self {
+        case let .message(msg):
+            return msg.id
+        case let .activityGroup(group):
+            return group.id
+        }
+    }
+}
+
+private struct PickedImageData: Transferable {
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { data in
+            PickedImageData(data: data)
+        }
+    }
+}
 
 struct ChatView: View {
     @EnvironmentObject private var appState: AppState
@@ -13,6 +38,7 @@ struct ChatView: View {
 
     @State private var session: SessionSummary
     @State private var draftText: String = ""
+    @State private var showPhotoPicker: Bool = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var attachedImageDataURLs: [String] = []
     @State private var isEncodingImages: Bool = false
@@ -29,6 +55,7 @@ struct ChatView: View {
     @State private var scrollToToolAnchorID: String? = nil
     @State private var pendingModelSwitch: (modelID: String, contextLength: Int)? = nil
     @State private var expandedReasoningIDs: Set<String> = []
+    @State private var expandedActivityGroupIDs: Set<String> = []
     @State private var shockwaveTrigger: Int = 0
     @State private var activityStartedAt: Date? = nil
     @FocusState private var isComposerFocused: Bool
@@ -73,7 +100,7 @@ struct ChatView: View {
     }
 
     private var isSheetOccluding: Bool {
-        showModelSettings || showChangesSheet || showTipJarPrompt
+        showModelSettings || showChangesSheet || showTipJarPrompt || showPhotoPicker
     }
 
     var body: some View {
@@ -118,9 +145,9 @@ struct ChatView: View {
                             } else if socket.messages.isEmpty {
                                 emptyChatPrompt
                             } else {
-                                ForEach(socket.messages) { message in
-                                    messageRow(message)
-                                        .id(message.id)
+                                ForEach(timelineItems) { item in
+                                    timelineRow(item)
+                                        .id(item.id)
                                 }
                             }
 
@@ -267,6 +294,12 @@ struct ChatView: View {
             TipJarSheet()
                 .environmentObject(tipJar)
         }
+        .photosPicker(
+            isPresented: $showPhotoPicker,
+            selection: $selectedPhotoItems,
+            maxSelectionCount: max(1, Self.maxAttachedImages - attachedImageDataURLs.count),
+            matching: .images
+        )
         .confirmationDialog("Select Agent Mode", isPresented: $showModePickerDialog, titleVisibility: .visible) {
             ForEach(AgentMode.allCases) { mode in
                 Button(mode == session.agentMode ? "\(mode.label) (Active)" : mode.label) {
@@ -604,7 +637,198 @@ struct ChatView: View {
         .padding(.top, 14)
     }
 
-    // MARK: - Message Rendering
+    // MARK: - Timeline Grouping & Message Rendering
+
+    private var timelineItems: [ChatTimelineItem] {
+        buildTimelineItems(from: socket.messages)
+    }
+
+    private func buildTimelineItems(from messages: [ChatMessage]) -> [ChatTimelineItem] {
+        let visibleMessages = messages.filter { $0.role != .tool }
+        let lastVisibleMessageID = visibleMessages.last?.id
+
+        var items: [ChatTimelineItem] = []
+        var activeGroup: ActivityGroup? = nil
+
+        func flushActiveGroup() {
+            guard let group = activeGroup else { return }
+            if !group.steps.isEmpty || !group.pendingActions.isEmpty {
+                items.append(.activityGroup(group))
+            }
+            activeGroup = nil
+        }
+
+        for index in visibleMessages.indices {
+            let msg = visibleMessages[index]
+            switch msg.role {
+            case .user, .steer:
+                flushActiveGroup()
+                items.append(.message(msg))
+            case .tool:
+                continue
+            case .assistant:
+                let hasFollowingAssistant = (index + 1 < visibleMessages.count)
+                    && visibleMessages[index + 1].role == .assistant
+
+                let trimmedReasoning = msg.reasoningContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let trimmedContent = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                let isStreamingReasoning = (socket.agentState == .thinking && msg.id == lastVisibleMessageID)
+
+                var groupedTools: [ToolCallItem] = []
+                var pendingTools: [ToolCallItem] = []
+                for tc in msg.toolCalls {
+                    if isPendingToolAction(tc, inMessageID: msg.id) {
+                        pendingTools.append(tc)
+                    } else {
+                        groupedTools.append(tc)
+                    }
+                }
+
+                // Standalone assistant message without tool calls and with no open activity run.
+                if activeGroup == nil && msg.toolCalls.isEmpty {
+                    if trimmedContent.isEmpty && trimmedReasoning.isEmpty {
+                        continue
+                    }
+                    if !trimmedContent.isEmpty {
+                        items.append(.message(msg))
+                        continue
+                    }
+                    // Reasoning-only message: keep inline if it is the current streaming message,
+                    // or start an activity group if followed by another assistant step.
+                    if !hasFollowingAssistant {
+                        items.append(.message(msg))
+                        continue
+                    }
+                }
+
+                // Skip completely empty assistant placeholders without breaking an active run.
+                if trimmedReasoning.isEmpty && trimmedContent.isEmpty && msg.toolCalls.isEmpty {
+                    continue
+                }
+
+                var group = activeGroup ?? ActivityGroup(
+                    id: "ACTIVITY_\(msg.id)",
+                    steps: [],
+                    pendingActions: []
+                )
+
+                if !trimmedReasoning.isEmpty {
+                    group.steps.append(
+                        ActivityStep(
+                            id: "THINK_\(msg.id)",
+                            kind: .thinking(
+                                messageID: msg.id,
+                                text: trimmedReasoning,
+                                isStreaming: isStreamingReasoning
+                            )
+                        )
+                    )
+                }
+
+                let foldShortTransition = !trimmedContent.isEmpty
+                    && !msg.toolCalls.isEmpty
+                    && hasFollowingAssistant
+                    && isShortTransitionText(trimmedContent)
+
+                if foldShortTransition {
+                    group.steps.append(
+                        ActivityStep(
+                            id: "NOTE_\(msg.id)",
+                            kind: .note(messageID: msg.id, text: trimmedContent)
+                        )
+                    )
+                }
+
+                for tc in groupedTools {
+                    group.steps.append(
+                        ActivityStep(
+                            id: "STEP_TOOL_\(msg.id)_\(tc.id)",
+                            kind: .tool(messageID: msg.id, toolCall: tc)
+                        )
+                    )
+                }
+
+                for tc in pendingTools {
+                    group.pendingActions.append(
+                        PendingToolAction(messageID: msg.id, toolCall: tc)
+                    )
+                }
+
+                activeGroup = group
+
+                // Always keep meaningful or final visible prose outside the collapsed dropdown.
+                if !trimmedContent.isEmpty && !foldShortTransition {
+                    flushActiveGroup()
+                    var proseMessage = msg
+                    proseMessage.reasoningContent = nil
+                    proseMessage.toolCalls = []
+                    items.append(.message(proseMessage))
+                }
+            }
+        }
+
+        flushActiveGroup()
+        return items
+    }
+
+    private func isPendingToolAction(_ toolCall: ToolCallItem, inMessageID messageID: String) -> Bool {
+        if toolCall.status == .pendingApproval || toolCall.status == .waitingAnswer {
+            return true
+        }
+        if socket.pendingApproval(for: toolCall, inMessageID: messageID) != nil {
+            return true
+        }
+        if socket.pendingQuestion(for: toolCall, inMessageID: messageID) != nil {
+            return true
+        }
+        return false
+    }
+
+    private func isShortTransitionText(_ text: String) -> Bool {
+        guard text.count <= 160 else { return false }
+        guard !text.contains("\n"), !text.contains("```") else { return false }
+        if text.hasPrefix("#") || text.hasPrefix("- ") || text.hasPrefix("* ") || text.hasPrefix("> ") {
+            return false
+        }
+        return true
+    }
+
+    @ViewBuilder
+    private func timelineRow(_ item: ChatTimelineItem) -> some View {
+        switch item {
+        case let .message(message):
+            messageRow(message)
+        case let .activityGroup(group):
+            ActivityGroupView(
+                group: group,
+                isExpanded: expandedActivityGroupIDs.contains(group.id),
+                expandedReasoningIDs: $expandedReasoningIDs,
+                pendingQuestionLookup: { toolCall, messageID in
+                    socket.pendingQuestion(for: toolCall, inMessageID: messageID)
+                },
+                pendingApprovalLookup: { toolCall, messageID in
+                    socket.pendingApproval(for: toolCall, inMessageID: messageID)
+                },
+                submittingQuestionIDs: socket.submittingQuestionIDs,
+                submittingApprovalIDs: socket.submittingApprovalIDs,
+                onToggleExpanded: {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        if expandedActivityGroupIDs.contains(group.id) {
+                            expandedActivityGroupIDs.remove(group.id)
+                        } else {
+                            expandedActivityGroupIDs.insert(group.id)
+                        }
+                    }
+                },
+                onAnswerQuestion: { questionID, answer in
+                    await socket.answerQuestion(questionID: questionID, answer: answer)
+                },
+                onApprovalDecision: { approvalID, decision in
+                    Task { await socket.sendApproval(approvalID: approvalID, decision: decision) }
+                }
+            )
+        }
+    }
 
     @ViewBuilder
     private func messageRow(_ message: ChatMessage) -> some View {
@@ -679,10 +903,23 @@ struct ChatView: View {
                     }
                 }
 
-                Text(message.content)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(HGTheme.textPrimary)
-                    .textSelection(.enabled)
+                if !message.imageDataURLs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(message.imageDataURLs.enumerated()), id: \.offset) { _, dataURL in
+                                DataURLThumbnailView(dataURL: dataURL, size: 76)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+
+                if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(message.content)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(HGTheme.textPrimary)
+                        .textSelection(.enabled)
+                }
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
@@ -844,25 +1081,25 @@ struct ChatView: View {
             return focus
         }()
 
-        return HStack(alignment: .center, spacing: 10) {
+        return HStack(alignment: .center, spacing: 9) {
             BlackHoleView(
                 mode: socket.agentState.isActive ? currentBlackHoleMode : .thinking,
-                size: 22,
+                size: 20,
                 isOccluded: isSheetOccluding
             )
             .clipShape(Circle())
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1.5) {
                 Text(liveActivityHeadline)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(HGTheme.textPrimary)
-                    .lineLimit(2)
+                    .lineLimit(1)
 
                 if let focusSubtitle {
                     Text(focusSubtitle)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(HGTheme.textSecondary)
-                        .lineLimit(2)
+                        .lineLimit(1)
                 }
             }
 
@@ -871,11 +1108,11 @@ struct ChatView: View {
             if socket.agentState.isActive, let startedAt = activityStartedAt {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(formattedElapsedTime(since: startedAt, now: context.date))
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(liveActivityTint)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3)
                         .background(liveActivityTint.opacity(0.14), in: Capsule())
                         .overlay(
                             Capsule().stroke(liveActivityTint.opacity(0.32), lineWidth: 0.75)
@@ -883,12 +1120,12 @@ struct ChatView: View {
                 }
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .cosmicGlassCard(
-            cornerRadius: 15,
+            cornerRadius: 14,
             elevated: true,
-            highlightColor: liveActivityTint.opacity(0.6)
+            highlightColor: liveActivityTint.opacity(0.55)
         )
         .animation(.easeInOut(duration: 0.2), value: socket.agentState)
     }
@@ -1134,7 +1371,19 @@ struct ChatView: View {
                         Image(systemName: steer.mode == .interrupt ? "bolt.fill" : "clock.arrow.circlepath")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(HGTheme.cyan)
-                        Text("Queued steer: \"\(steer.content)\"")
+                        if !steer.imageDataURLs.isEmpty {
+                            HStack(spacing: 3) {
+                                Image(systemName: "photo.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text("\(steer.imageDataURLs.count)")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            }
+                            .foregroundStyle(HGTheme.cyan)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(HGTheme.cyan.opacity(0.18), in: Capsule())
+                        }
+                        Text(queuedSteerLabel(steer))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(HGTheme.textPrimary)
                             .lineLimit(1)
@@ -1168,6 +1417,15 @@ struct ChatView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
         }
+    }
+
+    private func queuedSteerLabel(_ steer: QueuedSteer) -> String {
+        let trimmed = steer.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return "Queued steer: \"\(trimmed)\""
+        }
+        let count = steer.imageDataURLs.count
+        return count == 1 ? "Queued steer: 1 photo" : "Queued steer: \(count) photos"
     }
 
     // MARK: - Slash Command Quick Strip
@@ -1292,19 +1550,23 @@ struct ChatView: View {
 
             HStack(alignment: .bottom, spacing: 8) {
                 let remainingSlots = max(0, Self.maxAttachedImages - attachedImageDataURLs.count)
-                PhotosPicker(
-                    selection: $selectedPhotoItems,
-                    maxSelectionCount: max(1, remainingSlots),
-                    matching: .images
-                ) {
+                let isPhotoDisabled = remainingSlots == 0 || isEncodingImages
+                Button {
+                    isComposerFocused = false
+                    showPhotoPicker = true
+                } label: {
                     Image(systemName: "photo.badge.plus")
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(remainingSlots == 0 ? HGTheme.textTertiary : HGTheme.textSecondary)
+                        .foregroundStyle(isPhotoDisabled ? HGTheme.textTertiary : HGTheme.textSecondary)
                         .frame(width: 34, height: 34)
                         .background(Color.white.opacity(0.06))
                         .clipShape(Circle())
+                        .opacity(isPhotoDisabled ? 0.45 : 1.0)
                 }
-                .disabled(socket.agentState.isActive || remainingSlots == 0 || isEncodingImages)
+                .buttonStyle(.plain)
+                .contentShape(Circle())
+                .disabled(isPhotoDisabled)
+                .accessibilityLabel("Add Photo")
 
                 TextField(
                     socket.agentState.canSteer ? "Steer agent mid-turn..." : "Message Hypergravity...",
@@ -1319,7 +1581,7 @@ struct ChatView: View {
                 .padding(.horizontal, 4)
 
                 if socket.agentState.canSteer {
-                    if hasDraftText {
+                    if canSend {
                         // Queue steering note (default send arrow)
                         Button {
                             sendSteerDraft(mode: .queue)
@@ -1472,22 +1734,29 @@ struct ChatView: View {
     }
 
     private func sendSteerDraft(mode: SteerMode) {
+        guard canSend else { return }
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if trimmed.hasPrefix("/") && handleTypedSlashCommand(trimmed) {
+        if attachedImageDataURLs.isEmpty && trimmed.hasPrefix("/") && handleTypedSlashCommand(trimmed) {
             draftText = ""
             isComposerFocused = false
             return
         }
 
         let originalText = draftText
+        let images = attachedImageDataURLs
         draftText = ""
+        attachedImageDataURLs = []
         isComposerFocused = false
         shockwaveTrigger += 1
         Task {
-            let sent = await socket.sendSteer(content: trimmed, mode: mode)
-            if !sent && draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                draftText = originalText
+            let sent = await socket.sendSteer(content: trimmed, mode: mode, images: images)
+            if !sent {
+                if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    draftText = originalText
+                }
+                if attachedImageDataURLs.isEmpty && !images.isEmpty {
+                    attachedImageDataURLs = images
+                }
             }
         }
     }
@@ -1564,25 +1833,30 @@ struct ChatView: View {
                 continue
             }
 
-            do {
-                guard let data = try await item.loadTransferable(type: Data.self) else {
-                    failedCount += 1
-                    continue
-                }
-                guard let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: data) else {
-                    failedCount += 1
-                    continue
-                }
-                if Task.isCancelled { return }
-                guard attachedImageDataURLs.count < Self.maxAttachedImages else {
-                    skippedOverLimitCount += 1
-                    continue
-                }
-                if !attachedImageDataURLs.contains(encoded) {
-                    attachedImageDataURLs.append(encoded)
-                }
-            } catch {
+            let loadedData: Data?
+            if let raw = try? await item.loadTransferable(type: Data.self) {
+                loadedData = raw
+            } else if let picked = try? await item.loadTransferable(type: PickedImageData.self) {
+                loadedData = picked.data
+            } else {
+                loadedData = nil
+            }
+
+            guard let data = loadedData else {
                 failedCount += 1
+                continue
+            }
+            guard let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: data) else {
+                failedCount += 1
+                continue
+            }
+            if Task.isCancelled { return }
+            guard attachedImageDataURLs.count < Self.maxAttachedImages else {
+                skippedOverLimitCount += 1
+                continue
+            }
+            if !attachedImageDataURLs.contains(encoded) {
+                attachedImageDataURLs.append(encoded)
             }
         }
 
@@ -1682,6 +1956,7 @@ struct ChatView: View {
             || showTipJarPrompt
             || showModelSettings
             || showChangesSheet
+            || showPhotoPicker
             || showModePickerDialog
             || showAutoModeConfirmation
             || appState.pendingPairingProposal != nil

@@ -778,6 +778,7 @@ async def test_db_legacy_schema_migration(tmp_path: Path, workspace: Path) -> No
     sess = await db.get_session("legacy-1")
     assert sess is not None
     assert sess.agent_mode == "agent"
+    assert sess.sandbox_policy == "workspace"
     assert sess.context_length == 32768
     assert sess.plan_steps == []
     assert sess.current_focus is None
@@ -2107,11 +2108,13 @@ async def test_h08_c01_run_command_kills_background_child_strips_env_and_caps_ou
     assert "output truncated at 64KB limit" in joined_deltas
     assert len(joined_deltas.encode("utf-8")) < 70 * 1024
 
-    # 4. On macOS with sandbox-exec enabled, writing outside workspace is blocked!
-    if is_shell_sandbox_enabled():
+    # 4. On macOS with sandbox-exec enabled, read_only policy blocks filesystem writes.
+    if is_shell_sandbox_enabled("read_only"):
         outside = workspace.parent / "sandbox_escape.txt"
         sb_res = await run_command_detailed(
-            workspace, f"echo escaped > '{outside}'"
+            workspace,
+            f"echo escaped > '{outside}'",
+            sandbox_policy="read_only",
         )
         assert sb_res.exit_code != 0
         assert not outside.exists()
@@ -4120,3 +4123,373 @@ async def test_pairing_endpoints_never_export_ekey_and_respect_disable_env(
             assert "wormhole=" not in pr["pairing_uri"]
             assert "room=" not in pr["pairing_uri"]
             assert "ekey=" not in pr["pairing_uri"]
+
+
+def test_sandbox_policy_crud_profiles_and_approval_invalidation(
+    tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hypergravity_server.tools import (
+        _build_sandbox_profile,
+        is_shell_sandbox_enabled,
+        preview_run_command,
+    )
+
+    # 1. is_shell_sandbox_enabled("unrestricted") is always False.
+    monkeypatch.delenv("HYPERGRAVITY_DISABLE_SANDBOX", raising=False)
+    monkeypatch.setattr("hypergravity_server.tools._probe_sandbox_exec", lambda: True)
+    assert is_shell_sandbox_enabled("unrestricted") is False
+    assert (
+        preview_run_command(workspace, "echo hi", sandbox_policy="unrestricted").sandboxed
+        is False
+    )
+    assert (
+        build_tool_preview(
+            workspace,
+            "run_command",
+            {"command": "echo hi"},
+            sandbox_policy="unrestricted",
+        ).sandboxed
+        is False
+    )
+
+    # 2. Sandbox profile generation for read_only and workspace policies.
+    ro_profile = _build_sandbox_profile(workspace, policy="read_only")
+    assert "(allow default)" in ro_profile
+    assert "(deny file-write*)" in ro_profile
+    for dev_entry in (
+        '(literal "/dev/null")',
+        '(literal "/dev/zero")',
+        '(literal "/dev/tty")',
+        '(literal "/dev/stdout")',
+        '(literal "/dev/stderr")',
+        '(subpath "/dev/fd")',
+    ):
+        assert dev_entry in ro_profile
+    assert str(workspace.resolve()) not in ro_profile
+    assert '"/tmp"' not in ro_profile
+
+    custom_tmpdir = tmp_path / "custom_tmpdir"
+    custom_tmpdir.mkdir()
+    monkeypatch.setenv("TMPDIR", f"{custom_tmpdir}/")
+    ws_profile = _build_sandbox_profile(workspace, policy="workspace")
+    home = Path.home().resolve()
+    assert "(allow default)" in ws_profile
+    assert "(deny file-write*)" in ws_profile
+    for expected_subpath in (
+        str(workspace.resolve()),
+        "/tmp",
+        "/private/tmp",
+        "/var/folders",
+        "/private/var/folders",
+        str(custom_tmpdir),
+        str(home / ".cache"),
+        str(home / ".uv"),
+        str(home / ".npm"),
+        str(home / "Library" / "Caches"),
+        str(home / "Library" / "Developer" / "Xcode" / "DerivedData"),
+    ):
+        assert f'(subpath "{expected_subpath}")' in ws_profile
+    for dev_entry in (
+        '(literal "/dev/null")',
+        '(literal "/dev/zero")',
+        '(literal "/dev/tty")',
+        '(literal "/dev/stdout")',
+        '(literal "/dev/stderr")',
+        '(subpath "/dev/fd")',
+    ):
+        assert dev_entry in ws_profile
+
+    # 3. Session CRUD with sandbox_policy + PATCH invalidation of pending approvals.
+    marker = workspace / "sandbox_policy_marker.txt"
+    mock_lm = MockLMStudioClient(
+        loaded_models=["muse-glimmer-1.5-30b-mlx"],
+        scripted_turns=[
+            [
+                StreamEvent(
+                    kind="tool_calls",
+                    tool_calls=[
+                        AccumulatedToolCall(
+                            id="call_sb_cmd",
+                            name="run_command",
+                            arguments_json=json.dumps(
+                                {"command": f"echo ran > '{marker.name}'"}
+                            ),
+                        )
+                    ],
+                ),
+                StreamEvent(kind="done", finish_reason="tool_calls"),
+            ],
+            [
+                StreamEvent(kind="content_delta", text="Sandbox change noted."),
+                StreamEvent(kind="done", finish_reason="stop"),
+            ],
+        ],
+    )
+    app, _, _ = _make_test_app(tmp_path / "sb_app", workspace, mock_lm=mock_lm)
+    with TestClient(app) as client:
+        # Default policy is "workspace"
+        default_resp = client.post(
+            "/api/sessions",
+            json={"workspace_path": str(workspace)},
+            headers=_auth_headers(),
+        )
+        assert default_resp.status_code == 200
+        default_sess = default_resp.json()
+        assert default_sess["sandbox_policy"] == "workspace"
+
+        # Explicit policy creation and updates across all 3 valid policies
+        ro_resp = client.post(
+            "/api/sessions",
+            json={
+                "workspace_path": str(workspace),
+                "sandbox_policy": "read_only",
+            },
+            headers=_auth_headers(),
+        )
+        assert ro_resp.status_code == 200
+        sid = ro_resp.json()["id"]
+        assert ro_resp.json()["sandbox_policy"] == "read_only"
+
+        # Invalid policy rejected by Pydantic
+        bad_resp = client.patch(
+            f"/api/sessions/{sid}",
+            json={"sandbox_policy": "invalid_policy"},
+            headers=_auth_headers(),
+        )
+        assert bad_resp.status_code == 422
+
+        # Update to unrestricted and back to workspace
+        u_resp = client.patch(
+            f"/api/sessions/{sid}",
+            json={"sandbox_policy": "unrestricted"},
+            headers=_auth_headers(),
+        )
+        assert u_resp.status_code == 200
+        assert u_resp.json()["sandbox_policy"] == "unrestricted"
+
+        detail = client.get(f"/api/sessions/{sid}", headers=_auth_headers()).json()
+        assert detail["session"]["sandbox_policy"] == "unrestricted"
+
+        # Pending run_command approval is invalidated when sandbox_policy changes via PATCH
+        with client.websocket_connect(
+            f"/ws/sessions/{sid}", headers=_auth_headers()
+        ) as ws:
+            ws.send_json({"type": "send_message", "content": "Run command"})
+            ev = _receive_until(ws, lambda e: e.get("type") == "approval_required")
+            approval = ev[-1]["approval"]
+            aid = approval["id"]
+            assert approval["sandboxed"] is False
+
+            patch_resp = client.patch(
+                f"/api/sessions/{sid}",
+                json={"sandbox_policy": "read_only"},
+                headers=_auth_headers(),
+            )
+            assert patch_resp.status_code == 200
+            assert patch_resp.json()["sandbox_policy"] == "read_only"
+
+            after = _receive_until(
+                ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
+            )
+            assert any(
+                e.get("type") == "approval_cancelled" and e.get("approval_id") == aid
+                for e in after
+            )
+            assert (
+                client.post(
+                    f"/api/approvals/{aid}",
+                    json={"decision": "approve"},
+                    headers=_auth_headers(),
+                ).status_code
+                == 409
+            )
+
+        assert not marker.exists()
+
+
+@pytest.mark.asyncio
+async def test_steer_with_images_queue_drain_vision_and_start_fresh(
+    tmp_path: Path, workspace: Path
+) -> None:
+    from hypergravity_server.agent import (
+        AgentRunner,
+        ApprovalManager,
+        QuestionManager,
+        SessionBroadcaster,
+    )
+    from hypergravity_server.models import ChatMessage
+
+    img1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    img2 = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+
+    # 1. _build_openai_messages handles steer messages with images for vision and non-vision models.
+    db = Database(tmp_path / "steer_img_unit.db")
+    await db.init()
+    sess = await db.create_session(
+        title="Steer Image Unit",
+        workspace_path=str(workspace),
+        model_id="muse-glimmer-1.5-30b-mlx",
+    )
+    runner = AgentRunner(
+        db=db,
+        lmstudio=MockLMStudioClient(loaded_models=["muse-glimmer-1.5-30b-mlx"]),
+        broadcaster=SessionBroadcaster(),
+        approvals=ApprovalManager(),
+        questions=QuestionManager(),
+    )
+    history = [
+        ChatMessage(
+            id="m1",
+            session_id=sess.id,
+            role="steer",
+            content="Check this screenshot",
+            image_data_urls=[img1],
+            created_at="2026-01-01T00:00:00Z",
+        ),
+        ChatMessage(
+            id="m2",
+            session_id=sess.id,
+            role="steer",
+            content="",
+            image_data_urls=[img2],
+            created_at="2026-01-01T00:00:01Z",
+        ),
+    ]
+    vision_msgs = runner._build_openai_messages(sess, history, is_vision=True)
+    assert vision_msgs[1] == {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "[User steering update]: Check this screenshot"},
+            {"type": "image_url", "image_url": {"url": img1}},
+        ],
+    }
+    assert vision_msgs[2] == {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "[User steering update]"},
+            {"type": "image_url", "image_url": {"url": img2}},
+        ],
+    }
+
+    non_vision_msgs = runner._build_openai_messages(sess, history, is_vision=False)
+    assert non_vision_msgs[1]["role"] == "user"
+    assert "[User steering update]: Check this screenshot" in non_vision_msgs[1]["content"]
+    assert "[Omitted 1 image(s): active model does not support vision]" in non_vision_msgs[1]["content"]
+    assert non_vision_msgs[2]["content"] == (
+        "[User steering update]\n[Omitted 1 image(s): active model does not support vision]"
+    )
+
+    # 2. Active run queue + drain with image-only steer, plus start_fresh when idle, over WebSocket.
+    gate = asyncio.Event()
+    mock_lm = MockLMStudioClient(
+        loaded_models=["muse-glimmer-1.5-30b-mlx"],
+        turn_gates={0: gate},
+        scripted_turns=[
+            [
+                StreamEvent(kind="content_delta", text="Working on turn 1."),
+                StreamEvent(kind="done", finish_reason="stop"),
+            ],
+            [
+                StreamEvent(kind="content_delta", text="Reviewed your steer photo."),
+                StreamEvent(kind="done", finish_reason="stop"),
+            ],
+            [
+                StreamEvent(kind="content_delta", text="Reviewed your fresh photo."),
+                StreamEvent(kind="done", finish_reason="stop"),
+            ],
+        ],
+    )
+    app, _, app_db = _make_test_app(tmp_path / "steer_img_ws", workspace, mock_lm=mock_lm)
+    with TestClient(app) as client:
+        sid = client.post(
+            "/api/sessions",
+            json={"workspace_path": str(workspace)},
+            headers=_auth_headers(),
+        ).json()["id"]
+
+        with client.websocket_connect(
+            f"/ws/sessions/{sid}", headers=_auth_headers()
+        ) as ws:
+            # Empty content and empty images rejected
+            ws.send_json({"type": "steer", "content": "   ", "mode": "queue", "images": []})
+            err_ev = _receive_until(ws, lambda e: e.get("type") == "error")
+            assert "must not be empty" in err_ev[-1]["message"].lower()
+
+            # Start turn 1 and wait until streaming pauses at gate
+            ws.send_json({"type": "send_message", "content": "Initial prompt"})
+            _receive_until(ws, lambda e: e.get("type") == "content_delta")
+
+            # Send image-only queued steer while active
+            ws.send_json(
+                {
+                    "type": "steer",
+                    "content": "",
+                    "mode": "queue",
+                    "images": [img1, "", 123],
+                }
+            )
+            queued_ev = _receive_until(ws, lambda e: e.get("type") == "steer_queued")
+            assert queued_ev[-1]["steer"]["image_data_urls"] == [img1]
+            assert queued_ev[-1]["steer"]["content"] == ""
+
+            # Unblock turn 1 so steer drains and drives turn 2
+            gate.set()
+            turn2_events = _receive_until(
+                ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
+            )
+            applied_evts = [e for e in turn2_events if e.get("type") == "steer_applied"]
+            assert len(applied_evts) == 1
+            assert applied_evts[0]["message"]["role"] == "steer"
+            assert applied_evts[0]["message"]["image_data_urls"] == [img1]
+
+            # Turn 2 request to LM Studio contains the image_url part
+            assert len(mock_lm.recorded_requests) == 2
+            turn2_user_msgs = [
+                m for m in mock_lm.recorded_requests[1]["messages"] if m["role"] == "user"
+            ]
+            assert any(
+                isinstance(m.get("content"), list)
+                and any(
+                    p.get("type") == "image_url" and p["image_url"]["url"] == img1
+                    for p in m["content"]
+                )
+                for m in turn2_user_msgs
+            )
+
+            # 3. When idle, steer with images triggers start_fresh via handle_user_message
+            ws.send_json(
+                {
+                    "type": "steer",
+                    "content": "Fresh image message",
+                    "mode": "queue",
+                    "images": [img2],
+                }
+            )
+            fresh_events = _receive_until(
+                ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
+            )
+            created_user = [
+                e["message"]
+                for e in fresh_events
+                if e.get("type") == "message_created"
+                and e["message"]["role"] == "user"
+            ]
+            assert len(created_user) == 1
+            assert created_user[0]["content"] == "Fresh image message"
+            assert created_user[0]["image_data_urls"] == [img2]
+
+            assert len(mock_lm.recorded_requests) == 3
+            turn3_last = mock_lm.recorded_requests[2]["messages"][-1]
+            assert turn3_last == {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Fresh image message"},
+                    {"type": "image_url", "image_url": {"url": img2}},
+                ],
+            }
+
+        # Persisted DB messages include both steer image and fresh user image
+        detail = client.get(f"/api/sessions/{sid}", headers=_auth_headers()).json()
+        steer_db_msgs = [m for m in detail["messages"] if m["role"] == "steer"]
+        assert len(steer_db_msgs) == 1
+        assert steer_db_msgs[0]["image_data_urls"] == [img1]

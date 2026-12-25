@@ -687,6 +687,38 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum SandboxPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
+    case workspace
+    case readOnly = "read_only"
+    case unrestricted
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .workspace: return "Workspace"
+        case .readOnly: return "Read-Only"
+        case .unrestricted: return "Unrestricted"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .workspace: return "lock.shield"
+        case .readOnly: return "eye.fill"
+        case .unrestricted: return "bolt.shield"
+        }
+    }
+
+    var shortDescription: String {
+        switch self {
+        case .workspace: return "Shell writes restricted to workspace & dev caches"
+        case .readOnly: return "Shell commands cannot write files anywhere"
+        case .unrestricted: return "Direct host shell (for Xcode, Docker, Homebrew)"
+        }
+    }
+}
+
 enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendable {
     case low
     case medium
@@ -843,19 +875,28 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let content: String
     let mode: SteerMode
+    var imageDataURLs: [String]
     let createdAt: String
 
     enum CodingKeys: String, CodingKey {
         case id
         case content
         case mode
+        case imageDataURLs = "image_data_urls"
         case createdAt = "created_at"
     }
 
-    init(id: String, content: String, mode: SteerMode = .queue, createdAt: String = "") {
+    init(
+        id: String,
+        content: String,
+        mode: SteerMode = .queue,
+        imageDataURLs: [String] = [],
+        createdAt: String = ""
+    ) {
         self.id = id
         self.content = content
         self.mode = mode
+        self.imageDataURLs = imageDataURLs
         self.createdAt = createdAt
     }
 
@@ -865,6 +906,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
         let rawMode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "queue"
         mode = SteerMode(rawValue: rawMode) ?? .queue
+        imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
     }
 }
@@ -1294,6 +1336,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var modelID: String
     var reasoningEffort: ReasoningEffort
     var agentMode: AgentMode
+    var sandboxPolicy: SandboxPolicy
     var contextLength: Int
     var autoApprove: Bool
     var planSteps: [PlanStep]
@@ -1311,6 +1354,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case modelID = "model_id"
         case reasoningEffort = "reasoning_effort"
         case agentMode = "agent_mode"
+        case sandboxPolicy = "sandbox_policy"
         case contextLength = "context_length"
         case autoApprove = "auto_approve"
         case planSteps = "plan_steps"
@@ -1329,6 +1373,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         modelID: String,
         reasoningEffort: ReasoningEffort = .medium,
         agentMode: AgentMode = .agent,
+        sandboxPolicy: SandboxPolicy = .workspace,
         contextLength: Int = 32768,
         autoApprove: Bool = false,
         planSteps: [PlanStep] = [],
@@ -1345,6 +1390,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.modelID = modelID
         self.reasoningEffort = reasoningEffort
         self.agentMode = agentMode
+        self.sandboxPolicy = sandboxPolicy
         self.contextLength = contextLength
         self.autoApprove = autoApprove
         self.planSteps = planSteps
@@ -1366,6 +1412,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         reasoningEffort = ReasoningEffort(rawValue: effortRaw) ?? .medium
         let modeRaw = try c.decodeIfPresent(String.self, forKey: .agentMode) ?? "agent"
         agentMode = AgentMode(rawValue: modeRaw) ?? .agent
+        let sandboxRaw = try c.decodeIfPresent(String.self, forKey: .sandboxPolicy) ?? "workspace"
+        sandboxPolicy = SandboxPolicy(rawValue: sandboxRaw) ?? .workspace
         contextLength = try c.decodeIfPresent(Int.self, forKey: .contextLength) ?? 32768
         autoApprove = try c.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? false
         planSteps = try c.decodeIfPresent([PlanStep].self, forKey: .planSteps) ?? []
@@ -1390,6 +1438,7 @@ struct CreateSessionRequest: Codable, Sendable {
     let modelID: String
     let reasoningEffort: ReasoningEffort
     let agentMode: AgentMode
+    var sandboxPolicy: SandboxPolicy
     let contextLength: Int
     let autoApprove: Bool
 
@@ -1399,8 +1448,42 @@ struct CreateSessionRequest: Codable, Sendable {
         case modelID = "model_id"
         case reasoningEffort = "reasoning_effort"
         case agentMode = "agent_mode"
+        case sandboxPolicy = "sandbox_policy"
         case contextLength = "context_length"
         case autoApprove = "auto_approve"
+    }
+
+    init(
+        title: String?,
+        workspacePath: String,
+        modelID: String,
+        reasoningEffort: ReasoningEffort,
+        agentMode: AgentMode,
+        sandboxPolicy: SandboxPolicy = .workspace,
+        contextLength: Int,
+        autoApprove: Bool
+    ) {
+        self.title = title
+        self.workspacePath = workspacePath
+        self.modelID = modelID
+        self.reasoningEffort = reasoningEffort
+        self.agentMode = agentMode
+        self.sandboxPolicy = sandboxPolicy
+        self.contextLength = contextLength
+        self.autoApprove = autoApprove
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        workspacePath = try c.decode(String.self, forKey: .workspacePath)
+        modelID = try c.decode(String.self, forKey: .modelID)
+        reasoningEffort = try c.decode(ReasoningEffort.self, forKey: .reasoningEffort)
+        agentMode = try c.decode(AgentMode.self, forKey: .agentMode)
+        let sandboxRaw = try c.decodeIfPresent(String.self, forKey: .sandboxPolicy) ?? "workspace"
+        sandboxPolicy = SandboxPolicy(rawValue: sandboxRaw) ?? .workspace
+        contextLength = try c.decode(Int.self, forKey: .contextLength)
+        autoApprove = try c.decode(Bool.self, forKey: .autoApprove)
     }
 }
 
@@ -1409,6 +1492,7 @@ struct UpdateSessionRequest: Codable, Sendable {
     var modelID: String?
     var reasoningEffort: ReasoningEffort?
     var agentMode: AgentMode?
+    var sandboxPolicy: SandboxPolicy?
     var contextLength: Int?
     var autoApprove: Bool?
     var workspacePath: String?
@@ -1418,6 +1502,7 @@ struct UpdateSessionRequest: Codable, Sendable {
         case modelID = "model_id"
         case reasoningEffort = "reasoning_effort"
         case agentMode = "agent_mode"
+        case sandboxPolicy = "sandbox_policy"
         case contextLength = "context_length"
         case autoApprove = "auto_approve"
         case workspacePath = "workspace_path"
@@ -1677,7 +1762,7 @@ struct QuestionAnswerResponse: Codable, Sendable {
 
 enum ClientEvent: Encodable, Sendable {
     case sendMessage(content: String, images: [String])
-    case steer(content: String, mode: SteerMode)
+    case steer(content: String, mode: SteerMode, images: [String])
     case cancelSteer(steerID: String)
     case approvalDecision(approvalID: String, decision: ApprovalDecision)
     case questionAnswer(questionID: String, answer: String)
@@ -1706,10 +1791,11 @@ enum ClientEvent: Encodable, Sendable {
             try c.encode("send_message", forKey: .type)
             try c.encode(content, forKey: .content)
             try c.encode(images, forKey: .images)
-        case let .steer(content, mode):
+        case let .steer(content, mode, images):
             try c.encode("steer", forKey: .type)
             try c.encode(content, forKey: .content)
             try c.encode(mode, forKey: .mode)
+            try c.encode(images, forKey: .images)
         case let .cancelSteer(steerID):
             try c.encode("cancel_steer", forKey: .type)
             try c.encode(steerID, forKey: .steerID)

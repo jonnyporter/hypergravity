@@ -1475,7 +1475,9 @@ def _probe_sandbox_exec() -> bool:
     return _sandbox_probe_cache
 
 
-def is_shell_sandbox_enabled() -> bool:
+def is_shell_sandbox_enabled(policy: str = "workspace") -> bool:
+    if policy == "unrestricted":
+        return False
     if os.environ.get("HYPERGRAVITY_DISABLE_SANDBOX", "") == "1":
         return False
     return (
@@ -1499,24 +1501,90 @@ def _build_sanitized_env() -> dict[str, str]:
     return sanitized
 
 
-def _build_macos_sandbox_profile(workspace_root: Path) -> str:
-    escaped = str(workspace_root).replace("\\", "\\\\").replace('"', '\\"')
+def _build_sandbox_profile(
+    workspace_path: str | Path,
+    policy: str = "workspace",
+) -> str:
+    if policy == "unrestricted":
+        return "(version 1)\n(allow default)\n"
+
+    dev_rules = [
+        '    (literal "/dev/null")',
+        '    (literal "/dev/zero")',
+        '    (literal "/dev/tty")',
+        '    (literal "/dev/stdout")',
+        '    (literal "/dev/stderr")',
+        '    (subpath "/dev/fd")',
+    ]
+    if policy == "read_only":
+        rules = "\n".join(dev_rules)
+        return (
+            "(version 1)\n"
+            "(allow default)\n"
+            "(deny file-write*)\n"
+            "(allow file-write*\n"
+            f"{rules})\n"
+        )
+
+    ws_resolved = str(Path(workspace_path).expanduser().resolve())
+    home = Path.home().resolve()
+    subpaths: list[str] = [
+        ws_resolved,
+        "/tmp",
+        "/private/tmp",
+        "/var/folders",
+        "/private/var/folders",
+    ]
+    tmpdir = os.environ.get("TMPDIR", "").strip()
+    if tmpdir:
+        cleaned_tmp = tmpdir.rstrip("/")
+        if cleaned_tmp:
+            subpaths.append(cleaned_tmp)
+        try:
+            resolved_tmp = str(Path(tmpdir).expanduser().resolve())
+            if resolved_tmp and resolved_tmp != "/" and resolved_tmp != cleaned_tmp:
+                subpaths.append(resolved_tmp)
+        except OSError:
+            pass
+
+    subpaths.extend(
+        [
+            str(home / ".cache"),
+            str(home / ".uv"),
+            str(home / ".npm"),
+            str(home / "Library" / "Caches"),
+            str(home / "Library" / "Developer" / "Xcode" / "DerivedData"),
+        ]
+    )
+
+    seen: set[str] = set()
+    write_rules: list[str] = []
+    for sp in subpaths:
+        if not sp or sp == "/" or sp in seen:
+            continue
+        seen.add(sp)
+        escaped = sp.replace("\\", "\\\\").replace('"', '\\"')
+        write_rules.append(f'    (subpath "{escaped}")')
+    write_rules.extend(dev_rules)
+
+    rules = "\n".join(write_rules)
     return (
         "(version 1)\n"
         "(allow default)\n"
         "(deny file-write*)\n"
         "(allow file-write*\n"
-        f'    (subpath "{escaped}")\n'
-        '    (literal "/dev/null")\n'
-        '    (literal "/dev/tty")\n'
-        '    (literal "/dev/stdout")\n'
-        '    (literal "/dev/stderr")\n'
-        '    (subpath "/dev/fd"))\n'
+        f"{rules})\n"
     )
 
 
+_build_macos_sandbox_profile = _build_sandbox_profile
+
+
 def preview_run_command(
-    workspace_path: str | Path, command: str, timeout_seconds: int = 90
+    workspace_path: str | Path,
+    command: str,
+    timeout_seconds: int = 90,
+    sandbox_policy: str = "workspace",
 ) -> ToolPreview:
     resolve_workspace_path(workspace_path, ".")
     if not command or not command.strip():
@@ -1524,7 +1592,7 @@ def preview_run_command(
     short_cmd = command.strip().splitlines()[0]
     if len(short_cmd) > 120:
         short_cmd = short_cmd[:117] + "..."
-    sandboxed = is_shell_sandbox_enabled()
+    sandboxed = is_shell_sandbox_enabled(sandbox_policy)
     return ToolPreview(
         summary=f"Run shell command: {short_cmd}",
         diff_preview=None,
@@ -1595,6 +1663,7 @@ async def run_command_detailed(
     command: str,
     timeout_seconds: int = 90,
     on_output_delta: OutputDeltaCallback | None = None,
+    sandbox_policy: str = "workspace",
 ) -> CommandResult:
     root = resolve_workspace_path(workspace_path, ".")
     if not command or not command.strip():
@@ -1603,8 +1672,8 @@ async def run_command_detailed(
     timeout = max(1, min(300, int(timeout_seconds)))
     env = _build_sanitized_env()
 
-    if is_shell_sandbox_enabled():
-        profile = _build_macos_sandbox_profile(root)
+    if is_shell_sandbox_enabled(sandbox_policy):
+        profile = _build_sandbox_profile(root, policy=sandbox_policy)
         exec_args = [
             "/usr/bin/sandbox-exec",
             "-p",
@@ -1715,18 +1784,23 @@ async def run_command(
     command: str,
     timeout_seconds: int = 90,
     on_output_delta: OutputDeltaCallback | None = None,
+    sandbox_policy: str = "workspace",
 ) -> str:
     res = await run_command_detailed(
         workspace_path,
         command,
         timeout_seconds=timeout_seconds,
         on_output_delta=on_output_delta,
+        sandbox_policy=sandbox_policy,
     )
     return res.output
 
 
 def build_tool_preview(
-    workspace_path: str | Path, tool_name: str, arguments: dict[str, Any]
+    workspace_path: str | Path,
+    tool_name: str,
+    arguments: dict[str, Any],
+    sandbox_policy: str = "workspace",
 ) -> ToolPreview:
     validated = validate_tool_arguments(tool_name, arguments)
     if tool_name == "edit_file":
@@ -1747,6 +1821,7 @@ def build_tool_preview(
             workspace_path,
             command=validated["command"],
             timeout_seconds=validated["timeout_seconds"],
+            sandbox_policy=sandbox_policy,
         )
     return ToolPreview(summary=f"Run tool: {tool_name}")
 
@@ -1759,6 +1834,7 @@ async def execute_tool_detailed(
     *,
     mutation_plan: FileMutationPlan | None = None,
     is_cancelled: Callable[[], bool] | None = None,
+    sandbox_policy: str = "workspace",
 ) -> ToolExecutionResult:
     validated = validate_tool_arguments(tool_name, arguments)
     if tool_name == "list_dir":
@@ -1817,6 +1893,7 @@ async def execute_tool_detailed(
             command=validated["command"],
             timeout_seconds=validated["timeout_seconds"],
             on_output_delta=on_output_delta,
+            sandbox_policy=sandbox_policy,
         )
         return ToolExecutionResult(output=cmd_res.output, is_error=cmd_res.is_error)
     raise ValueError(f"Unknown tool: {tool_name}")
@@ -1827,11 +1904,13 @@ async def execute_tool(
     tool_name: str,
     arguments: dict[str, Any],
     on_output_delta: OutputDeltaCallback | None = None,
+    sandbox_policy: str = "workspace",
 ) -> str:
     res = await execute_tool_detailed(
         workspace_path,
         tool_name,
         arguments,
         on_output_delta=on_output_delta,
+        sandbox_policy=sandbox_policy,
     )
     return res.output

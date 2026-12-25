@@ -495,9 +495,14 @@ class AgentRunner:
         *,
         mode_changed_to_readonly: bool = False,
         workspace_changed: bool = False,
+        sandbox_policy_changed: bool = False,
     ) -> None:
-        """Invalidate pending approvals when session mode becomes read-only or workspace changes."""
-        if not (mode_changed_to_readonly or workspace_changed):
+        """Invalidate pending approvals when session mode becomes read-only, workspace changes, or sandbox policy changes."""
+        if not (
+            mode_changed_to_readonly
+            or workspace_changed
+            or sandbox_policy_changed
+        ):
             return
         rt = self._rt(session_id)
         async with rt.lock:
@@ -797,6 +802,7 @@ class AgentRunner:
         session_id: str,
         content: str,
         mode: str = "queue",
+        images: list[str] | None = None,
     ) -> None:
         session = await self.db.get_session(session_id)
         if session is None:
@@ -806,7 +812,8 @@ class AgentRunner:
             return
 
         cleaned = content.strip()
-        if not cleaned:
+        cleaned_images = [img for img in (images or []) if isinstance(img, str) and img]
+        if not cleaned and not cleaned_images:
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "error", "message": "Steering message must not be empty."},
@@ -837,6 +844,7 @@ class AgentRunner:
                     id=str(uuid.uuid4()),
                     content=cleaned,
                     mode=steer_mode,
+                    image_data_urls=cleaned_images,
                     created_at=utc_now(),
                 )
                 rt.steer_queue.append(steer)
@@ -851,7 +859,7 @@ class AgentRunner:
                     fut_q_ids = self.questions.cancel_for_session(session_id)
 
         if start_fresh:
-            await self.handle_user_message(session_id, cleaned)
+            await self.handle_user_message(session_id, cleaned, images=cleaned_images)
             return
 
         await self.broadcaster.broadcast(
@@ -904,6 +912,7 @@ class AgentRunner:
                 session_id=session_id,
                 role="steer",
                 content=steer.content,
+                image_data_urls=list(steer.image_data_urls),
                 created_at=utc_now(),
             )
             await self.db.add_message(steer_msg)
@@ -1081,14 +1090,21 @@ class AgentRunner:
                 else:
                     groups.append([{"role": "user", "content": msg.content}])
             elif msg.role == "steer":
-                groups.append(
-                    [
-                        {
-                            "role": "user",
-                            "content": f"[User steering update]: {msg.content}",
-                        }
-                    ]
+                steer_text = (
+                    f"[User steering update]: {msg.content}"
+                    if msg.content
+                    else "[User steering update]"
                 )
+                if msg.image_data_urls and is_vision:
+                    parts = [{"type": "text", "text": steer_text}]
+                    for url in msg.image_data_urls:
+                        parts.append({"type": "image_url", "image_url": {"url": url}})
+                    groups.append([{"role": "user", "content": parts}])
+                elif msg.image_data_urls and not is_vision:
+                    note = f"[Omitted {len(msg.image_data_urls)} image(s): active model does not support vision]"
+                    groups.append([{"role": "user", "content": f"{steer_text}\n{note}"}])
+                else:
+                    groups.append([{"role": "user", "content": steer_text}])
             elif msg.role == "assistant":
                 # Skip failed empty assistant placeholders (M16).
                 if not msg.content and not msg.tool_calls:
@@ -1785,6 +1801,7 @@ class AgentRunner:
         rt = self._rt(session_id)
         mutation_plan = None
         pinned_workspace = session.workspace_path
+        pinned_sandbox_policy = session.sandbox_policy
 
         # Mutating / execution tools: enforce agent_mode, policy revision, and approval gates.
         if tc.name in APPROVAL_REQUIRED_TOOLS:
@@ -1792,6 +1809,7 @@ class AgentRunner:
             if session is None:
                 return
             pinned_workspace = session.workspace_path
+            pinned_sandbox_policy = session.sandbox_policy
             start_policy_rev = rt.policy_revision
 
             if session.agent_mode in ("ask", "plan"):
@@ -1825,6 +1843,7 @@ class AgentRunner:
                     pinned_workspace,
                     tc.name,
                     arguments,
+                    sandbox_policy=pinned_sandbox_policy,
                 )
             except Exception as exc:
                 await self._emit_tool_validation_error(
@@ -1899,7 +1918,7 @@ class AgentRunner:
 
                 if decision == _APPROVAL_INVALIDATED:
                     tc.status = "rejected"
-                    tc.output = "Blocked: approval invalidated because session mode or workspace changed."
+                    tc.output = "Blocked: approval invalidated because session mode, workspace, or sandbox policy changed."
                     await self.db.update_message(assistant_msg)
                     await self.broadcaster.broadcast(
                         session_id,
@@ -1932,10 +1951,11 @@ class AgentRunner:
                     or rt.policy_revision != start_policy_rev
                     or fresh_session.agent_mode in ("ask", "plan")
                     or fresh_session.workspace_path != pinned_workspace
+                    or fresh_session.sandbox_policy != pinned_sandbox_policy
                 ):
                     tc.status = "rejected"
                     tc.output = (
-                        "Blocked: session mode or workspace changed before execution."
+                        "Blocked: session mode, workspace, or sandbox policy changed before execution."
                     )
                     await self.db.update_message(assistant_msg)
                     await self.broadcaster.broadcast(
@@ -2028,6 +2048,7 @@ class AgentRunner:
                     tc.name,
                     arguments,
                     on_output_delta=_on_output_delta if tc.name == "run_command" else None,
+                    sandbox_policy=pinned_sandbox_policy,
                 )
 
             tc.status = "error" if exec_res.is_error else "completed"

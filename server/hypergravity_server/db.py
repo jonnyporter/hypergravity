@@ -20,6 +20,7 @@ from .models import (
     ChatMessage,
     PlanStep,
     ReasoningEffort,
+    SandboxPolicy,
     SessionSummary,
     ToolCallItem,
     UserQuestion,
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     model_id TEXT NOT NULL,
     reasoning_effort TEXT NOT NULL DEFAULT 'medium',
     agent_mode TEXT NOT NULL DEFAULT 'agent',
+    sandbox_policy TEXT NOT NULL DEFAULT 'workspace',
     context_length INTEGER NOT NULL DEFAULT 32768,
     auto_approve INTEGER NOT NULL DEFAULT 0,
     plan_steps_json TEXT NOT NULL DEFAULT '[]',
@@ -111,6 +113,7 @@ CREATE INDEX IF NOT EXISTS idx_questions_session_status
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("agent_mode", "TEXT NOT NULL DEFAULT 'agent'"),
+    ("sandbox_policy", "TEXT NOT NULL DEFAULT 'workspace'"),
     ("context_length", "INTEGER NOT NULL DEFAULT 32768"),
     ("plan_steps_json", "TEXT NOT NULL DEFAULT '[]'"),
     ("current_focus", "TEXT"),
@@ -240,6 +243,7 @@ class Database:
             model_id=row["model_id"],
             reasoning_effort=row["reasoning_effort"],
             agent_mode=row["agent_mode"] or "agent",
+            sandbox_policy=row["sandbox_policy"] or "workspace",
             context_length=int(row["context_length"] or 32768),
             auto_approve=bool(row["auto_approve"]),
             plan_steps=plan_steps,
@@ -269,6 +273,7 @@ class Database:
         model_id: str,
         reasoning_effort: ReasoningEffort = "medium",
         agent_mode: AgentMode = "agent",
+        sandbox_policy: SandboxPolicy = "workspace",
         context_length: int = 32768,
         auto_approve: bool = False,
         session_id: str | None = None,
@@ -284,10 +289,10 @@ class Database:
                     """
                     INSERT INTO sessions (
                         id, title, workspace_path, model_id,
-                        reasoning_effort, agent_mode, context_length,
+                        reasoning_effort, agent_mode, sandbox_policy, context_length,
                         auto_approve, plan_steps_json, current_focus,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
                     """,
                     (
                         sid,
@@ -296,6 +301,7 @@ class Database:
                         model_id,
                         reasoning_effort,
                         agent_mode,
+                        sandbox_policy,
                         int(context_length),
                         int(auto_approve),
                         now,
@@ -332,6 +338,7 @@ class Database:
             "model_id",
             "reasoning_effort",
             "agent_mode",
+            "sandbox_policy",
             "context_length",
             "auto_approve",
             "workspace_path",

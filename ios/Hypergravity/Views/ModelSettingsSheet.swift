@@ -219,6 +219,38 @@ struct ModelSettingsSheet: View {
             .listRowBackground(HGTheme.glassFill)
 
             VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("Shell Sandbox")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(HGTheme.textPrimary)
+                    Spacer()
+                    Image(systemName: currentSession.sandboxPolicy.systemImage)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(HGTheme.color(for: currentSession.sandboxPolicy))
+                }
+                Picker(
+                    "Shell Sandbox",
+                    selection: Binding(
+                        get: { currentSession.sandboxPolicy },
+                        set: { newPolicy in
+                            Task { await updateSession(sandboxPolicy: newPolicy) }
+                        }
+                    )
+                ) {
+                    ForEach(SandboxPolicy.allCases) { policy in
+                        Text(policy.label).tag(policy)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Text(currentSession.sandboxPolicy.shortDescription)
+                    .font(.caption)
+                    .foregroundStyle(HGTheme.textSecondary)
+            }
+            .padding(.vertical, 4)
+            .listRowBackground(HGTheme.glassFill)
+
+            VStack(alignment: .leading, spacing: 8) {
                 Text("Reasoning Effort")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(HGTheme.textPrimary)
@@ -567,6 +599,7 @@ struct ModelSettingsSheet: View {
         modelID: String? = nil,
         reasoningEffort: ReasoningEffort? = nil,
         agentMode: AgentMode? = nil,
+        sandboxPolicy: SandboxPolicy? = nil,
         contextLength: Int? = nil,
         autoApprove: Bool? = nil
     ) async {
@@ -581,6 +614,7 @@ struct ModelSettingsSheet: View {
                 modelID: modelID,
                 reasoningEffort: reasoningEffort,
                 agentMode: agentMode,
+                sandboxPolicy: sandboxPolicy,
                 contextLength: contextLength,
                 autoApprove: autoApprove
             )
