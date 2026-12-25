@@ -27,6 +27,16 @@ struct ChangesScreen: View {
                                 onShowFile: { navigator.open(.chatFile(chat, path: file.path)) }
                             )
                         }
+                        Button { navigator.open(.chatRestore(chat)) } label: {
+                            LinkRowLabel(
+                                title: "Put the files back", note: "To how they were before a message",
+                                hasRule: !answer.files.isEmpty && answer.files.last?.path != openPath
+                            )
+                        }
+                        .buttonStyle(.row)
+                        .padding(.horizontal, Space.side)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
                     }
                 }
             } bottom: {
@@ -49,6 +59,8 @@ struct ChangesScreen: View {
         }
         .screen()
         .task { if answer == nil { await load() } }
+        // Someone goes on working while this is open.
+        .onChange(of: chat.work?.changes) { _, _ in Task { await load() } }
     }
 
     private var heading: some View {
@@ -57,9 +69,12 @@ struct ChangesScreen: View {
                 .type(.headline)
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
-            if let note {
-                note.type(.small).foregroundStyle(HG.muted)
+            Group {
+                if let note { note }
+                if let left = chat.work?.changes?.leftOut, left.files > 0 { Text(Copy.Changes.leftOut(left.files, left.places ?? [])) }
             }
+            .type(.small)
+            .foregroundStyle(HG.muted)
             if let problem {
                 ProblemText(problem)
                 Button("Try again") { Task { await load() } }
@@ -149,7 +164,7 @@ private struct FileRow: View {
     }
 
     private func note(_ diff: FileDiff) -> String {
-        let what: String
+        var what: String
         let status = file.status.trimmingCharacters(in: .whitespaces)
         if status == "??" || status.contains("A") {
             what = "New"
@@ -160,6 +175,7 @@ private struct FileRow: View {
         } else {
             what = diff.stops.count > 1 ? "Changed in \(diff.stops.count) places" : "Changed"
         }
+        if file.isOwn == false { what = Copy.Changes.byOthers(what) }
         return file.parentDir.isEmpty ? what : "\(what), in \(file.parentDir)"
     }
 }

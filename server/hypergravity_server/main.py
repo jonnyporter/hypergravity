@@ -26,9 +26,10 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
-from . import __version__
+from . import __version__, words
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
 from .agents import LOCAL_AGENT
+from .agents_api import register_agent_routes
 from .clients import RELAY_HOST, ClientTracker
 from .config import (
     DEFAULT_WORKSPACE,
@@ -43,6 +44,7 @@ from .config import (
     resolve_effective_wormhole_url,
 )
 from .db import Database
+from .engine import Engine
 from .git_api import register_git_routes
 from .git_work import (
     GitProblem,
@@ -68,6 +70,7 @@ from .models import (
     UpdateSessionRequest,
 )
 from .pairing import pairing_info_from_config, render_qr_png
+from .projects import Projects
 from .tools import (
     BinaryFileError,
     FileTooLargeError,
@@ -75,6 +78,9 @@ from .tools import (
     get_workspace_git_changes,
     read_workspace_file_raw,
 )
+from .work_api import register_work_routes
+from .work_keeper import WorkKeeper
+from .work_steps import WorkSteps
 from .wormhole import WormholeHostBridge
 
 
@@ -114,18 +120,11 @@ async def default_model_of(agent_id: str, app: FastAPI) -> str:
     return await lm.default_model(app.state.config.default_model)
 
 
-def _attach_runtime_status(
-    session: SessionSummary, agent: AgentRunner
-) -> SessionSummary:
-    is_active, active_state = agent.get_runtime_status(session.id)
-    active_started_at = agent.get_runtime_started_at(session.id)
-    return session.model_copy(
-        update={
-            "is_active": is_active,
-            "active_state": active_state,
-            "active_started_at": active_started_at,
-        }
-    )
+def _as_it_is_now(session: SessionSummary, request: Request) -> SessionSummary:
+    """With what it does at this moment, and the state of its work."""
+    agent: AgentRunner = request.app.state.agent
+    work: WorkKeeper = request.app.state.work
+    return work.with_work(agent.with_status(session))
 
 
 def _build_quick_paths(default_workspace: str) -> list[dict[str, str]]:
@@ -193,7 +192,7 @@ async def dispatch_ws_client_event(
     elif msg_type == "approval_decision":
         approval_id = str(payload.get("approval_id") or "")
         decision = str(payload.get("decision") or "")
-        if decision not in ("approve", "reject", "approve_session"):
+        if decision not in ("approve", "reject", "approve_session", "approve_always"):
             await send_json(
                 {
                     "type": "error",
@@ -334,6 +333,12 @@ def create_app(
         )
         # Reconcile stale pending approvals/questions from any prior crashed process (H03).
         await agent.reconcile_startup()
+        projects = Projects(database)
+        await projects.start()
+        work = WorkKeeper(agent, Engine(), projects)
+        await work.start()
+        steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, cfg))
+        await steps.start()
 
         app.state.config = cfg
         app.state.db = database
@@ -342,6 +347,9 @@ def create_app(
         app.state.approvals = approvals
         app.state.questions = questions
         app.state.agent = agent
+        app.state.projects = projects
+        app.state.work = work
+        app.state.steps = steps
         app.state.wormhole = None
         app.state.clients = ClientTracker()
         app.state.live_sockets = set()
@@ -378,7 +386,9 @@ def create_app(
             yield
         finally:
             await relay.stop()
+            await steps.close()
             await agent.shutdown()
+            await work.close()
             await lm_client.close()
             await app.state.model_memory.close()
             if mdns_proc is not None and mdns_proc.returncode is None:
@@ -417,6 +427,8 @@ def create_app(
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
     register_git_routes(app, require_auth)
+    register_agent_routes(app, require_auth)
+    register_work_routes(app, require_auth)
     register_model_routes(app, require_auth, require_this_mac)
 
     @app.get("/health")
@@ -516,11 +528,6 @@ def create_app(
             **_memory_of(in_use),
         }
 
-    @app.get("/api/agents", dependencies=[Depends(require_auth)])
-    async def list_agents(request: Request, again: bool = False) -> dict[str, Any]:
-        """The other agents on this Mac. Answers at once, and says which it still looks at."""
-        agent: AgentRunner = request.app.state.agent
-        return {"agents": [info.model_dump() for info in agent.agents.infos(again=again)]}
 
     @app.get("/api/workspaces", dependencies=[Depends(require_auth)])
     async def list_workspaces(
@@ -580,11 +587,10 @@ def create_app(
     @app.get("/api/sessions", dependencies=[Depends(require_auth)])
     async def list_sessions(request: Request) -> dict[str, Any]:
         database: Database = request.app.state.db
-        agent: AgentRunner = request.app.state.agent
         sessions = await database.list_sessions()
         return {
             "sessions": [
-                _attach_runtime_status(s, agent).model_dump() for s in sessions
+                _as_it_is_now(s, request).model_dump() for s in sessions
             ]
         }
 
@@ -613,7 +619,7 @@ def create_app(
             except GitProblem as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-        return await database.create_session(
+        session = await database.create_session(
             session_id=session_id,
             title=(body.title or "").strip() or NEW_SESSION_TITLE,
             workspace_path=folder,
@@ -626,6 +632,8 @@ def create_app(
             context_length=body.context_length,
             auto_approve=body.auto_approve,
         )
+        await request.app.state.work.created(session)
+        return _as_it_is_now(session, request)
 
     @app.get("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
     async def get_session(session_id: str, request: Request) -> SessionDetail:
@@ -634,7 +642,7 @@ def create_app(
         session = await database.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
-        session = _attach_runtime_status(session, agent)
+        session = _as_it_is_now(session, request)
         messages = await database.list_messages(session_id)
         pending_approvals = await database.list_pending_approvals(session_id)
         pending_questions = await database.list_pending_questions(session_id)
@@ -719,7 +727,7 @@ def create_app(
                 sandbox_policy_changed=sandbox_policy_changed,
             )
 
-        return _attach_runtime_status(updated, agent)
+        return _as_it_is_now(updated, request)
 
     @app.delete("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
     async def delete_session(
@@ -732,19 +740,23 @@ def create_app(
         deleted = await database.delete_session(session_id)
         if session is None or not deleted:
             raise HTTPException(status_code=404, detail="Session not found")
+        request.app.state.work.forget(session_id)
         await request.app.state.lmstudio.forget(session_id)
         kept: str | None = None
+        note: str | None = None
         try:
             if session.copy_of and is_our_copy(session.workspace_path):
                 await agent.closed()
                 if reason := await why_keep_copy(session.workspace_path):
                     kept = f"Its copy stays in {session.workspace_path}, because {reason}."
-                elif not await remove_copy(session.workspace_path):
+                elif (removed := await remove_copy(session.workspace_path)) is None:
                     kept = f"Its copy stays in {session.workspace_path}."
+                elif removed.only_there:
+                    note = words.copy_in_trash(removed.only_there)
             await forget_snapshots(session.copy_of or session.workspace_path, session_id)
         except (GitProblem, OSError):
             pass  # The session is gone, which is what was asked for.
-        return {"deleted": True, "kept": kept} if kept else {"deleted": True}
+        return {"deleted": True, **({"kept": kept} if kept else {}), **({"note": note} if note else {})}
 
     @app.get(
         "/api/sessions/{session_id}/changes", dependencies=[Depends(require_auth)]
@@ -757,9 +769,13 @@ def create_app(
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         try:
-            return await get_workspace_git_changes(session.workspace_path)
+            changes = await get_workspace_git_changes(session.workspace_path)
         except RuntimeError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+        for file in changes["files"]:
+            # `None` when nobody took notes, as in a session from before there were any.
+            file["is_own"] = request.app.state.work.is_own(session, file["path"])
+        return changes
 
     @app.get("/api/sessions/{session_id}/file", dependencies=[Depends(require_auth)])
     async def get_session_file(

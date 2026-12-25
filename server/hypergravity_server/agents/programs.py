@@ -2,6 +2,8 @@
 
 An app started from the Dock has a short PATH and nothing of what the person set up in their
 shell. The agents need more: node for some, and the tools of the project for all of them.
+
+Who has only an app of a maker may have the program as well, inside that app.
 """
 
 from __future__ import annotations
@@ -9,7 +11,9 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shlex
 import signal
+from dataclasses import dataclass
 from pathlib import Path
 
 _USUAL_FOLDERS = (
@@ -24,6 +28,22 @@ _USUAL_FOLDERS = (
 )
 _SYSTEM_FOLDERS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 _KNOWN_SHELLS = {"zsh", "bash", "fish", "sh"}
+
+# For the tests: the one folder in which agents, their apps and `open` are looked for. So nothing
+# that is installed here can be started by accident.
+_ONLY_IN = "HYPERGRAVITY_AGENTS_IN"
+
+_APP_FOLDERS = ("/Applications", "~/Applications")
+_IN_APPS = {
+    "codex": (("ChatGPT", "Contents/Resources/codex-cli/bin/codex"),),
+    "agy": (("Gemini", "Contents/Helpers/agy"),),
+}
+# Where it was until September 2026. What lies there is too old for us, and it is never started: the
+# maker has taken back the signature of some of these, and macOS may then warn about malware
+# (github.com/openai/codex, issues 48052, 48214 and 49450).
+_FORMERLY_IN_APPS = {
+    "codex": (("ChatGPT", "Contents/Resources/codex"), ("Codex", "Contents/Resources/codex")),
+}
 _MARK = "__HYPERGRAVITY_PATH__"
 
 _login_path: str | None = None
@@ -109,6 +129,72 @@ def find_program(name: str, path: str) -> str | None:
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
     return None
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a program of an agent is."""
+
+    program: str
+    # The app of the maker that it is part of, such as "ChatGPT".
+    app: str | None = None
+
+
+def _in_apps(table: dict[str, tuple[tuple[str, str], ...]], name: str) -> list[Place]:
+    only = os.environ.get(_ONLY_IN)
+    return [
+        Place(str(program), app)
+        for app, inside in table.get(name, ())
+        for folder in ([only] if only else _APP_FOLDERS)
+        if (program := Path(folder).expanduser() / f"{app}.app" / inside).is_file()
+        and os.access(program, os.X_OK)
+    ]
+
+
+def find_places(name: str, path: str) -> list[Place]:
+    """Every copy that could be used, the one to prefer first: the search path, then the apps."""
+    in_apps = {Path(place.program).resolve(): place for place in _in_apps(_IN_APPS, name)}
+    never = {Path(place.program).resolve() for place in _in_apps(_FORMERLY_IN_APPS, name)}
+    places: dict[Path, Place] = {}
+    for folder in os.environ.get(_ONLY_IN, path).split(":"):
+        if program := find_program(name, folder):
+            # An app can also have put itself on the search path, with a link.
+            real = Path(program).resolve()
+            places.setdefault(real, Place(program, in_apps[real].app if real in in_apps else None))
+    for real, place in in_apps.items():
+        places.setdefault(real, place)
+    return [place for real, place in places.items() if real in in_apps or real not in never]
+
+
+def find_old_app(name: str) -> str | None:
+    """An app of the maker that is too old to have a program for us."""
+    return next((place.app for place in _in_apps(_FORMERLY_IN_APPS, name)), None)
+
+
+def marks_of(name: str, path: str) -> tuple[tuple[str, int, int], ...]:
+    """Something else as soon as a copy is added, replaced or removed. Only looks at the files."""
+    places = [*find_places(name, path), *_in_apps(_FORMERLY_IN_APPS, name)]
+    marks = []
+    for place in places:
+        try:
+            about = os.stat(place.program)
+        except OSError:
+            continue
+        # An installer can keep the old date of a file. When it came onto this disk stays true.
+        marks.append((place.program, about.st_ino, about.st_ctime_ns))
+    return tuple(marks)
+
+
+def opener() -> str | None:
+    """The program that opens a page in the browser of this Mac."""
+    return find_program("open", os.environ.get(_ONLY_IN, "/usr/bin"))
+
+
+def typed(place: Place, *arguments: str) -> str:
+    """What the person types in Terminal to start it. The name is enough if their shell knows it."""
+    name = Path(place.program).name
+    is_known = find_program(name, _login_path or "") == place.program
+    return shlex.join([name if is_known else place.program, *arguments])
 
 
 def surroundings(path: str) -> dict[str, str]:

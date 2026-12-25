@@ -3,7 +3,6 @@ import SwiftUI
 /// The code a phone scans, drawn by the app itself.
 struct PairView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.holesRest) private var rests
 
     @State private var link: String?
     @State private var asksForNew = false
@@ -20,7 +19,7 @@ struct PairView: View {
         .frame(width: 880)
         .background(alignment: .leading) {
             // Behind everything, half as bright, so the code stands out.
-            BlackHoleView(state: app.phones.contains(where: \.connected) ? .running : .opening, size: 520, framing: .open, isCovered: rests)
+            BlackHoleView(state: app.phones.contains(where: \.connected) ? .running : .opening, size: 520, framing: .open)
                 .opacity(0.5)
                 .offset(x: -30)
                 .accessibilityHidden(true)

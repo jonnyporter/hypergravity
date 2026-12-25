@@ -129,6 +129,9 @@ class Mac:
     async def patch(self, path: str, body: dict[str, Any]) -> Any:
         return await self.call("PATCH", path, json=body)
 
+    async def delete(self, path: str) -> Any:
+        return await self.call("DELETE", path)
+
     def live(self, session_id: str) -> connect:
         """What happens in a session, as it happens."""
         address = self.address.replace("http://", "ws://", 1)

@@ -1,0 +1,441 @@
+import Foundation
+
+// MARK: - What the Mac answers
+
+/// The new state of a session after something was done with it. Some answers bring the whole
+/// session, some only this.
+struct WorkAnswer: Decodable, Sendable {
+    let work: Work?
+
+    private enum CodingKeys: CodingKey { case work, session }
+
+    init(from decoder: Decoder) throws {
+        if let work = try? Work(from: decoder) {
+            self.work = work
+            return
+        }
+        let c = try? decoder.container(keyedBy: CodingKeys.self)
+        work = (try? c?.decode(Work.self, forKey: .work)) ?? (try? c?.decode(SessionSummary.self, forKey: .session))?.work
+    }
+}
+
+/// What can be run in a project to see whether it still works.
+struct CheckList: Decodable, Equatable, Sendable {
+    var checks: [Check] = []
+    /// The chosen ones run after every run that changed something.
+    var byItself = false
+
+    var chosen: [Check] { checks.filter(\.isChosen) }
+
+    enum CodingKeys: String, CodingKey {
+        case checks
+        case byItself = "by_itself"
+    }
+
+    init(checks: [Check] = [], byItself: Bool = false) {
+        self.checks = checks
+        self.byItself = byItself
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        checks = c.kindly(all: .checks)
+        byItself = c.kindly(.byItself) ?? false
+    }
+}
+
+struct Check: Decodable, Equatable, Identifiable, Sendable {
+    /// How it went last.
+    struct Result: Decodable, Equatable, Sendable {
+        /// `running` and `waiting` while it is at it, otherwise how it ended.
+        var state: Work.Checks.State = .passed
+        /// Files have changed since.
+        var isOld = false
+        var passed = 0
+        var failed = 0
+        var skipped = 0
+        var seconds: Double?
+        var at: String?
+        var firstFailure: String?
+        /// The names of the single tests that failed, where the output tells them.
+        var failures: [String] = []
+        /// "copy" for a clean copy of the files, "folder" for the folder itself.
+        var place: String?
+        var output = ""
+        /// One sentence of the Mac about it.
+        var line: String?
+        /// Why it could not come to a real end, for example because its program is missing.
+        var reason: String?
+
+        /// The sentence, where neither numbers nor a first failure tell what happened.
+        var explanation: String? {
+            let isUnexplained = state == .failed && failed == 0 && (firstFailure ?? "").isEmpty
+            return reason != nil || isUnexplained ? line.flatMap { $0.isEmpty ? nil : $0 } : nil
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case state, passed, failed, skipped, seconds, at, output, failures, line, reason
+            case isOld = "is_old"
+            case firstFailure = "first_failure"
+            case place = "where"
+        }
+
+        init(
+            state: Work.Checks.State = .passed, isOld: Bool = false, passed: Int = 0, failed: Int = 0, skipped: Int = 0, seconds: Double? = nil,
+            at: String? = nil, firstFailure: String? = nil, failures: [String] = [], place: String? = nil, output: String = "",
+            line: String? = nil, reason: String? = nil
+        ) {
+            self.state = state
+            self.isOld = isOld
+            self.passed = passed
+            self.failed = failed
+            self.skipped = skipped
+            self.seconds = seconds
+            self.at = at
+            self.firstFailure = firstFailure
+            self.failures = failures
+            self.place = place
+            self.output = output
+            self.line = line
+            self.reason = reason
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            passed = c.kindly(.passed) ?? 0
+            failed = c.kindly(.failed) ?? 0
+            skipped = c.kindly(.skipped) ?? 0
+            let said: Work.Checks.State? = c.kindly(.state)
+            // One that is old says nothing about how it went. The numbers do.
+            state = said == .old || said == nil ? (failed > 0 ? .failed : .passed) : said!
+            isOld = said == .old || c.kindly(.isOld) ?? false
+            seconds = c.kindly(.seconds)
+            at = c.kindly(.at)
+            firstFailure = c.kindly(.firstFailure)
+            failures = c.kindly(.failures) ?? []
+            place = c.kindly(.place)
+            output = c.kindly(.output) ?? ""
+            line = c.kindly(.line)
+            reason = c.kindly(.reason)
+        }
+    }
+
+    let id: String
+    var name: String
+    var command = ""
+    /// Where in the project it runs, unless at the top.
+    var folder: String?
+    /// It runs for this project, because a person said so.
+    var isChosen = false
+    var result: Result?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, command, folder, result
+        case isChosen = "is_chosen"
+    }
+
+    init(id: String, name: String, command: String = "", folder: String? = nil, isChosen: Bool = false, result: Result? = nil) {
+        self.id = id
+        self.name = name
+        self.command = command
+        self.folder = folder
+        self.isChosen = isChosen
+        self.result = result
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.kindly(.name) ?? id
+        command = c.kindly(.command) ?? ""
+        let folder: String? = c.kindly(.folder)
+        self.folder = folder == "." || folder == "" ? nil : folder
+        isChosen = c.kindly(.isChosen) ?? false
+        result = c.kindly(.result)
+    }
+}
+
+/// What a person lets run in a project.
+enum ChosenCheck: Encodable, Equatable, Sendable {
+    /// One of the list, by its id.
+    case known(String)
+    /// A command somebody has typed.
+    case own(String)
+
+    private enum CodingKeys: CodingKey { case command }
+
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .known(id):
+            var c = encoder.singleValueContainer()
+            try c.encode(id)
+        case let .own(command):
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(command, forKey: .command)
+        }
+    }
+}
+
+/// Where two pieces of work changed the same lines, with the text of both.
+struct ClashDetail: Decodable, Equatable, Sendable {
+    struct Place: Decodable, Equatable, Identifiable, Sendable {
+        let id: Int
+        let path: String
+        /// Up to three lines that both have, just before and after.
+        var before: [String] = []
+        var after: [String] = []
+        /// What both started from.
+        var base: [String] = []
+        /// This session.
+        var ours: [String] = []
+        var theirs: [String] = []
+        /// The line number of the first line of `before` in the file of each side.
+        var ourStart: Int?
+        var theirStart: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case id, path, before, after, base
+            case ours = "first"
+            case theirs = "second"
+            case ourStart = "first_start"
+            case theirStart = "second_start"
+        }
+
+        init(
+            id: Int, path: String, before: [String] = [], base: [String] = [], ours: [String], theirs: [String], after: [String] = [],
+            ourStart: Int? = nil, theirStart: Int? = nil
+        ) {
+            self.id = id
+            self.path = path
+            self.before = before
+            self.base = base
+            self.ours = ours
+            self.theirs = theirs
+            self.after = after
+            self.ourStart = ourStart
+            self.theirStart = theirStart
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            path = try c.decode(String.self, forKey: .path)
+            id = c.kindly(.id) ?? path.hashValue
+            before = c.kindly(.before) ?? []
+            after = c.kindly(.after) ?? []
+            base = c.kindly(.base) ?? []
+            ours = c.kindly(.ours) ?? []
+            theirs = c.kindly(.theirs) ?? []
+            ourStart = c.kindly(.ourStart)
+            theirStart = c.kindly(.theirStart)
+        }
+    }
+
+    var places: [Place] = []
+    /// Files that clash as a whole, for example because one side removed them.
+    var wholeFiles: [String] = []
+
+    enum CodingKeys: String, CodingKey {
+        case places
+        case wholeFiles = "whole_files"
+    }
+
+    init(places: [Place] = [], wholeFiles: [String] = []) {
+        self.places = places
+        self.wholeFiles = wholeFiles
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        places = c.kindly(all: .places)
+        wholeFiles = c.kindly(.wholeFiles) ?? []
+    }
+}
+
+/// One piece of work on its way into main, in full.
+struct WorkPiece: Decodable, Equatable, Sendable {
+    struct Commit: Decodable, Equatable, Identifiable, Sendable {
+        let id: String
+        var title: String
+        var author: String?
+        var at: String?
+        var added = 0
+        var removed = 0
+
+        enum CodingKeys: String, CodingKey {
+            case title, author, at, added, removed
+            case id = "commit"
+        }
+
+        init(id: String, title: String, author: String? = nil, at: String? = nil, added: Int = 0, removed: Int = 0) {
+            self.id = id
+            self.title = title
+            self.author = author
+            self.at = at
+            self.added = added
+            self.removed = removed
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            title = c.kindly(.title) ?? ""
+            author = c.kindly(.author)
+            at = c.kindly(.at)
+            added = c.kindly(.added) ?? 0
+            removed = c.kindly(.removed) ?? 0
+        }
+    }
+
+    /// Lines of one file that are not in main any more, and the commit that dropped them.
+    struct Lost: Decodable, Equatable, Identifiable, Sendable {
+        let path: String
+        var lines: [String] = []
+        var line: Int?
+        /// How many more there are at this place than `lines` has.
+        var more = 0
+        /// The other way round: the work took these lines out, and they are there again.
+        var isBack = false
+        var by: Commit?
+
+        var id: String { "\(path) \(line ?? 0) \(lines.first ?? "")" }
+
+        enum CodingKeys: String, CodingKey {
+            case path, lines, line
+            case more = "more_lines"
+            case isBack = "is_back"
+            case by = "lost_in"
+        }
+
+        init(path: String, lines: [String], line: Int? = nil, more: Int = 0, isBack: Bool = false, by: Commit? = nil) {
+            self.more = more
+            self.isBack = isBack
+            self.path = path
+            self.lines = lines
+            self.line = line
+            self.by = by
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            path = try c.decode(String.self, forKey: .path)
+            lines = c.kindly(.lines) ?? []
+            line = c.kindly(.line)
+            more = c.kindly(.more) ?? 0
+            isBack = c.kindly(.isBack) ?? false
+            by = c.kindly(.by)
+        }
+    }
+
+    var commits: [Commit] = []
+    var lost: [Lost] = []
+    /// The merge that brought it into main.
+    var landedBy: Commit?
+
+    enum CodingKeys: String, CodingKey {
+        case commits, lost
+        case landedBy = "landed_by"
+    }
+
+    init(commits: [Commit] = [], lost: [Lost] = [], landedBy: Commit? = nil) {
+        self.commits = commits
+        self.lost = lost
+        self.landedBy = landedBy
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        commits = c.kindly(all: .commits)
+        lost = c.kindly(all: .lost)
+        landedBy = c.kindly(.landedBy)
+    }
+}
+
+// MARK: - Asking
+
+extension APIClient {
+    /// Does one of the steps the session offers right now. When it offers something else in the
+    /// meantime nothing happens, and `APIError.refused` brings what it offers instead.
+    ///
+    /// - Parameters:
+    ///   - work: how the session stood on screen when the step was chosen.
+    ///   - message: for a commit.
+    func carryOut(_ step: Work.Action, sessionID: String, shown work: Work?, message: String? = nil) async throws -> Work? {
+        struct Body: Encodable {
+            let `do`: String
+            let why: String?
+            /// The approval it is about, so that a yes is for that one and no other.
+            let asks: String?
+            let message: String?
+        }
+        let answer: WorkAnswer = try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/do",
+            body: Body(do: step.rawValue, why: work?.why, asks: work?.asks?.id, message: message), timeout: 900
+        )
+        return answer.work
+    }
+
+    /// Someone has looked at how it stands now.
+    func markSeen(sessionID: String) async throws -> Work? {
+        let answer: WorkAnswer = try await send(method: "POST", path: "/api/sessions/\(sessionID)/seen", timeout: 15)
+        return answer.work
+    }
+
+    func fetchChecks(sessionID: String) async throws -> CheckList {
+        try await send(method: "GET", path: "/api/sessions/\(sessionID)/checks", timeout: 40)
+    }
+
+    /// Runs one, or with `nil` all that are chosen.
+    func runChecks(sessionID: String, only check: String? = nil) async throws -> Work? {
+        struct Body: Encodable {
+            let check: String?
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: Keys.self)
+                try c.encode(check, forKey: .check)
+            }
+            enum Keys: CodingKey { case check }
+        }
+        let answer: WorkAnswer = try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/checks", body: Body(check: check), timeout: 60
+        )
+        return answer.work
+    }
+
+    /// Chooses these for the whole project and runs them.
+    func chooseChecks(sessionID: String, _ checks: [ChosenCheck]) async throws -> Work? {
+        struct Body: Encodable { let trust: [ChosenCheck] }
+        let answer: WorkAnswer = try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/checks", body: Body(trust: checks), timeout: 60
+        )
+        return answer.work
+    }
+
+    func stopChecks(sessionID: String) async throws -> Work? {
+        let answer: WorkAnswer = try await send(method: "DELETE", path: "/api/sessions/\(sessionID)/checks", timeout: 30)
+        return answer.work
+    }
+
+    /// Whether the chosen checks of a project run after every run with changes.
+    func setChecksByItself(_ isOn: Bool, project path: String) async throws {
+        struct Body: Encodable {
+            let isOn: Bool
+            enum CodingKeys: String, CodingKey { case isOn = "checks_by_itself" }
+        }
+        struct Answer: Decodable {}
+        let _: Answer = try await send(
+            method: "PATCH", path: "/api/project", queryItems: [URLQueryItem(name: "path", value: path)], body: Body(isOn: isOn), timeout: 20
+        )
+    }
+
+    /// Both sides of every place, with main or with the work of another session.
+    func fetchClash(sessionID: String, with other: String?) async throws -> ClashDetail {
+        let query = other.map { [URLQueryItem(name: "with", value: $0)] } ?? []
+        return try await send(method: "GET", path: "/api/sessions/\(sessionID)/clash", queryItems: query, timeout: 60)
+    }
+
+    func fetchPiece(_ id: String, project path: String) async throws -> WorkPiece {
+        try await send(
+            method: "GET", path: "/api/project/piece",
+            queryItems: [URLQueryItem(name: "path", value: path), URLQueryItem(name: "id", value: id)], timeout: 90
+        )
+    }
+}

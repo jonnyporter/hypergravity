@@ -1,0 +1,412 @@
+import Foundation
+
+/// Where a session stands, why, and the one next step. The Mac decides all of it and writes the
+/// sentences, so every device says the same.
+///
+/// Everything in it is read kindly: what this version does not know is left out, and the rest
+/// still shows.
+struct Work: Codable, Equatable, Hashable, Sendable {
+    enum State: String, Codable, CaseIterable, Sendable {
+        case needsYou = "needs_you"
+        case ready, working, done
+    }
+
+    enum Reason: String, Sendable {
+        case approval, question
+        case landing, writing, checking, waiting
+        case lost, limit, clash, failed, stopped
+        case notLanded = "not_landed"
+        case checksFailed = "checks_failed"
+        case requestOpen = "request_open"
+        case unchecked, checked, committed, changed, answered
+        case noChecks = "no_checks"
+        case inMain = "in_main"
+        case new
+    }
+
+    let state: State
+    /// As the Mac calls it.
+    var why: String
+    /// One sentence, with code between backticks.
+    var line: String
+    var next: Step?
+    /// Two at most, always in plain words beside the next step.
+    var also: [Step] = []
+    /// Smaller is higher in the list.
+    var order = 0
+    /// Someone has looked at it since it came to stand like this, on any device.
+    var isSeen = true
+    var asks: Asked?
+    var changes: Changes?
+    var checks: Checks?
+    var clash: Clash?
+    var main: Main?
+    var request: Request?
+    var limit: Limit?
+    var landing: Landing?
+
+    var reason: Reason? { Reason(rawValue: why) }
+
+    /// It tells what the worker does right now. The live connection knows that earlier.
+    var isAboutTheRun: Bool { reason == .writing || reason == .approval || reason == .question }
+
+    /// The offered steps this version can carry out.
+    var steps: [Step] { ([next].compactMap { $0 } + also).filter { $0.action != nil } }
+
+    func offers(_ action: Action) -> Step? { steps.first { $0.action == action } }
+
+    // MARK: - Steps
+
+    enum Action: String, CaseIterable, Sendable {
+        case allow, refuse, answer, stop, land, `switch`, wait, retry, check, commit, push
+        case alwaysAllow = "always_allow"
+        case showLost = "show_lost"
+        case fixClash = "fix_clash"
+        case showClash = "show_clash"
+        case fixChecks = "fix_checks"
+        case showChecks = "show_checks"
+        case chooseChecks = "choose_checks"
+        case showChanges = "show_changes"
+        case goOn = "go_on"
+        case goBack = "go_back"
+        case pullRequest = "pull_request"
+        case openRequest = "open_request"
+        case cleanUp = "clean_up"
+    }
+
+    struct Step: Codable, Equatable, Hashable, Identifiable, Sendable {
+        /// As the Mac calls it.
+        let name: String
+        var title: String
+        /// One more sentence for whoever wants to know what will happen.
+        var note: String?
+        /// In plain words, even where it is the next step.
+        var isQuiet = false
+        /// Who takes over, for `switch`.
+        var agentID: String?
+
+        var id: String { name }
+        var action: Action? { Action(rawValue: name) }
+
+        init(_ action: Action, _ title: String, note: String? = nil, isQuiet: Bool = false, agentID: String? = nil) {
+            name = action.rawValue
+            self.title = title
+            self.note = note
+            self.isQuiet = isQuiet
+            self.agentID = agentID
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case name = "do"
+            case title, note
+            case isQuiet = "quiet"
+            case agentID = "agent"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name)
+            title = try c.decode(String.self, forKey: .title)
+            note = c.kindly(.note)
+            isQuiet = c.kindly(.isQuiet) ?? false
+            agentID = c.kindly(.agentID)
+        }
+    }
+
+    // MARK: - Facts
+
+    /// The approval or question that is open.
+    struct Asked: Codable, Equatable, Hashable, Sendable {
+        let kind: String
+        let id: String
+    }
+
+    struct Changes: Codable, Equatable, Hashable, Sendable {
+        var files = 0
+        var added = 0
+        var removed = 0
+        /// Not committed yet.
+        var openFiles = 0
+        var commits = 0
+        var leftOut: LeftOut?
+
+        /// New files in the thousands, or very large ones. The Mac counts them and does not read
+        /// them.
+        struct LeftOut: Codable, Equatable, Hashable, Sendable {
+            let files: Int
+            var places: [String]?
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case files, added, removed, commits
+            case openFiles = "open_files"
+            case leftOut = "left_out"
+        }
+    }
+
+    struct Checks: Codable, Equatable, Hashable, Sendable {
+        enum State: String, Codable, Sendable {
+            /// None are chosen for this project.
+            case none
+            case looking, waiting, running, passed, failed, stopped
+            /// Files have changed since.
+            case old
+        }
+
+        let state: State
+        var name: String?
+        var passed = 0
+        var failed = 0
+        var seconds: Double?
+        /// When it ended, or when it began while it runs.
+        var at: String?
+        var firstFailure: String?
+        /// "copy" for a clean copy of the files, "folder" for the folder itself.
+        var place: String?
+
+        enum CodingKeys: String, CodingKey {
+            case state, name, passed, failed, seconds, at
+            case firstFailure = "first_failure"
+            case place = "where"
+        }
+    }
+
+    struct Clash: Codable, Equatable, Hashable, Sendable {
+        enum State: String, Codable, Sendable {
+            case none
+            /// Both changed the same lines, and Git cannot join them.
+            case lines
+            /// Both changed the same file, in different places.
+            case sameFile = "same_file"
+            case looking
+        }
+
+        struct Other: Codable, Equatable, Hashable, Sendable {
+            /// The other session, where it is one.
+            var sessionID: String?
+            var title: String
+            var files: [String] = []
+            var kind: State = .lines
+            var isMain = false
+
+            enum CodingKeys: String, CodingKey {
+                case title, files, kind
+                case sessionID = "id"
+                case isMain = "is_main"
+            }
+        }
+
+        let state: State
+        var with: [Other] = []
+    }
+
+    struct Main: Codable, Equatable, Hashable, Sendable {
+        enum State: String, Codable, Sendable {
+            case open
+            case inMain = "in_main"
+            case lost, unclear, looking
+        }
+
+        let state: State
+        /// The real name of the branch the work belongs into.
+        var branch = "main"
+        var ahead = 0
+        var behind = 0
+        var lines = 0
+        var missing = 0
+        /// How many of its lines someone has changed there since then, on purpose.
+        var changed = 0
+        /// When it arrived.
+        var at: String?
+        /// What to ask the project for to see it in full.
+        var piece: String?
+    }
+
+    /// A pull request that belongs to it.
+    struct Request: Codable, Equatable, Hashable, Sendable {
+        let number: Int
+        let url: String
+        var state = "open"
+        var failed = 0
+        var waitsFor: String?
+
+        enum CodingKeys: String, CodingKey {
+            case number, url, state, failed
+            case waitsFor = "waits_for"
+        }
+    }
+
+    /// An agent that has used up what the plan allows.
+    struct Limit: Codable, Equatable, Hashable, Sendable {
+        let agentID: String
+        var name: String
+        var until: String?
+        /// It waits for that time and then goes on by itself.
+        var goesOn = false
+
+        enum CodingKeys: String, CodingKey {
+            case name, until
+            case agentID = "agent"
+            case goesOn = "goes_on"
+        }
+    }
+
+    /// The way into main, step by step.
+    struct Landing: Codable, Equatable, Hashable, Sendable {
+        enum Step: String, CaseIterable, Sendable {
+            case commit, compare
+            case takeIn = "take_in"
+            case check, merge, prove
+        }
+
+        let step: String
+        var line: String
+        /// Its place in the line of those that want into the same branch. 1 is its turn.
+        var place = 1
+        var at: String?
+
+        var known: Step? { Step(rawValue: step) }
+    }
+}
+
+// MARK: - Reading it kindly
+
+extension KeyedDecodingContainer {
+    /// Nothing where it is missing or not what it should be.
+    func kindly<T: Decodable>(_ key: Key) -> T? { (try? decodeIfPresent(T.self, forKey: key)) ?? nil }
+
+    /// The entries that can be read.
+    func kindly<T: Decodable>(all key: Key) -> [T] {
+        let list: [Kindly<T>]? = kindly(key)
+        return list?.compactMap(\.value) ?? []
+    }
+}
+
+private struct Kindly<T: Decodable>: Decodable {
+    let value: T?
+
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
+extension Work {
+    enum CodingKeys: String, CodingKey {
+        case state, why, line, next, also, order, asks, changes, checks, clash, main, request, limit, landing
+        case isSeen = "seen"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(State.self, forKey: .state)
+        why = c.kindly(.why) ?? ""
+        line = c.kindly(.line) ?? ""
+        next = c.kindly(.next)
+        also = Array(c.kindly(all: .also).prefix(2))
+        order = c.kindly(.order) ?? 0
+        isSeen = c.kindly(.isSeen) ?? true
+        asks = c.kindly(.asks)
+        changes = c.kindly(.changes)
+        checks = c.kindly(.checks)
+        clash = c.kindly(.clash)
+        main = c.kindly(.main)
+        request = c.kindly(.request)
+        limit = c.kindly(.limit)
+        landing = c.kindly(.landing)
+    }
+}
+
+extension Work.Changes {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        files = c.kindly(.files) ?? 0
+        added = c.kindly(.added) ?? 0
+        removed = c.kindly(.removed) ?? 0
+        openFiles = c.kindly(.openFiles) ?? 0
+        commits = c.kindly(.commits) ?? 0
+        leftOut = c.kindly(.leftOut)
+    }
+}
+
+extension Work.Checks {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(State.self, forKey: .state)
+        name = c.kindly(.name)
+        passed = c.kindly(.passed) ?? 0
+        failed = c.kindly(.failed) ?? 0
+        seconds = c.kindly(.seconds)
+        at = c.kindly(.at)
+        firstFailure = c.kindly(.firstFailure)
+        place = c.kindly(.place)
+    }
+}
+
+extension Work.Clash {
+    enum CodingKeys: CodingKey { case state, with }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(State.self, forKey: .state)
+        with = c.kindly(all: .with)
+    }
+}
+
+extension Work.Clash.Other {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = c.kindly(.sessionID)
+        title = c.kindly(.title) ?? ""
+        files = c.kindly(.files) ?? []
+        kind = c.kindly(.kind) ?? .lines
+        isMain = c.kindly(.isMain) ?? false
+    }
+}
+
+extension Work.Main {
+    enum CodingKeys: CodingKey { case state, branch, ahead, behind, lines, missing, changed, at, piece }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(State.self, forKey: .state)
+        branch = c.kindly(.branch) ?? "main"
+        ahead = c.kindly(.ahead) ?? 0
+        behind = c.kindly(.behind) ?? 0
+        lines = c.kindly(.lines) ?? 0
+        missing = c.kindly(.missing) ?? 0
+        changed = c.kindly(.changed) ?? 0
+        at = c.kindly(.at)
+        piece = c.kindly(.piece)
+    }
+}
+
+extension Work.Request {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        number = try c.decode(Int.self, forKey: .number)
+        url = try c.decode(String.self, forKey: .url)
+        state = c.kindly(.state) ?? "open"
+        failed = c.kindly(.failed) ?? 0
+        waitsFor = c.kindly(.waitsFor)
+    }
+}
+
+extension Work.Limit {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agentID = try c.decode(String.self, forKey: .agentID)
+        name = c.kindly(.name) ?? agentID
+        until = c.kindly(.until)
+        goesOn = c.kindly(.goesOn) ?? false
+    }
+}
+
+extension Work.Landing {
+    enum CodingKeys: CodingKey { case step, line, place, at }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        step = c.kindly(.step) ?? ""
+        line = c.kindly(.line) ?? ""
+        place = c.kindly(.place) ?? 1
+        at = c.kindly(.at)
+    }
+}

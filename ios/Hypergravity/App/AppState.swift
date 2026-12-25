@@ -27,6 +27,8 @@ final class AppState: ObservableObject {
     /// sockets know to reconnect at once instead of sitting out their backoff.
     @Published private(set) var networkGeneration: Int = 0
     @Published var lastError: String?
+    /// Something to know about what was asked for last that is no problem.
+    @Published var news: String?
     @Published var deepLinkBanner: String?
     @Published var pendingPairingProposal: ConnectionConfig?
     @Published private(set) var pairingGeneration: Int = 0
@@ -179,6 +181,37 @@ final class AppState: ObservableObject {
             if agents != found { agents = found }
             guard found.contains(where: { $0.state == .checking }) else { return }
             try? await Task.sleep(for: .seconds(1.5))
+        }
+    }
+
+    /// For as long as a list of them can be seen, so that it shows at once when someone has signed in.
+    func watchAgents() async {
+        let expectedGeneration = pairingGeneration
+        while !Task.isCancelled, pairingGeneration == expectedGeneration {
+            if let client = apiClient, let found = try? await client.fetchAgents(inView: true),
+               pairingGeneration == expectedGeneration, apiClient === client {
+                if agents != found { agents = found }
+                guard found.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    /// Says what went wrong, if something did.
+    func signIn(to agent: String) async -> String? { await change { try await $0.signIn(agent: agent) } }
+
+    func stopSigningIn(to agent: String) async -> String? { await change { try await $0.stopSigningIn(agent: agent) } }
+
+    private func change(_ call: (APIClient) async throws -> AgentInfo) async -> String? {
+        guard let client = apiClient else { return nil }
+        let expectedGeneration = pairingGeneration
+        do {
+            let changed = try await call(client)
+            guard pairingGeneration == expectedGeneration else { return nil }
+            agents = agents.map { $0.id == changed.id ? changed : $0 }
+            return nil
+        } catch {
+            return error.localizedDescription
         }
     }
 
@@ -872,10 +905,11 @@ final class AppState: ObservableObject {
         let before = sessions
         sessions.removeAll { $0.id == id }
         do {
-            let kept = try await client.deleteSession(id: id).kept
+            let answer = try await client.deleteSession(id: id)
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
             sessions.removeAll { $0.id == id }
-            if let kept { lastError = kept }
+            if let kept = answer.kept { lastError = kept }
+            news = answer.note
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
             if let kept = before.first(where: { $0.id == id }), !sessions.contains(where: { $0.id == id }) { sessions.append(kept) }

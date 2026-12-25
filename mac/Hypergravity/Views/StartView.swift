@@ -4,7 +4,6 @@ import SwiftUI
 struct StartView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
-    @Environment(\.holesRest) private var rests
 
     var body: some View {
         @Bindable var window = window
@@ -16,7 +15,7 @@ struct StartView: View {
                 let size = min(620, max(160, min(proxy.size.height, proxy.size.width)))
                 Group {
                     if app.isConnected || app.status != nil {
-                        BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple, isCovered: rests)
+                        BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple)
                     } else {
                         QuietHole(size: size * 0.6)
                     }
@@ -29,7 +28,11 @@ struct StartView: View {
                 } else {
                     ReachHint()
                     if worker?.isLocal ?? true { ModelNotice() }
-                    if let problem = app.problem { ProblemLine(text: problem) { app.problem = nil } }
+                    if let problem = app.problem {
+                        ProblemLine(text: problem) { app.problem = nil }
+                    } else if let news = app.news {
+                        ProblemLine(text: news, isProblem: false) { app.news = nil }
+                    }
                     MessageBox(
                         prompt: "What should it work on?",
                         text: $window.new.text,
@@ -39,18 +42,11 @@ struct StartView: View {
                         focusRequest: window.focusRequest,
                         onSend: { window.send(now: false, app) }
                     ) {
-                        ModeChoice(mode: window.new.mode) { mode in
+                        ModeChoice(mode: window.new.mode, approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
                             if mode == .auto { window.ask = .auto(nil) } else { window.new.mode = mode }
                         }
-                        WorkerChoice(worker: worker) { window.new.worker = $0 }
+                        WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) { window.new.worker = $0 }
                         FolderChoice(folder: folder, ownCopy: $window.new.ownCopy) { window.new.folder = $0 }
-                        MoreChoices(
-                            worker: worker,
-                            sandbox: $window.new.sandbox,
-                            effort: $window.new.effort,
-                            context: $window.new.contextLength,
-                            approvesAll: $window.new.approvesAll
-                        )
                     } actions: {
                         Button(window.isStarting ? "Starting" : "Start") { window.send(now: false, app) }
                             .buttonStyle(.macPill())

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import GIB
+from ..conversation import beginnings
 from ..lmstudio import StreamEvent, assemble_tool_calls
 from . import fit, thinking, words
 from .find import Found
@@ -107,16 +108,25 @@ class MlxEngine(Engine):
             raise EngineError(words.OUT_OF_MEMORY)
         raise EngineError(words.damaged(self.found.name))
 
+    @property
+    def alive(self) -> bool:
+        # Without somebody who listens nobody would ever hear the end of an order.
+        return super().alive and not (self._listening is not None and self._listening.done())
+
     async def _listen(self, child: Child) -> None:
         """Hands each event to the one who waits for it."""
         try:
             async for line in child.lines():
                 self._heard = time.monotonic()
-                with suppress(ValueError, KeyError):
+                try:
                     event = json.loads(line)
-                    self._held = event.get("held", self._held)
-                    if (queue := self._orders.get(event.get("id", 0))) is not None:
-                        queue.put_nowait(event)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                self._held = event.get("held", self._held)
+                if (queue := self._orders.get(event.get("id", 0))) is not None:
+                    queue.put_nowait(event)
         finally:
             for queue in self._orders.values():
                 queue.put_nowait(None)
@@ -170,6 +180,8 @@ class MlxEngine(Engine):
 
     async def _send(self, **order: Any) -> None:
         assert self.child
+        if not self.alive:
+            raise self.why_ended()
         await self.child.write(json.dumps(order) + "\n")
 
     async def _settle(self) -> None:
@@ -200,9 +212,8 @@ class MlxEngine(Engine):
         calls: list[dict[str, str]] = []
         end: Event = {}
         order = self._order(
-            "answer", conversation, messages=messages, tools=tools, temperature=temperature,
-            settings=thinking.settings_for(self._template, effort), seed=secrets.randbits(30),
-            longest=self.longest_answer, guess=self.guesses,
+            "answer", conversation, **self._to_read(messages, tools, effort), temperature=temperature,
+            seed=secrets.randbits(30), longest=self.longest_answer, guess=self.guesses,
         )
         async with order as events:
             async for event in events:
@@ -245,8 +256,15 @@ class MlxEngine(Engine):
         conversation: str, effort: str = "",
     ) -> None:
         await self._make_room(conversation, tokens_about(messages, tools))
-        settings = thinking.settings_for(self._template, effort)
-        await self._do("ahead", conversation, messages=messages, tools=tools, settings=settings)
+        await self._do("ahead", conversation, **self._to_read(messages, tools, effort))
+
+    def _to_read(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, effort: str) -> Event:
+        question = {"role": "user", "content": "."}
+        return {
+            "messages": messages, "tools": tools, "settings": thinking.settings_for(self._template, effort),
+            # What other conversations begin with too. It marks the ends of that.
+            "begins": beginnings(messages) if messages[0]["role"] == "system" else [[question]],
+        }
 
     # --- What it holds ---
 

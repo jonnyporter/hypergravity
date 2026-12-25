@@ -7,6 +7,8 @@ enum APIError: LocalizedError, Sendable {
     case forbidden(String)
     case untrustedServer(String)
     case serverError(statusCode: Int, message: String)
+    /// A step the session no longer offers. Where it stands instead comes along.
+    case refused(String, Work)
     case networkError(String)
     case decodingError(String)
 
@@ -18,6 +20,8 @@ enum APIError: LocalizedError, Sendable {
             return 403
         case let .serverError(statusCode, _):
             return statusCode
+        case .refused:
+            return 409
         default:
             return nil
         }
@@ -49,6 +53,8 @@ enum APIError: LocalizedError, Sendable {
             return "Something else answered in place of your Mac."
         case let .serverError(statusCode, message):
             return message.isEmpty ? "Your Mac could not do that (\(statusCode))." : message
+        case let .refused(message, _):
+            return message.isEmpty ? Copy.Row.changedMeanwhile : message
         case .networkError:
             return "Your Mac did not answer."
         case .decodingError:
@@ -61,6 +67,19 @@ private struct FastAPIErrorBody: Decodable {
     let detail: String?
     let error: String?
     let message: String?
+    /// Where the session stands, when a step was refused.
+    let work: Work?
+
+    enum CodingKeys: CodingKey { case detail, error, message, work }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let inner = try? c.nestedContainer(keyedBy: CodingKeys.self, forKey: .detail)
+        detail = (try? c.decode(String.self, forKey: .detail)) ?? (try? inner?.decode(String.self, forKey: .message))
+        error = try? c.decode(String.self, forKey: .error)
+        message = try? c.decode(String.self, forKey: .message)
+        work = (try? c.decode(Work.self, forKey: .work)) ?? (try? inner?.decode(Work.self, forKey: .work))
+    }
 }
 
 /// Blocks cross-host, cross-port, or cross-scheme HTTP redirects so bearer tokens
@@ -872,10 +891,7 @@ actor APIClient {
         }
 
         guard (200...299).contains(result.statusCode) else {
-            throw APIError.serverError(
-                statusCode: result.statusCode,
-                message: extractErrorMessage(from: result.body)
-            )
+            throw failure(result.statusCode, result.body)
         }
 
         do {
@@ -936,10 +952,7 @@ actor APIClient {
         }
 
         guard (200...299).contains(http.statusCode) else {
-            throw APIError.serverError(
-                statusCode: http.statusCode,
-                message: extractErrorMessage(from: data)
-            )
+            throw failure(http.statusCode, data)
         }
 
         do {
@@ -964,6 +977,14 @@ actor APIClient {
         } catch {
             throw APIError.networkError(error.localizedDescription)
         }
+    }
+
+    private func failure(_ statusCode: Int, _ data: Data) -> APIError {
+        let message = extractErrorMessage(from: data)
+        if statusCode == 409, let work = (try? decoder.decode(FastAPIErrorBody.self, from: data))?.work {
+            return .refused(message, work)
+        }
+        return .serverError(statusCode: statusCode, message: message)
     }
 
     private func extractErrorMessage(from data: Data) -> String {

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -9,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from hypergravity_server import git_work
+from hypergravity_server import git_merge, git_run, git_work
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database
 from hypergravity_server.git_work import GitProblem, branch_name
@@ -53,6 +55,117 @@ def repo(tmp_path: Path) -> Path:
     git(folder, "remote", "add", "origin", str(server))
     git(folder, "push", "-qu", "origin", "main")
     return folder.resolve()
+
+
+@pytest.mark.parametrize("path", ["build/private/.env", "build/notes", "build/a\nb", "build/link"])
+async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
+    copy = Path(await git_work.make_copy(str(repo), "abc123"))
+    here, there = copy / path, repo / path
+    for file in (here, there):
+        file.parent.mkdir(parents=True, exist_ok=True)
+    here.write_text("only here\n")
+    if path.endswith("link"):
+        there.symlink_to(here)
+    else:
+        there.write_text("different\n")
+    assert await git_work.remove_copy(str(copy), has_landed=True) == git_work.Removed(only_there=path)
+    assert (in_trash(copy) / path).read_text() == "only here\n" and str(copy) not in git(repo, "worktree", "list")
+
+    async def again(mode: int) -> git_work.Removed | None:
+        shutil.rmtree(in_trash(copy), ignore_errors=True)
+        assert await git_work.make_copy(str(repo), "abc123") == str(copy)
+        here.parent.mkdir(parents=True)
+        here.write_text("in both\n")
+        here.chmod(mode)
+        return await git_work.remove_copy(str(copy))
+
+    there.unlink()
+    there.write_text("in both\n")
+    there.chmod(0o644)
+    assert await again(0o755) == git_work.Removed(only_there=path) and in_trash(copy).exists()
+    assert await again(0o644) == git_work.Removed() and not copy.exists() and not in_trash(copy).exists()
+
+
+def in_trash(copy: Path) -> Path:
+    return Path(os.environ["HYPERGRAVITY_TRASH"]) / copy.name
+
+
+async def test_what_tools_make_again_goes_with_a_copy(repo: Path) -> None:
+    (repo / ".gitignore").write_text("*.pyc\nnode_modules\ntarget\nbuild\nout\ndata\n.venv\n.DS_Store\n")
+    (repo / "Cargo.toml").write_text("")
+    (repo / "web").mkdir()
+    (repo / "web" / "package.json").write_text("{}")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "Tools")
+
+    async def copy_with(*paths: str) -> Path:
+        copy = Path(await git_work.make_copy(str(repo), "tools"))
+        for path in paths:
+            (copy / path).parent.mkdir(parents=True, exist_ok=True)
+            (copy / path).write_text(path)
+        return copy
+
+    made = ["node_modules/a/index.js", "web/node_modules/b/.env", "src/__pycache__/a.pyc", "src/b.pyc", "target/debug/app", ".venv/bin/x",
+            "web/build/index.html", "data/CACHEDIR.TAG", "data/large", ".DS_Store"]  # fmt: skip
+    copy = await copy_with(*made)
+    assert await git_work.remove_copy(str(copy)) == git_work.Removed() and not copy.exists() and not in_trash(copy).exists()
+    # Without a file that says so, "build" and "out" can be anything, and keys were put there by a person.
+    for only_there in ("build/notes", "out/film", "web/build/.env"):
+        copy = await copy_with(*made, only_there)
+        assert await git_work.remove_copy(str(copy)) == git_work.Removed(only_there=only_there) and not copy.exists()
+        left = {str(path.relative_to(in_trash(copy))) for path in in_trash(copy).rglob("*") if path.is_file()}
+        assert only_there in left and not {path for path in left if "node_modules" in path or path.startswith("target")}
+        shutil.rmtree(in_trash(copy))
+    assert "hyg/" not in git(repo, "branch") and git(repo, "worktree", "list").count("\n") == 0
+
+
+async def test_a_large_folder_is_not_compared(repo: Path) -> None:
+    (repo / ".gitignore").write_text("data\n")
+    git(repo, "commit", "-qam", "Data")
+    copy = Path(await git_work.make_copy(str(repo), "large"))
+    for folder in (repo, copy):
+        (folder / "data").mkdir()
+        for number in range(3000):
+            (folder / "data" / f"{number}").write_text("the same")
+    removed = await git_work.remove_copy(str(copy))
+    assert removed is not None and removed.only_there and (in_trash(copy) / "data" / "2999").exists()
+    copy = Path(await git_work.make_copy(str(repo), "film"))
+    (copy / "data").mkdir()
+    for folder in (repo, copy):
+        with (folder / "data" / "film").open("wb") as film:
+            film.truncate(50_000_000)
+    assert await git_work.remove_copy(str(copy)) == git_work.Removed(only_there="data/film")
+
+
+async def test_nested_repository_is_not_just_a_pointer(repo: Path) -> None:
+    copy = Path(await git_work.make_copy(str(repo), "nested"))
+    inner = copy / "inner"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    (inner / "work").write_text("the only copy\n")
+    git(inner, "add", "work")
+    git(inner, "commit", "-qm", "Inner")
+    with pytest.raises(GitProblem, match="inner"):
+        await git_work.commit(str(copy), "Outer")
+    assert not git(copy, "diff", "--cached", "--name-only")
+    git(copy, "add", "inner")
+    git(copy, "commit", "-qm", "A pointer")
+    assert not await git_work.remove_copy(str(copy), has_landed=True)
+    assert (inner / "work").read_text() == "the only copy\n"
+
+
+async def test_dirty_submodule_is_not_committed_or_removed(repo: Path) -> None:
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(repo), "lib")
+    git(repo, "commit", "-qm", "Module")
+    copy = Path(await git_work.make_copy(str(repo), "module"))
+    git(copy, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+    git(copy, "config", "submodule.lib.ignore", "all")
+    (copy / "lib" / "a.txt").write_text("inside\n")
+    (copy / "a.txt").write_text("outside\n")
+    with pytest.raises(GitProblem, match="lib"):
+        await git_work.commit(str(copy), "Both")
+    assert not await git_work.remove_copy(str(copy), has_landed=True)
+    assert (copy / "lib" / "a.txt").read_text() == "inside\n"
 
 
 async def test_commits_everything_and_pushes(repo: Path) -> None:
@@ -114,7 +227,8 @@ async def test_pull_request(repo: Path, tmp_path: Path, monkeypatch: pytest.Monk
     async def path() -> str:
         return f"{programs}:/usr/bin:/bin"
 
-    monkeypatch.setattr(git_work, "search_path", path)
+    for place in (git_work, git_run):
+        monkeypatch.setattr(place, "search_path", path)
     # Named like GitHub, but it ends up in the folder next door.
     git(repo, "remote", "set-url", "origin", "https://key@github.com/me/plums.git")
     git(repo, "config", f"url.{tmp_path}/server.git.insteadOf", "https://key@github.com/me/plums.git")
@@ -171,15 +285,15 @@ async def test_a_copy_of_its_own(repo: Path) -> None:
 
     # With work in it, it stays. Without, it goes, and its branch with it.
     (copy / "a.txt").write_text("mine\n")
-    assert await git_work.remove_copy(str(copy)) is False and copy.exists()
+    assert await git_work.remove_copy(str(copy)) is None and copy.exists()
     await git_work.commit(str(copy), "Mine")
     assert "commits" in (await git_work.why_keep_copy(str(copy)) or "")
-    assert await git_work.remove_copy(str(copy)) is False
+    assert await git_work.remove_copy(str(copy)) is None
     git(copy, "reset", "-q", "--hard", "main")
-    assert await git_work.remove_copy(str(copy)) is True
+    assert await git_work.remove_copy(str(copy)) == git_work.Removed()
     assert not copy.exists() and "hyg/" not in git(repo, "branch")
     # What is not one of ours is never removed.
-    assert await git_work.remove_copy(str(repo)) is False and repo.exists()
+    assert await git_work.remove_copy(str(repo)) is None and repo.exists()
 
 
 async def test_brings_the_work_back(repo: Path) -> None:
@@ -267,9 +381,60 @@ async def test_puts_back_only_its_own_folder(repo: Path) -> None:
     assert (repo / "a.txt").read_text() == "someone else\n"
 
 
-async def test_no_git_no_snapshot(tmp_path: Path) -> None:
-    assert await git_work.take_snapshot(str(tmp_path), "s1", "m1") is None
-    assert not (await git_work.state_of(str(tmp_path))).is_repo
+async def test_a_folder_without_git(tmp_path: Path) -> None:
+    folder = tmp_path / "letters"
+    (folder / "old").mkdir(parents=True)
+    (folder / "node_modules").mkdir()
+    for name in ("a.txt", "old/b.txt", ".env", "node_modules/c.js"):
+        (folder / name).write_text(f"{name}\n")
+
+    def there() -> dict[str, str]:
+        return {str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+    before = there()
+    assert await git_work.take_snapshot(str(folder), "s1", "m1") and there() == before
+    assert not (await git_work.state_of(str(folder))).is_repo, "it still is a folder without Git"
+    store = git_work._store_of(folder)
+    kept = git(store, f"--git-dir={store}", "ls-tree", "-r", "--name-only", "refs/hypergravity/s1/m1")
+    assert kept.split() == ["a.txt", "old/b.txt"], "no keys, and nothing that can be made again"
+
+    (folder / "a.txt").write_text("changed\n")
+    shutil.rmtree(folder / "old")
+    (folder / "new.txt").write_text("new\n")
+    (folder / ".env").write_text("another key\n")
+    changed = there()
+    asked = await git_work.look_back(str(folder), "s1", "m1")
+    assert {file.path: file.change for file in asked.files} == {"a.txt": "back", "new.txt": "removed", "old/b.txt": "back"}
+    await git_work.go_back(str(folder), "s1", "m1")
+    assert there() == {**before, ".env": "another key\n"}
+    await git_work.go_back(str(folder), "s1", "undo")
+    assert there() == changed
+
+    # The states of other sessions stay, and the store goes with the last one.
+    await git_work.take_snapshot(str(folder), "s2", "m1")
+    await git_work.forget_snapshots(str(folder), "s1")
+    with pytest.raises(GitProblem, match="not known any more"):
+        await git_work.look_back(str(folder), "s1", "m1")
+    assert store.is_dir() and (await git_work.look_back(str(folder), "s2", "m1")).files == []
+    await git_work.forget_snapshots(str(folder), "s2")
+    assert not store.exists() and there() == changed
+
+
+async def test_what_is_too_much_to_keep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "films"
+    folder.mkdir()
+    for number in range(4):
+        (folder / f"{number}.txt").write_text("x" * 100)
+    monkeypatch.setattr(git_work, "_MOST_KEPT_BYTES", 300)
+    assert await git_work.take_snapshot(str(folder), "s1", "m1") is None
+    monkeypatch.setattr(git_work, "_MOST_KEPT_BYTES", 1000)
+    monkeypatch.setattr(git_work, "_MOST_KEPT_FILES", 3)
+    assert await git_work.take_snapshot(str(folder), "s1", "m1") is None
+    monkeypatch.setattr(git_work, "_MOST_KEPT_FILES", 4)
+    assert await git_work.take_snapshot(str(folder), "s1", "m1")
+    # Nobody looks through a whole home folder.
+    monkeypatch.setenv("HOME", str(folder))
+    assert await git_work.take_snapshot(str(folder), "s1", "m2") is None
 
 
 @pytest.fixture
@@ -446,6 +611,58 @@ async def test_merging_leaves_what_is_staged_alone(repo: Path) -> None:
         await git_work.bring_back(copy, str(repo))
     assert git(repo, "diff", "--cached", "--name-only") == "b.txt"
     assert git(repo, "log", "-1", "--format=%s") == "Both went on"
+
+
+async def test_half_a_merge_is_undone(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("first.txt", "gone.txt", "shut/x.txt", "z/last.txt", "wide.txt"):
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text(f"{name}\n" * 3)
+    (repo / "link").symlink_to("a.txt")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Before")
+    copy = Path(await git_work.make_copy(str(repo), "abcdef12"))
+    for name in ("first.txt", "shut/x.txt", "z/last.txt", "new/deep/n.txt", "wide.txt"):
+        (copy / name).parent.mkdir(parents=True, exist_ok=True)
+        (copy / name).write_text("ä longer than before\n" * 9)
+    (copy / "gone.txt").unlink()
+    (copy / "link").unlink()
+    (copy / "link").symlink_to("first.txt")
+    await git_work.commit(str(copy), "In the copy")
+    (repo / "b.txt").write_text("open\n")
+    tip = git(repo, "rev-parse", "HEAD")
+    run = git_merge.run
+
+    async def and_then(argv: list[str], *args: object, **more: object) -> tuple[int, str, str]:
+        """The disk was full in the middle of a file, and somebody else writes to another one at once."""
+        result = await run(argv, *args, **more)  # type: ignore[arg-type]
+        if "--ff-only" in argv and result[0]:
+            (repo / "wide.txt").write_bytes("ä longer than before\nä".encode()[:-1])
+            (repo / "z" / "last.txt").write_text("by hand\n")
+        return result
+
+    monkeypatch.setattr(git_merge, "run", and_then)
+    (repo / "shut").chmod(0o555)
+    try:
+        with pytest.raises(GitProblem, match="Permission denied") as thrown:
+            await git_merge.put_into(str(copy), "main", tip)
+    finally:
+        (repo / "shut").chmod(0o755)
+    assert not isinstance(thrown.value, git_merge.InTheWay)
+    assert git(repo, "rev-parse", "HEAD") == tip and not (repo / "new").exists()
+    assert git(repo, "status", "--porcelain").split() == ["M", "z/last.txt", "??", "b.txt"]
+    git(repo, "checkout", "z/last.txt")
+    await git_merge.put_into(str(copy), "main", tip)
+    assert git(repo, "status", "--porcelain") == "?? b.txt" and git(repo, "rev-parse", "HEAD^{tree}") == git(copy, "rev-parse", "HEAD^{tree}")
+
+
+async def test_the_other_side_is_described_by_names_and_not_by_patterns(repo: Path) -> None:
+    git(repo, "checkout", "-qb", "side")
+    for name in (":(glob)*", "a.txt"):
+        (repo / name).write_text("changed\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", f"Change {name}")
+    git(repo, "checkout", "-q", "main")
+    assert await git_merge.titles_of(str(repo), "side", [":(glob)*"]) == ["Change :(glob)*"]
 
 
 async def test_keeps_a_copy_with_commits_whatever_the_branches_are_called(repo: Path) -> None:

@@ -1,0 +1,771 @@
+"""Keeps the state of every session's work up to date.
+
+It hears what happens in the sessions, asks the engine about their folders, and tells the apps when
+something is different. Nobody ever waits for it: what is not known yet is said to be looked at.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import sqlite3
+import time
+import unicodedata
+from collections.abc import AsyncIterator, Coroutine
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from .agents.catalog import AGENT_NAMES
+from .engine import Engine, EngineProblem
+from .git_merge import with_marks
+from .git_work import current_branch, project_of, takes_pull_requests, tip_of
+from .hyg.words import given
+from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
+from .projects import Projects
+from .work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
+from .work_checks import WorkChecker
+from .work_clashes import WorkClashes
+from .work_details import Limit, limit_of, question_of, stake_of
+from .work_landing import WorkLander
+from .work_projects import WorkProjects
+from .work_requests import WorkRequests
+
+if TYPE_CHECKING:
+    from .agent import AgentRunner
+
+logger = logging.getLogger(__name__)
+
+# Steps that change nothing. Everything else that is not a named change of a file may change any file.
+_ONLY_LOOKS = {
+    "ask_user", "find_files", "git_diff", "git_status", "list_dir", "read_file", "search_files", "update_focus",
+    "update_plan", "web_fetch", "web_search",
+}  # fmt: skip
+_CHANGES = {"edit_file", "write_file"}
+# Writing a file and telling about it are not the same moment.
+_BEFORE, _AFTER = 0.05, 0.25
+_TELL_AFTER = 0.05
+# A folder is looked at again after a second at the earliest, and after several times what it took.
+_PAUSE, _PAUSE_WHILE_WORKING, _PAUSE_TIMES = 1.0, 5.0, 4.0
+# A message waits no longer than this for a look at the folder.
+_MOST_WAIT = 5.0
+# When a look had no time to look for every line in main, so many more follow by themselves, each with this time.
+_LONG_LOOKS, _LONG_LOOK = 2, 120.0
+# So many folders at once, however many projects there are.
+_SIDE_BY_SIDE = 3
+_MOST_PATHS = 200
+
+
+@dataclass
+class Live:
+    """What is only true while the helper runs."""
+
+    folder: str = ""
+    title: str = ""
+    detail: str | None = None
+    # Steps that run, with the time they began.
+    steps: dict[str, tuple[ToolCallItem, float]] = field(default_factory=dict)
+    # Open questions with their line, the oldest first.
+    asking: dict[str, tuple[WorkAsks, str, bool]] = field(default_factory=dict)
+    # Files it changed since the last message that began a run, and those that it changed for the first
+    # time since the last look at the folder.
+    run: set[str] = field(default_factory=set)
+    unseen: set[str] = field(default_factory=set)
+    # How the folder was before the step that is under way.
+    tip: str | None = None
+    gone: set[str] = field(default_factory=set)
+    commands: set[asyncio.Task[None]] = field(default_factory=set)
+    # Nobody knows yet how the last run left the folder.
+    is_looking: bool = False
+    # Something changed there since the last look. It is looked at again when somebody wants to see it.
+    is_stale: bool = False
+    looked_at: float = float("-inf")
+    look_took: float = 0.0
+    # So many looks in a row had no time to look for every line.
+    too_short: int = 0
+    later: asyncio.Task[None] | None = None
+    # It goes on by itself after a limit. If that is still used up, it waits once more.
+    waits_again: bool = False
+    # The checks that run, whether a person stopped the last ones, and whether they run after the next run in any case.
+    checking: Checking | None = None
+    checks_were_stopped: bool = False
+    checks_follow: bool = False
+    landing: WorkLanding | None = None
+    saving: asyncio.Lock = field(default_factory=asyncio.Lock)
+    told: Work | None = None
+    is_telling: bool = False
+
+
+class WorkKeeper:
+    def __init__(self, agent: AgentRunner, engine: Engine, projects: Projects) -> None:
+        self._agent = agent
+        self._db = agent.db
+        self._engine = engine
+        self._chosen = projects
+        self._records: dict[str, WorkRecord] = {}
+        self._lives: dict[str, Live] = {}
+        # Files that a session named itself, so that nobody else's command gets them.
+        self._claims: dict[tuple[str, str], tuple[str, float]] = {}
+        self._projects: dict[str, asyncio.Lock] = {}
+        self._looks = asyncio.Semaphore(_SIDE_BY_SIDE)
+        self._work: set[asyncio.Task[Any]] = set()
+        self._watched: list[str] = []
+        self._comparing: set[str] = set()
+        self._watch_later: asyncio.Task[None] | None = None
+        self.checker = WorkChecker(agent, engine, projects, self)
+        self.clashes = WorkClashes(agent, engine, self)
+        self.lander = WorkLander(agent, projects, self)
+        self.projects = WorkProjects(agent, engine, projects, self)
+        self.requests = WorkRequests(agent, self)
+        engine.on_change = self._changed
+        agent.keeper = self
+        agent.broadcaster.on_event = self.hear
+
+    # What the apps get
+
+    def work_for(self, session: SessionSummary) -> Work:
+        """From what is known already, so it is quick for any number of sessions."""
+        record = self._records.get(session.id)
+        live = self.live(session.id)
+        live.title = session.title
+        asks, line, may_always = next(
+            (entry for entry in live.asking.values() if self._is_open(entry[0])), (None, "", False)
+        )
+        project = self._chosen.of(record.project if record is not None and record.project else "")
+        now = Now(
+            has_engine=self._engine.is_there, is_looking=live.is_looking, unseen=len(live.unseen), detail=live.detail,
+            step=next((step for step, _ in reversed(live.steps.values())), None),
+            asks=asks, asks_line=line, may_always=may_always and session.agent_mode not in ("ask", "plan"),
+            checks=project.checks, checking=live.checking, checks_were_stopped=live.checks_were_stopped,
+            landing=live.landing, lands_by_request=project.lands_by == "pull_request",
+            others=self.clashes.others_of(record) if record is not None else [],
+            helpers=self._helpers(session) if record is not None and record.limit is not None else [],
+        )  # fmt: skip
+        return work_of(session, record, now)
+
+    def with_work(self, session: SessionSummary) -> SessionSummary:
+        """For someone who looks at it now."""
+        if self.live(session.id).is_stale:
+            self._look_later(session.id)
+        return session.model_copy(update={"work": self.work_for(session)})
+
+    def is_own(self, session: SessionSummary, path: str) -> bool | None:
+        """Whether the session itself changed a file. `None` when nobody took notes."""
+        if session.is_in_copy:
+            return True
+        record = self._records.get(session.id)
+        if record is None or record.root is None:
+            return None
+        return _below(record.root, session.workspace_path, path) in record.touched
+
+    def own_files(self, session_id: str) -> list[str]:
+        """The files it changed itself, as seen from the root of the repository."""
+        record = self._records.get(session_id)
+        return list(record.touched) if record is not None else []
+
+    def record_of(self, session_id: str) -> WorkRecord | None:
+        return self._records.get(session_id)
+
+    def facts_of(self, session_id: str) -> Facts | None:
+        record = self._records.get(session_id)
+        return record.facts if record is not None else None
+
+    @property
+    def records(self) -> dict[str, WorkRecord]:
+        return self._records
+
+    def records_in(self, project: str) -> dict[str, WorkRecord]:
+        return {id: record for id, record in self._records.items() if record.project == project}
+
+    def project_of(self, session: SessionSummary) -> str:
+        """The main folder of its repository, or its own folder where there is no Git."""
+        record = self._records.get(session.id)
+        return (record.project if record else None) or os.path.realpath(session.copy_of or session.workspace_path)
+
+    # What a person says about it
+
+    async def seen(self, session_id: str) -> None:
+        record = self._records.get(session_id)
+        if record is not None and not record.seen:
+            record.seen = True
+            await self.save(session_id)
+            self.tell(session_id)
+
+    async def look(self, session_id: str) -> Facts | None:
+        """Right now, for someone who has just done something with the folder, or is about to. `None`
+        when nobody can say how it is."""
+        record = self._records.get(session_id)
+        if record is None or not self._engine.is_there or not _has_work(record):
+            return None
+        return await self._look_now(session_id)
+
+    def look_soon(self, session_id: str) -> None:
+        self._look_later(session_id)
+
+    def is_always_allowed(self, session: SessionSummary, command: str) -> bool:
+        return command in self._chosen.of(self.project_of(session)).always_allowed
+
+    async def always_allow(self, session_id: str, command: str) -> None:
+        """Exactly this command, in every session of the project. Those that ask about it now hear it too."""
+        session = await self._db.get_session(session_id)
+        if session is None:
+            return
+        project = self.project_of(session)
+        allowed = self._chosen.of(project).always_allowed
+        if command not in allowed:
+            await self._chosen.change(project, always_allowed=[*allowed, command])
+        for approval_id, other_id in await self._db.approvals_for_command(command):
+            other = await self._db.get_session(other_id)
+            if other is not None and self.project_of(other) == project:
+                await self._agent.resolve_approval(approval_id, "approve", expected_session_id=other_id)
+
+    async def wait_for_limit(self, session_id: str, waits: bool) -> None:
+        record = self._records.get(session_id)
+        if record is None or record.limit is None or (waits and record.limit.until is None):
+            return
+        record.limit = record.limit.model_copy(update={"goes_on": waits, "is_again": False})
+        await self.save(session_id)
+        self.tell(session_id)
+
+    def waiting_for_limits(self) -> list[tuple[str, str]]:
+        """The sessions that go on by themselves, with the time."""
+        found = []
+        for id, record in self._records.items():
+            if record.limit is not None and record.limit.goes_on and record.limit.until:
+                found.append((id, record.limit.until))
+        return found
+
+    async def goes_on_by_itself(self, session_id: str) -> None:
+        """The time has come. Whatever happens next, it is not tried twice for the same time."""
+        record = self._records[session_id]
+        assert record.limit is not None
+        self.live(session_id).waits_again = not record.limit.is_again
+        record.limit = record.limit.model_copy(update={"goes_on": False})
+        await self.save(session_id)
+
+    def _is_open(self, asks: WorkAsks) -> bool:
+        waiters = self._agent.approvals if asks.kind == "approval" else self._agent.questions
+        return waiters.has_live_waiter(asks.id)[0]
+
+    def _helpers(self, session: SessionSummary) -> list[tuple[str, str, float | None]]:
+        """Who could go on when a limit is used up, the one with the most left first."""
+        found = []
+        for info in self._agent.agents.infos():
+            left = 1 - max((usage.used for usage in info.usage), default=0) if info.usage else None
+            if info.id != session.agent_id and info.state == "ready" and (left is None or left > 0.02):
+                found.append((info.id, info.name, left))
+        return sorted(found, key=lambda helper: -(helper[2] if helper[2] is not None else 0.5))
+
+    # The beginning and the end
+
+    async def start(self) -> None:
+        self._records = {id: WorkRecord.model_validate_json(data) for id, data in (await self._db.load_work()).items()}
+        for session in await self._db.list_sessions():
+            self.live(session.id).title = session.title
+        for id, record in self._records.items():
+            live = self.live(id)
+            live.folder = record.folder
+            if record.landing_pending:
+                record.seen = False
+            # Anything can have happened while the helper was not running.
+            live.is_stale = _is_open_work(record)
+        self._watch()
+        self.requests.begin()
+
+    async def close(self) -> None:
+        for task in list(self._work):
+            task.cancel()
+        await asyncio.gather(*self._work, return_exceptions=True)
+        await self._engine.close()
+
+    async def created(self, session: SessionSummary) -> None:
+        """A copy belongs to the branch that it was made from."""
+        project = await project_of(session.copy_of or session.workspace_path)
+        record = WorkRecord(folder=session.workspace_path, is_copy=session.is_in_copy, project=project)
+        if session.copy_of and record.is_copy:
+            record.target = await current_branch(session.copy_of)
+        self._records[session.id] = record
+        live = self.live(session.id)
+        live.folder, live.title = record.folder, session.title
+        await self.save(session.id)
+
+    async def has_no_copy(self, session_id: str, original: str, *, in_trash: bool = False) -> None:
+        """Its copy was taken away, since its work is in main. What is known about that stays."""
+        record = self._records[session_id]
+        self.live(session_id).folder = record.folder = original
+        record.is_copy, record.root, record.touched, record.in_trash = False, record.project, [], in_trash
+        if record.facts is not None:
+            record.facts = record.facts.model_copy(update={"is_own_folder": False})
+        await self.save(session_id)
+        self._watch()
+        self.tell(session_id)
+
+    def forget(self, session_id: str) -> None:
+        self.lander.drop(session_id)
+        self.checker.drop(session_id)
+        record = self._records.pop(session_id, None)
+        self._lives.pop(session_id, None)
+        self._watch()
+        if record is not None and record.project:
+            self.clashes.compare_later(record.project)
+
+    async def before_message(self, session: SessionSummary, *, begins_run: bool) -> None:
+        """Before an agent hears a message. Notes how the folder is, so that what it changes can be
+        told from what others did before."""
+        live = self.live(session.id)
+        record = self._records.get(session.id)
+        if record is None or record.folder != session.workspace_path:
+            await self.created(session)
+            record = self._records[session.id]
+        if begins_run:
+            live.run.clear()
+            self.checker.drop(session.id)
+            # Whoever writes has read what was there.
+            record.seen, record.run_files, record.limit, record.not_landed = True, 0, None, None
+            record.landing_pending = False
+            if live.is_stale and record.facts is not None:
+                await self._look_now(session.id, limit=_MOST_WAIT)
+        elif live.steps:
+            return  # What the step under way changes is still to be told from what was before it.
+        found = await self._touched(live)
+        if found is None or not found["is_repo"]:
+            record.root = os.path.realpath(record.folder)
+        else:
+            record.root = found["root"]
+            has_work = record.facts is not None and record.facts.files > 0 and not record.is_in_main
+            if begins_run and not has_work and (record.facts is not None or not record.touched):
+                # The work before this is settled. What comes now is a new piece, and starts here.
+                record.start, record.touched, record.facts = found.get("tip") or "", [], None
+                record.others, record.sorted_out, record.request = [], [], None
+        await self.save(session.id)
+
+    async def noted(self, session_id: str, can_go_back: bool) -> None:
+        """Whether the files can be put back to how they were before the last message."""
+        record = self._records.get(session_id)
+        if record is not None and record.can_go_back != can_go_back:
+            record.can_go_back = can_go_back
+            await self.save(session_id)
+
+    # What happens in a session
+
+    def hear(self, session_id: str, event: dict[str, Any]) -> None:
+        """Every event on its way to the apps. This has to be quick."""
+        match event.get("type"):
+            case "status":
+                live = self.live(session_id)
+                live.detail = event.get("detail") or None
+                if event.get("state") == "idle":
+                    live.detail = None
+                    if "last_run" in event:
+                        self._ended(session_id, event["last_run"])
+            case "tool_call_started" | "tool_call_updated":
+                self._note_step(session_id, event["tool_call"])
+            case "approval_required":
+                self.in_background(self._note_approval(session_id, ApprovalRequest(**event["approval"])))
+            case "question_required":
+                question = event["question"]
+                asks = WorkAsks(kind="question", id=question["id"])
+                self.live(session_id).asking[asks.id] = (asks, question_of(question["question"]), False)
+                self.is_news(session_id)
+            case "approval_cancelled" | "question_cancelled":
+                self.live(session_id).asking.pop(event.get("approval_id") or event.get("question_id") or "", None)
+            case "plan_updated" | "message_created":
+                pass
+            case _:
+                return
+        self.tell(session_id)
+
+    async def _note_approval(self, session_id: str, approval: ApprovalRequest) -> None:
+        live = self.live(session_id)
+        asks = WorkAsks(kind="approval", id=approval.id)
+        line = await asyncio.to_thread(stake_of, approval, live.folder or "/")
+        live.asking[asks.id] = (asks, line, approval.tool_name == "run_command" and bool(approval.command))
+        self.is_news(session_id)
+        self.tell(session_id)
+
+    def _note_step(self, session_id: str, told: dict[str, Any]) -> None:
+        live = self.live(session_id)
+        tool = ToolCallItem(**{key: told[key] for key in ("id", "name", "arguments_json", "status")})
+        if tool.status == "running":
+            # The time counts from when it really began, which is after a yes.
+            began = live.steps[tool.id][1] if tool.id in live.steps else time.time()
+            live.steps[tool.id] = (tool, began)
+            return
+        for id, (asks, _, _) in list(live.asking.items()):
+            if not self._is_open(asks):
+                del live.asking[id]
+        ran = live.steps.pop(tool.id, None)
+        if ran is None or tool.status in ("pending_approval", "waiting_answer") or tool.name in _ONLY_LOOKS:
+            return
+        if tool.name in _CHANGES:
+            if tool.status == "completed":
+                args = given(tool.arguments_json)
+                self._own(session_id, [str(path) for path in (args.get("path"), *(args.get("others") or [])) if path])
+            return
+        task = self.in_background(self._after_command(session_id, ran[1], time.time()))
+        live.commands.add(task)
+        task.add_done_callback(live.commands.discard)
+
+    def _own(self, session_id: str, paths: list[str]) -> None:
+        """Files that it changed by name, as its tools wrote them."""
+        record = self._records.get(session_id)
+        if record is None or record.root is None:
+            return
+        found = [path for path in (_below(record.root, record.folder, path) for path in paths) if path]
+        for path in found:
+            self._claims[(record.root, path)] = (session_id, time.time())
+        self._add(session_id, found)
+
+    def _add(self, session_id: str, paths: list[str]) -> None:
+        record, live = self._records[session_id], self.live(session_id)
+        new = [path for path in paths if path not in record.touched]
+        record.touched += new
+        live.run.update(paths)
+        live.unseen.update(new)
+        if paths:
+            if new:
+                self.in_background(self.save(session_id))
+                self._watch()
+            self._look_later(session_id)
+            self.tell(session_id)
+
+    async def _after_command(self, session_id: str, began: float, ended: float) -> None:
+        """A command does not say what it changed. So everything counts that changed while it ran."""
+        record, live = self._records.get(session_id), self.live(session_id)
+        if record is None or record.root is None:
+            return
+        found = await self._touched(live, since=began - _BEFORE, until=ended + _AFTER)
+        if found is None or not found["is_repo"]:
+            return
+        paths = []
+        for path in [*found["files"], *found["committed"]]:
+            owner, at = self._claims.get((record.root, path), (session_id, 0.0))
+            if owner == session_id or at < began:
+                paths.append(path)
+        self._add(session_id, paths)
+
+    async def _touched(self, live: Live, **time: float) -> dict[str, Any] | None:
+        """What changed in the folder, and how it is now for the next time. `None` when nobody can say."""
+        if not self._engine.is_there or not live.folder:
+            return None
+        gone, start = live.gone, {"from": live.tip} if live.tip else {}
+        try:
+            found = await self._engine.ask("touched", path=live.folder, limit=_MOST_WAIT, **time, **start)
+        except EngineProblem as exc:
+            logger.info("What changed in the folder is not known: %s", exc)
+            return None
+        if found["is_repo"]:
+            live.tip, live.gone = found.get("tip"), set(found["gone"])
+            found["files"] = [path for path in found["files"] if path not in gone]
+        return found
+
+    def _ended(self, session_id: str, told: dict[str, Any] | None) -> None:
+        live, record = self.live(session_id), self._records.get(session_id)
+        now = time.time()
+        for tool, began in list(live.steps.values()):
+            # Stopped in the middle, a command has still changed what it has changed.
+            if tool.name not in _ONLY_LOOKS and tool.name not in _CHANGES:
+                task = self.in_background(self._after_command(session_id, began, now))
+                live.commands.add(task)
+                task.add_done_callback(live.commands.discard)
+        live.steps.clear()
+        live.asking.clear()
+        if record is None or told is None:
+            return
+        live.is_looking = self._engine.is_there and (record.is_copy or bool(record.touched))
+        record.run_files = len(live.run)
+        self.checker.drop(session_id)
+        if told["outcome"] == "completed" and (live.run or live.commands):
+            # Set at once, so that it does not look finished for a moment before they run.
+            live.checking = self.checker.after_run(session_id, record.project)
+        self.is_news(session_id)
+        self.in_background(self._settle(session_id, LastRun(**told)))
+
+    async def _settle(self, session_id: str, run: LastRun) -> None:
+        """After the end of a run, once it is known what its last commands did."""
+        live, record = self.live(session_id), self._records[session_id]
+        if live.commands:
+            await asyncio.wait(live.commands, timeout=10)
+        record.run_files = len(live.run)
+        if run.outcome == "completed":
+            await self.clashes.conclude(session_id)
+        waits_again, live.waits_again = live.waits_again, False
+        if run.outcome == "error" and (session := await self._db.get_session(session_id)):
+            record.limit = self._limit(session, run)
+            if record.limit is not None and record.limit.until and waits_again:
+                record.limit = record.limit.model_copy(update={"goes_on": True, "is_again": True})
+        await self.save(session_id)
+        if (checking := live.checking) is None:
+            self._look(session_id)
+        else:
+            if record.run_files:
+                await self._look_now(session_id)
+                await self.checker.go_on(session_id, checking)
+            elif live.checking is checking:
+                live.checking = None
+                self._look(session_id)
+        self.tell(session_id)
+
+    def _limit(self, session: SessionSummary, run: LastRun) -> Limit | None:
+        info = next((info for info in self._agent.agents.infos() if info.id == session.agent_id), None)
+        if info is None:
+            return None
+        usage = [(entry.used, entry.resets_at) for entry in info.usage]
+        return limit_of(run.detail, info.id, AGENT_NAMES.get(info.id, info.name), usage)
+
+    # Asking the engine
+
+    def _look_later(self, session_id: str) -> None:
+        """Soon, but not more often than makes sense."""
+        live = self.live(session_id)
+        if live.later is not None and not live.later.done():
+            return
+
+        async def later() -> None:
+            pause = _PAUSE_WHILE_WORKING if self._agent.is_running(session_id) else _PAUSE
+            due = live.looked_at + max(pause, live.look_took * _PAUSE_TIMES)
+            await asyncio.sleep(max(0.0, due - time.monotonic()))
+            live.later = None
+            self._look(session_id)
+
+        live.later = self.in_background(later())
+
+    def _look(self, session_id: str) -> None:
+        record, live = self._records.get(session_id), self.live(session_id)
+        if record is None or not self._engine.is_there or not _has_work(record):
+            live.is_looking = False
+            return
+        live.is_looking = live.is_looking or record.facts is None
+        self.in_background(self._look_now(session_id))
+
+    async def _look_now(self, session_id: str, limit: float = 60) -> Facts | None:
+        live, record = self.live(session_id), self._records[session_id]
+        async with self.turn(record.project or record.folder):
+            began, seen = time.monotonic(), set(live.unseen)
+            live.is_stale = False
+            asked: dict[str, Any] = {"path": record.folder, "target": record.target, "from": record.start}
+            if not record.is_copy:
+                asked["files"] = list(record.touched)
+            if live.too_short and limit > _MOST_WAIT:
+                asked["seconds"], limit = _LONG_LOOK, _LONG_LOOK * 1.5
+            try:
+                answer = await self._engine.ask("facts", limit=limit, **asked)
+                facts = _facts_in(answer)
+                if facts.is_repo and not facts.is_on_target:
+                    facts.takes_requests = await takes_pull_requests(record.folder)
+                if left := await with_marks(record.root or record.folder, record.sorted_out):
+                    facts.clash = sorted({*left, *(facts.clash or [])})
+            except EngineProblem as exc:
+                logger.info("The folder of %s was not looked at: %s", session_id, exc)
+                answer, facts, live.is_stale = {}, None, True
+            live.looked_at, live.look_took = time.monotonic(), time.monotonic() - began
+            live.is_looking = False
+        if self._records.get(session_id) is not record:
+            return None  # It was deleted, or works elsewhere now.
+        if facts is not None:
+            live.too_short = 0 if facts.landed.is_complete else live.too_short + 1
+            live.is_stale = live.is_stale or not facts.landed.is_complete
+            if 0 < live.too_short <= _LONG_LOOKS:
+                self._look_later(session_id)
+            live.unseen -= seen
+            _remember_proof(record, facts)
+            if facts.is_in_main and live.landing is None:
+                # The helper ended after the merge and before it could say so.
+                record.landing_pending = False
+            before, record.facts = record.facts, facts
+            record.project = answer.get("project") or record.project
+            if before is not None and record.request is not None:
+                # Another branch has a request of its own, and what was merged or closed was about just that commit.
+                is_over = record.request.state != "open" and before.tip != facts.tip
+                record.request = None if is_over or before.branch != facts.branch else record.request
+            if _needs_a_person(facts) and not _needs_a_person(before):
+                self.is_news(session_id)
+            if facts != before:
+                await self.save(session_id)
+                self._watch()
+                if record.project:
+                    self.clashes.compare_later(record.project)
+            self.requests.begin()
+        self.tell(session_id)
+        return facts
+
+    @asynccontextmanager
+    async def turn(self, project: str) -> AsyncIterator[None]:
+        """One question at a time for each project, so that a large one never keeps the Mac busy."""
+        async with self._projects.setdefault(project, asyncio.Lock()), self._looks:
+            yield
+
+    def _changed(self, folder: str) -> None:
+        """The engine says that files or branches in a folder changed."""
+        others = []
+        for id, record in self._records.items():
+            if not _has_work(record):
+                continue
+            if folder == record.folder:
+                self._is_stale(id)
+            elif folder == record.project and record.facts is not None:
+                others.append(id)
+        if others and folder not in self._comparing:
+            self._comparing.add(folder)
+            self.in_background(self._look_if_main_moved(folder, others))
+
+    def _is_stale(self, session_id: str) -> None:
+        self.live(session_id).is_stale = True
+        if self._agent.broadcaster.has_listeners(session_id):
+            self._look_later(session_id)
+
+    async def _look_if_main_moved(self, project: str, session_ids: list[str]) -> None:
+        """Files that change in the main folder mean nothing for the copies. New commits there do."""
+        await asyncio.sleep(_PAUSE)
+        self._comparing.discard(project)
+        tips: dict[str, str | None] = {}
+        for id in session_ids:
+            facts = self._records[id].facts if id in self._records else None
+            if facts is None or facts.target is None:
+                continue
+            if facts.target not in tips:
+                tips[facts.target] = await tip_of(project, facts.target)
+            if tips[facts.target] != facts.target_tip:
+                self._is_stale(id)
+
+    def _watch(self) -> None:
+        if self._watch_later is None or self._watch_later.done():
+            self._watch_later = self.in_background(self._watch_now())
+
+    async def _watch_now(self) -> None:
+        await asyncio.sleep(_PAUSE)
+        self._watch_later = None
+        folders: set[str] = set()
+        for record in self._records.values():
+            if _is_open_work(record):
+                folders.update(filter(None, (record.folder, record.project)))
+        if not self._engine.is_there or sorted(folders) == self._watched:
+            return
+        new, self._watched = folders - set(self._watched), sorted(folders)
+        try:
+            await self._engine.watch(self._watched)
+        except EngineProblem as exc:
+            logger.info("Nobody watches the folders: %s", exc)
+        for folder in new:
+            # Something may have happened before anyone was watching.
+            self._changed(folder)
+
+    # Telling and keeping
+
+    def tell(self, session_id: str) -> None:
+        """Sends the new state to the apps that have the session open, if it is a new one."""
+        live = self.live(session_id)
+        if live.is_telling or not self._agent.broadcaster.has_listeners(session_id):
+            return
+        live.is_telling = True
+
+        async def tell() -> None:
+            await asyncio.sleep(_TELL_AFTER)
+            live.is_telling = False
+            session = await self._db.get_session(session_id)
+            if session is None:
+                return
+            work = self.work_for(self._agent.with_status(session))
+            if live.told is None or work.model_copy(update={"order": 0}) != live.told.model_copy(update={"order": 0}):
+                live.told = work
+                await self._agent.broadcaster.broadcast(session_id, {"type": "work_updated", "work": work.model_dump()})
+
+        self.in_background(tell())
+
+    def tell_project(self, project: str) -> None:
+        """Something was chosen that holds for all of its sessions."""
+        for id, record in self._records.items():
+            if record.project == project:
+                self.tell(id)
+
+    def is_news(self, session_id: str) -> None:
+        if record := self._records.get(session_id):
+            record.seen = False
+
+    async def save(self, session_id: str) -> None:
+        # A slower earlier save must never overwrite the start or end of a landing.
+        async with self.live(session_id).saving:
+            if (record := self._records.get(session_id)) is None:
+                return
+            try:
+                await self._db.save_work(session_id, record.model_dump_json(exclude_defaults=True))
+            except sqlite3.IntegrityError:
+                pass  # It was deleted in the meantime.
+
+    def live(self, session_id: str) -> Live:
+        return self._lives.setdefault(session_id, Live())
+
+    def in_background(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task[None]:
+        async def safely() -> None:
+            try:
+                await work
+            except Exception:
+                logger.exception("Something went wrong while keeping the state of the work")
+
+        task = asyncio.create_task(safely())
+        self._work.add(task)
+        task.add_done_callback(self._work.discard)
+        # One that is stopped before it began would never be ended.
+        task.add_done_callback(lambda _: work.close())
+        return task
+
+
+def _has_work(record: WorkRecord) -> bool:
+    return record.is_copy or bool(record.touched)
+
+
+def _is_open_work(record: WorkRecord) -> bool:
+    return _has_work(record) and not record.is_in_main
+
+
+def _remember_proof(record: WorkRecord, facts: Facts) -> None:
+    """Once every line was found in main, only a merge, a revert or another history can take them out again.
+    The first two are named by the engine."""
+    if facts.is_in_main and facts.landed.is_complete:
+        record.proven = facts.tip
+    elif facts.tip and facts.tip == record.proven and facts.landed.state == "open" and facts.landed.is_complete and not facts.open_files:
+        # Main does not even have the merge any more.
+        facts.landed.state, facts.landed.missing, facts.landed.is_replaced = "lost", max(1, facts.landed.lines), True
+
+
+def _needs_a_person(facts: Facts | None) -> bool:
+    return facts is not None and (bool(facts.clash) or facts.landed.state == "lost")
+
+
+def _below(root: str, folder: str, path: str) -> str | None:
+    """A path as seen from the root of the repository, or `None` if it lies elsewhere."""
+    whole = os.path.realpath(os.path.join(folder, os.path.expanduser(path)))
+    if not whole.startswith(root.rstrip("/") + "/"):
+        return None
+    return unicodedata.normalize("NFC", whole[len(root.rstrip("/")) + 1 :])
+
+
+def _facts_in(answer: dict[str, Any]) -> Facts:
+    if not answer["is_repo"]:
+        return Facts(is_repo=False)
+    files = answer["files"]
+    plain = {
+        key: answer.get(key)
+        for key in (
+            "branch", "is_own_folder", "target", "target_tip", "tip", "tree", "base", "added", "removed", "open_files",
+            "commits", "ahead", "behind", "remote", "unpushed", "clash", "same_files",
+        )
+    }  # fmt: skip
+    return Facts(
+        **{key: value for key, value in plain.items() if value is not None},
+        files=len(files) + answer["more_files"],
+        paths=[file["path"] for file in files[:_MOST_PATHS]],
+        left_out=LeftOut(**answer["left_out"]) if answer.get("left_out") else None,
+        results=[CheckResult(**result) for result in answer.get("results") or ()],
+        landed=_landed_in(answer),
+    )
+
+
+def _landed_in(answer: dict[str, Any]) -> Landed:
+    given = answer["landed"]
+    landed = Landed(**{key: value for key, value in given.items() if key in Landed.model_fields and value is not None})
+    if not landed.is_complete and (answer.get("ahead") or answer.get("open_files")):
+        # There was no time to look for its lines in the target, and as far as anyone knows they are not there.
+        landed.state = "open"
+    return landed

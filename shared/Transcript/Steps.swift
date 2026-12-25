@@ -365,7 +365,7 @@ struct StepRow: View {
             Button(action: onToggle) {
                 HStack(spacing: 12) {
                     if step.isRunning, isMacInReach {
-                        OrbitRing(size: markWidth, dotSize: markWidth * 0.36)
+                        TurningArc(size: markWidth, lineWidth: markWidth / 7.8)
                             .background { Circle().fill(HG.background) }
                             .accessibilityHidden(true)
                     } else {

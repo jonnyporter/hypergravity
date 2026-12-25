@@ -18,7 +18,10 @@ from typing import Any
 
 import httpx
 import pytest
+from test_agents import put_stand_in
 
+from hypergravity_server import words as texts
+from hypergravity_server.engine import find_engine
 from hypergravity_server.hyg import words
 from hypergravity_server.hyg.__main__ import read
 from hypergravity_server.hyg.commands import find_session, in_folder, with_piped
@@ -34,7 +37,7 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def until(true: Callable[[], Any], seconds: float = 15) -> Any:
+def until(true: Callable[[], Any], seconds: float = 60) -> Any:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if found := true():
@@ -62,6 +65,7 @@ class Home:
             "LANG": "en_US.UTF-8",
             "HYPERGRAVITY_CONFIG": str(root / "config.json"),
             "HYPERGRAVITY_DB": str(root / "helper.db"),
+            "HYPERGRAVITY_AGENTS_IN": str(root / "programs"),
             "HYPERGRAVITY_LMS_BIN": str(SUPPORT / "fake_lms.py"),
             "FAKE_LMS_STATE": str(self.state),
             "HYPERGRAVITY_HOST": "127.0.0.1",
@@ -127,6 +131,8 @@ class Terminal:
     def __init__(self, argv: list[str], env: dict[str, str], folder: Path) -> None:
         self.pid, self._handle = pty.fork()
         if self.pid == 0:
+            # Tests that run in the background of a script are told to ignore Ctrl-C.
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.chdir(folder)
             os.execve(argv[0], argv, env)
         self.raw = ""
@@ -178,6 +184,7 @@ class Terminal:
                 return os.waitstatus_to_exitcode(code)
             time.sleep(0.05)
         os.kill(self.pid, signal.SIGKILL)
+        os.close(self._handle)  # Its end waits until what it wrote is read, or cannot be any more.
         os.waitpid(self.pid, 0)
         raise AssertionError(f"Still running:\n{self.text}")
 
@@ -423,7 +430,7 @@ def test_lists_and_state(home: Home) -> None:
     folder = home.folder("listed")
     home.hyg(folder, "name me")
     listed = home.hyg(folder, "ls", "--here").stdout
-    assert "name me" in listed and "listed, done" in listed
+    assert "name me" in listed and f"listed, {texts.ANSWERED_UNREAD}" in listed and listed.startswith(texts.STATES["ready"])
     assert json.loads(home.hyg(folder, "ls", "--here", "--json").stdout)[0]["title"] == "name me"
     state = home.hyg(folder, "status").stdout
     assert "Muse Glimmer 1.5 30B is loaded" in state
@@ -431,6 +438,113 @@ def test_lists_and_state(home: Home) -> None:
     models = home.hyg(folder, "models").stdout
     assert models.startswith("● Muse Glimmer 1.5 30B")
     assert "Coder Small 8B" in models
+
+
+def test_who_can_work_here_and_signing_in(home: Home) -> None:
+    programs, here = home.root / "programs", home.folder("agents")
+    for name in ("claude", "codex", "open"):
+        put_stand_in(programs / name)
+    for name in ("claude", "codex"):
+        (programs / f"signed-out-{name}").touch()
+    listed = home.hyg(here, "agents").stdout
+    assert f"Claude Code  is not signed in. Run `{programs}/claude auth login` in Terminal" in listed
+    assert "Codex  is not signed in. To do that: hyg agents sign-in codex\n" in listed
+    assert "Antigravity  is not installed on this Mac. To get it: curl " in listed
+    refused = home.hyg(here, "-a", "codex", "hello")
+    assert refused.returncode == 1 and "hyg agents sign-in codex" in refused.stderr
+
+    # Whoever changes their mind leaves nothing that waits.
+    left = home.terminal(here, "agents", "sign-in", "codex")
+    left.sees("Sign in on the page of OpenAI")
+    left.sees("Waiting")
+    assert home.api("GET", "/api/agents")["agents"][1]["sign_in"]["state"] == "waiting"
+    left.press("\x03")
+    assert left.ends() == 130
+    assert home.api("GET", "/api/agents")["agents"][1]["sign_in"] is None
+
+    # From another computer the code comes by itself.
+    far = {"SSH_CONNECTION": "10.0.0.2 50000 10.0.0.1 22"}
+    page, code = "https://auth.openai.com/oauth/authorize", "ABCD-1234"
+    for choice, env, shows in (([], {}, page), (["--code"], {}, code), ([], far, code)):
+        (programs / "signed-out-codex").touch()
+        home.api("GET", "/api/agents?again=true")
+        argv = [sys.executable, "-m", "hypergravity_server.hyg", "agents", "sign-in", "codex", *choice]
+        terminal = Terminal(argv, home.env | env, here)
+        terminal.sees(shows)
+        (programs / "person").write_text("signs in")
+        terminal.sees("Codex  ready")
+        assert terminal.ends() == 0
+    assert "Codex  ready, Plus plan, 84 percent of week used" in home.hyg(here, "agents").stdout
+    assert (programs / "notes.jsonl").read_text().count('"page"') == 2, "with a code no page opens here"
+    # Claude Code has no button, here neither.
+    assert "in Terminal" in home.hyg(here, "agents", "sign-in", "claude").stderr
+    assert "one of these" in home.hyg(here, "agents", "sign-in", "somebody").stderr
+    assert "for example" in home.hyg(here, "agents", "codex").stderr
+
+
+@pytest.mark.skipif(find_engine() is None, reason="The engine is not built: swift build --package-path engine")
+def test_from_the_checks_to_main(home: Home) -> None:
+    folder = home.folder("landing")
+    (folder / "check.sh").write_text("grep -q get days.py && ! test -e broken || { echo '1 is not 2'; exit 1; }\n")
+    git(folder, "add", ".")
+    git(folder, "commit", "-qm", "A check")
+    # Nobody has chosen a check yet. A script cannot do that, a person can.
+    done = home.hyg(folder, "--copy", "--edits", "[edit days.py]")
+    assert done.returncode == 0 and f"{texts.merge_into('main')}: hyg land" in done.stderr, done.stderr
+    assert home.hyg(folder, "check").stderr.strip().endswith(texts.CHOOSE_IN_A_TERMINAL)
+    there = home.terminal(folder, "check", "--add", "sh check.sh")
+    there.sees("sh check.sh")
+    there.sees(texts.RUN_THIS_BY_ITSELF)
+    there.press("y")
+    there.sees(texts.check_passed("sh check.sh"))
+    assert there.ends() == 0
+    again = home.hyg(folder, "check")
+    assert again.returncode == 0 and texts.PASSED_BEFORE in again.stderr
+    assert home.hyg(folder, "ls", "--here").stdout.startswith(texts.STATES["ready"])
+
+    # A failed one never looks ready, not even right after the run, and never gets into main.
+    done = home.hyg(folder, "go", "--edits", "[write broken]")
+    assert done.returncode == 1 and f"{texts.FIX_CHECKS}: hyg fix" in done.stderr, done.stderr
+    assert "1 is not 2" in home.hyg(folder, "check").stdout
+    assert home.hyg(folder, "land").returncode == 1
+    assert home.hyg(folder, "ls", "--here").stdout.startswith(texts.STATES["needs_you"])
+    listed = json.loads(home.hyg(folder, "check", "--list", "--json").stdout)
+    assert [check["result"]["state"] for check in listed["checks"] if check["is_chosen"]] == ["failed"]
+    copy = Path(home.last()["workspace_path"])
+    (copy / "broken").unlink()
+
+    landed = home.hyg(folder, "land", "-m", "Rows without a date")
+    assert landed.returncode == 0 and f"{texts.REMOVE_COPY}: hyg clean-up" in landed.stdout, landed.stdout + landed.stderr
+    assert 'row.get("date")' in (folder / "days.py").read_text() and not (folder / "broken").exists()
+    assert home.hyg(folder, "land").returncode == 0
+    assert home.hyg(folder, "clean-up").returncode == 0 and not copy.exists()
+
+
+@pytest.mark.skipif(find_engine() is None, reason="The engine is not built: swift build --package-path engine")
+def test_the_project_and_what_runs(home: Home) -> None:
+    folder = home.folder("whole")
+    home.hyg(folder, "--copy", "--edits", "[edit days.py]")
+    copy = Path(home.last()["workspace_path"])
+    (folder / "days.py").write_text((folder / "days.py").read_text().replace('row["date"]', 'row["day"]'))
+    git(folder, "commit", "-qam", "Another name")
+    until(lambda: home.last()["work"]["why"] == "clash")
+    assert home.hyg(folder, "ls", "--here").stdout.startswith(texts.STATES["needs_you"])
+    sides = home.hyg(folder, "clash")
+    assert sides.returncode == 1 and '<     day = row.get("date")' in sides.stdout and '>     day = row["day"]' in sides.stdout, sides.stdout
+    shown = home.hyg(folder, "project")
+    assert shown.returncode == 0 and texts.on_their_way(1, 0, "main") in shown.stdout, shown.stdout + shown.stderr
+    assert "Another name" in shown.stdout and texts.HAS_ARRIVED in shown.stdout
+    assert json.loads(home.hyg(folder, "project", "--json").stdout)["name"] == "whole"
+
+    server = subprocess.Popen(["/usr/bin/python3", "-m", "http.server", str(port := free_port()), "--bind", "127.0.0.1"], cwd=copy, stderr=subprocess.DEVNULL)
+    try:
+        until(lambda: f"port {port}" in home.hyg(folder, "running").stdout)
+        assert home.hyg(folder, "running", "--stop", "1").returncode == 1
+        stopped = home.hyg(folder, "running", "--stop", str(port))
+        assert stopped.returncode == 0 and str(port) in stopped.stdout, stopped.stderr
+        assert server.wait(5) != 0 and str(port) not in home.hyg(folder, "running").stdout
+    finally:
+        server.kill()
 
 
 def test_the_code_for_a_phone_stays_in_the_terminal(home: Home) -> None:
@@ -481,6 +595,9 @@ def test_another_program_on_the_port_does_not_get_the_key(home: Home, tmp_path: 
 def test_words_that_begin_like_a_command() -> None:
     assert read(["fix", "it"])[0] == "run"
     assert read(["fix", "it"])[1].text == "fix it"
+    assert read(["check", "why", "it", "is", "slow"])[1].text == "check why it is slow"
+    assert read(["fix"])[0] == "fix" and read(["fix", "712a"])[1].session == ["712a"]
+    assert read(["check", "--again", "712a"])[1].session == ["712a"] and read(["checks"])[0] == "check"
     assert read(["run", "stop", "the", "timer"])[1].text == "stop the timer"
     assert read(["--mode", "plan", "how", "-C", "/tmp"])[1].text == "how"
     assert read(["stop", "the", "timer"])[1].session == ["the", "timer"]

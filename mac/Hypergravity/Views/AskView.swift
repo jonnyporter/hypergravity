@@ -89,9 +89,9 @@ struct AskView: View {
     }
 
     private func files(_ session: SessionSummary?) -> String {
-        session?.copyOf == nil
-            ? "Files it changed stay as they are."
-            : "Its own copy of the folder goes too, unless there is work in it that is nowhere else."
+        session?.isInCopy == true
+            ? "Its own copy of the folder goes too, unless there is work in it that is nowhere else."
+            : "Files it changed stay as they are."
     }
 
     @ViewBuilder

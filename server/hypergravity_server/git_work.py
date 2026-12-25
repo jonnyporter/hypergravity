@@ -7,19 +7,27 @@ Only the person starts these, from an app or from `hyg`. No model can call them.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 import shutil
-import signal
+import stat
 import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from .agents.programs import find_program, search_path
 from .config import get_db_path
+from .git_run import GitProblem, in_words
+from .git_run import ask as _ask
+from .git_run import do as _do
+from .git_run import run as _run
+from .git_run import with_store
 
 # Files that are nobody's business, unless the person has committed them before.
 _LOOKS_SECRET = re.compile(
@@ -27,15 +35,47 @@ _LOOKS_SECRET = re.compile(
     r"|\.netrc|\.npmrc|\.pypirc|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$",
     re.IGNORECASE,
 )
+
+
+def looks_secret(path: str) -> bool:
+    return _LOOKS_SECRET.search(path) is not None
+
+
 _SNAPSHOTS = "refs/hypergravity"
 _BRANCHES = "hyg"
 _LEFT_OUT = "Too large, left out: "
 _LARGEST_IN_SNAPSHOT = 20 * 1024 * 1024
+# A file that is only in the cloud. Reading it would load it.
+_IS_ELSEWHERE = 0x40000000
 _restoring = asyncio.Lock()
+# How large a folder without Git may be, and what is not kept of it.
+_MOST_KEPT_FILES, _MOST_KEPT_BYTES = 20_000, 500 * 1024 * 1024
 
-
-class GitProblem(RuntimeError):
-    """Something did not work, said in words for the person."""
+# What tools fill, and fill again when it is needed: packages, builds and caches. This is the one list of
+# it. It is not kept for the way back, and it is deleted with a copy that is taken away.
+_MADE_AGAIN = {
+    ".build", ".cache", ".dart_tool", ".gradle", ".mypy_cache", ".next", ".nox", ".nuxt", ".parcel-cache", ".pytest_cache",
+    ".ruff_cache", ".svelte-kit", ".swiftpm", ".tox", ".turbo", ".venv", "DerivedData", "Pods", "__pycache__", "node_modules", "venv",
+}  # fmt: skip
+# Other things have these names too, so a file next to the folder has to say which tool fills it.
+_BUILT_FROM = {
+    "build": ("CMakeLists.txt", "build.gradle", "build.gradle.kts", "package.json", "pubspec.yaml", "pyproject.toml", "setup.py"),
+    "dist": ("package.json", "pyproject.toml", "setup.py"),
+    "out": ("package.json",),
+    "target": ("Cargo.toml", "pom.xml"),
+}
+_FILES_MADE_AGAIN = re.compile(r"(\.DS_Store|\.coverage|\.eslintcache|.*\.(pyc|tsbuildinfo))")
+_NOT_KEPT = _MADE_AGAIN | {".DS_Store", ".hypergravity"}
+# So much is compared with the project before a copy is taken away. With more in it, it goes to the Trash.
+_MOST_COMPARED_FILES, _MOST_COMPARED_BYTES = 2_000, 16 * 1024 * 1024
+_TRASH = "/usr/bin/trash"
+# The same for macOS 14, which does not have that program.
+_TRASH_BEFORE = """
+ObjC.import("Foundation")
+function run(paths) {
+    if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(paths[0]), null, null)) throw "It stays"
+}
+"""
 
 
 class PullRequest(BaseModel):
@@ -76,83 +116,6 @@ class Restore(BaseModel):
     files: list[RestoredFile] = Field(default_factory=list)
 
 
-async def _run(
-    argv: list[str],
-    folder: str | Path,
-    *,
-    limit: float = 30,
-    given: str | None = None,
-    env: dict[str, str] | None = None,
-) -> tuple[int, str, str]:
-    if argv[0] == "git":
-        # That setting names a program, and what is in a folder must not start one by itself.
-        argv = ["git", "-c", "core.fsmonitor=false", *argv[1:]]
-    process = await asyncio.create_subprocess_exec(
-        *argv,
-        cwd=str(folder),
-        env={
-            **os.environ,
-            # The person's own PATH, for hooks, for signing and for how git signs in.
-            "PATH": await search_path(),
-            "GIT_TERMINAL_PROMPT": "0",
-            "GH_PROMPT_DISABLED": "1",
-            "GIT_OPTIONAL_LOCKS": "0",
-            **(env or {}),
-        },
-        stdin=asyncio.subprocess.PIPE if given is not None else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-    )
-    try:
-        out, err = await asyncio.wait_for(
-            process.communicate(given.encode() if given is not None else None), limit
-        )
-    except BaseException as exc:
-        # Asked to end, git takes its lock files away. Killed, it leaves them behind.
-        for how, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
-            try:
-                os.killpg(process.pid, how)
-            except OSError:
-                pass
-            try:
-                await asyncio.wait_for(process.wait(), patience)
-                break
-            except TimeoutError:
-                continue
-        if isinstance(exc, TimeoutError):
-            raise GitProblem(f"{argv[0]} took longer than {limit:.0f} seconds.") from exc
-        raise
-    return process.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
-
-
-async def _ask(folder: str | Path, *args: str, **more: Any) -> str | None:
-    """What git answers, or `None` if it has no answer."""
-    code, out, _ = await _run(["git", *args], folder, **more)
-    return out.strip() if code == 0 else None
-
-
-async def _do(folder: str | Path, *args: str, **more: Any) -> str:
-    code, out, err = await _run(["git", *args], folder, **more)
-    if code != 0:
-        raise GitProblem(_in_words(err or out))
-    return out.strip()
-
-
-def _in_words(text: str) -> str:
-    """The lines that say what was wrong, without the hints around them."""
-    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
-    low = text.lower()
-    if "could not read username" in low or "permission denied (publickey" in low or "authentication failed" in low:
-        return "Git could not sign in to the server. Try git push once in Terminal, then it knows how."
-    if "[rejected]" in low or "non-fast-forward" in low:
-        return "Someone else has pushed to this branch meanwhile. Pull their commits first."
-    if "please tell me who you are" in low:
-        return "Git does not know your name yet. Set it in Terminal with git config --global user.name and user.email."
-    kept = [line for line in lines if not line.startswith("hint:")]
-    return " ".join(kept[-4:])[:600] or "Git did not say what was wrong."
-
-
 def _plain_remote(url: str | None) -> str | None:
     if not url:
         return None
@@ -178,6 +141,35 @@ async def _main_branch(folder: str | Path) -> str | None:
         if await _ask(folder, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}") is not None:
             return name
     return None
+
+
+async def current_branch(folder: str | Path) -> str | None:
+    return await _ask(folder, "symbolic-ref", "--short", "HEAD")
+
+
+async def project_of(folder: str) -> str:
+    """The main folder of the repository, which all of its copies share. Without Git the folder itself."""
+    found = await _ask(folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel")
+    if found is None:
+        return os.path.realpath(folder)
+    own, common, root = found.split("\n")
+    if own == common:
+        return os.path.realpath(root)
+    return os.path.realpath(Path(common).parent if Path(common).name == ".git" else common)
+
+
+async def tip_of(folder: str | Path, branch: str) -> str | None:
+    return await _ask(folder, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}")
+
+
+async def takes_pull_requests(folder: str | Path) -> bool:
+    """Whether the repository is on GitHub, and there is a program that can make one."""
+    server = await _remote_of(folder, await current_branch(folder))
+    return await _is_on_github(_plain_remote(await _ask(folder, "remote", "get-url", server or "origin")))
+
+
+async def _is_on_github(remote: str | None) -> bool:
+    return (remote or "").startswith("github.com/") and bool(find_program("gh", await search_path()))
 
 
 async def _count(folder: str | Path, commits: str) -> int:
@@ -222,8 +214,7 @@ async def state_of(
     if copy_of and (there := await _ask(copy_of, "rev-parse", "--verify", "HEAD")):
         state.original_branch = await _ask(copy_of, "symbolic-ref", "--short", "HEAD")
         state.ahead_of_original = await _count(folder, f"{there}..HEAD")
-    on_github = (state.remote or "").startswith("github.com/")
-    if on_github and find_program("gh", await search_path()):
+    if await _is_on_github(state.remote):
         state.can_open_pull_request = branch is not None and branch != main
         if with_pull_request and state.can_open_pull_request:
             state.pull_request = await _pull_request(folder)
@@ -243,26 +234,40 @@ async def _pull_request(folder: str) -> PullRequest | None:
 # Committing and sending
 
 
-async def commit(folder: str, message: str) -> str:
-    """Commits everything that has changed in the folder, and gives back the short name of it."""
+class NothingToCommit(GitProblem):
+    def __init__(self) -> None:
+        super().__init__("There is nothing to commit.")
+
+
+class LooksSecret(GitProblem):
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"Nothing was committed, because {path} looks as if it holds secrets. "
+            "Add it to .gitignore, or commit it yourself in Terminal."
+        )
+        self.path = path
+
+
+async def commit(folder: str, message: str, *, only: list[str] | None = None) -> str:
+    """Commits everything that has changed in the folder, and gives back the short name of it.
+    With `only`, just these files, as seen from the root. Everything else stays as it is."""
     message = message.strip()
     if not message:
         raise GitProblem("Write a line about what has changed.")
     if await _ask(folder, "symbolic-ref", "--quiet", "HEAD") is None:
         raise GitProblem("This folder is on no branch, so the commit would get lost. Make a branch first.")
+    await check_repositories(folder, only)
+    if only is not None:
+        return await _commit_only(folder, message, only)
     new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
     # Added by hand before, but in no commit yet.
     new += await _ask(
         folder, "diff", "--cached", "--name-only", "--diff-filter=A", "--relative", "-z", "--", "."
     ) or ""
-    if secret := [path for path in new.split("\0") if _LOOKS_SECRET.search(path)]:
-        raise GitProblem(
-            f"Nothing was committed, because {secret[0]} looks as if it holds secrets. "
-            "Add it to .gitignore, or commit it yourself in Terminal."
-        )
+    refuse_secrets(new.split("\0"))
     await _do(folder, "add", "--all", "--", ".")
     if await _ask(folder, "diff", "--cached", "--quiet", "--", ".") is not None:
-        raise GitProblem("There is nothing to commit.")
+        raise NothingToCommit
     # In a part of a repository, what waits for a commit elsewhere in it stays out of this one.
     only = ["--", "."] if await _ask(folder, "rev-parse", "--show-prefix") else []
     # Hooks may run tests and formatters.
@@ -270,16 +275,63 @@ async def commit(folder: str, message: str) -> str:
     return await _do(folder, "rev-parse", "--short", "HEAD")
 
 
-async def push(folder: str) -> str:
-    """Never by force. Gives back where it went."""
-    state = await state_of(folder)
-    if not state.is_repo or state.branch is None:
+def refuse_secrets(new: list[str]) -> None:
+    if secret := [path for path in new if looks_secret(path)]:
+        raise LooksSecret(secret[0])
+
+
+async def check_repositories(folder: str, only: list[str] | None = None) -> None:
+    """Git adds just a commit number for another repository, even if files there are open."""
+    told = await _do(
+        folder, "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"
+    )
+    for entry in told.split("\0"):
+        if entry.startswith("? ") and entry.endswith("/"):
+            path = entry[2:-1]
+        elif entry.startswith("1 ") and entry.split(" ", 3)[2].startswith("S"):
+            path = entry.split(" ", 8)[-1]
+        else:
+            continue
+        if only is None or any(file == path or file.startswith(path + "/") for file in only):
+            raise GitProblem(f"{path} is a repository of its own. Save its changes there first.")
+
+
+async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
+    root = await _do(folder, "rev-parse", "--show-toplevel")
+    changed: list[str] = []
+    new: list[str] = []
+    for at in range(0, len(paths), 500):
+        told = await _do(
+            root, "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames",
+            "--", *paths[at : at + 500],
+        )  # fmt: skip
+        for entry in filter(None, told.split("\0")):
+            # A kind, then what Git knows about the file, and the path at the end.
+            path = entry[2:] if entry[0] == "?" else entry.split(" ", 10 if entry[0] == "u" else 8)[-1]
+            changed.append(path)
+            if entry[0] == "?" or entry[2] == "A":
+                new.append(path)
+    if not changed:
+        raise NothingToCommit
+    refuse_secrets(new)
+    listed = "\0".join(f":(literal){path}" for path in changed)
+    from_list = ("--pathspec-from-file=-", "--pathspec-file-nul")
+    await _do(root, "add", "--all", *from_list, given=listed)
+    await _do(root, "commit", "--only", f"--message={message}", *from_list, given=listed, limit=600)
+    return await _do(root, "rev-parse", "--short", "HEAD")
+
+
+async def push(folder: str, branch: str | None = None) -> str:
+    """Never by force. The branch the folder is on, or another one. Gives back where it went."""
+    branch = branch or await current_branch(folder)
+    if branch is None:
         raise GitProblem("There is no branch here that could be pushed.")
-    if state.remote is None:
+    server = await _remote_of(folder, branch) or "origin"
+    remote = _plain_remote(await _ask(folder, "remote", "get-url", server))
+    if remote is None:
         raise GitProblem("This repository has no server yet. Add one with git remote add origin.")
-    server = await _remote_of(folder, state.branch) or "origin"
-    await _do(folder, "push", "--set-upstream", server, f"HEAD:refs/heads/{state.branch}", limit=300)
-    return f"{state.remote}, {state.branch}"
+    await _do(folder, "push", "--set-upstream", server, f"refs/heads/{branch}:refs/heads/{branch}", limit=300)
+    return f"{remote}, {branch}"
 
 
 async def new_branch(folder: str, name: str) -> str:
@@ -308,7 +360,7 @@ async def open_pull_request(folder: str, title: str, body: str, *, draft: bool) 
     words += ["--head", state.branch or ""] + (["--draft"] if draft else [])
     code, out, err = await _run(words, folder, given=body, limit=60)
     if code != 0:
-        raise GitProblem(_in_words(err or out))
+        raise GitProblem(in_words(err or out))
     if made := await _pull_request(folder):
         return made
     url = next((w for w in out.split() if w.startswith("https://")), "")
@@ -332,9 +384,90 @@ def copies_folder() -> Path:
     return get_db_path().parent / "worktrees"
 
 
+def _same_file(here: Path, there: Path) -> bool:
+    """Never follow a link into the copy we are about to remove."""
+    if there.parent.resolve() != there.parent or here.parent.resolve() != here.parent:
+        return False
+    left, right = here.lstat(), there.lstat()
+    if left.st_mode != right.st_mode or left.st_size != right.st_size:
+        return False
+    if stat.S_ISLNK(left.st_mode):
+        return os.readlink(here) == os.readlink(there)
+    if not stat.S_ISREG(left.st_mode):
+        return False
+    with here.open("rb") as a, there.open("rb") as b:
+        while chunk := a.read(1024 * 1024):
+            if chunk != b.read(len(chunk)):
+                return False
+        return not b.read(1)
+
+
+def _is_made_again(folder: Path) -> bool:
+    if folder.name in _MADE_AGAIN or (folder / "CACHEDIR.TAG").is_file():
+        return True
+    if not any((folder.parent / file).is_file() for file in _BUILT_FROM.get(folder.name, ())):
+        return False
+    # No tool makes keys or settings, so somebody has put them there.
+    return not any(looks_secret(name) or ".local" in name for _, _, names in os.walk(folder) for name in names)
+
+
+def _only_here(root: Path, project: Path, ignored: list[str]) -> tuple[str | None, list[Path]]:
+    """The first file that no tool makes again and that the project does not have in the same form, and
+    the folders of tools. Large folders are not read, they count as such a file."""
+    found: str | None = None
+    made: list[Path] = []
+    files, size = _MOST_COMPARED_FILES, _MOST_COMPARED_BYTES
+    left = [root / path.rstrip("/") for path in sorted(ignored, reverse=True)]
+    while left:
+        place = left.pop()
+        path = place.relative_to(root)
+        if any(part in _MADE_AGAIN for part in path.parts[:-1]):
+            continue
+        try:
+            if place.is_dir() and not place.is_symlink():
+                if _is_made_again(place):
+                    made.append(place)
+                elif files > 0:
+                    left += sorted(place.iterdir(), reverse=True)
+                else:
+                    found = found or str(path)
+            elif found is None and not _FILES_MADE_AGAIN.fullmatch(place.name):
+                files, size = files - 1, size - place.lstat().st_size
+                if files < 0 or size < 0 or not _same_file(place, project / path):
+                    found = str(path)
+            else:
+                files -= 1
+        except OSError:
+            found = found or str(path)
+    return found, made
+
+
+async def holds_repositories(folder: str) -> bool:
+    """Even a clean repository inside of it can have branches and files that are nowhere else."""
+    entries = await _do(folder, "ls-files", "--stage", "-z")
+    for entry in entries.split("\0"):
+        if entry.startswith("160000 "):
+            place = Path(folder) / entry.split("\t", 1)[1]
+            if place.is_symlink() or (place.is_dir() and any(place.iterdir())):
+                return True
+    return False
+
+
+async def _to_trash(path: str) -> bool:
+    """A person can take it out again there. Tests have a folder of their own for it."""
+    if folder := os.environ.get("HYPERGRAVITY_TRASH"):
+        await asyncio.to_thread(shutil.move, path, folder)
+        return True
+    command = [_TRASH, path]
+    if not os.access(_TRASH, os.X_OK):
+        command = ["/usr/bin/osascript", "-l", "JavaScript", "-e", _TRASH_BEFORE, path]
+    code, _, _ = await _run(command, Path(path).parent, limit=120)
+    return code == 0 and not os.path.lexists(path)
+
+
 async def make_copy(folder: str, session_id: str) -> str:
     """A second working folder of the same repository, on a branch of its own. The place inside
-    it that matches `folder` comes back."""
+    it that matches `folder` comes back. It is the same place each time for a session."""
     root = await _ask(folder, "rev-parse", "--show-toplevel")
     if root is None:
         raise GitProblem("A copy of its own needs a folder under git.")
@@ -344,9 +477,10 @@ async def make_copy(folder: str, session_id: str) -> str:
     short = session_id.replace("-", "")[:6]
     place = copies_folder() / f"{Path(root).name}-{short}"
     await asyncio.to_thread(place.parent.mkdir, mode=0o700, parents=True, exist_ok=True)
-    await _do(
-        root, "worktree", "add", "--quiet", "-b", f"{_BRANCHES}/{short}", str(place), "HEAD", limit=300
-    )
+    branch, number = f"{_BRANCHES}/{short}", 2
+    while await tip_of(root, f"refs/heads/{branch}") is not None:
+        branch, number = f"{_BRANCHES}/{short}-{number}", number + 1
+    await _do(root, "worktree", "add", "--quiet", "-b", branch, str(place), "HEAD", limit=300)
     return str((place / inside).resolve())
 
 
@@ -363,7 +497,7 @@ async def bring_back(folder: str, original: str) -> str:
     if await _ask(original, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
         raise GitProblem(f"There is a merge under way in {Path(original).name}. Finish that first.")
     code, out, err = await _run(
-        ["git", "merge", "--no-edit", state.branch], original, limit=600
+        ["git", "merge", "--no-edit", "--no-overwrite-ignore", state.branch], original, limit=600
     )
     if code == 0:
         return state.original_branch
@@ -380,7 +514,7 @@ async def bring_back(folder: str, original: str) -> str:
             f"There are uncommitted changes in {Path(original).name} that this would write over. "
             "Commit them first."
         )
-    raise GitProblem(_in_words(err or out))
+    raise GitProblem(in_words(err or out))
 
 
 def is_our_copy(folder: str) -> bool:
@@ -390,8 +524,8 @@ def is_our_copy(folder: str) -> bool:
 async def name_copy(folder: str, session_id: str, title: str) -> None:
     """Gives the branch the name of the work, as long as it still has the one it began with."""
     short = session_id.replace("-", "")[:6]
-    old = f"{_BRANCHES}/{short}"
-    if not is_our_copy(folder) or await _ask(folder, "symbolic-ref", "--short", "HEAD") != old:
+    old = await current_branch(folder)
+    if not is_our_copy(folder) or old is None or not re.fullmatch(rf"{_BRANCHES}/{short}(-\d+)?", old):
         return
     if name := branch_name(" ".join(re.sub(r"[/.]", " ", title).split()[:6])):
         if await _ask(folder, "branch", "--move", old, f"{_BRANCHES}/{name}") is None:
@@ -410,31 +544,115 @@ async def why_keep_copy(folder: str) -> str | None:
     return None if alone == "0" else "it has commits that are nowhere else"
 
 
-async def remove_copy(folder: str) -> bool:
-    """Only if nothing is lost with it. The branch stays when it has commits of its own."""
-    if not is_our_copy(folder) or not Path(folder).is_dir() or await why_keep_copy(folder):
-        return False
+class Removed(BaseModel):
+    """What became of a copy."""
+
+    # A file that Git ignores was only there. So the rest of the copy is in the Trash.
+    only_there: str | None = None
+
+
+async def remove_copy(folder: str, *, has_landed: bool = False) -> Removed | None:
+    """Only if nothing is lost with it, otherwise `None`. The branch stays when it has commits of its
+    own, also when what is in them was merged in another way."""
+    if not is_our_copy(folder) or not Path(folder).is_dir():
+        return None
+    if not has_landed and await why_keep_copy(folder):
+        return None
     root = await _do(folder, "rev-parse", "--show-toplevel")
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    # Without force, so git itself refuses if something was written in the meantime.
-    if await _ask(common, "worktree", "remove", root) is None:
-        return False
+    if await holds_repositories(root):
+        return None
+    code, ignored, err = await _run(
+        ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], root
+    )
+    if code or err:
+        raise GitProblem(in_words(err))
+    only_there, made = await asyncio.to_thread(
+        _only_here, Path(root), Path(common).parent, list(filter(None, ignored.split("\0")))
+    )
+    if only_there is not None:
+        if await _ask(root, "status", "--porcelain", "--ignore-submodules=none") != "":
+            return None
+        for place in made:
+            await asyncio.to_thread(shutil.rmtree, place, ignore_errors=True)
+        if not await _to_trash(root):
+            return None
+    # Without force, so git itself refuses if something was written in the meantime. If the folder is in the
+    # Trash already, this only takes the entry out of the list of folders.
+    if await _ask(common, "worktree", "remove", root) is None and only_there is None:
+        return None
     if branch and branch.startswith(f"{_BRANCHES}/"):
         await _ask(common, "branch", "--delete", branch)
-    return True
+    return Removed(only_there=only_there)
 
 
 # The way back
 
 
+def _store_of(folder: str | Path) -> Path:
+    """Where the states of a folder without Git are kept. The folder itself stays as it is."""
+    return get_db_path().parent / "kept" / hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()[:24]
+
+
+def _can_be_kept(folder: Path) -> bool:
+    """Not more than so much is copied, and nobody looks through a whole home folder."""
+    if Path.home().resolve().is_relative_to(folder):
+        return False
+    files = size = 0
+    left = [str(folder)]
+    while left:
+        try:
+            with os.scandir(left.pop()) as found:
+                for entry in found:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name not in _NOT_KEPT and not os.path.lexists(os.path.join(entry.path, ".git")):
+                            left.append(entry.path)
+                        continue
+                    here = entry.stat(follow_symlinks=False).st_size
+                    files, size = files + 1, size + (here if here <= _LARGEST_IN_SNAPSHOT else 0)
+                    if files > _MOST_KEPT_FILES or size > _MOST_KEPT_BYTES:
+                        return False
+        except OSError:
+            continue
+    return True
+
+
+@asynccontextmanager
+async def _place_for_states(folder: str, *, make: bool = False) -> AsyncIterator[bool]:
+    """In here git finds the states of a folder: in its repository, or in a store of ours where
+    there is none. Says whether there is such a place."""
+    if await _ask(folder, "rev-parse", "--git-dir", limit=5) is not None:
+        yield True
+        return
+    store, root = _store_of(folder), Path(folder).resolve()
+    if make and not await asyncio.to_thread(_can_be_kept, root):
+        yield False
+        return
+    if make and not (store / "HEAD").exists():
+        store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        await _do(store.parent, "init", "-q", "--bare", store.name)
+        await _do(store.parent, f"--git-dir={store}", "config", "core.looseCompression", "0")
+        (store / "info").mkdir(exist_ok=True)
+        (store / "info" / "exclude").write_text("".join(f"{name}\n" for name in sorted(_NOT_KEPT)))
+    if not (store / "HEAD").exists():
+        yield False
+        return
+    with with_store(store, root):
+        yield True
+
+
 async def take_snapshot(folder: str, session_id: str, name: str) -> str | None:
     """Notes how all files are now, without touching the files, the index or any branch. The
-    commit that holds them comes back, or `None` without git."""
-    git_folder = await _ask(folder, "rev-parse", "--path-format=absolute", "--git-dir", limit=5)
-    if git_folder is None:
-        return None
-    left_out = await _too_large(folder)
+    commit that holds them comes back, or `None` where that is not possible."""
+    async with _place_for_states(folder, make=True) as is_possible:
+        return await _take_snapshot(folder, session_id, name) if is_possible else None
+
+
+async def _take_snapshot(folder: str, session_id: str, name: str) -> str:
+    git_folder = await _do(folder, "rev-parse", "--path-format=absolute", "--git-dir")
+    is_ours = os.path.realpath(git_folder) == os.path.realpath(_store_of(folder))
+    left_out = await _left_out(folder, without_secrets=is_ours)
     with tempfile.TemporaryDirectory(prefix="hypergravity-") as scratch:
         index = Path(scratch) / "index"
         # Starting from the real one, only what has changed is read again.
@@ -452,6 +670,8 @@ async def take_snapshot(folder: str, session_id: str, name: str) -> str | None:
             given="\0".join(places), env=env, limit=20,
         )  # fmt: skip
         tree = await _do(folder, "write-tree", env=env)
+        if is_ours:
+            await asyncio.to_thread(shutil.move, index, real)
         note = "Hypergravity: the files before a message"
         if left_out:
             note += f"\n\n{_LEFT_OUT}{json.dumps(left_out)}"
@@ -460,18 +680,21 @@ async def take_snapshot(folder: str, session_id: str, name: str) -> str | None:
     return kept
 
 
-async def _too_large(folder: str) -> list[str]:
-    """New files that are too large to be copied before each message, such as a model or a film."""
+async def _left_out(folder: str, *, without_secrets: bool) -> list[str]:
+    """New files that are too large to be copied before each message, such as a model or a film, and those that are
+    only in the cloud. Keys and passwords are never copied to another place."""
     new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
 
     def look() -> list[str]:
         found = []
         for path in filter(None, new.split("\0")):
             try:
-                if (Path(folder) / path).lstat().st_size > _LARGEST_IN_SNAPSHOT:
-                    found.append(path)
+                about = (Path(folder) / path).lstat()
             except OSError:
                 continue
+            is_too_large = about.st_size > _LARGEST_IN_SNAPSHOT or about.st_flags & _IS_ELSEWHERE
+            if is_too_large or (without_secrets and looks_secret(path)):
+                found.append(path)
         return found
 
     return await asyncio.to_thread(look)
@@ -506,23 +729,34 @@ async def _not_ours_to_remove(folder: str, then: str, paths: list[str]) -> set[s
     return kept
 
 
-async def snapshots(folder: str, session_id: str) -> list[str]:
-    prefix = f"{_SNAPSHOTS}/{session_id}/"
-    names = await _ask(folder, "for-each-ref", "--format=%(refname)", prefix, limit=5)
-    return [n.removeprefix(prefix) for n in (names or "").splitlines()]
-
-
 async def forget_snapshots(folder: str, session_id: str) -> None:
-    for name in await snapshots(folder, session_id):
-        await _ask(folder, "update-ref", "-d", f"{_SNAPSHOTS}/{session_id}/{name}")
+    async def forget(place: str | Path) -> None:
+        names = await _ask(place, "for-each-ref", "--format=%(refname)", f"{_SNAPSHOTS}/{session_id}/", limit=5)
+        for name in (names or "").splitlines():
+            await _ask(place, "update-ref", "-d", name)
+
+    if Path(folder).is_dir():
+        await forget(folder)
+    if (store := _store_of(folder)).is_dir():
+        with with_store(store, store):
+            await forget(store)
+            if not await _ask(store, "for-each-ref", "--count=1"):
+                await asyncio.to_thread(shutil.rmtree, store, ignore_errors=True)
+
+
+@asynccontextmanager
+async def _going_back(folder: str) -> AsyncIterator[None]:
+    async with _restoring, _place_for_states(folder) as is_possible:
+        if not is_possible:
+            raise GitProblem("How the files were then is not known any more.")
+        yield
 
 
 async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, str, str]:
     then = await _ask(folder, "rev-parse", "--verify", "--quiet", f"{_SNAPSHOTS}/{session_id}/{name}")
     if then is None:
         raise GitProblem("How the files were then is not known any more.")
-    now = await take_snapshot(folder, session_id, "now")
-    assert now is not None
+    now = await _take_snapshot(folder, session_id, "now")
     told = await _do(
         folder, "diff", "--no-renames", "--raw", "--no-abbrev", "--relative", "-z", now, then, "--", "."
     )
@@ -542,7 +776,7 @@ async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, 
 
 async def look_back(folder: str, session_id: str, name: str) -> Restore:
     """What going back to a snapshot would change."""
-    async with _restoring:
+    async with _going_back(folder):
         return (await _look_back(folder, session_id, name))[0]
 
 
@@ -564,7 +798,7 @@ async def go_back(folder: str, session_id: str, name: str) -> Restore:
                     break
                 parent.rmdir()
 
-    async with _restoring:
+    async with _going_back(folder):
         found, then, now = await _look_back(folder, session_id, name)
         # First of all the way back from here, whatever happens next.
         await _do(folder, "update-ref", f"{_SNAPSHOTS}/{session_id}/undo", now)

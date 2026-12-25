@@ -285,24 +285,6 @@ def ending_of(session: dict[str, Any]) -> tuple[str, bool]:
     return (f"It stopped{left}", False) if left else ("Done", True)
 
 
-def state_of(session: dict[str, Any]) -> tuple[str, str]:
-    """A kind (`waiting`, `working`, `done`, `open`, `new`) and the words for a list."""
-    state = session.get("active_state")
-    if session.get("has_pending_approval") or state == "waiting_approval":
-        return "waiting", "waits for your approval"
-    if session.get("has_pending_question") or state == "waiting_answer":
-        return "waiting", "waits for your answer"
-    if session.get("is_active"):
-        since = moment(session.get("active_started_at"))
-        took = f", {span((datetime.now().astimezone() - since).total_seconds())}" if since else ""
-        words = {"loading_model": "loads the model", "streaming": "writes", "thinking": "thinks"}
-        return "working", words.get(state or "", "works") + took
-    if not session.get("message_count"):
-        return "new", "nothing asked yet"
-    words, is_good = ending_of(session)
-    return ("done" if is_good else "open"), words[0].lower() + words[1:]
-
-
 def took(session: dict[str, Any]) -> str:
     run = session.get("last_run") or {}
     start, end = moment(run.get("started_at")), moment(run.get("ended_at"))

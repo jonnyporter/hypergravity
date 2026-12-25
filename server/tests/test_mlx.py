@@ -11,10 +11,12 @@ from typing import Any
 
 import pytest
 
+from hypergravity_server.conversation import as_told
 from hypergravity_server.lmstudio import StreamEvent
 from hypergravity_server.localmodels import mlx, process, words
 from hypergravity_server.localmodels.find import Found
 from hypergravity_server.localmodels.mlx import MlxEngine
+from hypergravity_server.models import Instructions
 
 SYSTEM = {"role": "system", "content": "You help. " * 30}
 TOOLS = [{"type": "function", "function": {"name": "read_file", "parameters": {
@@ -116,6 +118,27 @@ async def test_what_does_not_work(engine: Callable[..., Any]) -> None:
         with pytest.raises(process.EngineError) as ended:
             await ask(one, user("end now"))
         assert str(ended.value) == words.ENGINE_STOPPED and not one.alive
+
+
+async def test_lines_that_are_no_events(engine: Callable[..., Any]) -> None:
+    async with engine(babbles='[1, 2]\n"end"\nnothing\n') as one:
+        assert joined(await ask(one, user("Hi")), "content_delta") == "You said: Hi"
+        # When nobody listens any more, the next order doesn't wait for an answer.
+        one._listening.cancel()
+        await asyncio.wait([one._listening])
+        assert not one.alive
+        async with asyncio.timeout(3):
+            with pytest.raises(process.EngineError):
+                await ask(one, user("Hi"))
+
+
+async def test_a_second_session_of_a_project(engine: Callable[..., Any]) -> None:
+    asks = as_told(Instructions(files=["AGENTS.md"], text="- Test all of it.\n- No tabs.\n" * 20))
+    async with engine() as one:
+        one._room = 1000
+        await ask(one, user(f"{asks}\n\nHello"))
+        events = await ask(one, user(f"{asks}\n\nAgain"), name="two")
+        assert events[-2].figures["read"] < 20 < 300 < events[-2].figures["kept"]
 
 
 async def test_a_program_that_says_nothing(engine: Callable[..., Any], monkeypatch: pytest.MonkeyPatch) -> None:

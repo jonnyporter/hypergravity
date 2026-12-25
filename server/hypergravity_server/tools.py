@@ -18,7 +18,7 @@ import stat
 import sys
 import tempfile
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1531,8 +1531,13 @@ def is_shell_sandbox_enabled(policy: str = "workspace") -> bool:
 
 
 def _build_sanitized_env() -> dict[str, str]:
+    return without_secrets(os.environ)
+
+
+def without_secrets(env: Mapping[str, str]) -> dict[str, str]:
+    """The environment for a command that comes from a model or from a project."""
     sanitized: dict[str, str] = {}
-    for key, value in os.environ.items():
+    for key, value in env.items():
         upper = key.upper()
         if upper in _SENSITIVE_ENV_EXACT:
             continue
@@ -1592,29 +1597,42 @@ def _build_sandbox_profile(
 ) -> str:
     if policy == "unrestricted":
         return "(version 1)\n(allow default)\n"
-
-    dev_rules = [
-        '    (literal "/dev/null")',
-        '    (literal "/dev/zero")',
-        '    (literal "/dev/tty")',
-        '    (literal "/dev/stdout")',
-        '    (literal "/dev/stderr")',
-        '    (subpath "/dev/fd")',
-    ]
     if policy == "read_only":
-        rules = "\n".join(dev_rules)
-        return (
-            "(version 1)\n"
-            "(allow default)\n"
-            "(deny file-write*)\n"
-            "(allow file-write*\n"
-            f"{rules})\n" + _key_rules()
-        )
+        return _write_only_here([])
 
     ws_resolved = str(Path(workspace_path).expanduser().resolve())
+    return _write_only_here([f"(subpath {_quoted(ws_resolved)})", *_shared_places()]) + (
+        _git_rules(ws_resolved) if is_alone else ""
+    )
+
+
+def check_sandbox_profile() -> str:
+    """The same rules for a check. The engine fills in FOLDER, where the files are, normally a copy,
+    and SCRATCH, a place that is thrown away."""
+    copy = ['(subpath (param "FOLDER"))', '(subpath (param "SCRATCH"))']
+    git = "\n".join(
+        f'    ({kind} (string-append (param "FOLDER") "/.git{name}"))'
+        for kind, name in (("literal", ""), ("subpath", "/hooks"), ("literal", "/config"), ("literal", "/config.worktree"))
+    )
+    return _write_only_here([*copy, *_shared_places()]) + f"(deny file-write*\n{git})\n"
+
+
+def _write_only_here(places: list[str]) -> str:
+    devices = [f'(literal "/dev/{name}")' for name in ("null", "zero", "tty", "stdout", "stderr")]
+    rules = "\n".join(f"    {place}" for place in (*places, *devices, '(subpath "/dev/fd")'))
+    return (
+        "(version 1)\n"
+        "(allow default)\n"
+        "(deny file-write*)\n"
+        "(allow file-write*\n"
+        f"{rules})\n" + _key_rules()
+    )
+
+
+def _shared_places() -> list[str]:
+    """Where tools keep what is not part of a project."""
     home = Path.home().resolve()
     subpaths: list[str] = [
-        ws_resolved,
         "/tmp",
         "/private/tmp",
         "/var/folders",
@@ -1642,24 +1660,7 @@ def _build_sandbox_profile(
         ]
     )
 
-    seen: set[str] = set()
-    write_rules: list[str] = []
-    for sp in subpaths:
-        if not sp or sp == "/" or sp in seen:
-            continue
-        seen.add(sp)
-        escaped = sp.replace("\\", "\\\\").replace('"', '\\"')
-        write_rules.append(f'    (subpath "{escaped}")')
-    write_rules.extend(dev_rules)
-
-    rules = "\n".join(write_rules)
-    return (
-        "(version 1)\n"
-        "(allow default)\n"
-        "(deny file-write*)\n"
-        "(allow file-write*\n"
-        f"{rules})\n" + (_git_rules(ws_resolved) if is_alone else "") + _key_rules()
-    )
+    return [f"(subpath {_quoted(path)})" for path in dict.fromkeys(subpaths) if path and path != "/"]
 
 
 _build_macos_sandbox_profile = _build_sandbox_profile

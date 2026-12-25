@@ -100,12 +100,14 @@ struct PendingChanges: Sendable {
 
 extension AgentMode {
     /// What it does on its own and what it asks for first.
-    var explanation: String {
+    ///
+    /// - Parameter asksForFiles: off when changes to files need no answer.
+    func explanation(asksForFiles: Bool = true) -> String {
         switch self {
-        case .ask: return "It reads your files and answers. It changes nothing."
-        case .plan: return "It reads your files and writes a plan. It changes nothing."
-        case .agent: return "It reads on its own. It asks before it changes a file or runs a command."
-        case .auto: return "It changes files and runs commands without asking you first."
+        case .ask: return Copy.Freely.ask
+        case .plan: return Copy.Freely.plan
+        case .agent: return asksForFiles ? Copy.Freely.agent : Copy.Freely.agentWithFiles
+        case .auto: return Copy.Freely.auto
         }
     }
 }
@@ -286,5 +288,19 @@ enum DurationFormatter {
     /// For VoiceOver, which would read a clock as a time of day.
     static func spoken(seconds: Double) -> String {
         Duration.seconds(Int(max(0, seconds))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+    }
+}
+
+extension String {
+    /// As much of a name as fits beside other words. It ends after a word wherever that leaves
+    /// at least half of it.
+    func cut(to limit: Int) -> String {
+        guard count > limit else { return self }
+        var start = prefix(limit)
+        if self[start.endIndex].isLetter || self[start.endIndex].isNumber, let space = start.lastIndex(of: " "),
+           start.distance(from: start.startIndex, to: space) * 2 >= limit {
+            start = start[..<space]
+        }
+        return start.trimmingCharacters(in: .whitespaces.union(.punctuationCharacters)) + "…"
     }
 }

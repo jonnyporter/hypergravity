@@ -207,6 +207,8 @@ struct SegmentLayout: Layout {
 /// when it is let go. A tap on a stop works as well.
 struct ReachPicker: View {
     let mode: AgentMode
+    /// Off when changes to files need no answer.
+    var asksForFiles = true
     /// Called with the stop it was let go on. Whoever owns the value decides whether to take
     /// it; the knob goes back if not.
     let onChoose: (AgentMode) -> Void
@@ -231,12 +233,12 @@ struct ReachPicker: View {
             // Room for the longest one, so that nothing below moves while it is dragged.
             ZStack(alignment: .topLeading) {
                 ForEach(Self.stops, id: \.self) { stop in
-                    Text(stop.explanation)
+                    Text(stop.explanation(asksForFiles: asksForFiles))
                         .opacity(stop == nearest ? 1 : 0)
                         .accessibilityHidden(stop != nearest)
                 }
             }
-            .type(.small)
+            .type(Sized.row)
             .foregroundStyle(HG.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -379,5 +381,36 @@ struct NoteBox: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
+    }
+}
+
+/// The line under the title of a session: why it stands where it stands, then its folder, which
+/// is the first to go where there is no room.
+struct SessionReason: View {
+    let line: SessionLine
+    /// For the code in it.
+    let code: TypeStyle
+    /// `nil` for as many as it takes. In a single line the folder is left out where it would be
+    /// cut.
+    var lines: Int?
+
+    var body: some View {
+        let reason = Text.marked(line.reason, code: code, HG.muted)
+        let whole = line.folder.map { reason + Text(verbatim: ", \($0)").foregroundStyle(HG.dim) } ?? reason
+        Group {
+            if lines == 1 {
+                ViewThatFits(in: .horizontal) {
+                    whole.lineLimit(1)
+                    reason.lineLimit(1)
+                    // The folder can go, but not the end of the reason.
+                    reason.lineLimit(2)
+                }
+            } else {
+                whole.lineLimit(lines)
+            }
+        }
+        .foregroundStyle(HG.muted)
+        .truncationMode(.tail)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

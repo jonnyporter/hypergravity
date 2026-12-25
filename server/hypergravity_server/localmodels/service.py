@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import GIB, ServerConfig, get_config_path, is_local_lm_studio_url
-from ..conversation import estimate
+from ..conversation import beginnings, estimate
 from ..lmstudio import (
     DEFAULT_CONTEXT,
     LMStudioClient,
@@ -50,7 +50,7 @@ from .library import Engines, Entry, Library
 from .listing import describe
 from .llama import LlamaEngine
 from .mlx import MlxEngine
-from .process import Engine, EngineError, Helper, LoadCancelled, left_behind
+from .process import Engine, EngineError, Helper, LoadCancelled, left_behind, tokens_about
 from .turns import Turn, Turns
 
 logger = logging.getLogger(__name__)
@@ -811,27 +811,35 @@ class LocalModels(LMStudioClient):
                 return
             file.unlink(missing_ok=True)
         if messages[0]["role"] == "system" and not engine.knows_beginning(conversation):
-            beginning = [messages[0], {"role": "user", "content": "."}]
-            total = estimate([messages[0], {"content": json.dumps(tools or [])}])
+            known = beginnings(messages)
             yield StreamEvent(kind="reading", figures={
-                "progress": 0.0, "tokens": 0, "seconds_left": None, "total": total,
+                "progress": 0.0, "tokens": 0, "seconds_left": None,
+                "total": estimate([*known[-1], {"content": json.dumps(tools or [])}]),
             })
-            await self._read_beginning(engine, beginning, tools, effort, total)
+            await self._read_beginnings(engine, known, tools, effort)
 
-    async def _read_beginning(
-        self, engine: Engine, beginning: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
-        effort: str, tokens: int,
+    async def _read_beginnings(
+        self, engine: Engine, known: list[list[dict[str, Any]]], tools: list[dict[str, Any]] | None,
+        effort: str,
     ) -> None:
-        """Every session begins with the same words. They are read once for each model and kept."""
-        same = json.dumps([beginning, tools, effort], sort_keys=True).encode()
-        name = "beginning-" + hashlib.sha256(same).hexdigest()[:16]
-        file = await asyncio.to_thread(self.kept.find, engine.identity, name)
-        if file is None or not await engine.restore(name, file):
+        """Every session begins with the same words, and every session of a project with some more.
+        They are read once for each model and kept."""
+        missing = []
+        for beginning in reversed(known):
+            same = json.dumps([beginning, tools, effort], sort_keys=True).encode()
+            name = "beginning-" + hashlib.sha256(same).hexdigest()[:16]
+            file = await asyncio.to_thread(self.kept.find, engine.identity, name)
+            if file is not None and await engine.restore(name, file):
+                engine.let_go(name)
+                break
+            missing.append((name, beginning))
+        for name, beginning in reversed(missing):
             begun = time.monotonic()
             await engine.read_ahead(beginning, tools, name, effort)
             if time.monotonic() - begun > WORTH_SECONDS_FOR_ALL:
-                await self._write_down(engine, name, fit.file_bytes(engine.found, tokens))
-        engine.let_go(name)
+                size = fit.file_bytes(engine.found, tokens_about(beginning, tools))
+                await self._write_down(engine, name, size)
+            engine.let_go(name)
 
     async def _keep(self, loaded: Loaded, conversation: str) -> None:
         """Writes down what was read for a conversation, when that is worth it."""

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from hypergravity_server.conversation import as_told, beginnings
 from hypergravity_server.localmodels.mlx_worker.drafts import (
     NOTHING,
     Costs,
@@ -21,6 +22,7 @@ from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
 from hypergravity_server.localmodels.mlx_worker.wire import Wire
 from hypergravity_server.localmodels.mlx_worker.work import Known, Worker
+from hypergravity_server.models import Instructions
 from support.fake_mlx import Chat, Rule, Words
 
 
@@ -46,6 +48,8 @@ class Bench:
     def do(self, order: dict[str, Any]) -> list[dict[str, Any]]:
         self._count += 1
         self.brain.reads.append(0)
+        if "messages" in order:
+            order = {"begins": beginnings(order["messages"]), **order}
         at = self.said.tell()
         self.worker.do({"id": self._count, "conversation": "one", **order})
         self.said.seek(at)
@@ -132,6 +136,34 @@ def test_a_new_session_shares_the_beginning(sums_up: bool) -> None:
     assert bench.brain.reads[-1] == (bench.count(BEGIN) if sums_up else 1)
     events = bench.do({"do": "forget", "conversation": "two"})
     assert set(events[-1]["held"]) == {"one"}
+
+
+@pytest.mark.parametrize("sums_up", [False, True])
+def test_what_a_project_asks_for_is_read_once(sums_up: bool) -> None:
+    def rules(project: str) -> str:
+        return as_told(Instructions(files=["AGENTS.md"], text=f"Of {project}:\n\n- Test all of it.\n- No tabs.\n" * 9)) + "\n\n"
+
+    def asked(project: str, words: str) -> list[dict[str, Any]]:
+        return [SYSTEM, {"role": "user", "content": rules(project) + words}]
+
+    bench = Bench(helpful, sums_up=sums_up)
+    for n, beginning in enumerate(beginnings(asked("Red", "Is all well?"))):
+        bench.do({"do": "ahead", "messages": beginning, "tools": TOOLS, "conversation": f"beginning {n}"})
+    # The project's part was read up to its very end, and nothing of the rest again.
+    assert bench.brain.reads[-1] == bench.count(rules("Red"))
+    bench.answer(asked("Red", "Is all well?"))
+    assert bench.brain.reads[-1] == bench.count(f"Is all well?<|im_end|>\n{BEGIN}")
+
+    # Without that a session leaves the same places behind by itself.
+    for name in list(bench.worker._kept.talks):
+        if name != "one":
+            bench.do({"do": "forget", "conversation": name})
+    bench.answer(asked("Red", "Something else"), conversation="two")
+    assert bench.brain.reads[-1] == bench.count(f"Something else<|im_end|>\n{BEGIN}")
+    # Another project still knows the instructions and the tools.
+    bench.answer(asked("Blue", "Is all well?"), conversation="three")
+    new = bench.count(f"{rules('Blue')}Is all well?<|im_end|>\n{BEGIN}")
+    assert bench.brain.reads[-1] == (new if sums_up else new - bench.count("<project_instructions>\nOf "))
 
 
 @pytest.mark.parametrize("sums_up", [False, True])
