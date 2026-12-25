@@ -1,0 +1,155 @@
+"""Exercise the masks against the stream reader, including noncanonical token cuts."""
+
+from __future__ import annotations
+
+import json
+import random
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+import pytest
+
+from hypergravity_server.localmodels.mlx_worker.grammar import Grammar, Vocabulary
+from hypergravity_server.localmodels.mlx_worker.speech import Speech
+from hypergravity_server.tools import TOOL_DEFINITIONS
+
+
+class Words:
+    def __init__(self, *pieces: str) -> None:
+        self.parts = [bytes([i]) for i in range(256)] + [s.encode() for s in pieces]
+        self.size = len(self.parts)
+        self.ids = sorted(range(256, self.size), key=lambda i: -len(self.parts[i]))
+
+    def bytes_of(self, token: int) -> bytes:
+        return self.parts[token]
+
+    def encode(self, text: str) -> list[int]:
+        data, ids = text.encode(), []
+        while data:
+            token = next((i for i in self.ids if data.startswith(self.parts[i])), data[0])
+            ids.append(token)
+            data = data[len(self.parts[token]):]
+        return ids
+
+
+WORDS = Words('">abc', "abc</", "function", "function=", "parameter=", "></", '": ', "}}",
+              "<tool_call>bogus", "<tool_call>", "true", '"]}', "<|tool_call>", '<|"|>', "invoke")
+TOOLS = [{"type": "function", "function": {"name": "do", "parameters": {
+    "type": "object", "required": ["x"], "additionalProperties": False,
+    "properties": {"x": {"type": "string"}, "n": {"type": "integer"}, "b": {"type": "boolean"},
+                   "v": {"type": "number"}, "z": {"type": "null"}, "e": {"enum": ["red", "blue"]},
+                   "a": {"type": "array", "items": {"type": "integer"}}},
+}}}, {"type": "function", "function": {"name": "done", "parameters": {
+    "type": "object", "properties": {}, "additionalProperties": False,
+}}}]
+
+
+def _calls(style: str, tools: list[dict], text: str, opened: str = "") -> list[tuple[str, dict]]:
+    speech = Speech(style, tools, opened)
+    names, args = [], []
+    for event in speech.feed(text) + speech.end():
+        if event[0] == "call":
+            names.append(event[2])
+            args.append("")
+        elif event[0] == "arguments":
+            args[event[1]] += event[2]
+    return [(name, json.loads(s)) for name, s in zip(names, args, strict=True)]
+
+
+def _check(style: str, text: str, *, tools: list[dict] = TOOLS, opened: str = "",
+           words: Vocabulary = WORDS, tokens: Sequence[int] | None = None) -> None:
+    grammar = Grammar(style, tools, words, opened)
+    data = text.encode()
+    offset = 0
+    for token in words.encode(text) if tokens is None else tokens:
+        mask = grammar.allowed()
+        assert mask is None or mask[token], (style, data[:offset], words.bytes_of(token))
+        fixed = grammar.certain()
+        if fixed:
+            assert data.startswith(b"".join(map(words.bytes_of, fixed)), offset)
+        grammar.took([token])
+        offset += len(words.bytes_of(token))
+    assert offset == len(data)
+    free = Grammar(style, tools, words)
+    free.took(words.encode("text"))
+    np.testing.assert_array_equal(grammar.allowed(), free.allowed())
+    assert not grammar.certain()
+
+
+def _reject(style: str, text: str, tools: list[dict] = TOOLS, opened: str = "") -> None:
+    grammar = Grammar(style, tools, WORDS, opened)
+    for token in WORDS.encode(text):
+        mask = grammar.allowed()
+        if mask is not None and not mask[token]:
+            return
+        grammar.took([token])
+    pytest.fail(f"Allowed {repr(text)}")
+
+
+@pytest.mark.parametrize(("style", "text", "args"), [
+    ("muse", """<atem:function_calls>
+<atem:invoke name = 'do'><atem:parameter name="x">abc</atem:parameter>
+<atem:parameter name=n> -2 </atem:parameter></atem:invoke></atem:function_calls>""", {"x": "abc", "n": -2}),
+    ("qwen", "<tool_call>\n<function= do ><parameter= b >True</parameter><parameter=x>\n"
+     "abc</parameter>\n</test>🍎\n</parameter></function></tool_call>", {"x": "abc</parameter>\n</test>🍎", "b": True}),
+    ("glm", "<tool_call> do <arg_key>a</arg_key> <arg_value> [ 1,2 ]</arg_value>\n"
+     '<arg_key>x</arg_key><arg_value> < "</arg_value>x</arg_value></tool_call>', {"a": [1, 2], "x": ' < "</arg_value>x'}),
+    ("gemma", '<|tool_call>call:do{ e:<|"|>red<|"|>, <|"|>x<|"|> :<|"|>abc<|"|> xx<|"|>}<tool_call|>',
+     {"e": "red", "x": 'abc<|"|> xx'}),
+])
+def test_split_values(style: str, text: str, args: dict) -> None:
+    answer = f"before {text} between {text} after"
+    assert _calls(style, TOOLS, answer) == [("do", args)] * 2
+    _check(style, answer)
+    _check(style, answer, tokens=list(answer.encode()))
+
+
+@pytest.mark.parametrize(("style", "text"), [
+    ("muse", '<atem:function_calls><atem:invoke name="do"><atem:parameter name="y">'),
+    ("qwen", "<tool_call><function=do></function>"),
+    ("qwen", "<tool_call><function=do><parameter=n>1."),
+    ("qwen", "<tool_call><function=do><parameter=e>green</parameter>"),
+    ("glm", "<tool_call>bogus"),
+    ("glm", "<tool_call>do<arg_key>n</arg_key><arg_value>-02</arg_value>"),
+    ("gemma", "<|tool_call>call:do{a:[1,2]}"),
+    ("gemma", "<|tool_call>call:done{x:"),
+])
+def test_rejections(style: str, text: str) -> None:
+    _reject(style, text)
+
+
+def test_nested_plan() -> None:
+    start = "<tool_call><function=update_plan><parameter=steps>"
+    end = "</parameter></function></tool_call>"
+    _check("qwen", start + '[{"title":"x","status":"done"}]' + end, tools=TOOL_DEFINITIONS)
+    for bad in ('[{"status":"done"}]', '[{"title":3', '[{"title":"a","status":"missing"}]', '[1]'):
+        _reject("qwen", start + bad + end, TOOL_DEFINITIONS)
+
+
+def test_speculation() -> None:
+    g = Grammar("qwen", TOOLS, WORDS)
+    g.took(WORDS.encode("<tool_call><"))
+    fixed = g.certain()
+    assert fixed == WORDS.encode("function=")
+    assert g.certain(1) == fixed[:1]
+    first = g.allowed()
+    assert first is not None and first.dtype == np.bool_ and first.shape == (WORDS.size,)
+    guesses = fixed + WORDS.encode("do> ")
+    rows = g.after(guesses)
+    assert len(rows) == len(guesses)
+    np.testing.assert_array_equal(g.allowed(), first)
+    assert g.certain() == fixed
+    assert not g.after([ord("x")])[0].any()
+    for token, row in zip(guesses, rows, strict=True):
+        g.took([token])
+        np.testing.assert_array_equal(g.allowed(), row)
+
+
+def test_thought_and_plain() -> None:
+    _check("plain", "<tool_call>wrong")
+    _check("qwen", "inside <tool_call>wrong</think>", opened="<think>\n")
+    _reject("qwen", "inside\n<tool_call>wrong", opened="<think>\n")
+    _check("muse", " to=self<|message|><atem:function_calls>no<|eom|>", opened="<|start|>assistant")
+    _reject("qwen", "<tool_call>bogus")
+
