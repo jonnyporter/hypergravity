@@ -328,8 +328,8 @@ async def test_a_message_takes_back_an_open_question(desk: Desk) -> None:
     ("agent", "words"),
     [
         ("claude", "You have reached your limit."),
-        ("codex", "Codex is not signed in."),
-        ("antigravity", "Antigravity is not signed in."),
+        ("codex", "Codex isn’t signed in."),
+        ("antigravity", "Antigravity isn’t signed in."),
     ],
 )
 async def test_says_why_it_failed(desk: Desk, agent: str, words: str) -> None:

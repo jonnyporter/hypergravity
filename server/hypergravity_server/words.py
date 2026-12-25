@@ -292,7 +292,7 @@ def not_landed(branch: str, reason: str) -> Line:
 # Someone has changes in the folder of main that are not committed, in the same files. All of the
 # following go into `not_landed`, and have 40 characters at most.
 def open_changes_in(files: list[str]) -> Part:
-    return f"uncommitted changes in {_files(files)}"
+    return f"commit {_files(files)} first"
 
 
 # Others merged into main each time it was about to be merged, three times in a row.
@@ -848,25 +848,25 @@ def not_on_this_mac(name: str) -> Sentence:
 
 # Its program is there, but nobody is signed in to it. The button "Sign in" stands next to it.
 def not_signed_in(name: str, typed: str) -> Sentence:
-    return f"{name} is not signed in. Sign in here, or run `{typed}` in Terminal."
+    return f"{name} isn’t signed in. Sign in here, or run `{typed}` in Terminal."
 
 
 # The same for one that a person can only sign in to on the Mac (Antigravity). The iPhone shows this
 # too, and has no button there.
 def not_signed_in_mac_only(name: str, typed: str) -> Sentence:
-    return f"{name} is not signed in. Sign in on your Mac, or run `{typed}` in Terminal."
+    return f"{name} isn’t signed in. Sign in on your Mac, or run `{typed}` in Terminal."
 
 
 # The same. The program is part of an app of the maker (`app`, such as ChatGPT), and whoever signs in
 # to the app is signed in here too.
 def not_signed_in_app(name: str, app: str) -> Sentence:
-    return f"{name} is not signed in. Sign in here or in the {app} app."
+    return f"{name} isn’t signed in. Sign in here or in the {app} app."
 
 
 # The same for Claude Code. There is no button that signs in, because its maker wants people to do
 # that themselves. A few seconds after they have, the agent is ready here without another click.
 def sign_in_yourself(name: str, typed: str) -> Sentence:
-    return f"{name} is not signed in. Run `{typed}` in Terminal, and it will connect automatically."
+    return f"{name} isn’t signed in. Run `{typed}` in Terminal, and it will connect automatically."
 
 
 # The program is there but older than what Hypergravity can work with. The command updates it.
@@ -919,7 +919,7 @@ TELLS_NO_LIMITS: Sentence = "This agent doesn’t report plan usage."
 
 # In a conversation: nothing happens with the message, because nobody is signed in to the agent.
 def sign_in_first(name: str) -> Sentence:
-    return f"{name} is not signed in. Sign in, then try again."
+    return f"{name} isn’t signed in. Sign in, then try again."
 
 
 # --------------------------------------------------------------- signing in

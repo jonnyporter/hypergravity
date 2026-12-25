@@ -145,7 +145,7 @@ struct MainWords: Equatable, Sendable {
         }
     }
 
-    /// The Mac says "Not merged into main, uncommitted changes in router.ts" in one line. Below a title
+    /// The Mac says "Not merged into main, commit router.ts first" in one line. Below a title
     /// that says the first half already, only the second is worth reading.
     static func reason(_ line: String, after title: String) -> String {
         // Older Macs put a colon there.

@@ -61,7 +61,7 @@ def span(seconds: float) -> str:
 
 
 def count(number: int, one: str, many: str | None = None) -> str:
-    return f"{number} {one if number == 1 else many or one + 's'}"
+    return f"{number:,} {one if number == 1 else many or one + 's'}"
 
 
 def moment(stamp: str | None) -> datetime | None:
@@ -78,7 +78,7 @@ def when(stamp: str | None, now: datetime | None = None) -> str:
     now = now or datetime.now().astimezone()
     days = (now.date() - at.date()).days
     if days == 0:
-        return at.strftime("%H:%M")
+        return f"{at:%I:%M %p}".removeprefix("0")
     if days == 1:
         return "yesterday"
     return at.strftime("%A") if 1 < days < 7 else at.strftime("%b %-d")
@@ -118,6 +118,12 @@ class Step:
 
 
 _FAILED = re.compile(r"\b(\d{1,6}) (?:failed|failures?|errors?)\b")
+# What was not done, for "Didn’t …".
+_TO_DO = {
+    "Ran": "run", "Wrote": "write", "Changed": "change", "Read": "read", "Looked in": "look in", "Looked for": "look for",
+    "Searched for": "search for", "Checked": "check", "Updated": "update", "Asked": "ask", "Used": "use",
+    "Searched the web for": "search the web for", "Used another agent for": "use another agent for",
+}  # fmt: skip
 _CUT = {"Interrupted": ", stopped", "Cancelled": ", stopped", "Skipped": ", skipped", "Blocked": ", not allowed"}
 
 
@@ -198,17 +204,10 @@ def step_of(tool: dict[str, Any]) -> Step:
             step.rest = f", {failed} failed" if failed else ", failed"
     elif status == "rejected":
         cut = next((words for start, words in _CUT.items() if output.startswith(start)), None)
-        step.words, step.rest = _not_done(name, is_new=words == "Wrote"), cut or ", denied"
+        done = "finish" if name == "run_command" and cut == ", stopped" else _TO_DO[words]
+        step.words, step.rest = f"Didn’t {done}", cut or ", denied"
         step.added = step.removed = 0
     return step
-
-
-def _not_done(name: str, *, is_new: bool) -> str:
-    if name == "run_command":
-        return "Did not run"
-    if name in ("write_file", "edit_file"):
-        return "Did not write" if is_new else "Did not change"
-    return "Not run"
 
 
 # -------------------------------------------------------------------- approvals
@@ -282,7 +281,7 @@ def ending_of(session: dict[str, Any]) -> tuple[str, bool]:
         return f"Stopped by you{left}", False
     if outcome == "empty":
         return f"Stopped without an answer{left}", False
-    return (f"Ended early{left}", False) if left else ("Done", True)
+    return (f"Stopped{left}", False) if left else ("Done", True)
 
 
 def took(session: dict[str, Any]) -> str:

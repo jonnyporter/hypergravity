@@ -175,7 +175,7 @@ def test_whoever_closes_the_page_can_start_again(mac: Mac, monkeypatch: pytest.M
     monkeypatch.setattr(setup, "LONGEST_SECONDS", 0.6)
     assert mac.sign_in("codex").json()["sign_in"]["state"] == "waiting"
     ended = mac.until("codex", lambda a: a["sign_in"]["state"] == "failed")
-    assert ended["state"] == "signed_out" and "Nobody signed in" in ended["sign_in"]["line"]
+    assert ended["state"] == "signed_out" and "Sign-in timed out" in ended["sign_in"]["line"]
     assert not running(mac.folder), "it does not wait any longer"
     # Nor does it say so forever.
     mac.until("codex", lambda a: a["sign_in"] is None)

@@ -49,7 +49,7 @@ struct MainTests {
 
     @Test func whyItStoppedStandsOnce() {
         let words = MainWords(Made.work("not_landed"))
-        #expect(words.notes == ["Uncommitted changes in router.ts.", Copy.Main.unchangedNote("main")])
+        #expect(words.notes == ["Commit router.ts first.", Copy.Main.unchangedNote("main")])
         #expect(MainWords.reason("Git said: no", after: Copy.Main.open("main")) == "Git said: no")
         #expect(MainWords.reason("\(Copy.Main.open("main")): a rule of `main` forbids it…", after: Copy.Main.open("main")) == "A rule of `main` forbids it…")
     }

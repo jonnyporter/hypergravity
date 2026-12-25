@@ -201,7 +201,7 @@ def _serve(
     commands.use_file_for(db_path)
     ended = commands.end_leftovers()
     if ended:
-        print(f"Stopped {ended} command(s) left over from a crash.", flush=True)
+        print(f"Stopped {ended} {'command' if ended == 1 else 'commands'} left over from a crash.", flush=True)
 
     app = create_app(config=cfg)
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL

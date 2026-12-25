@@ -381,7 +381,9 @@ def usage_of(limits: dict[str, Any]) -> list[dict[str, Any]]:
         if not window:
             continue
         minutes = int(window.get("windowDurationMins") or 0)
-        name = "Week" if minutes >= 10_000 else f"{minutes // 60} hours" if minutes else "Limit"
+        # A window of the plan: a week, five hours, or whatever comes next.
+        number, one = (minutes // 60, "hour") if minutes >= 60 else (minutes, "minute")
+        name = "Week" if minutes >= 10_000 else f"{number} {one if number == 1 else one + 's'}" if minutes else "Limit"
         found.append(
             {
                 "name": name,

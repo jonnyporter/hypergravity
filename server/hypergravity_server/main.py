@@ -152,6 +152,10 @@ def _build_quick_paths(default_workspace: str) -> list[dict[str, str]]:
     return quick
 
 
+def _no_folder(path: Path, typed: str) -> str:
+    return f"Not a folder: {typed}." if path.exists() else f"Folder doesn’t exist: {typed}."
+
+
 async def dispatch_ws_client_event(
     *,
     session_id: str,
@@ -603,11 +607,8 @@ def create_app(
 
         workspace = body.workspace_path or cfg.default_workspace
         ws_path = Path(workspace).expanduser()
-        if not ws_path.exists() or not ws_path.is_dir():
-            raise HTTPException(
-                status_code=400,
-                detail=f"Folder doesn’t exist: {workspace}.",
-            )
+        if not ws_path.is_dir():
+            raise HTTPException(status_code=400, detail=_no_folder(ws_path, workspace))
 
         session_id = str(uuid.uuid4())
         folder = str(ws_path.resolve())
@@ -687,11 +688,8 @@ def create_app(
         workspace_changed = False
         if "workspace_path" in updates:
             ws_path = Path(updates["workspace_path"]).expanduser()
-            if not ws_path.exists() or not ws_path.is_dir():
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Folder doesn’t exist: {updates['workspace_path']}.",
-                )
+            if not ws_path.is_dir():
+                raise HTTPException(status_code=400, detail=_no_folder(ws_path, updates["workspace_path"]))
             resolved_ws = str(ws_path.resolve())
             if existing.copy_of and resolved_ws != existing.workspace_path:
                 raise HTTPException(
