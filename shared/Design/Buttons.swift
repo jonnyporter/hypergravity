@@ -29,19 +29,20 @@ struct PillButtonStyle: ButtonStyle {
                 // A short word must not break in the middle when the text is set large.
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 .minimumScaleFactor(0.7)
-                .foregroundStyle(style.kind == .filled ? HG.onAccent : HG.ink)
+                .foregroundStyle(style.kind == .outlined ? HG.ink : (isEnabled ? HG.onAccent : HG.muted))
                 .padding(.horizontal, style.fillsWidth ? 12 : 16)
                 .padding(.vertical, 6)
                 .frame(maxWidth: style.fillsWidth ? .infinity : nil, minHeight: style.height)
                 .background {
                     if style.kind == .filled {
-                        shape.fill(HG.accent)
+                        shape.fill(isEnabled ? HG.accent : HG.accentSoft)
                     } else {
                         shape.strokeBorder(HG.dim, lineWidth: 1)
                     }
                 }
                 .contentShape(shape)
-                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+                // A filled button that is off gets quiet colors instead, so its words stay readable.
+                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : (style.kind == .filled ? 1 : 0.5))
         }
     }
 }

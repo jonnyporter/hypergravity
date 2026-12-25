@@ -68,6 +68,20 @@ struct DiffTests {
         #expect(second.map(\.number) == [40, 31, 41])
     }
 
+    @Test func changesThatLieApartAreCutInTheMiddle() {
+        let close = FileDiff("@@ -1,5 +1,5 @@\n-a\n+b\n one\n two\n three\n-c\n+d")
+        #expect(close.places.count == 1)
+        #expect(close.stops.count == 1)
+
+        let apart = FileDiff("@@ -1,7 +1,7 @@\n zero\n-a\n+b\n one\n two\n three\n four\n five\n-c\n+d\n end")
+        #expect(apart.places.count == 1)
+        #expect(apart.stops.map { $0.lines.map(\.text) } == [
+            ["zero", "a", "b", "one", "two"], ["three", "four", "five", "c", "d", "end"],
+        ])
+        #expect(apart.stops.map(\.id) == [0, 1])
+        #expect(apart.stops.flatMap(\.lines) == apart.places.flatMap(\.lines))
+    }
+
     @Test func removedDoubleDashAndAddedDoublePlusInsideAPlaceCountAsChanges() {
         let raw = """
         diff --git a/query.sql b/query.sql
