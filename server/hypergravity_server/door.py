@@ -25,7 +25,7 @@ from .noise import MAX_PACKET, TAG
 # So have those whose greeting was right, which nobody can make who does not know this Mac.
 MAX_WAITING = 128
 _READ_AHEAD = 256 * 1024
-_POLITE_SECONDS = 2.0
+_POLITE_SECONDS, _POLITE_BYTES = 2.0, 32 << 20
 
 
 class _Socket:
@@ -125,5 +125,6 @@ class Door:
             async with asyncio.timeout(_POLITE_SECONDS):
                 await writer.drain()
                 writer.write_eof()
-                while await reader.read(65536):
-                    pass
+                left = _POLITE_BYTES
+                while left > 0 and (more := await reader.read(65536)):
+                    left -= len(more)
