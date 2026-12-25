@@ -175,6 +175,7 @@ enum StepWords {
 
     private static func question(_ tool: ToolCallItem, _ ending: Ending?) -> StepText {
         switch ending {
+        // words: draft for "Asking a question" and "Couldn’t ask a question"
         case nil: return StepText(words: tool.status == .completed ? "Question answered" : "Asking a question")
         case .denied?: return StepText(words: "Question unanswered")
         case let ending? where ending.isNotDone:
