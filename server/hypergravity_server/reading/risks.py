@@ -36,7 +36,12 @@ def _ignored(statement: ast.stmt) -> bool:
 def _python(lines: tuple[str, ...]) -> _Signals:
     """Read Python constructs that may be spread across several lines."""
     result: _Signals = defaultdict(set)
-    if not any("def " in line or "except" in line or "float" in line for line in lines):
+    # A single-line signature needs no second walk over the whole module.
+    if not any(
+        "except" in line or "float" in line or line.rstrip().endswith("\\")
+        or ("(" in line and line.count("(") > line.count(")"))
+        for line in lines
+    ):
         return result
     module = tree(lines)
     if module is None:
@@ -80,9 +85,12 @@ _TOKENS = re.compile(
 )
 _LITERAL = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`""")
 _COMPARE = re.compile(r"===?|!==?|<=?|(?<![-=])>=?|&&|\|\||\b(?:and|or|not|is|in)\b|!(?!=)")
-_FLOAT = re.compile(r"\d+\.\d+\s*(?:[=!]=|[<>])|(?:[=!]=|[<>])=?\s*\d+\.\d+")
+_FLOAT = re.compile(r"\b\d+\.\d+\s*(?:[=!]=|[<>])|(?:[=!]=|[<>])=?\s*\d+\.\d+")
 _DEFAULT = re.compile(r"\bdefault\w*\b|\?\?|\bunwrap_or\b|\bgetenv\b|\.get\s*\([^)]*,", re.I)
-_ARGUMENT = re.compile(r"(?:\b(?:func|function|fn|def)\b.*\([^)]*|^\w+\s*:\s*[\w.<>?]+\s*)(?<![=<>!])=(?!=)")
+_ARGUMENT = re.compile(
+    r"(?:\b(?:func|function|fn|def)\b.*\([^)]*|^\w+\s*:\s*[\w.<>?]+\s*"
+    r"|=\s*\((?=[^)]*\)\s*=>)[^)]*)(?<![=<>!])=(?!=)"
+)
 _SQL = re.compile(r"\b(select\b.*\bfrom|update\s+\S+\s+set|delete\s+from|insert\s+into)\b", re.I)
 _WHERE = re.compile(r"\bwhere\b", re.I)
 _COMMAND = re.compile(r"\b(system|popen|exec|execSync|shell_exec|Command|spawn)\s*\(", re.I)
@@ -96,6 +104,27 @@ _TRANSACTION = re.compile(r"\b(?:BEGIN|ROLLBACK|COMMIT|SAVEPOINT)\b", re.I)
 _MODE = re.compile(r"(?:\bchmod\b|install\s+-m|posixPermissions|\bmode\s*=)\D*0?o?[0-7]{3,4}\b")
 _CONFIG = {"toml", "json", "yaml", "yml"}
 _SHELL = {"sh", "bash", "zsh"}
+
+
+def _code(line: Line) -> str:
+    suffix = line.path.rsplit(".", 1)[-1].lower()
+    comment = "#" if suffix in _SHELL or suffix in {"py", "pyi"} else "--" if suffix == "sql" else "//"
+    return _LITERAL.sub("", line.text).partition(comment)[0].strip()
+
+
+def _flow(old: Line, new: Line, shared: set[str]) -> str:
+    label = "The loop bound or iteration" if "loop" in shared else "The condition"
+    before, after = _COMPARE.findall(_code(old)), _COMPARE.findall(_code(new))
+    if not shared & {"loop", "check"}:
+        if before == after:
+            return ""
+        label = "A comparison or logical operator"
+    difference = set(before) ^ set(after)
+    if difference in ({"<", "<="}, {">", ">="}):
+        return f"{label} changed at the equality boundary"
+    if difference in ({"not"}, {"!"}):
+        return f"{label} changed by a negation"
+    return f"{label} changed"
 
 
 def _where_follows(line: Line, lines: tuple[str, ...]) -> bool:
@@ -121,8 +150,7 @@ def _signals(line: Line | None, files: dict[str, tuple[str, ...]], cache: dict[s
     if suffix in _CONFIG:
         return {"setting"} if "=" in code or ":" in code else set()
 
-    plain = _LITERAL.sub("", code)
-    plain = plain.partition("#" if suffix in _SHELL or suffix == "py" else "//")[0]
+    plain = _code(line)
     flags = {token.lastgroup for token in _TOKENS.finditer(plain) if token.lastgroup}
     if suffix in {"py", "pyi"}:
         if line.path not in cache:
@@ -197,12 +225,8 @@ def risks(
                 facts.append(Fact("The handler now catches a broad class of errors", _SAFETY))
             if "permissions" in now:
                 facts.append(Fact("File permissions need checking", _SAFETY))
-            if "loop" in was and "loop" in now:
-                facts.append(Fact("The loop bound or iteration changed", _FLOW))
-            elif "check" in was and "check" in now:
-                facts.append(Fact("The condition changed", _FLOW))
-            elif _COMPARE.findall(_LITERAL.sub("", old.text)) != _COMPARE.findall(_LITERAL.sub("", new.text)):
-                facts.append(Fact("A comparison or logical operator changed", _FLOW))
+            if reason := _flow(old, new, was & now):
+                facts.append(Fact(reason, _FLOW))
             if "setting" in now or "default" in was or "default" in now:
                 facts.append(Fact("A setting or default changed", _VALUE))
         if "float" in now:

@@ -49,6 +49,9 @@ _CASES = [
     ("sql", "BEGIN;\nINSERT INTO log VALUES (1);", "INSERT INTO log VALUES (1);", 1, "transaction", 100),
     ("sh", "chmod 640 private", "chmod 644 private", 1, "permissions", 100),
     ("swift", "func say(\n    count: Int = 1\n) {}", "func say(\n    count: Int = 3\n) {}", 2, "default", 60),
+    ("js", "const f = (a=1) => a", "const f = (a=2) => a", 1, "default", 60),
+    ("py", "if size > 0: sync()", "if size >= 0: sync()", 1, "equality boundary", 80),
+    ("js", "if (!blocked) open()", "if (blocked) open()", 1, "negation", 80),
 ]
 
 
@@ -82,9 +85,9 @@ def test_covered_branch(compare: Compare, covered: dict[str, set[int]] | None, w
 
 def test_reading_risks_without_a_hazard(compare: Compare) -> None:
     read = compare(
-        {"labels.py": 'label = "if ready"\nstart = clock()'},
+        {"labels.py": 'label = "if ready"\nstart = clock()\n# time < 20'},
         {
-            "labels.py": 'label = "please"\nstart = now()',
+            "labels.py": 'label = "please"\nstart = now()\n# time <= 20',
             "example.py": 'db.execute("SELECT * FROM t WHERE id = ?", (user,))\nhost = "127.0.0.1"',
             "example.sql": "UPDATE t SET n = 4\nWHERE id = $1;",
             "source.ts": "// catch (e) {}\nlet limit = 0.5;",
