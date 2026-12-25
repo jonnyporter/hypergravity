@@ -128,7 +128,7 @@ async def giving_back(engine: Tested, run: str, turn: int) -> AsyncIterator[Resu
 
 async def calling(engine: Tested, run: str, turn: int) -> AsyncIterator[Result]:
     """It has just read the file with a tool. Only the two tools it needs are there, or it may edit instead."""
-    text, wish, wanted = _changed(turn)
+    _, wish, wanted = _changed(turn)
     name = texts.SMALL[turn % 3]
     tools = [tool for tool in TOOLS if tool["function"]["name"] in ("read_file", "write_file")]
     looked = {"id": "call_1", "type": "function", "function": {
@@ -137,7 +137,7 @@ async def calling(engine: Tested, run: str, turn: int) -> AsyncIterator[Result]:
     talk = [
         system(run), user(f"{wish} It is all in `{name}`. Read the file, then write the whole changed file with `write_file`."),
         {"role": "assistant", "content": "", "tool_calls": [looked]},
-        {"role": "tool", "tool_call_id": "call_1", "content": texts.numbered(name, 1, text.count("\n") + 1)},
+        {"role": "tool", "tool_call_id": "call_1", "content": texts.shown(name)},
     ]
     answer = await engine.ask(talk, tools, 6000, f"d{run}")
     given = max((c["arguments"] for c in answer.calls), key=len, default="")
@@ -157,12 +157,12 @@ def _argument(arguments: str, name: str) -> str:
 async def long_talk(engine: Tested, run: str, turn: int) -> AsyncIterator[Result]:
     name, small = f"e{run}", texts.SMALL[turn % 3]
     talk: Messages = [system(run), user(
-        f"{texts.code(engine.family, 29000, turn)}\n\nThat was the code so far. Now read lines 1 to 125 of "
+        f"{texts.code(engine.family, 29000, turn)}\n\nThat was the code so far. Now read lines 1 to 170 of "
         f"`{small}` with `read_file`."
     )]
     answer = await engine.ask(talk, TOOLS, 400, name)
     yield "A read 30K", answer, {}
-    talk += [answer.message(), *result(answer, texts.numbered(small, 1, 125))]
+    talk += [answer.message(), *result(answer, texts.shown(small, 170))]
     answer = await engine.ask(talk, TOOLS, 60, name)
     yield "E next step after 30K", answer, {}
     talk += [answer.message(), *result(answer, "Done."), user("Thanks. Say only the word yes.")]

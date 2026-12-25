@@ -5,19 +5,14 @@ from __future__ import annotations
 import io
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from hypergravity_server.conversation import as_told, beginnings
-from hypergravity_server.localmodels.mlx_worker.drafts import (
-    NOTHING,
-    Costs,
-    Guesser,
-    Lookup,
-    without_numbers,
-)
+from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING, Costs, Guesser, Lookup
 from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
 from hypergravity_server.localmodels.mlx_worker.wire import Wire
@@ -332,10 +327,16 @@ def test_the_helper_rests_where_it_is_of_no_use() -> None:
     assert guesser.plan(100).count > 4
 
 
-def test_line_numbers_go() -> None:
-    text = "\n".join(f"{n}: line {n}" for n in range(1, 9))
-    assert without_numbers(text) == "\n".join(f"line {n}" for n in range(1, 9))
-    assert without_numbers("no\nnumbers\nin\nthis\nfile\n") == ""
+@pytest.mark.parametrize("style", ["qwen", "json"])
+def test_a_file_is_found_as_it_looks_inside_a_call(style: str) -> None:
+    bench = Bench(lambda _: "All is well.\n</think>\n\nYes.<|im_end|>")
+    bench.worker._known = replace(bench.worker._known, style=style)
+    file = 'print("one")\nprint("two")\n'
+    bench.answer([SYSTEM, {"role": "user", "content": "Read it"}, {"role": "tool", "content": file}])
+    lookup, inside = bench.worker._kept.talks["one"].lookup, json.dumps(file)[1:-1] if style == "json" else file
+    words = bench.words.encode(inside)
+    lookup.begin(words[:6])
+    assert lookup.guess(4)[0] == words[6:10]
 
 
 def test_orders_and_stops() -> None:

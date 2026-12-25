@@ -11,7 +11,6 @@ small helper model that was trained to guess for the large one.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
@@ -235,16 +234,3 @@ class Guesser:
         if plan.odds is not None:
             plan.odds.learn(plan.count, right)
         self.costs.learn(plan.count + 1, seconds, helped=plan.source == "helper")
-
-
-# --- Files that were read with line numbers ----------------------------------------------------
-
-_NUMBERED = re.compile(r"^ *\d+[:\t|] ?", re.MULTILINE)
-
-
-def without_numbers(text: str) -> str:
-    """The file itself, from a tool that wrote a number before each line. Else nothing."""
-    lines = text.count("\n") + 1
-    if lines < 5 or len(_NUMBERED.findall(text)) < lines * 0.9:
-        return ""
-    return _NUMBERED.sub("", text)

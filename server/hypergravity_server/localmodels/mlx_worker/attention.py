@@ -21,9 +21,12 @@ _LEAST_KEYS = 256
 
 # Each group of threads takes one block of keys and all rows. Each of its SIMD groups takes eight
 # rows, and keeps the largest score, the sum, and the weighted values of its block.
+#
+# How many tokens and keys there are changes all the time, so none of it stands in the template: each
+# new combination would have to be compiled first, and that takes 50 to 200 ms.
 _BLOCKS = r"""
     constexpr int TILES = HD / 8 / PARTS;
-    const int length = k_shape[2], shared = k_shape[1];
+    const int length = k_shape[2], shared = k_shape[1], rows = q_shape[2];
     const int head = int(threadgroup_position_in_grid.x);
     const int batch = int(threadgroup_position_in_grid.y);
     const int block = int(threadgroup_position_in_grid.z);
@@ -35,7 +38,7 @@ _BLOCKS = r"""
     const int64_t vb = v_strides[0], vh = v_strides[1], vs = v_strides[2];
     const device T* keys = k + batch * kb + head * kh + from;
     const device T* values = v + batch * vb + head * vh + from;
-    const device T* queries = q + (int64_t(batch * shared + head) * ROWS + tile * 8) * HD + from;
+    const device T* queries = q + (int64_t(batch * shared + head) * rows + tile * 8) * HD + from;
 
     simdgroup_matrix<T, 8, 8> Q[TILES];
     simdgroup_matrix<float, 8, 8> O[TILES];
@@ -48,13 +51,13 @@ _BLOCKS = r"""
     // Each lane of a SIMD group holds two neighbours of an 8 x 8 matrix: this row, these columns.
     const short quarter = lane / 4;
     const short row = (quarter & 4) + ((lane / 2) % 4), column = (quarter & 2) * 2 + (lane % 2) * 2;
-    const int token = (tile * 8 + row) % TOKENS;
-    const int last = CAUSAL ? length - TOKENS + token : length - 1;
-    const int first = WINDOW ? last - WINDOW + 1 : 0;
-    const float by = scale[0] * 1.4426950408889634f;
+    const int token = (tile * 8 + row) % tokens;
+    const int last = causal ? length - tokens + token : length - 1;
+    const int first = window ? last - window + 1 : 0;
+    const float by = scale * 1.4426950408889634f;
 
     float most = -1e30f, sum = 0.0f;
-    const int begin = block * KEYS, end = min(length, begin + KEYS);
+    const int begin = block * block_size, end = min(length, begin + block_size);
     int step = 0;
     for (int at = begin; at < end; at += 16, ++step) {
         // The last tile begins earlier, so that it ends with the keys. What it sees twice is left out.
@@ -110,7 +113,7 @@ _BLOCKS = r"""
             simdgroup_multiply_accumulate(O[t], P1, B, O[t]);
         }
     }
-    const int64_t place = (int64_t(batch * shared + head) * int(threadgroups_per_grid.z) + block) * ROWS + tile * 8;
+    const int64_t place = (int64_t(batch * shared + head) * int(threadgroups_per_grid.z) + block) * rows + tile * 8;
     for (int t = 0; t < TILES; ++t) simdgroup_store(O[t], found + place * HD + from + t * 8, HD);
     if (column == 0 && part == 0) { highest[place + row] = most; sums[place + row] = sum; }
 """
@@ -118,20 +121,21 @@ _BLOCKS = r"""
 # Puts the blocks of keys together, each with its share.
 _TOGETHER = r"""
     const int at = int(thread_position_in_grid.x), row = int(thread_position_in_grid.y);
-    const int64_t place = int64_t(thread_position_in_grid.z) * BLOCKS * ROWS + row;
+    const int blocks = found_shape[2], rows = found_shape[3];
+    const int64_t place = int64_t(thread_position_in_grid.z) * blocks * rows + row;
     float most = -1e30f;
-    for (int b = 0; b < BLOCKS; ++b) most = max(most, highest[place + b * ROWS]);
+    for (int b = 0; b < blocks; ++b) most = max(most, highest[place + b * rows]);
     float all = 0.0f, value = 0.0f;
-    for (int b = 0; b < BLOCKS; ++b) {
-        const float share = fast::exp2(highest[place + b * ROWS] - most);
-        all += share * sums[place + b * ROWS];
-        value += share * found[(place + b * ROWS) * HD + at];
+    for (int b = 0; b < blocks; ++b) {
+        const float share = fast::exp2(highest[place + b * rows] - most);
+        all += share * sums[place + b * rows];
+        value += share * found[(place + b * rows) * HD + at];
     }
-    out[(int64_t(thread_position_in_grid.z) * WANTED + row) * HD + at] = T(value / all);
+    out[(int64_t(thread_position_in_grid.z) * int(threads_per_grid.y) + row) * HD + at] = T(value / all);
 """
 
 _blocks = mx.fast.metal_kernel(
-    name="hypergravity_attention_blocks", input_names=["q", "k", "v", "scale"],
+    name="hypergravity_attention_blocks", input_names=["q", "k", "v", "scale", "tokens", "block_size", "causal", "window"],
     # Keys and values are parts of a longer buffer and are read where they are.
     output_names=["found", "highest", "sums"], source=_BLOCKS, ensure_row_contiguous=False,
 )
@@ -165,17 +169,15 @@ def few_rows(q: mx.array, k: mx.array, v: mx.array, scale: float, *, causal: boo
     groups = rows // 8 * parts
     count, keys = blocks_for(length, shared * batch)
     found = _blocks(
-        inputs=[mx.contiguous(asked), k, v, mx.array([scale], mx.float32)],
-        template=[
-            ("T", q.dtype), ("HD", size), ("ROWS", rows), ("TOKENS", tokens), ("KEYS", keys), ("PARTS", parts),
-            ("GROUPS", groups), ("CAUSAL", causal), ("WINDOW", window),
-        ],
+        inputs=[mx.contiguous(asked), k, v, scale, tokens, keys, int(causal), window],
+        # The number of groups only matters where two of them share the rows.
+        template=[("T", q.dtype), ("HD", size), ("PARTS", parts), ("GROUPS", groups if parts > 1 else 1)],
         grid=(shared * 32 * groups, batch, count), threadgroup=(32 * groups, 1, 1),
         output_shapes=[(batch, shared, count, rows, size), (batch, shared, count, rows), (batch, shared, count, rows)],
         output_dtypes=[mx.float32] * 3,
     )
     return _together(
-        inputs=list(found), template=[("T", q.dtype), ("HD", size), ("ROWS", rows), ("WANTED", wanted), ("BLOCKS", count)],
+        inputs=list(found), template=[("T", q.dtype), ("HD", size)],
         grid=(size, wanted, batch * shared), threadgroup=(size, 1, 1),
         output_shapes=[q.shape], output_dtypes=[q.dtype],
     )[0]

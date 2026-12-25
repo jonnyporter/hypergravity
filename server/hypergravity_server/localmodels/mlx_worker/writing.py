@@ -12,7 +12,7 @@ import numpy as np
 
 from .best import best
 from .drafts import MOST, NOTHING, Plan
-from .state import State
+from .state import Mark, State
 
 if TYPE_CHECKING:
     from .machine import Machine
@@ -34,23 +34,34 @@ class Taste:
         The dice for a place are always the same, whether its row was computed alone or behind
         guesses. So guesses do not change what is written, only how fast.
         """
-        if self.temperature <= 0:
+        if self.temperature <= 0 or self.top_p <= 0:
             return mx.argmax(logits, axis=-1)
-        size = logits.shape[-1]
-        whole = mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True)
         # What stands behind these has no chance in practice, also where the model sets no limit.
-        ids, kept = best(logits, min(self.top_k or 64, 64, size))
-        kept = kept.astype(mx.float32) - whole
+        ids, kept = best(logits, min(self.top_k or 64, 64, logits.shape[-1]))
+        kept = kept.astype(mx.float32)
         if self.top_p < 1:
-            chances = mx.exp(kept)
+            chances = mx.exp(kept - mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True))
             before = mx.cumsum(chances, axis=-1) - chances
             kept = mx.where(before < self.top_p, kept, -mx.inf)
-        dice = mx.stack([
-            mx.random.gumbel((size,), key=mx.random.key(self.seed * 1_000_003 + number + row))
-            for row in range(logits.shape[0])
-        ])
-        chosen = mx.argmax(kept / self.temperature + mx.take_along_axis(dice, ids, axis=-1), axis=-1)
+        places = mx.arange(number, number + logits.shape[0], dtype=mx.uint32)[:, None]
+        luck = _dice(ids.astype(mx.uint32), places, mx.array(self.seed & 0xFFFFFFFF, mx.uint32))
+        chosen = mx.argmax(kept / self.temperature + luck, axis=-1)
         return mx.take_along_axis(ids, chosen[..., None], axis=-1)[..., 0]
+
+
+def _mixed(n: mx.array) -> mx.array:
+    """Another number of 32 bits, that says nothing about this one."""
+    n = (n ^ (n >> 16)) * mx.array(0x7FEB352D, mx.uint32)
+    n = (n ^ (n >> 15)) * mx.array(0x846CA68B, mx.uint32)
+    return n ^ (n >> 16)
+
+
+@mx.compile
+def _dice(words: mx.array, places: mx.array, seed: mx.array) -> mx.array:
+    """What luck adds to each of these words at its place. The largest sum wins, and that chooses each word as
+    often as its chance says (the Gumbel trick)."""
+    share = (_mixed(words + _mixed(places + _mixed(seed))).astype(mx.float32) + 0.5) / 2**32
+    return -mx.log(-mx.log1p(-share))
 
 
 class Coming(NamedTuple):
@@ -59,6 +70,8 @@ class Coming(NamedTuple):
     chosen: mx.array
     logits: mx.array
     number: int
+    # Where the model was before it began with this one. The first needs no step of its own.
+    before: Mark | None = None
 
 
 class Writer:
@@ -100,7 +113,7 @@ class Writer:
             token = new[-1]
             yield self._new(new)
         if coming is not None:
-            mx.eval(coming.chosen)
+            self._take_back(coming)
 
     def _new(self, tokens: list[int]) -> list[int]:
         self.written += len(tokens)
@@ -134,28 +147,33 @@ class Writer:
         began = time.perf_counter()
         if coming is None:
             coming = self._launch(mx.array([token]), self.written)
-        place = self._state.place()
         after = self._launch(coming.chosen, self.written + 1) if self.written + 1 < self._most else None
         wished = int(coming.chosen.item())
         self._guesser.learn(NOTHING, 0, time.perf_counter() - began)
         value = self._fitting(wished, coming.logits, coming.number)
         if after is not None and (value in self._ends or value != wished):
             # Nothing comes after it, or something else.
-            mx.eval(after.chosen)
-            self._state.return_to(place)
-            if self._unseen:
-                self._unseen.pop()
+            self._take_back(after)
             after = None
         return value, after
 
+    def _take_back(self, coming: Coming) -> None:
+        """This one began too early."""
+        assert coming.before
+        mx.eval(coming.chosen)
+        self._state.return_to(coming.before)
+        if self._unseen:
+            self._unseen.pop()
+
     def _launch(self, token: mx.array, number: int) -> Coming:
+        before = self._state.place()
         logits = self._machine.step(self._state, token)
         if self._machine.helper:
             self._unseen.append(self._machine.watch.taken())
         chosen = self._taste(logits, number)
         mx.async_eval(chosen, self._state.arrays())
         self.steps += 1
-        return Coming(chosen, logits, number)
+        return Coming(chosen, logits, number, before)
 
     def _several(self, token: int, plan: Plan, sure: int = 0) -> list[int]:
         """One step with guesses. Gives back those that were right, and one more.

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from .drafts import Costs, Guesser, without_numbers
+from .drafts import Costs, Guesser
 from .kept import Kept, Talk, places
 from .prompt import Message, Piece, Refused, Said, Template, Unreadable, common, whole, without_pictures
 from .speech import Speech
@@ -337,17 +337,17 @@ class Worker:
                 self._wire.say(order, event=kind, text=rest[0])
 
     def _look_into(self, talk: Talk, tokens: list[int], kept: int, messages: list[Message]) -> None:
-        """What the answer may repeat: all that was said, and files without their line numbers."""
+        """What the answer may repeat: all that was said, and files as they would look inside a call."""
         if len(talk.lookup) > 6 * self._context:
             talk.lookup, talk.looked, talk.files = type(talk.lookup)(), 0, set()
         talk.lookup.add(tokens[min(talk.looked, kept) :], apart=kept < talk.looked)
         talk.looked = len(tokens)
-        for message in messages:
+        for message in messages if self._known.style in _ESCAPED else ():
             content = message.get("content")
-            if message["role"] == "tool" and isinstance(content, str) and (mark := hash(content)) not in talk.files:
+            several = message["role"] == "tool" and isinstance(content, str) and "\n" in content
+            if several and (mark := hash(content)) not in talk.files:
                 talk.files.add(mark)
-                if plain := without_numbers(content):
-                    talk.lookup.add(self._tokens.encode(self._as_written(plain)), apart=True)
+                talk.lookup.add(self._tokens.encode(self._as_written(content)), apart=True)
         talk.lookup.begin(tokens[-32:])
 
     def _take_hint(self, order: Order, talk: Talk) -> None:

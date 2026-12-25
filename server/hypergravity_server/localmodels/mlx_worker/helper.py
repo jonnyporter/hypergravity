@@ -20,11 +20,12 @@ from .state import State
 from .window import Window
 
 # Goes from each guess to the best next one: what speaks for a candidate itself, and for it behind the last one.
+# The number of places is no part of the template, or each new one would have to be compiled first.
 _walk = mx.fast.metal_kernel(
     name="hypergravity_walk", input_names=["alone", "first", "pairs"], output_names=["path"],
     source=r"""
         uint last = 0;
-        for (uint place = 0; place < PLACES; ++place) {
+        for (uint place = 0; place < uint(alone_shape[0]); ++place) {
             float most = -INFINITY;
             uint now = 0;
             for (uint n = 0; n < CHOICES; ++n) {
@@ -117,7 +118,7 @@ class Helper:
         first = (after[0] @ before[0]).astype(mx.float32)
         pairs = before[1:].reshape(places - 1, choices, -1) @ after[1:].swapaxes(-1, -2) if places > 1 else mx.zeros((1, 1, 1))
         steps = _walk(
-            inputs=[alone.astype(mx.float32), first, pairs.astype(mx.float32)], template=[("PLACES", places), ("CHOICES", choices)],
+            inputs=[alone.astype(mx.float32), first, pairs.astype(mx.float32)], template=[("CHOICES", choices)],
             grid=(1, 1, 1), threadgroup=(1, 1, 1), output_shapes=[(places,)], output_dtypes=[mx.uint32],
         )[0]
         return mx.take_along_axis(words, steps[:, None], axis=-1)[:, 0]

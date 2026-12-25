@@ -229,14 +229,14 @@ class State:
         for number, mark in enumerate(marks):
             for index, part in enumerate(mark.parts):
                 named |= {f"{number}.{index}.{n}": a for n, a in enumerate(part or ()) if a is not None}
-        lengths = ",".join(str(mark.length) for mark in marks)
-        mx.save_safetensors(str(file), named, {**notes, "marks": lengths, "spots": json.dumps(self.spots)})
+        places = json.dumps([(mark.length, mark.back) for mark in marks])
+        mx.save_safetensors(str(file), named, {**notes, "marks": places, "spots": json.dumps(self.spots)})
 
     def read(self, file: Path) -> tuple[dict[str, str], list[Mark]]:
         """Fills these empty caches from such a file. Gives back the notes and the marks."""
         named, notes = mx.load(str(file), return_metadata=True)
         caches = self._all()
-        marks = [Mark(int(length), [None] * len(caches)) for length in notes["marks"].split(",")]
+        marks = [Mark(length, [None] * len(caches), back) for length, back in json.loads(notes["marks"])]
         for index, cache in enumerate(caches):
             slots = len(cache.cache) if isinstance(cache, ArraysCache) else 2
             for number, mark in enumerate(marks):
