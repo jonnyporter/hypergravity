@@ -12,7 +12,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from .follow import DONE, FAILED, Follower
+from .. import words as texts
+from .follow import DONE, FAILED, Follower, mark_of
 from .mac import HygProblem, Mac, open_app
 from .screen import Keyboard, Screen
 from .words import (
@@ -22,7 +23,6 @@ from .words import (
     one_line,
     plain,
     short_path,
-    state_of,
     when,
 )
 
@@ -77,6 +77,15 @@ class Desk:
 
 def short_id(session: dict[str, Any]) -> str:
     return str(session["id"])[:4]
+
+
+def in_own_copy(session: dict[str, Any]) -> bool:
+    """Once everything in it is in main, the copy can be gone."""
+    return session.get("copy_of") not in (None, session["workspace_path"])
+
+
+def place_of(session: dict[str, Any]) -> str:
+    return folder_of(session) + (", in a copy of its own" if in_own_copy(session) else "")
 
 
 def in_folder(sessions: list[dict[str, Any]], folder: Path) -> list[dict[str, Any]]:
@@ -238,10 +247,9 @@ async def begin(desk: Desk) -> dict[str, Any]:
 
 
 async def introduce(desk: Desk, session: dict[str, Any]) -> None:
-    place = folder_of(session) + (", in a copy of its own" if session.get("copy_of") else "")
     worker = await worker_name(desk.mac, session)
     mode = session["agent_mode"]
-    desk.screen.say(desk.screen.dim(f"{short_id(session)}  {place}. {worker}. {mode.capitalize()}: {MODES[mode]}."))
+    desk.screen.say(desk.screen.dim(f"{short_id(session)}  {place_of(session)}. {worker}. {mode.capitalize()}: {MODES[mode]}."))
 
 
 async def follow(desk: Desk, session: dict[str, Any], words: str | None, *, stops: bool = True) -> int:
@@ -360,17 +368,20 @@ async def ls(desk: Desk) -> int:
         desk.screen.tell("No sessions yet. The first one: hyg \"what should be done\"")
         return DONE
     screen = desk.screen
-    ranks = {"waiting": 0, "working": 1}
-    shown = sorted(sessions, key=lambda s: ranks.get(state_of(s)[0], 2))
+    # What needs somebody comes first, as in the apps.
+    shown = sorted(sessions, key=lambda s: s["work"]["order"])
     limit = len(shown) if desk.args.all else 15
-    marks = {"waiting": screen.accent("◉"), "working": screen.accent("◐"), "done": screen.dim("○"), "open": screen.bad("○"), "new": screen.dim("·")}
-    room = max(20, screen.width - 20)
+    room, state = max(20, screen.width - 20), None
     for session in shown[:limit]:
-        kind, words = state_of(session)
+        work = session["work"]
+        if work["state"] != state:
+            state = work["state"]
+            screen.tell(screen.bold(texts.STATES[state]))
         title = one_line(session["title"], room)
         time = when(session["updated_at"])
-        screen.tell(f"{marks[kind]} {screen.dim(short_id(session))}  {title}{' ' * max(2, room + 2 - len(title))}{screen.dim(time)}")
-        screen.tell(f"        {screen.dim(f'{folder_of(session)}, {words}')}")
+        mark = mark_of(screen, work)
+        screen.tell(f"{mark} {screen.dim(short_id(session))}  {title}{' ' * max(2, room + 2 - len(title))}{screen.dim(time)}")
+        screen.tell(f"        {screen.dim(f'{folder_of(session)}, {plain(work["line"])}')}")
     if len(shown) > limit:
         screen.tell(screen.dim(f"{len(shown) - limit} more: hyg ls --all"))
     return DONE
@@ -448,7 +459,7 @@ async def push(desk: Desk) -> int:
 
 async def merge(desk: Desk) -> int:
     session, state = await _place(desk)
-    if not session.get("copy_of"):
+    if not in_own_copy(session):
         raise HygProblem("This session works in the folder itself, so there is nothing to bring back.")
     desk.screen.status("Merging")
     made = await desk.mac.post(f"/api/sessions/{session['id']}/git/bring-back", limit=620)
@@ -534,9 +545,9 @@ async def status(desk: Desk) -> int:
         tell("The relay is connected." if state["wormhole_connected"] else "The relay does not answer right now.")
     else:
         tell("The relay is off. A phone reaches this Mac on the same network only.")
-    busy = [s for s in await desk.sessions() if state_of(s)[0] in ("waiting", "working")]
+    busy = [s for s in await desk.sessions() if s["is_active"] or s["work"]["state"] == "working"]
     for session in busy:
-        tell(f"{short_id(session)}  {one_line(session['title'], 60)}, {state_of(session)[1]}.")
+        tell(f"{short_id(session)}  {one_line(session['title'], 60)}, {plain(session['work']['line'])}.")
     if not busy:
         tell("No session is working.")
     return DONE
