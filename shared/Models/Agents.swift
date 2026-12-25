@@ -182,6 +182,14 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
+    /// What is said while someone signs in, or why that failed. The Mac's own sentence is about the
+    /// page or the code, and only the device where someone began has these.
+    func signInWords(on device: Device = .this) -> String? {
+        guard let signIn else { return nil }
+        if !signIn.hasFailed, let place = signIn.on, place != device.rawValue { return Copy.Agents.elsewhere(from: device) }
+        return signIn.line
+    }
+
     /// The one thing that helps.
     enum Help: Equatable, Sendable {
         case signIn

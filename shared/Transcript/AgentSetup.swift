@@ -22,7 +22,7 @@ struct AgentSetup: View {
         let signingIn = agent.signIn
         // The code belongs to the device on which someone has asked for it.
         let isHere = signingIn?.on == AgentInfo.Device.this.rawValue
-        let words = refusal ?? signingIn?.line ?? agent.problem ?? ""
+        let words = refusal ?? agent.signInWords() ?? agent.problem ?? ""
         VStack(alignment: .leading, spacing: 12) {
             Text.marked(words, code: Sized.mono)
                 .type(Sized.text)

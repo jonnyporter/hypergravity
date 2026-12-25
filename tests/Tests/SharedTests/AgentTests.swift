@@ -183,6 +183,14 @@ struct AgentSetupTests {
         #expect(waiting.signIn == .init(state: "waiting", on: "phone", link: "https://example.com", code: "ABCD-1234", line: "Type this code."))
         #expect(waiting.signIn?.hasFailed == false)
         #expect(try agent(["state": "signed_out", "sign_in": ["state": "failed", "line": "The code ran out."]]).signIn?.hasFailed == true)
+        // The sentence is about a code that only the phone shows.
+        #expect(waiting.signInWords(on: .phone) == "Type this code.")
+        #expect(waiting.signInWords(on: .mac) == Copy.Agents.elsewhere(from: .mac))
+        #expect(Copy.Agents.elsewhere(from: .mac).contains("iPhone") && Copy.Agents.elsewhere(from: .phone).contains("Mac"))
+        // Why it failed is worth knowing on both.
+        let failed = try agent(["state": "signed_out", "sign_in": ["state": "failed", "on": "phone", "line": "The code ran out."]])
+        #expect(failed.signInWords(on: .mac) == "The code ran out.")
+        #expect(try agent(["state": "signed_out"]).signInWords() == nil)
     }
 
     @Test func readsAnOlderHelperAndANewerOne() throws {
