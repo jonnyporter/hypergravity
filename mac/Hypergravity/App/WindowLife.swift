@@ -75,7 +75,10 @@ private struct WindowLife: ViewModifier {
     private func look() { set(window?.occlusionState.contains(.visible) == true) }
 
     private func lookInFront() {
-        let isNow = NSApplication.shared.isActive && window.map { $0.isKeyWindow || $0.isMainWindow } == true
+        var isNow = NSApplication.shared.isActive && window.map { $0.isKeyWindow || $0.isMainWindow } == true
+        #if HG_TESTING
+        if let pretended = Driver.pretendsInFront { isNow = pretended }
+        #endif
         if isNow != isInFront { isInFront = isNow }
     }
 

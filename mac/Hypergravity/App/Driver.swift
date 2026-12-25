@@ -7,6 +7,9 @@ import SwiftUI
 /// stay below the desktop, take no clicks and never come to the front.
 @MainActor
 final class Driver {
+    /// `nil` leaves it to the windows.
+    static var pretendsInFront: Bool?
+
     static let shared = Driver()
 
     private let folder = ProcessInfo.processInfo.environment["HYPERGRAVITY_DRIVER"].map { URL(fileURLWithPath: $0) }
@@ -65,6 +68,11 @@ final class Driver {
             extra["menubar"] = panel
             Self.show(panel)
         case "number": desk.show(number: Int(rest) ?? 1)
+        case "open": desk.show(rest)
+        case "front":
+            // The test app never comes to the front, so what happens there has to be pretended.
+            Self.pretendsInFront = rest == "on"
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         case "alone": if let id = desk.current?.sessionID { desk.openAlone(id) }
         case "do":
             guard let command = AppCommand(rawValue: rest) else { return "unknown command" }
@@ -362,6 +370,7 @@ final class Driver {
                 place["queued"] = socket.queuedSteers.map(\.content)
                 place["question"] = socket.pendingQuestions.first?.question ?? ""
                 if let session = app.session(id), let row = Standing(session, socket, window, app).row {
+                    place["seen"] = session.work?.isSeen ?? true
                     place["row"] = [row.line, row.note ?? "", row.when ?? "", row.next.map { "[\($0.title)]\(row.filled == nil ? " plain" : "")" } ?? "", row.also.map(\.title).joined(separator: " / ")]
                 }
                 place["messages"] = socket.messages.map { "\($0.role.rawValue): \($0.content.prefix(300)) [\($0.toolCalls.map { "\($0.name) \($0.status.rawValue)" }.joined(separator: ", "))]" }
