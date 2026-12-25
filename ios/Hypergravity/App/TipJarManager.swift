@@ -5,10 +5,7 @@ import StoreKit
 struct TipTierDescriptor: Identifiable, Sendable {
     let id: String
     let title: String
-    let subtitle: String
     let fallbackPrice: String
-    let systemImage: String
-    let isPopular: Bool
 }
 
 @MainActor
@@ -24,34 +21,22 @@ final class TipJarManager: ObservableObject {
         TipTierDescriptor(
             id: "net.oovra.hypergravity.tip.1",
             title: "Photon Tip",
-            subtitle: "Keep the local black hole spinning",
-            fallbackPrice: "$1.00",
-            systemImage: "sparkle",
-            isPopular: false
+            fallbackPrice: "$1.00"
         ),
         TipTierDescriptor(
             id: "net.oovra.hypergravity.tip.3",
             title: "Orbital Coffee",
-            subtitle: "Fuel late-night local AI hacking",
-            fallbackPrice: "$3.00",
-            systemImage: "cup.and.saucer.fill",
-            isPopular: false
+            fallbackPrice: "$3.00"
         ),
         TipTierDescriptor(
             id: "net.oovra.hypergravity.tip.5",
             title: "Accretion Boost",
-            subtitle: "Help cover the free Wormhole LTE relay",
-            fallbackPrice: "$5.00",
-            systemImage: "hurricane",
-            isPopular: true
+            fallbackPrice: "$5.00"
         ),
         TipTierDescriptor(
             id: "net.oovra.hypergravity.tip.10",
             title: "Supermassive Supporter",
-            subtitle: "Massive boost for independent open local AI",
-            fallbackPrice: "$10.00",
-            systemImage: "sparkles",
-            isPopular: false
+            fallbackPrice: "$10.00"
         )
     ]
 
@@ -208,17 +193,17 @@ final class TipJarManager: ObservableObject {
                 case let .verified(transaction):
                     await handleVerifiedTransaction(transaction, celebrate: true)
                 case let .unverified(_, verificationError):
-                    errorMessage = "Could not verify purchase: \(verificationError.localizedDescription)"
+                    errorMessage = "The App Store could not confirm the tip. \(verificationError.localizedDescription)"
                 }
             case .pending:
-                statusMessage = "Purchase is pending approval. Thank you for supporting Hypergravity!"
+                statusMessage = "The tip waits for approval. Thank you."
             case .userCancelled:
                 break
             @unknown default:
                 break
             }
         } catch {
-            errorMessage = "Purchase could not be completed: \(error.localizedDescription)"
+            errorMessage = "The tip did not go through. \(error.localizedDescription)"
         }
     }
 
@@ -261,7 +246,7 @@ final class TipJarManager: ObservableObject {
 
         // Persist durably BEFORE finishing the StoreKit transaction so crashes never lose supporter status.
         guard Self.persistRecord(record) else {
-            errorMessage = "Could not save your supporter status securely. Please try again in a moment."
+            errorMessage = "This phone could not note your tip. Try again in a moment."
             return
         }
 
