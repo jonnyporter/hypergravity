@@ -13,6 +13,29 @@ extension TestResults {
         return joined(weak ?? lines.filter { $0.contains(where: \.isLetter) }.suffix(3))
     }
 
+    /// The names of the tests that failed, in the words of the tool, each of them once.
+    public static func failures(in output: String, most: Int = 20) -> [String]? {
+        var names: [String] = [], short: [String] = []
+        for line in Self.lines(of: output, with: words) where names.count < most {
+            if let found = marksOfTests.lazy.compactMap({ mark in mark.pattern(line)?[mark.name] }).first {
+                let name = found.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+                if !names.contains(name), noName(name) == nil { names.append(name) }
+            } else if short.count < most, line.contains("::"), let found = pytestShort(line) {
+                short.append(found[1])
+            }
+        }
+        // Pytest can be told to leave out everything but these.
+        let found = names.isEmpty ? short : names
+        return found.isEmpty ? nil : found
+    }
+
+    /// Lines with the sign of a failed test that are about something else.
+    private static let noName = Pattern(#"failing tests:?|.*# (?:SKIP|TODO).*|\d+ problems?.*"#)
+    private static let marksOfTests: [(pattern: Pattern, name: Int)] = [
+        (pytestTest, 1), (unittestTest, 1), (jestTest, 1), (vitestTest, 1), (nodeTest, 1), (tapTest, 1), (bunTest, 1), (denoTest, 1), (cargoTest, 1), (goTest, 1),
+        (swiftTest, 1), (xcTest, 2), (mavenTest, 1),
+    ]
+
     private static func joined(_ lines: [String]) -> String? {
         let kept = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(3)
         return kept.isEmpty ? nil : kept.map { $0.count > 300 ? $0.prefix(299) + "…" : $0 }.joined(separator: "\n")

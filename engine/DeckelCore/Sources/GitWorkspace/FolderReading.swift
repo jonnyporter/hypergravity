@@ -6,6 +6,9 @@ import Foundation
 public struct FolderReading: Sendable {
     public var worktree: Worktree
     public var openPaths: Set<String> = []
+    /// The commits that a merge under way takes in, and the files in which Git could not decide.
+    public var merging: [String] = []
+    public var unmergedPaths: Set<String> = []
     /// Counted, not read, and in none of the other lists.
     public var heaps = FileHeaps()
 
@@ -42,7 +45,9 @@ extension GitWorkspaceService {
         )
         let heaps = FileHeaps(among: files.untrackedPaths, below: root)
         let openPaths = heaps.isEmpty ? files.allDirtyPaths : files.allDirtyPaths.filter { !heaps.contains($0) }
-        return FolderReading(worktree: worktree, openPaths: openPaths, heaps: heaps)
+        var reading = FolderReading(worktree: worktree, openPaths: openPaths, heaps: heaps)
+        (reading.merging, reading.unmergedPaths) = (Self.mergeUnderWay(in: worktree), files.unmergedPaths)
+        return reading
     }
 
     /// Where a folder has its files and what Git knows about them, without reading either.

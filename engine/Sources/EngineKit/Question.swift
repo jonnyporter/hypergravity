@@ -7,6 +7,8 @@ struct Question: Decodable, Sendable {
     var `do`: String
     var path: String?
     var paths: [String]?
+    /// Those of `paths` that are different since the last time.
+    var changed: [String]?
     var target: String?
     var from: String?
     var tip: String?

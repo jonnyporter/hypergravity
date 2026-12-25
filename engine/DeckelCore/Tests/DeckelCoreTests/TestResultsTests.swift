@@ -20,6 +20,23 @@ struct TestResultsTests {
         if let failure = sample.failure { #expect(TestResults.firstFailure(in: sample.output) == failure) }
     }
 
+    @Test("The names of all tests that failed, each of them once")
+    func names() {
+        let expected = [
+            "pytest": ["ERROR at setup of test_setup", "CartTest.test_rounds"], "pytest, short": ["test_two.py::test_total"],
+            "pytest, import": ["ERROR collecting test_three.py"], "unittest": ["test_rounds (test_cart.CartTest)"],
+            "vitest": ["src/cart.test.ts > cart > rounds"], "jest": ["cart › rounds"], "cargo": ["tests::rounds"],
+            "go": ["TestTotal"], "go, every test": ["TestTotal"], "Swift Testing and XCTest": ["-[LibTests.OldTests testTotal]", "many(x:)"],
+            "Swift Testing, one": ["The total is right"], "maven": ["CartTest.rounds:12 expected: <0.3> but was: <0.30000000000000004>"],
+        ]
+        for sample in Self.samples {
+            let isPlain = ["node", "tap", "bun", "deno"].contains(sample.tool)
+            #expect(TestResults.failures(in: sample.output) == (isPlain ? ["rounds"] : expected[sample.tool]), "\(sample.tool)")
+        }
+        let many = (1...30).map { "--- FAIL: Test\($0) (0.00s)\n--- FAIL: Test\($0) (0.00s)\n" }.joined()
+        #expect(TestResults.failures(in: many)?.count == 20)
+    }
+
     @Test("Colours and progress lines are taken out")
     func terminalSigns() {
         let output = "\u{1B}[1m\u{1B}[32m 10%\u{1B}[0m\r 50%\r\u{1B}[32;1m34 passed\u{1B}[0m in 0.12s\r\n\u{1B}]8;;http://x\u{1B}\\link\u{1B}]8;;\u{07}\n"

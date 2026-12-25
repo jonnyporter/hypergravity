@@ -71,9 +71,9 @@ struct FolderTests {
     @Test("Which folders change the same lines, and both sides of each place")
     func clashes() async throws {
         let talk = try Talk("""
-        copy a; copy b; copy c; copy d
-        (cd ../a; sed -i '' 's/^two$/TWO/' numbers.txt; commit 'Two')
-        (cd ../b; sed -i '' 's/^two$/zwei/' numbers.txt)
+        print -l a b c d e f g > letters.txt; commit 'Letters'; copy a; copy b; copy c; copy d
+        (cd ../a; sed -i '' 's/^two$/TWO/' numbers.txt; sed -i '' 's/^a$/A/' letters.txt; commit 'Two')
+        (cd ../b; sed -i '' 's/^two$/zwei/' numbers.txt; sed -i '' 's/^g$/G/' letters.txt)
         (cd ../c; sed -i '' 's/^seven$/SEVEN/' numbers.txt)
         """)
         let paths = ["a", "b", "c", "d", "gone", "store"].map(talk.path)
@@ -83,7 +83,11 @@ struct FolderTests {
         for clash in found {
             let isLines = sameLines == [clash.a.words, clash.b.words]
             #expect(clash.kind.words == (isLines ? "lines" : "same_file") && clash.files.items.map(\.words) == ["numbers.txt"])
+            #expect(clash.same_files.items.map(\.words) == (isLines ? ["letters.txt"] : []))
         }
+        // Only what is put next to a folder that has changed is tried again.
+        let again = await talk.ask("clashes", ["paths": paths, "changed": [talk.path("c")]]).ok.clashes.items
+        #expect(again.count == 2 && again.allSatisfy { [$0.a.words, $0.b.words].contains(talk.path("c")) })
 
         let places = await talk.ask("clash", ["path": talk.path("a"), "other": talk.path("b")]).ok.places
         #expect(places.items.count == 1 && places[0].path.words == "numbers.txt")

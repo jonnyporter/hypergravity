@@ -250,7 +250,7 @@ public actor GateRunnerService {
         }
         // People know the folder they work in, not the one that is gone when they read this.
         let names = PathNames(of: folder.path)
-        let lines = WholeLines { text in onOutput?(names.shortened(text)) }
+        let lines = WholeLines { text in onOutput?(names.shortened(TestResults.plain(text))) }
         let result: CommandResult
         do {
             result = try await runner.run(
@@ -279,7 +279,7 @@ public actor GateRunnerService {
         var results = TestResults(reading: log)
         // A script can lose the exit code of its tests on the way.
         let hasPassed = result.succeeded && results.failed == 0
-        if !hasPassed { results.firstFailure = TestResults.firstFailure(in: log) }
+        if !hasPassed { (results.firstFailure, results.failures) = (TestResults.firstFailure(in: log), TestResults.failures(in: log)) }
         run.results = results
 
         if result.cancelled { return try await ended(.cancelled, log) }
@@ -296,7 +296,7 @@ public actor GateRunnerService {
         environment["PATH"] = ToolResolver.shared.resolvedPATH()
         environment["TMPDIR"] = temporary.path + "/"
         environment["GIT_TERMINAL_PROMPT"] = "0"
-        environment["NO_COLOR"] = "1"
+        (environment["NO_COLOR"], environment["TERM"]) = ("1", "dumb")
         // Without it some test tools wait for changes and never end. Some builds take every warning for an error with it.
         if !spec.commandSummary.contains("build"), environment["CI"] == nil { environment["CI"] = "true" }
         // A package can be installed for everyone from the original folder. Its code has to come from this one.
