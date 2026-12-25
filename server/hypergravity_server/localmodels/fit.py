@@ -7,7 +7,6 @@ the conversation at its full length, and room to work.
 from __future__ import annotations
 
 import ctypes
-import os
 import subprocess
 import sys
 from dataclasses import dataclass, replace
@@ -29,11 +28,9 @@ PLENTY = 65536
 _WORK = {"mlx": 1400 * MIB, "gguf": 1000 * MIB}
 # What is read at once. A sliding window is this much longer while a text is read.
 _AT_ONCE = {"mlx": 2048, "gguf": 512}
-# Some families need this many bytes for each pair of a word that is read and a word it looks at,
-# for each head. Measured with llama.cpp: 9.8 GB for 512 at once in a conversation of 65,536. Reading
-# fewer at once takes less room and more time: 298 tokens a second instead of 339, and 244 for 128.
-_PER_PAIR = 13
-_FEWER_AT_ONCE = (512, 256, 128)
+# Some families look up the distance of two words. llama.cpp keeps this many bytes for each pair of a
+# word that it reads and a word of the conversation.
+_PER_PAIR = 12
 # Kept for macOS and the files it holds ready.
 _RESERVE = int(1.5 * GIB)
 
@@ -95,28 +92,11 @@ def _another(found: Found) -> int:
     return copy_bytes(found) * (1 + copies(found, 2))
 
 
-def _work_bytes(found: Found, tokens: int, at_once: int) -> int:
-    pairs = int(found.shape.get("pairs") or 0) * at_once * tokens
-    return _WORK.get(found.form, 0) + pairs * _PER_PAIR
-
-
-def at_once(found: Found, tokens: int, spare: int) -> int:
-    """How many tokens the engine reads in one go: as many as there is memory for, when `spare` is
-    what is left with the fewest. A second conversation comes first."""
-    if not found.shape.get("pairs"):
-        return _AT_ONCE.get(found.form, 512)
-    least = _work_bytes(found, tokens, _FEWER_AT_ONCE[-1])
-    left = spare - _another(found)
-    return next(
-        (many for many in _FEWER_AT_ONCE if _work_bytes(found, tokens, many) - least <= left),
-        _FEWER_AT_ONCE[-1],
-    )
-
-
-def needed(found: Found, tokens: int, at_once: int = _FEWER_AT_ONCE[-1]) -> int:
+def needed(found: Found, tokens: int) -> int:
+    pairs = tokens * _AT_ONCE["gguf"] if found.shape.get("pairs") else 0
     return (
         found.size + found.eyes_size + conversation_bytes(found, tokens)
-        + copies(found) * copy_bytes(found) + _work_bytes(found, tokens, at_once)
+        + copies(found) * copy_bytes(found) + _WORK.get(found.form, 0) + pairs * _PER_PAIR
     )
 
 

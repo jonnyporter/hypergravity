@@ -380,7 +380,7 @@ def _gguf_shape(keys: dict[str, Any], family: str, only_last: int = 0) -> dict[s
     start, end, rounds = (_number(of(f"loop.{n}")) for n in ("start", "end", "count"))
     shape = _shape_of(_with_loops(layers, start, end, rounds, shared), width)
     if family in BY_DISTANCE:
-        shape["pairs"] = max((_number(at(heads, i)) for i in range(count)), default=0)
+        shape["pairs"] = True
     if ahead := _number(of("nextn_predict_layers")):
         # It brings along what guesses ahead.
         shape["guesses"] = ahead

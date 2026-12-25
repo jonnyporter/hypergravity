@@ -253,7 +253,7 @@ Every line is one JSON object. Orders have a number `id`, and each event carries
 - After `idle_minutes` without use the model is unloaded. What it had read is saved and read back with the next message. Measured with 9,200 tokens and a model of 16.5 GB: 5.3 seconds to the first word after a pause, loading included, instead of 50.
 - Saved is only what would take more than 12 seconds to read again, or 3 for the beginning that all sessions share, at most `keep_read_gb`, for 14 days, and never when less than 20 GB of the disk are free. All models together write at most 60 GB a day, which an SSD does not mind.
 - Before loading: weights, room for the conversation and working space against the limit of the graphics chip and what is free now. `tight` is allowed and said. `no` is not tried.
-- Models of the Inkling 2 family need working memory for each pair of words in llama.cpp, 9.8 GB for 65,536 tokens. They read 128 or 256 tokens at once instead of 512 where there is no room for that.
+- Models of the Inkling 2 family look at the distance of each two words. llama.cpp writes that into a table for each step, 7.1 GB with 65,536 tokens and twice as much with 131,072. With our change the graphics chip looks the distance up while it reads: 0.8 GB, for any length.
 
 ## Safety
 

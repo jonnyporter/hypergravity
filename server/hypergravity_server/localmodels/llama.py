@@ -68,19 +68,16 @@ class _Reader(AnswerReader):
 
 class LlamaEngine(Engine):
     kind = "llama"
-    version = "1.2.0-1"
+    version = "1.2.0-2"
 
     def __init__(
         self, program: Path, found: Found, context_length: int, *, base: Path, spare: int = 0,
         helper: Helper | None = None,
     ) -> None:
-        """`spare` is the memory that nothing needs when the model reads as little as it can at
-        once and holds one conversation."""
+        """`spare` is the memory that nothing needs when the model holds one conversation."""
         super().__init__(found, context_length, helper)
         # Copies of a conversation hold what the helper knows of it too.
         both = fit.together(found, helper.found) if helper else found
-        self._at_once = fit.at_once(found, context_length, spare)
-        spare -= fit.needed(found, context_length, self._at_once) - fit.needed(found, context_length)
         self._program, self._base = program, base
         self._key = secrets.token_urlsafe(32)
         self._client: httpx.AsyncClient | None = None
@@ -124,7 +121,7 @@ class LlamaEngine(Engine):
             *(["--mmproj", self.found.eyes] if self.found.eyes else ["--no-mmproj"]),
             "--host", str(own / "s.sock"), "--api-key-file", str(own / "key"),
             "--ctx-size", str(self.context_length),
-            "--batch-size", str(_LONGEST_STEP), "--ubatch-size", str(self._at_once),
+            "--batch-size", str(_LONGEST_STEP), "--ubatch-size", str(_LONGEST_STEP),
             "--parallel", str(self._places), "--kv-unified",
             *(["--load-mode", "mmap+mlock"] if platform.mac_ver()[0].startswith("14.") else []),
             "--n-gpu-layers", "999", "--fit", "off",
