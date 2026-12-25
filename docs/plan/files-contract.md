@@ -4,6 +4,8 @@ The contract between `server/hypergravity_server/files/` and `shared/Files/`. Wh
 
 All routes need the key, like every other one. Each takes the place as `session=<id>` or `project=<folder>` in the query, one of the two. Paths are relative to the folder of that place and written with `/`. Lines count from 1. `Change` is `{"line": 12, "count": 2, "lines": ["…"]}`: from line 12 on, two lines go and these come. A list of them is sorted from top to bottom, does not overlap, and all numbers are those of the text before.
 
+Texts go back and forth with `\n` alone and without a BOM. The helper puts the ends of the file back. In a `mixed` one a line that stays keeps its own, new lines get the most frequent one. Lines are what stands between two `\n`: a text with n of them has n + 1 lines, and the last one may be empty. So `"a\n"` is `["a", ""]`, and changes also say whether the last line end is there.
+
 Errors have a `detail` in words: 403 leads out of the place, into `.git`, or the folder belongs to no known project. 404 is not there. 409 is used by nobody. 413 too large. 507 no room on the disk. After an error nothing was written.
 
 ## One file
@@ -29,7 +31,7 @@ Errors have a `detail` in words: 403 leads out of the place, into `.git`, or the
 | `saved` | `version`, `marks` |
 | `merged` | somebody else had changed other lines. `changes` turn the text that was sent into the one on the disk. `version`, `marks`, `who` |
 | `clash` | both changed the same or touching lines. Nothing was written. `theirs` is the text on the disk, `version` its version, `places` are `[{"mine": [line, count], "theirs": [line, count], "base": [line, count]}]`. Deciding means saving again, based on that `version` |
-| `base_needed` | the helper does not have that version any more. The same again, with `base` |
+| `base_needed` | the helper does not have that version any more. The same again, with `base`, which then counts as the common start |
 | `other_branch` | the branch was changed since. Nothing was written. `branch` is the new one |
 
 The helper compares, brings together, writes beside it and swaps. One save at a time for each file.
@@ -41,6 +43,7 @@ The helper compares, brings together, writes beside it and swaps. One save at a 
 `/ws/files`. The app sends `{"watch": [{"session" or "project", "path", "version"}]}` each time its list changes. It hears:
 
 - `{"type": "changed", "session" or "project", "path", "from": version, "version", "changes", "marks", "by": "agent", "person" or "else", "who": "Codex" or null}`. `changes` is null when it has to open the file again.
+  An app hears of its own saves too, before or after the answer. It leaves out a `version` it has, and opens the file again when `from` is not the one it has.
 - `{"type": "gone", …, "to": new path or null}`
 - `{"type": "branch", …, "branch"}`
 - `{"type": "dropped", …, "id", "lines": ["…"], "who"}`: lines that the person typed are not in the file any more, and it was not the person who took them out. `POST /api/files/dropped/{id}/back` puts them back (answers like a save), `DELETE /api/files/dropped/{id}` lets them go. `GET /api/files/dropped` has all of a session.
