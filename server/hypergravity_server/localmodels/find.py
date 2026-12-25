@@ -27,6 +27,8 @@ _NO_PLACE_FOR_MODELS_RE = re.compile(
 )
 # Files that other apps write while they download.
 _PART_RE = re.compile(r"^(?:downloading_)?(.+\.gguf)\.(?:part|partial|incomplete|download|crdownload)$", re.IGNORECASE)
+# Models that find texts are often made from chat models and keep their family and template.
+_SEARCH_NAME_RE = re.compile(r"(?:^|[-_. ])(?:embed(?:ding)?s?|rerank(?:er)?)(?=$|[-_. ])", re.IGNORECASE)
 # Kinds of compression the MLX libraries can read, besides their own.
 _READABLE = frozenset(
     "mlx bitnet mxfp4 mxfp8 fp8 compressed-tensors modelopt awq gptq".split()
@@ -368,7 +370,7 @@ def describe_gguf(path: Path) -> Found | None:
         found.job = HELPER
     elif job := other_job(family):
         found.job = job
-    elif f"{family}.pooling_type" in keys and not template:
+    elif _number(keys.get(f"{family}.pooling_type")) or _SEARCH_NAME_RE.search(f"{stem} {found.name}"):
         found.job = SEARCH
     elif not template:
         found.why = "no_words"
@@ -455,8 +457,10 @@ def describe_folder(folder: Path) -> Found | None:
     classes = " ".join(map(str, config.get("architectures") or [])) if isinstance(
         config.get("architectures"), list
     ) else ""
-    if job := other_job(family) or (SEARCH if "Classification" in classes or "Embedding" in classes else ""):
+    if job := other_job(family):
         found.job = job
+    elif re.search("Classification|Embedding", classes) or _SEARCH_NAME_RE.search(_hub_name(folder) or folder.name):
+        found.job = SEARCH
     elif config.get("block_size") and "Draft" in classes:
         found.job = HELPER
     elif not has_words and not found.missing:

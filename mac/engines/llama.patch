@@ -1,0 +1,30 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+index f6b1dee..cd372e0 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -991,7 +991,9 @@ ggml_metal_rsets_t ggml_metal_rsets_init(ggml_metal_device_t dev) {
+         res->keep_alive_s = 3*60;
+     }
+ 
+-    res->time_per_loop_ms = 5;
++    // Hypergravity: four times a second is enough to keep the memory locked, also when the model
++    // waits for hours. 200 times a second would keep the chip awake.
++    res->time_per_loop_ms = 250;
+     res->loops_per_s = 1000/res->time_per_loop_ms;
+ 
+     GGML_LOG_INFO("%s: creating a residency set collection (keep_alive = %d s)\n", __func__, res->keep_alive_s);
+diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
+index 70af684..1b138ee 100644
+--- a/tools/server/server-common.cpp
++++ b/tools/server/server-common.cpp
+@@ -2492,7 +2492,9 @@ std::thread server_role::setup(const std::function<void(int)> & shutdown_handler
+         }
+         if (eof) {
+             SRV_INF("%s", "EOF on stdin detected, forcing shutdown...\n");
+-            exit(1);
++            // Hypergravity: end at once. exit() runs destructors while other threads still use the
++            // graphics chip, which stops with an assertion and a crash report.
++            _exit(1);
+         }
+     });
+ }

@@ -153,6 +153,11 @@ def conversation_too_long(used: int, length: int) -> str:
     )
 
 
+# The engine refused a message for a reason that has no words of its own. `reason` is technical.
+def model_refused(reason: str) -> str:
+    return f"The model could not take this message. {reason}".strip()
+
+
 # The file of the weights can't be read. `detail` is a technical reason in English.
 def damaged(name: str) -> str:
     return f"{name} could not be loaded. A file may be damaged. Download it again."

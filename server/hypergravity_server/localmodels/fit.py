@@ -50,12 +50,32 @@ def conversation_bytes(found: Found, tokens: int) -> int:
     return total
 
 
+# Copies of what can't be taken back in a conversation: the windows and the summaries. They make it
+# possible to go back to the end of the last question, instead of reading everything again.
+_COPIES_BYTES = 1024 * MIB
+
+
+def _copy_bytes(found: Found) -> int:
+    windows = found.shape.get("windows") or {}
+    return int(found.shape.get("fixed") or 0) + sum(
+        each * (int(window) + _AT_ONCE.get(found.form, 512)) for window, each in windows.items()
+    )
+
+
+def copies(found: Found) -> int:
+    each = _copy_bytes(found)
+    return max(2, min(16, _COPIES_BYTES // each)) if each else 2
+
+
 def needed(found: Found, tokens: int) -> int:
     try:
         eyes = os.path.getsize(found.eyes) if found.eyes else 0
     except OSError:
         eyes = 0
-    return found.size + eyes + conversation_bytes(found, tokens) + _WORK.get(found.form, 0)
+    return (
+        found.size + eyes + conversation_bytes(found, tokens)
+        + copies(found) * _copy_bytes(found) + _WORK.get(found.form, 0)
+    )
 
 
 def fits(found: Found, tokens: int, room: Room) -> str:
