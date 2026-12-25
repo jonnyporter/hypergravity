@@ -18,6 +18,7 @@ from hypergravity_server.tests_guard.reader import read
     ("rs", '#[tokio::test]\nasync fn price_test() { assert_eq!(price(), 42); }'),
     ("java", '@Test public void works() { assertEquals(42, price()); }'),
     ("kt", '@Test fun `price is right`() { assertEquals(42, price()) }'),
+    ("kt", '@Test fun priceIsRight() = assertEquals(42, price())'),
     ("rb", 'RSpec.describe Price do\n it "works" do\n expect(price()).to eq(42)\n end\nend'),
     ("rb", 'def test_price\n assert_equal 42, price()\nend'),
 ])
@@ -33,10 +34,12 @@ def test_same_check(extension: str, source: str) -> None:
     ("ts", 'test.describe.skip("suite", () => { test("x", () => {}) })', "skip"),
     ("js", 'it.only("x", () => {})', "only"),
     ("js", 'test("x", { skip: true }, () => {})', "skip"),
+    ("js", 'test.skipIf(true)("x", () => {})', "skip"),
     ("java", '@Disabled("x") class T { @Test void x() {} }', "skip"),
     ("rs", '#[test] #[ignore = "x"] fn x() {}', "skip"),
     ("rb", 'xit "x" do\nend', "skip"),
     ("swift", '@Test(.disabled("x")) func x() {}', "skip"),
+    ("swift", '@Test(.enabled(if: false)) func x() {}', "skip"),
     ("go", 'func TestX(t *testing.T) { t.Skip("x") }', "skip"),
 ])
 def test_discovery_flags(extension: str, source: str, flag: str) -> None:
@@ -105,3 +108,24 @@ def test_expected_assignment_and_helpers() -> None:
     assert (check.expected, check.line) == ("42", 3)
     assert not test.helper
     assert test.checks == []
+
+
+@pytest.mark.parametrize(("extension", "source"), [
+    ("swift", '@Test(arguments: [(2, 4), (3, 9)]) func x(_ a: Int, _ b: Int) { #expect(square(a) == b) }'),
+    ("ts", 'test.each([[2, 4], [3, 9]])("square", (a, b) => expect(square(a)).toEqual(b))'),
+])
+def test_parameter_rows(extension: str, source: str) -> None:
+    test, = read(f"file.{extension}", source)
+    assert [(c.actual, c.op, c.expected) for c in test.checks] == [
+        ("2", "case", "4"), ("3", "case", "9"), ("square(a)", "eq", "b"),
+    ]
+
+
+def test_rust_cfg_is_not_discovery() -> None:
+    helper, = read("lib.rs", "#[cfg(test)] fn helper() { assert_eq!(value(), 3); }")
+    assert helper.helper
+
+
+def test_swift_line_after_import() -> None:
+    test, = read("Tests.swift", "@testable import M\n\n@Test func price() { #expect(cost() == 3) }")
+    assert test.line == 3

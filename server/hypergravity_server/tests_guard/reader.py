@@ -33,7 +33,7 @@ def _header(t: Tokens, i: int) -> int:
         i -= 1
         if t.words[i] in {")", "]"} and i in t.pair:
             i = t.pair[i]
-        elif t.words[i] in {";", "{", "}", "="}:
+        elif t.words[i] in {";", "{", "}", "=", "import"}:
             break
         elif t.words[i] in {"@", "#"}:
             start = i
@@ -52,22 +52,28 @@ def _functions(t: Tokens) -> Iterator[_Block]:
         start = _header(t, i)
         header = t.words[start:i]
         left = next((j for j in t.top(i + 2, len(t.words)) if t.words[j] in {"{", "}", ";", "="}), -1)
-        if t.at(left) != "{" or left not in t.pair:
+        if lang in {"kt", "kts"} and t.at(left) == "=":
+            stop = t.end_of_line(left + 1, len(t.words))
+        elif t.at(left) == "{" and left in t.pair:
+            stop = t.pair[left]
+        else:
             continue
         if lang == "go":
             test = bool(re.match(r"Test(?![a-z])", name))
         elif lang == "rs":
-            test = "test" in header or "rstest" in header
+            test = any(w in {"test", "rstest"} and header[k - 1] in {"[", "::"} for k, w in enumerate(header))
         elif lang == "swift":
             test = "Test" in header or name.startswith("test")
         else:
             test = bool({"Test", "ParameterizedTest", "RepeatedTest", "TestFactory"} & set(header))
             test |= name.startswith("test") and "TestCase" in t.words
-        block = _Block(name, start, left + 1, t.pair[left], helper=not test, suite=suite)
+        block = _Block(name, start, left + 1, stop, helper=not test, suite=suite)
         for n in range(start, i):
             if t.at(n) in {"Ignore", "ignore", "Disabled", "disabled"}:
                 if t.at(n + 2) == "if" and t.at(n + 4) != "true":
                     continue
+                block.flags["skip"] = t.line(n)
+            if t.words[n:n + 5] == ["enabled", "(", "if", ":", "false"]:
                 block.flags["skip"] = t.line(n)
         if not suite or block.flags:
             yield block
@@ -97,6 +103,8 @@ def _scripts(t: Tokens) -> Iterator[_Block]:
             mods.add(t.at(j + 1))
             j += 2
             if t.at(j - 1) in {"each", "skipIf", "runIf"} and j in t.pair:
+                if (t.at(j - 1), t.at(j + 1)) in {("skipIf", "true"), ("runIf", "false")}:
+                    mods.add("skip")
                 j = t.pair[j] + 1
         suite = word in _SUITES or "describe" in mods
         if ruby:
@@ -117,7 +125,8 @@ def _scripts(t: Tokens) -> Iterator[_Block]:
             for a, b in args[1:]:
                 if t.at(a) == "{":
                     mods.update(t.at(k) for k in t.top(a + 1, b - 1)
-                                if t.at(k + 1) == ":" and t.at(k + 2) == "true")
+                                if t.at(k + 1) == ":" and (t.at(k + 2) == "true"
+                                or t.at(k + 2).startswith(("'", '"'))))
                 elif t.at(b - 1) == "}" and b - 1 in t.pair:
                     body, stop = t.pair[b - 1] + 1, b - 1
                     break
@@ -129,6 +138,26 @@ def _scripts(t: Tokens) -> Iterator[_Block]:
         if word.startswith("f") or "only" in mods:
             block.flags["only"] = t.line(i)
         yield block
+
+
+def _cases(t: Tokens, block: _Block) -> Iterator[Check]:
+    """Keep individual rows when a suite passes a literal table to a test."""
+    for i in range(block.start, block.first):
+        if t.at(i) not in {"each", "arguments"} or t.at(i + 1) not in {"(", ":"}:
+            continue
+        left = i + 2
+        if t.at(left) != "[" or left not in t.pair:
+            continue
+        if t.pair[left] == left + 1:
+            block.flags["dead"] = t.line(left)
+        for a, b in t.args(left + 1, t.pair[left]):
+            row = t.text(a, b)
+            if t.at(a) in {"[", "("} and t.pair.get(a) == b - 1:
+                fields = t.args(a + 1, b - 1)
+                if len(fields) >= 2:
+                    yield Check(t.line(a), row, t.text(a + 1, fields[-2][1]), "case", t.text(*fields[-1]))
+                    continue
+            yield Check(t.line(a), row, row, "case")
 
 
 def _guard(t: Tokens, i: int, stop: int, assertions: dict[int, Check]) -> str:
@@ -198,7 +227,7 @@ def _flags(t: Tokens, block: _Block, assertions: dict[int, Check]) -> None:
             end = t.pair[i + 1]
             if t.at(end + 2).startswith("mock"):
                 target = t.at(end - 1).strip("'\"")
-                if any(target in c.actual for c in assertions.values()):
+                if any(re.search(rf"\b{re.escape(target)}\s*\(", c.actual) for c in assertions.values()):
                     flag = "mock"
         if flag:
             block.flags.setdefault(flag, t.line(i))
@@ -223,9 +252,10 @@ def read(path: str, source: str) -> list[Test]:
             if suite.first <= block.start < suite.stop:
                 block.flags.update(suite.flags)
         _flags(t, block, assertions)
-        end = block.stop + 1
+        end = block.stop + (t.at(block.stop) in {"}", ")", "end"})
         if language in JS and t.at(end) == ")":
             end += 1
+        observed = [*_cases(t, block), *assertions.values()]
         tests.append(Test(block.name, t.line(block.start), t.text(block.start, end),
-                          list(assertions.values()), block.flags, block.helper))
+                          observed, block.flags, block.helper))
     return tests

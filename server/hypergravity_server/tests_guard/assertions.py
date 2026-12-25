@@ -73,7 +73,7 @@ def _go_check(t: Tokens, i: int, stop: int) -> Check | None:
         return None
     mid = next((n for n in t.top(i + 1, block) if t.words[n] == ";"), i)
     actual, op, expected, tol = _predicate(t, mid + 1, block)
-    if mid > i and t.at(i + 2) == ":=" and t.at(i + 1) == actual:
+    if mid > i and t.at(i + 2) == ":=" and t.at(i + 1) == actual and actual != expected:
         actual = t.text(i + 3, mid)
     return Check(t.line(i), t.text(i, block), actual, _negate(op), expected, tol)
 
@@ -142,8 +142,6 @@ def _call(t: Tokens, start: int, stop: int) -> Check | None:
                 actual, expected = expected, actual
         if third.startswith("accuracy:") or _SCALAR.fullmatch(third) and third[:1].isdigit():
             tolerance = third.removeprefix("accuracy:").strip()
-            if method == "tobecloseto" and tolerance.isdigit():
-                tolerance = "1e-" + tolerance
     elif op in {"true", "false", "defined"}:
         expected = ""
     if invert:
