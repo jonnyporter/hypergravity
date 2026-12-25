@@ -16,6 +16,20 @@ struct MainTests {
         #expect(words.since != nil)
     }
 
+    /// The Mac looks at both sides before it commits, so nothing is ticked and open again.
+    @Test func nothingIsTickedBeforeItIsCommitted() throws {
+        func words(open: Int) throws -> MainWords {
+            MainWords(try Made.work("working", "landing", "", [
+                "changes": ["files": 2, "open_files": open], "main": ["state": "open", "branch": "main"],
+                "landing": ["step": "compare", "line": "Compares it with main", "place": 1],
+            ]))
+        }
+        #expect(marks(try words(open: 2))[.commit] == .working)
+        #expect(marks(try words(open: 2))[.compare] == .done)
+        #expect(marks(try words(open: 0))[.commit] == .arrived)
+        #expect(marks(try words(open: 0))[.compare] == .working)
+    }
+
     @Test func whoeverWaitsHasBegunNothing() {
         let words = MainWords(Made.work("landing_waits"))
         #expect(words.notes == [Made.work("landing_waits").landing?.line])
@@ -51,6 +65,9 @@ struct MainTests {
 
     @Test func whatIsMissing() {
         #expect(MainWords(Made.work("lost")).title == Copy.Main.lost(12, "main"))
+        // Nothing is announced that does not follow.
+        #expect(MainWords(Made.work("lost")).notes == [Copy.Main.lostNote])
+        #expect(MainWords(Made.work("lost"), piece: WorkPiece(lost: [.init(path: "dates.py", lines: ["a"])])).notes == [Copy.Main.lostNoteWithLines])
         #expect(MainWords(Made.work("in_main_unclear")).title == Copy.Main.unclear(4, "main"))
         #expect(MainWords(Made.work("looking")).title == Copy.Main.looking("main"))
     }

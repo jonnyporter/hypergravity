@@ -13,8 +13,8 @@ struct WorkScreen: View {
         VStack(spacing: 0) {
             ScreenHead(title: title)
             // A step taken here can be refused, and the session's own line is below this screen.
-            if let problem = chat.socket.problem {
-                NoticeLine(text: problem, isProblem: true) { chat.socket.lastError = nil }
+            if let notice = chat.socket.notice {
+                NoticeLine(text: notice.text, isProblem: notice.isProblem) { chat.socket.putAwayNotice() }
                     .padding(.horizontal, Space.side)
                     .frame(maxWidth: ScreenWidth.column)
             }
@@ -50,7 +50,7 @@ struct WorkScreen: View {
         case .main:
             if let work = chat.work {
                 MainView(
-                    main: chat.main, work: work, path: path, isOwnCopy: session.copyOf != nil,
+                    main: chat.main, work: work, path: path, isOwnCopy: session.isInCopy,
                     running: chat.steps.running, onStep: take
                 )
             } else {

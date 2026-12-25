@@ -32,7 +32,7 @@ struct Standing {
         run = Self.run(session, socket, app)
         var row = WorkRow(work, now: WorkRow.Now(
             run: run, approval: approval, question: question, steps: Self.plan(session, socket), isInReach: isInReach,
-            isInSight: approval.map(window.canAnswer) ?? false, isSettling: socket.isSettling
+            isInSight: approval.map(window.canAnswer) ?? false, isSettling: socket.isBetweenRuns(work)
         ))
         if window.openApproval == nil, let place = window.side?.place { row?.leaveOut(place, of: work) }
         self.row = row

@@ -82,7 +82,7 @@ struct SidePanel: View {
         case .main:
             if let work = now.work {
                 MainView(
-                    main: conversation.main, work: work, path: session.copyOf ?? session.workspacePath, isOwnCopy: session.copyOf != nil,
+                    main: conversation.main, work: work, path: session.copyOf ?? session.workspacePath, isOwnCopy: session.isInCopy,
                     isQuiet: isQuiet, running: steps.running, onStep: take
                 )
             }

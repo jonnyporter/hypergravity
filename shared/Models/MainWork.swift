@@ -24,8 +24,10 @@ final class MainWork: ObservableObject {
         } catch {
             asked = nil
             guard !error.isCancellation else { return }
-            // What is known without it still stands on the page.
-            problem = main.state == .lost ? error.localizedDescription : nil
+            // What is known without it still stands on the page. A helper that has no more to say
+            // about it is not a problem.
+            let isUnknown = (error as? APIError)?.statusCode == 404
+            problem = main.state == .lost && !isUnknown ? error.localizedDescription : nil
         }
     }
 }
@@ -66,7 +68,9 @@ struct MainWords: Equatable, Sendable {
             // Whom it waits for, or what it does in this step.
             notes = [landing.line].filter { !$0.isEmpty }
             since = landing.at.flatMap(TimestampFormatter.parse)
-            steps = Self.steps(work, branch, at: landing.known, isWaiting: landing.place > 1)
+            // It looks at both sides first, but what is not committed yet does not take part.
+            let isOpen = landing.known == .compare && (work.changes?.openFiles ?? 0) > 0
+            steps = Self.steps(work, branch, at: isOpen ? .commit : landing.known, isWaiting: landing.place > 1)
             return
         }
         switch main?.state {
@@ -81,7 +85,7 @@ struct MainWords: Equatable, Sendable {
             }
         case .lost?:
             title = Copy.Main.lost(main?.missing ?? 0, branch)
-            notes = [Copy.Main.lostNote]
+            notes = [piece?.lost.isEmpty == false ? Copy.Main.lostNoteWithLines : Copy.Main.lostNote]
         case .unclear?:
             title = Copy.Main.unclear(main?.missing ?? 0, branch)
             notes = [Copy.Main.unclearNote]

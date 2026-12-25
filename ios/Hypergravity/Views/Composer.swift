@@ -161,8 +161,8 @@ struct ComposerBar: View {
             }
             .padding(.bottom, 8)
         }
-        if let error = chat.socket.problem {
-            NoticeLine(text: error, isProblem: true) { chat.socket.lastError = nil }
+        if let notice = chat.socket.notice {
+            NoticeLine(text: notice.text, isProblem: notice.isProblem) { chat.socket.putAwayNotice() }
                 .padding(.bottom, 8)
         }
     }

@@ -173,7 +173,7 @@ final class ChatModel: ObservableObject, Hashable {
         let submitting: Set<String>
         let plan: [PlanStep]
         let load: ModelLoadProgress?
-        let error: String?
+        let notice: SessionSocket.Notice?
         let hasHistory: Bool
         let work: Work?
         let isSettling: Bool
@@ -185,7 +185,7 @@ final class ChatModel: ObservableObject, Hashable {
                 state: socket.agentState, connection: socket.connectionState,
                 approvals: socket.pendingApprovals, questions: socket.pendingQuestions,
                 submitting: socket.submittingApprovalIDs.union(socket.submittingQuestionIDs),
-                plan: socket.planSteps, load: socket.modelLoadProgress, error: socket.lastError,
+                plan: socket.planSteps, load: socket.modelLoadProgress, notice: socket.notice,
                 hasHistory: socket.hasHistory, work: socket.work, isSettling: socket.isSettling
             )
             guard now != lastSeen else { return }
@@ -317,7 +317,7 @@ final class ChatModel: ObservableObject, Hashable {
         return WorkRow(work, now: WorkRow.Now(
             run: runState, approval: approval, question: need?.question, steps: planSteps, isInReach: isInReach,
             isInSight: approval.map { ApprovalText($0).canAllow($0, isInSight: boxInSight == $0.id) } ?? false,
-            isSettling: socket.isSettling
+            isSettling: socket.isBetweenRuns(work)
         ))
     }
 

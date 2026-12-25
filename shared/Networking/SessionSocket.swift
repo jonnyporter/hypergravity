@@ -47,6 +47,19 @@ final class SessionSocket: ObservableObject {
         return agentState == .idle && lastRun?.outcome == .error && lastRun?.detail == lastError ? nil : lastError
     }
 
+    /// Why the Mac did not take a step, in its words. Nothing went wrong, so it is not shown as if.
+    @Published private(set) var refusal: String?
+
+    /// One sentence above the message box, until somebody puts it away.
+    struct Notice: Equatable {
+        let text: String
+        var isProblem = true
+    }
+
+    var notice: Notice? { problem.map { Notice(text: $0) } ?? refusal.map { Notice(text: $0, isProblem: false) } }
+
+    func putAwayNotice() { (lastError, refusal) = (nil, nil) }
+
     /// Why the live connection is down. Clears by itself once the connection is back, and is
     /// separate so that reconnecting can never wipe out an agent error nobody has read yet.
     @Published private(set) var connectionError: Error?
@@ -501,13 +514,18 @@ final class SessionSocket: ObservableObject {
     func carryOut(_ step: Work.Action, shown: Work?, message: String? = nil) async -> Bool? {
         do {
             if let new = try await apiClient.carryOut(step, sessionID: sessionID, shown: shown, message: message) { take(new) }
-            lastError = nil
+            putAwayNotice()
             return true
         } catch {
             guard !error.isCancellation else { return false }
             if let code = (error as? APIError)?.statusCode, code == 404 || code == 405 { return nil }
-            if case let .refused(_, new)? = error as? APIError { take(new) }
-            lastError = error.localizedDescription
+            putAwayNotice()
+            if case let .refused(reason, new)? = error as? APIError {
+                take(new)
+                refusal = reason
+            } else {
+                lastError = error.localizedDescription
+            }
             return false
         }
     }
@@ -521,25 +539,44 @@ final class SessionSocket: ObservableObject {
 
     /// The words about the work that just ended come right after it ended. Until then what stood
     /// there stays, so that nothing flashes up in between.
-    private func settle() {
+    private func settle(for time: Duration = .milliseconds(1200)) {
         guard work != nil else { return }
         isSettling = true
         settling?.cancel()
         settling = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(1200))
+            try? await Task.sleep(for: time)
             guard !Task.isCancelled else { return }
             self?.isSettling = false
         }
     }
 
+    /// The run that `work` is about has just ended here, or is about to begin.
+    func isBetweenRuns(_ work: Work?) -> Bool {
+        isSettling || Self.isAboutToBegin(work, state: agentState, messages: messages, last: lastRun)
+    }
+
+    /// A message was sent, from here or from another device, and the Mac says already that it
+    /// works. How the run before that ended is no news any more.
+    nonisolated static func isAboutToBegin(_ work: Work?, state: AgentState, messages: [ChatMessage], last run: LastRun?) -> Bool {
+        guard work?.isAboutTheRun == true, !state.isActive, let last = messages.last(where: { $0.role != .tool }), last.role == .user else { return false }
+        guard let end = run?.endedAt.flatMap(TimestampFormatter.parse), let said = TimestampFormatter.parse(last.createdAt) else { return true }
+        return said > end
+    }
+
     private func show(_ new: Work?) {
-        if isSettling, new?.isAboutTheRun != true {
+        let isAboutTheRun = new?.isAboutTheRun == true
+        let isNewRun = isAboutTheRun && work?.isAboutTheRun != true && !agentState.isActive
+        if isSettling, !isAboutTheRun {
             settling?.cancel()
             isSettling = false
         }
+        // It said why something was not possible as things stood then.
+        if new?.why != work?.why { refusal = nil }
         // What an earlier run printed is not about this one.
         if new?.checks?.state == .running, work?.checks?.state != .running { checkOutput.clear() }
         if work != new { work = new }
+        // The run itself follows in a moment. A copy of a large folder can take longer.
+        if isNewRun { settle(for: .seconds(15)) }
     }
 
     private func mergeHistoricalMessages(_ fetched: [ChatMessage]) {

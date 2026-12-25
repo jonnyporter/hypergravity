@@ -150,6 +150,28 @@ struct WorkRowTests {
         #expect(made?.line == Made.work("writing").line)
     }
 
+    // MARK: Just before it
+
+    /// Someone has sent a message, and the Mac says that it works before the run has begun here.
+    @Test func theEndOfTheRunBeforeIsNoNewsOnceSomethingWasSaid() {
+        let asked = ChatMessage(id: "b", sessionID: "s", role: .user, content: "And feet?", createdAt: "2026-12-25T12:05:00Z")
+        let answer = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "Done.", createdAt: "2026-12-25T12:00:00Z")
+        let before = LastRun(outcome: .completed, startedAt: "2026-12-25T11:59:00Z", endedAt: "2026-12-25T12:00:00Z")
+        let writing = Made.work("writing")
+        func isAboutToBegin(_ work: Work?, _ messages: [ChatMessage], _ last: LastRun?, state: AgentState = .idle) -> Bool {
+            SessionSocket.isAboutToBegin(work, state: state, messages: messages, last: last)
+        }
+        #expect(isAboutToBegin(writing, [answer, asked], before))
+        #expect(isAboutToBegin(writing, [asked], nil))
+        // It works, it has answered, or its answer went wrong after that message.
+        #expect(!isAboutToBegin(writing, [answer, asked], before, state: .thinking))
+        #expect(!isAboutToBegin(writing, [asked, answer], before))
+        #expect(!isAboutToBegin(writing, [answer, asked], LastRun(outcome: .error, endedAt: "2026-12-25T12:05:09Z")))
+        // The Mac says something else, or nothing at all.
+        #expect(!isAboutToBegin(Made.work("checked"), [answer, asked], before))
+        #expect(!isAboutToBegin(nil, [answer, asked], before))
+    }
+
     @Test func aHelperThatSaysNothingMoreLeavesHowItEnded() {
         #expect(row(Made.work("writing"))?.line == RunEnding(run: LastRun(outcome: .completed), steps: []).title)
         let old = row(nil, Made.ending(.stopped))

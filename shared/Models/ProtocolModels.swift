@@ -1518,6 +1518,10 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         work = try? c.decodeIfPresent(Work.self, forKey: .work)
     }
 
+    /// It works in a folder of its own. Once its work is in main that copy can be taken away. Then
+    /// it stands in the folder it was made from, until the next message brings a new one.
+    var isInCopy: Bool { copyOf != nil && copyOf != workspacePath }
+
     var workspaceName: String {
         let trimmed = workspacePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if trimmed.isEmpty { return "/" }

@@ -169,16 +169,19 @@ struct MacLabel: View {
 /// Something that went wrong, in one or two sentences, until it is put away.
 struct ProblemLine: View {
     let text: String
+    var isProblem = true
     let onClose: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(text)
                 .type(.macRow)
-                .foregroundStyle(HG.bad)
+                .foregroundStyle(isProblem ? HG.bad : HG.muted)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             CloseButton(label: "Put away", action: onClose)
+                // A cross has no line to stand on, its middle belongs to the first line of the text.
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
         }
         .accessibilityElement(children: .contain)
     }

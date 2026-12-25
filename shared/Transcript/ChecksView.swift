@@ -182,7 +182,7 @@ struct ChecksView: View {
             }
             ownCommand(isAlone: false)
                 .padding(.top, 16)
-                .overlay(alignment: .top) { Rule() }
+                .overlay(alignment: .top) { Rule().padding(.horizontal, Sized.side) }
         }
         .padding(.top, 20)
     }

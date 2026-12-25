@@ -112,7 +112,7 @@ struct ChatScreen: View {
 
     private func place(_ worker: String) -> String {
         let place = "\(chat.session.workspaceName), \(worker)"
-        return chat.session.copyOf == nil ? place : Copy.Head.inOwnCopy(place)
+        return chat.session.isInCopy ? Copy.Head.inOwnCopy(place) : place
     }
 
     /// What is not committed in the folder, where the Mac says nothing about the work itself.
