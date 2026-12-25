@@ -1,7 +1,7 @@
 #!/bin/zsh
-# Builds Hypergravity.app with Python and the helper inside, ready to run on a Mac that has
-# neither. It downloads nothing: Python has to be installed by uv and the packages have to be
-# in uv's cache. It installs nothing either; the app is left in the build folder.
+# Builds Hypergravity.app with Python, the helper and its engine inside, ready to run on a Mac
+# that has none of them. It downloads nothing: Python has to be installed by uv and the packages
+# have to be in uv's cache. It installs nothing either; the app is left in the build folder.
 #
 #   SIGN_ID    signing identity, "-" (ad hoc, only for this Mac) if not set
 #   BUILD_DIR  where everything goes, mac/build if not set
@@ -69,6 +69,16 @@ say "Licenses"
 say "Compiling"
 "$RUN" -I -B -m compileall -q -j 0 --invalidation-mode unchecked-hash "$LIBRARY" >/dev/null
 
+say "The engine"
+engine=(swift build --package-path ../engine --scratch-path "$BUILD_DIR/engine" -c release --arch arm64 --product hypergravity-engine -j 6)
+"${engine[@]}" > "$BUILD_DIR/engine.log" 2>&1 \
+  || { grep -E 'error:' "$BUILD_DIR/engine.log" | sort -u >&2; stop "The engine did not build. All of it: $BUILD_DIR/engine.log"; }
+# Without the notes for a debugger, which name the folder it was built in.
+strip -S -x -o "$HELPER/bin/hypergravity-engine" "$("${engine[@]}" --show-bin-path)/hypergravity-engine" 2>/dev/null
+if otool -L "$HELPER/bin/hypergravity-engine" | grep $'^\t' | grep -qvE '^\s(/usr/lib|/System)/'; then
+  stop "The engine needs something that other Macs do not have."
+fi
+
 say "The app"
 xcodegen generate --quiet
 conditions=()
@@ -112,6 +122,7 @@ while IFS= read -r file; do
   [[ "$(file -b "$file")" == Mach-O* ]] && libraries+=("$file")
 done < <(find "$IN/lib" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -100 \))
 (( $#libraries )) && "${sign[@]}" $libraries 2>/dev/null
+"${sign[@]}" --identifier net.oovra.hypergravity.engine "$IN/bin/hypergravity-engine" 2>/dev/null
 "${sign[@]}" $entitled --identifier net.oovra.hypergravity.helper "$IN/bin/hypergravity-helper" 2>/dev/null
 "${sign[@]}" "$NEW" 2>/dev/null
 codesign --verify --deep --strict "$NEW"
@@ -121,4 +132,4 @@ APP="$BUILD_DIR/Hypergravity.app"
 if [[ -e "$APP" ]]; then mv "$APP" "$STAGE/before.app"; fi
 mv "$NEW" "$APP"
 say "$APP"
-say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $(( $#libraries + 1 )) signed parts inside"
+say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $(( $#libraries + 2 )) signed parts inside"
