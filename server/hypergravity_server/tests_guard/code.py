@@ -65,6 +65,7 @@ class Code:
                        if p not in tests and before.get(p) != after.get(p) and _SOURCE.search(p)]
         self._deleted = {p.rsplit("/", 1)[-1] for p in before.keys() - after.keys()} - {p.rsplit("/", 1)[-1] for p in after}
         self._after = [new for _, new in self._files if new]
+        self._texts = {p: text for p, text in after.items() if p not in tests and before.get(p) != text and _SOURCE.search(p)}
         self._lost: dict[str, bool] = {}
         self.renamed: set[str] = set()
 
@@ -162,12 +163,31 @@ class Code:
         """The change is in what the test uses."""
         return not self._touched.isdisjoint(names)
 
+    def stays_in(self, name: str, module: str) -> bool:
+        """The module still has this function, and is part of the change."""
+        return any(_is(p, module) and re.search(rf"\b(?:def|function|const|class|func)\s+{re.escape(name)}\b", new)
+                   for p, new in self._texts.items())
+
+    def has_file(self, module: str) -> bool:
+        return any(_is(p, module) for p in self._texts)
+
+    def declares(self, name: str) -> bool:
+        """A function of this name stands in a file of the change."""
+        return any(re.search(rf"\bfunc\s+{re.escape(name)}\b", new) for new in self._after)
+
     def edited_file(self, name: str) -> bool:
         return name.split(".")[0] in self._paths
 
     def edited(self, name: str) -> bool:
         """A function that was there before is written in another way now."""
         return name in self._read[2] and any(re.search(rf"\b{re.escape(name)}\b", old) and name in new for old, new in self._files)
+
+
+def _is(path: str, module: str) -> bool:
+    """Whether a module, as an import writes it, is this file."""
+    parts = [p for p in re.split(r"[./]+", module) if p and p != "index"]
+    words = [p for p in re.split(r"[./]+", path)[:-1] if p not in {"index", "__init__"}]
+    return bool(parts) and words[-len(parts):] == parts
 
 
 def _texts(value: str) -> list[str]:

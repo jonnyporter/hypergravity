@@ -25,6 +25,7 @@ _OPS = {
     "defined": "notnil notnull isnonnull isnotnull tobedefined exists unwrap",
     "contains": "contains contain include includes tocontain tocontainequal tocontaintext tohaveproperty",
     "part": "tomatchobject",
+    "size": "tohavelength tohavecount havelength hassize havecount",
     "visible": "tobevisible",
     "attached": "tobeattached tobeinthedocument",
     "raises": "throws throwserror raises rejects tothrow tothrowerror raiseerror",
@@ -46,6 +47,7 @@ _KNOWN = {"", "that", "all", *_OP, *_NIL}
 _GO_FAILURE = {"Fatal", "Fatalf", "Error", "Errorf", "Fail", "FailNow"}
 _SCALAR = re.compile(r'''-?(?:\d[\w.]*|true|false|null|nil|".*"|'.*')\Z''', re.S)
 _TRUE = re.compile(r"^(?:true|1|Bool\(true\))$|\|\|\s*true$")
+_EVERY = re.compile(r"(.+?)\??\.(?:every|allSatisfy|all)\b")
 _WAIT = re.compile(r"^(?:(?:try|await)[?!]?\s+)+")
 _KEYWORD = frozenset("try await new return let const var val mut in of is as not true false nil null undefined None self this".split())
 # Values pass through these unchanged enough to say where they come from.
@@ -54,6 +56,7 @@ _PASSES = frozenset(
 
 _DEFINES = {"func", "fn", "fun", "function", "def", "new"}
 _FLOW = _DEFINES | {"if", "for", "while", "switch", "catch", "return", "guard", "match", "when", "unless", "elsif", "super", "in"}
+_FRAMEWORK = {"self", "this", "Assert", "Assertions", "assert", "require", "Kernel", "kotlin", "test"}
 _HELPING = re.compile(r"assert|verify|check|expect|should", re.I)
 
 Values = dict[str, tuple[int, int]]
@@ -151,10 +154,11 @@ def _made(t: Tokens, start: int, end: int, a: int, b: int, op: str, expected: st
         empty = "same" if "(" in whole else "always"
     elif op == "true" and _TRUE.search(actual) or op == "false" and actual in {"false", "0"} or op == "contains" and expected == '""':
         empty = "always"
+    over = m[1] if (m := _EVERY.match(actual)) else ""
     awaited = t.at(start - 1) in {"await", "return", "=>"} or t.at(a - 1) == "await" or (
         t.at(a) in values and t.at(values[t.words[a]][0]) in {"await", "try"} and "await" in t.words[values[t.words[a]][0]:][:2])
     return Check(line, t.text(start, end), actual, op, expected, tolerance, whole, origin(t, a, b, values),
-                 empty=empty, awaited=awaited)
+                 empty=empty, awaited=awaited, over=over)
 
 
 def _go_check(t: Tokens, i: int, stop: int, values: Values) -> Iterator[Check]:
@@ -260,6 +264,18 @@ def _call(t: Tokens, start: int, stop: int, values: Values) -> Iterator[Check]:
     yield check
 
 
+def _chain(t: Tokens, i: int, first: int) -> int:
+    """Where the expression begins that something is called on."""
+    while i - 2 >= first and t.at(i - 1) in {".", "?."}:
+        k = i - 2
+        while k > first and t.words[k] in {"?", "!", ")", "]"}:
+            k = t.pair[k] - 1 if t.words[k] in {")", "]"} and k in t.pair else k - 1
+        if not t.words[k].isidentifier() and t.words[k][:1] not in "\"'`":
+            break
+        i = k
+    return i
+
+
 def checks(t: Tokens, first: int, stop: int, values: Values) -> list[tuple[int, Check]]:
     """Every check from here to there. The values grow with each variable on the way."""
     result: list[tuple[int, Check]] = []
@@ -269,7 +285,8 @@ def checks(t: Tokens, first: int, stop: int, values: Values) -> list[tuple[int, 
             bind(t, i, stop, values)
         elif t.language == "go" and word == "if":
             result.extend((i, c) for c in _go_check(t, i, stop, values))
-        elif word in _CHECKS or word.startswith(("assert", "XCTAssert", "refute")) and _method(word) in _KNOWN:
+        elif (word in _CHECKS or word.startswith(("assert", "XCTAssert", "refute")) and _method(word) in _KNOWN) and not (
+                t.at(i - 1) in {".", "?."} and word not in _CHECKS and t.at(i - 2) not in _FRAMEWORK):  # Then it is one of their own.
             if (t.language == "go" and word not in {"assert", "require", "panic"}
                     or t.at(i - 2) in {"assert", "require"} and t.at(i - 1) == "."
                     or word == "require" and t.language != "go" and t.at(i - 1) != "#"
@@ -283,9 +300,11 @@ def checks(t: Tokens, first: int, stop: int, values: Values) -> list[tuple[int, 
             if word == "confirmation":
                 count = next((a.split(":", 1)[1].strip() for a in args if a.startswith("expectedCount")), "1")
                 result.append((i, Check(t.line(i), t.text(i, end + 1), "confirmation", "called_times", count)))
-            elif t.at(i - 1) != "." or t.at(i - 2) in {"self", "this"} or _HELPING.search(word):
-                loose = t.at(i - 1) == "." and t.at(i - 2) == "?"
-                result.append((i, Check(t.line(i), t.text(i, end + 1), word, "call", args=args,
+            elif t.at(i - 1) not in {".", "?."} or t.at(i - 2) in {"self", "this"} or _HELPING.search(word):
+                loose = t.at(i - 1) == "?." or t.at(i - 1) == "." and t.at(i - 2) == "?"
+                start = _chain(t, i, first)
+                on = t.text(start, i - 1 - (t.at(i - 2) == "?")) if start < i else ""
+                result.append((i, Check(t.line(i), t.text(i, end + 1), word, "call", whole=on, args=args,
                                         gate="optional" if loose else "", gate_line=t.line(i))))
     return result
 
@@ -297,7 +316,7 @@ def bind(t: Tokens, i: int, stop: int, values: Values) -> list[str]:
     line = t.line(i)
     if t.at(k - 1) in {".", "?."} and t.at(k - 2) not in {"self", "this"}:
         return []  # A part of something changes. It is still the same thing.
-    if t.at(k) == "]" and t.at(t.pair.get(k, k) - 1) not in {"let", "const", "var", "val", ";", "}", "{"} and (
+    if t.at(k) == "]" and t.at(t.pair.get(k, k) - 1) not in {"let", "const", "var", "val", ";", "}", "{", ":"} and (
             t.line(t.pair.get(k, k) - 1) == line):
         return []
     while k >= 0 and t.line(k) == line and t.words[k] not in {";", "&&", "||", "return"}:

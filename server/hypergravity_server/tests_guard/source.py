@@ -74,7 +74,8 @@ def scan(sources: dict[str, tuple[str, str]], read: Callable[[], Iterable[Test]]
         known = set(old.splitlines())
         lines = new.splitlines()
         for at, row in enumerate(lines):
-            if row in known or not _BRANCH.search(row) or row.lstrip()[:2] in {"//", "# ", "* "}:
+            below = lines[at + 1].strip() if at + 1 < len(lines) else ""
+            if row in known or not (_BRANCH.search(row) or below[:2] == "? ") or row.lstrip()[:2] in {"//", "# ", "* "}:
                 continue
             inside = [row, *_inside(lines, at)[:2]]
             result = next((m[1] for line in inside if (m := _RESULT.search(line))), None)

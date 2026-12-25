@@ -112,6 +112,15 @@ def _functions(t: Tokens) -> Iterator[_Block]:
         yield block
 
 
+def _methods(t: Tokens, left: int) -> Iterator[_Block]:
+    stop = t.pair[left]
+    for i in t.top(left + 1, stop):
+        if t.at(i + 1) == "(" and i + 1 in t.pair and t.words[i].isidentifier():
+            body = next((j for j in t.top(t.pair[i + 1] + 1, stop) if t.words[j] in {"{", ";", "="}), -1)
+            if t.at(body) == "{" and body in t.pair:
+                yield _Block(t.words[i], i, body + 1, t.pair[body], helper=True)
+
+
 def _scripts(t: Tokens) -> Iterator[_Block]:
     ruby = t.language == "rb"
     for i, word in enumerate(t.words):
@@ -123,6 +132,8 @@ def _scripts(t: Tokens) -> Iterator[_Block]:
             left = next((j for j in t.top(i + 2, len(t.words)) if t.words[j] == "{"), -1)
             if left in t.pair:
                 yield _Block(t.words[i + 1], i, left + 1, t.pair[left], helper=True, suite=word == "class")
+                if word == "class":
+                    yield from _methods(t, left)
             continue
         if word in {"beforeEach", "beforeAll"} and t.at(i + 1) == "(" and i + 1 in t.pair:
             yield _Block(word, i, i + 2, t.pair[i + 1], helper=True)
@@ -251,6 +262,12 @@ def _gates(t: Tokens, block: _Block, found: list[tuple[int, Check]]) -> None:
                 condition = condition[1:-1]
             names = frozenset(condition)
             if w == "for":
+                over = next((k + 1 for k in range(i + 1, left) if t.words[k] in {"in", "of", "range"}), left)
+                over += t.at(over) == "await"
+                end = left - (t.at(left - 1) == ")" and t.pair.get(left - 1, over) < over)
+                for n, check in found:
+                    if left <= n < stop and over < end and not check.over:
+                        check.over = t.text(over, end)
                 if condition[-2:] == ["[", "]"]:
                     gate(left, stop, "dead", t.line(i))
                 continue
@@ -425,7 +442,10 @@ def read(path: str, source: str) -> Suite:
             at += 1
         if i and not (at < len(inside) and inside[at][0] <= i) and t.at(i - 1) not in {"(", ","}:
             names = bind(t, i, len(t.words), outer)
-            if len(names) < 4:
+            if "typealias" in names or t.at(i - 2) == "type":
+                line = t.line(i)
+                result.helpers[t.at(i - 1)] = Test(t.at(i - 1), line, t.text(i - 2, t.end_of_line(i, len(t.words))), {"function": line}, True)
+            elif len(names) < 4:
                 for name in names:
                     value(name, i, *outer[name])
 

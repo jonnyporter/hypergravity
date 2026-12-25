@@ -49,8 +49,10 @@ class Check:
     # It passes whatever the code does: always, or same when it compares a call with itself.
     empty: str = ""
     awaited: bool = False
-    # What a call hands over, with the label where it has one.
+    # What a call hands over, with the label where it has one. What it is called on stands in "whole".
     args: tuple[str, ...] = ()
+    # What the loop goes over in which it stands. With nothing in that, it never runs.
+    over: str = ""
 
 
 @dataclass(slots=True, eq=False)
@@ -70,6 +72,8 @@ class Test:
     origin: frozenset[str] = frozenset()
     # Label, name and default of each parameter, and what a variable holds at the end.
     params: list[tuple[str, str, str]] = field(default_factory=list)
+    # Where the body begins, when marks stand above the test.
+    top: int = 0
     value: Callable[[str], str | None] = lambda name: None
 
     def read(self) -> Test:

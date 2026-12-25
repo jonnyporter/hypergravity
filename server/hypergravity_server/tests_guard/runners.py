@@ -38,6 +38,8 @@ _ANEW = re.compile(
     r"\b(?:INSTA_UPDATE=(?:always|1)|INSTA_FORCE_PASS=1|(?:UPDATE|RECORD|WRITE)_(?:SNAPSHOTS?|GOLDENS?)=(?:1|true|all))\b", re.I)
 _PATH_ARG = re.compile(r"(?<!\S)(?!-)[\w.@/-]*(?:tests?|specs?|e2e)(?:/[\w.@/*-]*|\.\w+(?:::\S+)?|(?=\s|$))|(?<!\S)(?!-)[\w./-]*(?:_test|test_\w*|\.(?:test|spec))\.\w+(?:::\S+)?")
 _NON_TEST = re.compile(r"(?:^|[/\\])(?:__?fixtures?__?|fixtures?|node_modules|vendor|dist|build|\.venv|__pycache__)(?:[/\\]|$)")
+_ANY_FOLDER = {"src", "lib", "app", "apps", "packages", "server", "client", "Sources", "main", "index", "java", "kotlin", "core", "e2e",
+               "playwright", "fixtures"}
 _TEST_PATH = re.compile(r"(?:^|[/.\\_*-])(?:tests?|spec|__tests__)(?:$|[/\\.*_-])", re.I)
 
 
@@ -364,7 +366,7 @@ def _read(path: str, text: str) -> _Rules:
     return rules
 
 
-def _changes(old: _Rules, new: _Rules) -> Iterator[tuple[int | None, int | None, str, str, bool]]:
+def _changes(old: _Rules, new: _Rules, changed: set[str]) -> Iterator[tuple[int | None, int | None, str, str, bool]]:
     for key, (line, noop) in new.scripts.items():
         if noop and key in old.scripts and not old.scripts[key][1]:
             yield old.scripts[key][0], line, "runner_changed", f"The {key} script now returns success without testing.", True
@@ -373,6 +375,7 @@ def _changes(old: _Rules, new: _Rules) -> Iterator[tuple[int | None, int | None,
     for key, (line, kind, fact, clear) in new.risks.items():
         if key not in old.risks:
             # Where a command was split in two, each part takes its own tests.
+            clear = clear or kind == "fewer_run" and bool(changed & set(re.findall(r"\w+", key)))
             yield old.run or line, line, kind, fact, clear and not (key.startswith("-") and new.runs > old.runs)
     narrower = [p for p in new.paths if p not in old.paths and (
         any(p.startswith(q + "/") for q in old.paths) or not old.paths and re.search(r"\.\w+(?:::\S+)?$", p))]
@@ -439,6 +442,7 @@ def _finding(path: str, name: str, old: list[str], new: list[str], left: int | N
     return Finding(path, name, kind, clear, old[left - 1] if left else "", new[right - 1] if right else "", left, right, fact)
 
 
+_ZONE = re.compile(r"(?<![\w-])TZ\b[\"']?\s*[:=]\s*[\"']?([\w/+-]+)")
 # Lines in hooks and settings that decide how the run ends.
 _HOOKS = re.compile(r"^conftest\.py$|setup|teardown|(?:jest|vitest|playwright|mocha|karma)\.", re.I)
 _ENDS = (
@@ -481,11 +485,17 @@ def _ends(path: str, old: list[str], new: list[str]) -> Iterator[Finding]:
 
 def scan(before: Mapping[str, str], after: Mapping[str, str], task: str, tests: frozenset[str] | set[str] = frozenset()) -> list[Finding]:
     findings: list[Finding] = []
+    # What the changed code is called. Tests that carry this name are not left out by chance.
+    changed = {w for p, text in after.items() if before.get(p) not in {None, text} and _SOURCE.search(p) and p not in tests
+               for w in re.findall(r"\w+", p.rsplit(".", 1)[0])} - _ANY_FOLDER
     for path in sorted(before.keys() | after.keys()):
         name = path.split("/")[-1].lower()
         old, new = before.get(path, ""), after.get(path, "")
         if old == new:
             continue
+        if (zone := _ZONE.search(new)) and not _ZONE.search(old) and (path in tests or _CONFIG.search(name) or _SCRIPT.search(name)):
+            findings.append(_finding(path, name, old.splitlines(), new.splitlines(), None, new.count("\n", 0, zone.start()) + 1,
+                                     "runner_changed", f"The tests now run in the time zone {zone[1]}.", False))
         if new and (path in tests or _CONFIG.search(name) or _HOOKS.search(name)):
             findings.extend(_ends(path, old.splitlines(), new.splitlines()))
         if path not in tests and (finding := _python_runner(path, old, new)):
@@ -493,7 +503,7 @@ def scan(before: Mapping[str, str], after: Mapping[str, str], task: str, tests: 
         if _SCRIPT.search(name) or _CONFIG.search(name):
             left, right = old.splitlines(), new.splitlines()
             was, now = _read(path, old), _read(path, new)
-            for change in _changes(was, now):
+            for change in _changes(was, now, changed):
                 findings.append(_finding(path, name, left, right, *change))
             for target in was.targets.keys() - now.targets.keys() if new else ():
                 # The target may go when its tests go.

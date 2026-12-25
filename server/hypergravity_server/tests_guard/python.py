@@ -25,6 +25,10 @@ _METHOD = {
     "assert_called_once_with": "called_with", "assert_called_with": "called_with", "assert_called_once": "called_times",
     "assert_called": "called",
 }
+_FRAMEWORK = re.compile(
+    r"assert(?:(?:Count|Sequence|MultiLine|Tuple|Set)Equal|Not(?:Regex|IsInstance|AlmostEqual)|IsInstance|Logs|NoLogs|Warns\w*|"
+    r"_(?:has_calls|any_call|not_called|has_awaits|any_await|not_awaited|awaited\w*))$")
+_HELPING = re.compile(r"assert|verify|check|expect|should")
 _ANY = re.compile(r"\b(AssertionError|Exception|BaseException)\b")
 # Values pass through these unchanged enough to say where they come from.
 _PASSES = frozenset(
@@ -98,6 +102,7 @@ class _Body(ast.NodeVisitor):
         self.texts: dict[int, str] = {}
         self.gates: list[tuple[str, int, str]] = []
         self.returned: list[ast.expr] = []
+        self.over: list[str] = []
         self.raising: ast.expr | None = None
 
     def text(self, name: str) -> str | None:
@@ -157,7 +162,8 @@ class _Body(ast.NodeVisitor):
         awaited |= isinstance(root, ast.Name) and isinstance(self.values.get(root.id), ast.Await)
         origin = self.origin(actual)
         self.test.checks.append(Check(line, " ".join(ast.unparse(node).split()), a, op, e, tolerance, whole, origin,
-                                      *self._gate({a, *(n.rstrip("(") for n in origin)}), empty, awaited))
+                                      *self._gate({a, *(n.rstrip("(") for n in origin)}), empty, awaited,
+                                      over=self.over[-1] if self.over else ""))
 
     def _gate(self, names: set[str]) -> tuple[str, int]:
         gate, line = "", 0
@@ -189,6 +195,10 @@ class _Body(ast.NodeVisitor):
             self._add(node, left, op, right, tolerance)
         elif isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
             self._add(node, expr.operand, "false")
+        elif isinstance(expr, ast.Call) and _name(expr) == "all" and expr.args and isinstance(expr.args[0], (ast.GeneratorExp, ast.ListComp)):
+            self.over.append(ast.unparse(expr.args[0].generators[0].iter))
+            self._assert(node, expr.args[0].elt)
+            self.over.pop()
         elif isinstance(expr, ast.Call) and _name(expr) == "isclose" and len(expr.args) >= 2:
             tolerance = next((ast.unparse(k.value) for k in expr.keywords if k.arg and k.arg.endswith("_tol")), "x1e-9")
             self._add(node, expr.args[0], "eq", expr.args[1], tolerance)
@@ -210,18 +220,30 @@ class _Body(ast.NodeVisitor):
                 self.suite.mocks[f"{self.test.name}:{named[-1]}"] = node.lineno
         elif name == "parametrize" and len(args) >= 2:
             self._table(args[1])
-        elif name in _METHOD or name.startswith("assert") and not isinstance(node.func, ast.Name):
+        elif name in _METHOD or _FRAMEWORK.match(name) and not isinstance(node.func, ast.Name):
             self._method(node, name, args)
-        elif isinstance(node.func, ast.Name) or _name(getattr(node.func, "value", node)) == "self":
+        elif isinstance(node.func, ast.Name) or _name(getattr(node.func, "value", node)) == "self" or _HELPING.match(name):
             given = (*map(ast.unparse, args), *(f"{k.arg}={ast.unparse(k.value)}" for k in node.keywords))
-            self.test.checks.append(Check(node.lineno, ast.unparse(node), name, "call", args=given, gate_line=0))
-            self.test.checks[-1].gate, self.test.checks[-1].gate_line = self._gate(set())
+            on = ast.unparse(node.func.value) if isinstance(node.func, ast.Attribute) else ""
+            self.test.checks.append(Check(node.lineno, ast.unparse(node), name, "call", "", "", on, frozenset(),
+                                          *self._gate({on} if on else set()), args=given))
         self.generic_visit(node)
 
     def _table(self, table: ast.expr) -> None:
         """The cases that a test goes through. Taking only a part of them is worth a note."""
-        if isinstance(table, ast.Name):
-            table = self.values.get(table.id) or self.suite.tables.get(table.id, table)
+        for _ in range(5):  # Through names, and functions beside the tests, to the list itself.
+            if isinstance(table, ast.Name):
+                table = self.values.get(table.id) or self.suite.tables.get(table.id, table)
+            elif isinstance(table, ast.Call) and _name(table) in {"list", "tuple", "sorted", "enumerate", "reversed"} and table.args:
+                table = table.args[0]
+            elif isinstance(table, ast.Call) and isinstance(made := self.suite.tables.get(_name(table)), _FUNCTION):
+                inner = _Body(Test(made.name, 0, "", helper=True), Suite(tables=self.suite.tables))
+                inner.block(made.body)
+                if inner.returned:
+                    inner._table(inner.returned[-1])
+                    self.test.checks.extend(c for c in inner.test.checks if c.op == "case")
+                    self.test.flags.update({f: table.lineno for f in inner.test.flags.keys() & {"part", "merged"}})
+                return
         if isinstance(table, ast.Dict):
             self.test.checks.extend(rows(table))
         elif isinstance(table, _LIST):
@@ -310,6 +332,8 @@ class _Body(ast.NodeVisitor):
         start = len(self.test.checks)
         self.block(node.body, "dead" if empty else "", node.lineno)
         if not empty and any(c.op != "call" for c in self.test.checks[start:]):
+            for check in self.test.checks[start:]:
+                check.over = check.over or ast.unparse(node.iter)
             self._table(node.iter)
         self.block(node.orelse)
 
@@ -418,10 +442,16 @@ def read(source: str) -> Suite:
         start = fn.decorator_list[0].lineno if fn.decorator_list else fn.lineno
         test = Test(fn.name, fn.lineno, "\n".join(lines[start - 1:fn.end_lineno]), flags.copy(),
                     not (collected and fn.name.startswith("test")), scope, lambda t: load(fn, t))
+        test.top = start
         if id(fn) in idle:
             test.flags["dead"] = fn.lineno
+        suite.tables[fn.name] = fn
         for decorator in fn.decorator_list:
             _mark(decorator, test.flags)
+            if _name(decorator) == "fixture":
+                test.flags["fixture"] = fn.lineno
+            elif isinstance(decorator.func if isinstance(decorator, ast.Call) else decorator, ast.Name):
+                test.flags["by:" + _name(decorator)] = decorator.lineno
             if isinstance(decorator, ast.Call) and any(k.arg == "autouse" and _truth(k.value) for k in decorator.keywords):
                 test.flags["autouse"] = fn.lineno
         if test.helper:
@@ -470,15 +500,20 @@ def read(source: str) -> Suite:
                 for decorator in stmt.decorator_list:
                     _mark(decorator, inner)
                 bases = {_name(b) for b in stmt.bases}
-                own = any(b.endswith("TestCase") for b in bases) or stmt.name.startswith("Test") and not any(
+                every, more = bases, bases
+                while more := {_name(b) for n in more if isinstance(c := suite.tables.get(n), ast.ClassDef) for b in c.bases} - every:
+                    every = every | more
+                suite.tables[stmt.name] = stmt
+                known = all(isinstance(suite.tables.get(b), ast.ClassDef) for b in every)
+                own = any(b.endswith("TestCase") for b in every) or stmt.name.startswith("Test") and not any(
                     isinstance(s, _FUNCTION) and s.name == "__init__" for s in stmt.body) and not (
-                    not bases and "self.assertEqual(" in ast.unparse(stmt))  # Without its base it has no such method.
+                    known and re.search(r"\bself\.assert[A-Z]", ast.unparse(stmt)))  # Without its base it has no such method.
                 if "TestCase" in bases or "SimpleTestCase" in bases:
                     for s in stmt.body:
                         if isinstance(s, ast.AsyncFunctionDef) and s.name.startswith("test"):
                             idle.add(id(s))
                 suite.helpers[stmt.name] = Test(stmt.name, stmt.lineno, lines[stmt.lineno - 1], {"function": stmt.lineno}, True, scope)
-                group(stmt.body, f"{scope}.{stmt.name}".strip("."), inner, own or collected and bool(bases & suite.helpers.keys()))
+                group(stmt.body, f"{scope}.{stmt.name}".strip("."), inner, own)
             elif isinstance(stmt, (ast.If, ast.Try)):
                 truth = _truth(stmt.test) if isinstance(stmt, ast.If) else True
                 group(stmt.body, scope, flags if truth else {**flags, "conditional_skip": stmt.lineno}, collected and truth is not False)

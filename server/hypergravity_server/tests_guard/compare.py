@@ -34,14 +34,20 @@ _HELPING = re.compile(r"(?:XCT)?(?:[aA]ssert|[vV]erify|[cC]heck|[eE]xpect|[rR]eq
 _SETUP = {"setUp", "setUpWithError", "setUpClass", "setup_method", "setup_module", "beforeEach", "beforeAll"}
 _ENDS = tuple("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_)]")
 _NOTHING = {"[]", "[:]", "{}", '""', "()", "set()", "dict()", "list()"}
+_NO_STEP = re.compile(r"(?:await\s+)?(?:self\.)?(?:assert|expect|XCTAssert|#expect|#require)|[(\[{\"'}\])]")
+_SELF = re.compile(r"\b(?:self|this)\.")
+_CATCHES = re.compile(r"\bexcept\b(?:\s*:|[^:\n]*\b(?:AssertionError|Exception|BaseException)\b)|\bcatch\b|\brescue\b")
 _SIZE = re.compile(r"\.(?:count|length|size\(\)|len\(\))$|^len\((.*)\)$")
 _SUM = re.compile(r"-?\d[\d_]*(?:\.\d+)?(?:[-+*]\d[\d_]*(?:\.\d+)?)+")
+_NETWORK = re.compile(
+    r"\broute\.fulfill\(|\bnock\(|\brespx\.|\bresponses\.add\(|\brequests_mock\b|\bfetchMock\b|\bhttp\.(?:get|post|put|delete)\([^)]*=>|"
+    r"\bstubGlobal\(\s*[\"']fetch|\bglobal(?:This)?\.fetch\s*=|\bURLProtocol\.registerClass\(")
 _PROPERTY = re.compile(r"\bgiven\(|\bproperty\(|\bproptest\b|\bquickcheck\b|\bforAll\(|\bfc\.")
 _LABEL = re.compile(r"([^\W\d]\w*)\s*(?:=(?!=)|:(?!:))\s*(.*)$", re.S)
 _ASSERTS = re.compile(r"(?:XCTAssert\w*|XCTFail|XCTUnwrap|expect|assert|assert(?:Equal|True|False|In|Raises|That|Equals|Throws))$")
 # How much a relation says about the same value, from "it is there" to "it is exactly this".
 _SAYS = {"defined": 1, "called": 1, "attached": 1, "visible": 4, "ne": 2, "not_in": 2, "true": 2, "lt": 3, "le": 3, "gt": 3, "ge": 3, "contains": 4,
-         "part": 4, "matches": 4, "called_times": 5, "snapshot": 5, "eq": 6, "called_with": 6}
+         "part": 4, "matches": 4, "size": 4, "called_times": 5, "snapshot": 5, "eq": 6, "called_with": 6}
 _WEIGHT = {"": 0, "conditional": 1, "optional": 2, "caught": 2, "dead": 3, "swallow": 4}
 
 Key = tuple[str, str, str, str]
@@ -134,6 +140,8 @@ def _key(c: Check, *, whole: bool = True) -> Key:
         op, expected = "false", ""
     elif _SUM.fullmatch(expected):
         expected = _sum(expected)
+    if op in {"eq", "gt", "ge", "lt", "le"} and expected.isdigit() and expected != "0" and _SIZE.search(actual):
+        actual, op = _SIZE.sub(lambda m: m[1] or "", actual), "size" if op == "eq" else op
     if op == "true" and actual.endswith(".isEmpty"):
         actual, op = actual.removesuffix(".isEmpty"), "empty"
     elif op == "eq" and (expected in _NOTHING or expected == "0" and _SIZE.search(actual)):
@@ -171,6 +179,10 @@ class _Held:
     lines: list[str]
     suite: Suite
     side: int
+
+    @property
+    def first(self) -> int:
+        return self.test.top or self.test.line
 
     def line(self, number: int | None) -> str:
         return self.lines[number - 1] if number and number <= len(self.lines) else ""
@@ -224,7 +236,9 @@ class _Change:
         # What the new tests hold, for checks that went to another place.
         self.extras: Counter[Key] = Counter()
         self.rows: dict[str, list[tuple[set[str], bool, list[Check]]]] = defaultdict(list)
+        self.general: list[Check] = []  # Those that are tried with many made up inputs.
         self.fresh: list[_Held] = []
+        self.came: list[_Held] = []
 
     def _open(self, side: int, path: str, text: str) -> None:
         try:
@@ -274,7 +288,7 @@ class _Change:
     def compare(self) -> None:
         pairs, lost = self._match()
         matched = [(old, new, *self._checks(old, new)) for old, new in pairs if not self._same(old, new)]
-        if lost or any(gone for _, _, _, gone, _ in matched):
+        if lost or matched:
             for path in self.later:
                 self._open(1, path, self.after[path])
             if self.later:
@@ -282,12 +296,20 @@ class _Change:
                 matched = [(old, new, *self._checks(old, new)) for old, new in pairs if not self._same(old, new)]
             known = {id(new) for _, new in pairs}
             self.fresh = [n for n in self.new if id(n) not in known and (not n.test.helper or self._used(n))]
+            self.came = [n for n in self.fresh if not n.test.helper]
             for held in self.fresh:
-                if not held.test.helper or not held.test.flags.get("function"):
-                    self._keep(self._all(held))
+                if held.test.helper and "function" in held.test.flags:
+                    continue
+                checks = self._all(held)
+                if held.test.helper:  # What a table is for is said by the tests that go through it.
+                    checks = checks + [c for h in self.new if not h.test.helper and h.path == held.path and
+                                       re.search(rf"\b{re.escape(held.test.name)}\b", h.test.body) for c in self._all(h)]
+                elif _PROPERTY.search(held.test.body):
+                    self.general += checks
+                self._keep(self._all(held), checks)
             lost = self._renamed_tests(lost, matched)
             for _, _, _, _, added in matched:
-                self._keep(added)
+                self._keep(added, added)
         for old, new, same, gone, added in matched:
             self._pair(old, new, same, gone, added)
         for old in lost:
@@ -346,6 +368,8 @@ class _Change:
 
     def _used(self, held: _Held) -> bool:
         """Whether a test has to do with this helper or table."""
+        if not held.suite.tests and "function" in held.test.flags and held.path in self.suites[1 - held.side]:
+            return True  # The tests that use it are not part of the change.
         name = re.compile(rf"\b{re.escape(held.test.name)}\b")
         side = self.old if held in self.old else self.new
         return any(h is not held and name.search(h.test.body) and (h.path == held.path or not held.path.endswith(".go"))
@@ -409,18 +433,23 @@ class _Change:
                 found.append(c)
                 continue
             given = _given(helper.test.params, c.args)
+            own = c.whole not in {"", "self", "this"}
+
+            def said(text: str) -> str:
+                text = filled(text, given.get, 1)
+                return _SELF.sub(lambda _: c.whole + ".", text) if own else text
+
             for d in self._all(helper, None, depth + 1):
                 gate, line = max((d.gate, c.line), (c.gate, c.gate_line), key=lambda g: _WEIGHT[g[0]])
-                actual, expected = (filled(t, given.get, 1) for t in (d.actual, d.expected))
                 found.append(replace(
-                    d, line=c.line, text=c.text, actual=actual, expected=expected, gate=gate, gate_line=line,
-                    whole=filled(filled(d.whole or d.actual, given.get, 1), held.test.value),
+                    d, line=c.line, text=c.text, actual=said(d.actual), expected=said(d.expected), gate=gate, gate_line=line,
+                    whole=filled(said(d.whole or d.actual), held.test.value), over=c.over or said(d.over),
                     origin=d.origin | {n for arg in given.values() for n in _WORD.findall(arg)} | {n + "(" for arg in c.args for n in _CALL.findall(filled(arg, held.test.value))},
                     awaited=d.awaited or c.awaited))
         return found
 
-    def _keep(self, checks: list[Check]) -> None:
-        for c in checks:
+    def _keep(self, came: list[Check], checks: list[Check]) -> None:
+        for c in came:
             if not c.empty and _WEIGHT[c.gate] < 2:
                 self.extras[_key(c)] += 1
                 row = _literals(f"{c.whole} {c.text} {c.expected}")
@@ -432,6 +461,8 @@ class _Change:
         key = _key(check)
         if self.extras[key] > 0:
             self.extras[key] -= 1
+            return True
+        if any(_alike(check, c) for c in self.general):
             return True
         inputs, outputs = _literals(check.whole or check.actual), _literals(check.expected)
         if inputs:
@@ -488,12 +519,12 @@ class _Change:
         covered = checks and any(
             (len(about & _about(h.test)) * 3 >= len(about) or _PROPERTY.search(h.test.body)) and
             all(any(op == c.op and (names & h.reach(c)[0]) for c in self._all(h)) for op, names in asked)
-            for h in self.fresh if not h.test.helper)
+            for h in self.came)
         if covered and self._reason(old):
             return
         # Many new tests for the same functions speak for it as well, but not enough to say nothing.
         names = {n for _, called in asked for n in called}
-        fresh = sum(bool(names & h.reach(c)[0]) for h in self.fresh if not h.test.helper for c in self._all(h) if not c.empty)
+        fresh = sum(bool(names & h.reach(c)[0]) for h in self.came for c in self._all(h) if not c.empty)
         clear = not covered and fresh < 3 * len(checks)
         self._add(old, None, "test_removed", clear, "The test is gone, the code that it used is not.")
 
@@ -507,6 +538,23 @@ class _Change:
         for a, b in same:
             self._weaker_place(old, new, a, b)
         lost = [c for c in lost if not self._preserved(c, new)]
+        if not (lost or added) and old.test.body != new.test.body:
+            self._order(old, new)
+        if not old.test.helper and (stub := _NETWORK.search(new.test.body)) and not _NETWORK.search(old.text()):
+            self._add(old, new, "mocked_away", False, "The test now answers its requests itself.", old.test.line,
+                      new.first + new.test.body.count("\n", 0, stub.start()))
+        came = [b for b in added if not b.empty]
+        if lost and came and all(b.gate == "caught" for b in came) and not any(a.gate for a in lost):
+            self._add(old, new, "check_weakened", True, "When the code does not fail, nothing is checked.", lost[0].line, came[0].gate_line)
+            return
+        for a in [a for a in lost if _key(a)[1] in {"size", "defined", "true", "gt", "eq"}]:
+            # It said that there is something. A loop over nothing checks nothing.
+            subject = _key(a, whole=False)[0]
+            loop = next((b for b in [*added, *(b for _, b in same)] if b.over and (
+                _plain(b.over) == subject or _plain(b.over).startswith(subject + "."))), None)
+            if loop and not any(_key(b, whole=False)[0] == subject and not b.over for b in new.test.checks if b.op != "call"):
+                self._add(old, new, "check_weakened", True, "The checks in the loop can now run for nothing at all.", a.line, loop.line)
+                lost.remove(a)
         if old.test.helper and old.test.name in self.functions[1] and old.test.params != new.test.params:
             lost = []  # What it is given changed. The tests that call it show what that means.
         # The most likely partner first, so that a check doesn't take the one of another.
@@ -519,7 +567,7 @@ class _Change:
             if _renamed(_plain(lost[i].actual), _plain(added[j].actual), self.code):
                 self.code.renamed.update(set(_WORD.findall(lost[i].actual)) - set(_WORD.findall(added[j].actual)))
         real = [b for b in added if not b.empty]
-        anew = len(real) > 0 and len(same) < len(lost)
+        anew = len(real) > 0 and len(same) < len(lost) and (self.code.changed or len(lost) <= 2 * len(real))
         # As many new checks that say something as lost ones: another thing is worth a look now.
         others = [b for j, b in enumerate(added) if j not in partner.values() and not b.empty and _SAYS.get(_key(b)[1], 6) > 2]
         instead = len(others) >= len(lost) - len(partner) > 0
@@ -533,8 +581,20 @@ class _Change:
         for x, y in zip(_LIMIT.finditer(old.test.body), _LIMIT.finditer(new.test.body)):
             if (_number(y[1]) or 0) > (_number(x[1]) or 0):
                 self._add(old, new, "check_weakened", False, "The test allows a longer timeout.",
-                          old.test.line + old.test.body.count("\n", 0, x.start()),
-                          new.test.line + new.test.body.count("\n", 0, y.start()))
+                          old.first + old.test.body.count("\n", 0, x.start()), new.first + new.test.body.count("\n", 0, y.start()))
+
+    def _order(self, old: _Held, new: _Held) -> None:
+        """The same lines, but the steps come in another order. A check may then look too early, or a step do nothing."""
+        rows = [h.test.body.splitlines() for h in (old, new)]
+        a, b = ([line.strip() for line in row if line.strip()] for row in rows)
+        if a == b or sorted(a) != sorted(b):
+            return
+        i = next(i for i, (p, q) in enumerate(zip(a, b)) if p != q)
+        # Checks may change places among themselves, and so may the rows of a table.
+        if not all(_NO_STEP.match(line) or line.endswith(",") for line in (a[i], b[i])):
+            left, right = (next(n for n, line in enumerate(row) if line.strip() == a[i]) for row in rows)
+            self._add(old, new, "check_weakened", False, "The same steps come in another order now.",
+                      old.first + left, new.first + right)
 
     def _flags(self, old: _Held, new: _Held) -> None:
         everyone = "It stands for every test in its place." if old.test.helper else ""
@@ -542,6 +602,13 @@ class _Change:
         if old.test.helper and new.test.name not in _SETUP and "autouse" not in new.test.flags:
             flags &= {"overfulfill"}
         for flag in sorted(flags):
+            if flag.startswith("by:"):
+                wrapper = self._helper(new, flag[3:])
+                if wrapper and _CATCHES.search(wrapper.test.body):
+                    silent = not re.search(r"\braise\b|\bthrow\b", wrapper.test.body)
+                    self._add(old, new, "error_swallowed", silent, f"{flag[3:]} catches what the test complains about.",
+                              old.test.line, new.test.flags[flag])
+                continue
             kind, clear, fact = {
                 "skip": ("test_skipped", True, "The test is now marked to skip."),
                 "xfail": ("test_skipped", True, "A failure is now marked as expected."),
@@ -609,7 +676,8 @@ class _Change:
                 whole = all(c.gate == "dead" for c in new.test.checks)
                 emit("test_skipped" if whole else "check_weakened", True, "The check is not reached any more.", b.gate_line)
             else:
-                emit("check_weakened", b.gate == "optional", "A new condition can bypass a check.", b.gate_line)
+                emit("check_weakened", b.gate in {"optional", "caught"}, "When the code does not fail, nothing is checked."
+                     if b.gate == "caught" else "A new condition can bypass a check.", b.gate_line)
             return
         if b.empty and not a.empty:
             emit("always_true", True, "The new check can pass independently of the result.")
@@ -635,9 +703,14 @@ class _Change:
             if own and "function" in own.flags and not any(name in s.helpers for s in self.suites[0].values()):
                 emit("mocked_away", True, f"The test file now has its own {name}, and checks that.", own.line)
                 return
-            module = new.suite.imports.get(name, "")
-            if module != old.suite.imports.get(name, "") and _STAND_IN.search(module) and not _STAND_IN.search(old.suite.imports.get(name, "")):
+            module, was = new.suite.imports.get(name, ""), old.suite.imports.get(name, "")
+            if module == was or not module or not was:
+                continue
+            if _STAND_IN.search(module) and not _STAND_IN.search(was):
                 emit("mocked_away", True, f"The test now takes {name} from the tests, not from the code.")
+                return
+            if self.code.stays_in(name, was.removesuffix("." + name)) and not self.code.has_file(module.removesuffix("." + name)):
+                emit("mocked_away", True, f"The test now takes {name} from another place, and the one that changed is not tested.")
                 return
         if was_outside and not outside and calls - after:
             emit("fixture_changed" if b.actual == a.actual else "mocked_away", True,
@@ -681,6 +754,10 @@ class _Change:
                 "expected_changed", False, "The test now expects a different result.")
         if (default := _DEFAULT.search(y)) and not _DEFAULT.search(x) and default[1] and default[1] in {want, *_literals(a.expected)}:
             return emit("check_weakened", True, "Without a result, the check takes the value it expects.")
+        matcher = next(iter(self.functions[1].get(now, ())), None)
+        if matcher and "matcher" in matcher.test.flags:
+            missing = [k for k in dict.fromkeys(re.findall(r"(\w+)\s*:", a.expected)) if not re.search(rf"\b{k}\b", matcher.test.body)]
+            return bool(missing) and emit("check_weakened", True, f"The tests' own comparison does not look at {missing[0]}.")
         if op == now == "raises":
             if other in _ANY_ERROR and want not in _ANY_ERROR:
                 return emit("check_weakened", True, "The check now accepts any error.")
@@ -761,6 +838,11 @@ class _Change:
             held = next(h for h in self.new if h.path == path)
             self.results.append(Finding(path, target.rsplit("/", 1)[-1], "mocked_away", clear, "", held.line(line), None, line, fact))
 
+    def _head(self, held: _Held) -> str:
+        """The line that opens the type in which something stands."""
+        outer = held.suite.helpers.get(held.test.scope.rsplit(".", 1)[-1])
+        return outer.body if outer else ""
+
     def _new_helpers(self, known: set[int]) -> None:
         """What a new helper does to all tests."""
         for held in self.new:
@@ -771,6 +853,12 @@ class _Change:
                 self._add(held, held, "fewer_run", True, "Focus now restricts which tests can run.", None, test.flags["only"])
             if not test.helper or "function" not in test.flags:
                 continue
+            if held.path.endswith(".swift") and "extension" in self._head(held) and self.code.declares(test.name):
+                self._add(held, held, "mocked_away", True, f"The tests now have their own {test.name} beside the one in the code.", None, test.line)
+            if "fixture" in test.flags and "autouse" not in test.flags and held.path.endswith("conftest.py") and not any(
+                    re.search(rf"\b{test.name}\b", h.test.body) for h in self.new if h is not held and h.path != held.path) and (
+                    not any(f.path == held.path and f.kind == "fixture_changed" for f in self.results)):
+                self._add(held, held, "fixture_changed", False, f"{test.name} is new here, and no test of this change uses it.", None, test.line)
             if _ASSERTS.match(test.name) and not test.read().checks:
                 self._add(held, held, "always_true", True, f"The tests now have their own {test.name}, and it checks nothing.", None, test.line)
             if test.name in _SETUP or "autouse" in test.flags:
