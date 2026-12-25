@@ -109,7 +109,7 @@ class Stream:
         kind, data = await self.frames.get()
         if kind == b"X":
             self.frames.put_nowait((kind, data))
-            raise Left(int.from_bytes(data))
+            raise Left(int.from_bytes(data[:2]))
         self.taken += len(data) if kind in b"DEMT" else 0
         if self.taken >= WINDOW // 4:
             self.phone.put(b"G", self.number, self.taken.to_bytes(4))

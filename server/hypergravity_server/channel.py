@@ -29,6 +29,7 @@ MAX_TEXT = 16 * 1024 * 1024
 MAX_STREAMS = 128
 MAX_WAITING_TEXTS = 256
 MAX_INTRODUCTION = 1024
+MAX_REASON = 123  # As a WebSocket has it.
 
 GREETING_SECONDS = 5.0
 QUIET_SECONDS = 75.0
@@ -160,10 +161,10 @@ class _Stream:
             if start and not whole:
                 self.close(BROKEN)
 
-    def close(self, code: int) -> None:
+    def close(self, code: int, reason: str = "") -> None:
         """Tells the phone, unless everything has been said."""
         if not self.left:
-            self.phone.put(b"X", self.number, code.to_bytes(2))
+            self.phone.put(b"X", self.number, code.to_bytes(2) + reason.encode()[:MAX_REASON])
             self.leave(code)
 
 
@@ -260,7 +261,7 @@ class _Session(_Stream):
                 text = message.get("text")
                 await self._write(message["bytes"] if text is None else text.encode(), b"M", b"T")
             elif message["type"] == "websocket.close":
-                self.close(message.get("code") or 1000)
+                self.close(message.get("code") or 1000, message.get("reason") or "")
 
 
 class Phone:
