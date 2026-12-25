@@ -97,7 +97,7 @@ struct NewSessionScreen: View {
             return MemoryShare(status: appState.serverStatus, models: appState.models)?.isModelMostlyOnDisk == true
                 ? "Loaded, first reply takes longer" : "Loaded, ready now"
         }
-        if !model.fitsInMemory { return "Too large for this Mac" }
+        if !model.fitsInMemory { return "Too large for your Mac" }
         return "Loads on your first message"
     }
 

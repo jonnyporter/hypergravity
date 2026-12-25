@@ -33,7 +33,7 @@ extension ModelInfo {
     var fitText: String {
         // Without a size nobody can tell.
         if sizeBytes <= 0 { return isVision ? "Size unknown, supports images" : "Size unknown" }
-        if !fitsInMemory { return "Too large for this Mac" }
+        if !fitsInMemory { return "Too large for your Mac" }
         return isVision ? "Fits, supports images" : "Fits"
     }
 }
@@ -47,7 +47,6 @@ enum ChoiceWords {
 
     static let askAgent = "Ask agent"
     static let aboutChanges = "About these changes: "
-    // words: draft
     static func aboutLost(_ branch: String) -> String { "About the lines missing from \(branch): " }
 
     /// In the empty message box. While the agent waits for a yes or an answer, that is given above
@@ -125,7 +124,7 @@ extension SandboxPolicy {
         switch self {
         case .workspace: return "This folder only"
         case .readOnly: return "Nowhere"
-        case .unrestricted: return "Anywhere on this Mac"
+        case .unrestricted: return "Anywhere on your Mac"
         }
     }
 
@@ -142,7 +141,7 @@ extension SandboxPolicy {
         switch self {
         case .workspace: return "Shell in this folder"
         case .readOnly: return "Shell can only read"
-        case .unrestricted: return "Shell anywhere on this Mac"
+        case .unrestricted: return "Shell anywhere on your Mac"
         }
     }
 

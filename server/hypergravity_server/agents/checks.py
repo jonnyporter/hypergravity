@@ -177,7 +177,7 @@ def _is_older(info: AgentInfo, than: _Version) -> bool:
 
 
 def _no_longer_has(info: AgentInfo, part: str) -> str:
-    return words.no_longer_has(info.name, info.version or "on this Mac", part)
+    return words.no_longer_has(info.name, info.version or "on your Mac", part)
 
 
 async def check(id: str, place: Place, env: dict[str, str]) -> AgentInfo:
@@ -201,7 +201,7 @@ async def check(id: str, place: Place, env: dict[str, str]) -> AgentInfo:
             info.state, info.detail = "problem", _no_longer_has(info, str(exc))
     except (AttributeError, LookupError, TypeError, ValueError):
         info.state = "problem"
-        info.detail = words.answers_differently(info.name, info.version or "on this Mac")
+        info.detail = words.answers_differently(info.name, info.version or "on your Mac")
     except TimeoutError:
         info.state, info.detail = "problem", words.does_not_answer(info.name)
     except OSError as exc:

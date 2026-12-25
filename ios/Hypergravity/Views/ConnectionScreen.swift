@@ -35,7 +35,7 @@ struct ConnectionScreen: View {
                 .padding(.horizontal, Space.side)
             } bottom: {
                 Button { asksToUnpair = true } label: {
-                    Text("Unpair this Mac").frame(maxWidth: .infinity)
+                    Text("Unpair your Mac").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.quiet(HG.bad, .body))
             }
@@ -43,7 +43,7 @@ struct ConnectionScreen: View {
         .screen()
         .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration)") { await measure() }
         .confirmationDialog(
-            "Unpair \(config?.macName ?? "this Mac")?", isPresented: $asksToUnpair, titleVisibility: .visible
+            "Unpair \(config?.macName ?? "your Mac")?", isPresented: $asksToUnpair, titleVisibility: .visible
         ) {
             Button("Unpair", role: .destructive) {
                 navigator.home()
@@ -51,7 +51,7 @@ struct ConnectionScreen: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This device forgets this Mac and its keys. Your sessions stay on the Mac.")
+            Text("This device forgets your Mac and its keys. Your sessions stay on the Mac.")
         }
     }
 

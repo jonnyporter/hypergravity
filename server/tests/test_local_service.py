@@ -586,10 +586,10 @@ async def test_what_does_not_fit_is_said_before_the_other_model_goes(make: Make)
     with pytest.raises(EngineError, match="29K doesn’t fit with Two"):
         await models.load_model("two", 30_000)
     entry.found.shape = {"per_token": 5_000_000}
-    with pytest.raises(EngineError, match="This Mac gives models at most"):
+    with pytest.raises(EngineError, match="Your Mac gives models at most"):
         await models.load_model("two")
     assert await models.is_model_loaded("one")
-    with pytest.raises(EngineError, match="is no longer on this Mac"):
+    with pytest.raises(EngineError, match="is no longer on your Mac"):
         await models.load_model("three")
 
 

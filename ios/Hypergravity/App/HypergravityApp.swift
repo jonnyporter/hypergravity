@@ -48,7 +48,7 @@ private struct RootView: View {
         // Another Mac, or none: whatever is open belongs to the old one.
         .onChange(of: appState.pairingGeneration) { _, _ in navigator.home() }
         .alert(
-            "Pair with \(appState.pendingPairingProposal?.macName ?? "this Mac") instead?",
+            "Pair with \(appState.pendingPairingProposal?.macName ?? "another Mac") instead?",
             isPresented: Binding(
                 get: { appState.pendingPairingProposal != nil },
                 set: { if !$0 { appState.cancelPendingPairing() } }

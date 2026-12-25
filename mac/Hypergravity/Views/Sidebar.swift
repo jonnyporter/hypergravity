@@ -132,7 +132,6 @@ private struct PhoneButton: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        // words: draft for "Phone paired"
         Button(app.phones.contains(where: \.connected) ? "Phone connected" : app.phones.isEmpty ? "Pair a phone" : "Phone paired") {
             Desk.shared.openPairing()
         }

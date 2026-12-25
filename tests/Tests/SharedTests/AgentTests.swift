@@ -24,7 +24,7 @@ private func git(_ fields: [String: Any]) throws -> GitState {
 
 struct WorkerTests {
     private let claude = AgentInfo(id: "claude", name: "Claude Code", models: [.init(id: "opus", name: "Opus"), .init(id: "quick", name: "Quick", efforts: [])])
-    private let codex = AgentInfo(id: "codex", name: "Codex", state: .missing, detail: "Codex is not installed on this Mac.")
+    private let codex = AgentInfo(id: "codex", name: "Codex", state: .missing, detail: "Codex isn’t installed on your Mac.")
 
     @Test func aSessionOfAnOlderHelperWorksOnThisMac() throws {
         #expect(try session("a", updated: "2026-01-01T00:00:00Z").worker == Worker(modelID: "m"))
@@ -98,8 +98,8 @@ struct AgentInfoTests {
 struct GitWordsTests {
     @Test func saysWhatIsOnlyHere() throws {
         #expect(try git([:]).unpushedWords == nil)
-        #expect(try git(["unpushed": 1]).unpushedWords == "1 commit is only on this Mac.")
-        #expect(try git(["unpushed": 3]).unpushedWords == "3 commits are only on this Mac.")
+        #expect(try git(["unpushed": 1]).unpushedWords == "1 commit is only on your Mac.")
+        #expect(try git(["unpushed": 3]).unpushedWords == "3 commits are only on your Mac.")
         #expect(try git(["unpushed": 3, "remote": NSNull()]).unpushedWords == nil)
     }
 

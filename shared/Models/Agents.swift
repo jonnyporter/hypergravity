@@ -383,10 +383,10 @@ struct GitState: Codable, Equatable, Sendable {
         return bringsBackInto.map { Next.bringBack(into: $0) } ?? .nothing
     }
 
-    /// "2 commits are only on this Mac."
+    /// "2 commits are only on your Mac."
     var unpushedWords: String? {
         guard remote != nil, unpushed > 0 else { return nil }
-        return "\(CountWords.commits(unpushed)) \(unpushed == 1 ? "is" : "are") only on this Mac."
+        return "\(CountWords.commits(unpushed)) \(unpushed == 1 ? "is" : "are") only on your Mac."
     }
 }
 

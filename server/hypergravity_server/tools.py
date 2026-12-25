@@ -609,7 +609,7 @@ def _open_workspace_file_readonly(
     if not rel.parts:
         raise IsADirectoryError(f"Not a file: {target_path}")
     if resolved == get_config_path().resolve():
-        raise WorkspaceSecurityError("This file holds the key to this Mac.")
+        raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
 
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     nofollow = getattr(os, "O_NOFOLLOW", 0)

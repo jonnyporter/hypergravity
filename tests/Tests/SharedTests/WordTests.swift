@@ -53,7 +53,7 @@ struct CountTests {
 
     @Test func everySentenceEndsWithAPeriod() {
         #expect(SentenceWords.joined(["Committed", nil, "", "On main"]) == "Committed. On main.")
-        #expect(SentenceWords.joined(["Pushed", "2 commits are only on this Mac."]) == "Pushed. 2 commits are only on this Mac.")
+        #expect(SentenceWords.joined(["Pushed", "2 commits are only on your Mac."]) == "Pushed. 2 commits are only on your Mac.")
     }
 }
 
@@ -130,8 +130,8 @@ struct ModelInfoWordsTests {
 
         #expect(fits.fitText == "Fits")
         #expect(fitsVision.fitText == "Fits, supports images")
-        #expect(tooLarge.fitText == "Too large for this Mac")
-        #expect(tooLargeVision.fitText == "Too large for this Mac")
+        #expect(tooLarge.fitText == "Too large for your Mac")
+        #expect(tooLargeVision.fitText == "Too large for your Mac")
         #expect(unknown.fitText == "Size unknown")
         #expect(unknownVision.fitText == "Size unknown, supports images")
     }

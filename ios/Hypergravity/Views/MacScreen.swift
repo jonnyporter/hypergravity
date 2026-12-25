@@ -226,7 +226,7 @@ struct ModelList<Trailing: View>: View {
 
         var heading: String {
             switch self {
-            case .all: return "Models on this Mac"
+            case .all: return "Models on your Mac"
             case .loaded: return "Loaded models"
             case .pictures: return "Models with image input"
             case .abliterated: return "Abliterated models"
@@ -330,7 +330,7 @@ struct ModelList<Trailing: View>: View {
     private var emptyText: String {
         if !appState.models.isEmpty { return "No matching models." }
         if appState.serverStatus?.lmStudioOnline == false { return "LM Studio isn’t open on your Mac." }
-        return "No models on this Mac. Download one or add a model folder."
+        return "No models on your Mac. Download one or add a model folder."
     }
 
     private var loadedNote: String {

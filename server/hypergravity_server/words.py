@@ -108,7 +108,7 @@ def but_clashes(passed: Line, title: str) -> Line:
 # It worked right on main. Everything is committed, but the commits are not on the server (GitHub)
 # yet. The button is "Push".
 def only_on_this_mac(commits: int) -> Line:
-    return f"{count(commits, 'commit')} {'is' if commits == 1 else 'are'} only on this Mac"
+    return f"{count(commits, 'commit')} {'is' if commits == 1 else 'are'} only on your Mac"
 
 
 # The work is finished: it was merged, and every line it added was found in main. `lines` can be 0
@@ -853,7 +853,7 @@ OTHER_TAKES_IT_IN: Note = "Leaves a clash for the other session"
 
 # Its program is not on this Mac. The button opens the page of the maker, where one gets it.
 def not_on_this_mac(name: str) -> Sentence:
-    return f"{name} is not installed on this Mac."
+    return f"{name} isn’t installed on your Mac."
 
 
 # Its program is there, but nobody is signed in to it. The button "Sign in" stands next to it.
@@ -887,7 +887,7 @@ def too_old(name: str, version: str, typed: str) -> Sentence:
 # The same. The program is part of an app of the maker, so a newer app is needed. The button opens
 # the page where one gets it.
 def too_old_app(app: str) -> Sentence:
-    return f"The {app} app on this Mac is too old for Hypergravity. Update to the latest version."
+    return f"The {app} app on your Mac is too old for Hypergravity. Update to the latest version."
 
 
 # The program is there but does not start. `cause` is what it said last, without a period. It can be

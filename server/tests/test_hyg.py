@@ -449,7 +449,7 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
     listed = home.hyg(here, "agents").stdout
     assert f"Claude Code  isn’t signed in. Run `{programs}/claude auth login` in Terminal" in listed
     assert "Codex  isn’t signed in. Run hyg agents sign-in codex.\n" in listed
-    assert "Antigravity  is not installed on this Mac. Install: curl " in listed
+    assert "Antigravity  isn’t installed on your Mac. Install: curl " in listed
     refused = home.hyg(here, "-a", "codex", "hello")
     assert refused.returncode == 1 and "hyg agents sign-in codex" in refused.stderr
 

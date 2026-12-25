@@ -23,7 +23,7 @@ READY = "Fits in memory"
 # On the disk and fits into this Mac, but only when other apps give memory back.
 READY_TIGHT = "Fits if you close other apps"
 # The weights and a short conversation need more than this Mac can ever give.
-TOO_LARGE = "Too large for this Mac’s memory"
+TOO_LARGE = "Too large for your Mac’s memory"
 # Files are missing: another app stopped downloading it, or a file was taken away.
 INCOMPLETE = "Download stopped, missing files"
 # macOS does not let Hypergravity read the folder it is in.
@@ -122,7 +122,7 @@ UNLOADED = "Unloaded"
 
 # A session or the list asks for a model that is not on this Mac any more.
 def not_found(name: str) -> str:
-    return f"{name} is no longer on this Mac. Choose another model."
+    return f"{name} is no longer on your Mac. Choose another model."
 
 
 # The files are there, but it can't be loaded: `line` is its line from above.
@@ -134,7 +134,7 @@ def not_usable(name: str, line: str) -> str:
 def does_not_fit(name: str, needed: float, limit: float) -> str:
     return (
         f"{name} needs {gb(needed)} GB of memory. "
-        f"This Mac gives models at most {gb(limit)} GB."
+        f"Your Mac gives models at most {gb(limit)} GB."
     )
 
 
@@ -290,11 +290,11 @@ def nothing_found(words: str) -> str:
 
 # Models were found, but none that runs on this Mac.
 def nothing_fits(words: str) -> str:
-    return f"None of the models for “{words}” can run on this Mac"
+    return f"All models for “{words}” are too large for your Mac"
 
 
 # This Mac has too little memory for any of the models we suggest.
-NOTHING_TO_SUGGEST = "Not enough memory on this Mac for suggested models"
+NOTHING_TO_SUGGEST = "Not enough memory on your Mac for suggested models"
 # What a suggested model is good at, one short sentence, 70 characters.
 SUGGESTED = {
     # The strongest at work on code that fits, but it takes its time.

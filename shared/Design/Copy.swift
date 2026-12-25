@@ -25,12 +25,11 @@ enum Copy {
         /// agent goes on without it. Longest: 10.
         static let refuse = "Deny"
 
-        // words: draft
         /// Where: on the Mac the tip of the button "Always here" beside `allow`, on the page with
         /// the whole command one quiet line below it, and VoiceOver on both. When: the agent asks
         /// to run a command. From then on exactly this command runs in this project without
         /// asking, and nothing else does. Longest: 70.
-        static let alwaysNote = "Always here allows exactly this command in this project from now on."
+        static let alwaysNote = "“Always here” allows only this exact command in this project."
 
         /// Where: a button. When: the agent asked a question and waits. On the iPhone it opens
         /// the page with the question, on the Mac it sends what was chosen or typed. Longest: 14.
