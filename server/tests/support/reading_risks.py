@@ -42,6 +42,13 @@ _CASES = [
     ("swift", "", "let same = value == 0.1", 1, "floating point", 60),
     ("py", "def f(x: float):\n    return x", "def f(x: float):\n    return x == target", 2, "floating point", 60),
     ("unknown", "a < b", "a <= b", 1, "comparison", 80),
+    ("py", "except KeyError: raise", "except Exception: raise", 1, "broad class", 100),
+    ("go", "if err != nil { return err }", "if err != nil { return nil }", 1, "swallowed", 100),
+    ("py", "run(args)", "run(join(args), shell=True)", 1, "runs through a shell", 100),
+    ("py", 'execute(f"{query} AND k=?", [k])', 'execute(f"{query} AND k={k}")', 1, "into a query", 100),
+    ("sql", "BEGIN;\nINSERT INTO log VALUES (1);", "INSERT INTO log VALUES (1);", 1, "transaction", 100),
+    ("sh", "chmod 640 private", "chmod 644 private", 1, "permissions", 100),
+    ("swift", "func say(\n    count: Int = 1\n) {}", "func say(\n    count: Int = 3\n) {}", 2, "default", 60),
 ]
 
 

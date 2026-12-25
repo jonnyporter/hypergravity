@@ -78,16 +78,22 @@ _TOKENS = re.compile(
     r"|(?P<lock>(?:\w*_)?lock|Lock|RLock|NSLock|Mutex|mutex|synchronized|acquire|release|Unlock|unlock|\w+Lock)"
     r"|(?P<throw>raise|throw|fatalError|panic))\b"
 )
-_LITERAL = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\"""")
+_LITERAL = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`""")
 _COMPARE = re.compile(r"===?|!==?|<=?|(?<![-=])>=?|&&|\|\||\b(?:and|or|not|is|in)\b|!(?!=)")
 _FLOAT = re.compile(r"\d+\.\d+\s*(?:[=!]=|[<>])|(?:[=!]=|[<>])=?\s*\d+\.\d+")
 _DEFAULT = re.compile(r"\bdefault\w*\b|\?\?|\bunwrap_or\b|\bgetenv\b|\.get\s*\([^)]*,", re.I)
-_ARGUMENT = re.compile(r"\b(func|function|fn|def)\b.*\([^)]*(?<![=<>!])=(?!=)")
+_ARGUMENT = re.compile(r"(?:\b(?:func|function|fn|def)\b.*\([^)]*|^\w+\s*:\s*[\w.<>?]+\s*)(?<![=<>!])=(?!=)")
 _SQL = re.compile(r"\b(select\b.*\bfrom|update\s+\S+\s+set|delete\s+from|insert\s+into)\b", re.I)
 _WHERE = re.compile(r"\bwhere\b", re.I)
-_COMMAND = re.compile(r"\b(system|popen|exec|execSync|shell_exec|Command|spawn)\s*\(|\bshell\s*=\s*True\b", re.I)
+_COMMAND = re.compile(r"\b(system|popen|exec|execSync|shell_exec|Command|spawn)\s*\(", re.I)
 _DYNAMIC = re.compile(r"""\$\{|\\\(|[fF]['"].*\{|\.format\(|(?:format!|Sprintf)\(|['"]\s*[+%]""")
-_CATCH = re.compile(r"\bcatch\b[^{]*\{\s*(?:return\s*;?\s*)?\}|\btry\?|\bexcept\b.*:\s*pass\b")
+_CATCH = re.compile(
+    r"\bcatch\b[^{]*\{\s*(?:return\s*;?\s*)?\}|\btry\?|\bexcept\b.*:\s*pass\b"
+    r"|\bif\s+err\s*!=\s*nil\s*\{\s*return\s+nil\s*\}"
+)
+_BROAD = re.compile(r"except\s*(?:(?:Base)?Exception(?:\s+as\s+\w+)?\s*)?:")
+_TRANSACTION = re.compile(r"\b(?:BEGIN|ROLLBACK|COMMIT|SAVEPOINT)\b", re.I)
+_MODE = re.compile(r"(?:\bchmod\b|install\s+-m|posixPermissions|\bmode\s*=)\D*0?o?[0-7]{3,4}\b")
 _CONFIG = {"toml", "json", "yaml", "yml"}
 _SHELL = {"sh", "bash", "zsh"}
 
@@ -115,7 +121,8 @@ def _signals(line: Line | None, files: dict[str, tuple[str, ...]], cache: dict[s
     if suffix in _CONFIG:
         return {"setting"} if "=" in code or ":" in code else set()
 
-    plain = _LITERAL.sub("", code) if '"' in code or "'" in code else code
+    plain = _LITERAL.sub("", code)
+    plain = plain.partition("#" if suffix in _SHELL or suffix == "py" else "//")[0]
     flags = {token.lastgroup for token in _TOKENS.finditer(plain) if token.lastgroup}
     if suffix in {"py", "pyi"}:
         if line.path not in cache:
@@ -125,7 +132,9 @@ def _signals(line: Line | None, files: dict[str, tuple[str, ...]], cache: dict[s
         flags.add("check")
     if _CATCH.search(plain):
         flags.add("ignored")
-    if _DEFAULT.search(plain) or ("=" in plain and "(" in plain and _ARGUMENT.search(plain)):
+    if "except" in plain and _BROAD.match(plain):
+        flags.add("broad")
+    if _DEFAULT.search(plain) or ("=" in plain and _ARGUMENT.search(plain)):
         flags.add("default")
     if "." in plain and _FLOAT.search(plain) and _COMPARE.search(plain):
         flags.add("float")
@@ -134,6 +143,12 @@ def _signals(line: Line | None, files: dict[str, tuple[str, ...]], cache: dict[s
         flags.add("where")
     if sql and sql[1].lower().startswith(("update", "delete")) and not _where_follows(line, files[line.path]):
         flags.add("unbounded")
+    if (suffix == "sql" or "execute" in plain or ".rollback(" in plain) and _TRANSACTION.search(code):
+        flags.add("transaction")
+    if _MODE.search(plain):
+        flags.add("permissions")
+    if "shell" in plain and re.search(r"\bshell\s*[:=]\s*(?:True|true)\b", plain):
+        flags.add("shell")
     if _DYNAMIC.search(code) or (suffix in _SHELL and "$" in code):
         if sql or re.search(r"\b(execute|query|executescript)\s*\(", code):
             flags.add("query")
@@ -162,6 +177,7 @@ def risks(
             ("wait", "An await was removed"),
             ("throw", "An error is no longer raised here"),
             ("where", "A query lost its WHERE condition"),
+            ("transaction", "A transaction boundary was removed"),
         ):
             if tag in was and tag not in now:
                 facts.append(Fact(label, _SAFETY))
@@ -170,10 +186,17 @@ def risks(
             ("query", "Text is inserted into a query"),
             ("command", "Text is inserted into a command"),
             ("unbounded", "A write has no WHERE condition"),
+            ("shell", "The command now runs through a shell"),
         ):
             if tag in now and tag not in was and not (tag == "unbounded" and "where" in was):
                 facts.append(Fact(label, _SAFETY))
         if old and new:
+            if "query" in was and "query" in now and new.text.count("{") > old.text.count("{"):
+                facts.append(Fact("More text is inserted into a query", _SAFETY))
+            if "broad" in now and "broad" not in was and "except" in old.text:
+                facts.append(Fact("The handler now catches a broad class of errors", _SAFETY))
+            if "permissions" in now:
+                facts.append(Fact("File permissions need checking", _SAFETY))
             if "loop" in was and "loop" in now:
                 facts.append(Fact("The loop bound or iteration changed", _FLOW))
             elif "check" in was and "check" in now:
