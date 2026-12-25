@@ -17,7 +17,9 @@ from hypergravity_server.config import GIB, ServerConfig
 from hypergravity_server.conversation import BEGINNING
 from hypergravity_server.db import Database
 from hypergravity_server.drafts import DraftFollower
-from hypergravity_server.localmodels import fit, sandbox, service, words
+from hypergravity_server.localmodels import fit, getting, sandbox, service, words
+from hypergravity_server.localmodels.downloads import NoRoom
+from hypergravity_server.localmodels.hub import HubError
 from hypergravity_server.localmodels.library import Library
 from hypergravity_server.localmodels.process import EngineError, LoadCancelled
 from hypergravity_server.localmodels.service import Installed, LocalModels
@@ -418,6 +420,23 @@ async def test_the_length_is_what_was_wished_or_what_fits(make: Make) -> None:
     assert not await models.is_model_loaded("two", 0)
 
 
+async def test_a_new_session_gets_a_model_that_is_there(make: Make) -> None:
+    models = make()
+    assert await models.default_model("two") == "two"
+    # The one from the settings is not on this Mac.
+    larger = models.library.get("one")
+    assert larger
+    larger.found.size *= 2
+    assert await models.default_model("gone") == "one"
+    await models.load_model("two", 8192)
+    assert await models.default_model("gone") == "two"
+    larger.found.uses_tools = False
+    await models.unload_all()
+    assert await models.default_model("gone") == "two"
+    models.library._entries.clear()
+    assert await models.default_model("gone") == "gone"
+
+
 async def test_what_does_not_fit_is_said_before_the_other_model_goes(make: Make) -> None:
     models = make()
     await models.load_model("one", 8192)
@@ -551,6 +570,46 @@ def test_the_routes_for_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
 
 # --- A tool call while it is written -----------------------------------------------------------
+
+
+def test_the_routes_for_getting_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    library = Library(tmp_path / "settings", home=tmp_path / "home", env={}, use_spotlight=False)
+    make_gguf(lm(tmp_path) / "maker/one/one.gguf", "qwen3")
+    models = LocalModels(library, Installed(llama=tmp_path), base_url="http://127.0.0.1:9")
+    config = ServerConfig(
+        token="t" * 32, port=18785, lm_studio_url="http://127.0.0.1:9", default_model="one",
+        default_workspace=str(tmp_path), server_id="s",
+    )
+    app = create_app(
+        config=config, db=Database(tmp_path / "s.db"), lmstudio=models, enable_mdns=False,
+        enable_wormhole=False,
+    )
+    went: list[Path] = []
+    monkeypatch.setattr(getting, "move_to_trash", lambda path: went.append(path) or True)
+    with TestClient(app, headers={"Authorization": f"Bearer {'t' * 32}"}) as client:
+        suggested = client.get("/api/models/suggested").json()["models"]
+        assert suggested == client.get("/api/models/search").json()["models"] and suggested
+        for problem, status in (
+            (NoRoom("full"), 507), (HubError("away", is_offline=True), 503), (HubError("no"), 409),
+        ):
+            async def refuse(repo: str, name: str | None = None, problem: Exception = problem) -> None:
+                raise problem
+
+            monkeypatch.setattr(models.getting, "get", refuse)
+            answer = client.post("/api/models/downloads", json={"repo": "maker/one"})
+            assert (answer.status_code, answer.json()["detail"]) == (status, str(problem))
+        for repo in ("one", "../one", "a/b/c", "a/", ""):
+            assert client.post("/api/models/downloads", json={"repo": repo}).status_code == 422
+        assert client.get("/api/models/downloads").json() == {"downloads": []}
+        assert client.post("/api/models/downloads/x", json={"do": "pause"}).status_code == 404
+        # The Trash: a question first, then it goes.
+        client.get("/api/models")
+        asked = client.post("/api/models/trash", json={"model_id": "one"})
+        assert asked.status_code == 409 and asked.json()["apps"] == ["LM Studio"]
+        assert asked.json()["question"] == asked.json()["detail"] and not went
+        assert client.post("/api/models/trash", json={"model_id": "one", "confirmed": True}).is_success
+        assert went == [lm(tmp_path) / "maker/one"]
+        assert client.post("/api/models/trash", json={"model_id": "gone"}).status_code == 404
 
 
 @pytest.mark.parametrize("size", [1, 3, 7, 1000])

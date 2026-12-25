@@ -6,6 +6,7 @@ import asyncio
 import ctypes
 import json
 import os
+import platform
 import secrets
 import shutil
 from collections.abc import AsyncIterator
@@ -27,6 +28,8 @@ from .process import (
     ProgressCallback,
 )
 
+# Between two of these it looks whether the answer is still wanted, and says how far it is.
+_LONGEST_STEP = 512
 _STATE = "cmd_child_to_router:state:"
 _GOODBYE = "cmd_router_to_child:exit\n"
 
@@ -73,7 +76,11 @@ class LlamaEngine(Engine):
         self, program: Path, found: Found, context_length: int, *, base: Path, spare: int = 0,
         helper: Helper | None = None,
     ) -> None:
+        """`spare` is the memory that nothing needs when the model reads as little as it can at
+        once and holds one conversation."""
         super().__init__(found, context_length, helper)
+        self._at_once = fit.at_once(found, context_length, spare)
+        spare -= fit.needed(found, context_length, self._at_once) - fit.needed(found, context_length)
         self._program = program
         self._key = secrets.token_urlsafe(32)
         self._client: httpx.AsyncClient | None = None
@@ -93,7 +100,8 @@ class LlamaEngine(Engine):
             env={
                 # Makes it report its progress on standard output and end with standard input.
                 "LLAMA_SERVER_ROUTER_PORT": "1",
-                # The weights stay locked in memory as long as the program runs: 115 days.
+                # The weights stay locked in memory as long as the program runs: 115 days. macOS 14
+                # does not know that yet, there `--load-mode` does it.
                 "GGML_METAL_RESIDENCY_KEEP_ALIVE_S": "10000000",
             },
         )
@@ -106,7 +114,9 @@ class LlamaEngine(Engine):
             *(["--mmproj", self.found.eyes] if self.found.eyes else ["--no-mmproj"]),
             "--host", str(own / "s.sock"), "--api-key-file", str(own / "key"),
             "--ctx-size", str(self.context_length),
+            "--batch-size", str(_LONGEST_STEP), "--ubatch-size", str(self._at_once),
             "--parallel", str(self._places), "--kv-unified",
+            *(["--load-mode", "mmap+mlock"] if platform.mac_ver()[0].startswith("14.") else []),
             "--n-gpu-layers", "999", "--fit", "off",
             "--jinja", "--no-ui", "--offline",
             "--cache-ram", "0",

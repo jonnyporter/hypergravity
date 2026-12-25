@@ -34,7 +34,7 @@ from .find import (
 
 _FILE = "models.json"
 # Raise it when `Found` changes, so that everything is read again.
-_FORM = 3
+_FORM = 4
 DEFAULTS: dict[str, Any] = {
     "context_length": 0,
     "idle_minutes": 15,

@@ -615,6 +615,13 @@ class LMStudioClient:
             stderr_b.decode("utf-8", errors="replace"),
         )
 
+    def tell_everyone(self, tell: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
+        """How to reach every open session. LM Studio has nothing to tell them all."""
+
+    async def default_model(self, wished: str) -> str:
+        """What a new session uses when nobody chose. `wished` is from the configuration."""
+        return wished
+
     async def is_online(self) -> bool:
         try:
             async with httpx.AsyncClient(timeout=2.5) as client:

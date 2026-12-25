@@ -70,6 +70,9 @@ class ModelInfo(BaseModel):
     owners: list[str] = Field(default_factory=list)
     publisher: str | None = None
     licence: str | None = None
+    # Its name on huggingface.co, where the rest of it can be fetched.
+    repo: str | None = None
+    download_id: str | None = None
 
 
 class PlanStep(BaseModel):

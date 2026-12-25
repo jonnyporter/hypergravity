@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -615,6 +616,83 @@ async def _spare_the_work(desk: Desk) -> None:
     busy = [s for s in await desk.sessions() if s["is_active"] and s["agent_id"] == "local"]
     if busy and not await desk.confirm(f"{one_line(busy[0]['title'], 60)} is still working with the model that is loaded. Go on?"):
         raise HygProblem("Nothing was changed.")
+
+
+async def get(desk: Desk) -> int:
+    """Fetches a model by its name, or shows what there is."""
+    wanted, screen = " ".join(desk.args.name), desk.screen
+    if "/" not in wanted:
+        screen.status("Looking on huggingface.co" if wanted else None)
+        try:
+            answer = await desk.mac.get("/api/models/search", params={"q": wanted}, limit=60)
+        finally:
+            screen.status(None)
+        if not answer["models"]:
+            raise HygProblem(answer["line"])
+        for model in answer["models"]:
+            says = [gigabytes(model["size_bytes"] / 1024**3), model["note"], model["room_line"]]
+            says += ["already here"] if model["have"] == "yes" else []
+            screen.tell(f"{model['display_name']}  {screen.dim(', '.join(s.rstrip('.') for s in says if s))}")
+            screen.tell(screen.dim(f"  hyg get {model['repo']}"))
+        return DONE
+    page = re.sub(r"^(https?://)?(huggingface\.co|hf\.co)/", "", wanted).split("/")
+    row = await desk.mac.post("/api/models/downloads", {"repo": "/".join(page[:2])}, limit=120)
+    return await _follow(desk, row["id"])
+
+
+async def _follow(desk: Desk, id: str) -> int:
+    """Shows a download until it is over. The helper goes on with it when this ends."""
+    screen = desk.screen
+    try:
+        while True:
+            rows = (await desk.mac.get("/api/models/downloads"))["downloads"]
+            row = next((r for r in rows if r["id"] == id), None)
+            if row is None or row["state"] in ("failed", "paused"):
+                raise HygProblem(row["line"] if row else "The download was cancelled.")
+            if row["state"] == "done":
+                screen.status(None)
+                screen.tell(f"{row['display_name']} is on this Mac.")
+                return DONE
+            screen.status(", ".join(s for s in (row["line"], row["left_line"]) if s))
+            await asyncio.sleep(0.5)
+    finally:
+        screen.status(None)
+
+
+async def downloads(desk: Desk) -> int:
+    """All downloads, or one of them paused, resumed or cancelled."""
+    rows = (await desk.mac.get("/api/models/downloads"))["downloads"]
+    do, *name = desk.args.do or [""]
+    if not do:
+        for row in rows:
+            desk.screen.tell(f"{row['display_name']}  {desk.screen.dim(row['line'])}")
+        if not rows:
+            desk.screen.tell("Nothing is being downloaded.")
+        return DONE
+    if do not in ("pause", "resume", "cancel"):
+        raise HygProblem("It is hyg downloads pause, resume or cancel, and the name of the model.")
+    rows = [r for r in rows if r["state"] != "done"]
+    row = find_model(rows, " ".join(name), "display_name") if name else rows[0] if len(rows) == 1 else None
+    if row is None:
+        raise HygProblem("No download has this name. All of them: hyg downloads")
+    row = await desk.mac.post(f"/api/models/downloads/{row['id']}", {"do": do}, limit=60)
+    desk.screen.tell(f"{row['display_name']}  {desk.screen.dim(row['line'])}")
+    return DONE
+
+
+async def trash(desk: Desk) -> int:
+    found = (await desk.mac.get("/api/models"))["models"]
+    named = " ".join(desk.args.name)
+    model = find_model(found, named, "display_name")
+    if model is None:
+        raise HygProblem(f"No model on this Mac is called {named!r}. All of them: hyg models")
+    size = gigabytes(model["size_bytes"] / 1024**3)
+    owners = "".join(f" {app} uses it too and will not find it any more." for app in model["owners"][:1])
+    if not await desk.confirm(f"Move {model['display_name']} to the Trash?{owners} It takes {size}."):
+        return FAILED
+    await desk.mac.post("/api/models/trash", {"model_id": model["id"], "confirmed": True}, limit=60)
+    desk.screen.tell(f"{model['display_name']} is in the Trash.")
+    return DONE
 
 
 async def unload(desk: Desk) -> int:

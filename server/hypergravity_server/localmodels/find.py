@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .families import HELPER, SEARCH, bits_of, other_job, params_of, quant_of
+from .families import BY_DISTANCE, HELPER, SEARCH, bits_of, other_job, params_of, quant_of
 from .gguf import NotGguf, read_header
 
 _SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
@@ -330,7 +330,10 @@ def _gguf_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
             fixed=_STATE_BYTES if state else 0,
         ))
     start, end, rounds = (_number(of(f"loop.{n}")) for n in ("start", "end", "count"))
-    return _shape_of(_with_loops(layers, start, end, rounds, shared), width)
+    shape = _shape_of(_with_loops(layers, start, end, rounds, shared), width)
+    if family in BY_DISTANCE:
+        shape["pairs"] = max((_number(at(heads, i)) for i in range(count)), default=0)
+    return shape
 
 
 def _with_loops(

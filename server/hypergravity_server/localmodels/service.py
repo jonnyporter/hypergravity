@@ -19,7 +19,7 @@ import shutil
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -41,7 +41,8 @@ from ..lmstudio import (
 )
 from ..model_memory import ModelMemory
 from ..models import ModelInfo
-from . import fit, words
+from . import families, fit, words
+from .getting import Getting
 from .keep import Kept
 from .library import Engines, Entry, Library
 from .listing import describe
@@ -94,6 +95,7 @@ class Installed:
         return Engines(
             llama="" if self.llama else "no_engine",
             mlx="needs_macos" if _macos() < 15 else "" if self.mlx else "no_engine",
+            mlx_families=families.mlx_families(self.mlx) if self.mlx else frozenset(),
         )
 
 
@@ -171,6 +173,7 @@ class LocalModels(LMStudioClient):
         super().__init__(base_url=base_url)
         self.library = library
         self.engines = engines
+        self.getting = Getting(library, library.engines, self.look)
         self._loaded: Loaded | None = None
         self._starting: Engine | None = None
         self._turns = Turns(self._patience)
@@ -192,6 +195,7 @@ class LocalModels(LMStudioClient):
     async def start(self) -> None:
         await asyncio.to_thread(self._tidy_up)
         self.look_in_the_background()
+        await self.getting.start()
         self._watching = asyncio.create_task(self._watch())
 
     async def close(self) -> None:
@@ -200,6 +204,7 @@ class LocalModels(LMStudioClient):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         await self._lm_studio_memory.close()
+        await self.getting.close()
         await self._end_engine()
 
     @property
@@ -288,11 +293,12 @@ class LocalModels(LMStudioClient):
 
         models = await asyncio.to_thread(read)
         self._add_what_happens(models)
+        self.getting.add_downloads(models)
         if not is_local_lm_studio_url(self.base_url):
             ours = {model.id for model in models}
             models += [m for m in await super().list_models() if m.id not in ours]
-        order = {"loaded": 0, "loading": 0, "ready": 1}
-        return sorted(models, key=lambda m: (order.get(m.state, 2), m.display_name.lower()))
+        order = {"loaded": 0, "loading": 0, "downloading": 1, "ready": 2}
+        return sorted(models, key=lambda m: (order.get(m.state, 3), m.display_name.lower()))
 
     def _add_what_happens(self, models: list[ModelInfo]) -> None:
         coming = self.library.get(str(self.loading["model_id"])) if self.loading else None
@@ -307,6 +313,17 @@ class LocalModels(LMStudioClient):
 
     async def is_online(self) -> bool:
         return self.engines.any or await super().is_online()
+
+    async def default_model(self, wished: str) -> str:
+        """What a new session uses when nobody chose. The one from the configuration may not be on
+        this Mac: then the loaded one, or the strongest that works well here."""
+        if await self._find(wished):
+            return wished
+        if self._loaded is not None:
+            return self._loaded.entry.id
+        ready = [m for m in await self.list_models() if m.state == "ready" and m.fit == "yes"]
+        able = [m for m in ready if m.uses_tools] or ready
+        return max(able, key=lambda m: m.size_bytes).id if able else wished
 
     # --- What is loaded ---
 
@@ -758,6 +775,22 @@ class LocalModels(LMStudioClient):
     def hint(self, conversation: str, path: str, text: str) -> None:
         if self._loaded is not None and self._loaded.session == conversation:
             self._loaded.engine.hint(conversation, path, text)
+
+    def tell_everyone(self, tell: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
+        async def changed(download: dict[str, Any]) -> None:
+            await tell({"type": "download_updated", "download": download})
+
+        self.getting.downloads.tell = changed
+
+    async def trash(self, name: str, *, confirmed: bool) -> None:
+        """Moves a model to the Trash, but never the one that is loaded."""
+        async with self._exclusive_model_op():
+            entry = await self._find(name)
+            if entry is None:
+                raise FileNotFoundError(words.not_found(name))
+            if self._loaded is not None and self._loaded.entry.id == entry.id:
+                raise PermissionError(words.TRASH_IN_USE)
+            await self.getting.trash(entry, confirmed=confirmed)
 
     async def forget(self, conversation: str) -> None:
         """Its session was deleted."""

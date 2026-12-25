@@ -371,6 +371,11 @@ class SessionBroadcaster:
         # Yield once so healthy local subscribers can flush promptly in FIFO order.
         await asyncio.sleep(0)
 
+    async def broadcast_all(self, event: dict[str, Any]) -> None:
+        """What concerns every open session, for example a model that is being fetched."""
+        for session_id in list(self._subscribers):
+            await self.broadcast(session_id, event)
+
     def close_all(self) -> None:
         for subs in list(self._subscribers.values()):
             for sub in list(subs.values()):

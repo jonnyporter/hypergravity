@@ -28,6 +28,10 @@ LLAMA_FAMILIES = frozenset(
     """.split()
 )
 
+# Families where the place of a word is told by how far it is from each other one. llama.cpp has no
+# short way for that on Apple's chips, so it needs working memory for each pair of words.
+BY_DISTANCE = frozenset({"inkling2", "inkling2_loop"})
+
 # Names for one family that the MLX libraries map to another one.
 _MLX_ALSO = {
     "mistral": "llama", "kimi_k2": "deepseek_v3", "minimax_m2": "minimax", "xverse": "llama",

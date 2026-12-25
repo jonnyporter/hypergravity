@@ -29,6 +29,11 @@ PLENTY = 65536
 _WORK = {"mlx": 1400 * MIB, "gguf": 1000 * MIB}
 # What is read at once. A sliding window is this much longer while a text is read.
 _AT_ONCE = {"mlx": 2048, "gguf": 512}
+# Some families need this many bytes for each pair of a word that is read and a word it looks at,
+# for each head. Measured with llama.cpp: 9.8 GB for 512 at once in a conversation of 65,536. Reading
+# fewer at once takes less room and more time: 298 tokens a second instead of 339, and 244 for 128.
+_PER_PAIR = 13
+_FEWER_AT_ONCE = (512, 256, 128)
 # Kept for macOS and the files it holds ready.
 _RESERVE = int(1.5 * GIB)
 
@@ -90,14 +95,32 @@ def _another(found: Found) -> int:
     return copy_bytes(found) * (1 + copies(found, 2))
 
 
-def needed(found: Found, tokens: int) -> int:
+def _work_bytes(found: Found, tokens: int, at_once: int) -> int:
+    pairs = int(found.shape.get("pairs") or 0) * at_once * tokens
+    return _WORK.get(found.form, 0) + pairs * _PER_PAIR
+
+
+def at_once(found: Found, tokens: int, spare: int) -> int:
+    """How many tokens the engine reads in one go: as many as there is memory for, when `spare` is
+    what is left with the fewest. A second conversation comes first."""
+    if not found.shape.get("pairs"):
+        return _AT_ONCE.get(found.form, 512)
+    least = _work_bytes(found, tokens, _FEWER_AT_ONCE[-1])
+    left = spare - _another(found)
+    return next(
+        (many for many in _FEWER_AT_ONCE if _work_bytes(found, tokens, many) - least <= left),
+        _FEWER_AT_ONCE[-1],
+    )
+
+
+def needed(found: Found, tokens: int, at_once: int = _FEWER_AT_ONCE[-1]) -> int:
     try:
         eyes = os.path.getsize(found.eyes) if found.eyes else 0
     except OSError:
         eyes = 0
     return (
         found.size + eyes + conversation_bytes(found, tokens)
-        + copies(found) * copy_bytes(found) + _WORK.get(found.form, 0)
+        + copies(found) * copy_bytes(found) + _work_bytes(found, tokens, at_once)
     )
 
 
@@ -168,7 +191,7 @@ def graphics_limit() -> int:
             _limit = 0
         if not total // 4 <= _limit <= total:
             # macOS gives two thirds on small Macs and three quarters on large ones.
-            _limit = int(total * (0.66 if total <= 36 * GIB else 0.75))
+            _limit = int(total * (0.66 if total < 36 * GIB else 0.75))
     return _limit
 
 
@@ -189,6 +212,12 @@ def is_memory_critical() -> bool:
         b"kern.memorystatus_vm_pressure_level", ctypes.byref(level), ctypes.byref(size), None, 0
     )
     return asked == 0 and level.value >= 4
+
+
+def room_usual() -> Room:
+    """What a model has on this Mac when only a few apps are open. For choosing one to fetch."""
+    limit = graphics_limit()
+    return Room(limit=limit, free=limit * 9 // 10)
 
 
 def room_now(given_back: int = 0) -> Room:

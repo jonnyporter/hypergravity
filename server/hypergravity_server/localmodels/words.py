@@ -195,6 +195,8 @@ def ask_trash_shared(app: str) -> str:
 
 
 TRASH_IN_USE = "This model is loaded. Unload it first."
+# Ollama keeps a list of its models, and would miss the files.
+TRASH_IN_OLLAMA = "This model belongs to Ollama. Remove it there."
 TRASH_FAILED = "The model could not be moved to the Trash."
 
 
@@ -210,6 +212,22 @@ def nothing_found(words: str) -> str:
 def nothing_fits(words: str) -> str:
     return f"None of the models for “{words}” runs on this Mac"
 
+
+# This Mac has too little memory for any of the models we suggest.
+NOTHING_TO_SUGGEST = "This Mac has too little memory for the models we know well"
+# What a suggested model is good at, one short sentence, 70 characters.
+SUGGESTED = {
+    # The strongest at work on code that fits, but it takes its time.
+    "strong": "The most capable at work on code. Takes its time.",
+    # A mixture: only a small part of it works on each word, so it answers two to four times faster.
+    "fast": "Answers fast and works well on code.",
+    # Good at everything, also sees pictures.
+    "all_round": "Good at work and at conversation. Can read images.",
+    # Leaves most of the memory to other apps.
+    "small": "Takes little memory. For smaller tasks.",
+    # Runs on Macs with 8 GB.
+    "tiny": "Runs on any Mac. For questions and small changes.",
+}
 
 # huggingface.co can't be reached at all, or answers with an error.
 NO_INTERNET = "huggingface.co can’t be reached. Check the internet connection."
@@ -239,6 +257,8 @@ DOWNLOAD_PAUSED = "Download paused"  # Astra
 DOWNLOAD_OFFLINE = "Offline · Download will resume automatically"  # Astra
 DOWNLOAD_CHECKING = "Checking that the download is complete"  # Astra
 DOWNLOAD_DONE = "Download complete"  # Astra
+# Shows for a moment, until the row goes.
+DOWNLOAD_CANCELLED = "Download cancelled"
 
 
 def download_failed(reason: str) -> str:  # Astra
@@ -253,6 +273,9 @@ WHY_GATED = "The model asks for an account"
 WHY_DRIVE = "The drive is not connected"
 WHY_NOT_WRITABLE = "The folder can’t be written to"
 WHY_OTHER = "huggingface.co refused the download"
+
+# A download was asked for that is not there any more.
+DOWNLOAD_UNKNOWN = "This download is over."
 
 # The model asks for an account at huggingface.co and a yes to its terms. Astra.
 GATED = (

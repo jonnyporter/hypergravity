@@ -7,6 +7,7 @@ from pathlib import Path
 from ..lmstudio import is_abliterated
 from ..models import ModelInfo, ModelState
 from . import fit, words
+from .find import Found
 from .library import Entry
 
 _STATES: dict[str, ModelState] = {
@@ -53,4 +54,16 @@ def describe(entry: Entry, engine: str, room: fit.Room, *, loaded: bool = False)
         folder=str(Path(found.path).parent),
         owners=list(found.owners),
         publisher=found.publisher or None,
+        repo=_repo_of(found) if state == "incomplete" else None,
     )
+
+
+def _repo_of(found: Found) -> str | None:
+    """Its name on huggingface.co, from the folders that LM Studio and Hugging Face make."""
+    path = Path(found.path)
+    for part in path.parts:
+        if part.startswith("models--") and part.count("--") >= 2:
+            return part.removeprefix("models--").replace("--", "/", 1)
+    folder = path if found.form == "mlx" else path.parent
+    known = found.publisher and folder.parent.name == found.publisher
+    return f"{found.publisher}/{folder.name}" if known else None
