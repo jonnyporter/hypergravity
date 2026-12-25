@@ -13,7 +13,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from hypergravity_server.callers import FROM_AN_AGENT, UNKNOWN, Callers
+from hypergravity_server.callers import FROM_AN_AGENT, UNKNOWN, Callers, _Mac
 
 HERE = "127.0.0.1"
 CALL = "import socket, sys, time; s = socket.create_connection(('127.0.0.1', int(sys.argv[1]))); time.sleep(20)"
@@ -28,8 +28,8 @@ def server() -> Iterator[socket.socket]:
         yield listener
 
 
-def _callers(server: socket.socket) -> Callers:
-    callers = Callers.when_possible(server.getsockname()[1])
+def _callers(server: socket.socket, *, started_by_app: bool = False) -> Callers:
+    callers = Callers.when_possible(server.getsockname()[1], started_by_app=started_by_app)
     assert callers is not None, "macOS answers in another way now"
     return callers
 
@@ -54,21 +54,27 @@ async def test_what_the_helper_has_started_is_sent_away(server: socket.socket, c
     assert await _problem_with(server, *command, str(server.getsockname()[1])) == FROM_AN_AGENT
 
 
-async def test_what_has_left_its_parent_is_still_from_the_app(server: socket.socket) -> None:
-    callers, port = _callers(server), str(server.getsockname()[1])
+async def test_what_has_left_its_parent_is_still_from_the_app(
+    server: socket.socket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    port = str(server.getsockname()[1])
     subprocess.run([sys.executable, "-c", LEAVE, port, CALL.replace("sleep(20)", "sleep(2)")], check=True)
     there, (_, theirs) = await asyncio.to_thread(server.accept)
     with there:
-        # As if this process were a helper that the app has started.
-        callers._app, callers._has_seen_app = os.getppid(), True
-        assert await callers.problem(HERE, theirs) == FROM_AN_AGENT
-        # Started in Terminal the helper has its coalition in common with the person's own programs.
-        callers._app = None
-        assert await callers.problem(HERE, theirs) is None
+        # Started in Terminal, or by an app from there, the helper has its coalition in common with the
+        # person's own programs.
+        assert await _callers(server).problem(HERE, theirs) is None
+        assert await _callers(server, started_by_app=True).problem(HERE, theirs) is None
+        # As if this process were a helper of an app that macOS has started. It counts from the first moment on.
+        parent = _Mac.parent
+        monkeypatch.setattr(_Mac, "parent", lambda mac, pid: 1 if pid == os.getppid() else parent(mac, pid))
+        assert await _callers(server, started_by_app=True).problem(HERE, theirs) == FROM_AN_AGENT
+        assert await _callers(server).problem(HERE, theirs) is None
 
 
 async def test_the_app_itself_and_nobody_at_all(server: socket.socket) -> None:
-    callers = _callers(server)
+    assert await _callers(server).problem(HERE, 1) == UNKNOWN
+    callers = _callers(server, started_by_app=True)
     with socket.create_connection(server.getsockname()) as here:
         port = here.getsockname()[1]
         callers._app = os.getpid()
@@ -98,7 +104,7 @@ async def test_other_programs_of_the_person(server: socket.socket) -> None:
         "import asyncio, socket, subprocess, sys\n"
         "from hypergravity_server.callers import Callers\n"
         "server = socket.create_server(('127.0.0.1', 0)); port = server.getsockname()[1]\n"
-        "callers = Callers.when_possible(port); print(port, flush=True)\n"
+        "callers = Callers.when_possible(port, started_by_app=False); print(port, flush=True)\n"
         "first = server.accept(); print(asyncio.run(callers.problem(*first[1])), flush=True)\n"
         f"child = subprocess.Popen([sys.executable, '-c', {CALL!r}, str(port)])\n"
         "second = server.accept(); print(asyncio.run(callers.problem(*second[1])), flush=True); child.kill()\n"

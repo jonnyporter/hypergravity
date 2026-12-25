@@ -175,7 +175,9 @@ def _serve(
         print(f"Stopped {ended} {'command' if ended == 1 else 'commands'} left over from a crash.", flush=True)
 
     allow_many_connections()
-    app = create_app(config=cfg, network=network, callers=Callers.when_possible(cfg.port))
+    app = create_app(
+        config=cfg, network=network, callers=Callers.when_possible(cfg.port, started_by_app=args.app_owned)
+    )
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
     server = uvicorn.Server(
         uvicorn.Config(

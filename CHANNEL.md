@@ -118,9 +118,10 @@ helper has started, and everything that was started from there, also what has le
 
 This stops an agent that tries what is near. It does not stop a program that is made to get around it:
 
-- It can let somebody else start its work, for example Terminal (`open x.command`), launchd or Docker.
+- It can let somebody else work for it: Terminal (`open x.command`), launchd, Docker, or a proxy that runs already.
 - When the helper was started in Terminal and not by the app, a program that has left its parent (a double `fork`) looks like
-  one of the person, since macOS keeps both together with Terminal.
+  one of the person, since macOS keeps both together with Terminal. So does one that has stayed behind from an earlier
+  start of the app.
 - It can read and change the database, the settings file and the app's own Python files, and it can end the helper and take
   its port. A phone that was written into the settings file by hand is let in after the next start. The list shows it.
 - An agent that the person has started elsewhere, such as in Terminal, is a program of the person.
