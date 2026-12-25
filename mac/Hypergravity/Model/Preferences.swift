@@ -1,0 +1,95 @@
+import AppKit
+import Observation
+
+/// What the person chose for this app on this Mac. Nothing here concerns the phone.
+@MainActor
+@Observable
+final class Preferences {
+    var keepsAwake: Bool { didSet { store(keepsAwake, "KeepAwake") } }
+    var tellsWaiting: Bool { didSet { store(tellsWaiting, "NotifyWaiting") } }
+    var tellsDone: Bool { didSet { store(tellsDone, "NotifyDone") } }
+    var showsMenuBarItem: Bool { didSet { store(showsMenuBarItem, "MenuBarItem") } }
+    var hasQuickQuestion: Bool { didSet { store(hasQuickQuestion, "QuickQuestion") } }
+    var quickQuestionKey: KeyChoice { didSet { storeKey() } }
+
+    /// The choices of the last new session, for the next one.
+    private(set) var lastFolder: String? { didSet { defaults.set(lastFolder, forKey: "LastFolder") } }
+    private(set) var recentFolders: [String] { didSet { defaults.set(recentFolders, forKey: "RecentFolders") } }
+    var lastMode: AgentMode { didSet { defaults.set(lastMode.rawValue, forKey: "LastMode") } }
+
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
+        keepsAwake = flag("KeepAwake", true)
+        tellsWaiting = flag("NotifyWaiting", true)
+        tellsDone = flag("NotifyDone", true)
+        showsMenuBarItem = flag("MenuBarItem", true)
+        hasQuickQuestion = flag("QuickQuestion", false)
+        quickQuestionKey = defaults.data(forKey: "QuickQuestionKey")
+            .flatMap { try? JSONDecoder().decode(KeyChoice.self, from: $0) } ?? .original
+        lastFolder = defaults.string(forKey: "LastFolder")
+        recentFolders = defaults.stringArray(forKey: "RecentFolders") ?? []
+        // Auto is never carried over by itself.
+        let mode = defaults.string(forKey: "LastMode").flatMap(AgentMode.init) ?? .agent
+        lastMode = mode == .auto ? .agent : mode
+    }
+
+    func used(folder: String) {
+        lastFolder = folder
+        recentFolders = Array(([folder] + recentFolders.filter { $0 != folder }).prefix(8))
+    }
+
+    private func store(_ value: Bool, _ key: String) { defaults.set(value, forKey: key) }
+
+    private func storeKey() {
+        defaults.set(try? JSONEncoder().encode(quickQuestionKey), forKey: "QuickQuestionKey")
+    }
+}
+
+/// A key with its modifiers, as pressed.
+struct KeyChoice: Codable, Equatable, Sendable {
+    var code: UInt16
+    /// `NSEvent.ModifierFlags`, only the four that count.
+    var modifiers: UInt
+    /// What the key prints, for showing it.
+    var character: String
+
+    /// Option and Space.
+    static let original = KeyChoice(code: 49, modifiers: NSEvent.ModifierFlags.option.rawValue, character: " ")
+
+    var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
+
+    init(code: UInt16, modifiers: UInt, character: String) {
+        self.code = code
+        self.modifiers = modifiers
+        self.character = character
+    }
+
+    /// `nil` for a key without Command, Option or Control, which would get in the way of typing.
+    init?(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard !flags.isDisjoint(with: [.command, .option, .control]) else { return nil }
+        self.init(code: event.keyCode, modifiers: flags.rawValue, character: event.charactersIgnoringModifiers ?? "")
+    }
+
+    var text: String {
+        var text = ""
+        if flags.contains(.control) { text += "⌃" }
+        if flags.contains(.option) { text += "⌥" }
+        if flags.contains(.shift) { text += "⇧" }
+        if flags.contains(.command) { text += "⌘" }
+        switch code {
+        case 49: return text + "Space"
+        case 36: return text + "Return"
+        case 48: return text + "Tab"
+        case 53: return text + "Esc"
+        case 123: return text + "←"
+        case 124: return text + "→"
+        case 125: return text + "↓"
+        case 126: return text + "↑"
+        default: return text + character.uppercased()
+        }
+    }
+}
