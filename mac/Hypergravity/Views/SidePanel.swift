@@ -174,7 +174,7 @@ struct ChangesPage: View {
                             isOpen: open == file.path,
                             isSplit: isSplit && width >= Self.splitWidth,
                             onToggle: { open = open == file.path ? nil : file.path },
-                            onWhole: { window.openFile(file.path) }
+                            onWhole: { window.door.open(FileSpot(path: file.path, line: FileDiff.cached(file.diff).firstLine), FileDoor.isAlone) }
                         )
                     }
                     if !changes.files.isEmpty { Rule() }
@@ -314,7 +314,7 @@ private struct ChangedFile: View {
                         .padding(.bottom, 12)
                 } else {
                     Group {
-                        if isSplit, !diff.isNewFile { SplitDiffLines(places: diff.places) } else { DiffLines(places: diff.places) }
+                        if isSplit, !diff.isNewFile { SplitDiffLines(places: diff.places, language: .of(path: file.path)) } else { DiffLines(places: diff.places, language: .of(path: file.path)) }
                     }
                     .padding(.vertical, 8)
                     .background(HG.code)
@@ -333,9 +333,9 @@ private struct ChangedFile: View {
     private func actions(_ diff: FileDiff) -> some View {
         let path = (folder as NSString).appendingPathComponent(file.path)
         if !isDeleted {
-            Button("Open") { Outside.openInEditor(path) }
+            Button("Open", action: onWhole)
+            Button(Copy.Files.openOutside) { Outside.openInEditor(path) }
             Button("Show in Finder") { Outside.showInFinder(path) }
-            Button("Show full file", action: onWhole)
         }
         if !diff.isEmpty { Button("Copy changes") { Clipboard.copy(file.diff) } }
     }

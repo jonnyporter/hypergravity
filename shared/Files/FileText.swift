@@ -41,6 +41,8 @@ final class FileText: NSObject, NSTextStorageDelegate {
 
     /// The person changed something: typed, pasted, took back.
     var onEdit: () -> Void = {}
+    /// Somebody wants to go to a line and is to say which.
+    var onGoToLine: () -> Void = {}
 
     private enum Writer { case person, others, history }
     private var writer = Writer.person
@@ -474,9 +476,24 @@ extension FileText {
         return String(repeating: " ", count: indent.spaces - column % indent.spaces)
     }
 
+    /// The longest line, as far as anybody wants to see it.
+    func columns(most: Int) -> Int {
+        var longest = 0
+        for line in 0..<lines.count where longest < most { longest = max(longest, lines.range(of: line).length) }
+        return min(longest, most)
+    }
+
     /// The letters that somebody wants to see: some of a line, or all of it without its indent.
     func range(of target: FileTarget) -> NSRange {
+        if target.line == nil, let word = target.word {
+            let found = letters.range(of: word)
+            if found.length > 0 { return found }
+        }
         let line = lines.range(of: min(max((target.line ?? 1) - 1, 0), lines.count - 1))
+        if let word = target.word {
+            let found = letters.range(of: word, range: line)
+            if found.length > 0 { return found }
+        }
         if target.length > 0 || target.column > 1 {
             let start = min(max(target.column - 1, 0), line.length)
             return NSRange(location: line.location + start, length: min(target.length, line.length - start))

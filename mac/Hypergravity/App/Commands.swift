@@ -12,6 +12,10 @@ extension Desk {
     func can(_ command: AppCommand) -> Bool {
         guard current?.ask == nil else { return false }
         switch command {
+        // While something is looked for, Return belongs to what was found.
+        case .send, .steerNow, .stop, .approve, .reject where current?.finding != nil: return false
+        case .findFile, .findWords: return session != nil && app.files != nil
+        case .goToLine, .save: return command.action.map { NSApplication.shared.target(forAction: $0) != nil } ?? false
         case .newSession, .openFolder, .search, .thisMac, .pair, .keyboard: return true
         case .nextWaiting: return !app.groups.waiting.isEmpty
         case .sidebar: return current?.isSingle == false
@@ -64,6 +68,9 @@ extension Desk {
         case .delete: if let session { current?.ask = .delete(session.id) }
         case .showInFinder: if let session { Outside.showInFinder(session.workspacePath) }
         case .openTerminal: if let session { Outside.openTerminal(in: session.workspacePath) }
+        case .findFile: find(.files)
+        case .findWords: find(.words)
+        case .goToLine, .save: if let action = command.action { NSApplication.shared.sendAction(action, to: nil, from: nil) }
         case .copyDiff:
             if let files = conversation?.changes?.files { Clipboard.copy(files.map(\.diff).joined(separator: "\n")) }
         case .stop:
@@ -73,6 +80,12 @@ extension Desk {
         case .approve: answer(.approve)
         case .reject: answer(.reject)
         }
+    }
+
+    private func find(_ what: WindowModel.Finding) {
+        guard let current else { return }
+        current.isSearching = false
+        current.finding = current.finding == what ? nil : what
     }
 
     /// Something that is not on screen yet is shown first and answered by the next press.
@@ -86,6 +99,17 @@ extension Desk {
     func show(number: Int) {
         let all = app.groups.all
         if all.indices.contains(number - 1) { show(all[number - 1].id) }
+    }
+}
+
+private extension AppCommand {
+    /// These belong to the text in which the cursor stands, in whatever window that is.
+    var action: Selector? {
+        switch self {
+        case .save: return #selector(CodeTextView.saveDocument(_:))
+        case .goToLine: return #selector(CodeTextView.goToLine(_:))
+        default: return nil
+        }
     }
 }
 

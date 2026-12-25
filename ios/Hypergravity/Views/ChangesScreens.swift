@@ -196,7 +196,7 @@ private struct OpenFile: View {
         VStack(alignment: .leading, spacing: 0) {
             if let place {
                 let isCut = !showsAll && place.lines.count > limit + 4
-                DiffLines(places: [place], limit: isCut ? limit : nil)
+                DiffLines(places: [place], limit: isCut ? limit : nil, language: .of(path: file.path))
                     .id("\(index) \(showsAll)")
                     .padding(.top, 2)
                     .padding(.bottom, isCut ? 0 : 14)

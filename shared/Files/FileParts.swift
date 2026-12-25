@@ -238,12 +238,19 @@ final class FolderTree {
     /// Reads all open folders again.
     func load() async {
         do {
-            for folder in [""] + open.sorted() { entries[folder] = try await service.folder(FileKey(place: place, path: folder)) }
+            entries[""] = try await service.folder(FileKey(place: place, path: ""))
             problem = nil
         } catch {
             guard !error.isCancellation else { return }
-            // A folder that was open can be gone. The top one can't.
-            if entries[""] == nil { problem = error.localizedDescription } else { open = open.filter { entries[$0] != nil } }
+            if entries[""] == nil { problem = error.localizedDescription }
+        }
+        for folder in open.sorted() {
+            do {
+                entries[folder] = try await service.folder(FileKey(place: place, path: folder))
+            } catch where (error as? APIError)?.statusCode == 404 {
+                // It is gone, or has another name now.
+                open.remove(folder)
+            } catch {}
         }
         isLoaded = true
         show()

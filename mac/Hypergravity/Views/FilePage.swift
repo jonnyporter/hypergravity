@@ -32,9 +32,13 @@ struct FilePage: View {
     /// Leads to the list. A window of its own has none.
     var onBack: (() -> Void)?
 
+    /// So many letters of a line are in sight where the window has the room.
+    private static let columns = 100
+
     var body: some View {
         VStack(spacing: 0) {
             FileHead(work: work, folder: folder, onBack: onBack)
+            if work.asksForLine, let text = work.text { LineField(work: work, count: text.lines.count) }
             FileNotices(work: work, onClose: onBack)
             FileText.Page(work: work, folder: folder, palette: ColorStore.shared.palette)
         }
@@ -45,13 +49,84 @@ struct FilePage: View {
                 window?.target = nil
             }
         }
-        .onDisappear { files.hide(work) }
+        .onDisappear {
+            files.hide(work)
+            work.asksForLine = false
+            window?.wantedWidth = nil
+        }
+        .onChange(of: work.text == nil, initial: true) { _, isNone in
+            guard !isNone, let text = work.text, let window, !window.hasChosenWidth else { return }
+            // Beside the letters there are the numbers, the marks and the bar for scrolling.
+            window.wantedWidth = CGFloat(text.look.wraps ? 84 : text.columns(most: Self.columns)) * text.look.advance + 90
+        }
         .onChange(of: window?.target) { _, target in
             guard let target else { return }
             work.target = target
             window?.target = nil
         }
         .onChange(of: work.key.path) { _, path in if window?.file != nil { window?.file = path } }
+    }
+}
+
+/// A file in a window of its own.
+struct FileWindow: View {
+    let work: FileWork
+    let files: OpenFiles
+    let folder: String
+
+    private final class Holder { weak var window: NSWindow? }
+    @State private var holder = Holder()
+
+    var body: some View {
+        FilePage(work: work, files: files, folder: folder)
+            .frame(minWidth: 420, maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
+            .ignoresSafeArea()
+            .windowLife { [holder] in holder.window = $0 }
+            .macLook()
+            .opensFiles(nil)
+            // The menu of windows says it too.
+            .onChange(of: work.key.name) { _, name in holder.window?.title = name }
+    }
+}
+
+/// Asks for the number of a line and goes there.
+private struct LineField: View {
+    let work: FileWork
+    let count: Int
+
+    @State private var number = ""
+    @FocusState private var isTyping: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(Copy.Files.goToLine).type(.macRow).foregroundStyle(HG.muted)
+            TextField("", text: $number, prompt: Text(verbatim: "1–\(count)").foregroundStyle(HG.dim))
+                .textFieldStyle(.plain)
+                .type(.macMono)
+                .foregroundStyle(HG.ink)
+                .focused($isTyping)
+                .accessibilityLabel(Copy.Files.goToLine)
+                .onSubmit(go)
+                .onExitCommand(perform: close)
+        }
+        .padding(.horizontal, 20)
+        .frame(height: 44)
+        .overlay(alignment: .bottom) { Rule() }
+        .onAppear { isTyping = true }
+        .onChange(of: isTyping) { was, isOn in if was, !isOn { work.asksForLine = false } }
+    }
+
+    private func go() {
+        // "120:4" is written by many tools.
+        guard let line = number.split(whereSeparator: { !$0.isNumber }).first.flatMap({ Int($0) }) else { return close() }
+        work.target = FileTarget(line: min(max(line, 1), count))
+        work.asksForLine = false
+    }
+
+    /// Back to where the cursor was.
+    private func close() {
+        work.asksForLine = false
+        work.target = FileTarget()
     }
 }
 
@@ -82,11 +157,19 @@ private struct FileHead: View {
                     Button(Copy.Files.save) { work.save(isAsked: true) }.buttonStyle(.macPill(height: 26))
                 }
             }
-            MoreMenu { FileActions(path: (folder as NSString).appendingPathComponent(work.key.path)) }
+            MoreMenu {
+                if onBack != nil {
+                    Button(Copy.Files.ownWindow) { Desk.shared.openFile(work.key) }
+                    Divider()
+                }
+                FileActions(path: (folder as NSString).appendingPathComponent(work.key.path))
+            }
         }
-        .padding(.leading, onBack == nil ? 20 : 10)
+        // A window of its own has its three buttons here.
+        .padding(.leading, onBack == nil ? 84 : 10)
         .padding(.trailing, 12)
         .frame(height: 54)
+        .background { if onBack == nil { WindowDragArea() } }
         .overlay(alignment: .bottom) { Rule() }
     }
 
@@ -157,6 +240,8 @@ extension FileText {
                         file: text, look: CodeLook.of(work.key.path, palette), isEditable: work.canType, label: Copy.Files.textOf(work.key.name),
                         place: work.place, target: work.target
                     ) { work.save() } onClose: { work.place = $0 }
+                } else if work.file?.kind == .picture {
+                    Picture(path: (folder as NSString).appendingPathComponent(work.key.path))
                 } else {
                     let path = (folder as NSString).appendingPathComponent(work.key.path)
                     Words(text: work.file?.kind == .large ? Copy.Files.tooLarge : Copy.Files.noText) {
@@ -182,6 +267,35 @@ extension FileText {
                     try? await Task.sleep(for: .milliseconds(400))
                     isLate = true
                 }
+        }
+    }
+
+    /// A picture in its own size, or as large as there is room.
+    private struct Picture: View {
+        let path: String
+        @State private var picture: NSImage?
+        @State private var isRead = false
+
+        var body: some View {
+            Group {
+                if let picture {
+                    VStack(spacing: 12) {
+                        Image(nsImage: picture).resizable().scaledToFit().frame(maxWidth: picture.size.width, maxHeight: picture.size.height)
+                        Text(Copy.Files.size(picture.representations.first.map { ($0.pixelsWide, $0.pixelsHigh) } ?? (0, 0))).type(.macNote).foregroundStyle(HG.muted)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .padding(20)
+                } else if isRead {
+                    Words(text: Copy.Files.noPicture) { Button(Copy.Files.openOutside) { Outside.openInEditor(path) } }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(HG.code)
+            .task {
+                let path = path
+                picture = await Task.detached { NSImage(contentsOfFile: path) }.value
+                isRead = true
+            }
         }
     }
 

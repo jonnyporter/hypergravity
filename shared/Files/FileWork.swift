@@ -48,6 +48,8 @@ final class FileWork: Identifiable {
     @ObservationIgnored var place: ReadingPlace?
     /// A line to go to as soon as there is a page.
     var target: FileTarget?
+    /// The page asks for the number of a line.
+    var asksForLine = false
 
     nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
 
@@ -56,6 +58,8 @@ final class FileWork: Identifiable {
     @ObservationIgnored private let look: () -> CodeLook
     /// Told after a new version is known, so that the helper hears what is on the screen.
     @ObservationIgnored var onVersion: () -> Void = {}
+    /// Told after lines were put back or let go.
+    @ObservationIgnored var onDropped: () -> Void = {}
 
     /// The last text that both this page and the disk had, and its version.
     @ObservationIgnored private var base = ""
@@ -134,6 +138,10 @@ final class FileWork: Identifiable {
             }
         } catch {
             if text == nil {
+                if (error as? APIError)?.statusCode == 404, let path = await whatFits() {
+                    key = FileKey(place: key.place, path: path)
+                    return await openNow()
+                }
                 phase = .failed(error.localizedDescription)
             } else if (error as? APIError)?.statusCode == 404 {
                 question = .gone
@@ -150,6 +158,15 @@ final class FileWork: Identifiable {
         }
     }
 
+    /// An answer or a test names a file by a part of its path, or from the top of the disk. Where
+    /// only one file fits it is that one.
+    private func whatFits() async -> String? {
+        let path = key.path, name = (path as NSString).lastPathComponent
+        guard let found = try? await service.names(name, in: key.place, limit: 50).items.map(\.path) else { return nil }
+        let ends = found.filter { $0 != path && $0.hasSuffix("/" + path) }
+        return ends.count == 1 ? ends[0] : found.filter { path.hasSuffix("/" + $0) }.max { $0.count < $1.count }
+    }
+
     /// Soon at first, later every half minute.
     private func pause(after failures: Int) -> Duration { pause * min(1 << min(failures, 5), 20) }
 
@@ -163,6 +180,7 @@ final class FileWork: Identifiable {
         let text = FileText(new, language: .of(path: key.path), look: look())
         text.setMarks(opened.marks)
         text.onEdit = { [weak self] in self?.typed() }
+        text.onGoToLine = { [weak self] in self?.asksForLine = true }
         (base, version) = (new, opened.version)
         (file, self.text, phase) = (Self.withoutText(opened), text, .open)
         onVersion()
@@ -447,6 +465,7 @@ final class FileWork: Identifiable {
                 switch try await service.putBack(lines, key) {
                 case .back:
                     dropped.removeAll { $0.id == lines.id }
+                    onDropped()
                     await openNow()
                 case .clash(let mine, let base, let theirs, let version, let who):
                     text.replaceAll(with: Lines.split(mine))
@@ -465,7 +484,10 @@ final class FileWork: Identifiable {
     func letGo(_ lines: DroppedLines) {
         dropped.removeAll { $0.id == lines.id }
         let (service, key) = (service, key)
-        Task { try? await service.letGo(lines, key) }
+        Task { [weak self] in
+            try? await service.letGo(lines, key)
+            self?.onDropped()
+        }
     }
 }
 
@@ -479,6 +501,8 @@ struct ReadingPlace: Equatable, Sendable {
 /// count from 1. Without a line it goes on where one was the last time.
 struct FileTarget: Equatable, Sendable {
     var line: Int?
+    /// Looked for where nobody knows the line.
+    var word: String?
     var column = 1
     var length = 0
     /// Going to the same place twice is two things.
@@ -600,6 +624,7 @@ final class OpenFiles {
         }
         let work = FileWork(key, asText: asText, service: service, drafts: drafts, pause: pause) { [look] in look(key) }
         work.onVersion = { [weak self] in self?.tellWatched() }
+        work.onDropped = { [weak self] in self?.lookForDropped(in: key.place) }
         works.append(work)
         return work
     }
@@ -611,7 +636,7 @@ final class OpenFiles {
         listen()
         work.open()
         tellWatched()
-        loadDropped([work.key.place])
+        lookForDropped(in: work.key.place)
     }
 
     func hide(_ work: FileWork) {
@@ -641,26 +666,30 @@ final class OpenFiles {
             for await news in await service.news() {
                 guard let self else { return }
                 switch news {
-                case .about(let key, let news): for work in works where work.key == key { work.hear(news) }
+                case .about(let key, let news):
+                    for work in works where work.key == key { work.hear(news) }
+                    if case .dropped = news { lookForDropped(in: key.place) }
                 case .connected: connected()
                 }
             }
         }
     }
 
-    /// Lines that somebody took out while no page showed the file.
-    private func loadDropped(_ places: Set<FilePlace>) {
-        for place in places {
-            Task { [weak self, service] in
-                guard let all = try? await service.dropped(in: place), let self else { return }
-                for lines in all { for work in works where work.key.place == place && work.key.path == lines.path { work.hear(.dropped(lines)) } }
-            }
+    /// Lines that somebody took out after a person had typed them, also in files that are closed.
+    private(set) var dropped: [FilePlace: [DroppedLines]] = [:]
+
+    /// When a run has ended, and when a page or a list opens.
+    func lookForDropped(in place: FilePlace) {
+        Task { [weak self, service] in
+            guard let all = try? await service.dropped(in: place), let self else { return }
+            if dropped[place] ?? [] != all { dropped[place] = all }
+            for lines in all { for work in works where work.key.place == place && work.key.path == lines.path { work.hear(.dropped(lines)) } }
         }
     }
 
     /// The connection was away: ask again how each open file stands, and try what is not saved.
     func connected() {
-        loadDropped(Set(works.filter { shown[$0.id] != nil }.map(\.key.place)))
+        for place in Set(works.filter { shown[$0.id] != nil }.map(\.key.place)).union(dropped.keys) { lookForDropped(in: place) }
         for work in works where shown[work.id] != nil { work.open() }
         for work in works where work.hasUnsaved { work.retry() }
     }

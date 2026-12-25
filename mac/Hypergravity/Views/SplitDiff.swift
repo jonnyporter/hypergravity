@@ -6,6 +6,7 @@ import SwiftUI
 /// sideways on its own.
 struct SplitDiffLines: View {
     let places: [DiffPlace]
+    var language: CodeLanguage?
 
     @ScaledMetric(relativeTo: .footnote) private var pitch: CGFloat = 21
     @ScaledMetric(relativeTo: .footnote) private var numberWidth: CGFloat = 42
@@ -61,7 +62,8 @@ struct SplitDiffLines: View {
                         pitch: pitch,
                         numberWidth: numberWidth,
                         signWidth: signWidth,
-                        minWidth: minWidth
+                        minWidth: minWidth,
+                        language: language
                     )
                 }
             }
@@ -89,6 +91,7 @@ private struct SplitDiffBlock: View {
     let numberWidth: CGFloat
     let signWidth: CGFloat
     let minWidth: CGFloat
+    let language: CodeLanguage?
 
     var body: some View {
         let added = HG.addedBack
@@ -168,14 +171,16 @@ private struct SplitDiffBlock: View {
 
     private var code: AttributedString {
         let ink = HG.ink, muted = HG.muted, dim = HG.dim
-        return join { row in
-            guard let line = side.line(in: row) else { return ("", dim) }
-            switch line.kind {
-            case .added, .removed: return (line.text.replacingOccurrences(of: "\t", with: "    "), ink)
-            case .context: return (line.text.replacingOccurrences(of: "\t", with: "    "), muted)
-            case .note: return (line.text, dim)
-            }
+        var reader = CodeText(language, isOnColor: true), result = AttributedString()
+        for (index, row) in rows.enumerated() {
+            let line = side.line(in: row), text = line?.text.replacingOccurrences(of: "\t", with: "    ") ?? ""
+            let read = reader.line(text, ink)
+            var piece = AttributedString(text.isEmpty ? " " : text)
+            piece.foregroundColor = line?.kind == .context ? muted : dim
+            result += !text.isEmpty && (line?.kind == .added || line?.kind == .removed) ? read : piece
+            if index + 1 < rows.count { result += AttributedString("\n") }
         }
+        return result
     }
 
     private func spoken(_ line: DiffLine) -> String {

@@ -107,10 +107,15 @@ final class WindowModel {
 
     /// A window for one session has no list.
     let isSingle: Bool
+    /// Where the names of files lead.
+    let door = FileDoor()
 
     init(session: String? = nil) {
         isSingle = session != nil
         if let session { place = .session(session) }
+        door.open = { [weak self] spot, isAlone in
+            self?.openFile(spot.path, FileTarget(line: spot.line, word: spot.word), isAlone: isAlone)
+        }
     }
 
     var sessionID: String? {
@@ -127,6 +132,7 @@ final class WindowModel {
             boxInSight = nil
             file = nil
             target = nil
+            finding = nil
             gitForm = .commit
             // These are about something that the other session may not have.
             if side == .clash || side == .main { side = nil }
@@ -165,10 +171,28 @@ final class WindowModel {
         lookAgain()
     }
 
-    /// A name of a file was clicked, somewhere in the window.
-    func openFile(_ path: String, line: Int? = nil) {
+    // MARK: - Files
+
+    /// What is looked for over the window: a file by its name, or words in all files.
+    enum Finding: Sendable { case files, words }
+    var finding: Finding?
+    /// Kept, so that one can go on with the next place that was found.
+    var words = WordSearch()
+    /// As wide as the lines of the open file need, until somebody chooses a width.
+    var wantedWidth: CGFloat?
+    private(set) var hasChosenWidth = false
+
+    func chooseWidth() {
+        hasChosenWidth = true
+        wantedWidth = nil
+    }
+
+    /// A file by its name, from somewhere in the window.
+    func openFile(_ path: String, _ target: FileTarget? = nil, isAlone: Bool = false) {
+        finding = nil
+        if isAlone, let sessionID { return Desk.shared.openFile(FileKey(place: .session(sessionID), path: path), target) }
         file = path
-        target = FileTarget(line: line)
+        self.target = target ?? FileTarget()
         open(.files)
     }
 

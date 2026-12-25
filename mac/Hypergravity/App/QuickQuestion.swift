@@ -173,7 +173,7 @@ private struct QuickAnswer: View {
                         Text("Working").type(.macRow).foregroundStyle(HG.muted)
                     }
                 }
-                if !answer.isEmpty { MessageText(text: answer).equatable() }
+                if !answer.isEmpty { MessageText(text: answer).equatable().opensFiles(nil) }
                 if let error = socket.problem ?? socket.lastRun?.detail { Text(error).type(.macRow).foregroundStyle(HG.bad) }
             }
             .padding(22)

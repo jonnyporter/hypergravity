@@ -89,7 +89,7 @@ final class CodePage: NSView {
 
     /// Only now it is known how much of the text one can see.
     private func arrive() {
-        if let start, target?.line == nil {
+        if let start, target?.line == nil, target?.word == nil {
             text.selection = start.selection
             text.top = start.top
         }
@@ -97,7 +97,7 @@ final class CodePage: NSView {
         guard let target else { return }
         self.target = nil
         reached = target.id
-        if target.line != nil { text.show(text.file.range(of: target), isNew: true) }
+        if target.line != nil || target.word != nil { text.show(text.file.range(of: target), isNew: true) }
         window?.makeFirstResponder(text)
     }
 
@@ -363,6 +363,10 @@ final class CodeTextView: NSTextView, FilePageView {
     private func written() { if file.isComposing, !hasMarkedText() { file.composing(false) } }
 
     // MARK: Taking back
+
+    /// Everything saves by itself. Who presses the keys anyway has it saved at once.
+    @objc func saveDocument(_ sender: Any?) { onLeave() }
+    @objc func goToLine(_ sender: Any?) { file.onGoToLine() }
 
     @objc func undo(_ sender: Any?) { if isEditable { file.undo(in: self) } }
     @objc func redo(_ sender: Any?) { if isEditable { file.redo(in: self) } }

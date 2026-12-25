@@ -146,9 +146,10 @@ struct CodeLines: View {
     let text: String
 
     var body: some View {
-        Text(verbatim: text)
+        Text(FileSpot.linked(text))
             .type(.monoSmall)
             .foregroundStyle(HG.ink)
+            .tint(HG.ink)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

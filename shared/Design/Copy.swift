@@ -740,9 +740,15 @@ enum Copy {
         // words: draft
         static let rename = "Rename"
         // words: draft
+        static let renameOne = "Rename…"
+        // words: draft
         static let toTrash = "Move to Trash"
         // words: draft
         static let newFile = "New file"
+        // words: draft
+        static let make = "Create"
+        // words: draft
+        static let cancel = "Cancel"
         // words: draft
         static let newFolder = "New folder"
         // words: draft
@@ -774,6 +780,11 @@ enum Copy {
             let lines = count == 1 ? "1 line" : "\(count) lines"
             return who.map { "\($0) removed \(lines) you typed" } ?? "\(lines) you typed \(count == 1 ? "was" : "were") removed"
         }
+        /// Where: above the list of files, and at the end of a run. When: the same, in a file that is not open.
+        static func dropped(_ count: Int, _ who: String?, in file: String) -> String { "\(dropped(count, who)) in \(file)" }
+        // words: draft
+        /// Where: a button beside it that opens the file, where the lines can come back. Longest: 14.
+        static let look = "Show"
         // words: draft
         /// Where: two buttons beside it. Longest each: 14.
         static let putBack = "Restore"
@@ -843,6 +854,45 @@ enum Copy {
         static let isNew = "New"
         // words: draft
         static let isChanged = "Changed"
+        // words: draft
+        /// Where: a command of the menu and the page with all keys. When: one looks for a file by
+        /// its name. In the empty field of that panel too. Longest: 24.
+        static let goToFile = "Go to file"
+        // words: draft
+        /// The same for words in all files of the folder. Longest: 24.
+        static let findWords = "Find in files"
+        // words: draft
+        /// The same for a line of the open file. Longest: 24.
+        static let goToLine = "Go to line"
+        // words: draft
+        /// Where: the page with all keys. When: everything saves by itself, and this does it at once. Longest: 24.
+        static let saveNow = "Save file now"
+        // words: draft
+        /// Where: what VoiceOver says for the name of a file that leads there.
+        static func open(_ name: String) -> String { "Open \(name)" }
+        // words: draft
+        /// Where: three small switches beside the field for words in files, seen as signs. When:
+        /// the pointer rests on one, and what VoiceOver says. Longest: 24.
+        static let matchCase = "Match case"
+        // words: draft
+        static let wholeWords = "Whole words"
+        // words: draft
+        static let pattern = "Regular expression"
+        // words: draft
+        /// Where: under that field. When: no file has these words. Longest: 40.
+        static let noWords = "No matches"
+        // words: draft
+        /// Where: under the last line that was found. When: there are more than are shown. Longest: 60.
+        static func moreWords(_ count: Int) -> String { "First \(count) matches, type more to narrow them" }
+        // words: draft
+        /// Where: what VoiceOver says for a line that was found.
+        static func lineSays(_ line: Int, _ text: String) -> String { "Line \(line): \(text)" }
+        // words: draft
+        /// Where: under a picture. Longest: 24.
+        static func size(_ size: (Int, Int)) -> String { "\(size.0) × \(size.1)" }
+        // words: draft
+        /// Where: in place of a picture. When: the file can’t be read as one. Longest: 60.
+        static let noPicture = "This picture can’t be shown."
         // words: draft
         /// Where: a line below the list, with "Undo". When: a file was just deleted. Longest
         /// without the name: 24.

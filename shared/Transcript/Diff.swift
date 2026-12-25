@@ -40,6 +40,12 @@ struct FileDiff: Equatable, Sendable {
     private(set) var isNewFile = false
 
     var isEmpty: Bool { places.isEmpty }
+    /// Where the file looks different now, for a page that opens there.
+    var firstLine: Int? {
+        let lines = places.first?.lines ?? []
+        guard let first = lines.firstIndex(where: { $0.kind == .added || $0.kind == .removed }) else { return nil }
+        return lines[first...].first { $0.kind == .added || $0.kind == .context }?.number ?? lines[first].number
+    }
     var lineCount: Int { places.reduce(0) { $0 + $1.lines.count } }
 
     init(_ diff: String) {
@@ -175,6 +181,7 @@ struct DiffLines: View {
     let places: [DiffPlace]
     /// How many lines to show, or `nil` for all of them.
     var limit: Int?
+    var language: CodeLanguage?
 
     @ScaledMetric(relativeTo: .footnote) private var pitch: CGFloat = 21
     @ScaledMetric(relativeTo: .footnote) private var numberWidth: CGFloat = 42
@@ -213,7 +220,7 @@ struct DiffLines: View {
         ScrollView(.horizontal) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(blocks) { block in
-                    DiffBlock(lines: Array(block.lines), pitch: pitch, numberWidth: numbers, signWidth: signWidth, minWidth: width)
+                    DiffBlock(lines: Array(block.lines), pitch: pitch, numberWidth: numbers, signWidth: signWidth, minWidth: width, language: language)
                 }
             }
         }
@@ -238,6 +245,7 @@ struct DiffBlock: View {
     let numberWidth: CGFloat
     let signWidth: CGFloat
     let minWidth: CGFloat
+    var language: CodeLanguage?
 
     var body: some View {
         let added = HG.addedBack
@@ -306,16 +314,27 @@ struct DiffBlock: View {
         }
     }
 
+    /// What changed is in colour, what stands around it is quiet. Each side is read for itself.
     private var code: AttributedString {
         let ink = HG.ink, muted = HG.muted, dim = HG.dim
-        return join { line in
+        var old = CodeText(language, isOnColor: true), new = CodeText(language, isOnColor: true), result = AttributedString()
+        for (index, line) in lines.enumerated() {
+            let text = line?.text.replacingOccurrences(of: "\t", with: "    ") ?? ""
+            var piece: AttributedString
             switch line?.kind {
-            case .added, .removed: return (line?.text.replacingOccurrences(of: "\t", with: "    ") ?? "", ink)
-            case .context: return (line?.text.replacingOccurrences(of: "\t", with: "    ") ?? "", muted)
-            case .note: return (line?.text ?? "", dim)
-            case nil: return ("", dim)
+            case .added: piece = new.line(text, ink)
+            case .removed: piece = old.line(text, ink)
+            case .context, .note, nil:
+                piece = AttributedString(text)
+                piece.foregroundColor = line?.kind == .context ? muted : dim
+                // Between two places something is left out, so both begin anew.
+                if line == nil { (old, new) = (CodeText(language, isOnColor: true), CodeText(language, isOnColor: true)) } else { _ = (old.line(text, muted), new.line(text, muted)) }
             }
+            if text.isEmpty { piece = AttributedString(" ") }
+            result += piece
+            if index + 1 < lines.count { result += AttributedString("\n") }
         }
+        return result
     }
 }
 
@@ -354,17 +373,19 @@ struct DiffView: View {
         let isCut = !showsAll && diff.lineCount > limit + 3
         let content = VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Text(verbatim: path)
-                    .type(.monoSmall)
-                    .foregroundStyle(HG.muted)
-                    .lineLimit(1)
-                    .truncationMode(.head)
+                FileLink(spot: FileSpot(path: path, line: diff.firstLine)) {
+                    Text(verbatim: path)
+                        .type(.monoSmall)
+                        .foregroundStyle(HG.muted)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
                 Spacer(minLength: 0)
                 ChangeCounts(added: diff.added, removed: diff.removed)
             }
             .padding(.horizontal, isBox ? 14 : Space.side)
             .padding(.vertical, 11)
-            DiffLines(places: diff.places, limit: isCut ? limit : nil)
+            DiffLines(places: diff.places, limit: isCut ? limit : nil, language: .of(path: path))
                 .padding(.top, 4)
                 .padding(.bottom, isCut ? 8 : 14)
             if isCut {

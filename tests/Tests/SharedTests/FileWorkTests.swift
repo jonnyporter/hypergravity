@@ -362,6 +362,24 @@ final class OpenPage {
         #expect(await page.disk == "xone\ntwo\n")
     }
 
+    // MARK: - A name that is only a part
+
+    /// An answer says "dates.py:3", or the whole path from the top of the disk.
+    @Test(arguments: ["dates.py", "/Users/sam/orders/src/dates.py"]) func theOnlyFileThatFitsOpens(path: String) async {
+        let page = await OpenPage("one\ntwo\nthree\n")
+        let work = page.files.work(FileKey(place: .session("s1"), path: path))
+        work.target = FileTarget(word: "two")
+        page.files.show(work)
+        await work.settled()
+        #expect(work.key == OpenPage.key && work.text?.string == "one\ntwo\nthree\n")
+        #expect(work.text.map { $0.range(of: work.target!) } == NSRange(location: 4, length: 3))
+        let none = page.files.work(FileKey(place: .session("s1"), path: "other.py"))
+        page.files.show(none)
+        await none.settled()
+        #expect(none.key.path == "other.py")
+        guard case .failed = none.phase else { Issue.record("\(none.phase)"); return }
+    }
+
     // MARK: - Lines that somebody took out
 
     @Test func droppedLinesComeBackWithOneClick() async {
