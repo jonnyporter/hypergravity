@@ -16,6 +16,7 @@ import signal
 import tempfile
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -176,14 +177,26 @@ class Child:
         )
 
 
+@dataclass(frozen=True)
+class Helper:
+    """A small model that guesses the next words of a large one, which then only checks them."""
+
+    # A file for llama.cpp, a folder for MLX.
+    path: str
+    # How it guesses: `dflash2`, `dspark`, `mtp`, `eagle3` and so on.
+    kind: str
+    size: int
+
+
 class Engine:
     """A loaded model. `LlamaEngine` and `MlxEngine` do the work."""
 
     kind = ""
 
-    def __init__(self, found: Found, context_length: int) -> None:
+    def __init__(self, found: Found, context_length: int, helper: Helper | None = None) -> None:
         self.found = found
         self.context_length = context_length
+        self.helper = helper
         self.child: Child | None = None
 
     @property
@@ -199,8 +212,22 @@ class Engine:
         tools: list[dict[str, Any]] | None,
         temperature: float,
         conversation: str,
+        effort: str = "",
     ) -> AsyncIterator[StreamEvent]:
+        """`conversation` names the session, so that what was read for it can be told apart.
+
+        `effort` is how hard it should think: see `thinking.py`.
+        """
         raise NotImplementedError
+
+    def hint(self, conversation: str, path: str, text: str) -> None:
+        """The model is about to rewrite this file, so guesses about its next words can come from it."""
+
+    async def read_ahead(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
+        conversation: str, effort: str = "",
+    ) -> None:
+        """Reads a conversation without answering. Stops at once when real work comes."""
 
     async def save(self, conversation: str) -> Path | None:
         """Writes what was read into a file in the engine's own folder."""

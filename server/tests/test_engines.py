@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from hypergravity_server.localmodels import llama, process, sandbox, words
+from hypergravity_server.localmodels import llama, process, sandbox, thinking, words
 from hypergravity_server.localmodels.find import Found
 from hypergravity_server.localmodels.process import Child, EngineError
 
@@ -274,3 +274,30 @@ async def test_what_was_read_can_be_kept_and_brought_back(run: Any, tmp_path: Pa
     (tmp_path / "wrong").write_text("something else")
     assert not await engine.restore("one", tmp_path / "wrong")
     assert not await engine.restore("one", tmp_path / "nowhere")
+
+
+async def test_the_engine_is_told_how_hard_to_think(run: Any) -> None:
+    engine = run(template="{% if enable_thinking %}{% if reasoning_effort == 'low' %}")
+    await engine.start(nothing)
+    asked = [{"role": "user", "content": "what did you get"}]
+    with pytest.raises(EngineError, match='"enable_thinking": true, "reasoning_effort": "low"'):
+        _ = [e async for e in engine.answer(asked, None, 0.0, "one", effort="low")]
+
+
+@pytest.mark.parametrize(
+    ("template", "effort", "expected"),
+    [
+        ("{{ messages }}", "high", {}),
+        ("{% if enable_thinking is defined and enable_thinking %}", "", {"enable_thinking": True}),
+        ("{% if not thinking is defined %}{% set thinking = false %}", "low", {"thinking": True}),
+        ("reasoning_effort not in ('xhigh', 'medium', 'low')", "high", {"reasoning_effort": "xhigh"}),
+        ("reasoning_effort not in ('xhigh', 'medium', 'low')", "low", {"reasoning_effort": "low"}),
+        ('reasoning_effort {"none": 0.0, "low": 0.2, "high": 0.9}', "medium", {"reasoning_effort": "high"}),
+        ("reasoning_effort in ['low', 'medium']", "xhigh", {"reasoning_effort": "medium"}),
+        ("reasoning_effort in ['low', 'medium']", "", {}),
+        ("reasoning_effort in ['low', 'medium']", "with all might", {}),
+        ("Thinking level: {{ reasoning_effort }}", "high", {}),
+    ],
+)
+def test_thinking_is_asked_for_in_the_words_of_the_family(template: str, effort: str, expected: dict) -> None:
+    assert thinking.settings_for(template, effort) == expected

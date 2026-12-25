@@ -13,9 +13,9 @@ from typing import Any
 import httpx
 
 from ..lmstudio import AnswerReader, StreamEvent
-from . import fit, words
+from . import fit, thinking, words
 from .find import Found
-from .process import Child, Engine, EngineError, ProgressCallback
+from .process import Child, Engine, EngineError, Helper, ProgressCallback
 
 _STATE = "cmd_child_to_router:state:"
 _GOODBYE = "cmd_router_to_child:exit\n"
@@ -60,12 +60,14 @@ class LlamaEngine(Engine):
     kind = "llama"
 
     def __init__(
-        self, program: Path, found: Found, context_length: int, *, base: Path, spare: int = 0
+        self, program: Path, found: Found, context_length: int, *, base: Path, spare: int = 0,
+        helper: Helper | None = None,
     ) -> None:
-        super().__init__(found, context_length)
+        super().__init__(found, context_length, helper)
         self._program = program
         self._key = secrets.token_urlsafe(32)
         self._client: httpx.AsyncClient | None = None
+        self._template = ""
         # Room for conversations of other sessions, in memory that is free anyway.
         self._others = min(4096, max(0, spare) // 2 // MIB) if spare > 1024 * MIB else 0
         # It accepts any name for the model. It is also what it writes into its answers.
@@ -117,6 +119,7 @@ class LlamaEngine(Engine):
         finally:
             watching.cancel()
         if self._client is not None:
+            self._template = await self._read_template(self._client)
             await progress(1.0)
             return
         await self.child.wait()
@@ -132,17 +135,26 @@ class LlamaEngine(Engine):
             timeout=httpx.Timeout(connect=10.0, read=None, write=60.0, pool=10.0),
         )
 
+    async def _read_template(self, client: httpx.AsyncClient) -> str:
+        """How the model wants a conversation to be written."""
+        try:
+            return str((await client.get("/props", timeout=10.0)).json().get("chat_template") or "")
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return ""
+
     async def answer(
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
         temperature: float,
         conversation: str,
+        effort: str = "",
     ) -> AsyncIterator[StreamEvent]:
         assert self._client
         body: dict[str, Any] = {
             "messages": messages, "stream": True, "temperature": temperature,
             "return_progress": True, "cache_prompt": True, "id_slot": 0,
+            "chat_template_kwargs": thinking.settings_for(self._template, effort),
         }
         if tools:
             body |= {"tools": tools, "tool_choice": "auto", "parallel_tool_calls": True}

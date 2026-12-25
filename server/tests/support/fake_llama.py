@@ -30,6 +30,9 @@ class Answers(BaseHTTPRequestHandler):
     def log_message(self, *_: object) -> None:
         return
 
+    def do_GET(self) -> None:  # noqa: N802
+        self.whole(200, {"chat_template": acts.get("template", "")})
+
     def do_POST(self) -> None:  # noqa: N802
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.headers["Authorization"] != "Bearer " + (own / "key").read_text().strip():
@@ -46,6 +49,8 @@ class Answers(BaseHTTPRequestHandler):
             return self.whole(400, {"error": {
                 "type": "exceed_context_size_error", "message": "no", "n_prompt_tokens": 9000,
             }})
+        if text == "what did you get":
+            return self.whole(400, {"error": {"message": json.dumps(asked["chat_template_kwargs"])}})
         if text == "odd":
             return self.whole(500, {"error": {"message": "It has no idea"}})
         self.send_response(200)
