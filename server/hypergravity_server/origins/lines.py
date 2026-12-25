@@ -329,12 +329,14 @@ def _renames(
 
 
 def _is_defined(line: list[bytes], i: int) -> bool:
-    after = line[i + 1 : i + 3]
+    before, after = line[max(0, i - 1) : i], line[i + 1 : i + 3]
+    if before and (before[0] in b"=:>|" or (line[i] in _COMMON and _is_word(before[0]) and before[0] not in _DEFINES)):
+        return False  # It is a value or a type.
     return not _DEFINES.isdisjoint(line[:i]) or after[:1] == [b":"] or (after[:1] == [b"="] and after != [b"=", b"="])
 
 
 def _is_name(token: bytes) -> bool:
-    return _is_word(token) and not token[:1].isdigit() and token not in _COMMON
+    return _is_word(token) and not token[:1].isdigit()
 
 
 type Run = tuple[list[int], list[int]]

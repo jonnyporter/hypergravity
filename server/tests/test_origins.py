@@ -194,6 +194,16 @@ def test_a_new_name_is_not_another_function(tmp_path: Path) -> None:
         assert [notes.why(tmp_path, "x", n, renamed)[0].worker for n in (1, 5, 6)] == ["A"] * 3
         notes.wrote("b", "Whole months", "2", "C", "x", renamed, used)
         assert [notes.why(tmp_path, "x", n, used)[0].worker for n in (1, 5, 6)] == ["A", "C", "C"]
+        # A value or a type that is replaced everywhere is not a new name, but a word that is a keyword elsewhere can be one.
+        for text, was, is_now, worker in [
+            ("def run(func):\n    func = wrap(func)\n    return func(1)\n", "func", "task", "A"),
+            ("def load(day=None):\n    if day is None:\n        return None\n", "None", "MISSING", "B"),
+            ("let name: string = first\nlet other: string = last\n", "string", "String", "B"),
+        ]:
+            changed = text.replace(was, is_now)
+            notes.wrote("a", "Write it", "1", "A", was, None, text)
+            notes.wrote("b", "Change it", "1", "B", was, text, changed)
+            assert notes.why(tmp_path, was, 1, changed)[0].worker == notes.why(tmp_path, was, 2, changed)[0].worker == worker
 
 
 def test_after_a_restart_and_a_change_by_hand(repo: Path, tmp_path: Path) -> None:
