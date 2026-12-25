@@ -84,7 +84,7 @@ def main() -> int:
     ask.add_argument("--engine", choices=("lmstudio", "ours"), required=True)
     ask.add_argument("--model", type=Path, required=True, help="folder of an MLX model")
     ask.add_argument("--key", help="the model's key in LM Studio, where it is not the folder's name")
-    ask.add_argument("--tests", default="read,write,file,call,long,new,run")
+    ask.add_argument("--tests", default="read,write,file,call,long,new,project,run")
     ask.add_argument("--turns", type=int, default=3)
     ask.add_argument("--first", type=int, default=0, help="number of the first turn, to go on with an earlier run")
     ask.add_argument("--context", type=int, default=40960)
