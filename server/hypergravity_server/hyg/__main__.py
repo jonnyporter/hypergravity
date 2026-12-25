@@ -51,7 +51,7 @@ What it changed
 
 This Mac
   hyg status           model, memory, relay and what works right now
-  hyg agents           who can work here
+  hyg agents           who can work here, sign-in NAME to sign in to one
   hyg models           models on this Mac
   hyg load NAME        --context 64 for 64K tokens
   hyg unload
@@ -126,7 +126,9 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
     pr.add_argument("--draft", action="store_true")
     add("back", c.back, on_session=True).add_argument("--undo", action="store_true")
     add("status", c.status)
-    add("agents", c.agents)
+    agents = add("agents", c.agents)
+    agents.add_argument("what", nargs="*")
+    agents.add_argument("--code", action="store_true")
     add("models", c.models)
     load = add("load", c.load)
     load.add_argument("name", nargs="+")

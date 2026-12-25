@@ -514,6 +514,7 @@ class Started:
             "PYTHONDONTWRITEBYTECODE": "1",
             "HYPERGRAVITY_CONFIG": str(folder / "config.json"),
             "HYPERGRAVITY_DB": str(folder / "helper.db"),
+            "HYPERGRAVITY_AGENTS_IN": str(folder / "programs"),
             "HYPERGRAVITY_HOST": "127.0.0.1",
             "HYPERGRAVITY_LMS_BIN": "none",
             "HYPERGRAVITY_LM_STUDIO_URL": "http://127.0.0.1:9",

@@ -1,4 +1,5 @@
-"""Every text about the work of a session that a person reads, in the iPhone app, the Mac app and `hyg`.
+"""Every text about the work of a session, and about who can work here, that a person reads in the
+iPhone app, the Mac app and `hyg`.
 
 These are drafts. Whoever writes the final ones can change every text here and nothing else: the
 names and the arguments stay. No other file makes such a text, and the tests take theirs from here.
@@ -628,6 +629,164 @@ def takes_in_first(commits: int, branch: str) -> Note:
 # one can be merged now. The other one (`title`) then has to deal with it.
 def other_takes_it_in(title: str) -> Note:
     return f"{title} then has to take it in"
+
+
+# --------------------------------------------------------- who can work here
+
+# These stand under the name of an agent (Claude Code, Codex, Antigravity) in the list of all agents,
+# where one also signs in. The Mac app and the iPhone app show the same text. `name` is the agent, and
+# `typed` is something to type in Terminal on the Mac. The Mac app also has that command alone, with a
+# button that copies it.
+
+
+# Its program is not on this Mac. The button opens the page of the maker, where one gets it.
+def not_on_this_mac(name: str) -> Sentence:
+    return f"{name} is not installed on this Mac."
+
+
+# Its program is there, but nobody is signed in to it. The button "Sign in" stands next to it.
+def not_signed_in(name: str, typed: str) -> Sentence:
+    return f"{name} is not signed in. Sign in here, or run `{typed}` in Terminal."
+
+
+# The same for one that a person can only sign in to on the Mac (Antigravity). The iPhone shows this
+# too, and has no button there.
+def not_signed_in_mac_only(name: str, typed: str) -> Sentence:
+    return f"{name} is not signed in. Sign in on the Mac, here or with `{typed}` in Terminal."
+
+
+# The same. The program is part of an app of the maker (`app`, such as ChatGPT), and whoever signs in
+# to the app is signed in here too.
+def not_signed_in_app(name: str, app: str) -> Sentence:
+    return f"{name} is not signed in. Sign in here, or in the {app} app."
+
+
+# The same for Claude Code. There is no button that signs in, because its maker wants people to do
+# that themselves. A few seconds after they have, the agent is ready here without another click.
+def sign_in_yourself(name: str, typed: str) -> Sentence:
+    return f"{name} is not signed in. Run `{typed}` in Terminal, and it is ready here by itself."
+
+
+# The program is there but older than what Hypergravity can work with. The command updates it.
+def too_old(name: str, version: str, typed: str) -> Sentence:
+    return f"{name} {version} is too old for Hypergravity. Run `{typed}` in Terminal."
+
+
+# The same. The program is part of an app of the maker, so a newer app is needed. The button opens
+# the page where one gets it.
+def too_old_app(app: str) -> Sentence:
+    return f"The {app} app on this Mac is too old for Hypergravity. Get the newest one."
+
+
+# The program is there but does not start. `cause` is what it said last, without a period. It can be
+# missing.
+def does_not_start(name: str, cause: str | None) -> Sentence:
+    return f"{name} does not start: {cause}." if cause else f"{name} does not start."
+
+
+# The program starts, but says nothing in time.
+def does_not_answer(name: str) -> Sentence:
+    return f"{name} does not answer."
+
+
+# The program starts, but cannot work. `cause` is what it said, without a period.
+def has_a_problem(name: str, cause: str) -> Sentence:
+    return f"{name} has a problem: {cause}."
+
+
+# The program is newer than the one Hypergravity was made for, and lacks something that Hypergravity
+# uses. `part` is the name of that, for the person who reports it. Only a newer Hypergravity helps.
+# Can also stand under an agent that still works, because the rest of it does.
+def no_longer_has(name: str, version: str, part: str) -> Sentence:
+    return f"{name} {version} no longer has `{part}`. Hypergravity needs an update for that."
+
+
+# The program starts, but Hypergravity does not understand its answers. Only a newer Hypergravity
+# helps.
+def answers_differently(name: str, version: str) -> Sentence:
+    return f"{name} {version} answers in a way that is new to Hypergravity, which needs an update for that."
+
+
+# The agent works, but it does not tell its models in a way that Hypergravity understands. One can
+# only work with the one it picks itself.
+TELLS_NO_MODELS: Sentence = "It does not say which models it has, so it picks one itself."
+
+# The agent works, but it does not tell how much of the plan is used.
+TELLS_NO_LIMITS: Sentence = "It does not say how much of your plan is used."
+
+
+# In a conversation: nothing happens with the message, because nobody is signed in to the agent.
+def sign_in_first(name: str) -> Sentence:
+    return f"{name} is not signed in. Sign in to it, then try again."
+
+
+# --------------------------------------------------------------- signing in
+
+# These stand in the same place while a person signs in to an agent. `maker` is OpenAI or Google.
+
+
+# The person pressed "Sign in". For a second or two nothing more is known.
+def asks_the_maker(maker: str) -> Sentence:
+    return f"Asks {maker} for the page."
+
+
+# The page of the maker has just opened in the browser of this Mac. It waits until the person has
+# signed in there. The button is "Cancel", and there is a way to open the page again.
+def page_is_open(maker: str) -> Sentence:
+    return f"Sign in on the page of {maker} that has opened in your browser."
+
+
+# The same, but the browser could not be opened. The link to the page stands next to it.
+def open_the_page(maker: str) -> Sentence:
+    return f"Open the page of {maker} and sign in there."
+
+
+# The person signs in on the iPhone, or on another device. The link to the page and the code stand
+# next to it.
+def type_the_code(maker: str) -> Sentence:
+    return f"Open the page of {maker}, sign in there and type this code."
+
+
+# Nobody signed in for `minutes`, for example because the page was closed. The button is "Sign in"
+# again.
+def nobody_signed_in(minutes: int) -> Sentence:
+    return f"Nobody signed in within {minutes} minutes. You can start again."
+
+
+# The maker did not let the person in, or the person said no there. The button is "Sign in" again.
+def not_let_in(maker: str) -> Sentence:
+    return f"{maker} did not finish the sign in. You can start again."
+
+
+# The same, with what the maker's program said about it. `cause` has no period at the end.
+def not_let_in_because(maker: str, cause: str) -> Sentence:
+    return f"{maker} did not finish the sign in: {cause}."
+
+
+# The maker's program wanted to open a page that does not belong to the maker. It was not opened.
+def not_a_page_of(maker: str) -> Sentence:
+    return f"The page to sign in is not one of {maker}, so it was not opened."
+
+
+# Only on the iPhone. The ChatGPT account does not allow to sign in with a code. A person can turn
+# that on, or sign in on the Mac, where no code is needed.
+NO_CODES_ALLOWED: Sentence = (
+    "Your ChatGPT account allows no codes yet. "
+    "Turn on device code login in its security settings, or sign in on the Mac."
+)
+
+# Google wants a plan that contains Antigravity.
+NEEDS_A_PLAN: Sentence = "Google says that this account has no plan with Antigravity."
+
+
+# Someone asked for a code, but this agent can only be signed in to with a page on the Mac.
+def only_on_the_mac(name: str) -> Sentence:
+    return f"{name} can only be signed in to on the Mac."
+
+
+# Someone pressed "Sign in" on a screen that was not up to date. Nothing was done.
+def already_signed_in(name: str) -> Sentence:
+    return f"{name} is already signed in."
 
 
 # --------------------------------------------------- what is sent to the agent

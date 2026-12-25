@@ -95,6 +95,9 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 await turn.settle("stopped", "Interrupted by user steering.")
             else:
                 await turn.settle(ending.outcome, "Interrupted.")
+                if ending.outcome == "error":
+                    # Perhaps the person has signed out meanwhile.
+                    runner.agents.recheck(agent_id)
             await remember()
             before = []
             if not interrupted and await runner.finish_run(
@@ -111,6 +114,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         raise
     except Exception:
         await turn.settle("error", "Interrupted.")
+        runner.agents.recheck(agent_id)
         raise
     finally:
         await runner.let_close(driver.close())
