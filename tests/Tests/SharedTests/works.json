@@ -13,7 +13,7 @@
   "also": [
    {
     "do": "refuse",
-    "title": "No"
+    "title": "Deny"
    },
    {
     "do": "always_allow",
@@ -76,7 +76,7 @@
   "also": [
    {
     "do": "refuse",
-    "title": "No"
+    "title": "Deny"
    },
    {
     "do": "always_allow",
@@ -139,7 +139,7 @@
   "also": [
    {
     "do": "refuse",
-    "title": "No"
+    "title": "Deny"
    }
   ],
   "order": 2000,
@@ -326,7 +326,7 @@
   "also": [
    {
     "do": "wait",
-    "title": "Go on at 4:00 PM"
+    "title": "Resume at 4:00 PM"
    }
   ],
   "order": 6000,
@@ -387,7 +387,7 @@
   "also": [
    {
     "do": "wait",
-    "title": "Go on at 4:00 PM"
+    "title": "Resume at 4:00 PM"
    }
   ],
   "order": 7000,
@@ -440,7 +440,7 @@
   "line": "Claude Code limit resets tomorrow at 9:00 AM",
   "next": {
    "do": "wait",
-   "title": "Go on tomorrow at 9:00 AM",
+   "title": "Resume tomorrow at 9:00 AM",
    "note": null,
    "quiet": false,
    "agent": null
@@ -496,7 +496,7 @@
   "line": "Claude Code can resume",
   "next": {
    "do": "go_on",
-   "title": "Go on",
+   "title": "Continue",
    "note": null,
    "quiet": false,
    "agent": null
@@ -626,7 +626,7 @@
   "also": [
    {
     "do": "show_checks",
-    "title": "Show missing lines"
+    "title": "Show checks"
    }
   ],
   "order": 11000,
@@ -671,7 +671,7 @@
  "failed_retry": {
   "state": "needs_you",
   "why": "failed",
-  "line": "Stopped: LM Studio is not running",
+  "line": "Stopped: Couldn’t reach LM Studio",
   "next": {
    "do": "retry",
    "title": "Try again",
@@ -697,7 +697,7 @@
   "line": "Answer cut off, too long",
   "next": {
    "do": "go_on",
-   "title": "Go on",
+   "title": "Continue",
    "note": null,
    "quiet": false,
    "agent": null
@@ -748,7 +748,7 @@
   "line": "Stopped by you at step 3 of 5, 2 files changed",
   "next": {
    "do": "go_on",
-   "title": "Go on",
+   "title": "Continue",
    "note": null,
    "quiet": false,
    "agent": null
@@ -1992,7 +1992,7 @@
   "line": "Stopped by you, no files changed",
   "next": {
    "do": "go_on",
-   "title": "Go on",
+   "title": "Continue",
    "note": null,
    "quiet": true,
    "agent": null
