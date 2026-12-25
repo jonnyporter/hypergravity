@@ -108,8 +108,8 @@ enum ConnectionIssue: Equatable, Sendable {
 
     /// Nobody listens on the Mac while Hypergravity is closed, so the phone can't start it. Nor does it
     /// know whether the switch is on already.
-    // words: draft
-    private static let opensByItself = " If it doesn’t open after a restart, turn on “\(MacWords.opensAtStart)” on your Mac."
+    private static let opensByItself =
+        " If it doesn’t open after a restart, turn on “\(MacWords.opensAtStart)” in Hypergravity on your Mac."
 
     /// Whether opening the pairing screen could fix this. Otherwise, trying again might.
     var isFixedByPairing: Bool {

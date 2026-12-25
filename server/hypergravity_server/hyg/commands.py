@@ -140,8 +140,7 @@ def find_download(rows: list[dict[str, Any]], do: str, named: str) -> dict[str, 
     rows = [r for r in rows if r["state"] in _CHANGES[do]]
     if len(rows) > 1:
         names = [row["display_name"] for row in rows]
-        # words: draft
-        raise HygProblem(f"Multiple downloads are running: {', '.join(names)}. Specify a model: hyg downloads {do} {names[0]}")
+        raise HygProblem(f"Multiple downloads: {', '.join(names)}. Specify a model: hyg downloads {do} {names[0]}")
     return rows[0] if rows else None
 
 
