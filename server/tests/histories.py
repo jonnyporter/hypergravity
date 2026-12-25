@@ -6,20 +6,23 @@ under test ever sees a `Row`. To look at many: `python tests/histories.py <first
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import sysconfig
 import tempfile
+import time
 import traceback
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -914,21 +917,53 @@ def told(score: Score) -> str:
 
 def tried(seed: int, length: int) -> tuple[int, tuple[Score, Score] | str]:
     try:
-        return seed, run(seed, length)
+        with limited(_SECONDS):
+            return seed, run(seed, length)
     except Exception:
-        return seed, traceback.format_exc()
+        return seed, traceback.format_exc(limit=-6)
 
 
-if __name__ == "__main__":
-    first, count, length = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 40
+@contextmanager
+def limited(seconds: float) -> Iterator[None]:
+    """Stops what takes more time of the processor than this, also a loop that never ends."""
+
+    def stop(*_: object) -> None:
+        raise TimeoutError(f"more than {seconds} seconds")
+
+    before = signal.signal(signal.SIGPROF, stop)
+    signal.setitimer(signal.ITIMER_PROF, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_PROF, 0)
+        signal.signal(signal.SIGPROF, before)
+
+
+# One history takes half a second. A whole run stops after a minute, and its processes with it, whatever happens.
+_SECONDS = 8
+_WHOLE_RUN = 55
+
+
+def main(first: int, count: int, length: int) -> None:
     bits, whole = Score(), Score()
-    with ProcessPoolExecutor(4) as pool:
-        for seed, result in pool.map(tried, range(first, first + count), [length] * count):
+    until, done = time.monotonic() + _WHOLE_RUN, 0
+    with multiprocessing.get_context("spawn").Pool(4, signal.alarm, (_WHOLE_RUN + 5,)) as pool:
+        results = pool.imap_unordered(partial(tried, length=length), range(first, first + count))
+        for _ in range(count):
+            try:
+                seed, result = results.next(max(0.1, until - time.monotonic()))
+            except multiprocessing.TimeoutError:
+                break
+            done += 1
             if isinstance(result, str):
                 print(f"{seed} broke\n{result}")
                 continue
             for total, part in zip((bits, whole), result):
                 total.add(part)
-    print("Read bit by bit\n" + told(bits) + "\n\nRead at once\n" + told(whole))
+    print(f"{done} of {count} histories\nRead bit by bit\n{told(bits)}\n\nRead at once\n{told(whole)}")
     seeds = Counter(fault.split(" ")[0] for fault in bits.faults + whole.faults if " wrong earlier " not in fault[:200])
     print("Most faults in", seeds.most_common(25))
+
+
+if __name__ == "__main__":
+    main(int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 40)

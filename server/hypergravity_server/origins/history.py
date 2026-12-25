@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .journal import FOUND, Edit, Journal, Patch, by_path, short
-from .lines import Hunk, again, differences, hunks, key, lines, match, slack, telling
+from .lines import Hunk, again, alike, hunks, key, lines, match, slack, telling
 
 # An edit in the journal, the commit that brought it, and whether that was seen all the way. Without an edit it is
 # the commit itself. The line may also be known again only by what it says.
@@ -32,7 +32,11 @@ UNKNOWN: Trail = ()
 BY_HAND: Entry = (-1, "", True)
 _REVERTS = re.compile(r"This reverts commit ([0-9a-f]{40,64})")
 _PICKED = re.compile(r"\(cherry picked from commit ([0-9a-f]{7,64})\)")
-_CHAIN = 3000
+# How far back the edits of a file are followed, and how often from there to another file.
+_CHAIN = 1000
+_DEEPEST = 40
+# In how many places a copy is looked for in one commit.
+_MOST_LOOKS = 1000
 # A block with fewer words in it than this says too little to be found again in another file.
 TELLING = 4
 
@@ -240,6 +244,11 @@ class Reader:
         self._removed: dict[str, dict[str, list[tuple[int, Trail]]]] = {}
         self._aliases: dict[str, set[str]] = defaultdict(set)
         self._searches = 0
+        self._looks = 0
+        # What is known of a file after an edit, for the commit that is read. Those that are still being put
+        # together are in it too, with nothing, because lines can go back and forth between two files.
+        self._composed: dict[int, tuple[list[Claim], list[int], bool]] = {}
+        self._depth = 0
         self._tip = ""
         self._is_alone = False
 
@@ -346,6 +355,9 @@ class Reader:
             if file.source and file.source != file.path:
                 tree.pop(file.source, None)
                 if file.path:
+                    # The file that got the name is there now, so its name leads nowhere else. That way the names
+                    # never lead in a circle, also when a file gets its old name back.
+                    self._renamed.pop(file.path, None)
                     self._renamed[file.source] = file.path
             if not file.path:
                 continue
@@ -394,6 +406,8 @@ class Reader:
 
     def build(self, changes: list[Change], losses: Losses, commit: Commit | None, mine: Trail) -> None:
         """Finds the trail of each line. `mine` is for the ones that nobody else explains."""
+        self._composed.clear()
+        self._looks = _MOST_LOOKS
         for change in changes:
             _lay_out(change)
         self._link(changes)
@@ -504,7 +518,7 @@ class Reader:
                 continue
             done = 0
             for i in sorted(range(len(run)), key=lambda i: -weights[i])[:3] if self._where is None else range(len(run)):
-                if i < done or weights[i] < 2:
+                if i < done or weights[i] < 2 or self._looks <= 0:
                     continue
                 low, high, trails = self._copy_at(keys, weights, i, done, change.fresh[run[i]], tree)
                 if high:
@@ -513,11 +527,10 @@ class Reader:
                     done = high
 
     def _copy_at(self, keys: list[int], weights: list[int], i: int, least: int, line: bytes, tree: Tree) -> tuple[int, int, list[Trail]]:
-        for path in self._paths_with(keys[i], line):
-            page = tree.get(path)
-            if page is None:
-                continue
+        for path in self._paths_with(keys[i], line, tree):
+            page = tree[path]
             self.ready([page])
+            self._looks -= 1
             assert page.keys is not None
             for j in [j for j, value in enumerate(page.keys) if value == keys[i]][:8] if keys[i] in page.keys else ():
                 up = down = 0
@@ -529,17 +542,18 @@ class Reader:
                     return i - up, i + down, [_by_content(trail) for trail in page.trails[j - up : j + down]]
         return 0, 0, []
 
-    def _paths_with(self, value: int, line: bytes) -> list[str]:
+    def _paths_with(self, value: int, line: bytes, tree: Tree) -> list[str]:
         if self._where is not None:
             path = self._where.get(value)
-            while path in self._renamed:
-                path = self._renamed.pop(path) if self._renamed[path] == path else self._renamed[path]
+            while path and path not in tree:
+                path = self._renamed.get(path)
             return [path] if path else []
         if not self._tip or self._searches >= 12:
             return []
         self._searches += 1
         told = git(self._folder, "grep", "-l", "-z", "-F", "-I", "-e", line.strip().decode(errors="surrogateescape"), self._tip, "--")
-        return [os.fsdecode(part.partition(b":")[2]) for part in (told or b"").split(b"\0")[:3] if part]
+        paths = [os.fsdecode(part.partition(b":")[2]) for part in (told or b"").split(b"\0")[:3] if part]
+        return [path for path in paths if path in tree]
 
     def open_changes(self, path: str, state: str, page: Page, text: list[bytes], head: str) -> Page:
         """A file as it is in the folder now, on top of the last commit."""
@@ -604,6 +618,15 @@ class Reader:
         return self._versions.get((path, state))
 
     def _compose(self, edit: Edit) -> tuple[list[Claim], list[int], bool]:
+        if edit.id not in self._composed:
+            self._composed[edit.id] = [], [], False
+            if self._depth < _DEEPEST:
+                self._depth += 1
+                self._composed[edit.id] = self._put_together(edit)
+                self._depth -= 1
+        return self._composed[edit.id]
+
+    def _put_together(self, edit: Edit) -> tuple[list[Claim], list[int], bool]:
         """Goes back to a version that Git has, and from there through all edits up to this one."""
         steps = [edit]
         while not (base := self._version(steps[-1].path, steps[-1].before)) and len(steps) < _CHAIN:
@@ -611,13 +634,16 @@ class Reader:
             if before is None:
                 break
             steps.append(before)
-        count = self._index.patch(steps[-1]).before
-        claims: list[Claim] = [((), None)] * count
-        keys = [-1 - j for j in range(count)]
+        first = self._index.patch(steps[-1])
+        claims: list[Claim] = [((), None)] * first.before
+        keys = [-1 - j for j in range(first.before)]
         if base:
             self.ready([base])
-            if base.keys is not None and len(base.keys) == count:
+            if base.keys is not None and (steps[-1].kind == FOUND or len(base.keys) == first.before):
                 claims, keys = [((), trail) for trail in base.trails], base.keys
+        elif steps[-1].kind == FOUND:
+            # Nobody knows what the file was before that.
+            claims, keys = [((), None)] * len(first.keys), first.keys
         for one in reversed(steps):
             claims, keys = self._applied(one, claims, keys)
         return claims, keys, bool(base) or not steps[-1].before
@@ -717,12 +743,12 @@ def _twins(page: Page, keys: list[int], i: int, went: list[bytes], k: int, came:
     them is gone."""
     if came and not went:
         size = len(came)
-        up, down = slack(keys, k, k + size, 0, len(keys))
+        up, down = slack(keys, k, k + size, max(0, k - size), min(len(keys), k + 2 * size))
         if up + down >= size:
             return set(range(k - min(up, size), k + size + min(down, size)))
     elif went and not came:
         old, size = page.keys or [], len(went)
-        up, down = slack(old, i, i + size, 0, len(old))
+        up, down = slack(old, i, i + size, max(0, i - size), min(len(old), i + 2 * size))
         if up + down >= size:
             above = {k - d for d in range(1, min(up, size) + 1) if page.trails[i - d] != page.trails[i - d + size]}
             return above | {k + d for d in range(min(down, size)) if page.trails[i + size + d] != page.trails[i + d]}
@@ -746,10 +772,8 @@ def _by_content(trail: Trail) -> Trail:
 
 def _pairs(a: Sequence[int], b: Sequence[int]) -> Iterator[tuple[int, int]]:
     """The lines that both have, in order."""
-    i = k = 0
-    for start, j, start_b, end in [*differences(a, b), (len(a), len(a), len(b), len(b))]:
-        yield from zip(range(i, start), range(k, start_b))
-        i, k = j, end
+    for i, k, size in alike(a, b):
+        yield from zip(range(i, i + size), range(k, k + size))
 
 
 def _followed(old: list[bytes], new: list[bytes]) -> Iterator[tuple[int, int]]:

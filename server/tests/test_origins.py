@@ -8,6 +8,7 @@ from time import perf_counter
 
 import pytest
 
+from histories import limited
 from hypergravity_server.origins import Origins
 
 
@@ -168,6 +169,67 @@ def test_plain_cherry_pick_and_both_reverts(repo: Path) -> None:
         notes.prepare(repo)
         who = notes.why(repo, "cost", 1, final)[0]
         assert (who.worker, who.commit, who.checks) == ("A", picked, 2)
+
+
+def test_a_file_that_gets_its_old_name_back(repo: Path, tmp_path: Path) -> None:
+    """The names led in a circle, and the search for the source of a copy never ended."""
+    block = "".join(f"    total_{name} = count(orders, {name})\n" for name in ("paid", "open", "late", "lost"))
+    (repo / "orders").write_text(block)
+    first = save(repo, "Count the orders")
+    git(repo, "mv", "orders", "sales")
+    save(repo, "Call them sales")
+    git(repo, "mv", "sales", "orders")
+    save(repo, "Call them orders again")
+    (repo / "copy").write_text("def report(orders):\n" + block)
+    last = save(repo, "Report on them")
+    with Origins(tmp_path / "db") as notes, limited(3):
+        assert [origin.commit for origin in notes.why(repo, "copy", 2, "def report(orders):\n" + block)] == [last, first]
+        assert [origin.commit for origin in notes.why(repo, "orders", 2, block)] == [first]
+
+
+def test_blocks_that_change_places(tmp_path: Path) -> None:
+    """Both are put there before they are taken away, so each one leads to the other."""
+    one, two = ("".join(f"{name}_{word} = load({word}, {name})\n" for word in ("day", "month", "year")) for name in ("start", "end"))
+    head, tail = "import dates\n", "import times\n"
+    with Origins(tmp_path / "db") as notes, limited(3):
+        notes.wrote("a", "Load the start", "1", "A", "x", None, head + one)
+        notes.wrote("b", "Load the end", "1", "B", "y", None, tail + two)
+        for before, after in ((one, two), (two, one)) * 20:
+            other, now = tail + after, tail + before
+            notes.wrote("c", "Swap them", "1", "C", "y", other, other + before)
+            notes.wrote("c", "Swap them", "1", "C", "x", head + before, head + before + after)
+            notes.wrote("c", "Swap them", "1", "C", "x", head + before + after, head + after)
+            notes.wrote("c", "Swap them", "1", "C", "y", other + before, now)
+        assert [notes.why(tmp_path, "x", n, head + one)[0].worker for n in (1, 2, 3, 4)] == ["A"] * 4
+        assert [notes.why(tmp_path, "y", n, tail + two)[0].worker for n in (1, 2, 3, 4)] == ["B"] * 4
+
+
+@pytest.mark.parametrize("shape", ["equal lines", "a table", "one long line", "spaces", "a copy with changes", "brackets"])
+def test_large_shapes_end_soon(repo: Path, tmp_path: Path, shape: str) -> None:
+    """Files that nobody reads line by line. Nothing in here may take time that grows with the square."""
+    size = 20_000
+    old, new = {
+        "equal lines": ("0,\n" * size, "1,\n" + "0,\n" * (size - 5) + "2,\n"),
+        "a table": tuple("".join(f"{i * i * by % 7}, {i * by % 11}, {i % 13},\n" for i in range(size)) for by in (3, 5)),
+        "one long line": tuple("".join(f"a{i}=b{i * by};" for i in range(100_000)) for by in (3, 5)),
+        "spaces": (" " * 200_000 + "x\n", " " * 200_000 + "y\n" + "}" * 50_000 + "z\n"),
+        "a copy with changes": tuple("".join(f"name_{i} = value({i}, {i % by})\n" for i in range(size)) for by in (1, 5)),
+        "brackets": ("name = {\n" + "{\n},\n" * size, "other = {\n" + "},\n{\n" * size),
+    }[shape]
+    (repo / "a").write_text(old)
+    save(repo, "Old")
+    (repo / "a").write_text(new)
+    (repo / "b").write_text(old)
+    save(repo, "New")
+    with Origins(tmp_path / "db") as notes, limited(6):
+        notes.prepare(repo)
+        found = notes.why(repo, "b", 2, old)
+        if shape == "a copy with changes":
+            assert [origin.message for origin in found] == ["Old"]
+        notes.wrote("a", "Step", "1", "A", "a", new, old)
+        notes.wrote("a", "Step", "2", "A", "b", old, None)
+        for line in (1, 3, old.count("\n")):
+            notes.why(repo, "a", line, old)
 
 
 def test_large_file(repo: Path, tmp_path: Path) -> None:

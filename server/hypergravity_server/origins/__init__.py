@@ -327,7 +327,8 @@ def _reason_for(trails: list[Trail], text: list[bytes], n: int) -> tuple[Trail, 
         # A line that says nothing is easily mistaken for another one like it. One that ends something belongs to where
         # that begins, and any other to the line above it or below.
         if closes(text[n]):
-            friends = [i for i in range(n - 1, -1, -1) if text[i].strip() and indent(text[i]) <= indent(text[n])][:1]
+            above = (i for i in range(n - 1, -1, -1) if text[i].strip() and indent(text[i]) <= indent(text[n]))
+            friends = [i for i in [next(above, None)] if i is not None]
         else:
             friends = [i for i in full if i < n][-1:] + [i for i in full if i > n][:1]
         if not friends or any(not trails[i] or trails[i][-1][:2] == trails[n][-1][:2] for i in friends):

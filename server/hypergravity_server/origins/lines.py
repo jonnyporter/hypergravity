@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from difflib import SequenceMatcher
 from hashlib import blake2b
-from itertools import chain
+from itertools import accumulate, chain
+from typing import Any
 
 type Content = str | bytes | None
 # The place in the old text, the lines that went, the place in the new text, the lines that came.
@@ -28,9 +30,12 @@ yield""".split())  # fmt: skip
 # After these, a name is a new one.
 _DEFINES = frozenset(b"as case catch class const def enum fn for func function import let struct type typealias val var".split())
 _BELONGS_ABOVE = re.compile(rb"\s*([)\]}]|</|(end|else|elif|except|finally|catch|done|fi)\b)")
-_CLOSES = re.compile(rb"\s*(</[\w.:-]+>|[)\]}>;,:]|\b(end|done|fi|esac)\b|\s)+$")
-# Two texts with more pairs of words than this are not compared word by word.
-_MOST_PAIRS = 30_000_000
+_CLOSES = re.compile(rb"(?:</[\w.:-]+>|[)\]}>;,:\s]|\b(?:end|done|fi|esac)\b)+$")
+# Longer texts are compared piece by piece, and after so many steps (a quarter of a second) the rest counts as different.
+_LONG = 1000
+_MOST_STEPS = 4_000_000
+# Nobody wrote a line that is longer than this, so nobody asks for the words in it.
+_LONGEST = 4000
 
 
 def lines(content: Content) -> list[bytes]:
@@ -50,13 +55,13 @@ def key(line: bytes) -> int:
 def telling(line: bytes) -> int:
     """How much there is in it by which it can be known again: the words that not every program has, and one more
     if it is a longer line."""
-    words = list(filter(_is_word, _TOKEN.findall(line)))
+    words = list(filter(_is_word, _TOKEN.findall(line[:_LONGEST])))
     return sum(len(word) > 2 for word in set(words) - _COMMON) + (len(words) > 3)
 
 
 def closes(line: bytes) -> bool:
     """It only ends something that began further up."""
-    return bool(_CLOSES.match(line))
+    return bool(_CLOSES.match(line.strip()))
 
 
 def indent(line: bytes) -> int:
@@ -67,20 +72,68 @@ def indent(line: bytes) -> int:
 # Which lines are new
 
 
-def differences(a: Sequence[int], b: Sequence[int]) -> Iterator[tuple[int, int, int, int]]:
-    """The ranges of both that differ. Most changes have a long common beginning and end."""
-    start, i, k = 0, len(a), len(b)
-    while start < min(i, k) and a[start] == b[start]:
-        start += 1
-    while min(i, k) > start and a[i - 1] == b[k - 1]:
+def differences(a: Sequence[Any], b: Sequence[Any]) -> Iterator[tuple[int, int, int, int]]:
+    """The ranges of both that differ."""
+    i = k = 0
+    for start, start_b, size in [*alike(a, b), (len(a), len(b), 0)]:
+        if start > i or start_b > k:
+            yield i, start, k, start_b
+        i, k = start + size, start_b + size
+
+
+def alike(a: Sequence[Any], b: Sequence[Any]) -> Iterator[tuple[int, int, int]]:
+    """The ranges that both have, in order: where they begin and how long they are. Most changes have a long common
+    beginning and end. What lies between is compared from one line that is there only once to the next, because
+    the time for a comparison grows with the square."""
+    low, i, k = 0, len(a), len(b)
+    while low < min(i, k) and a[low] == b[low]:
+        low += 1
+    while min(i, k) > low and a[i - 1] == b[k - 1]:
         i, k = i - 1, k - 1
-    if start == i or start == k:
-        if i != k:
-            yield start, i, start, k
-        return
-    for tag, i1, i2, k1, k2 in SequenceMatcher(None, a[start:i], b[start:k]).get_opcodes():
-        if tag != "equal":
-            yield start + i1, start + i2, start + k1, start + k2
+    if low:
+        yield 0, 0, low
+    at, at_b, left = low, low, _MOST_STEPS
+    for start, start_b in [*(_anchors(a, b, low, i, k) if i - low > _LONG else ()), (i, k)]:
+        if start > at and start_b > at_b:
+            matcher = SequenceMatcher(None, a[at:start], b[at_b:start_b])
+            # What one search costs is known before. Long ranges are found first, so the time is used for those.
+            steps = [0, *accumulate(1 + len(matcher.b2j.get(x, ())) for x in a[at:start])]
+            found, todo = [], [(0, start - at, 0, start_b - at_b)]
+            while todo:
+                x, x_end, y, y_end = todo.pop()
+                left -= steps[x_end] - steps[x]
+                if x == x_end or y == y_end or left < 0:
+                    continue
+                m, n, size = matcher.find_longest_match(x, x_end, y, y_end)
+                if size:
+                    found.append((at + m, at_b + n, size))
+                    todo += (x, m, y, n), (m + size, x_end, n + size, y_end)
+            yield from sorted(found)
+        if start < i:
+            yield start, start_b, 1
+        at, at_b = start + 1, start_b + 1
+    if i < len(a):
+        yield i, k, len(a) - i
+
+
+def _anchors(a: Sequence[Any], b: Sequence[Any], low: int, i: int, k: int) -> list[tuple[int, int]]:
+    """What is there once on both sides, as much of it as has the same order."""
+    of_a, of_b = Counter(a[low:i]), Counter(b[low:k])
+    where = {x: n for n, x in enumerate(b[low:k], low)}
+    pairs = [(n, where[x]) for n, x in enumerate(a[low:i], low) if of_a[x] == 1 == of_b[x]]
+    ends: list[int] = []
+    last: list[int] = []
+    before = []
+    for number, (_, n) in enumerate(pairs):
+        at = bisect_left(ends, n)
+        before.append(last[at - 1] if at else -1)
+        ends[at : at + 1], last[at : at + 1] = [n], [number]
+    found = []
+    number = last[-1] if last else -1
+    while number >= 0:
+        found.append(pairs[number])
+        number = before[number]
+    return found[::-1]
 
 
 def hunks(old: list[bytes], new: list[bytes]) -> list[Hunk]:
@@ -141,6 +194,8 @@ def _is_word(token: bytes) -> bool:
 
 
 def _tokens(line: bytes) -> list[bytes]:
+    if len(line) > _LONGEST:
+        return [line.strip()]
     return [b'"' if token in (b"'", b"`") else token for token in _TOKEN.findall(line)]
 
 
@@ -177,11 +232,8 @@ def _parts(old: list[list[bytes]], new: list[list[bytes]], shared: Counter[tuple
     end, and where the next ones begin."""
     a = [(token, i) for i, line in enumerate(old) for token in line if _is_word(token)]
     b = [(token, k) for k, line in enumerate(new) for token in line if _is_word(token)]
-    if not a or not b or len(a) * len(b) > _MOST_PAIRS:
-        return []
     of_old, of_new = Counter(i for _, i in a), Counter(k for _, k in b)
-    matcher = SequenceMatcher(None, [token for token, _ in a], [token for token, _ in b], len(a) > 2000)
-    for x, y, size in matcher.get_matching_blocks():
+    for x, y, size in alike([token for token, _ in a], [token for token, _ in b]):
         shared.update((a[x + d][1], b[y + d][1]) for d in range(size))
     parts: list[list[int]] = []
     for (i, k), count in sorted(shared.items()):
@@ -293,21 +345,24 @@ def again(gone: Sequence[Run], fresh: Sequence[Run]) -> Iterator[tuple[int, int,
             if value:
                 places[value].append((g, j))
     for f, (keys, weights) in enumerate(fresh):
-        i = 0
+        i = done = 0
         while i < len(keys):
-            most, size, best = 0, 0, []
-            for g, j in places.get(keys[i], ())[:64]:
-                source, length, weight = gone[g][0], 0, 0
-                while i + length < len(keys) and j + length < len(source) and keys[i + length] == source[j + length]:
-                    weight += weights[i + length]
-                    length += 1
+            most, best = 1, []
+            # A line that says nothing only counts beside others. So blocks are found by the first line that does.
+            for g, j in places.get(keys[i], ())[:64] if weights[i] else ():
+                source, up, down, weight = gone[g][0], 0, 1, weights[i]
+                while i - up > done and j > up and keys[i - up - 1] == source[j - up - 1]:
+                    up += 1
+                while i + down < len(keys) and j + down < len(source) and keys[i + down] == source[j + down]:
+                    weight += weights[i + down]
+                    down += 1
                 if weight > most:
-                    most, size, best = weight, length, []
-                if weight == most:
-                    best.append((g, j))
-                    size = min(size, length)
-            if most > 1:
-                yield f, i, size, most, best
-                i += size
+                    most, best = weight, []
+                if weight == most > 1:
+                    best.append((g, j, up, down))
+            if best:
+                up, down = min(up for _, _, up, _ in best), min(down for _, _, _, down in best)
+                yield f, i - up, up + down, most, [(g, j - up) for g, j, _, _ in best]
+                done = i = i + down
             else:
                 i += 1
