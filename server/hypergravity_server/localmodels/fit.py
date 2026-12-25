@@ -114,12 +114,8 @@ def at_once(found: Found, tokens: int, spare: int) -> int:
 
 
 def needed(found: Found, tokens: int, at_once: int = _FEWER_AT_ONCE[-1]) -> int:
-    try:
-        eyes = os.path.getsize(found.eyes) if found.eyes else 0
-    except OSError:
-        eyes = 0
     return (
-        found.size + eyes + conversation_bytes(found, tokens)
+        found.size + found.eyes_size + conversation_bytes(found, tokens)
         + copies(found) * copy_bytes(found) + _work_bytes(found, tokens, at_once)
     )
 

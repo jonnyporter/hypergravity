@@ -24,7 +24,7 @@ from typing import Any
 
 from ..conversation import estimate
 from ..lmstudio import StreamEvent
-from . import sandbox, words
+from . import drives, sandbox, words
 from .find import Found
 from .mac import in_memory
 
@@ -334,7 +334,9 @@ class Engine:
         own, and tells its size differently each time, depending on who has read the file."""
         # A file that was moved away meanwhile stays in memory as long as the program uses it.
         with suppress(OSError):
-            self._from_files = sum(in_memory(Path(file)) for file in self._used_in_place())
+            self._from_files = sum(
+                drives.ask(file, in_memory, Path(file)) for file in self._used_in_place()
+            )
 
     def memory_bytes(self) -> int:
         """What the model takes now, all of it in memory. 0 when it is not running."""

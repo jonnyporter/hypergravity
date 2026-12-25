@@ -10,15 +10,17 @@ import json
 import re
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..config import _write_private_file
-from . import families, helpers, words
+from . import drives, families, helpers, words
 from .find import (
     CHAT,
     DRIVE_MISSING,
+    DRIVE_SILENT,
     GONE,
     NO_ACCESS,
     THERE,
@@ -37,7 +39,9 @@ from .process import Helper
 
 _FILE = "models.json"
 # Raise it when `Found` changes, so that everything is read again.
-_FORM = 7
+_FORM = 8
+# So many drives may hang at once before a look gives up.
+_MOST_SILENT = 5
 DEFAULTS: dict[str, Any] = {
     "idle_minutes": 15,
     "folder": "",
@@ -61,7 +65,7 @@ class Entry:
     # Other names it answers to: how LM Studio and old sessions call it.
     names: list[str] = field(default_factory=list)
     # Why it can't be used, where that is so. Besides those of `Found` there are "unknown",
-    # "needs_macos", "no_engine", "drive_missing" and "no_access".
+    # "needs_macos", "no_engine", "drive_missing", "drive_silent" and "no_access".
     why: str = ""
     # The oldest macOS that its engine runs on.
     macos: str = ""
@@ -79,6 +83,7 @@ class Entry:
             "no_engine": words.ENGINE_MISSING,
             "no_access": words.NO_ACCESS,
             "drive_missing": words.drive_missing(drive_of(self.found.path)),
+            "drive_silent": words.drive_silent(drives.name_of(self.found.path)),
         }.get(self.why, words.UNSUPPORTED)
 
 
@@ -252,8 +257,9 @@ class Library:
         places = known_places(self.home, self.env)
         if (state := state_of(self.own_folder)) != GONE:
             places.append(Place(words.OWN_PLACE, self.own_folder, "own", state))
-        chosen = str(self._settings["folder"] or "")
-        for folder in [*self._added, chosen]:
+        with self._lock:
+            added = [*self._added, str(self._settings["folder"] or "")]
+        for folder in added:
             path = Path(folder)
             if folder and all(path != p.folder for p in places):
                 state = state_of(path)
@@ -264,13 +270,13 @@ class Library:
     def folder_for_new(self) -> Path:
         """Where new models go: where the person keeps theirs already, so that both apps see them."""
         with self._lock:
-            chosen = str(self._settings["folder"] or "")
-            if chosen:
-                return Path(chosen)
-            for place in self._places or self._all_places():
-                if place.name == "LM Studio" and place.state in (THERE, DRIVE_MISSING):
-                    return place.folder
-            return self.own_folder
+            chosen, places = str(self._settings["folder"] or ""), list(self._places)
+        if chosen:
+            return Path(chosen)
+        for place in places or self._all_places():
+            if place.name == "LM Studio" and place.state in (THERE, DRIVE_MISSING, DRIVE_SILENT):
+                return place.folder
+        return self.own_folder
 
     # --- Models ---
 
@@ -279,13 +285,23 @@ class Library:
             return list(self._entries)
 
     def look(self) -> list[Entry]:
-        """Looks for models. Takes a second or two the first time, and a third of one later."""
+        """Looks for models. Takes a second or two the first time, and a third of one later. A drive
+        that hangs is left out as soon as that is known."""
+        for _ in range(_MOST_SILENT):
+            with suppress(drives.DriveSilent):
+                return list(drives.watch(self._look))
+        return self.entries()
+
+    def _look(self) -> list[Entry]:
+        # Nobody else has to wait for a drive: the lock is free while one is asked.
         with self._lock:
             before = list(self._entries)
-            places = self._all_places()
             notes = Notes(dict(self._notes.known))
+        places = self._all_places()
         found = find_models(places, notes=notes, use_spotlight=self.use_spotlight)
         named = lm_studio_names(self.home)
+        # A look that was left behind ends here, and changes nothing.
+        drives.at("/")
         with self._lock:
             entries = self._named([m for m in found if m.job == CHAT], before, named)
             entries += _still_known(before, entries, places)
@@ -293,7 +309,7 @@ class Library:
             self._notes = notes
             # What is gone for good is forgotten, what is on a missing drive is not.
             self._notes.known = {
-                p: n for p, n in notes.known.items() if p in seen or drive_of(p)
+                p: n for p, n in notes.known.items() if p in seen or drive_of(p) or drives.silent(p)
             }
             for entry in entries:
                 entry.why, entry.macos = entry.why or self._why(entry.found), self.engines.mlx_macos
@@ -307,8 +323,8 @@ class Library:
     def helper_for(self, found: Found, repo: str = "") -> Helper | None:
         """What guesses ahead for this model and can be used now."""
         with self._lock:
-            there = [h for h in self._helpers if not drive_of(h.path) and Path(h.path).exists()]
-        return helpers.for_model(found, there, repo)
+            known = list(self._helpers)
+        return helpers.for_model(found, [h for h in known if drives.is_there(h.path)], repo)
 
     def _why(self, found: Found) -> str:
         if found.why:
@@ -396,6 +412,8 @@ def _still_known(before: list[Entry], now: list[Entry], places: list[Place]) -> 
             continue
         if drive_of(path):
             entry.why = DRIVE_MISSING
+        elif drives.silent(path):
+            entry.why = DRIVE_SILENT
         elif any(p.state == NO_ACCESS and path.is_relative_to(p.folder) for p in places):
             entry.why = NO_ACCESS
         else:

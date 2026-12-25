@@ -5,9 +5,11 @@ from __future__ import annotations
 import io
 import os
 import struct
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, BinaryIO
+
+from . import drives
 
 _MAGIC = b"GGUF"
 _NUMBERS = {
@@ -34,9 +36,13 @@ class _Reader:
     Not with a mapped file: a drive that is unplugged meanwhile would end the whole helper.
     """
 
-    def __init__(self, file: BinaryIO, size: int) -> None:
+    def __init__(
+        self, file: BinaryIO, size: int, next_step: Callable[[], None] = lambda: None
+    ) -> None:
+        """`next_step` is called before each part that is read."""
         self.file = file
         self.size = size
+        self.next_step = next_step
         self.data = bytearray()
         self.at = 0
 
@@ -46,6 +52,7 @@ class _Reader:
         if end > self.size or end > _MOST_BYTES:
             raise NotGguf("the file ends too early")
         while len(self.data) < end:
+            self.next_step()
             more = self.file.read(max(_AT_ONCE, end - len(self.data)))
             if not more:
                 raise NotGguf("the file ends too early")
@@ -123,8 +130,9 @@ def read_header(path: Path) -> dict[str, Any]:
     """All keys with their values. Long lists are left out."""
     try:
         with open(path, "rb", buffering=0) as file:
-            return dict(_keys(_Reader(file, os.fstat(file.fileno()).st_size)))
-    except (OSError, ValueError, struct.error) as exc:
+            size = os.fstat(file.fileno()).st_size
+            return dict(_keys(_Reader(file, size, lambda: drives.at(path))))
+    except (ValueError, struct.error) as exc:
         raise exc if isinstance(exc, NotGguf) else NotGguf(str(exc)) from exc
 
 

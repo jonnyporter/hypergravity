@@ -20,13 +20,14 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, NamedTuple
 
 import httpx
 
 from ..config import _write_private_file
-from . import fit, words
+from . import drives, fit, words
 from .find import drive_of, file_size, read_json
 from .finish import finish
 from .hub import Hub, HubError, Offer, RemoteFile, Variant, refused
@@ -37,6 +38,8 @@ logger = logging.getLogger(__name__)
 _FILE = "downloads.json"
 _PART = ".part"
 _PIECE = 1024 * 1024
+# Seconds that a drive may take to write one piece, and all that macOS still holds back for it.
+_WRITING, _WRITING_ALL = 120.0, 900.0
 _TELL_EVERY = 0.5
 # The speed is that of the last seconds.
 _SPEED_OVER = 8.0
@@ -183,7 +186,8 @@ class Downloads:
                 continue
             if download.state in ACTIVE:
                 download.state = WAITING
-            download.done = await asyncio.to_thread(_there, download)
+            with suppress(drives.DriveSilent):
+                download.done = await _ask(download, _there, download)
             self.all.append(download)
         self._next()
 
@@ -232,7 +236,7 @@ class Downloads:
             variant, helper = replace(variant, files=[*variant.files, *helper.files]), None
         for one in (variant, helper):
             if one is not None:
-                place = await asyncio.to_thread(_place_for, one, folder)
+                place = await asyncio.to_thread(drives.ask, folder, _place_for, one, folder)
                 files += [_wanted(one, file, place) for file in one.files]
         download = Download(
             id=uuid.uuid4().hex[:12], repo=variant.repo, variant=variant.name, title=offer.title,
@@ -241,8 +245,8 @@ class Downloads:
             # The small ones first. They say what the model is.
             files=sorted(files, key=lambda f: f.size),
         )
-        download.done = await asyncio.to_thread(_there, download)
-        await asyncio.to_thread(_check_room, download)
+        download.done = await _ask(download, _there, download)
+        await _ask(download, _check_room, download)
         # Two calls at once may have come this far.
         if there := self.of(variant.repo, variant.name):
             return there
@@ -259,8 +263,8 @@ class Downloads:
 
     async def resume(self, download: Download) -> None:
         if download.state in (PAUSED, FAILED):
-            download.done = await asyncio.to_thread(_there, download)
-            await asyncio.to_thread(_check_room, download)
+            download.done = await _ask(download, _there, download)
+            await _ask(download, _check_room, download)
             download.state, download.why = WAITING, ""
             self._next()
             await self._changed(download)
@@ -270,13 +274,20 @@ class Downloads:
         if download in self.all:
             self.all.remove(download)
         was_done, download.state = download.state == DONE, CANCELLED
-        await finish(self._end(download, remove=not was_done))
+        try:
+            await finish(self._end(download, remove=not was_done))
+        except drives.DriveSilent:
+            # What was fetched is still there, so it stays in the list and can be removed later.
+            download.state, download.why = FAILED, words.WHY_DRIVE_SILENT
+            self.all.append(download)
+            await self._changed(download)
+            raise
 
     async def _end(self, download: Download, *, remove: bool = False) -> None:
         try:
             await self._stop(download)
             if remove:
-                await asyncio.to_thread(self._remove, download)
+                await _ask(download, self._remove, download)
             await self._changed(download)
         finally:
             self._next()
@@ -381,12 +392,12 @@ class Downloads:
         await self._changed(download)
 
     async def _fetch(self, download: Download) -> None:
-        await asyncio.to_thread(Path(download.folder).mkdir, parents=True, exist_ok=True)
+        await _ask(download, partial(Path(download.folder).mkdir, parents=True, exist_ok=True))
         await self._compare(download)
-        await asyncio.to_thread(_check_room, download)
+        await _ask(download, _check_room, download)
         whole = 0
         for file in download.files:
-            if not await asyncio.to_thread(_is_whole, file):
+            if not await _ask(download, _is_whole, file):
                 await self._fetch_file(download, file, whole)
             whole += file.size
             download.count(whole)
@@ -396,19 +407,20 @@ class Downloads:
         one. Its content is read once. When it is something else it stays as it is, and the model
         goes into a folder of its own."""
         for file in list(download.files):
-            if not os.path.lexists(file.place):
+            if not await _ask(download, os.path.lexists, file.place):
                 continue
-            if await asyncio.to_thread(_is_whole, file):
+            if await _ask(download, _is_whole, file):
                 if file.place in (*download.written, *download.checked):
                     continue
                 download.state = CHECKING
                 await self._say(download)
-                if await asyncio.to_thread(_is_right, file):
+                if await _ask(download, _is_right, file):
                     download.checked.append(file.place)
                     continue
-            needed = {os.path.realpath(file.place), *await asyncio.to_thread(self._needed, download)}
-            await asyncio.to_thread(_move_on, download, Path(file.place).parent, needed)
-            download.done = await asyncio.to_thread(_there, download)
+            real = await _ask(download, os.path.realpath, file.place)
+            needed = {real, *await _ask(download, self._needed, download)}
+            await _ask(download, _move_on, download, Path(file.place).parent, needed)
+            download.done = await _ask(download, _there, download)
             return await self._compare(download)
         download.state = RUNNING
         self._save()
@@ -424,10 +436,10 @@ class Downloads:
     async def _fetch_once(self, download: Download, file: Wanted, before: int) -> bool:
         """Whether the file is whole and right now. A part that is wrong is removed."""
         part = Path(file.place + _PART)
-        if file_size(part) > _SLOW_TO_CHECK:
+        if await _ask(download, file_size, part) > _SLOW_TO_CHECK:
             download.state = CHECKING
             await self._say(download)
-        there = await asyncio.to_thread(_Part, part, file)
+        there = await _ask(download, _Part, part, file)
         try:
             if download.state != RUNNING:
                 download.state = RUNNING
@@ -437,25 +449,26 @@ class Downloads:
                 headers = {"Range": f"bytes={there.size}-"} if there.size else {}
                 async with self.hub.client.stream("GET", address, headers=headers) as answer:
                     if answer.status_code == 416:
-                        await asyncio.to_thread(there.begin_again)
+                        await _ask(download, there.begin_again)
                         return False
                     if answer.status_code >= 400:
                         raise refused(answer.status_code)
                     begins = answer.headers.get("content-range", "").startswith(f"bytes {there.size}-")
                     if there.size and (answer.status_code != 206 or not begins):
                         # It sends the whole file, whatever it was asked for.
-                        await asyncio.to_thread(there.begin_again)
+                        await _ask(download, there.begin_again)
                     async for piece in answer.aiter_raw(_PIECE):
-                        await asyncio.to_thread(there.add, piece)
+                        await _ask(download, there.add, piece)
                         download.count(before + there.size)
                         if time.monotonic() - self._told > _TELL_EVERY:
-                            await asyncio.to_thread(_check_room, download, exactly=False)
+                            await _ask(download, partial(_check_room, download, exactly=False))
                             await self._say(download)
             if there.size < file.size:
                 raise httpx.RemoteProtocolError("the file ended too early")
-            return await asyncio.to_thread(there.finish)
+            return bool(await _ask(download, there.finish))
         finally:
-            await asyncio.shield(asyncio.to_thread(there.close))
+            with suppress(drives.DriveSilent):
+                await asyncio.shield(_ask(download, there.close))
 
 
 class _Part:
@@ -466,11 +479,15 @@ class _Part:
         self._sum = _sum_for(wanted)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.file: BinaryIO = open(path, "r+b" if path.exists() else "w+b")  # noqa: SIM115
-        while piece := self.file.read(_PIECE):
+        while piece := self._read():
             self._sum.update(piece)
             self.size += len(piece)
         if self.size > wanted.size:
             self.begin_again()
+
+    def _read(self) -> bytes:
+        drives.at(self.path)
+        return self.file.read(_PIECE)
 
     def begin_again(self) -> None:
         self.file.seek(0)
@@ -481,11 +498,14 @@ class _Part:
     def add(self, piece: bytes) -> None:
         if self.size + len(piece) > self.wanted.size:
             raise _Damaged
+        # A slow drive lets one wait while it writes what came before.
+        drives.at(self.path, _WRITING)
         self.file.write(piece)
         self._sum.update(piece)
         self.size += len(piece)
 
     def finish(self) -> bool:
+        drives.at(self.path, _WRITING_ALL)
         self.file.flush()
         if self._sum.hexdigest() != self.wanted.sum.partition(":")[2]:
             self.begin_again()
@@ -522,6 +542,11 @@ class _AwakeMac:
         if self._process is not None and self._process.returncode is None:
             self._process.terminate()
             await self._process.wait()
+
+
+async def _ask(download: Download, work: Callable[..., Any], *args: Any) -> Any:
+    """Does something with its files. Raises `DriveSilent` when their drive hangs."""
+    return await asyncio.to_thread(drives.ask, download.folder, work, *args)
 
 
 # --- Files -------------------------------------------------------------------------------------
@@ -586,6 +611,7 @@ def _is_right(file: Wanted) -> bool:
     with open(file.place, "rb") as there:
         while piece := there.read(_PIECE):
             total.update(piece)
+            drives.at(file.place)
     return total.hexdigest() == file.sum.partition(":")[2]
 
 
@@ -626,6 +652,8 @@ def _check_room(download: Download, *, exactly: bool = True) -> None:
 
 
 def _reason(exc: OSError, download: Download) -> str:
+    if isinstance(exc, drives.DriveSilent):
+        return words.WHY_DRIVE_SILENT
     if drive_of(Path(download.folder)):
         return words.WHY_DRIVE
     if exc.errno in (errno.ENOSPC, errno.EDQUOT):

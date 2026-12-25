@@ -41,7 +41,7 @@ from ..lmstudio import (
 )
 from ..model_memory import ModelMemory
 from ..models import ModelInfo
-from . import families, fit, words
+from . import drives, families, fit, words
 from .getting import Getting
 from .keep import Kept
 from .find import Found, file_size, read_json
@@ -65,6 +65,8 @@ logger = logging.getLogger(__name__)
 
 # A model of 20 GB on a slow drive takes three minutes.
 LONGEST_LOAD = 600.0
+# When loading gets no further for so long, the drive is asked whether it still answers.
+STUCK = 60.0
 # How often it is looked whether the loaded model is still used, and still there.
 CHECK_EVERY = 15.0
 # A list that is older is read again in the background when somebody asks for it.
@@ -82,6 +84,8 @@ A_MOMENT = 1e9
 GIVING_BACK = 6.0
 # What only our engines lack. LM Studio may be able to run such a model.
 _PERHAPS_LM_STUDIO = ("no_engine", "needs_macos", "unknown")
+# Reasons that can be over by now: the drive was plugged in, the download has ended.
+_MAY_PASS = ("drive_missing", "drive_silent", "no_access", "incomplete")
 # After one of these a person has seen a part of the answer.
 _WORDS_OF_IT = ("reasoning_delta", "content_delta", "tool_draft", "tool_calls")
 
@@ -305,9 +309,9 @@ class LocalModels(LMStudioClient):
         await asyncio.shield(self.look_in_the_background())
 
     async def _find(self, name: str) -> Entry | None:
-        """The model with this name. Looks once more when it is not known."""
+        """The model with this name. Looks once more when it is not known, or could not be used."""
         entry = self.library.get(name)
-        if entry is None and self._age() > 5.0:
+        if (entry is None or entry.why in _MAY_PASS) and self._age() > 5.0:
             await self.look()
             entry = self.library.get(name)
         return entry
@@ -538,7 +542,7 @@ class LocalModels(LMStudioClient):
     async def _load_ourselves(
         self, entry: Entry, wished: int, progress_cb: ProgressCallback
     ) -> None:
-        if not await asyncio.to_thread(lambda: all(map(os.path.exists, entry.found.files))):
+        if not await asyncio.to_thread(_can_be_read, entry.found):
             await self.look()
             again = self.library.get(entry.id)
             if again is None or again.why:
@@ -566,8 +570,13 @@ class LocalModels(LMStudioClient):
             else:
                 helper = None
         spare = room.free - fit.needed(counted, length)
-        engine = self._make(entry, length, spare, helper)
-        await self._start(engine, progress_cb)
+        try:
+            engine = await asyncio.to_thread(
+                drives.ask, entry.found.path, self._make, entry, length, spare, helper
+            )
+        except drives.DriveSilent as exc:
+            raise EngineError(words.not_usable(entry.title, str(exc))) from exc
+        await self._start(engine, entry.title, progress_cb)
         self._loaded, self._went = Loaded(entry, engine, wished), None
 
     def _helper_for(self, found: Found) -> Helper | None:
@@ -587,8 +596,12 @@ class LocalModels(LMStudioClient):
             self.engines.mlx, entry.found, length, base=self._run_folder, spare=spare, helper=helper
         )
 
-    async def _start(self, engine: Engine, progress_cb: ProgressCallback) -> None:
+    async def _start(self, engine: Engine, title: str, progress_cb: ProgressCallback) -> None:
+        so_far, before = 0.0, -1.0
+
         async def progress(share: float) -> None:
+            nonlocal so_far
+            so_far = share
             await invoke_progress(progress_cb, share, words.loading_into_memory(share))
 
         self._starting, self._load_cancelled = engine, False
@@ -596,6 +609,11 @@ class LocalModels(LMStudioClient):
         try:
             async with asyncio.timeout(LONGEST_LOAD):
                 self._start_task = asyncio.create_task(engine.start(progress))
+                while not (await asyncio.wait({self._start_task}, timeout=STUCK))[0]:
+                    # Is it busy, or does it wait for a drive that hangs? Only the drive can tell.
+                    if so_far == before and engine.found.files:
+                        await asyncio.to_thread(_ask_drive, engine.found.files[0])
+                    before = so_far
                 await self._start_task
                 if helper is not None and engine.helper is None:
                     self._refused.add((engine.found.path, helper.path))
@@ -603,11 +621,15 @@ class LocalModels(LMStudioClient):
                     raise LoadCancelled(words.LOAD_CANCELLED)
         except BaseException as exc:
             engine.cancel()
+            if self._start_task is not None:
+                self._start_task.cancel()
             await finish(engine.stop())
             if self._load_cancelled:
                 raise LoadCancelled(words.LOAD_CANCELLED) from None
             if isinstance(exc, TimeoutError):
                 raise EngineError(words.ENGINE_SILENT) from exc
+            if isinstance(exc, drives.DriveSilent):
+                raise EngineError(words.drive_stopped(title, exc.drive)) from exc
             if isinstance(exc, OSError):
                 raise EngineError(words.ENGINE_MISSING) from exc
             raise
@@ -1028,6 +1050,27 @@ def _now() -> float:
 def _their_name(entry: Entry | None, name: str) -> str:
     """How LM Studio calls a model."""
     return entry.names[0] if entry and entry.names else name
+
+
+def _can_be_read(found: Found) -> bool:
+    """Whether its files are there, on a drive that answers."""
+    try:
+        there = drives.ask(found.path, lambda: all(map(os.path.exists, found.files)))
+        if there and found.files:
+            drives.read_a_little(found.files[0])
+    except OSError:
+        return False
+    return bool(there)
+
+
+def _ask_drive(file: str) -> None:
+    """Raises `DriveSilent` when the drive hangs. Other trouble the engine finds out itself."""
+    try:
+        drives.read_a_little(file)
+    except drives.DriveSilent:
+        raise
+    except OSError:
+        return
 
 
 def _length_for(entry: Entry, wished: int, room: fit.Room) -> int:

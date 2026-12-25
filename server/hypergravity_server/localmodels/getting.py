@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..models import ModelHelper, ModelInfo
-from . import fit, helpers, words
+from . import drives, fit, helpers, words
 from .downloads import DONE, Download, Downloads, room_for
 from .find import Found, hub_repo, read_json
 from .hub import SITE, Hub, HubError, Offer, Variant
@@ -266,8 +266,8 @@ class Getting:
             )
             raise Asks(question, apps)
         places = [p.folder for p in self.library.places()]
-        going = await asyncio.to_thread(what_goes, found, others, places, helper)
-        gone = [await asyncio.to_thread(_to_trash, path) for path in going]
+        going = await asyncio.to_thread(drives.ask, found.path, what_goes, found, others, places, helper)
+        gone = [await asyncio.to_thread(drives.ask, path, _to_trash, path) for path in going]
         await self._look()
         if not gone or not all(gone):
             raise OSError(words.TRASH_FAILED)

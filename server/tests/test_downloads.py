@@ -16,6 +16,7 @@ from hypergravity_server.localmodels import fit, getting, words
 from hypergravity_server.localmodels.downloads import Download, NoRoom
 from hypergravity_server.localmodels.hub import HubError
 from hypergravity_server.localmodels.library import Engines, Library
+from slow_drive import Drive, hold  # noqa: F401
 from support.fake_hub import Site
 from test_local_models import make_gguf, make_mlx
 
@@ -257,6 +258,43 @@ async def test_a_disk_that_refuses(
     await until(download, "failed")
     assert download.why == words.WHY_NOT_WRITABLE
     here.library.change_settings(settings)
+
+
+async def test_a_drive_that_hangs(
+    site: Site, desk: Desk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    hold: Callable[[Path], Drive],  # noqa: F811
+) -> None:
+    file = model(tmp_path)
+    site.add("maker/small", {"small-Q4_K_M.gguf": file})
+    here, folder = desk(), tmp_path / "outside"
+    folder.mkdir()
+    here.library.change_settings({"folder": str(folder)})
+    drive, real = hold(folder), d._Part.add
+    monkeypatch.setattr(d, "_WRITING", 0.3)
+
+    def add(self: Any, piece: bytes) -> None:
+        d.drives.at(self.path, d._WRITING)
+        drive.wait()
+        real(self, piece)
+
+    monkeypatch.setattr(d._Part, "add", add)
+    drive.hang()
+    with monkeypatch.context() as patch:
+        # It hangs only when the first piece is written.
+        patch.setattr(drive, "has", lambda path: False)
+        patch.setattr(d.drives, "name_of", lambda path: "Slow" if str(path).startswith(str(folder)) else "")
+        download = await here.get("maker/small")
+        await until(download, "failed")
+    assert download.row()["line"] == words.download_failed("drive not responding")
+    # As long as it hangs, nothing about this download can be done, and nobody waits for it.
+    for change in (here.downloads.resume, here.downloads.cancel):
+        with pytest.raises(d.drives.DriveSilent):
+            await asyncio.wait_for(change(download), 5)
+        assert download in here.downloads.all and download.state == "failed"
+    drive.answer()
+    await here.downloads.resume(download)
+    await until(download, "done")
+    assert Path(download.files[0].place).read_bytes() == file
 
 
 @pytest.mark.parametrize(("status", "why"), [("404", words.WHY_GONE), ("403", words.WHY_GATED), ("400", words.WHY_OTHER)])

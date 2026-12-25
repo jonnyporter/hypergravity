@@ -14,9 +14,9 @@ from pydantic import BaseModel, Field
 
 from ..lmstudio import LMStudioClient
 from ..models import LoadModelRequest
-from . import words
+from . import drives, words
 from .downloads import NoRoom
-from .find import DRIVE_MISSING, NO_ACCESS, Place, drive_of
+from .find import DRIVE_MISSING, DRIVE_SILENT, NO_ACCESS, Place, drive_of
 from .getting import Asks
 from .hub import HubError
 from .service import LocalModels
@@ -110,21 +110,21 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
 
     @app.get("/api/models/settings", dependencies=guards)
     async def get_model_settings(request: Request) -> dict[str, Any]:
-        return _settings(ours(request))
+        return await _settings(ours(request))
 
     @app.patch("/api/models/settings", dependencies=only_here)
     async def change_model_settings(body: ModelSettings, request: Request) -> dict[str, Any]:
         lm = ours(request)
         changes = body.model_dump(exclude_none=True)
         if folder := changes.get("folder"):
-            changes["folder"] = str(_folder(folder))
+            changes["folder"] = str(await _folder(folder))
         await lm.change_settings(changes)
-        return _settings(lm)
+        return await _settings(lm)
 
     @app.post("/api/models/places", dependencies=only_here)
     async def add_place(body: PlaceRequest, request: Request) -> dict[str, bool]:
         lm = ours(request)
-        lm.library.add_place(_folder(body.path))
+        lm.library.add_place(await _folder(body.path))
         lm.look_in_the_background()
         return {"looking": True}
 
@@ -176,7 +176,7 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         except NoRoom as exc:
             raise HTTPException(status_code=507, detail=str(exc)) from exc
         except OSError as exc:
-            raise HTTPException(status_code=409, detail=words.download_failed(words.WHY_DRIVE)) from exc
+            raise HTTPException(status_code=409, detail=_failed(exc, words.WHY_DRIVE)) from exc
         return download.row()
 
     @app.post("/api/models/trash", dependencies=guards)
@@ -196,7 +196,7 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
     @app.post("/api/models/reveal", dependencies=only_here)
     async def show_in_finder(body: ModelRequest, request: Request) -> dict[str, str]:
         entry = ours(request).library.get(body.model_id)
-        if entry is None or not Path(entry.found.path).exists():
+        if entry is None or not await asyncio.to_thread(drives.is_there, entry.found.path):
             raise HTTPException(status_code=404, detail=words.not_found(body.model_id))
         shown = await asyncio.create_subprocess_exec("/usr/bin/open", "-R", entry.found.path)
         await shown.wait()
@@ -213,17 +213,27 @@ def _trouble_told() -> Iterator[None]:
     except HubError as exc:
         raise HTTPException(status_code=503 if exc.is_offline else 409, detail=str(exc)) from exc
     except OSError as exc:
-        raise HTTPException(status_code=409, detail=words.download_failed(words.WHY_NOT_WRITABLE)) from exc
+        raise HTTPException(status_code=409, detail=_failed(exc, words.WHY_NOT_WRITABLE)) from exc
 
 
-def _settings(lm: LocalModels) -> dict[str, Any]:
+def _failed(exc: OSError, why: str) -> str:
+    is_silent = isinstance(exc, drives.DriveSilent)
+    return words.download_failed(words.WHY_DRIVE_SILENT if is_silent else why)
+
+
+async def _settings(lm: LocalModels) -> dict[str, Any]:
     """With the folder that is used when none is chosen."""
-    return {**lm.library.settings, "folder_for_new": str(lm.library.folder_for_new())}
+    folder = await asyncio.to_thread(lm.library.folder_for_new)
+    return {**lm.library.settings, "folder_for_new": str(folder)}
 
 
-def _folder(path: str) -> Path:
+async def _folder(path: str) -> Path:
     folder = Path(path).expanduser()
-    if not folder.is_absolute() or not folder.is_dir():
+    try:
+        is_one = folder.is_absolute() and await asyncio.to_thread(drives.ask, folder, folder.is_dir)
+    except drives.DriveSilent as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not is_one:
         raise HTTPException(status_code=400, detail=words.PLACE_NOT_A_FOLDER)
     return folder
 
@@ -232,8 +242,11 @@ def _row(place: Place) -> dict[str, Any]:
     line = {
         NO_ACCESS: words.PLACE_NO_ACCESS,
         DRIVE_MISSING: words.place_drive_missing(drive_of(place.folder)),
+        DRIVE_SILENT: words.drive_silent(drives.name_of(place.folder)),
     }.get(place.state)
+    # For the screens both are the same: not to be had now, for the reason in the line.
+    state = DRIVE_MISSING if place.state == DRIVE_SILENT else place.state
     return {
-        "path": str(place.folder), "name": place.name, "kind": place.kind, "state": place.state,
+        "path": str(place.folder), "name": place.name, "kind": place.kind, "state": state,
         "line": line, "left_out": place.left_out,
     }

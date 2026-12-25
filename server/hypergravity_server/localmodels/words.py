@@ -51,6 +51,13 @@ def drive_missing(name: str) -> str:
     return f"Drive disconnected, {name}"
 
 
+# macOS still lists its drive, but the drive gave no answer for more than 20 seconds: a loose cable, or
+# its electronics hang. It works again by itself as soon as the drive answers. Also the line of a
+# folder on such a drive, and a part of `not_usable`. 60 characters without the name.
+def drive_silent(name: str) -> str:
+    return f"Drive not responding, {name}"
+
+
 # Being fetched.
 def downloading(done: float, total: float) -> str:
     return f"Downloading, {gb(done)} of {gb(total)} GB"
@@ -171,6 +178,15 @@ ENGINE_STOPPED = "The model stopped unexpectedly. The next message will load it 
 OUT_OF_MEMORY = (
     "The model ran out of memory. Close other apps, or choose a shorter conversation length."
 )
+# While a model was loading, nothing more came from its drive for two minutes, and the drive did not
+# answer when it was asked. 160 characters with both names.
+def drive_stopped(name: str, drive: str) -> str:
+    return (
+        f"Stopped loading {name} from {drive} after 2 min with no response. No files were changed. "
+        "Unplug and reconnect the drive, then try again."
+    )
+
+
 # Loading took longer than ten minutes, or the engine does not answer at all.
 ENGINE_SILENT = "The model didn’t respond and was unloaded. The next message will load it again."
 # A person pressed Cancel while it was loading.
@@ -353,6 +369,7 @@ WHY_DAMAGED = "a file arrived damaged twice"
 WHY_GONE = "files are no longer available"
 WHY_GATED = "model requires an account"
 WHY_DRIVE = "drive disconnected"
+WHY_DRIVE_SILENT = "drive not responding"
 WHY_NOT_WRITABLE = "can’t write to folder"
 WHY_OTHER = "huggingface.co refused the download"
 

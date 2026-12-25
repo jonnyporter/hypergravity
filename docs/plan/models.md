@@ -56,7 +56,7 @@ The helper starts one process for the model that is loaded and ends it when the 
 | `too_large` | Does not fit into this Mac, not even with a short conversation | nothing |
 | `downloading` | Being fetched, waiting or paused. `line` says which, `download_id` is for the buttons. Its `id` is not the name of a model yet | Pause or Resume, Cancel |
 | `incomplete` | Files are missing, a download was stopped | Download the rest, where the source is known |
-| `drive_missing` | It is on a drive that is not connected | nothing |
+| `drive_missing` | It is on a drive that is not connected, or that does not answer. `line` says which | nothing |
 | `no_access` | macOS does not let Hypergravity read the folder | Open the setting |
 | `unsupported` | No engine here can run it. `line` says why | nothing |
 

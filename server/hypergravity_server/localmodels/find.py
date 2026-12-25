@@ -28,6 +28,7 @@ from .families import (
     quant_of,
     shown,
 )
+from . import drives
 from .gguf import NotGguf, read_header
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,8 @@ _LENGTH_KEYS = (
 
 CHAT = "chat"
 THERE, DRIVE_MISSING, NO_ACCESS, GONE = "there", "drive_missing", "no_access", "gone"
+# The drive is connected, but does not answer.
+DRIVE_SILENT = "drive_silent"
 
 
 @dataclass
@@ -103,6 +106,7 @@ class Found:
     # All files with weights, and the file with the part that sees.
     files: list[str] = field(default_factory=list)
     eyes: str = ""
+    eyes_size: int = 0
     # What the memory for a conversation depends on, see fit.py.
     shape: dict[str, Any] = field(default_factory=dict)
 
@@ -117,6 +121,7 @@ class Found:
 
 def read_json(path: Path) -> dict[str, Any]:
     try:
+        drives.at(path)
         if path.stat().st_size > _SMALL_FILE:
             return {}
         data = json.loads(path.read_text("utf-8", "replace"))
@@ -141,10 +146,16 @@ def _part(value: Any) -> dict[str, Any]:
 
 def state_of(folder: Path) -> str:
     """Whether a folder can be read, and if not, why."""
-    try:
+
+    def read() -> None:
         with os.scandir(folder) as entries:
             next(entries, None)
+
+    try:
+        drives.ask(folder, read)
         return THERE
+    except drives.DriveSilent:
+        return DRIVE_SILENT
     except PermissionError:
         return NO_ACCESS
     except (FileNotFoundError, NotADirectoryError):
@@ -158,7 +169,7 @@ def drive_of(path: Path | str) -> str:
     parts = Path(path).parts
     if len(parts) < 3 or parts[1] != "Volumes":
         return ""
-    return "" if os.path.ismount(os.path.join("/Volumes", parts[2])) else parts[2]
+    return "" if drives.is_connected(parts[2]) else parts[2]
 
 
 def known_places(home: Path | None = None, env: dict[str, str] | None = None) -> list[Place]:
@@ -218,6 +229,7 @@ def _files_below(folder: Path, deep: int = 6) -> Iterator[Path]:
     while stack and len(been) < _MOST_FOLDERS:
         here, level = stack.popleft()
         try:
+            drives.at(here)
             stat = os.stat(here)
             if (stat.st_dev, stat.st_ino) in been:
                 continue
@@ -227,6 +239,8 @@ def _files_below(folder: Path, deep: int = 6) -> Iterator[Path]:
             continue
         for entry in entries:
             try:
+                if entry.is_symlink():
+                    drives.at(entry.path)
                 is_folder = entry.is_dir()
             except OSError:
                 continue
@@ -240,12 +254,14 @@ def _files_below(folder: Path, deep: int = 6) -> Iterator[Path]:
 def _hub_files(folder: Path) -> Iterator[Path]:
     """Hugging Face keeps every version of a model. Only the current one of each counts."""
     try:
+        drives.at(folder)
         repos = [e for e in os.scandir(folder) if e.name.startswith("models--")]
     except OSError:
         return
     for repo in repos:
         versions = Path(repo.path) / "snapshots"
         try:
+            drives.at(repo.path)
             current = versions / (Path(repo.path) / "refs/main").read_text("utf-8").strip()
         except (OSError, UnicodeDecodeError):
             current = versions
@@ -393,7 +409,7 @@ def _reads_as_agent(template: str) -> tuple[bool, bool]:
 def describe_gguf(path: Path) -> Found | None:
     try:
         return describe_keys(read_header(path), path, path.stat().st_size)
-    except (NotGguf, OSError):
+    except NotGguf:
         return None
 
 
@@ -466,6 +482,15 @@ def _mlx_shape(config: dict[str, Any], inner: dict[str, Any]) -> dict[str, Any]:
     return _shape_of(_with_loops(layers, start, end, rounds, shared), width)
 
 
+def _is_part(folder: Path) -> bool:
+    """Whether it belongs to a larger model, one that makes music or pictures for example. Such a
+    model says so in the folder above."""
+    above = read_json(folder.parent / "config.json")
+    return (folder.parent / "model_index.json").exists() or any(
+        name in above for name in ("components", "model_type", "architectures", "_class_name")
+    )
+
+
 def describe_folder(folder: Path) -> Found | None:
     """A model as a folder with a description and files with weights, the way MLX reads it."""
     config = read_json(folder / "config.json")
@@ -514,6 +539,8 @@ def describe_folder(folder: Path) -> Found | None:
     ) else ""
     if job := other_job(family):
         found.job = job
+    elif _is_part(folder):
+        found.job = HELPER
     elif re.search("Classification|Embedding", classes) or _SEARCH_NAME_RE.search(found.name):
         found.job = SEARCH
     elif config.get("block_size") and "Draft" in classes:
@@ -574,6 +601,7 @@ def _mark(path: Path) -> list[int]:
 
 def file_size(path: Path) -> int:
     try:
+        drives.at(path)
         return path.stat().st_size
     except OSError:
         return 0
@@ -588,6 +616,7 @@ class Notes:
 
     def describe(self, path: Path, probe: Path, read: Callable[[Path], Found | None]) -> Found | None:
         try:
+            drives.at(probe)
             mark = _mark(probe)
         except OSError:
             return None
@@ -597,6 +626,11 @@ class Notes:
         else:
             try:
                 found = read(path)
+                drives.at(probe)
+                _mark(probe)
+            except OSError:
+                # Its drive went away or hangs, which says nothing about the model.
+                return None
             except Exception:
                 # Anybody can write such a file. One of them never keeps the others from the list.
                 logger.exception("A model could not be described: %s", path)
@@ -661,6 +695,7 @@ def find_models(
     def keep(found: Found, probe: Path, owners: list[str]) -> None:
         # One file can be reached in two ways, through a link for example.
         try:
+            drives.at(probe)
             stat = probe.stat()
         except OSError:
             return
@@ -674,10 +709,10 @@ def find_models(
         owners, name, eyes = single.get(first, ([], "", None))
         if name:
             found.name = name
-        if eyes is not None and eyes.exists():
-            found.eyes = str(eyes)
+        if eyes is not None and (size := file_size(eyes)):
+            found.eyes, found.eyes_size = str(eyes), size
         if match := _SHARD_RE.search(first.name):
-            there = [f for f in sorted(files) if f.exists()]
+            there = [f for f in sorted(files) if file_size(f)]
             found.files = [str(f) for f in there]
             found.size = sum(file_size(f) for f in there)
             found.missing = max(0, int(match.group(2)) - len(there))
@@ -761,5 +796,6 @@ def _give_eyes(models: list[Found]) -> None:
                 if crowded else 0,
                 {"F16": 0, "BF16": 1}.get(e.quant, 2),
             ))
-            model.eyes = fitting[0].path if fitting else ""
+            if fitting:
+                model.eyes, model.eyes_size = fitting[0].path, fitting[0].size
         model.sees_pictures = bool(model.eyes)

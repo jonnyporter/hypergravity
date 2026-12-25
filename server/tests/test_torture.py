@@ -173,6 +173,10 @@ class Day:
                     self.trace.append(f"  {tag} {event.kind} {event.text}")
                     if event.kind in ("content_delta", "tool_draft", "reasoning_delta", "speed"):
                         about = await self.models.about_loaded()
+                        if about is None and mode == "partial":
+                            # It has ended already, right after its last word. That is said next.
+                            parts += [event.text] if event.kind == "content_delta" else []
+                            continue
                         assert about and about["model_id"] == model and about["session_id"] == who
                         assert about["doing"] == "writing" and about["context_length"] >= length
                     if event.kind == "content_delta":
