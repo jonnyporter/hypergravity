@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import mmap
+import os
 import struct
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 _MAGIC = b"GGUF"
 _NUMBERS = {
@@ -17,6 +17,9 @@ _STRING, _LIST = 8, 9
 _MOST_KEYS = 4096
 _MOST_ITEMS = 4_000_000
 _MOST_TEXT = 4 * 1024 * 1024
+_MOST_BYTES = 256 * 1024 * 1024
+_AT_ONCE = 2 * 1024 * 1024
+_LENGTH = struct.Struct("<Q")
 
 
 class NotGguf(ValueError):
@@ -24,22 +27,38 @@ class NotGguf(ValueError):
 
 
 class _Reader:
-    def __init__(self, data: mmap.mmap) -> None:
-        self.data = data
+    """Goes through the beginning of a file and reads only as far as it is needed.
+
+    Not with a mapped file: a drive that is unplugged meanwhile would end the whole helper.
+    """
+
+    def __init__(self, file: BinaryIO) -> None:
+        self.file = file
+        self.size = os.fstat(file.fileno()).st_size
+        self.data = bytearray()
         self.at = 0
+
+    def have(self, end: int) -> None:
+        if end <= len(self.data):
+            return
+        if end > self.size or end > _MOST_BYTES:
+            raise NotGguf("the file ends too early")
+        while len(self.data) < end:
+            more = self.file.read(max(_AT_ONCE, end - len(self.data)))
+            if not more:
+                raise NotGguf("the file ends too early")
+            self.data += more
 
     def number(self, form: str) -> Any:
         size = struct.calcsize(form)
-        if self.at + size > len(self.data):
-            raise NotGguf("the file ends too early")
+        self.have(self.at + size)
         value = struct.unpack_from(form, self.data, self.at)[0]
         self.at += size
         return value
 
     def skip(self, size: int) -> None:
+        self.have(self.at + size)
         self.at += size
-        if size < 0 or self.at > len(self.data):
-            raise NotGguf("the file ends too early")
 
     def text(self) -> str:
         size = self.number("<Q")
@@ -47,7 +66,7 @@ class _Reader:
             raise NotGguf("a text is too long")
         start = self.at
         self.skip(size)
-        return self.data[start : self.at].decode("utf-8", "replace")
+        return bytes(self.data[start : self.at]).decode("utf-8", "replace")
 
     def value(self, kind: int) -> Any:
         if kind in _NUMBERS:
@@ -70,19 +89,25 @@ class _Reader:
             return list(struct.unpack_from(form, self.data, start))
         if inner != _STRING:
             raise NotGguf("a list of lists")
+        # The words of the tokenizer, up to a million of them. They are only passed over.
+        at, length = self.at, _LENGTH.unpack_from
         for _ in range(count):
-            self.skip(self.number("<Q"))
+            if at + 8 > len(self.data):
+                self.have(at + 8)
+            at += 8 + length(self.data, at)[0]
+        self.have(at)
+        self.at = at
         return None
 
 
 def read_header(path: Path) -> dict[str, Any]:
     """All keys with their values. Long lists are left out."""
     try:
-        with open(path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            reader = _Reader(data)
-            if data[:4] != _MAGIC:
-                raise NotGguf("not a GGUF file")
+        with open(path, "rb", buffering=0) as file:
+            reader = _Reader(file)
             reader.skip(4)
+            if reader.data[:4] != _MAGIC:
+                raise NotGguf("not a GGUF file")
             if reader.number("<I") not in (2, 3):
                 raise NotGguf("a version that is not known")
             reader.skip(8)
