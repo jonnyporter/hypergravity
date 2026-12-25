@@ -908,6 +908,16 @@ def ask(world: World, folder: Path, seed: int, paths: Iterable[str] | None = Non
     return score
 
 
+def check_versions(world: History) -> None:
+    """Every file has to be known as the one that Git has. A difference that Git keeps quiet about ends in a wrong reason later."""
+    for folder in (world.main, *world.sessions):
+        world.notes.prepare(folder)
+        reader = world.notes._reader(folder)
+        known = {path: reader._loaded(page).oid for path, page in reader.stored(head_of(folder)).items()}
+        rows = (world.git(folder, "ls-tree", "-r", "HEAD") or "").split("\n")
+        assert known == {row.split("\t")[1]: row.split("\t")[0].split(" ")[2] for row in rows if row}
+
+
 def run(seed: int, length: int = 40) -> tuple[Score, Score]:
     """One history: what is said when Git was read bit by bit, and what is said when it is read all at once."""
     with tempfile.TemporaryDirectory(prefix="origins-") as name:
@@ -917,6 +927,7 @@ def run(seed: int, length: int = 40) -> tuple[Score, Score]:
             for folder in history.sessions:
                 clean = history.trees[history.heads[folder]]
                 score.add(ask(history, folder, seed, [path for path, file in history.now[folder].items() if clean.get(path) != file]))
+            check_versions(history)
             history.notes.close()
             history.notes = Notes(history.database)
             history.notes._journal.db.execute("DELETE FROM trees")

@@ -228,6 +228,9 @@ _ORDERS = "def test_orders(client):\n    start = open_session()\n    client.acce
 _TRACED = _ORDERS.replace("    assert client", _TRACE + "    assert client")
 _CHECKS = "def user(user):\n    if not user.active:\n        audit(denied)\n        return 1\n\n\ndef order(order):\n    if not order.paid:\n        audit(denied)\n        return 2\n"
 _AUDIT = "        audit(denied)\n"
+_SERVERS = "".join(f'[[servers]]\nport = 8080\nname = "{name}"\n' for name in ("staging", "production"))
+_READ = "func read(path) {\n\tdata, err := load(path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n}\n"
+_WRITE = "func write(path, text) {\n\terr := save(path, text)\n\tif err != nil {\n\t\treturn err\n\t}\n}\n"
 
 
 @pytest.mark.parametrize(
@@ -260,11 +263,32 @@ _AUDIT = "        audit(denied)\n"
         ([("", "Users", {"x": _CHECKS[:_CHECKS.index("def order")]}), ("", "Orders", {"x": _CHECKS}), ("", "Quiet", {"x": _CHECKS.replace(_AUDIT, "")}),
           ("", "Again\n\nThis reverts commit {}.", {"x": "return 1".join([_CHECKS.split("return 1")[0].replace(_AUDIT, ""), _CHECKS.split("return 1")[1]])})],
          "x", 8, ["Orders"]),
+        # The last entry got a comma because another one followed.
+        ([("", "Begin", {"x": '{\n  "staging": 30\n}\n'}), ("A", "Production", {"x": '{\n  "staging": 30,\n  "production": 60\n}\n'}), ("A", "lands", {})],
+         "x", 2, ["Begin"]),
+        # The new entry is a whole one, and not the end of one and the beginning of the next.
+        ([("", "Begin", {"x": _SERVERS}), ("A", "Backup", {"x": _SERVERS.replace("[[", "[[servers]]\nport = 8080\nname = \"backup\"\n[[", 2)[40:]}),
+          ("A", "lands", {})], "x", 5, ["Begin"]),
+        # Every function has such a line, so it is not the one that went.
+        ([("", "Read", {"x": _READ + _PRICE}), ("A", "Write", {"x": _PRICE + _WRITE}), ("A", "lands", {})], "x", 6, ["Write"]),
+        # What one session wrote came to the other one with a merge.
+        ([("", "Begin", {"x": _PRICE}), ("A", "Shipping", {"x": _SHIPPING}), ("put", "", {"x": _PRICE}), ("B", "Discount", {"x": _PRICE + "discount = 2\n"}),
+          ("put", "", {"x": _SHIPPING + "discount = 2\n"}), ("B", "More", {"x": _SHIPPING + "discount = 3\n"}), ("", "All", {})], "x", 3, ["Shipping"]),
+        # Squashed, with a commit by hand between the work of two sessions.
+        ([("", "Begin", {"x": _PRICE}), ("A", "Shipping", {"x": _SHIPPING}), ("A", "lands", {}), ("", "Tax", {"x": _SHIPPING.replace("0.08", "0.1")}),
+          ("B", "Discount", {"x": _SHIPPING.replace("0.08", "0.1") + "discount = 2\n"}), ("B", "lands", {}), ("back", "3", {}),
+          ("", "Squashed (#12)", {"x": _SHIPPING.replace("0.08", "0.1") + "discount = 2\n"})], "x", 3, ["Shipping"]),
+        # The file has another name when the change is taken back.
+        ([("", "Begin", {"x": _PRICE}), ("", "Shipping", {"x": _SHIPPING}), ("", "No shipping", {"x": _PRICE}), ("name", "y", {"x": _PRICE}),
+          ("", "Again\n\nThis reverts commit {1}.", {"y": _SHIPPING})], "y", 3, ["Shipping"]),
+        # A person puts a line somewhere else before it is committed.
+        ([("", "Begin", {"x": _PRICE + "done = True\n"}), ("A", "Limit", {"x": "limit = highest(price)\n" + _PRICE + "done = True\n"}),
+          ("put", "", {"x": _PRICE + "done = True\nlimit = highest(price)\n"}), ("A", "lands", {})], "x", 5, ["Limit"]),
     ],
 )  # fmt: skip
 def test_stories(repo: Path, tmp_path: Path, story: list[tuple[str, str, dict[str, str]]], path: str, line: int, reasons: list[str]) -> None:
     """Without a name in front it is a commit. `A` and `B` are sessions, and their work can land. `put` changes files, and nobody notes it."""
-    commit = ""
+    done: list[str] = []
     with Notes(tmp_path / "db") as notes:
         for who, message, files in story:
             for name, text in files.items():
@@ -272,10 +296,15 @@ def test_stories(repo: Path, tmp_path: Path, story: list[tuple[str, str, dict[st
                 if who in ("A", "B"):
                     notes.wrote(who, message, "1", who, name, file.read_text() if file.exists() else None, text)
                 file.write_text(text)
-            if not who or message == "lands":
-                commit = save(repo, message.format(commit))
+            if who == "back":
+                git(repo, "reset", "-q", "--hard", f"HEAD~{message}")
+            elif who == "name":
+                git(repo, "mv", *files, message)
+                done.append(save(repo, "Another name"))
+            elif not who or message == "lands":
+                done.append(save(repo, message.format(*reversed(done))))
                 if who:
-                    notes.landed(who, commit)
+                    notes.landed(who, done[-1])
             elif who == "read":
                 assert notes.prepare(repo)
         found = notes.why(repo, path, line, (repo / path).read_text())
@@ -292,7 +321,10 @@ def test_what_a_formatter_does_and_what_it_never_does() -> None:
         ("found = first_value or other_value", "found = (\n    first_value\n    or other_value\n)"), ("load(first_value)", "load(\n    first_value,\n)"),
         ("from orders import first_value, other_value", "from orders import (\n    first_value,\n    other_value,\n)"),
         ("found = (first_value)\nother = second_value", "found = first_value\n\nother = second_value"),
-        ("found = load<Order>(first_value)", "found = load<Order>(\n  first_value,\n);"),
+        ("found = load<Order>(first_value)", "found = load<Order>(\n  first_value,\n);"), ("title = 'Ada Lovelace'", 'title = "Ada Lovelace"'),
+        ("names.map(name => name.first_letter)", "names.map((name) => name.first_letter)"),
+        ("found = is_open ? first_value : other_value", "found = is_open ? (\n  first_value\n) : (\n  other_value\n)"),
+        ("def load(first_value):\n    return first_value + 1", "def load(other_value):\n    return other_value + 1"),
     ]:  # fmt: skip
         assert is_same(old, new) and is_same(new, old)
     for old, new in [
@@ -300,6 +332,14 @@ def test_what_a_formatter_does_and_what_it_never_does() -> None:
         ("return (member or coupon) and not expired", "return member or (\n    coupon and not expired\n)"),
         ("load((first_value, other_value))", "load(\n    first_value, other_value\n)"),
         ("found = price * (amount + shipping)", "found = (\n    price * amount + shipping\n)"),
+        ("found = '/users/${user_id}'", "found = `/users/${user_id}`"), ("echo '$HOME_FOLDER'", 'echo "$HOME_FOLDER"'),
+        ("MODE=production; start_server", "MODE=production start_server"), (".card .is_active {", ".card.is_active {"),
+        # None of these is a new name for something.
+        ("const width = Math.floor(raw_width)\nconst height = Math.floor(raw_height)", "const width = Math.ceil(raw_width)\nconst height = Math.ceil(raw_height)"),
+        ('<a href="http://docs.org">\n<a href="http://help.org">', '<a href="https://docs.org">\n<a href="https://help.org">'),
+        ("for (var first = 0; first < size; first++) {\nfor (var other = 0; other < size; other++) {",
+         "for (let first = 0; first < size; first++) {\nfor (let other = 0; other < size; other++) {"),
+        ("user.on_trial = False\nother.on_trial = False", "user.is_active = False\nother.is_active = False"),
     ]:  # fmt: skip
         assert not is_same(old, new) and not is_same(new, old)
 
