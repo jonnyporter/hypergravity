@@ -34,7 +34,7 @@ struct SearchPanel: View {
                     .onKeyPress(.upArrow) { move(-1, found.count) }
                 Rule()
                 if found.isEmpty {
-                    Text(app.sessions.isEmpty ? "There are no sessions yet." : "No session has these words in its title or folder.")
+                    Text(app.sessions.isEmpty ? "No sessions yet." : "No matching session titles or folders.")
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)

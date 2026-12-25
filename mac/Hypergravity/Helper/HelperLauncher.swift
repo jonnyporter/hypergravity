@@ -22,7 +22,7 @@ enum HelperLaunchError: LocalizedError {
     case missing
 
     var errorDescription: String? {
-        "This copy of Hypergravity has no helper inside. Install the app again."
+        "This copy of Hypergravity is missing a required component. Reinstall the app."
     }
 }
 

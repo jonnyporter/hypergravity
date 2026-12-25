@@ -143,7 +143,7 @@ async def test_goes_on_when_the_limit_starts_over(
     work = await office.until(session, lambda work: work.why == "limit")
     assert work.limit is not None and work.limit.until is not None
     step = next(step for step in [work.next, *work.also] if step is not None and step.do == "wait")
-    assert step.title.startswith(words.GO_ON)
+    assert step.title.startswith(words.go_on_at("").rstrip())
     await office.do(session, "wait")
     work = await office.work(session)
     assert (work.state, work.why, work.next and work.next.do) == ("working", "waiting", "stop")

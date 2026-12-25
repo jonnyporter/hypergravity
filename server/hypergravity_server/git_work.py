@@ -236,14 +236,14 @@ async def _pull_request(folder: str) -> PullRequest | None:
 
 class NothingToCommit(GitProblem):
     def __init__(self) -> None:
-        super().__init__("There is nothing to commit.")
+        super().__init__("Nothing to commit.")
 
 
 class LooksSecret(GitProblem):
     def __init__(self, path: str) -> None:
         super().__init__(
-            f"Nothing was committed, because {path} looks as if it holds secrets. "
-            "Add it to .gitignore, or commit it yourself in Terminal."
+            f"{path} may contain secrets. Nothing was committed. "
+            "Add it to .gitignore or commit it in Terminal."
         )
         self.path = path
 
@@ -253,9 +253,9 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
     With `only`, just these files, as seen from the root. Everything else stays as it is."""
     message = message.strip()
     if not message:
-        raise GitProblem("Write a line about what has changed.")
+        raise GitProblem("Enter a commit message.")
     if await _ask(folder, "symbolic-ref", "--quiet", "HEAD") is None:
-        raise GitProblem("This folder is on no branch, so the commit would get lost. Make a branch first.")
+        raise GitProblem("This folder isn’t on a branch. Nothing was committed. Create a branch first.")
     await check_repositories(folder, only)
     if only is not None:
         return await _commit_only(folder, message, only)
@@ -293,7 +293,7 @@ async def check_repositories(folder: str, only: list[str] | None = None) -> None
         else:
             continue
         if only is None or any(file == path or file.startswith(path + "/") for file in only):
-            raise GitProblem(f"{path} is a repository of its own. Save its changes there first.")
+            raise GitProblem(f"{path} is a separate Git repository. Nothing was committed. Commit changes there first.")
 
 
 async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
@@ -325,11 +325,11 @@ async def push(folder: str, branch: str | None = None) -> str:
     """Never by force. The branch the folder is on, or another one. Gives back where it went."""
     branch = branch or await current_branch(folder)
     if branch is None:
-        raise GitProblem("There is no branch here that could be pushed.")
+        raise GitProblem("This folder isn’t on a branch. Nothing was pushed.")
     server = await _remote_of(folder, branch) or "origin"
     remote = _plain_remote(await _ask(folder, "remote", "get-url", server))
     if remote is None:
-        raise GitProblem("This repository has no server yet. Add one with git remote add origin.")
+        raise GitProblem("No remote is set for this project. Add one with `git remote add origin`.")
     await _do(folder, "push", "--set-upstream", server, f"refs/heads/{branch}:refs/heads/{branch}", limit=300)
     return f"{remote}, {branch}"
 
@@ -337,7 +337,7 @@ async def push(folder: str, branch: str | None = None) -> str:
 async def new_branch(folder: str, name: str) -> str:
     name = branch_name(name)
     if not name:
-        raise GitProblem("Give the branch a name.")
+        raise GitProblem("Enter a branch name.")
     await _do(folder, "switch", "--create", name)
     return name
 
@@ -348,13 +348,13 @@ async def open_pull_request(folder: str, title: str, body: str, *, draft: bool) 
         await push(folder)
         return state.pull_request
     if state.branch == state.main_branch:
-        raise GitProblem(f"This is {state.branch} itself. Make a branch first.")
+        raise GitProblem(f"You’re on {state.branch}. Create a branch first.")
     if not state.can_open_pull_request:
-        raise GitProblem("Pull requests need a repository on GitHub and the program gh, signed in.")
+        raise GitProblem("Pull requests require a project on GitHub with the `gh` command installed and signed in.")
     if state.main_branch and state.ahead_of_main == 0:
-        raise GitProblem("There are no commits for a pull request yet.")
+        raise GitProblem("No new commits for a pull request yet.")
     if not title.strip():
-        raise GitProblem("Give the pull request a title.")
+        raise GitProblem("Enter a pull request title.")
     await push(folder)
     words = ["gh", "pr", "create", "--title", title.strip(), "--body-file", "-"]
     words += ["--head", state.branch or ""] + (["--draft"] if draft else [])
@@ -470,9 +470,9 @@ async def make_copy(folder: str, session_id: str) -> str:
     it that matches `folder` comes back. It is the same place each time for a session."""
     root = await _ask(folder, "rev-parse", "--show-toplevel")
     if root is None:
-        raise GitProblem("A copy of its own needs a folder under git.")
+        raise GitProblem("Creating a copy requires a Git project.")
     if await _ask(folder, "rev-parse", "--verify", "HEAD") is None:
-        raise GitProblem("A copy of its own needs at least one commit to start from.")
+        raise GitProblem("Creating a copy requires at least 1 commit.")
     inside = await _do(folder, "rev-parse", "--show-prefix")
     short = session_id.replace("-", "")[:6]
     place = copies_folder() / f"{Path(root).name}-{short}"
@@ -489,13 +489,13 @@ async def bring_back(folder: str, original: str) -> str:
     stays half done: if both have changed the same lines, all is as before."""
     state = await state_of(folder, copy_of=original)
     if state.branch is None or state.original_branch is None:
-        raise GitProblem("One of the two folders is on no branch.")
+        raise GitProblem("One of the folders isn’t on a branch.")
     if await _do(folder, "status", "--porcelain"):
         raise GitProblem("Commit the changes first.")
     if state.ahead_of_original == 0:
-        raise GitProblem(f"{state.original_branch} has everything already.")
+        raise GitProblem(f"{state.original_branch} is already up to date.")
     if await _ask(original, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
-        raise GitProblem(f"There is a merge under way in {Path(original).name}. Finish that first.")
+        raise GitProblem(f"A merge is in progress in {Path(original).name}. Finish it first.")
     code, out, err = await _run(
         ["git", "merge", "--no-edit", "--no-overwrite-ignore", state.branch], original, limit=600
     )
@@ -506,13 +506,13 @@ async def bring_back(folder: str, original: str) -> str:
         await _do(original, "merge", "--abort")
     if clashes:
         raise GitProblem(
-            f"Both have changed the same lines in {', '.join(clashes[:3])}. Nothing was merged. "
-            f"Ask it to merge {state.original_branch} into its own branch, then try again."
+            f"Clash in {', '.join(clashes[:3])}. Nothing was merged. "
+            f"Ask the agent to merge {state.original_branch} into its branch, then try again."
         )
     if "would be overwritten" in err:
         raise GitProblem(
-            f"There are uncommitted changes in {Path(original).name} that this would write over. "
-            "Commit them first."
+            f"Uncommitted changes in {Path(original).name} would be overwritten. "
+            "Nothing was merged. Commit them first."
         )
     raise GitProblem(in_words(err or out))
 
@@ -535,13 +535,13 @@ async def name_copy(folder: str, session_id: str, title: str) -> None:
 async def why_keep_copy(folder: str) -> str | None:
     """What would be lost with the copy, or `None` if nothing would."""
     if await _ask(folder, "status", "--porcelain") != "":
-        return "it has changes that are not committed"
+        return "it has uncommitted changes"
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     others = [f"--exclude={branch}"] if branch else []
     alone = await _ask(
         folder, "rev-list", "--count", "HEAD", "--not", *others, "--branches", "--remotes", "--tags"
     )
-    return None if alone == "0" else "it has commits that are nowhere else"
+    return None if alone == "0" else "it has commits that aren’t anywhere else"
 
 
 class Removed(BaseModel):
@@ -748,14 +748,14 @@ async def forget_snapshots(folder: str, session_id: str) -> None:
 async def _going_back(folder: str) -> AsyncIterator[None]:
     async with _restoring, _place_for_states(folder) as is_possible:
         if not is_possible:
-            raise GitProblem("How the files were then is not known any more.")
+            raise GitProblem("That file state is no longer available.")
         yield
 
 
 async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, str, str]:
     then = await _ask(folder, "rev-parse", "--verify", "--quiet", f"{_SNAPSHOTS}/{session_id}/{name}")
     if then is None:
-        raise GitProblem("How the files were then is not known any more.")
+        raise GitProblem("That file state is no longer available.")
     now = await _take_snapshot(folder, session_id, "now")
     told = await _do(
         folder, "diff", "--no-renames", "--raw", "--no-abbrev", "--relative", "-z", now, then, "--", "."

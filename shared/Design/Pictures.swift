@@ -74,7 +74,7 @@ struct AttachedPicture: View {
             guard !Task.isCancelled else { return }
             image = decoded
         }
-        .accessibilityLabel("Attached picture")
+        .accessibilityLabel("Attached image")
     }
 }
 

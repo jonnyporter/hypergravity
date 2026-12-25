@@ -42,7 +42,7 @@ final class GitWork: ObservableObject {
         let commits = state?.lastCommit
         await run(.commit) {
             let answer = try await self.client.commit(sessionID: self.sessionID, message: words, push: push)
-            return answer.pushed == nil ? "Committed." : "Committed and pushed."
+            return answer.pushed == nil ? "Committed" : "Committed and pushed"
         }
         let isCommitted = problem == nil || state?.lastCommit != commits
         if isCommitted { message = "" }
@@ -52,18 +52,18 @@ final class GitWork: ObservableObject {
     func push() async {
         await run(.push) {
             try await self.client.push(sessionID: self.sessionID)
-            return "Pushed."
+            return "Pushed"
         }
     }
 
     func bringBack() async {
-        await run(.bringBack) { "It is in \(try await self.client.bringBack(sessionID: self.sessionID)) now." }
+        await run(.bringBack) { "Merged into \(try await self.client.bringBack(sessionID: self.sessionID))" }
     }
 
     @discardableResult
     func makeBranch(_ name: String) async -> Bool {
         await run(.branch) {
-            "Now on the branch \(try await self.client.makeBranch(sessionID: self.sessionID, name: name))."
+            "Switched to \(try await self.client.makeBranch(sessionID: self.sessionID, name: name))"
         }
         return problem == nil
     }
@@ -101,8 +101,8 @@ final class GitWork: ObservableObject {
 
     /// "main, up to date" and the like: where a commit lands.
     static func place(_ state: GitState) -> String {
-        guard let branch = state.branch else { return "On no branch" }
-        return state.isOwnCopy ? "On \(branch), in a copy of its own" : "On \(branch)"
+        guard let branch = state.branch else { return "No branch" }
+        return state.isOwnCopy ? "On \(branch), in a separate copy" : "On \(branch)"
     }
 }
 
