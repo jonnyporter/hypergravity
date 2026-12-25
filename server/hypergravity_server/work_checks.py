@@ -1,0 +1,261 @@
+"""Runs the checks that a person has chosen for a project: tests, types, lint, a build.
+
+They run by themselves when a run of an agent ends with changes, and whenever a person asks. The
+engine runs each one in a copy of the folder that is thrown away, so a result belongs to exactly
+one content. What the results mean for the work is decided in work.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel, Field
+
+from . import words
+from .db import utc_now
+from .engine import Engine, EngineProblem
+from .models import SessionSummary
+from .projects import ChosenCheck, Projects
+from .tools import check_sandbox_profile, is_shell_sandbox_enabled
+from .work import Checking, CheckResult, said_by
+
+if TYPE_CHECKING:
+    from .agent import AgentRunner
+    from .work_keeper import WorkKeeper
+
+logger = logging.getLogger(__name__)
+
+_MOST_OUTPUT = 8000
+
+
+class CheckProblem(RuntimeError):
+    """Why something with the checks cannot be done, in words for the person."""
+
+
+class WrittenCheck(BaseModel):
+    """A command that a person wrote."""
+
+    command: str = Field(min_length=1, max_length=2000)
+    name: str | None = Field(default=None, max_length=80)
+    folder: str = Field(default="", max_length=400)
+
+
+class ListedResult(BaseModel):
+    """How a check stands."""
+
+    state: Literal["waiting", "running", "passed", "failed", "stopped", "old"]
+    line: str
+    # Files have changed since.
+    is_old: bool = False
+    passed: int = 0
+    failed: int = 0
+    skipped: int = 0
+    seconds: float | None = None
+    # When it ended, or when it began while it runs.
+    at: str | None = None
+    first_failure: str | None = None
+    where: Literal["copy", "folder"] | None = None
+    # What it has written so far, or the end of it.
+    output: str = ""
+
+
+class ListedCheck(ChosenCheck):
+    # A person wrote it. The others were found in the project.
+    is_ours: bool = False
+    is_chosen: bool = False
+    result: ListedResult | None = None
+
+
+class CheckList(BaseModel):
+    checks: list[ListedCheck]
+    # They run after every run with changes.
+    by_itself: bool
+
+
+class WorkChecker:
+    def __init__(self, agent: AgentRunner, engine: Engine, projects: Projects, keeper: WorkKeeper) -> None:
+        self._agent = agent
+        self._engine = engine
+        self._projects = projects
+        self._keeper = keeper
+        self._rounds: dict[str, asyncio.Task[None]] = {}
+
+    # What there is, and what of it counts
+
+    async def listed(self, session: SessionSummary) -> CheckList:
+        project = self._projects.of(self._keeper.project_of(session))
+        chosen = {check.id: check for check in project.checks}
+        answer = await self._ask("checks", path=session.workspace_path)
+        found = [ListedCheck(**entry, is_chosen=entry["id"] in chosen) for entry in answer["checks"]]
+        for check, entry in zip(found, answer["checks"], strict=True):
+            if last := entry.get("last"):
+                check.result = _shown(check, CheckResult(**last), last.get("output"), is_old=not entry.get("is_current"))
+        known = {check.id for check in found}
+        gone = [ListedCheck(**check.model_dump(), is_chosen=True) for check in project.checks if check.id not in known]
+        if run := self._keeper.live(session.id).checking:
+            for check in (*gone, *found):
+                if any(check.id == one.id for one in run.open_ones):
+                    is_waiting = check.id in run.waiting
+                    check.result = ListedResult(
+                        state="waiting" if is_waiting else "running", at=run.at or None, output=run.output.get(check.id, ""),
+                        line=words.WAITS_FOR_CHECKS if is_waiting else words.runs_checks(check.name, 0),
+                    )  # fmt: skip
+        return CheckList(checks=[*gone, *found], by_itself=bool(chosen) and project.checks_by_itself)
+
+    async def choose(self, session: SessionSummary, wanted: list[str | WrittenCheck]) -> list[ChosenCheck]:
+        """These and no others count for the project from now on."""
+        project = self._keeper.project_of(session)
+        known = {check.id: check for check in (await self.listed(session)).checks}
+        chosen: dict[str, ChosenCheck] = {}
+        for entry in wanted:
+            if isinstance(entry, WrittenCheck):
+                saved = await self._ask("save_check", path=session.workspace_path, **entry.model_dump())
+                chosen[saved["id"]] = ChosenCheck(**saved)
+            elif entry in known:
+                chosen[entry] = ChosenCheck(**known[entry].model_dump())
+            else:
+                raise CheckProblem(words.NO_SUCH_CHECK)
+        await self._projects.change(project, checks=[check.model_dump() for check in chosen.values()])
+        self._keeper.tell_project(project)
+        return list(chosen.values())
+
+    # Running
+
+    async def start(self, session: SessionSummary, only: str | None = None) -> None:
+        """Those of the chosen ones that have not passed, all of them if they have, or one of the
+        list. What they say comes later."""
+        if session.id in self._rounds:
+            raise CheckProblem(words.CHECKS_ARE_RUNNING)
+        if only is not None:
+            checks = [ChosenCheck(**check.model_dump()) for check in (await self.listed(session)).checks if check.id == only]
+            if not checks:
+                raise CheckProblem(words.NO_SUCH_CHECK)
+        else:
+            chosen = self._projects.of(self._keeper.project_of(session)).checks
+            if not chosen:
+                raise CheckProblem(words.NO_CHECKS_CHOSEN)
+            facts = self._keeper.facts_of(session.id)
+            passed = {result.check for result in facts.results if result.state == "passed"} if facts else set()
+            checks = [check for check in chosen if check.id not in passed] or chosen
+        self._begin(session, Checking(checks=checks))
+
+    async def stop(self, session_id: str) -> None:
+        """Because a person said so."""
+        live = self._keeper.live(session_id)
+        if live.checking is None:
+            return
+        live.checks_were_stopped = True
+        if task := self.drop(session_id):
+            await asyncio.wait([task])
+
+    def drop(self, session_id: str) -> asyncio.Task[None] | None:
+        """What they would say is of no use any more."""
+        self._keeper.live(session_id).checking = None
+        if task := self._rounds.pop(session_id, None):
+            task.cancel()
+        return task
+
+    def after_run(self, session_id: str, project: str | None) -> Checking | None:
+        """What is to run now that an agent has ended, probably with changes."""
+        live, chosen = self._keeper.live(session_id), self._projects.of(project or "")
+        is_wanted, live.checks_follow = live.checks_follow or chosen.checks_by_itself, False
+        return Checking(checks=chosen.checks) if is_wanted and chosen.checks and self._engine.is_there else None
+
+    async def go_on(self, session_id: str, checking: Checking) -> None:
+        """The agent has ended and its folder was looked at. Runs what has no result for this content."""
+        live, facts = self._keeper.live(session_id), self._keeper.facts_of(session_id)
+        session = await self._agent.db.get_session(session_id)
+        if live.checking is not checking:
+            return
+        live.checking = None
+        # With a clash the content will be another one soon.
+        if session is None or facts is None or not facts.is_repo or not facts.files or facts.clash or facts.is_in_main:
+            return
+        done = {result.check for result in facts.results}
+        if left := [check for check in checking.checks if check.id not in done]:
+            self._begin(session, Checking(checks=left))
+
+    def _begin(self, session: SessionSummary, checking: Checking) -> None:
+        live = self._keeper.live(session.id)
+        live.checking, live.checks_were_stopped, checking.at = checking, False, utc_now()
+        task = self._rounds[session.id] = self._keeper.in_background(self._round(session, checking))
+
+        def ended(_: object) -> None:
+            if self._rounds.get(session.id) is task:
+                del self._rounds[session.id]
+
+        task.add_done_callback(ended)
+        self._keeper.tell(session.id)
+
+    async def _round(self, session: SessionSummary, checking: Checking) -> None:
+        live = self._keeper.live(session.id)
+        try:
+            await asyncio.gather(*(self._one(session, checking, check) for check in checking.checks))
+            self._keeper.is_news(session.id)
+            await self._keeper.look(session.id)
+        finally:
+            if live.checking is checking:
+                live.checking = None
+            self._keeper.tell(session.id)
+
+    async def _one(self, session: SessionSummary, checking: Checking, check: ChosenCheck) -> None:
+        def heard(event: str, text: str) -> None:
+            if event == "output":
+                checking.output[check.id] = (checking.output.get(check.id, "") + text)[-_MOST_OUTPUT:]
+                told = {"type": "check_output", "check": check.id, "text": text}
+                self._keeper.in_background(self._agent.broadcaster.broadcast(session.id, told))
+                return
+            (checking.waiting.add if event == "waiting" else checking.waiting.discard)(check.id)
+            self._keeper.tell(session.id)
+
+        # It may do what the commands of the session may do, and write only into its copy.
+        rules = check_sandbox_profile() if is_shell_sandbox_enabled(session.sandbox_policy) else None
+        try:
+            answer = await self._engine.ask(
+                "run_check", limit=None, on_event=heard, path=session.workspace_path, check=check.id, name=check.name,
+                command=check.command, folder=check.folder, sandbox=rules,
+            )  # fmt: skip
+        except EngineProblem as exc:
+            logger.warning("%s did not run: %s", check.name, exc)
+            checking.waiting.discard(check.id)
+            answer = {"check": check.id, "name": check.name, "state": "blocked"}
+        checking.ended[check.id] = CheckResult(**answer)
+        self._keeper.tell(session.id)
+
+    async def _ask(self, what: str, **given: Any) -> dict[str, Any]:
+        try:
+            return await self._engine.ask(what, **given)
+        except EngineProblem as exc:
+            raise CheckProblem(str(exc)) from exc
+
+    # Letting the agent fix it
+
+    async def fix(self, session: SessionSummary) -> None:
+        """Tells the agent what failed, as a message that the person can read. One round, and the
+        checks run after it."""
+        chosen = {check.id: check for check in self._projects.of(self._keeper.project_of(session)).checks}
+        facts = self._keeper.facts_of(session.id)
+        failed = [
+            words.failed_check(
+                chosen[result.check].command, chosen[result.check].folder, result.failed if result.is_counted else 0,
+                result.failed + result.passed if result.is_counted else 0, result.first_failure,
+            )
+            for result in (facts.results if facts else ())
+            if result.check in chosen and result.state != "passed"
+        ]  # fmt: skip
+        if not failed:
+            raise CheckProblem(words.NOT_OFFERED)
+        self._keeper.live(session.id).checks_follow = True
+        await self._agent.handle_user_message(session.id, words.fix_checks_message(failed))
+
+
+def _shown(check: ChosenCheck, result: CheckResult, output: str | None, *, is_old: bool) -> ListedResult:
+    is_blocked = result.state == "blocked"
+    return ListedResult(
+        state="failed" if is_blocked else result.state, line=said_by(check, result), is_old=is_old or result.state == "old",
+        passed=result.passed, failed=result.failed, skipped=result.skipped, seconds=result.seconds,
+        at=result.ended_at or result.started_at or None, first_failure=result.first_failure, where=result.where,
+        output="" if is_blocked else output or "",
+    )  # fmt: skip

@@ -113,6 +113,20 @@ CREATE TABLE IF NOT EXISTS questions (
 
 CREATE INDEX IF NOT EXISTS idx_questions_session_status
     ON questions(session_id, status);
+
+-- What is known about the work of a session: which files are its own, and how the folder was when
+-- somebody looked last. See `WorkRecord`.
+CREATE TABLE IF NOT EXISTS session_work (
+    session_id TEXT PRIMARY KEY,
+    record_json TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
+
+-- What a person has chosen for a project. See `Project`.
+CREATE TABLE IF NOT EXISTS projects (
+    path TEXT PRIMARY KEY,
+    project_json TEXT NOT NULL
+);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -133,6 +147,19 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
 
 # Stands in `run_outcome` while a run is under way. No client ever sees it.
 RUNNING = "running"
+
+# A session with what the lists show about it, all in one question to the database.
+_SESSIONS = """
+SELECT *,
+    (SELECT COUNT(*) FROM messages WHERE session_id = sessions.id) AS message_count,
+    EXISTS (
+        SELECT 1 FROM approvals WHERE session_id = sessions.id AND status = 'pending'
+    ) AS has_approval,
+    EXISTS (
+        SELECT 1 FROM questions WHERE session_id = sessions.id AND status = 'pending'
+    ) AS has_question
+FROM sessions
+"""
 
 _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("thinking_seconds", "REAL"),
@@ -240,31 +267,16 @@ class Database:
 
         await self._run_write(_op)
 
-    async def _row_to_session_summary(
-        self, conn: aiosqlite.Connection, row: aiosqlite.Row
-    ) -> SessionSummary:
-        session_id = row["id"]
-        async with conn.execute(
-            "SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ?",
-            (session_id,),
-        ) as cur:
-            msg_row = await cur.fetchone()
-            message_count = int(msg_row["cnt"]) if msg_row else 0
+    @staticmethod
+    async def _find_session(
+        conn: aiosqlite.Connection, session_id: str
+    ) -> SessionSummary | None:
+        async with conn.execute(f"{_SESSIONS} WHERE id = ?", (session_id,)) as cur:
+            row = await cur.fetchone()
+        return Database._row_to_session_summary(row) if row is not None else None
 
-        async with conn.execute(
-            "SELECT COUNT(*) AS cnt FROM approvals WHERE session_id = ? AND status = 'pending'",
-            (session_id,),
-        ) as cur:
-            app_row = await cur.fetchone()
-            has_pending_approval = bool(app_row["cnt"]) if app_row else False
-
-        async with conn.execute(
-            "SELECT COUNT(*) AS cnt FROM questions WHERE session_id = ? AND status = 'pending'",
-            (session_id,),
-        ) as cur:
-            q_row = await cur.fetchone()
-            has_pending_question = bool(q_row["cnt"]) if q_row else False
-
+    @staticmethod
+    def _row_to_session_summary(row: aiosqlite.Row) -> SessionSummary:
         raw_plan = json.loads(row["plan_steps_json"] or "[]")
         plan_steps = [PlanStep.model_validate(step) for step in raw_plan]
 
@@ -284,10 +296,10 @@ class Database:
             current_focus=row["current_focus"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
-            message_count=message_count,
-            has_pending_approval=has_pending_approval,
-            has_pending_question=has_pending_question,
-            last_run=self._row_to_last_run(row),
+            message_count=row["message_count"],
+            has_pending_approval=bool(row["has_approval"]),
+            has_pending_question=bool(row["has_question"]),
+            last_run=Database._row_to_last_run(row),
         )
 
     @staticmethod
@@ -369,11 +381,9 @@ class Database:
         async with self._connect() as conn:
             conn.row_factory = aiosqlite.Row
             await self._configure_conn(conn)
-            async with conn.execute(
-                "SELECT * FROM sessions ORDER BY updated_at DESC, rowid DESC"
-            ) as cur:
+            async with conn.execute(f"{_SESSIONS} ORDER BY updated_at DESC, rowid DESC") as cur:
                 rows = await cur.fetchall()
-            return [await self._row_to_session_summary(conn, row) for row in rows]
+            return [self._row_to_session_summary(row) for row in rows]
 
     async def create_session(
         self,
@@ -423,12 +433,9 @@ class Database:
                     ),
                 )
                 await conn.commit()
-                async with conn.execute(
-                    "SELECT * FROM sessions WHERE id = ?", (sid,)
-                ) as cur:
-                    row = await cur.fetchone()
-                assert row is not None
-                return await self._row_to_session_summary(conn, row)
+                made = await self._find_session(conn, sid)
+                assert made is not None
+                return made
 
         return await self._run_write(_op)
 
@@ -436,13 +443,7 @@ class Database:
         async with self._connect() as conn:
             conn.row_factory = aiosqlite.Row
             await self._configure_conn(conn)
-            async with conn.execute(
-                "SELECT * FROM sessions WHERE id = ?", (session_id,)
-            ) as cur:
-                row = await cur.fetchone()
-            if row is None:
-                return None
-            return await self._row_to_session_summary(conn, row)
+            return await self._find_session(conn, session_id)
 
     async def get_agent_ref(self, session_id: str, agent_id: str) -> tuple[str | None, str | None]:
         """What another agent calls this conversation, and the last message it knows of."""
@@ -520,13 +521,7 @@ class Database:
                     f"UPDATE sessions SET {set_clause} WHERE id = ?", values
                 )
                 await conn.commit()
-
-                async with conn.execute(
-                    "SELECT * FROM sessions WHERE id = ?", (session_id,)
-                ) as cur:
-                    row = await cur.fetchone()
-                assert row is not None
-                return await self._row_to_session_summary(conn, row)
+                return await self._find_session(conn, session_id)
 
         return await self._run_write(_op)
 
@@ -554,14 +549,44 @@ class Database:
                     (focus, utc_now(), session_id),
                 )
                 await conn.commit()
-                async with conn.execute(
-                    "SELECT * FROM sessions WHERE id = ?", (session_id,)
-                ) as cur:
-                    row = await cur.fetchone()
-                assert row is not None
-                return await self._row_to_session_summary(conn, row)
+                return await self._find_session(conn, session_id)
 
         return await self._run_write(_op)
+
+    async def load_work(self) -> dict[str, str]:
+        return await self._load_pairs("SELECT session_id, record_json FROM session_work")
+
+    async def save_work(self, session_id: str, record_json: str) -> None:
+        await self._save_pair(
+            "INSERT INTO session_work (session_id, record_json) VALUES (?, ?) "
+            "ON CONFLICT (session_id) DO UPDATE SET record_json = excluded.record_json",
+            (session_id, record_json),
+        )
+
+    async def load_projects(self) -> dict[str, str]:
+        return await self._load_pairs("SELECT path, project_json FROM projects")
+
+    async def save_project(self, path: str, project_json: str) -> None:
+        await self._save_pair(
+            "INSERT INTO projects (path, project_json) VALUES (?, ?) "
+            "ON CONFLICT (path) DO UPDATE SET project_json = excluded.project_json",
+            (path, project_json),
+        )
+
+    async def _load_pairs(self, question: str) -> dict[str, str]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(question) as cur:
+                return {str(row[0]): str(row[1]) for row in await cur.fetchall()}
+
+    async def _save_pair(self, statement: str, values: tuple[str, str]) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(statement, values)
+                await conn.commit()
+
+        await self._run_write(_op)
 
     async def delete_session(self, session_id: str) -> bool:
         async def _op() -> bool:
@@ -780,6 +805,16 @@ class Database:
                 return cur.rowcount == 1
 
         return await self._run_write(_op)
+
+    async def approvals_for_command(self, command: str) -> list[tuple[str, str]]:
+        """Open questions about exactly this command, each with its session."""
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT id, session_id FROM approvals WHERE status = 'pending' AND tool_name = 'run_command' AND command = ?",
+                (command,),
+            ) as cur:
+                return [(str(row[0]), str(row[1])) for row in await cur.fetchall()]
 
     async def cancel_pending_approvals(self, session_id: str) -> list[str]:
         now = utc_now()

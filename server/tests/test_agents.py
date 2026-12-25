@@ -45,7 +45,7 @@ class Desk:
     """A session, someone who watches it, and what the stand-ins were told."""
 
     def __init__(self, runner: AgentRunner, folder: Path, notes: Path) -> None:
-        self.runner, self.folder, self._notes = runner, folder, notes
+        self.runner, self.folder, self.notes_file = runner, folder, notes
         self.seen = Listener()
 
     async def session(self, agent: str, **more: Any) -> SessionSummary:
@@ -88,9 +88,9 @@ class Desk:
         return arrived
 
     def notes(self, key: str) -> list[Any]:
-        if not self._notes.exists():
+        if not self.notes_file.exists():
             return []
-        lines = [json.loads(line) for line in self._notes.read_text().splitlines()]
+        lines = [json.loads(line) for line in self.notes_file.read_text().splitlines()]
         return [line[key] for line in lines if key in line]
 
 
@@ -429,10 +429,10 @@ async def test_asks_the_shell_for_its_path(tmp_path: Path, monkeypatch: pytest.M
 
 async def test_looking_again_shows_that_it_looks(desk: Desk) -> None:
     agents = desk.runner.agents
-    (desk._notes.parent / "codex").rename(desk._notes.parent / "codex-away")
+    (desk.notes_file.parent / "codex").rename(desk.notes_file.parent / "codex-away")
     by_id = {info.id: info for info in await agents.settled()}
     assert by_id["codex"].state == "missing" and by_id["claude"].state == "ready"
-    (desk._notes.parent / "codex-away").rename(desk._notes.parent / "codex")
+    (desk.notes_file.parent / "codex-away").rename(desk.notes_file.parent / "codex")
     by_id = {info.id: info for info in agents.infos(again=True)}
     assert by_id["codex"].state == "checking" and by_id["claude"].state == "ready"
     assert {info.state for info in await agents.settled()} == {"ready"}

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
 AgentID = Literal["local", "claude", "codex", "antigravity"]
@@ -21,7 +21,7 @@ ToolCallStatus = Literal[
     "rejected",
     "error",
 ]
-ApprovalDecision = Literal["approve", "reject", "approve_session"]
+ApprovalDecision = Literal["approve", "reject", "approve_session", "approve_always"]
 MessageRole = Literal["user", "assistant", "tool", "steer"]
 RunOutcome = Literal[
     "completed", "empty", "cut_off", "stopped", "error", "turn_limit", "interrupted"
@@ -132,6 +132,131 @@ class LastRun(BaseModel):
     ended_at: str | None = None
 
 
+WorkState = Literal["needs_you", "working", "ready", "done"]
+
+
+class WorkStep(BaseModel):
+    do: str
+    title: str
+    note: str | None = None
+    # Plain words instead of the filled button.
+    quiet: bool = False
+    # Who takes over, for `switch`.
+    agent: str | None = None
+
+
+class OtherStep(BaseModel):
+    do: str
+    title: str
+
+
+class WorkAsks(BaseModel):
+    kind: Literal["approval", "question"]
+    id: str
+
+
+class LeftOut(BaseModel):
+    """New files in the thousands, or very large ones. They are counted and not read."""
+
+    files: int
+    places: list[str] = Field(default_factory=list)
+
+
+class WorkChanges(BaseModel):
+    files: int
+    # Nobody knows them in a folder without Git.
+    added: int | None = None
+    removed: int | None = None
+    open_files: int = 0
+    commits: int = 0
+    left_out: LeftOut | None = None
+
+
+class WorkChecks(BaseModel):
+    state: Literal["none", "looking", "waiting", "running", "passed", "failed", "old", "stopped"] = "none"
+    name: str | None = None
+    passed: int = 0
+    failed: int = 0
+    seconds: float | None = None
+    at: str | None = None
+    first_failure: str | None = None
+    where: Literal["copy", "folder"] | None = None
+
+
+class ClashWith(BaseModel):
+    id: str | None = None
+    title: str
+    files: list[str]
+    kind: Literal["lines", "same_file"]
+    is_main: bool = False
+
+
+class WorkClash(BaseModel):
+    state: Literal["none", "lines", "same_file", "looking"] = "none"
+    others: list[ClashWith] = Field(default_factory=list)
+
+    @model_serializer
+    def _with(self) -> dict[str, Any]:
+        return {"state": self.state, "with": [other.model_dump() for other in self.others]}
+
+
+class WorkMain(BaseModel):
+    state: Literal["open", "in_main", "lost", "unclear", "looking"]
+    branch: str | None = None
+    ahead: int = 0
+    behind: int = 0
+    lines: int = 0
+    missing: int = 0
+    at: str | None = None
+    piece: str | None = None
+
+
+class WorkLimit(BaseModel):
+    agent: str
+    name: str
+    until: str | None = None
+    goes_on: bool = False
+
+
+class WorkRequest(BaseModel):
+    """A pull request that belongs to the work."""
+
+    number: int
+    url: str
+    state: Literal["open", "merged", "closed"] = "open"
+    # Checks that failed there.
+    failed: int = 0
+    waits_for: Literal["checks", "review", "changes"] | None = None
+
+
+class WorkLanding(BaseModel):
+    step: str
+    line: str
+    # 1 is its turn.
+    place: int = 1
+    at: str | None = None
+
+
+class Work(BaseModel):
+    """The state of a session's work: one of four, with the reason, one line and the next step."""
+
+    state: WorkState
+    why: str
+    line: str
+    next: WorkStep | None = None
+    also: list[OtherStep] = Field(default_factory=list)
+    order: int = 0
+    seen: bool = True
+    asks: WorkAsks | None = None
+    changes: WorkChanges | None = None
+    checks: WorkChecks | None = None
+    clash: WorkClash | None = None
+    main: WorkMain | None = None
+    request: WorkRequest | None = None
+    limit: WorkLimit | None = None
+    landing: WorkLanding | None = None
+
+
 class SessionSummary(BaseModel):
     id: str
     title: str
@@ -159,6 +284,7 @@ class SessionSummary(BaseModel):
     active_started_at: str | None = None
     # `None` for a session from an older helper, or one that has not worked yet.
     last_run: LastRun | None = None
+    work: Work | None = None
 
 
 class SessionDetail(BaseModel):

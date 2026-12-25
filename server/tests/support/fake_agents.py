@@ -2,7 +2,8 @@
 
 It is started under one of their names and speaks as that program does. What it does follows from
 the message it gets: "write" changes a file and asks first, "ask" has a question, "long" goes on
-until it is interrupted, "fail" breaks off. "trap" changes what could start a program later, or a
+until it is interrupted, "fail" breaks off. "run ls" asks for a command and runs it, and as long as
+there is a file `limit.txt` next to the program, nothing works but what it says. "trap" changes what could start a program later, or a
 second file elsewhere, and "quick" is over before it says that it has begun. Everything it is told goes into a file, for the tests.
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import urllib.request
@@ -112,6 +114,18 @@ def claude() -> None:
         if word == "long":
             say(f"m{count}", "", "Working on it")
             signal.pause()
+        if (limit := NOTES.with_name("limit.txt")).exists():
+            out({"type": "result", "is_error": True, "subtype": "success", "session_id": session,
+                 "result": limit.read_text()})  # fmt: skip
+            continue
+        if word.startswith("run "):
+            given = {"command": word.removeprefix("run ")}
+            assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
+            if ask_permission(url, "Bash", given, f"c{count}")["behavior"] == "allow":
+                ran = subprocess.run(given["command"], shell=True, capture_output=True, text=True)
+                result(f"c{count}", ran.stdout + ran.stderr, ran.returncode != 0)
+            else:
+                result(f"c{count}", "Refused", True)
         if word == "fail":
             out({"type": "result", "is_error": True, "subtype": "success", "session_id": session,
                  "result": "You have reached your limit."})  # fmt: skip
