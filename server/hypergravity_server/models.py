@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
+AgentID = Literal["local", "claude", "codex", "antigravity"]
 AgentMode = Literal["ask", "plan", "agent", "auto"]
 SandboxPolicy = Literal["workspace", "read_only", "unrestricted"]
 PlanStepStatus = Literal["pending", "in_progress", "done", "failed", "skipped"]
@@ -121,6 +122,9 @@ class SessionSummary(BaseModel):
     id: str
     title: str
     workspace_path: str
+    # Who works in it: "local" for a model on this Mac, or another agent such as "claude".
+    agent_id: str = "local"
+    # For another agent, the name that agent has for its model, or "default".
     model_id: str
     reasoning_effort: ReasoningEffort = "medium"
     agent_mode: AgentMode = "agent"
@@ -157,6 +161,7 @@ class SessionDetail(BaseModel):
 class CreateSessionRequest(BaseModel):
     title: str | None = None
     workspace_path: str | None = None
+    agent_id: AgentID = "local"
     model_id: str | None = None
     reasoning_effort: ReasoningEffort = "medium"
     agent_mode: AgentMode = "agent"
@@ -167,6 +172,7 @@ class CreateSessionRequest(BaseModel):
 
 class UpdateSessionRequest(BaseModel):
     title: str | None = None
+    agent_id: AgentID | None = None
     model_id: str | None = None
     reasoning_effort: ReasoningEffort | None = None
     agent_mode: AgentMode | None = None

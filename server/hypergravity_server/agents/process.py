@@ -1,0 +1,233 @@
+"""A program that is spoken to in lines of JSON."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import signal
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
+
+from ..lifecycle import CommandRegistry
+
+# One line can hold a whole file, or a picture.
+_LONGEST_LINE = 64 * 1024 * 1024
+
+
+class AgentProblem(RuntimeError):
+    """Something went wrong with an agent, said in words for the person."""
+
+
+class SessionGone(Exception):
+    """The agent no longer has the conversation it is asked to go on with."""
+
+
+class AgentProcess:
+    def __init__(self, process: asyncio.subprocess.Process) -> None:
+        self._process = process
+        self._errors = bytearray()
+        self._error_task = asyncio.create_task(self._keep_errors())
+        self._write_lock = asyncio.Lock()
+
+    @classmethod
+    async def start(cls, argv: list[str], *, cwd: str, env: dict[str, str]) -> AgentProcess:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *argv,
+                cwd=cwd,
+                env=env,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                limit=_LONGEST_LINE,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise AgentProblem(f"{argv[0]} could not be started: {exc.strerror}.") from exc
+        # So that the next helper can end it if this one crashes.
+        await asyncio.to_thread(CommandRegistry.shared().started, process.pid)
+        return cls(process)
+
+    @property
+    def is_running(self) -> bool:
+        return self._process.returncode is None
+
+    async def _keep_errors(self) -> None:
+        assert self._process.stderr is not None
+        while chunk := await self._process.stderr.read(4096):
+            self._errors += chunk
+            del self._errors[:-4000]
+
+    def last_error(self) -> str:
+        """The last line it wrote about a problem, if any."""
+        lines = self._errors.decode("utf-8", "replace").strip().splitlines()
+        return lines[-1].strip()[:300] if lines else ""
+
+    async def send(self, message: dict[str, Any]) -> None:
+        stdin = self._process.stdin
+        assert stdin is not None
+        async with self._write_lock:
+            try:
+                stdin.write(json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
+                await stdin.drain()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # The end of its output says the same, with a reason.
+
+    async def read(self) -> dict[str, Any] | None:
+        """The next message, or `None` when it has ended."""
+        assert self._process.stdout is not None
+        while line := await self._process.stdout.readline():
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                return message
+        return None
+
+    def interrupt(self) -> None:
+        if self.is_running:
+            self._process.send_signal(signal.SIGINT)
+
+    async def stop(self, *, patience: float = 3.0) -> None:
+        """Lets it end by itself first, then ends it and everything it started."""
+        if self._process.stdin is not None and not self._process.stdin.is_closing():
+            self._process.stdin.close()
+        for number in (None, signal.SIGTERM, signal.SIGKILL):
+            if number is not None:
+                self._signal_group(number)
+            try:
+                await asyncio.wait_for(self._process.wait(), patience)
+                break
+            except TimeoutError:
+                continue
+        # What it started may still run, a server for instance.
+        self._signal_group(signal.SIGTERM)
+        CommandRegistry.shared().finished(self._process.pid)
+        self._error_task.cancel()
+        await asyncio.gather(self._error_task, return_exceptions=True)
+
+    def _signal_group(self, number: signal.Signals) -> None:
+        try:
+            os.killpg(self._process.pid, number)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+Handler = Callable[[str, dict[str, Any]], Awaitable[Any]]
+
+
+class RpcError(Exception):
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class RpcPeer:
+    """Questions and answers in both directions over one process (JSON-RPC)."""
+
+    def __init__(
+        self,
+        process: AgentProcess,
+        *,
+        name: str,
+        on_request: Handler,
+        on_notice: Handler,
+        stamp: dict[str, Any] | None = None,
+    ) -> None:
+        self.process = process
+        self._name = name
+        self._on_request = on_request
+        self._on_notice = on_notice
+        self._stamp = {"jsonrpc": "2.0"} if stamp is None else stamp
+        self._next = 0
+        self._waiting: dict[Any, asyncio.Future[Any]] = {}
+        self._answers: set[asyncio.Task[None]] = set()
+        self._reader = asyncio.create_task(self._read())
+
+    async def ask(self, method: str, params: dict[str, Any], *, limit: float | None = 60) -> Any:
+        self._next += 1
+        number = self._next
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._waiting[number] = future
+        if self._reader.done():
+            self._fail_all()
+        await self.process.send({**self._stamp, "id": number, "method": method, "params": params})
+        try:
+            return await asyncio.wait_for(future, limit)
+        except TimeoutError as exc:
+            raise AgentProblem(f"{self._name} did not answer.") from exc
+        finally:
+            self._waiting.pop(number, None)
+
+    async def tell(self, method: str, params: dict[str, Any] | None = None) -> None:
+        message = {**self._stamp, "method": method}
+        if params is not None:
+            message["params"] = params
+        await self.process.send(message)
+
+    async def until(self, future: asyncio.Future[Any]) -> Any:
+        """Waits for something a notice will bring, but not longer than the program lives."""
+        await asyncio.wait({future, self._reader}, return_when=asyncio.FIRST_COMPLETED)
+        if future.done():
+            return future.result()
+        raise AgentProblem(self._ended_words())
+
+    async def close(self) -> None:
+        for task in self._answers:
+            task.cancel()
+        await self.process.stop(patience=1.5)
+        self._reader.cancel()
+        await asyncio.gather(self._reader, *self._answers, return_exceptions=True)
+
+    async def _read(self) -> None:
+        try:
+            while (message := await self.process.read()) is not None:
+                if "method" in message:
+                    params = message.get("params") or {}
+                    if "id" in message:
+                        task = asyncio.create_task(
+                            self._answer(message["id"], message["method"], params)
+                        )
+                        self._answers.add(task)
+                        task.add_done_callback(self._answers.discard)
+                        # It has to be on the screen before the lines that follow it.
+                        await asyncio.sleep(0)
+                    else:
+                        await self._on_notice(message["method"], params)
+                elif (future := self._waiting.get(message.get("id"))) and not future.done():
+                    if error := message.get("error"):
+                        future.set_exception(
+                            RpcError(int(error.get("code") or 0), str(error.get("message") or ""))
+                        )
+                    else:
+                        future.set_result(message.get("result"))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._fail_all(exc)
+            raise
+        finally:
+            self._fail_all()
+
+    def _ended_words(self, cause: Exception | None = None) -> str:
+        detail = str(cause or "") or self.process.last_error()
+        return f"{self._name} ended unexpectedly" + (f": {detail}" if detail else ".")
+
+    def _fail_all(self, cause: Exception | None = None) -> None:
+        for future in self._waiting.values():
+            if not future.done():
+                future.set_exception(AgentProblem(self._ended_words(cause)))
+
+    async def _answer(self, number: Any, method: str, params: dict[str, Any]) -> None:
+        reply: dict[str, Any] = {**self._stamp, "id": number}
+        try:
+            reply["result"] = await self._on_request(method, params)
+        except asyncio.CancelledError:
+            raise
+        except RpcError as exc:
+            reply["error"] = {"code": exc.code, "message": str(exc)}
+        except Exception as exc:
+            reply["error"] = {"code": -32603, "message": str(exc)}
+        await self.process.send(reply)

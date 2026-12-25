@@ -125,6 +125,9 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("run_detail", "TEXT"),
     ("run_started_at", "TEXT"),
     ("run_ended_at", "TEXT"),
+    ("agent_id", "TEXT NOT NULL DEFAULT 'local'"),
+    # What each other agent calls this conversation, and the last message it knows of.
+    ("agent_refs_json", "TEXT NOT NULL DEFAULT '{}'"),
 ]
 
 # Stands in `run_outcome` while a run is under way. No client ever sees it.
@@ -268,6 +271,7 @@ class Database:
             id=row["id"],
             title=row["title"],
             workspace_path=row["workspace_path"],
+            agent_id=row["agent_id"] or "local",
             model_id=row["model_id"],
             reasoning_effort=row["reasoning_effort"],
             agent_mode=row["agent_mode"] or "agent",
@@ -381,6 +385,7 @@ class Database:
         context_length: int = 32768,
         auto_approve: bool = False,
         session_id: str | None = None,
+        agent_id: str = "local",
     ) -> SessionSummary:
         sid = session_id or str(uuid.uuid4())
         now = utc_now()
@@ -392,16 +397,17 @@ class Database:
                 await conn.execute(
                     """
                     INSERT INTO sessions (
-                        id, title, workspace_path, model_id,
+                        id, title, workspace_path, agent_id, model_id,
                         reasoning_effort, agent_mode, sandbox_policy, context_length,
                         auto_approve, plan_steps_json, current_focus,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
                     """,
                     (
                         sid,
                         title,
                         workspace_path,
+                        agent_id,
                         model_id,
                         reasoning_effort,
                         agent_mode,
@@ -434,11 +440,38 @@ class Database:
                 return None
             return await self._row_to_session_summary(conn, row)
 
+    async def get_agent_ref(self, session_id: str, agent_id: str) -> tuple[str | None, str | None]:
+        """What another agent calls this conversation, and the last message it knows of."""
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT agent_refs_json FROM sessions WHERE id = ?", (session_id,)
+            ) as cur:
+                row = await cur.fetchone()
+        known = json.loads(row[0] or "{}").get(agent_id) if row else None
+        return (known.get("ref"), known.get("seen")) if known else (None, None)
+
+    async def set_agent_ref(
+        self, session_id: str, agent_id: str, ref: str, seen: str | None
+    ) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    "UPDATE sessions SET agent_refs_json = "
+                    "json_set(agent_refs_json, '$.' || ?, json(?)) WHERE id = ?",
+                    (agent_id, json.dumps({"ref": ref, "seen": seen}), session_id),
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+
     async def update_session(
         self, session_id: str, **updates: Any
     ) -> SessionSummary | None:
         allowed = {
             "title",
+            "agent_id",
             "model_id",
             "reasoning_effort",
             "agent_mode",

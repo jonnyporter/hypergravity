@@ -1,0 +1,353 @@
+"""Claude Code, Codex and Antigravity working in a session, each played by a stand-in."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import sys
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hypergravity_server.agent import (
+    AgentRunner,
+    ApprovalManager,
+    QuestionManager,
+    SessionBroadcaster,
+)
+from hypergravity_server.agents import catalog
+from hypergravity_server.agents.bridge import PermissionBridge
+from hypergravity_server.agents.codex import plain_command
+from hypergravity_server.agents.programs import surroundings
+from hypergravity_server.agents.run import catching_up
+from hypergravity_server.db import Database, utc_now
+from hypergravity_server.lmstudio import LMStudioClient
+from hypergravity_server.models import ChatMessage, SessionSummary
+
+EVERYONE = ["claude", "codex", "antigravity"]
+
+
+class Listener:
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    async def send_json(self, payload: dict[str, Any]) -> None:
+        self.events.append(payload)
+
+
+class Desk:
+    """A session, someone who watches it, and what the stand-ins were told."""
+
+    def __init__(self, runner: AgentRunner, folder: Path, notes: Path) -> None:
+        self.runner, self.folder, self._notes = runner, folder, notes
+        self.seen = Listener()
+
+    async def session(self, agent: str, **more: Any) -> SessionSummary:
+        settings = {"agent_mode": "agent", "model_id": "default", **more}
+        made = await self.runner.db.create_session(
+            title="New session", workspace_path=str(self.folder), agent_id=agent, **settings
+        )
+        self.runner.broadcaster.connect(made.id, self.seen)  # type: ignore[arg-type]
+        return made
+
+    async def until(self, true: Callable[[], Any], what: str = "it") -> Any:
+        for _ in range(600):
+            if found := true():
+                return found
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"Waited in vain for {what}: {self.seen.events[-5:]}")
+
+    def event(self, kind: str) -> dict[str, Any] | None:
+        return next((e for e in reversed(self.seen.events) if e["type"] == kind), None)
+
+    async def done(self, session: SessionSummary) -> str:
+        await self.until(lambda: not self.runner.is_running(session.id), "the end")
+        ended = await self.runner.db.get_session(session.id)
+        assert ended is not None and ended.last_run is not None
+        return ended.last_run.outcome
+
+    async def says(self, session: SessionSummary, words: str) -> str:
+        await self.runner.handle_user_message(session.id, words)
+        return await self.done(session)
+
+    async def messages(self, session: SessionSummary) -> list[ChatMessage]:
+        return await self.runner.db.list_messages(session.id)
+
+    def notes(self, key: str) -> list[Any]:
+        if not self._notes.exists():
+            return []
+        lines = [json.loads(line) for line in self._notes.read_text().splitlines()]
+        return [line[key] for line in lines if key in line]
+
+
+@pytest.fixture
+async def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Desk]:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    source = (Path(__file__).parent / "support" / "fake_agents.py").read_text()
+    for name in ("claude", "codex", "agy"):
+        program = programs / name
+        program.write_text(f"#!{sys.executable}\n{source}")
+        program.chmod(0o755)
+
+    async def path() -> str:
+        return str(programs)
+
+    monkeypatch.setattr(catalog, "search_path", path)
+    folder = tmp_path / "project"
+    folder.mkdir()
+    db = Database(tmp_path / "test.db")
+    await db.init()
+    runner = AgentRunner(
+        db=db,
+        lmstudio=LMStudioClient(base_url="http://127.0.0.1:9"),
+        broadcaster=SessionBroadcaster(),
+        approvals=ApprovalManager(),
+        questions=QuestionManager(),
+    )
+    yield Desk(runner, folder.resolve(), programs / "notes.jsonl")
+    await runner.shutdown()
+
+
+async def test_finds_the_agents_and_their_models(desk: Desk) -> None:
+    claude, codex, antigravity = await desk.runner.agents.settled()
+    assert [i.state for i in (claude, codex, antigravity)] == ["ready"] * 3
+    assert claude.models[0].id == "default"
+    assert [m.id for m in codex.models] == ["big"] and codex.default_model == "big"
+    assert (codex.usage[0].name, codex.usage[0].used) == ("Week", 0.84)
+    assert [m.name for m in antigravity.models] == ["Neon"]
+
+
+async def test_says_when_a_program_is_missing(desk: Desk, tmp_path: Path) -> None:
+    shutil.rmtree(tmp_path / "programs")
+    for info in await desk.runner.agents.settled():
+        assert info.state == "missing" and "not installed" in (info.detail or "")
+    session = await desk.session("codex")
+    assert await desk.says(session, "hello") == "error"
+    assert "Codex is not installed" in (desk.event("error") or {})["message"]
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_answers_and_goes_on(desk: Desk, agent: str) -> None:
+    session = await desk.session(agent)
+    assert await desk.says(session, "hello") == "completed"
+    assert await desk.says(session, "again") == "completed"
+    said = [m.content for m in await desk.messages(session) if m.role == "assistant"]
+    assert said == ["Done with hello.", "Done with again."]
+    # The same conversation goes on, and nothing is told twice.
+    told = json.dumps(desk.notes("prompt") + desk.notes("params"))
+    assert "<earlier>" not in told
+    ref, seen = await desk.runner.db.get_agent_ref(session.id, agent)
+    assert ref in ("claude-1", "codex-1", "agy-1")
+    assert seen == (await desk.messages(session))[-1].id
+    idle = desk.event("status")
+    assert idle is not None and idle["state"] == "idle" and idle["last_run"]["outcome"] == "completed"
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+async def test_asks_before_a_change(desk: Desk, agent: str, decision: str) -> None:
+    session = await desk.session(agent)
+    await desk.runner.handle_user_message(session.id, "write")
+    asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+    assert asked["tool_name"] == "write_file"
+    assert json.loads(asked["arguments_json"])["path"] == "hello.txt"
+    assert "+new" in asked["diff_preview"]
+    assert not (desk.folder / "hello.txt").exists()
+    await desk.runner.resolve_approval(asked["id"], decision)
+    assert await desk.done(session) == "completed"
+    assert (desk.folder / "hello.txt").exists() is (decision == "approve")
+
+    messages = await desk.messages(session)
+    tools = [t for m in messages for t in m.tool_calls]
+    assert tools[-1].status == ("completed" if decision == "approve" else "rejected")
+    assert messages[1].reasoning_content == "Let me see."
+    assert messages[-1].content == "Done with write."
+    if agent == "codex":
+        assert (tools[0].name, tools[0].output) == ("run_command", "hi\n")
+        assert json.loads(tools[0].arguments_json) == {"command": "echo hi"}
+        assert (desk.event("plan_updated") or {})["steps"][1]["status"] == "in_progress"
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_a_session_that_only_looks_changes_nothing(desk: Desk, agent: str) -> None:
+    session = await desk.session(agent, agent_mode="plan")
+    await desk.says(session, "write")
+    assert not (desk.folder / "hello.txt").exists()
+    assert desk.event("approval_required") is None
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_works_alone_in_auto(desk: Desk, agent: str) -> None:
+    session = await desk.session(agent, agent_mode="auto")
+    assert await desk.says(session, "write") == "completed"
+    assert (desk.folder / "hello.txt").exists()
+    assert desk.event("approval_required") is None
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+async def test_passes_questions_on(desk: Desk, agent: str) -> None:
+    session = await desk.session(agent)
+    await desk.runner.handle_user_message(session.id, "ask")
+    asked = (await desk.until(lambda: desk.event("question_required"), "a question"))["question"]
+    assert asked["question"].startswith("Which colour?") and asked["options"][0] == "Red"
+    await desk.runner.resolve_question(asked["id"], "Red")
+    assert await desk.done(session) == "completed"
+    assert "Red" in json.dumps(desk.notes("answer"))
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_stops_and_leaves_nothing_running(desk: Desk, agent: str) -> None:
+    session = await desk.session(agent)
+    await desk.runner.handle_user_message(session.id, "long")
+    await desk.until(lambda: desk.event("content_delta"), "the first words")
+    await desk.runner.stop(session.id)
+    assert await desk.done(session) == "stopped"
+    assert (await desk.messages(session))[-1].content == "Working on it"
+    left = await asyncio.create_subprocess_exec(
+        "/usr/bin/pgrep", "-f", str(desk.folder.parent / "programs"), stdout=asyncio.subprocess.PIPE
+    )
+    assert (await left.communicate())[0] == b""
+    # And it can go on afterwards.
+    assert await desk.says(session, "again") == "completed"
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_takes_a_message_in_between(desk: Desk, agent: str) -> None:
+    session = await desk.session(agent)
+    await desk.runner.handle_user_message(session.id, "long")
+    await desk.until(lambda: desk.event("content_delta"), "the first words")
+    await desk.runner.handle_steer(session.id, "other", mode="interrupt")
+    assert await desk.done(session) == "completed"
+    messages = await desk.messages(session)
+    assert [m.role for m in messages] == ["user", "assistant", "steer", "assistant"]
+    assert messages[-1].content == "Done with other."
+
+
+async def test_a_queued_message_waits_for_the_end(desk: Desk) -> None:
+    session = await desk.session("claude")
+    await desk.runner.handle_user_message(session.id, "write")
+    asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+    await desk.runner.handle_steer(session.id, "more")
+    await desk.runner.resolve_approval(asked["id"], "approve")
+    assert await desk.done(session) == "completed"
+    said = [m.content for m in await desk.messages(session) if m.content]
+    assert said == ["write", "I write it.", "Done with write.", "more", "Done with more."]
+    assert len(desk.notes("args")) == 1, "One program for the whole of the work"
+
+
+async def test_a_message_takes_back_an_open_question(desk: Desk) -> None:
+    session = await desk.session("claude")
+    await desk.runner.handle_user_message(session.id, "write")
+    await desk.until(lambda: desk.event("approval_required"), "a question")
+    await desk.runner.handle_steer(session.id, "rather not", mode="interrupt")
+    assert await desk.done(session) == "completed"
+    tools = [t for m in await desk.messages(session) for t in m.tool_calls]
+    assert [t.status for t in tools] == ["rejected"]
+    assert not (desk.folder / "hello.txt").exists()
+
+
+@pytest.mark.parametrize(
+    ("agent", "words"),
+    [
+        ("claude", "You have reached your limit."),
+        ("codex", "Codex is not signed in."),
+        ("antigravity", "Antigravity is not signed in."),
+    ],
+)
+async def test_says_why_it_failed(desk: Desk, agent: str, words: str) -> None:
+    session = await desk.session(agent)
+    assert await desk.says(session, "fail") == "error"
+    assert words in (desk.event("error") or {})["message"]
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_starts_over_when_the_agent_forgot(desk: Desk, agent: str) -> None:
+    session = await desk.session(agent)
+    old = ChatMessage(
+        id="old", session_id=session.id, role="user", content="The word is plum", created_at=utc_now()
+    )
+    await desk.runner.db.add_message(old)
+    await desk.runner.db.set_agent_ref(session.id, agent, "forgotten", "old")
+    assert await desk.says(session, "hello") == "completed"
+    assert "The word is plum" in json.dumps(desk.notes("prompt") + desk.notes("params"))
+
+
+async def test_another_agent_hears_what_was_said(desk: Desk) -> None:
+    session = await desk.session("claude")
+    await desk.says(session, "hello")
+    await desk.runner.db.update_session(session.id, agent_id="codex", model_id="default")
+    await desk.says(session, "over to you")
+    heard = next(p for p in desk.notes("params") if p and "input" in p)["input"][0]["text"]
+    assert "Person: hello" in heard and "Assistant: Done with hello." in heard
+    assert heard.endswith("over to you")
+    # Back again, the first one hears only what it missed.
+    await desk.runner.db.update_session(session.id, agent_id="claude")
+    await desk.says(session, "and back")
+    heard = desk.notes("prompt")[-1]
+    assert "over to you" in heard and "Person: hello" not in heard
+
+
+async def test_claude_gets_its_limits(desk: Desk) -> None:
+    session = await desk.session("claude", agent_mode="ask", model_id="haiku")
+    await desk.says(session, "hello")
+    args = desk.notes("args")[0]
+    assert args[args.index("--disallowedTools") + 1] == "Edit,Write,NotebookEdit"
+    assert args[args.index("--model") + 1] == "haiku"
+    assert "--dangerously-skip-permissions" not in args and "--bare" not in args
+    config = Path(args[args.index("--mcp-config") + 1])
+    assert not config.exists(), "The address of the bridge is gone with the work"
+    usage = desk.runner.agents.infos()[0].usage
+    assert [(u.name, u.used) for u in usage] == [("5 hours", 0.25)]
+
+
+async def test_the_bridge_lets_nobody_else_in() -> None:
+    async def yes(*_: Any) -> dict[str, Any]:
+        return {"behavior": "allow"}
+
+    bridge = PermissionBridge(yes)
+    await bridge.start()
+    url = bridge.config["mcpServers"]["hypergravity"]["url"]
+    port, path = url.removeprefix("http://127.0.0.1:").split("/", 1)
+
+    async def status(line: str, more: str = "", body: bytes = b"") -> str:
+        reader, writer = await asyncio.open_connection("127.0.0.1", int(port))
+        writer.write(f"{line} HTTP/1.1\r\nContent-Length: {len(body)}\r\n{more}\r\n".encode() + body)
+        answer = await reader.read()
+        writer.close()
+        return answer.decode()
+
+    call = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode()
+    try:
+        assert "404" in (await status("POST /guess", body=call)).splitlines()[0]
+        assert "403" in (await status(f"POST /{path}", "Origin: https://x\r\n", call)).splitlines()[0]
+        assert "405" in (await status(f"GET /{path}")).splitlines()[0]
+        assert '"result": {}' in await status(f"POST /{path}", body=call)
+    finally:
+        await bridge.close()
+
+
+def test_agents_get_nothing_of_ours(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HYPERGRAVITY_KEY", "secret")
+    monkeypatch.setenv("PYTHONPATH", "/ours")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://other")
+    env = surroundings("/bin")
+    assert env["PATH"] == "/bin" and env["HOME"] == os.environ["HOME"]
+    assert not {"HYPERGRAVITY_KEY", "PYTHONPATH", "CLAUDECODE", "ANTHROPIC_BASE_URL"} & set(env)
+
+
+def test_small_things() -> None:
+    assert plain_command("/bin/zsh -lc 'ls -la | head'") == "ls -la | head"
+    assert plain_command("git status") == "git status"
+    many = [
+        ChatMessage(id=str(n), session_id="s", role="user", content="x" * 1000, created_at="")
+        for n in range(100)
+    ]
+    told = catching_up(many, None)
+    assert len(told) < 42_000 and "Earlier parts are left out" in told
+    assert catching_up(many, "99") == ""

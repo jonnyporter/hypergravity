@@ -27,6 +27,7 @@ from pydantic import ValidationError
 
 from . import __version__
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
+from .agents import LOCAL_AGENT
 from .clients import RELAY_HOST, ClientTracker
 from .config import (
     DEFAULT_WORKSPACE,
@@ -84,6 +85,10 @@ def _extract_bearer(authorization: str | None) -> str | None:
     if len(parts) == 2 and parts[0].lower() == "bearer":
         return parts[1].strip()
     return None
+
+
+def default_model_of(agent_id: str, config: ServerConfig) -> str:
+    return config.default_model if agent_id == LOCAL_AGENT else "default"
 
 
 def _attach_runtime_status(
@@ -478,6 +483,12 @@ def create_app(
             **(model_mem if loaded_models else {}),
         }
 
+    @app.get("/api/agents", dependencies=[Depends(require_auth)])
+    async def list_agents(request: Request, again: bool = False) -> dict[str, Any]:
+        """The other agents on this Mac. Answers at once, and says which it still looks at."""
+        agent: AgentRunner = request.app.state.agent
+        return {"agents": [info.model_dump() for info in agent.agents.infos(again=again)]}
+
     @app.get("/api/models", dependencies=[Depends(require_auth)])
     async def get_models(request: Request) -> dict[str, Any]:
         lm: LMStudioClient = request.app.state.lmstudio
@@ -596,7 +607,8 @@ def create_app(
         return await database.create_session(
             title=(body.title or "").strip() or NEW_SESSION_TITLE,
             workspace_path=str(ws_path.resolve()),
-            model_id=body.model_id or cfg.default_model,
+            agent_id=body.agent_id,
+            model_id=body.model_id or default_model_of(body.agent_id, cfg),
             reasoning_effort=body.reasoning_effort,
             agent_mode=body.agent_mode,
             sandbox_policy=body.sandbox_policy,
@@ -642,6 +654,17 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found")
 
         updates = body.model_dump(exclude_none=True)
+        if updates.get("agent_id", existing.agent_id) != existing.agent_id:
+            if agent.is_running(session_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Another agent can take over once the work that is under way has ended.",
+                )
+            # The names of one agent's models mean nothing to another.
+            updates.setdefault(
+                "model_id",
+                default_model_of(updates["agent_id"], request.app.state.config),
+            )
         workspace_changed = False
         if "workspace_path" in updates:
             ws_path = Path(updates["workspace_path"]).expanduser()

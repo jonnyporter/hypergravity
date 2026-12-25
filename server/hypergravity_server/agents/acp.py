@@ -1,0 +1,284 @@
+"""Agents that speak the Agent Client Protocol, such as Antigravity."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Any
+
+from .. import __version__
+from ..models import PlanStep, SessionSummary
+from ..tools import _make_unified_diff
+from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
+from .turn import AgentTurn, Ending, short_path
+
+_NEEDS_SIGN_IN = -32000
+_UNKNOWN_SESSION = -32002
+_PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
+_ENDINGS = {"max_tokens": "cut_off", "max_turn_requests": "turn_limit", "cancelled": "stopped"}
+
+
+async def start_acp(
+    argv: list[str], name: str, env: dict[str, str], cwd: str, on_request: Any, on_notice: Any
+) -> RpcPeer:
+    process = await AgentProcess.start(argv, cwd=cwd, env=env)
+    peer = RpcPeer(process, name=name, on_request=on_request, on_notice=on_notice)
+    try:
+        client = {"name": "hypergravity", "title": "Hypergravity", "version": __version__}
+        # It reads, writes and runs things by itself, so nothing is offered here.
+        abilities = {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}
+        await peer.ask(
+            "initialize",
+            {"protocolVersion": 1, "clientCapabilities": abilities, "clientInfo": client},
+        )
+    except BaseException:
+        await peer.close()
+        raise
+    return peer
+
+
+class AcpAgent:
+    def __init__(
+        self,
+        argv: list[str],
+        name: str,
+        sign_in: str,
+        env: dict[str, str],
+        turn: AgentTurn,
+        ref: str | None,
+    ) -> None:
+        self._argv = argv
+        self._name = name
+        self._sign_in = sign_in
+        self._env = env
+        self._turn = turn
+        self.ref = ref
+        self._peer: RpcPeer | None = None
+        self._is_open = False
+        self._modes: set[str] = set()
+        self._set: dict[str, str] = {}
+        self._steps: dict[str, dict[str, Any]] = {}
+        self._speaks = False
+
+    async def open(self) -> None:
+        self._peer = await start_acp(
+            self._argv, self._name, self._env, self._turn.folder, self._answer, self._notice
+        )
+
+    async def close(self) -> None:
+        if self._peer is not None:
+            await self._peer.close()
+            self._peer = None
+
+    async def _ask(self, method: str, params: dict[str, Any], *, limit: float | None = 60) -> Any:
+        assert self._peer is not None
+        try:
+            return await self._peer.ask(method, params, limit=limit)
+        except RpcError as exc:
+            if exc.code == _UNKNOWN_SESSION:
+                raise SessionGone from exc
+            if exc.code == _NEEDS_SIGN_IN:
+                raise AgentProblem(self._sign_in) from exc
+            raise AgentProblem(str(exc)[:500] or f"{self._name} reported an error.") from exc
+
+    def _mode(self, session: SessionSummary) -> str:
+        if session.agent_mode in ("ask", "plan"):
+            return "plan"
+        if session.sandbox_policy == "read_only":
+            return "default"
+        return "accept-edits" if session.agent_mode == "auto" else "default"
+
+    async def prompt(self, text: str, images: list[str]) -> Ending:
+        session = self._turn.session
+        if not self._is_open:
+            place = {"cwd": self._turn.folder, "mcpServers": []}
+            if self.ref:
+                opened = await self._ask("session/resume", {**place, "sessionId": self.ref})
+            else:
+                opened = await self._ask("session/new", place)
+                self.ref = str(opened["sessionId"])
+            modes = (opened or {}).get("modes") or {}
+            self._modes = {str(m.get("id")) for m in modes.get("availableModes") or []}
+            self._options = {
+                str(o.get("id")): o for o in (opened or {}).get("configOptions") or []
+            }
+            self._is_open = True
+        await self._settle_choices(session)
+
+        content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
+        for url in images:
+            if match := re.match(r"data:([\w/+.-]+);base64,(.*)", url, re.S):
+                content.append({"type": "image", "mimeType": match[1], "data": match[2]})
+        self._speaks = False
+        await self._turn.status("thinking", "Thinking")
+        work = asyncio.create_task(
+            self._ask("session/prompt", {"sessionId": self.ref, "prompt": content}, limit=None)
+        )
+        try:
+            answer = await asyncio.shield(work)
+        except asyncio.CancelledError:
+            assert self._peer is not None
+            await self._peer.tell("session/cancel", {"sessionId": self.ref})
+            # It says that it has stopped, and its last steps, before the next message goes out.
+            await asyncio.shield(asyncio.wait({work}, timeout=3))
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+            raise
+        reason = str((answer or {}).get("stopReason") or "end_turn")
+        if reason == "refusal":
+            return Ending("error", f"{self._name} did not want to go on with this.")
+        if outcome := _ENDINGS.get(reason):
+            return Ending(outcome)  # type: ignore[arg-type]
+        return Ending("completed" if self._turn.has_spoken else "empty")
+
+    async def _settle_choices(self, session: SessionSummary) -> None:
+        mode = self._mode(session)
+        if mode in self._modes and self._set.get("mode") != mode:
+            await self._ask("session/set_mode", {"sessionId": self.ref, "modeId": mode})
+            self._set["mode"] = mode
+        wanted = {"model": session.model_id, "thought_level": session.reasoning_effort}
+        for id, value in wanted.items():
+            if value in ("", "default") or self._set.get(id) == value:
+                continue
+            if value not in option_values(self._options.get(id) or {}):
+                continue
+            await self._ask(
+                "session/set_config_option", {"sessionId": self.ref, "configId": id, "value": value}
+            )
+            self._set[id] = value
+
+    # What it says and does
+
+    async def _notice(self, method: str, params: dict[str, Any]) -> None:
+        if method != "session/update":
+            return
+        update, turn = params.get("update") or {}, self._turn
+        match update.get("sessionUpdate"):
+            case "agent_message_chunk":
+                if (words := _text(update.get("content"))) and not self._speaks:
+                    self._speaks = True
+                    await turn.new_paragraph()
+                await turn.say(words)
+            case "agent_thought_chunk":
+                self._speaks = False
+                await turn.think(_text(update.get("content")))
+            case "tool_call" | "tool_call_update":
+                self._speaks = False
+                await self._take_step(update)
+            case "plan":
+                await turn.plan(
+                    [
+                        PlanStep(
+                            title=str(entry.get("content") or ""),
+                            status=_PLAN_STATUS.get(entry.get("status"), "pending"),  # type: ignore[arg-type]
+                        )
+                        for entry in update.get("entries") or []
+                        if entry.get("content")
+                    ]
+                )
+
+    async def _take_step(self, update: dict[str, Any]) -> str:
+        id = str(update.get("toolCallId") or "")
+        known = self._steps.setdefault(id, {})
+        known.update({k: v for k, v in update.items() if v is not None})
+        name, arguments, diff = self._in_our_words(known)
+        await self._turn.step(id, name, arguments, diff=diff)
+        if known.get("status") in ("completed", "failed"):
+            await self._turn.end_step(
+                id, output=_output(known), worked=known["status"] == "completed", diff=diff
+            )
+            await self._turn.status("thinking", "Thinking")
+        return name
+
+    def _in_our_words(self, step: dict[str, Any]) -> tuple[str, dict[str, Any], str | None]:
+        given = step.get("rawInput") if isinstance(step.get("rawInput"), dict) else {}
+        places = [str(p.get("path") or "") for p in step.get("locations") or []]
+        title, kind = str(step.get("title") or ""), step.get("kind")
+        changes = [c for c in step.get("content") or [] if c.get("type") == "diff"]
+        if changes:
+            parts = []
+            for change in changes:
+                path = short_path(str(change.get("path") or ""), self._turn.folder)
+                old, new = change.get("oldText"), str(change.get("newText") or "")
+                # Often only the lines that change, without the end of the last one.
+                if old and new and not old.endswith("\n") and not new.endswith("\n"):
+                    old, new = f"{old}\n", f"{new}\n"
+                parts.append(
+                    _make_unified_diff(
+                        old or "", new,
+                        f"a/{path}" if old is not None else "/dev/null", f"b/{path}",
+                    )
+                )  # fmt: skip
+            first = changes[0]
+            path = short_path(str(first.get("path") or ""), self._turn.folder)
+            name = "edit_file" if first.get("oldText") is not None else "write_file"
+            return name, {"path": path}, "\n".join(parts)
+        path = short_path(places[0], self._turn.folder) if places else ""
+        if kind == "execute":
+            command = next(
+                (str(given[k]) for k in ("command", "CommandLine", "cmd") if given.get(k)), title
+            )
+            return "run_command", {"command": command}, None
+        if kind == "read" and path:
+            return "read_file", {"path": path}, None
+        if kind in ("edit", "delete", "move") and path:
+            return "edit_file", {"path": path}, None
+        if kind == "search":
+            query = next((str(given[k]) for k in ("query", "Query", "pattern") if given.get(k)), title)
+            return "search_files", {"query": query}, None
+        if kind == "fetch":
+            url = next((str(given[k]) for k in ("url", "Url") if given.get(k)), title)
+            return "web_fetch", {"url": url}, None
+        return "other_tool", {"tool": title or kind or "a tool", **given}, None
+
+    async def _answer(self, method: str, params: dict[str, Any]) -> Any:
+        if method != "session/request_permission":
+            raise RpcError(-32601, "Not supported")
+        step = params.get("toolCall") or {}
+        id = str(step.get("toolCallId") or "")
+        name = await self._take_step(step)
+        given = self._in_our_words(self._steps[id])[1]
+        command = str(given.get("command") or "") if name == "run_command" else None
+        try:
+            allowed = await self._turn.may(id, command=command, why="")
+        except asyncio.CancelledError:
+            if (task := asyncio.current_task()) is not None and task.cancelling():
+                raise
+            return {"outcome": {"outcome": "cancelled"}}
+        # Only ever for this one step. What holds for longer is kept by Hypergravity.
+        kinds = ("allow_once",) if allowed else ("reject_once", "reject_always")
+        for option in params.get("options") or []:
+            if option.get("kind") in kinds:
+                return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
+        return {"outcome": {"outcome": "cancelled"}}
+
+
+def option_values(option: dict[str, Any]) -> dict[str, str]:
+    """The values of a choice with their names. They can come in groups."""
+    found: dict[str, str] = {}
+    for entry in option.get("options") or []:
+        for value in entry.get("options") or [entry]:
+            if "value" in value:
+                found[str(value["value"])] = str(value.get("name") or value["value"])
+    return found
+
+
+def _text(content: Any) -> str:
+    return str(content.get("text") or "") if isinstance(content, dict) else ""
+
+
+def _output(step: dict[str, Any]) -> str | None:
+    parts = [
+        _text(entry.get("content"))
+        for entry in step.get("content") or []
+        if entry.get("type") == "content"
+    ]
+    if text := "\n".join(p for p in parts if p):
+        # What Antigravity puts around the output of a command that went well.
+        return re.sub(r"^Command exited with code 0\.\s+Command output:\n", "", text)
+    raw = step.get("rawOutput")
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, dict):
+        return next((str(raw[k]) for k in ("output", "stdout", "text", "result") if raw.get(k)), None)
+    return None

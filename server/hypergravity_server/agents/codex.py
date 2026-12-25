@@ -1,0 +1,382 @@
+"""Codex, spoken to through its app server."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import shlex
+from typing import Any
+
+from .. import __version__
+from ..models import PlanStep, SessionSummary
+from ..tools import _make_unified_diff
+from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
+from .turn import AgentTurn, Ending, short_path
+
+_PLAN_STATUS = {"pending": "pending", "inProgress": "in_progress", "completed": "done"}
+_LOOK_ONLY = {
+    "ask": "The person wants answers only. Look at files, but change nothing and run nothing that "
+    "changes something.",
+    "plan": "The person wants a plan only. Look at what you need, then write the plan. Change "
+    "nothing and run nothing that changes something.",
+}
+
+
+async def start_codex(
+    program: str, env: dict[str, str], cwd: str, on_request: Any, on_notice: Any
+) -> RpcPeer:
+    process = await AgentProcess.start([program, "app-server"], cwd=cwd, env=env)
+    peer = RpcPeer(process, name="Codex", on_request=on_request, on_notice=on_notice, stamp={})
+    try:
+        client = {"name": "hypergravity", "title": "Hypergravity", "version": __version__}
+        await peer.ask("initialize", {"clientInfo": client})
+        await peer.tell("initialized")
+    except BaseException:
+        await peer.close()
+        raise
+    return peer
+
+
+class Codex:
+    def __init__(
+        self,
+        program: str,
+        env: dict[str, str],
+        turn: AgentTurn,
+        ref: str | None,
+        note_usage: Any = None,
+    ) -> None:
+        self._program = program
+        self._env = env
+        self._turn = turn
+        self.ref = ref
+        self._note_usage = note_usage or (lambda _: None)
+        self._peer: RpcPeer | None = None
+        self._is_open = False
+        self._turn_id: str | None = None
+        self._done: asyncio.Future[Ending] | None = None
+        self._streamed: set[str] = set()
+        self._files: dict[str, list[str]] = {}
+
+    async def open(self) -> None:
+        self._peer = await start_codex(
+            self._program, self._env, self._turn.folder, self._answer, self._notice
+        )
+
+    async def close(self) -> None:
+        if self._peer is not None:
+            await self._peer.close()
+            self._peer = None
+
+    def _limits(self, session: SessionSummary) -> tuple[str, str]:
+        """When it asks, and what its sandbox lets through."""
+        mode, policy = session.agent_mode, session.sandbox_policy
+        if mode in ("ask", "plan"):
+            return "never", "readOnly"
+        if policy == "read_only":
+            return "on-request", "readOnly"
+        if mode == "auto":
+            if policy == "unrestricted":
+                return "never", "dangerFullAccess"
+            return "on-request", "workspaceWrite"
+        # It asks before every change and every command that is not known to be harmless.
+        return "untrusted", "workspaceWrite"
+
+    async def prompt(self, text: str, images: list[str]) -> Ending:
+        peer, session = self._peer, self._turn.session
+        assert peer is not None
+        asks, sandbox = self._limits(session)
+        model = session.model_id if session.model_id not in ("", "default") else None
+        if not self._is_open:
+            # The same names, written another way here.
+            kinds = {"readOnly": "read-only", "workspaceWrite": "workspace-write"}
+            opening: dict[str, Any] = {
+                "cwd": self._turn.folder,
+                "model": model,
+                "approvalPolicy": asks,
+                "sandbox": kinds.get(sandbox, "danger-full-access"),
+            }
+            if self.ref:
+                try:
+                    await peer.ask(
+                        "thread/resume", {**opening, "threadId": self.ref, "excludeTurns": True}
+                    )
+                except RpcError as exc:
+                    raise SessionGone from exc
+            else:
+                answer = await self._ask("thread/start", opening)
+                self.ref = str(answer["thread"]["id"])
+            self._is_open = True
+
+        policy: dict[str, Any] = {"type": sandbox}
+        if sandbox == "workspaceWrite":
+            policy["writableRoots"] = [self._turn.folder]
+        words = text
+        if note := _LOOK_ONLY.get(session.agent_mode):
+            words = f"{text}\n\n({note})"
+        given: list[dict[str, Any]] = [{"type": "text", "text": words}]
+        given += [{"type": "image", "url": url} for url in images]
+        self._done = asyncio.get_running_loop().create_future()
+        await self._turn.status("thinking", "Thinking")
+        try:
+            started = await self._ask(
+                "turn/start",
+                {
+                    "threadId": self.ref,
+                    "input": given,
+                    "cwd": self._turn.folder,
+                    "model": model,
+                    "effort": session.reasoning_effort,
+                    "approvalPolicy": asks,
+                    "sandboxPolicy": policy,
+                    "summary": "detailed",
+                },
+            )
+            self._turn_id = str(started["turn"]["id"])
+            return await peer.until(self._done)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._interrupt())
+            raise
+
+    async def _ask(self, method: str, params: dict[str, Any]) -> Any:
+        assert self._peer is not None
+        try:
+            return await self._peer.ask(method, params)
+        except RpcError as exc:
+            raise AgentProblem(_in_words(str(exc))) from exc
+
+    async def _interrupt(self) -> None:
+        if self._peer is None or self._turn_id is None or self._done is None:
+            return
+        try:
+            async with asyncio.timeout(3):
+                await self._peer.ask(
+                    "turn/interrupt", {"threadId": self.ref, "turnId": self._turn_id}
+                )
+                await self._peer.until(self._done)
+        except (TimeoutError, RpcError, AgentProblem):
+            pass
+
+    # What it says
+
+    async def _notice(self, method: str, params: dict[str, Any]) -> None:
+        turn = self._turn
+        if params.get("threadId") not in (None, self.ref):
+            return  # A helper it started. Its steps stay behind the one that started it.
+        match method:
+            case "item/agentMessage/delta":
+                if params["itemId"] not in self._streamed:
+                    self._streamed.add(params["itemId"])
+                    await turn.new_paragraph()
+                await turn.say(params.get("delta") or "")
+            case "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta":
+                self._streamed.add(params["itemId"])
+                await turn.think(params.get("delta") or "")
+            case "item/reasoning/summaryPartAdded":
+                if params["itemId"] in self._streamed:
+                    await turn.think("\n\n")
+            case "item/commandExecution/outputDelta":
+                await turn.step_output(params["itemId"], params.get("delta") or "")
+            case "item/started":
+                await self._begin(params["item"])
+            case "item/completed":
+                await self._finish(params["item"])
+            case "turn/plan/updated":
+                await turn.plan(
+                    [
+                        PlanStep(
+                            title=str(step.get("step") or ""),
+                            status=_PLAN_STATUS.get(step.get("status"), "pending"),  # type: ignore[arg-type]
+                        )
+                        for step in params.get("plan") or []
+                        if step.get("step")
+                    ]
+                )
+            case "account/rateLimits/updated":
+                self._note_usage(usage_of(params.get("rateLimits") or {}))
+            case "error":
+                if params.get("willRetry"):
+                    await turn.status("thinking", "Trying again")
+            case "turn/completed":
+                self._complete(params.get("turn") or {})
+
+    def _complete(self, turn: dict[str, Any]) -> None:
+        if self._done is None or self._done.done():
+            return
+        if self._turn_id and turn.get("id") not in (None, self._turn_id):
+            return
+        if turn.get("status") == "failed":
+            detail = _in_words(str((turn.get("error") or {}).get("message") or ""))
+            self._done.set_result(Ending("error", detail))
+        elif turn.get("status") == "interrupted":
+            self._done.set_result(Ending("stopped"))
+        else:
+            self._done.set_result(Ending("completed" if self._turn.has_spoken else "empty"))
+
+    async def _begin(self, item: dict[str, Any]) -> None:
+        id = item["id"]
+        if item["type"] == "fileChange":
+            self._files[id] = []
+            for number, change in enumerate(item.get("changes") or []):
+                name, path, diff = self._change(change)
+                step = id if number == 0 else f"{id}_{number}"
+                self._files[id].append(step)
+                await self._turn.step(step, name, {"path": path}, diff=diff)
+        elif step := self._in_our_words(item):
+            await self._turn.step(id, *step)
+
+    async def _finish(self, item: dict[str, Any]) -> None:
+        id, kind, turn = item["id"], item["type"], self._turn
+        if kind == "agentMessage":
+            if id not in self._streamed:
+                await turn.new_paragraph()
+                await turn.say(item.get("text") or "")
+            return
+        if kind == "reasoning":
+            if id not in self._streamed:
+                parts = item.get("summary") or item.get("content") or []
+                await turn.think("\n\n".join(str(p) for p in parts))
+            return
+        if kind == "plan":
+            await turn.new_paragraph()
+            await turn.say(item.get("text") or "")
+            return
+        await self._begin(item)  # Some come only once they are done.
+        steps = self._files.get(id) or [id]
+        status = item.get("status")
+        for step in steps:
+            if status == "declined":
+                await turn.refuse_step(step, "Rejected by user.")
+            else:
+                await turn.end_step(
+                    step, output=_output(item), worked=status not in ("failed",)
+                    and not item.get("exitCode"),
+                )  # fmt: skip
+        await turn.status("thinking", "Thinking")
+
+    def _change(self, change: dict[str, Any]) -> tuple[str, str, str]:
+        path = short_path(str(change.get("path") or ""), self._turn.folder)
+        diff, kind = str(change.get("diff") or ""), (change.get("kind") or {}).get("type")
+        if kind == "add" and not diff.startswith(("---", "@@")):
+            return "write_file", path, _make_unified_diff("", diff, "/dev/null", f"b/{path}")
+        if kind == "delete" and not diff.startswith(("---", "@@")):
+            return "edit_file", path, _make_unified_diff(diff, "", f"a/{path}", "/dev/null")
+        if not diff.startswith("---"):
+            diff = f"--- a/{path}\n+++ b/{path}\n{diff}"
+        return ("write_file" if kind == "add" else "edit_file"), path, diff
+
+    def _in_our_words(self, item: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+        kind = item["type"]
+        if kind == "commandExecution":
+            actions = item.get("commandActions") or []
+            only = actions[0] if len(actions) == 1 else {}
+            path = short_path(str(only.get("path") or ""), self._turn.folder)
+            if only.get("type") == "read":
+                return "read_file", {"path": path}
+            if only.get("type") == "listFiles":
+                return "list_dir", {"path": path}
+            if only.get("type") == "search" and only.get("query"):
+                return "search_files", {"query": only["query"], "path": path}
+            return "run_command", {"command": plain_command(str(item.get("command") or ""))}
+        if kind == "webSearch":
+            return "web_search", {"query": item.get("query") or ""}
+        if kind in ("mcpToolCall", "dynamicToolCall"):
+            place = item.get("server") or item.get("namespace") or ""
+            return "other_tool", {"tool": item.get("tool"), "from": place, "with": item.get("arguments")}
+        if kind == "collabAgentToolCall" and item.get("prompt"):
+            return "helper", {"task": item["prompt"]}
+        if kind == "imageView":
+            return "read_file", {"path": short_path(str(item.get("path")), self._turn.folder)}
+        return None
+
+    # What it asks
+
+    async def _answer(self, method: str, params: dict[str, Any]) -> Any:
+        id = str(params.get("itemId") or "")
+        if method == "item/commandExecution/requestApproval":
+            command = plain_command(str(params.get("command") or ""))
+            if command:
+                # In full, whatever it was shown as before.
+                await self._turn.step(id, "run_command", {"command": command})
+            allowed = await self._allowed(id, command=command, why=str(params.get("reason") or ""))
+            return {"decision": "accept" if allowed else "decline"}
+        if method == "item/fileChange/requestApproval":
+            steps = self._files.get(id) or [id]
+            allowed = True
+            for step in steps:
+                allowed = allowed and await self._allowed(step, why=str(params.get("reason") or ""))
+            return {"decision": "accept" if allowed else "decline"}
+        if method == "item/tool/requestUserInput":
+            answers = {}
+            for asked in params.get("questions") or []:
+                options = [str(o.get("label") or "") for o in asked.get("options") or []]
+                lines = [
+                    f"{o['label']}: {o['description']}"
+                    for o in asked.get("options") or []
+                    if o.get("description")
+                ]
+                words = "\n".join([str(asked.get("question") or ""), *(["", *lines] if lines else [])])
+                said = await self._turn.answer_to(id, words, options)
+                answers[asked["id"]] = {"answers": [said]}
+            return {"answers": answers}
+        if method == "item/permissions/requestApproval":
+            # More rights for good are not given here, only single steps.
+            return {"permissions": {}, "scope": "turn"}
+        if method == "mcpServer/elicitation/request":
+            return {"action": "decline"}
+        raise RpcError(-32601, "Not supported")
+
+    async def _allowed(self, step: str, *, command: str | None = None, why: str = "") -> bool:
+        try:
+            return await self._turn.may(step, command=command, why=why)
+        except asyncio.CancelledError:
+            if (task := asyncio.current_task()) is not None and task.cancelling():
+                raise
+            return False  # Only the question was taken back, by a stop or a new message.
+
+
+def plain_command(command: str) -> str:
+    """The command without the shell it is wrapped in."""
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return command
+    if len(parts) == 3 and re.fullmatch(r"(.*/)?(ba|z|)sh", parts[0]) and parts[1] in ("-lc", "-c"):
+        return parts[2]
+    return command
+
+
+def _output(item: dict[str, Any]) -> str | None:
+    if item["type"] == "commandExecution":
+        code, text = item.get("exitCode"), item.get("aggregatedOutput") or ""
+        return f"exit_code: {code}\n{text}" if code else text
+    if item["type"] in ("mcpToolCall", "dynamicToolCall"):
+        if error := item.get("error"):
+            return str(error.get("message") if isinstance(error, dict) else error)
+        content = (item.get("result") or {}).get("content") or item.get("contentItems") or []
+        return "\n".join(str(c.get("text")) for c in content if isinstance(c, dict) and c.get("text"))
+    return None
+
+
+def _in_words(problem: str) -> str:
+    low = problem.lower()
+    if "401" in low or "not logged in" in low or "unauthorized" in low or "sign in again" in low:
+        return "Codex is not signed in. Open Terminal, run codex, and sign in there."
+    return problem[:500] or "Codex reported an error without a description."
+
+
+def usage_of(limits: dict[str, Any]) -> list[dict[str, Any]]:
+    found = []
+    for window in (limits.get("primary"), limits.get("secondary")):
+        if not window:
+            continue
+        minutes = int(window.get("windowDurationMins") or 0)
+        name = "Week" if minutes >= 10_000 else f"{minutes // 60} hours" if minutes else "Limit"
+        found.append(
+            {
+                "name": name,
+                "used": (window.get("usedPercent") or 0) / 100,
+                "resets_at": window.get("resetsAt"),
+            }
+        )
+    return found

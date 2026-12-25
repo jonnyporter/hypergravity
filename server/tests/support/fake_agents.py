@@ -1,0 +1,328 @@
+"""Stands in for the programs of Claude Code, Codex and Antigravity.
+
+It is started under one of their names and speaks as that program does. What it does follows from
+the message it gets: "write" changes a file and asks first, "ask" has a question, "long" goes on
+until it is interrupted, "fail" breaks off. Everything it is told goes into a file, for the tests.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sys
+import threading
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+NAME = Path(sys.argv[0]).name
+NOTES = Path(__file__).resolve().parent / "notes.jsonl"
+FILE = "hello.txt"
+
+
+def note(**what: Any) -> None:
+    with NOTES.open("a") as file:
+        file.write(json.dumps({"agent": NAME, **what}) + "\n")
+
+
+def out(message: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+
+def lines() -> Any:
+    for line in sys.stdin:
+        yield json.loads(line)
+
+
+def write_file(text: str = "new\n") -> None:
+    Path(os.getcwd(), FILE).write_text(text)
+
+
+# Claude Code
+
+
+def ask_permission(url: str, name: str, given: dict[str, Any], id: str) -> dict[str, Any]:
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "ask_person",
+            "arguments": {"tool_name": name, "input": given, "tool_use_id": id},
+        },
+    }
+    request = urllib.request.Request(
+        url, json.dumps(body).encode(), {"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=60) as reply:
+        for raw in reply:
+            if raw.startswith(b"data: "):
+                answer = json.loads(raw[6:])["result"]["content"][0]["text"]
+                note(answer=json.loads(answer))
+                return json.loads(answer)
+    raise SystemExit("no answer")
+
+
+def claude() -> None:
+    if sys.argv[1:] == ["--version"]:
+        return print("9.9.9 (Claude Code)")
+    if sys.argv[1:3] == ["auth", "status"]:
+        return print(json.dumps({"loggedIn": True}))
+    args = sys.argv[1:]
+    note(args=args, env=sorted(os.environ))
+    resumed = args[args.index("--resume") + 1] if "--resume" in args else None
+    if resumed == "forgotten":
+        sys.exit("No conversation found with session ID: forgotten")
+    session = resumed or "claude-1"
+    config = json.loads(Path(args[args.index("--mcp-config") + 1]).read_text())
+    url = config["mcpServers"]["hypergravity"]["url"]
+    count = 0
+
+    def assistant(id: str, *content: dict[str, Any]) -> None:
+        out({"type": "assistant", "message": {"id": id, "content": list(content)}})
+
+    def result(id: str, text: str, is_error: bool = False) -> None:
+        block = {"type": "tool_result", "tool_use_id": id, "content": text, "is_error": is_error}
+        out({"type": "user", "message": {"role": "user", "content": [block]}})
+
+    def say(id: str, thought: str, text: str) -> None:
+        def piece(event: dict[str, Any]) -> None:
+            out({"type": "stream_event", "event": event, "parent_tool_use_id": None})
+
+        piece({"type": "message_start", "message": {"id": id}})
+        if thought:
+            piece({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}})
+            delta = {"type": "thinking_delta", "thinking": thought}
+            piece({"type": "content_block_delta", "index": 0, "delta": delta})
+        piece({"type": "content_block_start", "index": 1, "content_block": {"type": "text"}})
+        for part in (text[:4], text[4:]):
+            delta = {"type": "text_delta", "text": part}
+            piece({"type": "content_block_delta", "index": 1, "delta": delta})
+        assistant(id, {"type": "text", "text": text})
+
+    for message in lines():
+        text = message["message"]["content"][0]["text"]
+        note(prompt=text, blocks=[b["type"] for b in message["message"]["content"]])
+        out({"type": "system", "subtype": "init", "session_id": session})
+        count += 1
+        word = text.rsplit("\n", 1)[-1]
+        if word == "long":
+            say(f"m{count}", "", "Working on it")
+            signal.pause()
+        if word == "fail":
+            out({"type": "result", "is_error": True, "subtype": "success", "session_id": session,
+                 "result": "You have reached your limit."})  # fmt: skip
+            continue
+        if word == "write":
+            say(f"m{count}a", "Let me see.", "I write it.")
+            given = {"file_path": str(Path(os.getcwd(), FILE)), "content": "new\n"}
+            assistant(f"m{count}a", {"type": "tool_use", "id": "t1", "name": "Write", "input": given})
+            if ask_permission(url, "Write", given, "t1")["behavior"] == "allow":
+                write_file()
+                result("t1", "File created")
+            else:
+                result("t1", "Refused", True)
+        if word == "ask":
+            given = {
+                "questions": [
+                    {
+                        "question": "Which colour?",
+                        "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue"}],
+                    }
+                ]
+            }
+            ask_permission(url, "AskUserQuestion", given, "t2")
+        windows = {"five_hour": {"utilization": 0.25, "resetsAt": 1}}
+        out({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": windows}})
+        say(f"m{count}b", "", f"Done with {word}.")
+        out({"type": "result", "is_error": False, "session_id": session, "result": "Done."})
+
+
+# The other two ask over the same line they get their messages on.
+
+
+class Line:
+    def __init__(self, stamp: dict[str, Any], handle: Any) -> None:
+        self.stamp, self.handle = stamp, handle
+        self.replies: dict[str, Any] = {}
+        self.arrived = threading.Condition()
+        self.stopped = threading.Event()
+
+    def tell(self, method: str, **params: Any) -> None:
+        out({**self.stamp, "method": method, "params": params})
+
+    def ask(self, method: str, **params: Any) -> Any:
+        id = f"q{len(self.replies)}"
+        out({**self.stamp, "id": id, "method": method, "params": params})
+        with self.arrived:
+            self.arrived.wait_for(lambda: id in self.replies, 60)
+        note(answer=self.replies[id])
+        return self.replies[id]
+
+    def run(self) -> None:
+        for message in lines():
+            if "method" not in message:
+                with self.arrived:
+                    self.replies[message["id"]] = message.get("result")
+                    self.arrived.notify_all()
+                continue
+            note(method=message["method"], params=message.get("params"))
+            if "id" in message:
+                threading.Thread(target=self._serve, args=(message,), daemon=True).start()
+            else:
+                self.handle(self, message["method"], message.get("params") or {})
+
+    def _serve(self, message: dict[str, Any]) -> None:
+        answer = self.handle(self, message["method"], message.get("params") or {})
+        kind = "error" if isinstance(answer, dict) and "code" in answer else "result"
+        out({**self.stamp, "id": message["id"], kind: answer})
+
+
+def codex() -> None:
+    if sys.argv[1:] == ["--version"]:
+        return print("codex-cli 9.9.9")
+    thread = "codex-1"
+
+    def turn(line: Line, word: str) -> None:
+        def item(moment: str, **what: Any) -> None:
+            line.tell(f"item/{moment}", threadId=thread, turnId="turn-1", item=what)
+
+        def end(status: str, **more: Any) -> None:
+            line.tell("turn/completed", threadId=thread, turn={"id": "turn-1", "status": status, **more})
+
+        plan = [{"step": "Look", "status": "completed"}, {"step": "Write", "status": "inProgress"}]
+        line.tell("turn/plan/updated", threadId=thread, plan=plan)
+        item("started", type="reasoning", id="r1", summary=[], content=[])
+        line.tell("item/reasoning/summaryTextDelta", threadId=thread, itemId="r1", delta="Let me see.")
+        # Another thread, of a helper. Nothing of it belongs in the conversation.
+        line.tell("item/agentMessage/delta", threadId="other", itemId="x", delta="NOT MINE")
+        if word == "long":
+            line.tell("item/agentMessage/delta", threadId=thread, itemId="a0", delta="Working on it")
+            line.stopped.wait(60)
+            return end("interrupted")
+        if word == "fail":
+            return end("failed", error={"message": "401 Unauthorized"})
+        if word == "write":
+            command = {
+                "type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc 'echo hi'",
+                "commandActions": [{"type": "unknown", "command": "echo hi"}],
+            }  # fmt: skip
+            item("started", **command, status="inProgress")
+            line.tell("item/commandExecution/outputDelta", threadId=thread, itemId="c1", delta="hi\n")
+            item("completed", **command, status="completed", exitCode=0, aggregatedOutput="hi\n")
+            path = str(Path(os.getcwd(), FILE))
+            change = {"path": path, "kind": {"type": "add"}, "diff": "new\n"}
+            item("started", type="fileChange", id="f1", changes=[change], status="inProgress")
+            said = line.ask(
+                "item/fileChange/requestApproval", threadId=thread, turnId="turn-1", itemId="f1"
+            )
+            allowed = said["decision"] == "accept"
+            if allowed:
+                write_file()
+            status = "completed" if allowed else "declined"
+            item("completed", type="fileChange", id="f1", changes=[change], status=status)
+        if word == "ask":
+            question = {"id": "colour", "question": "Which colour?", "options": [{"label": "Red"}]}
+            line.ask(
+                "item/tool/requestUserInput", threadId=thread, itemId="i1", questions=[question]
+            )
+        line.tell("item/agentMessage/delta", threadId=thread, itemId="a1", delta="Done with ")
+        line.tell("item/agentMessage/delta", threadId=thread, itemId="a1", delta=f"{word}.")
+        item("completed", type="agentMessage", id="a1", text=f"Done with {word}.")
+        end("completed")
+
+    def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
+        if method == "account/read":
+            return {"requiresOpenaiAuth": True, "account": {"type": "chatgpt"}}
+        if method == "model/list":
+            model = {
+                "model": "big", "displayName": "Big", "isDefault": True, "hidden": False,
+                "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+            }  # fmt: skip
+            return {"data": [model, {**model, "model": "old", "hidden": True}]}
+        if method == "account/rateLimits/read":
+            return {"rateLimits": {"primary": {"usedPercent": 84, "windowDurationMins": 10080}}}
+        if method == "thread/start":
+            return {"thread": {"id": thread}}
+        if method == "thread/resume":
+            if params["threadId"] == "forgotten":
+                return {"code": -32600, "message": "no rollout found"}
+            return {"thread": {"id": thread}}
+        if method == "turn/start":
+            word = params["input"][0]["text"].rsplit("\n", 1)[-1]
+            line.stopped.clear()
+            threading.Timer(0.05, turn, (line, word)).start()
+            return {"turn": {"id": "turn-1"}}
+        if method == "turn/interrupt":
+            line.stopped.set()
+        return {}
+
+    Line({}, handle).run()
+
+
+def agy() -> None:
+    if sys.argv[1:] == ["--version"]:
+        return print("9.9.9")
+    session = "agy-1"
+
+    def options() -> list[dict[str, Any]]:
+        return [
+            {"id": "model", "currentValue": "neon", "options": [{"value": "neon", "name": "Neon"}]},
+            {"id": "thought_level", "options": [{"value": "high", "name": "High"}]},
+        ]
+
+    def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
+        def update(kind_of_update: str, **what: Any) -> None:
+            line.tell("session/update", sessionId=session, update={"sessionUpdate": kind_of_update, **what})
+
+        if method == "initialize":
+            return {"protocolVersion": 1}
+        if method in ("session/new", "session/resume"):
+            if params.get("sessionId") == "forgotten":
+                return {"code": -32002, "message": "Session not found"}
+            modes = [{"id": id} for id in ("default", "accept-edits", "auto", "plan")]
+            return {
+                "sessionId": session,
+                "modes": {"availableModes": modes},
+                "configOptions": options(),
+            }
+        if method == "session/cancel":
+            line.stopped.set()
+        if method != "session/prompt":
+            return {}
+        line.stopped.clear()
+        word = params["prompt"][0]["text"].rsplit("\n", 1)[-1]
+        update("agent_thought_chunk", content={"type": "text", "text": "Let me see."})
+        if word == "long":
+            update("agent_message_chunk", content={"type": "text", "text": "Working on it"})
+            line.stopped.wait(60)
+            return {"stopReason": "cancelled"}
+        if word == "fail":
+            return {"code": -32000, "message": "Authentication required"}
+        if word == "write":
+            path = str(Path(os.getcwd(), FILE))
+            change = {"type": "diff", "path": path, "oldText": None, "newText": "new\n"}
+            call = {"toolCallId": "w1", "title": "Create hello.txt", "kind": "edit", "content": [change]}
+            update("tool_call", **call, status="pending")
+            choices = [
+                {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "always", "name": "Always", "kind": "allow_always"},
+                {"optionId": "no", "name": "Reject", "kind": "reject_once"},
+            ]
+            said = line.ask(
+                "session/request_permission", sessionId=session, toolCall=call, options=choices
+            )
+            allowed = said["outcome"].get("optionId") == "yes"
+            if allowed:
+                write_file()
+            update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")
+        for part in ("Done with ", f"{word}."):
+            update("agent_message_chunk", content={"type": "text", "text": part})
+        return {"stopReason": "end_turn"}
+
+    Line({"jsonrpc": "2.0"}, handle).run()
+
+
+{"claude": claude, "codex": codex, "agy": agy}[NAME]()

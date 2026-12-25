@@ -13,6 +13,8 @@ from typing import Any, Literal, NamedTuple
 import httpx
 from fastapi import WebSocket
 
+from .agents import LOCAL_AGENT, AgentCatalog
+from .agents.run import run_agent
 from .db import Database, utc_now
 from .lmstudio import AccumulatedToolCall, LMStudioClient
 from .models import (
@@ -477,8 +479,10 @@ class AgentRunner:
         broadcaster: SessionBroadcaster,
         approvals: ApprovalManager,
         questions: QuestionManager | None = None,
+        agents: AgentCatalog | None = None,
     ) -> None:
         self.db = db
+        self.agents = agents or AgentCatalog()
         self.lmstudio = lmstudio
         self.broadcaster = broadcaster
         self.approvals = approvals
@@ -594,6 +598,52 @@ class AgentRunner:
         run = await self.db.end_run(session_id, outcome, detail)
         return run.model_dump() if run is not None else None
 
+    async def finish_run(
+        self, session_id: str, run_id: str, outcome: RunOutcome, detail: str | None
+    ) -> bool:
+        """Ends the work, unless another message waits. Then nothing happens but `False`."""
+        rt = self._rt(session_id)
+        async with rt.lock:
+            # After an error the message stays in line. It goes out with the next one.
+            if rt.steer_queue and outcome != "error":
+                return False
+            last_run = await self._end_run(session_id, outcome, detail)
+            if rt.active_run_id == run_id:
+                rt.active_run_id = None
+                rt.active_task = None
+                rt.active_state = "idle"
+                rt.active_started_at = None
+        if outcome == "error" and detail:
+            await self.broadcaster.broadcast(session_id, {"type": "error", "message": detail})
+        await self.broadcaster.broadcast(
+            session_id,
+            {
+                "type": "status",
+                "state": "idle",
+                "detail": "",
+                "started_at": None,
+                "last_run": last_run,
+            },
+        )
+        return True
+
+    async def wait_for_approval(
+        self, approval: ApprovalRequest, run_id: str
+    ) -> asyncio.Future[str]:
+        """Before it is stored or shown, so that no answer can come too early."""
+        rt = self._rt(approval.session_id)
+        async with rt.lock:
+            if rt.stopping_run_id == run_id:
+                raise asyncio.CancelledError()
+            return self.approvals.register(approval, run_id=run_id)
+
+    async def wait_for_answer(self, question: UserQuestion, run_id: str) -> asyncio.Future[str]:
+        rt = self._rt(question.session_id)
+        async with rt.lock:
+            if rt.stopping_run_id == run_id:
+                raise asyncio.CancelledError()
+            return self.questions.register(question, run_id=run_id)
+
     async def stop(self, session_id: str, *, outcome: RunOutcome = "stopped") -> None:
         rt = self._rt(session_id)
         async with rt.lock:
@@ -683,6 +733,7 @@ class AgentRunner:
         session_ids = set(self._runtimes.keys()) | set(self._load_tasks.keys())
         for session_id in list(session_ids):
             await self.stop(session_id, outcome="interrupted")
+        await self.agents.close()
         self.broadcaster.close_all()
 
     async def resolve_approval(
@@ -1450,6 +1501,9 @@ class AgentRunner:
         try:
             session = await self.db.get_session(session_id)
             if session is None:
+                return
+            if session.agent_id != LOCAL_AGENT:
+                await run_agent(self, session, run_id)
                 return
 
             while turn < max_turns:
