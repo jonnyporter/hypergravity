@@ -141,6 +141,11 @@ struct ConversationView: View {
                         .frame(maxWidth: 520, alignment: .leading)
                         .padding(.top, 8)
                     }
+                    if app.cutOff.contains(session.id), !isWorking {
+                        Text("It was cut off here, because its helper stopped. The helper runs again. Tell it to go on.")
+                            .type(.macRow)
+                            .foregroundStyle(HG.muted)
+                    }
                     ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
                         QueuedMessage(
                             text: steer.content,

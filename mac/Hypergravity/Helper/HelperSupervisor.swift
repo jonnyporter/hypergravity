@@ -44,6 +44,8 @@ final class HelperSupervisor {
     }
 
     private(set) var state: State = .starting
+    /// How often a helper went away that was not asked to. What it did then was cut off.
+    private(set) var losses = 0
 
     var running: Running? {
         if case let .running(running) = state { return running }
@@ -110,7 +112,10 @@ final class HelperSupervisor {
                 guard !Task.isCancelled else { return }
                 state = .running(found)
                 await watch(found)
-                if !Task.isCancelled { state = .starting }
+                if !Task.isCancelled {
+                    losses += 1
+                    state = .starting
+                }
                 continue
             }
 
@@ -156,6 +161,7 @@ final class HelperSupervisor {
             }
             if ContinuousClock.now - startedAt > .seconds(timing.goodRun) { crashes = 0 }
             crashes += 1
+            losses += 1
             state = .restarting(count: crashes)
             let pause = timing.pauses[min(crashes, timing.pauses.count) - 1]
             try? await Task.sleep(for: .seconds(pause))

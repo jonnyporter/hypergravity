@@ -26,6 +26,10 @@ final class AppModel {
     private(set) var isOldHelper = false
     private(set) var isStartingLMStudio = false
 
+    /// Sessions whose work ended with a helper that went away, until they work again.
+    private(set) var cutOff: Set<String> = []
+    @ObservationIgnored private var knownLosses = 0
+
     /// Something that went wrong with what was asked for last.
     var problem: String?
 
@@ -167,13 +171,17 @@ final class AppModel {
         if let knownPending {
             let news = SessionNews.between(
                 old: sessions, new: new, known: knownPending,
-                approvals: pending.approvals, questions: pending.questions
+                approvals: pending.approvals, questions: pending.questions,
+                isAfterLoss: supervisor.losses != knownLosses
             )
             if !news.isEmpty { onNews(news) }
+            for case let .cutOff(session) in news { cutOff.insert(session.id) }
         }
         let waiting = Set(pending.approvals.map(\.id) + pending.questions.map(\.id))
         if let answered = knownPending?.subtracting(waiting), !answered.isEmpty { onAnswered(answered) }
         knownPending = waiting
+        knownLosses = supervisor.losses
+        if !cutOff.isEmpty { cutOff.subtract(new.filter { $0.isActive }.map(\.id)) }
         let open = pending.approvals.filter { !deciding.contains($0.id) }
         if approvals != open { approvals = open }
         if questions != pending.questions { questions = pending.questions }

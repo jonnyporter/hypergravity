@@ -85,6 +85,9 @@ final class ModelTests: XCTestCase {
         let done = session("s")
         XCTAssertEqual(SessionNews.between(old: [before], new: [done], known: [], approvals: [], questions: []), [.done(done)])
         XCTAssertEqual(SessionNews.between(old: [done], new: [done], known: [], approvals: [], questions: []), [])
+        XCTAssertEqual(
+            SessionNews.between(old: [before], new: [done], known: [], approvals: [], questions: [], isAfterLoss: true), [.cutOff(done)]
+        )
         XCTAssertEqual(SessionNews.between(old: [], new: [done], known: [], approvals: [], questions: []), [])
     }
 

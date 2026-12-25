@@ -109,7 +109,9 @@ final class HelperSupervisorTests: XCTestCase {
         try await wait(for: "running") { supervisor.running != nil }
         launcher.last?.end(9)
         try await wait(for: "second start") { self.launcher.launches.count == 2 && supervisor.running != nil }
+        XCTAssertEqual(supervisor.losses, 1)
         await supervisor.stop()
+        XCTAssertEqual(supervisor.losses, 1)
     }
 
     func testCountsCrashesThatFollowEachOther() async throws {

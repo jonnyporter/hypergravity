@@ -112,7 +112,19 @@ final class Driver {
         case "close": window(rest)?.close()
         case "popover": popover(rest)
         case "key": return key(rest) ? "taken" : "not taken"
-        case "press": return press(rest)
+        case "click":
+            // A click at this place, from the top left, given to the window itself.
+            guard words.count == 3, let window = window(words[0]), let view = window.contentView?.superview,
+                  let x = Double(words[1]), let y = Double(words[2]) else { return "click window x y" }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: view.bounds.height - y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+                ) else { return "no event" }
+                window.sendEvent(event)
+                try? await Task.sleep(for: .milliseconds(60))
+            }
         case "shot":
             guard words.count == 2 else { return "shot window file" }
             return await shot(words[0], words[1])
@@ -200,22 +212,6 @@ final class Driver {
     }
 
     /// Presses the button with this label, as VoiceOver would. Finds only what has a label.
-    private func press(_ rest: String) -> String {
-        for shown in Array(extra.values) + desk.windows.map(\.window) + NSApplication.shared.windows.filter({ $0.sheetParent != nil }) {
-            if let found = Self.find(rest, in: shown) { return found.accessibilityPerformPress() ? "pressed" : "refused" }
-        }
-        return "no button \(rest)"
-    }
-
-    private static func find(_ label: String, in element: Any, depth: Int = 0) -> (any NSAccessibilityProtocol)? {
-        guard depth < 60, let element = element as? any NSAccessibilityProtocol else { return nil }
-        if element.accessibilityRole() == .button, element.accessibilityLabel() == label || element.accessibilityTitle() == label { return element }
-        for child in element.accessibilityChildren() ?? [] {
-            if let found = find(label, in: child, depth: depth + 1) { return found }
-        }
-        return nil
-    }
-
     // MARK: - Pictures
 
     private func shot(_ name: String, _ file: String) async -> String {

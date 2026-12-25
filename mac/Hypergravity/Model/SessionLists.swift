@@ -82,11 +82,13 @@ enum SessionNews: Equatable, Sendable {
     case approval(SessionSummary, ApprovalRequest)
     case question(SessionSummary, UserQuestion)
     case done(SessionSummary)
+    /// The helper went away while it worked.
+    case cutOff(SessionSummary)
 
     /// What happened between two looks at the sessions.
     static func between(
         old: [SessionSummary], new: [SessionSummary],
-        known: Set<String>, approvals: [ApprovalRequest], questions: [UserQuestion]
+        known: Set<String>, approvals: [ApprovalRequest], questions: [UserQuestion], isAfterLoss: Bool = false
     ) -> [SessionNews] {
         let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var news: [SessionNews] = []
@@ -98,7 +100,7 @@ enum SessionNews: Equatable, Sendable {
                 news.append(.question(session, question))
             }
             if let was = before[session.id], was.isActive, !session.isActive, !session.isWaiting {
-                news.append(.done(session))
+                news.append(isAfterLoss ? .cutOff(session) : .done(session))
             }
         }
         return news

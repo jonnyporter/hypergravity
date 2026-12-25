@@ -52,6 +52,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 send(question.id, session, question.question, Category.plain, hasSound: true)
             case let .done(session) where preferences.tellsDone && !isSeen(session):
                 send("done-\(session.id)", session, "It is done.", Category.plain, hasSound: false)
+            case let .cutOff(session) where preferences.tellsWaiting && !isSeen(session):
+                send("done-\(session.id)", session, "It was cut off before it was done.", Category.plain, hasSound: true)
             default: break
             }
         }
