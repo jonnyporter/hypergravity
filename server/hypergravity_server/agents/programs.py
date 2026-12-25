@@ -39,8 +39,8 @@ async def _ask_shell_for_path() -> str:
         proc = await asyncio.create_subprocess_exec(
             shell,
             "-ilc",
-            # In braces, or the mark would become part of the name.
-            f'printf "%s" "{_MARK}${{PATH}}{_MARK}"',
+            # A program says it, because fish writes and joins its folders in its own way.
+            f"printf {_MARK}; /usr/bin/printenv PATH; printf {_MARK}",
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -50,15 +50,17 @@ async def _ask_shell_for_path() -> str:
         return ""
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), 6)
-    except TimeoutError:
+    except BaseException as exc:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             pass
         await proc.wait()
+        if not isinstance(exc, TimeoutError):
+            raise
         return ""
     parts = out.decode("utf-8", "replace").split(_MARK)
-    return parts[1] if len(parts) >= 3 else ""
+    return parts[1].strip() if len(parts) >= 3 else ""
 
 
 def _node_folders() -> list[str]:

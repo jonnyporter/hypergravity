@@ -67,8 +67,10 @@ class AcpAgent:
 
     async def close(self) -> None:
         if self._peer is not None:
-            await self._peer.close()
-            self._peer = None
+            peer, self._peer = self._peer, None
+            self._is_open = False
+            self._set = {}
+            await peer.close()
 
     async def _ask(self, method: str, params: dict[str, Any], *, limit: float | None = 60) -> Any:
         assert self._peer is not None
@@ -90,6 +92,8 @@ class AcpAgent:
 
     async def prompt(self, text: str, images: list[str]) -> Ending:
         session = self._turn.session
+        if self._peer is None:
+            await self.open()
         if not self._is_open:
             place = {"cwd": self._turn.folder, "mcpServers": []}
             if self.ref:
@@ -120,9 +124,12 @@ class AcpAgent:
             assert self._peer is not None
             await self._peer.tell("session/cancel", {"sessionId": self.ref})
             # It says that it has stopped, and its last steps, before the next message goes out.
-            await asyncio.shield(asyncio.wait({work}, timeout=3))
+            done, _ = await asyncio.shield(asyncio.wait({work}, timeout=3))
             work.cancel()
             await asyncio.gather(work, return_exceptions=True)
+            if not done:
+                # It still works on that. The next message gets a new one that knows the session.
+                await asyncio.shield(self.close())
             raise
         reason = str((answer or {}).get("stopReason") or "end_turn")
         if reason == "refusal":
@@ -212,8 +219,10 @@ class AcpAgent:
             first = changes[0]
             path = short_path(str(first.get("path") or ""), self._turn.folder)
             name = "edit_file" if first.get("oldText") is not None else "write_file"
-            return name, {"path": path}, "\n".join(parts)
-        path = short_path(places[0], self._turn.folder) if places else ""
+            others = [short_path(str(c.get("path") or ""), self._turn.folder) for c in changes[1:]]
+            others += [p for p in map(self._short, places) if p != path]
+            return name, _with_others(path, others), "\n".join(parts)
+        path = self._short(places[0]) if places else ""
         if kind == "execute":
             command = next(
                 (str(given[k]) for k in ("command", "CommandLine", "cmd") if given.get(k)), title
@@ -222,7 +231,7 @@ class AcpAgent:
         if kind == "read" and path:
             return "read_file", {"path": path}, None
         if kind in ("edit", "delete", "move") and path:
-            return "edit_file", {"path": path}, None
+            return "edit_file", _with_others(path, [self._short(p) for p in places[1:]]), None
         if kind == "search":
             query = next((str(given[k]) for k in ("query", "Query", "pattern") if given.get(k)), title)
             return "search_files", {"query": query}, None
@@ -230,6 +239,9 @@ class AcpAgent:
             url = next((str(given[k]) for k in ("url", "Url") if given.get(k)), title)
             return "web_fetch", {"url": url}, None
         return "other_tool", {"tool": title or kind or "a tool", **given}, None
+
+    def _short(self, path: str) -> str:
+        return short_path(path, self._turn.folder)
 
     async def _answer(self, method: str, params: dict[str, Any]) -> Any:
         if method != "session/request_permission":
@@ -251,6 +263,12 @@ class AcpAgent:
             if option.get("kind") in kinds:
                 return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
         return {"outcome": {"outcome": "cancelled"}}
+
+
+def _with_others(path: str, others: list[str]) -> dict[str, Any]:
+    """One step can change several files. All of them count when it is about what it may do."""
+    rest = list(dict.fromkeys(p for p in others if p != path))
+    return {"path": path, "others": rest} if rest else {"path": path}
 
 
 def option_values(option: dict[str, Any]) -> dict[str, str]:

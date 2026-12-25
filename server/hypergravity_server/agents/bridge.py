@@ -94,7 +94,11 @@ class PermissionBridge:
             while not (await asyncio.wait({work}, timeout=10))[0]:
                 writer.write(b": waiting\n\n")
                 await writer.drain()
-            data = json.dumps({"jsonrpc": "2.0", "id": message["id"], **work.result()})
+            if problem := work.exception():
+                result: dict[str, Any] = {"error": {"code": -32603, "message": str(problem)}}
+            else:
+                result = work.result()
+            data = json.dumps({"jsonrpc": "2.0", "id": message["id"], **result})
             writer.write(f"event: message\ndata: {data}\n\n".encode())
             await writer.drain()
         finally:
@@ -130,6 +134,8 @@ class PermissionBridge:
             return {"result": {"tools": [tool]}}
         if method == "tools/call" and params.get("name") == TOOL_NAME:
             asked = params.get("arguments") or {}
+            if not isinstance(asked.get("input") or {}, dict):
+                return {"error": {"code": -32602, "message": "Invalid input"}}
             try:
                 answer = await self._answer(
                     str(asked.get("tool_name") or ""),

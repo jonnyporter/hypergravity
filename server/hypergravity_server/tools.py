@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .config import get_config_path
 from .lifecycle import CommandRegistry
 
 MAX_OUTPUT_CHARS = 16384
@@ -37,6 +38,7 @@ MAX_SUBPROCESS_COLLECT_BYTES = 512 * 1024
 
 SKIP_DIRS = {
     ".git",
+    ".hypergravity",
     "node_modules",
     ".venv",
     "venv",
@@ -606,6 +608,8 @@ def _open_workspace_file_readonly(
     rel = resolved.relative_to(root)
     if not rel.parts:
         raise IsADirectoryError(f"Not a file: {target_path}")
+    if resolved == get_config_path().resolve():
+        raise WorkspaceSecurityError("This file holds the key to this Mac.")
 
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     nofollow = getattr(os, "O_NOFOLLOW", 0)
@@ -932,6 +936,8 @@ async def search_files(
             "50",
             "--glob",
             "!.git/**",
+            "--glob",
+            "!.hypergravity/**",
             "--glob",
             "!node_modules/**",
             "--glob",
@@ -1530,9 +1536,51 @@ def _build_sanitized_env() -> dict[str, str]:
     return sanitized
 
 
+_SETS_THINGS_IN_MOTION = {
+    ".git", ".mcp.json", ".claude", ".codex", ".gemini", ".agents", ".hypergravity", ".githooks", ".husky",
+}  # fmt: skip
+
+
+def starts_programs(path: str, folder: str | Path) -> bool:
+    """Whether a file can make another program run something later, without anyone asking for it:
+    the hooks and settings of git and of the agents. Also true for what lies elsewhere."""
+    root = Path(folder).resolve()
+    try:
+        written = Path(os.path.normpath(root / path)).relative_to(root)
+        real = (root / path).resolve().relative_to(root)
+    except (OSError, ValueError):
+        return True
+    return any(part.lower() in _SETS_THINGS_IN_MOTION for part in (*written.parts, *real.parts))
+
+
+def _quoted(path: str | Path) -> str:
+    return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _key_rules() -> str:
+    """Nothing that a model starts may read the key, or it could approve its own steps."""
+    path = get_config_path()
+    places = dict.fromkeys((str(path), str(path.resolve())))
+    return "(deny file-read* file-write*\n" + "\n".join(f"    (literal {_quoted(p)})" for p in places) + ")\n"
+
+
+def _git_rules(folder: str) -> str:
+    """Hooks and settings of git start programs outside of this sandbox later on."""
+    git = Path(folder) / ".git"
+    return (
+        "(deny file-write*\n"
+        f"    (literal {_quoted(git)})\n"
+        f"    (subpath {_quoted(git / 'hooks')})\n"
+        f"    (literal {_quoted(git / 'config')})\n"
+        f"    (literal {_quoted(git / 'config.worktree')}))\n"
+    )
+
+
 def _build_sandbox_profile(
     workspace_path: str | Path,
     policy: str = "workspace",
+    *,
+    is_alone: bool = False,
 ) -> str:
     if policy == "unrestricted":
         return "(version 1)\n(allow default)\n"
@@ -1552,7 +1600,7 @@ def _build_sandbox_profile(
             "(allow default)\n"
             "(deny file-write*)\n"
             "(allow file-write*\n"
-            f"{rules})\n"
+            f"{rules})\n" + _key_rules()
         )
 
     ws_resolved = str(Path(workspace_path).expanduser().resolve())
@@ -1602,7 +1650,7 @@ def _build_sandbox_profile(
         "(allow default)\n"
         "(deny file-write*)\n"
         "(allow file-write*\n"
-        f"{rules})\n"
+        f"{rules})\n" + (_git_rules(ws_resolved) if is_alone else "") + _key_rules()
     )
 
 
@@ -1693,6 +1741,7 @@ async def run_command_detailed(
     timeout_seconds: int = 90,
     on_output_delta: OutputDeltaCallback | None = None,
     sandbox_policy: str = "workspace",
+    is_alone: bool = False,
 ) -> CommandResult:
     root = resolve_workspace_path(workspace_path, ".")
     if not command or not command.strip():
@@ -1702,7 +1751,7 @@ async def run_command_detailed(
     env = _build_sanitized_env()
 
     if is_shell_sandbox_enabled(sandbox_policy):
-        profile = _build_sandbox_profile(root, policy=sandbox_policy)
+        profile = _build_sandbox_profile(root, policy=sandbox_policy, is_alone=is_alone)
         exec_args = [
             "/usr/bin/sandbox-exec",
             "-p",
@@ -1867,6 +1916,7 @@ async def execute_tool_detailed(
     mutation_plan: FileMutationPlan | None = None,
     is_cancelled: Callable[[], bool] | None = None,
     sandbox_policy: str = "workspace",
+    is_alone: bool = False,
 ) -> ToolExecutionResult:
     validated = validate_tool_arguments(tool_name, arguments)
     if tool_name == "list_dir":
@@ -1926,6 +1976,7 @@ async def execute_tool_detailed(
             timeout_seconds=validated["timeout_seconds"],
             on_output_delta=on_output_delta,
             sandbox_policy=sandbox_policy,
+            is_alone=is_alone,
         )
         return ToolExecutionResult(output=cmd_res.output, is_error=cmd_res.is_error)
     raise ValueError(f"Unknown tool: {tool_name}")

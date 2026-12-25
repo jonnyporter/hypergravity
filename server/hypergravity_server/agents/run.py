@@ -68,6 +68,8 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             await driver.close()
             driver = await runner.agents.driver(agent_id, turn, None)
             await driver.open()
+            ids = {m.id for m in new}
+            before = [m for m in await runner.db.list_messages(session_id) if m.id not in ids]
             return await driver.prompt(catching_up(before, None) + words, images)
 
     async def remember() -> None:

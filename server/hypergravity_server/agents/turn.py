@@ -24,7 +24,7 @@ from ..models import (
     ToolCallItem,
     UserQuestion,
 )
-from ..tools import truncate_output
+from ..tools import starts_programs, truncate_output
 
 if TYPE_CHECKING:
     from ..agent import AgentRunner
@@ -153,7 +153,8 @@ class AgentTurn:
         written = json.dumps(arguments, ensure_ascii=False)
         if known := self._steps.get(id):
             message, tool = known
-            if tool.status not in _OPEN:
+            # What someone is being asked about stays what it is.
+            if tool.status != "running":
                 return
             if (tool.name, tool.arguments_json, diff or tool.diff_preview) == (
                 name,
@@ -249,7 +250,7 @@ class AgentTurn:
         # has settled by itself what is safe, and what it still asks about goes to the person.
         if session.agent_mode == "auto" and session.sandbox_policy == "unrestricted":
             return True
-        if is_change and self._is_inside(tool) and (
+        if is_change and self._is_harmless_place(tool) and (
             session.auto_approve or session.agent_mode == "auto"
         ):
             return True
@@ -340,13 +341,16 @@ class AgentTurn:
         await self.status("thinking", "Thinking")
         return answer
 
-    def _is_inside(self, tool: ToolCallItem) -> bool:
-        path = str(json.loads(tool.arguments_json).get("path") or "")
-        try:
-            target = (Path(self.folder) / path).resolve()
-            return bool(path) and target.is_relative_to(Path(self.folder).resolve())
-        except (OSError, ValueError):
-            return False
+    def has_change(self, id: str) -> bool:
+        """Whether it is known already what a step does to its file."""
+        known = self._steps.get(id)
+        return known is not None and known[1].diff_preview is not None
+
+    def _is_harmless_place(self, tool: ToolCallItem) -> bool:
+        """In the folder of the session, and nothing that could start programs later on."""
+        given = json.loads(tool.arguments_json)
+        paths = [given.get("path"), *(given.get("others") or [])]
+        return all(path and not starts_programs(str(path), self.folder) for path in paths)
 
     # The end
 

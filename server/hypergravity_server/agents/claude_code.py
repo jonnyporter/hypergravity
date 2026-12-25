@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from ..config import get_config_path
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
 from .bridge import SERVER_NAME, TOOL_NAME, PermissionBridge
@@ -61,13 +62,21 @@ class ClaudeCode:
 
     def _arguments(self, session: SessionSummary) -> list[str]:
         mode, policy = session.agent_mode, session.sandbox_policy
-        settings: dict[str, Any] = {"showThinkingSummaries": True}
+        # With the key it could approve its own steps.
+        key = str(get_config_path().resolve())
+        settings: dict[str, Any] = {
+            "showThinkingSummaries": True,
+            "permissions": {"deny": [f"Read(/{key})", f"Edit(/{key})"]},
+        }
         if mode == "auto" and policy == "workspace":
             # Commands run without a question where its sandbox keeps them in the folder.
-            settings["sandbox"] = {"enabled": True, "autoAllowBashIfSandboxed": True}
-        permission = {"plan": "plan", "auto": "acceptEdits"}.get(mode, "default")
-        if policy == "read_only" and permission == "acceptEdits":
-            permission = "default"
+            settings["sandbox"] = {
+                "enabled": True,
+                "autoAllowBashIfSandboxed": True,
+                "filesystem": {"denyRead": [key]},
+            }
+        # Changes of files come here in every mode, and `may` settles them.
+        permission = "plan" if mode == "plan" else "default"
         words = [
             "-p",
             "--input-format", "stream-json",
@@ -80,8 +89,11 @@ class ClaudeCode:
             "--settings", json.dumps(settings),
             "--effort", session.reasoning_effort,
         ]  # fmt: skip
-        if mode == "ask" or policy == "read_only":
-            words += ["--disallowedTools", "Edit,Write,NotebookEdit"]
+        if mode == "ask":
+            # Commands too: the person's own settings may let some through without a question.
+            words += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit,Bash"]
+        elif policy == "read_only":
+            words += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]
         if session.model_id and session.model_id != "default":
             words += ["--model", session.model_id]
         return words
@@ -257,9 +269,8 @@ class ClaudeCode:
                 await self._turn.plan(list(self._todo.values()))
         elif name not in _HIDDEN:
             step_name, arguments = self._in_our_words(name, given)
-            await self._turn.step(
-                id, step_name, arguments, diff=await self._preview(name, given)
-            )
+            diff = None if self._turn.has_change(id) else await self._preview(name, given)
+            await self._turn.step(id, step_name, arguments, diff=diff)
 
     def _in_our_words(self, name: str, given: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         def path(key: str = "file_path") -> str:
@@ -296,7 +307,7 @@ class ClaudeCode:
         """What a change does to its file. It may be done already when this is asked."""
         if name not in ("Edit", "Write"):
             return None
-        path = Path(str(given.get("file_path") or ""))
+        path = Path(self._turn.folder) / str(given.get("file_path") or "")
         now = await read_text(path)
         label = short_path(str(path), self._turn.folder)
         if name == "Write":
@@ -317,6 +328,8 @@ class ClaudeCode:
         def no(why: str) -> dict[str, Any]:
             return {"behavior": "deny", "message": why}
 
+        if name == f"mcp__{SERVER_NAME}__{TOOL_NAME}":
+            return no("This is not for direct use.")
         allowed = {"behavior": "allow", "updatedInput": given}
         if name == "AskUserQuestion":
             answers: dict[str, str] = {}

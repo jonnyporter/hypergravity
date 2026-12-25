@@ -54,6 +54,7 @@ class Codex:
         self._peer: RpcPeer | None = None
         self._is_open = False
         self._turn_id: str | None = None
+        self._ended: dict[str, dict[str, Any]] = {}
         self._done: asyncio.Future[Ending] | None = None
         self._streamed: set[str] = set()
         self._files: dict[str, list[str]] = {}
@@ -117,6 +118,8 @@ class Codex:
         given: list[dict[str, Any]] = [{"type": "text", "text": words}]
         given += [{"type": "image", "url": url} for url in images]
         self._done = asyncio.get_running_loop().create_future()
+        self._turn_id = None
+        self._ended.clear()
         await self._turn.status("thinking", "Thinking")
         try:
             started = await self._ask(
@@ -133,6 +136,8 @@ class Codex:
                 },
             )
             self._turn_id = str(started["turn"]["id"])
+            if early := self._ended.get(self._turn_id):
+                self._complete(early)
             return await peer.until(self._done)
         except asyncio.CancelledError:
             await asyncio.shield(self._interrupt())
@@ -203,7 +208,11 @@ class Codex:
     def _complete(self, turn: dict[str, Any]) -> None:
         if self._done is None or self._done.done():
             return
-        if self._turn_id and turn.get("id") not in (None, self._turn_id):
+        if self._turn_id is None:
+            # It can be over before it is said how it is called. Or it is the one before.
+            self._ended[str(turn.get("id"))] = turn
+            return
+        if turn.get("id") not in (None, self._turn_id):
             return
         if turn.get("status") == "failed":
             detail = _in_words(str((turn.get("error") or {}).get("message") or ""))

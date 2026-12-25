@@ -1447,6 +1447,21 @@ def test_approval_gate_ws_approve_reject_and_rest_approve_session(
                     kind="tool_calls",
                     tool_calls=[
                         AccumulatedToolCall(
+                            id="call_write_asked",
+                            name="write_file",
+                            arguments_json=json.dumps(
+                                {"path": "asked.txt", "content": "asked again\n"}
+                            ),
+                        )
+                    ],
+                ),
+                StreamEvent(kind="done", finish_reason="tool_calls"),
+            ],
+            [
+                StreamEvent(
+                    kind="tool_calls",
+                    tool_calls=[
+                        AccumulatedToolCall(
                             id="call_write_auto",
                             name="write_file",
                             arguments_json=json.dumps(
@@ -1499,13 +1514,22 @@ def test_approval_gate_ws_approve_reject_and_rest_approve_session(
             )
             assert rest_resp.status_code == 200
 
-            # 4. Subsequent write_file runs without approval_required
+            # 4. Yes to a command says nothing about files. The next change is asked about.
+            ev4 = _receive_until(ws, lambda e: e.get("type") == "approval_required")
+            a4 = ev4[-1]["approval"]
+            assert a4["tool_name"] == "write_file"
+            ws.send_json(
+                {"type": "approval_decision", "approval_id": a4["id"], "decision": "approve_session"}
+            )
+
+            # 5. Subsequent write_file runs without approval_required
             remaining = _receive_until(
                 ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
             )
             assert not any(e.get("type") == "approval_required" for e in remaining)
 
         assert not (workspace / "should_not_exist.txt").exists()
+        assert (workspace / "asked.txt").read_text(encoding="utf-8") == "asked again\n"
         assert (workspace / "auto.txt").read_text(encoding="utf-8") == "auto approved!\n"
 
 

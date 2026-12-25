@@ -41,6 +41,7 @@ from .tools import (
     FilePreimageMismatchError,
     build_tool_preview,
     execute_tool_detailed,
+    starts_programs,
     validate_tool_arguments,
 )
 
@@ -803,7 +804,8 @@ class AgentRunner:
                     f"Approval {approval_id} waiter is no longer active.",
                 )
 
-            if decision == "approve_session":
+            # It is only ever offered for changes of files.
+            if decision == "approve_session" and record["tool_name"] in ("edit_file", "write_file"):
                 await self.db.update_session(session_id, auto_approve=True)
 
         return ResolveOutcome("ok")
@@ -2137,12 +2139,18 @@ class AgentRunner:
 
             # C01: In `agent` mode, `auto_approve` only auto-approves file edits;
             # `run_command` always requires per-command approval unless in `auto` mode.
+            # What could start programs later on is always asked about, as long as there are limits.
+            is_touchy = (
+                tc.name != "run_command"
+                and session.sandbox_policy != "unrestricted"
+                and starts_programs(str(arguments.get("path") or ""), pinned_workspace)
+            )
             if session.agent_mode == "auto":
-                requires_approval = False
+                requires_approval = is_touchy
             elif tc.name == "run_command":
                 requires_approval = True
             else:
-                requires_approval = not session.auto_approve
+                requires_approval = is_touchy or not session.auto_approve
 
             if requires_approval:
                 approval = ApprovalRequest(
@@ -2330,6 +2338,8 @@ class AgentRunner:
                     arguments,
                     on_output_delta=_on_output_delta if tc.name == "run_command" else None,
                     sandbox_policy=pinned_sandbox_policy,
+                    # Where nobody looked at the command, less is possible.
+                    is_alone=session.agent_mode == "auto",
                 )
 
             tc.status = "error" if exec_res.is_error else "completed"

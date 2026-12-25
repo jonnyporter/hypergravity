@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,9 +85,14 @@ async def _run(argv: list[str], env: dict[str, str], limit: float = 20) -> tuple
     )
     try:
         out, _ = await asyncio.wait_for(process.communicate(), limit)
-    except TimeoutError as exc:
-        process.kill()
+    except BaseException as exc:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
         await process.wait()
+        if not isinstance(exc, TimeoutError):
+            raise
         raise AgentProblem("It did not answer.") from exc
     return process.returncode or 0, out.decode("utf-8", "replace").strip()
 

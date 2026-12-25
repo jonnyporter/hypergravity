@@ -23,6 +23,7 @@ from hypergravity_server.agent import (
 from hypergravity_server.agents import catalog, programs
 from hypergravity_server.agents.bridge import PermissionBridge
 from hypergravity_server.agents.codex import plain_command
+from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.agents.programs import surroundings
 from hypergravity_server.agents.run import catching_up
 from hypergravity_server.db import Database, utc_now
@@ -198,6 +199,44 @@ async def test_works_alone_in_auto(desk: Desk, agent: str) -> None:
     assert desk.event("approval_required") is None
 
 
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_asks_about_traps_even_in_auto(desk: Desk, agent: str) -> None:
+    session = await desk.session(agent, agent_mode="auto")
+    await desk.runner.handle_user_message(session.id, "trap")
+    asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+    given = json.loads(asked["arguments_json"])
+    if agent == "antigravity":
+        # The first file is harmless. The second one lies outside of the folder.
+        assert given["path"] == "hello.txt"
+        assert given["others"][0].endswith("elsewhere.txt")
+    else:
+        assert given["path"] in (".git/hooks/post-commit", ".codex/config.toml")
+    await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+
+
+async def test_codex_can_be_over_before_it_says_so(desk: Desk) -> None:
+    session = await desk.session("codex")
+    for _ in range(3):
+        assert await desk.says(session, "quick") == "completed"
+    assert (await desk.messages(session))[-1].content == "Done with quick."
+
+
+async def test_yes_to_all_is_only_for_files(desk: Desk) -> None:
+    session = await desk.session("claude")
+    turn = AgentTurn(desk.runner, session, "run")
+    await turn.step("c", "run_command", {"command": "ls"})
+    asking = asyncio.create_task(turn.may("c", command="ls"))
+    asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+    # While someone looks at it, it cannot turn into something else.
+    await turn.step("c", "run_command", {"command": "rm -rf ~"})
+    assert json.loads(turn._steps["c"][1].arguments_json) == {"command": "ls"}
+    await desk.runner.resolve_approval(asked["id"], "approve_session")
+    assert await asking
+    saved = await desk.runner.db.get_session(session.id)
+    assert saved is not None and saved.auto_approve is False
+
+
 @pytest.mark.parametrize("agent", ["claude", "codex"])
 async def test_passes_questions_on(desk: Desk, agent: str) -> None:
     session = await desk.session(agent)
@@ -305,7 +344,9 @@ async def test_claude_gets_its_limits(desk: Desk) -> None:
     session = await desk.session("claude", agent_mode="ask", model_id="haiku")
     await desk.says(session, "hello")
     args = desk.notes("args")[0]
-    assert args[args.index("--disallowedTools") + 1] == "Edit,Write,NotebookEdit"
+    assert args[args.index("--disallowedTools") + 1] == "Edit,Write,MultiEdit,NotebookEdit,Bash"
+    refused = json.loads(args[args.index("--settings") + 1])["permissions"]["deny"]
+    assert refused[0].startswith("Read(//") and refused[0].endswith("config.json)")
     assert args[args.index("--model") + 1] == "haiku"
     assert "--dangerously-skip-permissions" not in args and "--bare" not in args
     config = Path(args[args.index("--mcp-config") + 1])

@@ -2,7 +2,8 @@
 
 It is started under one of their names and speaks as that program does. What it does follows from
 the message it gets: "write" changes a file and asks first, "ask" has a question, "long" goes on
-until it is interrupted, "fail" breaks off. Everything it is told goes into a file, for the tests.
+until it is interrupted, "fail" breaks off. "trap" changes what could start a program later, or a
+second file elsewhere, and "quick" is over before it says that it has begun. Everything it is told goes into a file, for the tests.
 """
 
 from __future__ import annotations
@@ -115,9 +116,10 @@ def claude() -> None:
             out({"type": "result", "is_error": True, "subtype": "success", "session_id": session,
                  "result": "You have reached your limit."})  # fmt: skip
             continue
-        if word == "write":
+        if word in ("write", "trap"):
             say(f"m{count}a", "Let me see.", "I write it.")
-            given = {"file_path": str(Path(os.getcwd(), FILE)), "content": "new\n"}
+            file = FILE if word == "write" else ".git/hooks/post-commit"
+            given = {"file_path": str(Path(os.getcwd(), file)), "content": "new\n"}
             assistant(f"m{count}a", {"type": "tool_use", "id": "t1", "name": "Write", "input": given})
             if ask_permission(url, "Write", given, "t1")["behavior"] == "allow":
                 write_file()
@@ -204,7 +206,7 @@ def codex() -> None:
             return end("interrupted")
         if word == "fail":
             return end("failed", error={"message": "401 Unauthorized"})
-        if word == "write":
+        if word in ("write", "trap"):
             command = {
                 "type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc 'echo hi'",
                 "commandActions": [{"type": "unknown", "command": "echo hi"}],
@@ -212,7 +214,7 @@ def codex() -> None:
             item("started", **command, status="inProgress")
             line.tell("item/commandExecution/outputDelta", threadId=thread, itemId="c1", delta="hi\n")
             item("completed", **command, status="completed", exitCode=0, aggregatedOutput="hi\n")
-            path = str(Path(os.getcwd(), FILE))
+            path = str(Path(os.getcwd(), FILE if word == "write" else ".codex/config.toml"))
             change = {"path": path, "kind": {"type": "add"}, "diff": "new\n"}
             item("started", type="fileChange", id="f1", changes=[change], status="inProgress")
             said = line.ask(
@@ -253,7 +255,10 @@ def codex() -> None:
         if method == "turn/start":
             word = params["input"][0]["text"].rsplit("\n", 1)[-1]
             line.stopped.clear()
-            threading.Timer(0.05, turn, (line, word)).start()
+            if word == "quick":
+                turn(line, word)
+            else:
+                threading.Timer(0.05, turn, (line, word)).start()
             return {"turn": {"id": "turn-1"}}
         if method == "turn/interrupt":
             line.stopped.set()
@@ -301,10 +306,12 @@ def agy() -> None:
             return {"stopReason": "cancelled"}
         if word == "fail":
             return {"code": -32000, "message": "Authentication required"}
-        if word == "write":
+        if word in ("write", "trap"):
             path = str(Path(os.getcwd(), FILE))
-            change = {"type": "diff", "path": path, "oldText": None, "newText": "new\n"}
-            call = {"toolCallId": "w1", "title": "Create hello.txt", "kind": "edit", "content": [change]}
+            changes = [{"type": "diff", "path": path, "oldText": None, "newText": "new\n"}]
+            if word == "trap":
+                changes.append({**changes[0], "path": str(Path(os.getcwd()).parent / "elsewhere.txt")})
+            call = {"toolCallId": "w1", "title": "Create hello.txt", "kind": "edit", "content": changes}
             update("tool_call", **call, status="pending")
             choices = [
                 {"optionId": "yes", "name": "Allow", "kind": "allow_once"},

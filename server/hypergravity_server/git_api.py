@@ -93,4 +93,9 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     async def go_back(session: Session, body: RestoreRequest, request: Request) -> Restore:
         if request.app.state.agent.is_running(session.id):
             raise HTTPException(status_code=409, detail="It is still working. Stop it first.")
+        for other in await request.app.state.db.list_sessions():
+            if other.workspace_path == session.workspace_path and request.app.state.agent.is_running(other.id):
+                raise HTTPException(
+                    status_code=409, detail=f"“{other.title}” works in the same folder right now. Stop it first."
+                )
         return await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))

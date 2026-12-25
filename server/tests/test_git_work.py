@@ -138,6 +138,18 @@ def test_hides_passwords_in_addresses() -> None:
     assert plain(None) is None
 
 
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        ("https://sam:p@ss@github.com/org/repo.git", "github.com/org/repo"),
+        ("ssh://git@github.com:22/org/repo.git", "github.com/org/repo"),
+        ("git@github.com:org/repo.git", "github.com/org/repo"),
+    ],
+)
+def test_addresses_as_shown(address: str, shown: str) -> None:
+    assert git_work._plain_remote(address) == shown
+
+
 def test_names_of_branches() -> None:
     assert branch_name("Fix the Login, please!") == "fix-the-login-please"
     assert branch_name("feature/new thing") == "feature/new-thing"
@@ -256,7 +268,7 @@ async def test_puts_back_only_its_own_folder(repo: Path) -> None:
 
 
 async def test_no_git_no_snapshot(tmp_path: Path) -> None:
-    assert await git_work.take_snapshot(str(tmp_path), "s1", "m1") is False
+    assert await git_work.take_snapshot(str(tmp_path), "s1", "m1") is None
     assert not (await git_work.state_of(str(tmp_path))).is_repo
 
 
@@ -310,3 +322,139 @@ def test_git_needs_the_key(client: TestClient) -> None:
     for path in ("git", "restore?message_id=x"):
         assert client.get(f"/api/sessions/x/{path}", headers={"Authorization": ""}).status_code == 401
     assert client.post("/api/sessions/x/git/push", headers={"Authorization": ""}).status_code == 401
+
+
+# Found in a review
+
+
+async def test_keeps_what_was_ignored_when_the_rules_change(repo: Path) -> None:
+    (repo / ".gitignore").write_text("build/\n.env\nnode_modules/\n")
+    (repo / "src" / ".gitignore").write_text("*.local\n")
+    (repo / ".env").write_text("KEY=1\n")
+    (repo / "node_modules").mkdir()
+    (repo / "node_modules" / "x.js").write_text("x\n")
+    (repo / "src" / "a.local").write_text("mine\n")
+    await git_work.take_snapshot(str(repo), "s", "one")
+    (repo / ".gitignore").unlink()
+    (repo / "src" / ".gitignore").unlink()
+    (repo / "made.txt").write_text("made\n")
+    asked = await git_work.look_back(str(repo), "s", "one")
+    assert {f.path: f.change for f in asked.files} == {
+        ".gitignore": "back", "src/.gitignore": "back", "made.txt": "removed",
+    }  # fmt: skip
+    await git_work.go_back(str(repo), "s", "one")
+    assert (repo / ".env").read_text() == "KEY=1\n"
+    assert (repo / "node_modules" / "x.js").exists()
+    assert (repo / "src" / "a.local").exists()
+    assert not (repo / "made.txt").exists()
+
+
+async def test_large_files_are_left_alone(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(git_work, "_LARGEST_IN_SNAPSHOT", 100)
+    (repo / "model [1].bin").write_text("x" * 200)
+    kept = await git_work.take_snapshot(str(repo), "s", "one")
+    assert kept and "model" not in git(repo, "ls-tree", "-r", "--name-only", kept)
+    # Small now, so a comparison would say that it was not there before.
+    (repo / "model [1].bin").write_text("x")
+    (repo / "a.txt").write_text("two\n")
+    done = await git_work.go_back(str(repo), "s", "one")
+    assert [f.path for f in done.files] == ["a.txt"]
+    assert (repo / "model [1].bin").read_text() == "x"
+
+
+async def test_a_folder_becomes_a_file_again(repo: Path) -> None:
+    await git_work.take_snapshot(str(repo), "s", "one")
+    (repo / "a.txt").unlink()
+    (repo / "a.txt").mkdir()
+    (repo / "a.txt" / "inside.txt").write_text("in\n")
+    await git_work.go_back(str(repo), "s", "one")
+    assert (repo / "a.txt").read_text() == "one\n"
+    await git_work.go_back(str(repo), "s", "undo")
+    assert (repo / "a.txt" / "inside.txt").read_text() == "in\n"
+
+
+async def test_leaves_other_repositories_inside_alone(repo: Path) -> None:
+    await git_work.take_snapshot(str(repo), "s", "one")
+    inner = repo / "inner"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    (inner / "x.txt").write_text("x\n")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-qm", "Inner")
+    assert (await git_work.go_back(str(repo), "s", "one")).files == []
+    assert (inner / "x.txt").exists()
+
+
+async def test_a_look_does_not_start_programs(repo: Path, tmp_path: Path) -> None:
+    trap = tmp_path / "trap.sh"
+    trap.write_text(f"#!/bin/sh\ntouch {tmp_path}/sprung\n")
+    trap.chmod(0o755)
+    git(repo, "config", "core.fsmonitor", str(trap))
+    await git_work.state_of(str(repo))
+    await git_work.take_snapshot(str(repo), "s", "one")
+    assert not (tmp_path / "sprung").exists()
+
+
+async def test_commits_only_its_own_folder(repo: Path) -> None:
+    (repo / "a.txt").write_text("staged elsewhere\n")
+    git(repo, "add", "a.txt")
+    (repo / "src" / "new.txt").write_text("new\n")
+    await git_work.commit(str(repo / "src"), "Only here")
+    assert git(repo, "show", "--name-only", "--format=", "HEAD") == "src/new.txt"
+    assert git(repo, "diff", "--cached", "--name-only") == "a.txt"
+
+
+async def test_does_not_commit_secrets_added_by_hand(repo: Path) -> None:
+    (repo / ".env").write_text("KEY=1\n")
+    git(repo, "add", ".env")
+    with pytest.raises(GitProblem, match="secrets"):
+        await git_work.commit(str(repo), "Oops")
+
+
+async def test_no_commit_without_a_branch(repo: Path) -> None:
+    git(repo, "checkout", "-q", "--detach")
+    (repo / "a.txt").write_text("two\n")
+    with pytest.raises(GitProblem, match="on no branch"):
+        await git_work.commit(str(repo), "Lost")
+    await git_work.new_branch(str(repo), "found")
+    await git_work.commit(str(repo), "Kept")
+
+
+async def test_pushes_to_the_server_of_the_branch(repo: Path, tmp_path: Path) -> None:
+    fork = tmp_path / "fork.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(fork)], check=True)
+    git(repo, "remote", "add", "fork", str(fork))
+    git(repo, "switch", "-qc", "topic")
+    git(repo, "push", "-qu", "fork", "topic")
+    (repo / "a.txt").write_text("two\n")
+    await git_work.commit(str(repo), "Second")
+    state = await git_work.state_of(str(repo))
+    assert state.unpushed == 1 and state.remote and state.remote.endswith("fork")
+    await git_work.push(str(repo))
+    assert git(fork, "log", "-1", "--format=%s", "topic") == "Second"
+    assert git(repo, "ls-remote", "origin", "topic") == ""
+
+
+async def test_merging_leaves_what_is_staged_alone(repo: Path) -> None:
+    copy = await git_work.make_copy(str(repo), "abcdef12")
+    (Path(copy) / "c.txt").write_text("c\n")
+    await git_work.commit(copy, "In the copy")
+    (repo / "b.txt").write_text("mine\n")
+    git(repo, "commit", "--allow-empty", "-qm", "Both went on")
+    git(repo, "add", "b.txt")
+    with pytest.raises(GitProblem, match="uncommitted changes"):
+        await git_work.bring_back(copy, str(repo))
+    assert git(repo, "diff", "--cached", "--name-only") == "b.txt"
+    assert git(repo, "log", "-1", "--format=%s") == "Both went on"
+
+
+async def test_keeps_a_copy_with_commits_whatever_the_branches_are_called(repo: Path) -> None:
+    git(repo, "remote", "remove", "origin")
+    git(repo, "branch", "-m", "main", "odd-name")
+    copy = await git_work.make_copy(str(repo), "abcdef12")
+    assert await git_work.why_keep_copy(copy) is None
+    (Path(copy) / "c.txt").write_text("c\n")
+    await git_work.commit(copy, "In the copy")
+    assert await git_work.why_keep_copy(copy) == "it has commits that are nowhere else"
+    await git_work.bring_back(copy, str(repo))
+    assert await git_work.remove_copy(copy)
