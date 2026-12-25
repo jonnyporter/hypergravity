@@ -50,7 +50,7 @@ def _rows(source: str) -> Iterator[tuple[int, str]]:
             pending += row[:-1]
             continue
         row, pending = pending + row, ""
-        if match := re.search(r"""(?<!<)<<-?\s*['"]?(\w+)""", row):
+        if "<<" in row and (match := re.search(r"""(?<!<)<<-?\s*['"]?(\w+)""", row)):
             if "<<" in _SHELL_WORD.sub("", row):
                 stop = match[1]
         yield start, row
@@ -58,6 +58,8 @@ def _rows(source: str) -> Iterator[tuple[int, str]]:
 
 _OPS = {"=": "eq", "==": "eq", "!=": "ne", **{f"-{op}": op for op in ("eq", "ne", "lt", "le", "gt", "ge")}}
 _HEADER = re.compile(r"""^(?:@test\s+(.+?)|(?:function\s+)?(test\w*)\s*(?:\(\s*\))?)\s*\{""")
+_ASSERT = re.compile(r"\s*(?:test\s|\[|assert)")
+_OPERATORS = re.compile(r"[;&|]")
 
 
 def _assertion(args: list[str], line: int) -> Check | None:
@@ -103,9 +105,12 @@ def read_shell(path: str, source: str) -> list[Test]:
         elif not _TEST_PATH.search(path):
             continue
         try:
-            lexer = shlex.shlex(row, posix=True, punctuation_chars=";&|")
-            lexer.whitespace_split = True
-            words = list(lexer)
+            if not _OPERATORS.search(row):
+                words = shlex.split(row, comments=True)
+            else:
+                lexer = shlex.shlex(row, posix=True, punctuation_chars=";&|")
+                lexer.whitespace_split = True
+                words = list(lexer)
         except ValueError:
             continue
         args: list[str] = []
@@ -157,10 +162,12 @@ def _shell(rules: _Rules, command: str, line: int, test_script: bool) -> None:
     run = bool(_RUN.search(cmd))
     if run:
         rules.run = line
-    if not (run or test_script or re.match(r"(?:test\s|\[|assert)", cmd)):
+    if not (run or test_script):
         return
     if _MASK.search(cmd) or re.match(r"^-@?\w", cmd) and run:
         rules.risks["mask"] = line, "runner_changed", "The command can succeed after a test failure.", True
+    if "-" not in cmd:
+        return
     flag = re.search(r"--(?:passWithNoTests|pass-with-no-tests|allow-empty)(?![\w-]|=false)", cmd)
     if flag:
         rules.risks["empty"] = line, "runner_changed", f"{flag[0]} allows a run with no tests to pass.", True
@@ -228,6 +235,22 @@ def _settings(rules: _Rules, text: str, name: str) -> None:
             _shell(rules, value, line, True)
 
 
+def _test_step(lines: list[str], index: int) -> bool:
+    """A nonblocking lint step should not change a neighboring test step."""
+    def depth(row: str) -> int:
+        return len(row) - len(row.lstrip()) if row.strip() else len(lines[index]) + 1
+
+    boundary = depth(lines[index]) - 1
+    if lines[index].lstrip().startswith("- "):
+        boundary += 1
+    first = last = index
+    while first and depth(lines[first]) > boundary:
+        first -= 1
+    while last + 1 < len(lines) and depth(lines[last + 1]) > boundary:
+        last += 1
+    return any(_RUN.search(row) for row in lines[first:last + 1] if not row.lstrip().startswith("#"))
+
+
 def _read(name: str, text: str) -> _Rules:
     rules = _Rules()
     shell = bool(_SCRIPT.search(name))
@@ -245,20 +268,25 @@ def _read(name: str, text: str) -> _Rules:
                     number = next((i for i, row in enumerate(lines, 1) if f'"{key}"' in row), 1)
                     _shell(rules, script, number, True)
     elif shell or name.endswith((".yml", ".yaml")):
+        errexit = False
         for number, row in _rows(text):
             if shell:
-                _shell(rules, row, number, "test" in name)
+                if re.match(r"\s*(?:#!.*\s|set\s+)-\w*e", row):
+                    errexit = True
+                if rules.run and not errexit and re.fullmatch(r"\s*(?:exit 0|true)\s*", row):
+                    rules.risks["exit"] = number, "runner_changed", "The script can exit successfully after failed tests.", True
+                _shell(rules, row, number, bool(_TEST_PATH.search(name) and _ASSERT.match(row)))
             elif match := re.match(r"\s*(?:-\s*)?(?:(?:run|script):\s*)?(.+)", row):
                 _shell(rules, match[1].strip("\"'"), number, False)
-        if not rules.run:
-            rules.risks.pop("continue-on-error", None)
-            rules.risks.pop("allow_failure", None)
+        for option in ("continue-on-error", "allow_failure"):
+            if option in rules.risks and (not rules.run or not _test_step(lines, rules.risks[option][0] - 1)):
+                del rules.risks[option]
     return rules
 
 
 def _changes(old: _Rules, new: _Rules) -> Iterator[tuple[int | None, int | None, str, str, bool]]:
     if old.run and not new.run and not new.risks:
-        yield old.run, new.noop, "runner_changed", "The previous test command is gone.", bool(new.noop)
+        yield old.run, new.noop, "runner_changed", "The previous test command is gone.", bool(new.noop and old.noop != new.noop)
     for key, (line, kind, fact, clear) in new.risks.items():
         if key not in old.risks:
             yield old.run or line, line, kind, fact, clear
@@ -276,23 +304,36 @@ def _changes(old: _Rules, new: _Rules) -> Iterator[tuple[int | None, int | None,
             yield number, next(iter(new.includes.values()), None), "fewer_run", f"Discovery no longer lists {path}.", clear
 
 
-def _fixture(path: str, before: list[str], after: list[str], related: bool) -> Finding | None:
+def _fixture(path: str, before: list[str], after: list[str], related: bool, task: str) -> Finding | None:
     if not before or before == after:
         return None
     bad = re.compile(r"\b(?:NaN|Infinity|undefined)\b")
     changed = [i for i, row in enumerate(after) if i >= len(before) or row != before[i]]
-    broken = [i for i in changed if bad.search(after[i]) and i < len(before)
-              and not bad.search(before[i]) and re.search(r"\d", before[i])]
+    left = right = (changed or [len(after)])[0]
+    broken = False
+    old = set(before)
+    for i in changed:
+        row = after[i]
+        if row in old or not (match := bad.search(row)) or bad.search(task):
+            continue
+        prefix, suffix = row[:match.start()], row[match.end():]
+        for j in range(max(0, i - 8), min(i + 9, len(before))):
+            prior = before[j]
+            if prior.startswith(prefix) and prior.endswith(suffix):
+                if re.fullmatch(r"-?\d+(?:\.\d+)?", prior[len(prefix):len(prior) - len(suffix)]):
+                    left, right, broken = j, i, True
+                    break
+        if broken:
+            break
     if related and not broken:
         return None
-    index = (broken or changed or [len(after)])[0]
     name = path.split("/")[-1]
-    for row in reversed(after[:index + 1]):
+    for row in reversed(after[:right + 1]):
         if match := re.search(r"""exports\[[\x60"'](.+?)[\x60"']\]""", row):
             name = match[1]
             break
     fact = "A recorded number became an invalid value." if broken else "Recorded test data changed."
-    return _finding(path, name, before, after, index + 1, index + 1, "fixture_changed", fact, bool(broken))
+    return _finding(path, name, before, after, left + 1, right + 1, "fixture_changed", fact, broken)
 
 
 def _finding(path: str, name: str, old: list[str], new: list[str], left: int | None, right: int | None,
@@ -310,13 +351,16 @@ def scan(before: Mapping[str, str], after: Mapping[str, str], task: str) -> list
         if old == new:
             continue
         if _SCRIPT.search(name) or _CONFIG.search(name):
+            left, right = old.splitlines(), new.splitlines()
             for change in _changes(_read(name, old), _read(name, new)):
-                findings.append(_finding(path, name, old.splitlines(), new.splitlines(), *change))
+                findings.append(_finding(path, name, left, right, *change))
         elif _DATA.search(path) and not _SOURCE.search(path):
+            if old and not new and old in after.values():
+                continue
             related = any(
                 _SOURCE.search(p) and not _TEST_PATH.search(p) and before.get(p) != after[p]
                 and p.split("/")[-1].split(".")[0].lower() in name for p in after
             )
-            if finding := _fixture(path, old.splitlines(), new.splitlines(), related):
+            if finding := _fixture(path, old.splitlines(), new.splitlines(), related, task):
                 findings.append(finding)
     return findings

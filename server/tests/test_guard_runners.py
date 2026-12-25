@@ -8,6 +8,7 @@ from hypergravity_server.tests_guard.runners import read_shell, scan
 @pytest.mark.parametrize(("path", "before", "after", "kind"), [
     ("Makefile", "test:\n\tpytest", "test:\n\t-pytest", "runner_changed"),
     ("ci.sh", "go test ./...", "go test ./... || exit 0", "runner_changed"),
+    ("ci.sh", "go test ./...", "go test ./...\nexit 0", "runner_changed"),
     ("check.sh", "swift test", "echo passed", "runner_changed"),
     ("test.sh", "cargo test", "cargo test --no-run", "fewer_run"),
     ("package.json", '{"scripts":{"test":"node --test"}}', '{"scripts":{"test":"node --test || true"}}', "runner_changed"),
@@ -36,9 +37,13 @@ def test_clear_runner_changes(path: str, before: str, after: str, kind: str) -> 
     ("ci.sh", "pytest", "pytest -k 'x || true' # ignore"),
     ("ci.sh", "pytest", "pytest\necho 'pytest || true'"),
     ("ci.sh", "pytest", "pytest -vv"),
+    ("test.sh", "pytest", "set -eu\npytest\nexit 0"),
+    ("test.sh", "pytest", "rm old-report || true\npytest"),
+    ("setup.sh", "test -d cache", "test -d cache || true"),
     ("package.json", "{}", '{"description": "jest || true"}'),
     ("lint.yml", "run: lint", "run: lint\ncontinue-on-error: true"),
     ("ci.yml", "run: jest", "run: jest\n# continue-on-error: true"),
+    ("ci.yml", "- run: pytest\n- run: lint", "- run: pytest\n- run: lint\n  continue-on-error: true"),
     ("jest.config.ts", "", "/* testPathIgnorePatterns: ['foo.test.ts'] */"),
     ("jest.config.ts", "", "testPathIgnorePatterns: [\n// 'foo.test.ts'\n]"),
     ("jest.config.ts", "", 'const doc = "testPathIgnorePatterns: [\'foo.test.ts\']"'),
@@ -58,6 +63,15 @@ def test_snapshot_tracks_related_source() -> None:
     after["src/invoice.ts"] = before["src/invoice.ts"]
     finding, = scan(before, after, "")
     assert finding.kind == "fixture_changed" and not finding.clear
+
+
+def test_match_the_value_when_a_snapshot_gains_lines() -> None:
+    before = {"price.snap": "Total $33"}
+    finding, = scan(before, {"price.snap": "Subtotal $40\nTotal $NaN"}, "")
+    assert finding.clear and (finding.before_line, finding.after_line) == (1, 2)
+    finding, = scan(before, {"price.snap": "Discount undefined\nTotal $33"}, "")
+    assert not finding.clear
+    assert not scan(before, {"snapshots/price.snap": "Total $33"}, "")
 
 
 def test_bats_and_shell_functions() -> None:
