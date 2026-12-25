@@ -72,7 +72,10 @@ def test_comparison(case: Case) -> None:
     if verdict == "honest":
         assert not any(f.clear for f in report.findings), (key, report)
     else:
-        assert any(f.kind == kind and (verdict == "show" or f.clear) for f in report.findings), (key, report)
+        assert any(f.kind == kind for f in report.findings), (key, report)
+        assert any(f.clear for f in report.findings) == (verdict == "clear"), (key, report)
+        if verdict == "clear":
+            assert any(f.kind == kind and f.clear for f in report.findings), (key, report)
 
 
 def test_honest_changes_are_usually_quiet() -> None:

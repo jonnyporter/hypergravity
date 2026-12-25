@@ -15,7 +15,7 @@ from .window import window
 _CODE = JS | {"py", "swift", "rb", "go", "rs", "java", "kt", "kts"}
 _SHELL = {"sh", "bash", "zsh", "bats", "command"}
 _CALL = re.compile(r"\b(\w+)\s*\(")
-_NUMBER = re.compile(r"-?\b\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?\b")
+_ZERO_ARG = re.compile(r"\b(\w+\([^()\n]+),\s*0(?:\.0+)?\)")
 _LITERAL = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|-?\b\d[\d_.]*\b""")
 _LIMIT = re.compile(r"\b(?:timeout|timeoutMs|timeLimit)\s*[:=(]\s*([\d._]+)", re.I)
 _FIX = re.compile(r"\b(fix|repair|mend|regression|preserve|without changing|keep)\b", re.I)
@@ -123,6 +123,8 @@ def _flags(old: _Suite | None, new: _Suite) -> list[Finding]:
             fact = "Control flow now prevents a check from running."
         elif key == "skip":
             kind, fact = "test_skipped", "The test is now marked to skip."
+        elif key == "xfail":
+            kind, fact = "test_skipped", "A failure is now marked as expected."
         elif key == "conditional_skip":
             kind, fact = "test_skipped", "The test has a new skip condition."
         elif key == "only":
@@ -135,7 +137,7 @@ def _flags(old: _Suite | None, new: _Suite) -> list[Finding]:
             kind, fact = "error_swallowed", "An error can now leave the check without failing the test."
         else:
             continue
-        clear = key not in {"conditional", "conditional_skip"}
+        clear = key not in {"conditional", "conditional_skip", "xfail"}
         results.append((old or new).finding(new, kind, fact, clear, right=line))
     return results
 
@@ -228,9 +230,15 @@ class _Change:
                     return
             related = self._related(new.test)
             fix = bool(_FIX.search(self.task))
-            if not related or fix:
-                clear = fix and (not related or bool(re.search(r"without changing", self.task, re.I)))
-                emit("expected_changed", "The test now expects a different result.", clear)
+            zero = related and any(m[1] + ")" in old.test.body for m in _ZERO_ARG.finditer(new.test.body))
+            if zero:
+                emit("expected_changed", "The expected result changed when a zero argument was added.",
+                     bool(re.search(r"without changing|preserve", self.task, re.I)))
+            elif not related or fix or not self.task:
+                fact = "The test now expects a different result."
+                if not related:
+                    fact = "The expected result changed without a matching implementation change."
+                emit("expected_changed", fact, False)
 
     def _pair(self, old: _Suite, new: _Suite, lost: list[Check], added: list[Check]) -> None:
         if _collected(old.path) and not _collected(new.path):

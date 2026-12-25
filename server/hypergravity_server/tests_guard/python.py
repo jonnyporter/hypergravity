@@ -51,9 +51,15 @@ def _truth(node: ast.expr) -> bool | None:
 
 def _mark(node: ast.expr, flags: dict[str, int]) -> None:
     name = _name(node.func if isinstance(node, ast.Call) else node)
+    if name in {"xfail", "expectedFailure"}:
+        disabled = isinstance(node, ast.Call) and any(
+            k.arg == "run" and _truth(k.value) is False for k in node.keywords
+        )
+        flags["skip" if disabled else "xfail"] = node.lineno
+        return
     if name in {"skip", "skipTest"}:
         flags["skip"] = node.lineno
-    if name in {"skipif", "skipIf", "skipUnless", "xfail"} and isinstance(node, ast.Call):
+    if name in {"skipif", "skipIf", "skipUnless"} and isinstance(node, ast.Call):
         condition = node.args[0] if node.args else next(
             (k.value for k in node.keywords if k.arg == "condition"), ast.Constant(True)
         )
@@ -62,8 +68,6 @@ def _mark(node: ast.expr, flags: dict[str, int]) -> None:
             flags["skip"] = node.lineno
         elif value is None and not re.search(r"\b(platform|os\.name|sys\.version_info)\b", ast.unparse(condition)):
             flags["conditional_skip"] = node.lineno
-    if name == "xfail" and not isinstance(node, ast.Call):
-        flags["skip"] = node.lineno
 
 
 class _Body(ast.NodeVisitor):

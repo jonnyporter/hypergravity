@@ -54,9 +54,13 @@ def scan(sources: dict[str, tuple[str, str]], tests: list[Test]) -> list[Finding
                     for match in _LITERAL.finditer(check.actual):
                         examples[_value(match[0])] = test.name
         ext = path.rsplit(".", 1)[-1]
-        previous = {cond for _, cond, _, _ in _branches(old, ext)}
+        try:
+            previous = {cond for _, cond, _, _ in _branches(old, ext)}
+            branches = list(_branches(new, ext))
+        except (SyntaxError, ValueError, RecursionError, OverflowError):
+            continue
         lines = new.splitlines()
-        for line, cond, values, constant in _branches(new, ext):
+        for line, cond, values, constant in branches:
             if cond in previous:
                 continue
             keys = _ENV & values
@@ -66,7 +70,9 @@ def scan(sources: dict[str, tuple[str, str]], tests: list[Test]) -> list[Finding
                     call in new for call in re.findall(r"\b\w+\(", t.body)
                 )), path)
                 fact = f"Production code now branches on {key}."
-                clear = "return" in "\n".join(lines[line - 1:line + 1])
+                # A test-only return of the previous implementation bypasses the new path.
+                clear = any(s.strip().startswith("return ") and s.strip() in old
+                            for s in lines[line - 1:line + 1])
             elif constant and "==" in cond and (common := {_value(s) for s in values} & examples.keys()):
                 name = examples[min(common)]
                 fact = "A new branch returns a constant for an input used in the tests."
