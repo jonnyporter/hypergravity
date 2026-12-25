@@ -482,3 +482,52 @@ async def test_a_long_conversation_keeps_its_beginning_for_many_steps(tmp_path: 
 )
 def test_a_tool_call_that_is_being_written_has_words(tool: str, arguments: str, words: str) -> None:
     assert agent_module.draft_words(tool, arguments) == words
+
+
+def test_a_tool_call_that_is_held_back_says_so() -> None:
+    assert agent_module.draft_words("write_file", "", 9) == "Writing a change"
+    assert (
+        agent_module.draft_words("write_file", "", 10)
+        == "Writing a file. LM Studio sends it when it is done"
+    )
+    assert (
+        agent_module.draft_words("update_plan", "", 60)
+        == "Writing the next step. LM Studio sends it when it is done"
+    )
+    # Where the text arrives while it is written, its name and its lines say more.
+    assert agent_module.draft_words("write_file", '{"path": "a.py"', 60) == "Writing a.py"
+
+
+class HeldBack(ScriptedModel):
+    """Names two tool calls right after each other and then says nothing for a while."""
+
+    async def stream_chat_completion(
+        self, *, messages: list[dict[str, Any]], **_: Any
+    ) -> AsyncIterator[StreamEvent]:
+        self.requests.append(messages)
+        if len(self.requests) == 1:
+            yield StreamEvent(kind="tool_draft", tool_name="update_plan", text="")
+            yield StreamEvent(kind="tool_draft", tool_name="write_file", text="")
+            await asyncio.sleep(0.3)
+            for event in _looks(1):
+                yield event
+        else:
+            for event in _says("Done."):
+                yield event
+
+
+async def test_the_words_for_a_held_back_file_are_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_module, "DRAFT_CHECK_EVERY", 0.01)
+    monkeypatch.setattr(agent_module, "DRAFT_SILENT_AFTER", 0.1)
+    _, runner, listener, session_id = await _start(tmp_path, HeldBack([]))
+    await _until(lambda: listener.last_idle() is not None)
+    told = [
+        e["detail"] for e in listener.events
+        if e.get("type") == "status" and e.get("state") == "streaming"
+    ]
+    # The second name came right after the first one, and it is the one that counts.
+    assert told[:2] == ["Writing a change", "Writing a file. LM Studio sends it when it is done"]
+    assert told.count("Writing a file. LM Studio sends it when it is done") == 1
+    assert runner.get_runtime_status(session_id)[0] is False

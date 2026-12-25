@@ -13,6 +13,7 @@ pytest-of-*/
 # Xcode / iOS
 DerivedData/
 build/
+.build/
 *.xcuserstate
 xcuserdata/
 *.moved-aside
