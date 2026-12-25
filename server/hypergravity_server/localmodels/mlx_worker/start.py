@@ -18,6 +18,11 @@ if __name__ == "__main__":
     assert spec and spec.loader
     sys.modules["mlx_worker"] = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sys.modules["mlx_worker"])
+    from mlx_worker.networks import open_networks
+
+    # Before anything else asks for mlx-vlm: through its front door it wants packages that the app
+    # does not bring along.
+    open_networks()
     from mlx_worker.work import main
 
     main(options)

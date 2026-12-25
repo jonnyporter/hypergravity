@@ -6,9 +6,12 @@ PYTHONPATH=<engine>/lib/python3.13/site-packages python -m pytest tests/test_mlx
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import random
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -398,3 +401,30 @@ def test_an_end_does_not_cut_a_call(tiny: Any) -> None:
                 finished += 1
                 assert tokens[-1] in ends and not rules.inside and set(calls[0][1]) >= {"colour", "often"}
     assert finished
+
+
+def test_it_starts_without_the_packages_that_the_app_leaves_out(tmp_path: Path) -> None:
+    """The app brings mlx-vlm along, but not all that mlx-vlm asks for at its front door."""
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+
+    without, model = tmp_path / "without", tmp_path / "model"
+    without.mkdir()
+    model.mkdir()
+    Tokenizer(WordLevel({"a": 0}, unk_token="a")).save(str(model / "tokenizer.json"))
+    for name in ("requests", "transformers", "huggingface_hub", "mlx_lm", "mlx_audio"):
+        (without / f"{name}.py").write_text("raise ImportError('not in the app')\n")
+    options = {
+        "packages": [str(without), str(Path(mx.__file__).parents[1])], "model": str(model),
+        "context": 4096, "helper": "", "marks": 2,
+    }
+    start = str(Path(machines.__file__).with_name("start.py"))
+    # It ends by itself when nobody holds its input open.
+    with subprocess.Popen(
+        [sys.executable, "-I", "-B", start, json.dumps(options)],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+    ) as program:
+        assert program.stderr
+        told = program.stderr.read()
+    # It comes as far as looking for the weights, which are not there.
+    assert "in load_model" in told and "not in the app" not in told, told[-900:]
