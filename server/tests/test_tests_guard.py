@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from support import guard_mutations, guard_python, guard_shell
+from support import guard_languages, guard_mutations, guard_python, guard_shell
 from support.guard_cases import supplied
 from support.guard_mutations import Case
 
@@ -50,6 +50,7 @@ def test_marks_and_parameters() -> None:
 
 CASES = [
     *supplied(Path(__file__).resolve().parents[3] / "cases"),
+    *guard_languages.cases(),
     *guard_python.cases(),
     *guard_shell.cases(),
     *guard_mutations.cases(),
