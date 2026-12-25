@@ -10,9 +10,10 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing, asynccontextmanager
+from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -29,6 +30,14 @@ class _Waiting:
     called: asyncio.Future[None]
 
 
+@dataclass(eq=False)
+class _Stream:
+    who: str
+    events: AsyncGenerator[Any, None]
+    owner: asyncio.Task[Any] | None = None
+    ended: asyncio.Event = field(default_factory=asyncio.Event)
+
+
 class Turns:
     # How long a session can keep the model while others wait.
     longest = 300.0
@@ -43,6 +52,38 @@ class Turns:
         self._since = 0.0
         self._waiting: deque[_Waiting] = deque()
         self._timer: asyncio.TimerHandle | None = None
+        self._streams: set[_Stream] = set()
+
+    async def follow[T](self, who: str, events: AsyncGenerator[T, None]) -> AsyncIterator[T]:
+        """A client may pause between words while it sends them to the phone."""
+        stream = _Stream(who, events)
+        self._streams.add(stream)
+        try:
+            async with aclosing(events):
+                while stream in self._streams:
+                    stream.owner = asyncio.current_task()
+                    try:
+                        event = await anext(events)
+                    except StopAsyncIteration:
+                        return
+                    stream.owner = None
+                    yield event
+        finally:
+            self._streams.discard(stream)
+            stream.ended.set()
+
+    async def stop(self) -> None:
+        for stream in list(self._streams):
+            if stream not in self._streams:
+                continue
+            if stream.owner is not None:
+                stream.owner.cancel()
+                await stream.ended.wait()
+            else:
+                self._streams.discard(stream)
+                await stream.events.aclose()
+        self._last = None
+        self._call_next()
 
     @property
     def is_taken(self) -> bool:

@@ -19,7 +19,7 @@ import shutil
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -215,6 +215,7 @@ class LocalModels(LMStudioClient):
         await _finish(self._close())
 
     async def _close(self) -> None:
+        await self._turns.stop()
         for task in (self._watching, self._looking, self._asking_lm_studio):
             if task is not None:
                 task.cancel()
@@ -622,7 +623,7 @@ class LocalModels(LMStudioClient):
         )
         return PATIENCE_WHEN_DEAR if is_dear else PATIENCE
 
-    async def stream_chat_completion(
+    def stream_chat_completion(
         self,
         *,
         model_id: str,
@@ -633,6 +634,17 @@ class LocalModels(LMStudioClient):
         effort: str = "",
         context_length: int = 0,
     ) -> AsyncIterator[StreamEvent]:
+        who = conversation or uuid.uuid4().hex
+        events = self._chat(model_id, messages, tools, temperature, who, effort, context_length)
+        return self._turns.follow(who, events)
+
+    async def _chat(
+        self, model_id: str, messages: Messages | Callable[[], Messages],
+        tools: list[dict[str, Any]] | None, temperature: float, who: str, effort: str,
+        context_length: int,
+    ) -> AsyncGenerator[StreamEvent, None]:
+        if self._closed:
+            raise LoadCancelled(words.LOAD_CANCELLED)
         entry = await self._find(model_id)
         if entry is None or self.engine_for(entry) == "lmstudio":
             theirs = super().stream_chat_completion(
@@ -643,7 +655,6 @@ class LocalModels(LMStudioClient):
                 async for event in events:
                     yield event
             return
-        who = conversation or uuid.uuid4().hex
         if self._turns.must_wait(who, entry.id) or self._pending_model_change:
             yield StreamEvent(kind="waiting")
         async with self._turns.take(who, entry.id) as turn:
@@ -816,7 +827,7 @@ class LocalModels(LMStudioClient):
         finally:
             if not loading.done():
                 loading.cancel()
-                await asyncio.gather(loading, return_exceptions=True)
+            await _finish(asyncio.gather(loading, return_exceptions=True))
 
 
 def _their_name(entry: Entry | None, name: str) -> str:

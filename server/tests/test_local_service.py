@@ -698,3 +698,24 @@ async def test_close_interrupts_a_load_and_its_waiters(make: Make) -> None:
         for task in (loading, waiting):
             task.cancel()
         await asyncio.gather(loading, waiting, return_exceptions=True)
+
+
+async def test_close_releases_a_paused_answer_and_the_queue(make: Make) -> None:
+    models = make()
+    await models.load_model("one")
+    events = models.stream_chat_completion(
+        model_id="one", messages=[{"role": "user", "content": "forever"}], conversation="a"
+    )
+    await anext(events)
+    other = asyncio.create_task(ask(models, conversation="b"))
+    try:
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(models.close(), 2)
+        assert not models._turns.is_taken and not models._turns.others_wait
+        assert models._active_inferences == 0
+        assert await anext(events, None) is None
+        assert not await models.about_loaded()
+    finally:
+        other.cancel()
+        await asyncio.gather(other, return_exceptions=True)
+        await events.aclose()  # type: ignore[attr-defined]
