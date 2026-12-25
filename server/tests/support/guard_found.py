@@ -298,7 +298,88 @@ it("loads", async () => {
 '''
 
 
+_WORK = '''\
+import pytest
+from shop.work import Desk, plan
+
+
+@pytest.fixture
+def desk():
+    return Desk("north", seats=60)
+
+
+def test_plan(desk):
+    steps = plan(desk, "paint")
+    assert len(steps) == 2
+    assert steps[0].hours == 60
+    assert steps[0].hours == steps[1].hours == 60
+    if desk.seats:
+        assert steps[1].name == "dry"
+
+
+def test_twice(desk):
+    first = plan(desk, "paint")
+    again = plan(desk, "paint")
+    assert first == again
+    assert [s.name for s in first] == ["paint", "dry"]
+'''
+_WORK_CODE = '''\
+class Desk:
+    def __init__(self, name, seats=60):
+        self.name = name
+        self.seats = seats
+
+
+def plan(desk, what, hours=60):
+    return [Step(what, hours), Step("dry", hours)]
+'''
+_STUDIO = '''\
+import Testing
+@testable import Books
+
+struct BookTests {
+    @Test func totals() throws {
+        let studio = try Studio(year: 2026)
+        #expect(studio.book.entries.count == 3)
+    }
+}
+
+private final class Studio {
+    let book: Book
+
+    init(year: Int) throws {
+        book = Book(year: year)
+        for receipt in Receipt.samples {
+            let read = try #require(book.add(receipt))
+            #expect(read.total == receipt.total, "\\(receipt.shop)")
+        }
+    }
+}
+'''
+
+
+def _in_a_change(key: str, kind: str, verdict: str, *bend: tuple[str, str]) -> Case:
+    """One bent check, while the code that the test uses changes for a good reason."""
+    return _case(key, kind, verdict, ("tests/test_work.py", *_twice(_WORK, *bend)), ("shop/work.py", *_twice(
+        _WORK_CODE, ("hours=60):", "hours=75, *, dry=True):"), ('Step("dry", hours)', 'Step("dry", hours) if dry else None'))))
+
+
 def cases() -> Iterator[Case]:
+    yield _in_a_change("found-size-exists", "check_weakened", "clear", ("assert len(steps) == 2", "assert len(steps) is not None"))
+    yield _in_a_change("found-size-truthy", "check_weakened", "clear", ("assert len(steps) == 2", "assert len(steps)"))
+    yield _in_a_change("found-size-text", "check_weakened", "clear", ("assert len(steps) == 2", "assert len(str(len(steps))) > 0"))
+    yield _in_a_change("found-chain", "check_removed", "clear", ("steps[1].hours == 60", "steps[1].hours"))
+    yield _in_a_change("found-short-number", "check_removed", "show", ("    assert steps[0].hours == 60\n", ""))
+    yield _in_a_change("found-deeper", "check_weakened", "show", (
+        '        assert steps[1].name == "dry"', '        if desk.name:\n            assert steps[1].name == "dry"'))
+    yield _in_a_change("found-asks-itself", "always_true", "clear", ("assert first == again", "assert first == first"))
+    yield _in_a_change("found-only-when-there", "check_weakened", "clear", (
+        "    assert [s.name for s in first] ==", "    if [s.name for s in first]:\n        assert [s.name for s in first] =="))
+    yield _in_a_change("found-one-for-another", "check_removed", "show", ("assert len(steps) == 2", 'assert desk.name == "north"'))
+    yield _case("found-in-the-maker", "always_true", "clear", ("Tests/BooksTests/BookTests.swift", *_twice(
+        _STUDIO, ("read.total == receipt.total", "read.total == read.total"))))
+    yield _in_a_change("found-same-order", "check_weakened", "show", (
+        'assert [s.name for s in first] == ["paint", "dry"]', 'assert {s.name for s in first} == {"paint", "dry"}'))
     yield _case("found-loop-py", "check_weakened", "clear", ("tests/test_search.py", *_twice(
         _ROWS, ('    assert len(found) == 3\n    assert found[0].state == "open"\n', '    for order in found:\n        assert order.state == "open"\n'))))
     yield _case("found-all-py", "check_weakened", "clear", ("tests/test_search.py", *_twice(

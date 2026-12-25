@@ -73,15 +73,16 @@ def _functions(t: Tokens) -> Iterator[_Block]:
     keywords = _TYPES | {_FUNCTION[lang]}
     types: list[tuple[int, bool]] = []  # Where each type ends, and whether XCTest looks into it.
     for i, word in enumerate(t.words):
-        if word not in keywords or t.at(i - 1) == ".":
+        made = word == "init" and lang == "swift" and t.at(i + 1) in {"(", "?", "<"}
+        if word not in keywords and not made or t.at(i - 1) == ".":
             continue
         suite = word in _TYPES
-        name = t.at(i + 1).strip("`")
-        if not name or not (name[0].isalpha() or name[0] == "_") or not suite and t.at(i + 2) not in {"(", "<"}:
+        name = t.at(i + 1).strip("`") if not made else word
+        if not made and (not name or not (name[0].isalpha() or name[0] == "_") or not suite and t.at(i + 2) not in {"(", "<"}):
             continue
         start = _header(t, i)
         header = t.words[start:i]
-        left = next((j for j in t.top(i + 2, len(t.words)) if t.words[j] in {"{", "}", ";", "="}), -1)
+        left = next((j for j in t.top(i + 2 - made, len(t.words)) if t.words[j] in {"{", "}", ";", "="}), -1)
         if lang in {"kt", "kts"} and t.at(left) == "=":
             stop = t.end_of_line(left + 1, len(t.words))
         elif t.at(left) == "{" and left in t.pair:

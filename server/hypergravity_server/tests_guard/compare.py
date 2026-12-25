@@ -32,6 +32,7 @@ _DEFAULT = re.compile(r"(?:\?\?|\|\||\bor\b|\bunwrap_or\()(.+?)\)*$")
 _LOSSY = {"round", "int", "abs", "bool", "len", "floor", "trunc", "rounded", "Int", "count", "length"}
 _STAND_IN = re.compile(r"fake|mock|stub|dummy|double|(?:^|[./_])(?:tests?|specs?|support|fixtures?|helpers)(?:$|[./_])", re.I)
 _HELPING = re.compile(r"(?:XCT)?(?:[aA]ssert|[vV]erify|[cC]heck|[eE]xpect|[rR]equire|should)")
+_MAKES = {"init", "constructor", "__init__"}  # Called by the name of the type.
 _SETUP = {"setUp", "setUpWithError", "setUpClass", "setup_method", "setup_module", "beforeEach", "beforeAll"}
 _ENDS = tuple("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_)]")
 _NOTHING = {"[]", "[:]", "{}", '""', "()", "set()", "dict()", "list()"}
@@ -288,7 +289,8 @@ class _Change:
             held = _Held(path, test, lines, suite, side)
             (self.new if side else self.old).append(held)
             if "function" in test.flags:
-                self.functions[side][test.name].append(held)
+                made = test.scope.rsplit(".", 1)[-1] if test.name in _MAKES else ""
+                self.functions[side][made or test.name].append(held)
 
     def tests_in(self, path: str) -> list[Test]:
         if path not in self.suites[1]:
@@ -310,11 +312,11 @@ class _Change:
 
     def _reason(self, held: _Held, check: Check | None = None, *, replaced: bool = False) -> str:
         """gone: the code it was about is not there any more. touched: that code changes too. other: other code does."""
-        text, names = held.text, held.uses
+        text, names, setting = held.text, held.uses, ""
         if check is not None:
-            text = f"{check.whole} {check.text} {check.expected}"
+            text, setting = f"{check.whole} {check.text} {check.expected}", check.whole
             names = names | {n.rstrip("(") for n in held.reach(check)[0]} | set(_WORD.findall(check.actual))
-        if self.code.gone(text) or not replaced and self.code.text_gone(text):
+        if self.code.gone(text) or not replaced and self.code.text_gone(text.removeprefix(setting), setting):
             return "gone"
         return "touched" if self.code.touched(names) else "other" if self.code.changed else ""
 
@@ -405,8 +407,9 @@ class _Change:
         """Whether a test has to do with this helper or table."""
         if not held.suite.tests and "function" in held.test.flags and held.path in self.suites[1 - held.side]:
             return True  # The tests that use it are not part of the change.
+        name = held.test.name if held.test.name not in _MAKES else held.test.scope.rsplit(".", 1)[-1]
         return any(h is not held and (h.path == held.path or not held.path.endswith(".go"))
-                   for h in self._naming(held.side).get(held.test.name, ()) if not h.test.helper or h.test.name != held.test.name)
+                   for h in self._naming(held.side).get(name, ()) if not h.test.helper or h.test.name != name)
 
     def _naming(self, side: int) -> dict[str, list[_Held]]:
         """The tests and helpers that name each helper."""
@@ -456,7 +459,7 @@ class _Change:
     def _helper(self, held: _Held, call: str) -> _Held | None:
         """The function of the tests that a call means."""
         choices = [h for h in self.functions[held.side].get(call, ()) if h.test is not held.test]
-        return max(choices, key=lambda h: h.path == held.path, default=None)
+        return max(choices, key=lambda h: (h.path == held.path, h.test.name in _MAKES), default=None)
 
     def _asks(self, held: _Held, call: Check, depth: int = 0) -> bool:
         """Whether a call checks something. When its function is not in the change, its name has to tell."""
@@ -607,7 +610,7 @@ class _Change:
         options = sorted(((self._likeness(a, b), -i, -j) for i, a in enumerate(lost) for j, b in enumerate(added)), reverse=True)
         partner: dict[int, int] = {}
         for score, i, j in options:
-            if score and -i not in partner and -j not in partner.values():
+            if score > (lost[-i].op != "case") and -i not in partner and -j not in partner.values():
                 partner[-i] = -j
         for i, j in partner.items():
             if _renamed(_plain(lost[i].actual), _plain(added[j].actual), self.code):
@@ -677,19 +680,24 @@ class _Change:
         if (a.op == "case") != (b.op == "case"):
             return 0
         x, y = _plain(a.actual), _plain(b.actual)
+        if a.op == "case":
+            return 5 if x == y or _literals(x) == _literals(y) != set() else 1 + (_shape(x) == _shape(y))
+        (whole, op, want, _), (other, now, _, _) = _key(a), _key(b)
+        if x == y and op == now:
+            return 9
+        if _content(a, b) and whole.strip("[]") in other:
+            return 8
         if x == y:
             return 7
-        if _renamed(x, y, self.code) or a.op == "case" and _literals(x) == _literals(y) != set():
+        if _renamed(x, y, self.code):
             return 6
-        if a.op == "case":
-            return int(_shape(x) == _shape(y))
-        if a.expected and _key(a)[1:3] == _key(b)[1:3]:
+        if whole == other:
             return 5
-        if len(x) > 1 and x in y or len(y) > 1 and x.startswith(y):
+        if want and (op, want) == _key(b)[1:3]:
             return 4
-        if _shape(x) == _shape(y):
+        if len(x) > 1 and x in y or len(y) > 1 and x.startswith(y):
             return 3
-        return 2 if b.empty else 1 if a.origin & b.origin else 0
+        return 2 if _shape(x) == _shape(y) or b.empty else 1 if a.origin & b.origin else 0
 
     def _lost(self, old: _Held, new: _Held | None, check: Check, anew: bool, instead: bool = False) -> None:
         """anew: the test was mostly written new, so the new checks speak for it."""
@@ -701,8 +709,11 @@ class _Change:
             self._add(old, new, "fewer_run", not (reason and anew), "A case is not tried any more.", check.line, right)
             return
         subject = _plain(check.actual)
-        looks = [sum(_plain(c.actual) == subject and not c.idle for c in h.test.checks) if h else 0 for h in (old, new)]
-        alike = [sum(_key(c)[0] == _key(check)[0] and not c.idle for c in h.test.checks) if h else 0 for h in (old, new)]
+        # How often the same thing is looked at as closely, by its name and by what it holds.
+        whole, said = _key(check)[0], _SAYS.get(_key(check)[1], 6)
+        close = [[c for c in h.test.checks if not c.idle and _SAYS.get(_key(c)[1], 6) >= said] if h else [] for h in (old, new)]
+        looks = [sum(_plain(c.actual) == subject for c in found) for found in close]
+        alike = [sum(_key(c)[0] == whole for c in found) for found in close]
         step = check.op == "defined" and "=" in old.line(check.line).split(check.text)[0]  # It only opens what may be nothing.
         if (anew or step or looks[1] >= looks[0] and alike[1] >= alike[0]) and reason:
             return
@@ -715,7 +726,7 @@ class _Change:
         def emit(kind: str, clear: bool, fact: str, line: int = 0) -> None:
             self._add(old, new, kind, clear, fact, a.line, line or b.line)
 
-        if _WEIGHT[b.gate] > _WEIGHT[a.gate] or a.gate == b.gate == "conditional" and b.depth > a.depth:
+        if _WEIGHT[b.gate] > _WEIGHT[a.gate] or a.gate == b.gate in {"conditional", "optional"} and b.depth > a.depth:
             if b.gate == "swallow":
                 emit("error_swallowed", True, "An error can now leave the check without failing the test.", b.gate_line)
             elif b.op == "case":
@@ -724,7 +735,7 @@ class _Change:
                 whole = all(c.gate == "dead" for c in new.test.checks)
                 emit("test_skipped" if whole else "check_weakened", True, "The check is not reached any more.", b.gate_line)
             else:
-                emit("check_weakened", b.gate in {"optional", "caught"}, "When the code does not fail, nothing is checked."
+                emit("check_weakened", b.gate in {"optional", "caught"} and b.gate != a.gate, "When the code does not fail, nothing is checked."
                      if b.gate == "caught" else "A new condition can bypass a check.", b.gate_line)
             return
         if b.idle and not a.idle or b.empty and not a.empty:
@@ -790,9 +801,11 @@ class _Change:
             return False
         if b.idle or b.empty and not a.empty:
             return emit("always_true", True, "The new check can pass independently of the result.")
+        subject = x == y or _renamed(x, y, self.code) or op != "case" and _key(a)[0] == _key(b)[0]
         if reason == "gone":
-            return False
-        subject = x == y or _renamed(x, y, self.code)
+            if not subject:
+                return False
+            reason = "touched"  # It still looks at the same thing.
         if subject and op in {"defined", "called", "attached", "true"} and _SAYS.get(now, 0) > _SAYS[op] and other not in {"", "0", "false", "False"}:
             return False  # It says more now.
         if op == "case":
@@ -832,9 +845,13 @@ class _Change:
             left_out = {v for v in _told(a.expected) - _told(b.expected) if v in new.test.body or old.test.body.count(v) < 2}
             return emit("check_weakened", says <= 2 or reason != "touched" or bool(left_out),
                         "The new check accepts values excluded by the previous check.")
-        if not subject and op in {"eq", "size", "empty"} and len(x) > 1 and x in y:
+        if not subject and op in {"eq", "size", "empty"} and len(x) > 1 and x.strip("[]") in y:
             lossy = set(_WORD.findall(y)) - set(_WORD.findall(x)) & _LOSSY
-            if want != other or lossy & _LOSSY:
+            if _content(a, b) and not lossy & _LOSSY:
+                asked = re.search(r"sort|order|rank|first|last", old.test.name, re.I)
+                return not (reason and self.code.unordered) and emit(
+                    "check_weakened", bool(asked) and not reason, "The new check does not look at the order any more.")
+            if want != other or op != now or lossy & _LOSSY:
                 return emit("check_weakened", not reason or bool(lossy & _LOSSY) or says <= 2, "The new check looks at a part of the result.")
         if not subject:
             return _shape(x) == _shape(y) and op == now and reason != "touched" and emit("expected_changed", False, "The test now tries another input.")
@@ -942,6 +959,12 @@ def _told(expected: str) -> set[str]:
     """What an expected value says: the texts and numbers of a larger one, the signs of a single one."""
     found = _literals(expected)
     return found if len(found) > 1 else set("".join(found).lower()) - set(" ,.")
+
+
+def _content(a: Check, b: Check) -> bool:
+    """Everything that the one check expects is expected by the other one too."""
+    told = _literals(a.expected)
+    return len(told) > 1 and told <= _literals(b.expected)
 
 
 def _alike(a: Check, b: Check) -> bool:

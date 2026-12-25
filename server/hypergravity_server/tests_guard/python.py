@@ -55,7 +55,7 @@ def _truth(node: ast.expr) -> bool | None:
         return bool(node.value)
     if isinstance(node, _LIST):
         return bool(node.elts)
-    if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.Lambda)):
+    if isinstance(node, (ast.GeneratorExp, ast.Lambda)):
         return True
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
         value = _truth(node.operand)

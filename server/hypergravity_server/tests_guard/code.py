@@ -23,6 +23,7 @@ _FLOW = frozenset("if for while switch catch else guard return do try with elif 
 _TYPE = re.compile(r"\b(?:class|struct|enum|protocol|interface|trait|actor|extension|impl|type)\b|=\s*\{\s*$")
 _COMMENT = re.compile(r"\s*(?://|#(?!\[|!|if)|/?\*|\"\"\")")
 _SOURCE = re.compile(r"\.(?!(?:md|txt|lock|rst|adoc|svg|csv|log|patch|diff)$)\w+$|(?:^|/)(?:Makefile|Dockerfile|Rakefile|justfile)$")
+_UNORDERED = re.compile(r"\b(?:frozen)?set\(|\b(?:Hash|Frozen)?Set\b|\bkeys\(\)|\.values\b")
 _LIMIT = 2_000_000  # Characters of code that are read to see what a function uses.
 
 
@@ -109,6 +110,11 @@ class Code:
             next(_lines(a, set(b.splitlines())), None) for old, new in self._files for a, b in ((old, new), (new, old)))
 
     @cached_property
+    def unordered(self) -> bool:
+        """The code came to use something that has no order."""
+        return any(_UNORDERED.search(line) for old, new in self._files for line, _ in _lines(new, set(old.splitlines())))
+
+    @cached_property
     def _touched(self) -> set[str]:
         """The functions and types that differ, and those in the same files that use them."""
         touched = {n for n in self._read[2] if len(n) > 2}
@@ -147,12 +153,20 @@ class Code:
         return any(self._missing(w) for w in words & declared if len(w) > 2 and w not in self.renamed) or any(
             self._missing(w) for w in words & labels if len(w) > 3 and re.search(rf"\b{w}\s*[:=](?!=)", text))
 
-    def text_gone(self, text: str) -> bool:
-        """Words or numbers in it were written in the code, and are not there any more. Nothing came in their place."""
-        words = _texts(text) if self._read[5] else []
-        whole = "\0".join(words)
-        return any(v in words or re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", whole)
-                   for v in self._read[5] if v in whole and self._missing(v, False))
+    def text_gone(self, text: str, setting: str = "") -> bool:
+        """Words or numbers in it were written in the code, and are not there any more. Nothing came in their place.
+
+        What only stands in the setting of a check counts when the tests don't use it any more either.
+        """
+        if not self._read[5]:
+            return False
+        for part, tests in ((text, False), (setting, True)):
+            words = [v for v in _texts(part) if not v.isdigit() or len(v) > 3]  # A short number is often the same by chance.
+            whole = "\0".join(words)
+            if any(v in words or re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", whole)
+                   for v in self._read[5] if v in whole and self._missing(v, tests)):
+                return True
+        return False
 
     def text_new(self, expected: str) -> bool:
         """The words or numbers it expects now came into the code with the change."""
