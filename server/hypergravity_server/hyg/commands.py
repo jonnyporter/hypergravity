@@ -125,6 +125,26 @@ def find_model(models: list[dict[str, Any]], named: str, key: str = "name") -> d
     return found[0] if found else None
 
 
+# For which downloads a word changes something.
+_CHANGES = {
+    "pause": ("waiting", "running", "offline", "checking"),
+    "resume": ("paused", "failed"),
+    "cancel": ("waiting", "running", "offline", "checking", "paused", "failed"),
+}
+
+
+def find_download(rows: list[dict[str, Any]], do: str, named: str) -> dict[str, Any] | None:
+    """The one that was named, or the only one for which it changes something."""
+    if named:
+        return find_model([r for r in rows if r["state"] != "done"], named, "display_name")
+    rows = [r for r in rows if r["state"] in _CHANGES[do]]
+    if len(rows) > 1:
+        names = [row["display_name"] for row in rows]
+        # words: draft
+        raise HygProblem(f"Multiple downloads are running: {', '.join(names)}. Specify a model: hyg downloads {do} {names[0]}")
+    return rows[0] if rows else None
+
+
 # ---------------------------------------------------------------- who does the work
 
 
@@ -754,13 +774,9 @@ async def downloads(desk: Desk) -> int:
         if not rows:
             desk.screen.tell("No downloads in progress.")
         return DONE
-    if do not in ("pause", "resume", "cancel"):
+    if do not in _CHANGES:
         raise HygProblem("Use hyg downloads pause, resume, or cancel followed by a model name.")
-    rows = [r for r in rows if r["state"] != "done"]
-    if not name and len(rows) > 1:
-        # words: draft
-        raise HygProblem(f"Which one? {', '.join(row['display_name'] for row in rows)}. Add its name: hyg downloads {do} {rows[0]['display_name']}")
-    row = find_model(rows, " ".join(name), "display_name") if name else rows[0] if rows else None
+    row = find_download(rows, do, " ".join(name))
     if row is None:
         raise HygProblem("No matching download. List all with hyg downloads.")
     row = await desk.mac.post(f"/api/models/downloads/{row['id']}", {"do": do}, limit=60)

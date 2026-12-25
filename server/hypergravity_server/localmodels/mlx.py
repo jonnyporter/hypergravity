@@ -13,16 +13,17 @@ import json
 import os
 import secrets
 import sys
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
 from ..config import GIB
+from ..conversation import beginnings
 from ..lmstudio import StreamEvent, assemble_tool_calls
 from . import fit, thinking, words
 from .find import Found
-from .llama import reading
 from .process import (
     Child,
     ConversationTooLong,
@@ -31,10 +32,13 @@ from .process import (
     Helper,
     ProgressCallback,
     copy_file,
+    reading,
     tokens_about,
 )
 
 _PROGRAM = Path(__file__).parent / "mlx_worker" / "start.py"
+# Seconds without a word before it counts as stuck. When it works it says something all the time.
+SILENCE = 600.0
 _FIGURES = ("kept", "read", "read_seconds", "written", "write_seconds", "guessed")
 
 Event = dict[str, Any]
@@ -62,6 +66,8 @@ class MlxEngine(Engine):
         self._numbers = itertools.count(1)
         self._orders: dict[int, asyncio.Queue[Event | None]] = {}
         self._listening: asyncio.Task[None] | None = None
+        # When the program said something, the last time.
+        self._heard = time.monotonic()
         self._hints: set[asyncio.Task[None]] = set()
         # For measuring: the most tokens of an answer, and whether it guesses ahead.
         self.longest_answer = 0
@@ -102,15 +108,25 @@ class MlxEngine(Engine):
             raise EngineError(words.OUT_OF_MEMORY)
         raise EngineError(words.damaged(self.found.name))
 
+    @property
+    def alive(self) -> bool:
+        # Without somebody who listens nobody would ever hear the end of an order.
+        return super().alive and not (self._listening is not None and self._listening.done())
+
     async def _listen(self, child: Child) -> None:
         """Hands each event to the one who waits for it."""
         try:
             async for line in child.lines():
-                with suppress(ValueError, KeyError):
+                self._heard = time.monotonic()
+                try:
                     event = json.loads(line)
-                    self._held = event.get("held", self._held)
-                    if (queue := self._orders.get(event.get("id", 0))) is not None:
-                        queue.put_nowait(event)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                self._held = event.get("held", self._held)
+                if (queue := self._orders.get(event.get("id", 0))) is not None:
+                    queue.put_nowait(event)
         finally:
             for queue in self._orders.values():
                 queue.put_nowait(None)
@@ -134,7 +150,7 @@ class MlxEngine(Engine):
         async def events() -> AsyncIterator[Event]:
             nonlocal has_ended
             while not has_ended:
-                event = await queue.get()
+                event = await self._next(queue)
                 if event is None:
                     has_ended = True
                     await self._settle()
@@ -151,15 +167,22 @@ class MlxEngine(Engine):
                 with suppress(EngineError):
                     await self._send(do="stop", id=number)
 
+    async def _next(self, queue: asyncio.Queue[Event | None]) -> Event | None:
+        while True:
+            try:
+                return await asyncio.wait_for(queue.get(), SILENCE)
+            except TimeoutError:
+                # It may be busy with an order before this one. Then it says something about that.
+                if time.monotonic() - self._heard < SILENCE:
+                    continue
+                await self.stop()
+                raise EngineError(words.ENGINE_SILENT) from None
+
     async def _send(self, **order: Any) -> None:
         assert self.child
+        if not self.alive:
+            raise self.why_ended()
         await self.child.write(json.dumps(order) + "\n")
-
-    async def _settle(self) -> None:
-        """After its last word: waits a moment for its end, which tells the reason."""
-        assert self.child
-        with suppress(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(self.child.wait()), 2.0)
 
     async def _do(self, do: str, conversation: str, **more: Any) -> bool:
         """An order that has only one result: whether it was done."""
@@ -183,9 +206,8 @@ class MlxEngine(Engine):
         calls: list[dict[str, str]] = []
         end: Event = {}
         order = self._order(
-            "answer", conversation, messages=messages, tools=tools, temperature=temperature,
-            settings=thinking.settings_for(self._template, effort), seed=secrets.randbits(30),
-            longest=self.longest_answer, guess=self.guesses,
+            "answer", conversation, **self._to_read(messages, tools, effort), temperature=temperature,
+            seed=secrets.randbits(30), longest=self.longest_answer, guess=self.guesses,
         )
         async with order as events:
             async for event in events:
@@ -208,8 +230,10 @@ class MlxEngine(Engine):
         why = end["why"]
         if why == "too_long":
             raise ConversationTooLong(end["used"], self.context_length)
-        if why in ("refused", "unreadable"):
-            raise EngineError(words.model_refused(end.get("text", "")[:200]))
+        if why == "unreadable":
+            raise EngineError(words.PICTURE_UNREADABLE)
+        if why == "refused":
+            raise EngineError(words.model_refused(end["text"][:200]))
         yield StreamEvent(kind="speed", figures={name: end.get(name, 0) for name in _FIGURES})
         reason = "tool_calls" if calls and why == "stop" else why
         if whole := assemble_tool_calls(calls, reason):
@@ -224,10 +248,20 @@ class MlxEngine(Engine):
     async def read_ahead(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",
-    ) -> None:
+    ) -> AsyncGenerator[StreamEvent, None]:
         await self._make_room(conversation, tokens_about(messages, tools))
-        settings = thinking.settings_for(self._template, effort)
-        await self._do("ahead", conversation, messages=messages, tools=tools, settings=settings)
+        async with self._order("ahead", conversation, **self._to_read(messages, tools, effort)) as events:
+            async for event in events:
+                if event["event"] == "reading":
+                    yield reading(event["kept"], event["done"], event["total"], event["seconds"])
+
+    def _to_read(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, effort: str) -> Event:
+        question = {"role": "user", "content": "."}
+        return {
+            "messages": messages, "tools": tools, "settings": thinking.settings_for(self._template, effort),
+            # What other conversations begin with too. It marks the ends of that.
+            "begins": beginnings(messages) if messages[0]["role"] == "system" else [[question]],
+        }
 
     # --- What it holds ---
 

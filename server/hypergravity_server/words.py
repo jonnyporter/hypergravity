@@ -310,9 +310,8 @@ IN_THE_MIDDLE: Part = "merge already in progress"
 # Both sides have a new file with the same name, one with capitals and one without, such as README.md
 # and Readme.md. Git keeps both, a Mac has room for one, so one of them would be gone after the merge.
 # The agent has to give one of them another name.
-# words: draft
 def differ_in_capitals(files: list[str]) -> Part:
-    return f"rename {files_named(files)}, names clash"
+    return f"same name on macOS: {files_named(files)}"
 
 
 # A new file looks as if it held keys or passwords, so nothing was committed.

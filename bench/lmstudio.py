@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import time
@@ -50,12 +51,17 @@ class LMStudio:
         return time.monotonic() - began
 
     async def wake(self) -> None:
-        done = subprocess.run(
-            [mac.LMS, "load", self.key, "--context-length", str(self.context), "--identifier", OURS, *self.options, "-y"],
-            capture_output=True, text=True, check=False,
-        )
-        if done.returncode:
-            raise RuntimeError(f"LM Studio could not load it: {(done.stderr or done.stdout)[-300:]}")
+        command = [mac.LMS, "load", self.key, "--context-length", str(self.context), "--identifier", OURS, *self.options, "-y"]
+        loading, began = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True), time.monotonic()
+        while loading.poll() is None:
+            await asyncio.sleep(0.05)
+            # Once the command did not come back, though the model was there. Then the list counts.
+            if time.monotonic() - began > 60 and any(m.get("identifier") == OURS and m.get("status") == "idle" for m in self._models()):
+                loading.kill()
+                loading.wait()
+                return
+        if loading.returncode:
+            raise RuntimeError(f"LM Studio could not load it: {loading.communicate()[0][-300:]}")
 
     async def pause(self) -> None:
         if any(model.get("identifier") == OURS for model in self._models()):

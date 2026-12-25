@@ -57,7 +57,7 @@ QWEN = Tags(
     attr_tags=False,
     strip_nl=True,
 )
-_GLM = Tags(
+GLM = Tags(
     "<tool_call>",
     "</tool_call>",
     (),
@@ -238,7 +238,7 @@ def glm_call(s: Stream, origin: TextBuf, mark: str) -> Gen[bool]:
     ws2 = yield from s.collect_ws()
     if name and any(c.isalnum() for c in name) and (yield from s.peek_any(("<arg_key>", "</tool_call>"))):
         origin.reset()
-        yield from _stream_body(s, _GLM, name)
+        yield from _stream_body(s, GLM, name)
         return True
     return s.fail_mark(origin, mark, ws + name + ws2)
 

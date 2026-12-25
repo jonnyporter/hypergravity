@@ -69,7 +69,7 @@ def _kind_of(value: Any) -> str:
     return "null"
 
 
-def _schema_types(schema: dict[str, Any]) -> set[str]:
+def schema_types(schema: dict[str, Any]) -> set[str]:
     """All types a value may have, also those that only its choices or alternatives name."""
     said = schema.get("type")
     types = {t.lower() for t in ([said] if isinstance(said, str) else said or ()) if isinstance(t, str)}
@@ -77,14 +77,14 @@ def _schema_types(schema: dict[str, Any]) -> set[str]:
     for key in ("anyOf", "oneOf"):
         for choice in schema.get(key) or ():
             if isinstance(choice, dict):
-                types |= _schema_types(choice)
+                types |= schema_types(choice)
     return types
 
 
 def param_kind(schemas: dict[str, dict[str, dict[str, Any]]], fn: str, key: str) -> str:
     """ "string", "typed" for everything else, "unknown" when the tool does not say."""
     schema = (schemas.get(fn) or {}).get(key)
-    types = _schema_types(schema) if isinstance(schema, dict) else set()
+    types = schema_types(schema) if isinstance(schema, dict) else set()
     if not types:
         return "unknown"
     texts = {"string", "str", "text"}

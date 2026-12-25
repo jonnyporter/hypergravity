@@ -11,6 +11,8 @@ import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Protocol
 
+from hypergravity_server.conversation import BEGINNING, as_told
+from hypergravity_server.models import Instructions
 from hypergravity_server.tools import TOOL_DEFINITIONS as TOOLS
 
 import texts
@@ -193,10 +195,29 @@ async def new_session(engine: Tested, run: str, turn: int) -> AsyncIterator[Resu
     yield "G new session after a pause", third, {}
 
 
+# --- P: what a project asks for in its AGENTS.md ---------------------------------------------------
+
+
+async def project(engine: Tested, run: str, turn: int) -> AsyncIterator[Result]:
+    """The app tells it before the first words of the person, so it is the same in all sessions of
+    a project. With the tools and the words that all projects share it is about 6,000 tokens."""
+    def session(rules: int, question: str) -> Messages:
+        asks = Instructions(files=["AGENTS.md"], text=f"# AGENTS.md\n\n{texts.code(engine.family, 4400, rules)}")
+        where = "<session>\nActive workspace directory: /work/graphs\n</session>"
+        return [{"role": "system", "content": f"{BEGINNING}\n\nSession {run}."}, user(f"{as_told(asks)}\n\n{where}\n\n{question}")]
+
+    first = await engine.ask(session(7, "Which language is the example written in? One word."), TOOLS, 30, f"p{run}1")
+    yield "P first session of a project", first, {}
+    second = await engine.ask(session(7, "How many functions does the example have? One number."), TOOLS, 30, f"p{run}2")
+    yield "P second session of a project", second, {}
+    third = await engine.ask(session(8, "Is the example easy to read? Yes or no."), TOOLS, 30, f"p{run}3")
+    yield "P session of another project", third, {}
+
+
 def all_tests() -> dict[str, Callable[[Tested, str, int], AsyncIterator[Result]]]:
     from agent_run import agent_run
 
     return {
         "read": reading, "write": writing, "file": giving_back, "call": calling,
-        "long": long_talk, "new": new_session, "run": agent_run,
+        "long": long_talk, "new": new_session, "project": project, "run": agent_run,
     }

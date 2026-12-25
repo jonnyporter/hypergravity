@@ -45,6 +45,14 @@ class Brain(Protocol):
     def write(self, state: Any, first: Any, how: How) -> Writing: ...
 
 
+class Rules(Protocol):
+    """What may stand in the calls of an answer. `grammar.Grammar`."""
+
+    def take(self, token: int) -> bool: ...
+    def allowed(self) -> Any: ...
+    def certain(self, most: int) -> list[int]: ...
+
+
 class Writing(Protocol):
     guessed: int
     steps: int
@@ -64,6 +72,7 @@ class How:
     top_p: float = 1.0
     top_k: int = 0
     seed: int = 0
+    rules: Rules | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +84,8 @@ class Known:
     ends: frozenset[int]
     top_p: float = 1.0
     top_k: int = 0
+    # Makes them for these tools and the first words of an answer.
+    rules: Callable[[list[dict[str, Any]], str], Rules] | None = None
 
 
 @dataclass(frozen=True)
@@ -139,11 +150,12 @@ class Worker:
         self._look_into(talk, tokens, kept, order["messages"])
         halfway = time.monotonic()
 
-        room = self._context - len(tokens)
+        room, tools = self._context - len(tokens), order.get("tools")
         how = How(
             Guesser(talk.lookup, self._costs, self._brain.helper_most, on=order.get("guess", True)),
             self._known.ends, min(room, order.get("longest") or room), lambda: self._wire.stopped(order),
             order.get("temperature", 0.0), self._known.top_p, self._known.top_k, order.get("seed", 0),
+            self._known.rules(tools, opened.begun) if self._known.rules and tools else None,
         )
         writing = self._brain.write(talk.state, first, how)
         written = self._write(order, opened, how, writing)
@@ -219,8 +231,8 @@ class Worker:
     def _open(self, order: Order) -> Opened:
         messages = order["messages"]
         text = self._text(order, messages, answer=True)
-        cuts = [self._beginning(order, text), common(text, self._text(order, messages))]
-        return self._back_to(order, text, cuts, text[cuts[1] :])
+        cuts = [*self._beginnings(order, text), common(text, self._text(order, messages))]
+        return self._back_to(order, text, cuts, text[cuts[-1] :])
 
     def _open_ahead(self, order: Order) -> Opened:
         """More may come at the end of the last message, or something else instead of it."""
@@ -235,8 +247,8 @@ class Worker:
         # A word at the end may become a longer one, and then it has other tokens. So does a line
         # break. A new line that begins with a word is a safe place.
         lines = [found.end() for found in _NEW_LINE.finditer(text, begins, end)]
-        text = text[: lines[-1] if lines else begins]
-        return self._back_to(order, text, [self._beginning(order, text), begins])
+        cuts = [*self._beginnings(order, text), begins]
+        return self._back_to(order, text[: max([*cuts, *lines])], cuts)
 
     def _back_to(self, order: Order, text: str, cuts: list[int], begun: str = "") -> Opened:
         messages = order["messages"]
@@ -261,15 +273,21 @@ class Worker:
     def _text(self, order: Order, messages: list[Message], answer: bool = False) -> str:
         return self._known.template.text(messages, order.get("tools"), order.get("settings") or {}, answer)
 
-    def _beginning(self, order: Order, text: str) -> int:
-        """How much of it stands before any other question too: the instructions and the tools."""
-        first = [message for message in order["messages"][:1] if message["role"] in ("system", "developer")]
-        try:
-            one, other = (self._text(order, [*first, {"role": "user", "content": word}]) for word in "ab")
-        except Refused:
-            return 0
-        size = common(one, other)
-        return size if text.startswith(one[:size]) else 0
+    def _beginnings(self, order: Order, text: str) -> list[int]:
+        """How much of it stands in other conversations too: the instructions and the tools, and
+        what the project asks for. In place of a question each of these has a dot at its end."""
+        found = []
+        for *before, last in order.get("begins", ()):
+            try:
+                one, other = (
+                    self._text(order, [*before, {**last, "content": last["content"][:-1] + word}]) for word in "ab"
+                )
+            except Refused:
+                continue
+            size = common(one, other)
+            if text.startswith(one[:size]):
+                found.append(size)
+        return found
 
     def _needs_mark(self, opened: Opened, fork: int) -> bool:
         """Close to the end the mark there is enough, when one can go back a little from it."""

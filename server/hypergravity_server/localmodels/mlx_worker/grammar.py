@@ -1,10 +1,15 @@
-"""Next-token masks for the call formats read by Speech."""
+"""What may stand in a tool call, so that none can be broken.
+
+For each family this knows the form of its calls and the schemas of the tools, one byte after the
+other. Outside of a call everything is allowed. `take` is all that is asked for most tokens. Only
+when the model wants something that can't stand there, `allowed` says what else can.
+"""
 
 from __future__ import annotations
 
 from bisect import bisect_left
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from functools import cache, cached_property, lru_cache
 import html
 import json
@@ -14,7 +19,9 @@ from typing import Protocol
 
 import numpy as np
 
-from . import speech
+from .speech import think_state
+from .speech.stream import schema_types
+from .speech.tag_calls import DEEPSEEK, GLM, MINIMAX, MUSE, QWEN, Tags
 
 
 class Vocabulary(Protocol):
@@ -33,10 +40,13 @@ _HEX = string.hexdigits.encode()
 
 
 class _State:
-    """A lazy byte transition table. Keeping the current node suffices for rollback."""
+    """A lazy byte transition table. Keeping the current node suffices for rollback.
 
-    def __init__(self, build: Callable[[], dict[int, _State]]) -> None:
-        self.build = build
+    `outside` are text and thoughts, where anything may stand and an answer may end.
+    """
+
+    def __init__(self, build: Callable[[], dict[int, _State]], outside: bool = False) -> None:
+        self.build, self.outside = build, outside
         self.marks: tuple[bytes, ...] = ()
 
     @cached_property
@@ -85,7 +95,7 @@ def _either(*options: _State) -> _State:
 
 
 def _space(end: _State, chars: bytes = _SPACE) -> _State:
-    node = _State(lambda: end.edges | dict.fromkeys(chars, node))
+    node = _State(lambda: end.edges | dict.fromkeys(chars, node), end.outside)
     return node
 
 
@@ -95,7 +105,7 @@ def _trim(end: _State) -> _State:
     return node
 
 
-def _scan(marks: dict[bytes, _State]) -> _State:
+def _scan(marks: dict[bytes, _State], outside: bool = False) -> _State:
     """Remember just the suffix that could still grow into a mark."""
     prefixes = {key[:i] for key in marks for i in range(len(key))}
     alphabet = set(b"".join(marks))
@@ -113,7 +123,7 @@ def _scan(marks: dict[bytes, _State]) -> _State:
                         part = part[1:]
                     edges[c] = at(part)
             return edges
-        return _State(build)
+        return _State(build, outside)
 
     first = at(b"")
     first.marks = tuple(marks)
@@ -153,7 +163,7 @@ def _typed(schema: dict, close: str, followers: tuple[str, ...], tail: _State) -
     # A tag inside a nested JSON string can still end the XML parameter.
     finish = _lit(close, tail)
     start = _value(schema, _trim(finish), "xml")
-    if speech._schema_types(schema) <= {"boolean", "integer", "number", "null"}:
+    if schema_types(schema) <= {"boolean", "integer", "number", "null"}:
         return _trim(start)
     leaving = finish.edges[ord("<")]
 
@@ -297,7 +307,7 @@ def _overrides(base: _State | None, paths: list[tuple[bytes, _State]]) -> _State
             edges[c] = _overrides(edges.get(c), group)
         return edges
 
-    return _State(build) if paths else base or _State(dict)
+    return _State(build, base is not None and base.outside) if paths else base or _State(dict)
 
 
 def _escape(end: _State) -> _State:
@@ -488,7 +498,7 @@ def _gemma_keys(names: dict[str, _State], other: _State | None) -> _State:
     return _State(lambda: {c: nxt for c, nxt in key.edges.items() if c not in b",}"})
 
 
-def _xml(spec: speech._XmlSpec, tools: dict[str, dict], end: _State) -> _State:
+def _xml(spec: Tags, tools: dict[str, dict], end: _State) -> _State:
     def tag(names: dict[str, _State], extra: _State | None = None, props: dict | None = None) -> _State:
         if not spec.attr_tags:
             return _field(names, extra, spec.key_end)
@@ -499,7 +509,7 @@ def _xml(spec: speech._XmlSpec, tools: dict[str, dict], end: _State) -> _State:
         quoted = {k: _trim(_lit(">", v)) for k, v in names.items()}
         if spec.str_attr and props:
             for key, dest in names.items():
-                kinds = speech._schema_types(props[key])
+                kinds = schema_types(props[key])
                 flag = "true" if "string" in kinds and kinds <= {"string", "null"} else "false"
                 marked = _lit(f'string="{flag}"', quoted[key])
                 quoted[key] = _trim(_either(_lit(">", dest), marked))
@@ -517,7 +527,7 @@ def _xml(spec: speech._XmlSpec, tools: dict[str, dict], end: _State) -> _State:
             def build() -> dict[int, _State]:
                 def value(key: str, param: dict) -> _State:
                     tail = params(missing.difference((key,)))
-                    types = speech._schema_types(param)
+                    types = schema_types(param)
                     if not types or ("string" in types and types <= {"string", "null"}):
                         if "enum" in param:
                             done = _lit(spec.param_end, tail)
@@ -552,8 +562,7 @@ def _xml(spec: speech._XmlSpec, tools: dict[str, dict], end: _State) -> _State:
     return _trim(invoke)
 
 
-_XML = {"muse": speech._MUSE_SPEC, "qwen": speech._QWEN_SPEC, "glm": speech._GLM_SPEC,
-        "minimax": speech._MINIMAX_SPEC, "deepseek": speech._DEEPSEEK_SPEC}
+_XML = {"muse": MUSE, "qwen": QWEN, "glm": GLM, "minimax": MINIMAX, "deepseek": DEEPSEEK}
 
 
 def _embedded(inner: _State, done: _State, end: _State) -> _State:
@@ -616,12 +625,12 @@ def _envelope(tools: dict[str, dict], key: str, end: _State) -> _State:
 def _inkling(tools: dict[str, dict], opened: str) -> _State:
     model, invoke = b"<|message_model|>", b"<|content_invoke_tool_json|>"
     end, stop = b"<|end_message|>", b"<|content_model_end_sampling|>"
-    back = _State(lambda: idle.edges)
+    back = _State(lambda: idle.edges, outside=True)
     call = _space(_envelope(tools, "args", _space(_lit(end, back))))
-    frames = {model: _State(lambda: header.edges), end: back, stop: back}
-    text = _scan(frames)
+    frames = {model: _State(lambda: header.edges, outside=True), end: back, stop: back}
+    text = _scan(frames, outside=True)
     marks = {invoke: call, b"<|content_text|>": text, b"<|content_thinking|>": text, end: back, stop: back}
-    header = _scan(marks)
+    header = _scan(marks, outside=True)
     idle = _space(_overrides(text, list(marks.items())))
     if model.decode() in opened:
         return header.read(opened.rsplit(model.decode(), 1)[1].encode()) or idle
@@ -632,19 +641,19 @@ def _framed(style: str, tools: dict[str, dict], opened: str) -> _State:
     start, msg = b"<|start|>", b"<|message|>"
     muse = style == "muse"
     ends = (b"<|eom|>", b"<|eot|>") if muse else (b"<|end|>", b"<|return|>", b"<|call|>")
-    back = _State(lambda: idle.edges)
-    header = _State(lambda: head.edges)
+    back = _State(lambda: idle.edges, outside=True)
+    header = _State(lambda: head.edges, outside=True)
     frames = {start: header, **dict.fromkeys(ends, back)}
     if muse:
-        call = _xml(speech._MUSE_SPEC, tools, _State(lambda: text.edges))
-        text = _scan({**frames, b"<atem:function_calls>": call})
-        thought = _scan(frames)
+        call = _xml(MUSE, tools, _State(lambda: text.edges, outside=True))
+        text = _scan({**frames, b"<atem:function_calls>": call}, outside=True)
+        thought = _scan(frames, outside=True)
         idle = text
-        recipient = _overrides(_scan({msg: text, b"\n": text}), [
-            (b"self" + msg, thought), (b"self ", _scan({msg: thought, b"\n": text})),
+        recipient = _overrides(_scan({msg: text, b"\n": text}, outside=True), [
+            (b"self" + msg, thought), (b"self ", _scan({msg: thought, b"\n": text}, outside=True)),
         ])
     else:
-        text = _scan(frames)
+        text = _scan(frames, outside=True)
         idle = _space(_overrides(text, [(b"<|channel|>", header)]))
         finish = _either(_lit("<|call|>", back), _lit("<|end|>", back))
 
@@ -657,7 +666,7 @@ def _framed(style: str, tools: dict[str, dict], opened: str) -> _State:
 
         names = _either(*(_lit(name, target(schema)) for name, schema in tools.items()))
         recipient = _either(names, _lit("functions.", names))
-    head = _scan({msg: text, b"to=": recipient, b"\n": text})
+    head = _scan({msg: text, b"to=": recipient, b"\n": text}, outside=True)
     if start.decode() in opened:
         return header.read(opened.rsplit(start.decode(), 1)[1].encode()) or idle
     return idle
@@ -698,7 +707,7 @@ def _language(style: str, tools: dict[str, dict], opened: str) -> _State:
     if style == "inkling":
         return _inkling(tools, opened)
     spec = _XML.get(style)
-    back = _State(lambda: text.edges)
+    back = _State(lambda: text.edges, outside=True)
     if spec:
         mark = spec.block_start.encode()
         call = _xml(spec, tools, back)
@@ -717,12 +726,12 @@ def _language(style: str, tools: dict[str, dict], opened: str) -> _State:
         ))))
     else:
         return _free()
-    text = _scan({mark: call})
+    text = _scan({mark: call}, outside=True)
     if style == "gemma":
         return text
     begin, close = ("[THINK]", "[/THINK]") if style == "mistral" else ("<think>", "</think>")
-    thought = _scan({close.encode(): text, b"\n" + mark: call})
-    mode = speech._think_state(opened, begin, close)
+    thought = _scan({close.encode(): text, b"\n" + mark: call}, outside=True)
+    mode = think_state(opened, begin, close)
     if mode == "thought":
         return thought.edges[10] if opened.endswith(("\n", begin)) else thought
     if mode == "start":
@@ -731,7 +740,7 @@ def _language(style: str, tools: dict[str, dict], opened: str) -> _State:
 
 
 def _free() -> _State:
-    node = _State(lambda: dict.fromkeys(_BYTES, node))
+    node = _State(lambda: dict.fromkeys(_BYTES, node), outside=True)
     return node
 
 
@@ -748,22 +757,45 @@ def _tools(tools: list[dict]) -> dict[str, dict]:
 
 
 class Grammar:
-    """A cursor into a grammar shared across requests with the same vocabulary."""
+    """A place in an answer. Answers with the same tools share what was worked out before."""
 
     _last: _Index | None = None
     _roots: OrderedDict[tuple[str, str, str], _State] = OrderedDict()
 
-    def __init__(self, style: str, tools: list[dict], words: Vocabulary, opened: str = "") -> None:
-        if Grammar._last is None or Grammar._last.words is not words:
-            Grammar._last = _Index(words)
-            self._roots.clear()
-        self._index = Grammar._last
+    def __init__(self, style: str, tools: list[dict], words: Vocabulary, opened: str = "", ends: Iterable[int] = ()) -> None:
+        """`opened` are the first words of the answer, which the template has written. `ends` are
+        the tokens that end an answer. In the middle of a call they can't."""
+        self._index, self._ends = self.learn(words), frozenset(ends)
         key = style, json.dumps(tools), opened
         if key not in self._roots:
             if len(self._roots) >= 8:
                 self._roots.popitem(last=False)
             self._roots[key] = _language(style, _tools(tools), opened)
         self._state: _State | None = self._roots[key]
+
+    @classmethod
+    def learn(cls, words: Vocabulary) -> _Index:
+        """Takes a second, once for each vocabulary. Best done while the model is loaded."""
+        if cls._last is None or cls._last.words is not words:
+            cls._last = _Index(words)
+            cls._roots.clear()
+        return cls._last
+
+    @property
+    def inside(self) -> bool:
+        """Whether a call has begun and is not complete."""
+        return self._state is None or not self._state.outside
+
+    def take(self, token: int) -> bool:
+        """Goes on with this token, or stays where it is and says that it can't stand here."""
+        after = self._after(token)
+        if after is not None:
+            self._state = after
+        return after is not None
+
+    def _after(self, token: int) -> _State | None:
+        after = self._state.read(self._index.data[token]) if self._state and token < self._index.words.size else None
+        return after if after is None or after.outside or token not in self._ends else None
 
     def took(self, tokens: Sequence[int]) -> None:
         for token in tokens:
@@ -773,10 +805,16 @@ class Grammar:
     def allowed(self) -> np.ndarray | None:
         if self._state is None:
             return np.zeros(self._index.words.size, dtype=np.bool_)
-        return self._index.mask(self._state)
+        mask = self._index.mask(self._state)
+        if self._ends and self.inside:
+            mask = np.ones(self._index.words.size, dtype=np.bool_) if mask is None else mask.copy()
+            for end in self._ends:
+                mask[end] = self._after(end) is not None
+        return mask
 
     def certain(self, most: int = 32) -> list[int]:
-        return self._index.certain(self._state, most) if self._state and most > 0 else []
+        """What has to come next in any case, as the family itself would write it."""
+        return self._index.certain(self._state, most) if self._state and self.inside and most > 0 else []
 
     def after(self, tokens: Sequence[int]) -> list[np.ndarray | None]:
         saved = self._state

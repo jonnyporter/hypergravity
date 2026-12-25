@@ -487,7 +487,7 @@ async def test_without_an_agreement_nothing_moves(office: Office) -> None:
     with pytest.raises(git_merge.Busy):
         await git_merge.put_into(str(folder), "main", git(folder, "rev-parse", "main"))
     git(folder, "switch", "-q", "--detach")
-    with pytest.raises(GitProblem, match="no branch"):
+    with pytest.raises(GitProblem, match="on a branch"):
         await git_merge.put_into(str(folder), "main", git(folder, "rev-parse", "main"))
 
 

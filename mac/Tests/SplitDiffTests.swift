@@ -202,7 +202,7 @@ final class SplitDiffTests: XCTestCase {
     }
 
     func testNoteLines() {
-        let noteText = "No line break at the end of the file"
+        let noteText = "No line break at end of file"
 
         let afterRemoved = """
         @@ -1,2 +1,1 @@

@@ -21,6 +21,10 @@ def section(title: str, body: str) -> str:
     return f"{'=' * 12} {title} {'=' * 12}\n\n{body}"
 
 
+def noted(file: Path) -> str:
+    return section(file.stem, paragraphs(file.read_text(encoding="utf-8")))
+
+
 def of_packages(folder: Path, missing: list[str]) -> list[str]:
     texts = []
     for package in sorted(distributions(path=[str(folder)]), key=lambda item: item.metadata["Name"].lower()):
@@ -49,12 +53,14 @@ def main() -> None:
             paragraphs((library / "LICENSE.txt").read_text(encoding="utf-8")),
         ),
         parts.read_text(encoding="utf-8").strip(),
+        # What the helper's own code took over from others.
+        *(noted(file) for file in sorted(parts.parent.glob("*.txt")) if file != parts),
     ]
     missing: list[str] = []
     texts += of_packages(library / "site-packages", missing)
     if len(sys.argv) > 4:
         notes, engine = (Path(argument) for argument in sys.argv[4:6])
-        texts += [section(file.stem, paragraphs(file.read_text(encoding="utf-8"))) for file in sorted(notes.glob("*.txt"))]
+        texts += [noted(file) for file in sorted(notes.glob("*.txt"))]
         known = set(texts)
         texts += [text for text in of_packages(engine, missing) if text not in known]
     print("\n\n".join(texts))

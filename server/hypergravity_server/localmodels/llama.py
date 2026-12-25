@@ -18,6 +18,7 @@ import httpx
 from ..lmstudio import AnswerReader, StreamEvent
 from . import fit, thinking, words
 from .find import Found
+from .finish import finish
 from .process import (
     Child,
     ConversationTooLong,
@@ -26,18 +27,18 @@ from .process import (
     Helper,
     ProgressCallback,
     copy_file,
+    reading,
     tokens_about,
 )
 
-# Between two of these it looks whether the answer is still wanted, and says how far it is.
-_LONGEST_STEP = 512
 logger = logging.getLogger(__name__)
 
+# Between two of these it looks whether the answer is still wanted, and says how far it is.
+_LONGEST_STEP = 512
 _STATE = "cmd_child_to_router:state:"
 _GOODBYE = "cmd_router_to_child:exit\n"
-# A slow prompt can take minutes. An answer that repeats itself can go on for ever.
+# It says how far it is after each step, which takes seconds.
 SILENCE = 600.0
-LONGEST_ANSWER = 3600.0
 
 
 class _Reader(AnswerReader):
@@ -65,20 +66,9 @@ class _Reader(AnswerReader):
         return events
 
 
-def reading(kept: int, done: int, total: int, seconds: float) -> StreamEvent:
-    """How far it is with reading what is new. `kept` was read earlier."""
-    new, read = max(1, total - kept), max(0, done - kept)
-    left = seconds / read * (total - done) if read and seconds else None
-    return StreamEvent(kind="reading", figures={
-        "progress": min(1.0, read / new), "tokens": read, "total": new, "seconds_left": left,
-    })
-
-
 class LlamaEngine(Engine):
     kind = "llama"
     version = "1.2.0-1"
-    # What the helper knows is a part of its own in the file. It works without, too.
-    keeps_helper = False
 
     def __init__(
         self, program: Path, found: Found, context_length: int, *, base: Path, spare: int = 0,
@@ -103,6 +93,13 @@ class LlamaEngine(Engine):
         # Places with a conversation that nobody needs any more, and its tokens.
         self._left: dict[int, int] = {}
         self.child = self._program_for(found)
+
+    def _layout(self) -> str:
+        # A state that can't be taken back is kept together with as many words as are guessed at once.
+        return str(self.helper.ahead) if self.helper and self.found.shape.get("fixed") else ""
+
+    def _used_in_place(self) -> list[str]:
+        return [*self.found.files, *([self.helper.path] if self.helper and self.helper.path else [])]
 
     def _program_for(self, found: Found) -> Child:
         helper = self.helper.path if self.helper else ""
@@ -159,7 +156,9 @@ class LlamaEngine(Engine):
         assert self.child
         if self.helper is not None:
             # The model works without its helper too, only slower, and needs less memory.
-            logger.warning("A model does not start with its helper: %s", list(self.child.complaints)[-3:])
+            told = list(self.child.complaints)
+            why = [line for line in told if " E " in line][:3] or told[-3:]
+            logger.warning("A model does not start with its helper: %s", why)
             await self.child.end()
             self.helper = None
             self.identity = self._describe()
@@ -174,11 +173,12 @@ class LlamaEngine(Engine):
         assert self.child
 
         async def watch() -> None:
-            # The weights are mapped from the file, so for llama.cpp they are there at once. What
-            # takes the time is reading them into memory, and macOS knows how far that is.
+            # The weights are used from the file, so for llama.cpp they are there at once. What takes
+            # the time is reading them into memory, and macOS knows how far that is.
             share = 0.0
             while True:
-                share = max(share, min(0.99, self.memory_bytes() / max(1, self.found.size)))
+                await asyncio.to_thread(self.look)
+                share = max(share, min(0.99, self._from_files / max(1, self.found.size)))
                 await progress(share)
                 await asyncio.sleep(0.3)
 
@@ -192,6 +192,7 @@ class LlamaEngine(Engine):
         finally:
             watching.cancel()
         if self._client is not None:
+            await asyncio.to_thread(self.look)
             self._template = await self._read_template(self._client)
             await progress(1.0)
             return True
@@ -216,8 +217,6 @@ class LlamaEngine(Engine):
     @asynccontextmanager
     async def _within(self, seconds: float) -> AsyncIterator[None]:
         try:
-            if seconds <= 0:
-                raise TimeoutError
             async with asyncio.timeout(seconds):
                 yield
         except TimeoutError as exc:
@@ -236,13 +235,11 @@ class LlamaEngine(Engine):
         body = await self._request(conversation, messages, tools, effort) | {
             "stream": True, "temperature": temperature, "return_progress": True,
         }
-        loop = asyncio.get_running_loop()
-        end = loop.time() + LONGEST_ANSWER
         saw_words = False
         # Stop the timer while the caller handles a word.
         async with aclosing(self._reply(conversation, body)) as events:
             while True:
-                async with self._within(min(SILENCE, end - loop.time())):
+                async with self._within(SILENCE):
                     try:
                         event = await anext(events, None)
                     except EngineError:
@@ -302,20 +299,23 @@ class LlamaEngine(Engine):
     async def read_ahead(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",
-    ) -> None:
-        assert self._client
-        body = await self._request(conversation, messages, tools, effort)
+    ) -> AsyncGenerator[StreamEvent, None]:
+        body = await self._request(conversation, messages, tools, effort) | {
+            "stream": True, "max_tokens": 0, "return_progress": True,
+        }
         try:
-            async with self._within(SILENCE):
-                answer = await self._client.post("/v1/chat/completions", json=body | {"max_tokens": 0})
-            if answer.status_code == 200:
-                seen = answer.json()["timings"]
-                self._count(conversation, seen["cache_n"] + seen["prompt_n"])
-        except httpx.HTTPError:
-            await self._settle()
-        except (ValueError, KeyError, TypeError):
+            async with aclosing(self._reply(conversation, body)) as events:
+                while True:
+                    async with self._within(SILENCE):
+                        event = await anext(events, None)
+                    if event is None:
+                        return
+                    if event.kind == "reading":
+                        yield event
+        except (EngineError, RuntimeError, ValueError, TypeError, KeyError, OverflowError):
             # It was only meant to save time.
-            return
+            if not self.alive:
+                raise
 
     # --- What it holds ---
 
@@ -396,14 +396,6 @@ class LlamaEngine(Engine):
         # there is room for more than two.
         return self._next_place(coming) in self._left and (self._copies > 2 or not self._each_copy)
 
-    async def _settle(self) -> None:
-        """After a broken connection: waits a moment, to see whether the program has ended."""
-        try:
-            assert self.child
-            await asyncio.wait_for(asyncio.shield(self.child.wait()), 2.0)
-        except TimeoutError:
-            return
-
     def _refused(self, raw: bytes) -> EngineError:
         try:
             error = json.loads(raw)["error"]
@@ -426,19 +418,24 @@ class LlamaEngine(Engine):
         # It can only open files in its own folder.
         here = self.child.own / f"{secrets.token_hex(4)}.bin"
         place = await self._place_for(conversation, 0)
+        count: Any = None
         try:
-            await asyncio.to_thread(copy_file, file, here)
+            await finish(asyncio.to_thread(copy_file, file, here))
             there = await self._slot(place, "restore", here)
+            count = there.get("n_restored") if there else None
         except OSError:
-            there = None
+            return False
         finally:
             here.unlink(missing_ok=True)
-        count = there.get("n_restored") if there else None
-        if type(count) is not int or not 0 < count <= self.context_length:
-            self._held.pop(conversation, None)
-            return False
-        self._count(conversation, count)
-        return True
+            is_there = type(count) is int and 0 < count <= self.context_length
+            if not is_there:
+                # Also when it was broken off. Another conversation may still be in its place.
+                self._held.pop(conversation, None)
+                if self.alive:
+                    await finish(self._slot(place, "erase"))
+        if is_there:
+            self._count(conversation, count)
+        return is_there
 
     async def _slot(self, place: int, action: str, file: Path | None = None) -> dict[str, Any] | None:
         """What the server says about it, or nothing when it did not work."""
@@ -458,8 +455,6 @@ class LlamaEngine(Engine):
             await self._client.aclose()
         if self.child is not None:
             await self.child.end(goodbye=_GOODBYE)
-
-
 
 
 def _says_ready(line: str) -> bool:

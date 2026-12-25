@@ -24,7 +24,7 @@ from hypergravity_server import words as texts
 from hypergravity_server.engine import find_engine
 from hypergravity_server.hyg import words
 from hypergravity_server.hyg.__main__ import read
-from hypergravity_server.hyg.commands import find_session, in_folder, with_piped
+from hypergravity_server.hyg.commands import find_download, find_session, in_folder, with_piped
 from hypergravity_server.hyg.mac import HygProblem
 
 SUPPORT = Path(__file__).parent / "support"
@@ -608,7 +608,7 @@ def test_words_that_begin_like_a_command() -> None:
     assert (asked.mode, asked.text) == ("ask", "why is it slow?")
     assert read(["plan", "-m", "small", "the week"])[1].mode == "plan"
     assert read(["hello"])[1].text == "hello"
-    with pytest.raises(HygProblem, match="Was it hyg status"):
+    with pytest.raises(HygProblem, match="Did you mean hyg status"):
         read(["statsu"])
     assert read(["run", "statsu"])[1].text == "statsu"
 
@@ -631,6 +631,16 @@ def test_finds_sessions() -> None:
     assert [s["id"] for s in in_folder(sessions, Path("/w/app/src"))] == ["abcd1", "abce2"]
     assert [s["id"] for s in in_folder(sessions, Path("/w/other"))] == ["f00d3"]
     assert in_folder(sessions, Path("/elsewhere")) == []
+
+
+def test_which_download_is_meant() -> None:
+    rows = [{"id": n, "display_name": f"Model {n}", "state": state} for n, state in zip("abc", ("running", "paused", "done"), strict=True)]
+    # Only one of them can be paused, and only one can go on.
+    assert find_download(rows, "pause", "") is rows[0] and find_download(rows, "resume", "") is rows[1]
+    assert find_download(rows, "cancel", "model B") is rows[1] and find_download(rows, "pause", "model c") is None
+    with pytest.raises(HygProblem, match="Model a, Model b.*hyg downloads cancel Model a$"):
+        find_download(rows, "cancel", "")
+    assert find_download(rows[2:], "cancel", "") is None
 
 
 def test_piped_text_cannot_leave_its_fence() -> None:

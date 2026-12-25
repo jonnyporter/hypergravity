@@ -27,7 +27,8 @@ import httpx
 
 from ..config import _write_private_file
 from . import fit, words
-from .find import drive_of, read_json
+from .find import drive_of, file_size, read_json
+from .finish import finish
 from .hub import Hub, HubError, Offer, RemoteFile, Variant, refused
 from .mac import free_on_disk, is_beside
 
@@ -73,6 +74,10 @@ class _Damaged(Exception):
     pass
 
 
+class _Taken(Exception):
+    """A file has appeared where this one was to go."""
+
+
 @dataclass
 class Download:
     id: str
@@ -92,6 +97,8 @@ class Download:
     helper_of: str = ""
     # What was written here. Cancelling removes only this.
     written: list[str] = field(default_factory=list)
+    # What was there before, and has the right content.
+    checked: list[str] = field(default_factory=list)
     done: int = 0
     seen: deque[tuple[float, int]] = field(default_factory=lambda: deque(maxlen=64))
 
@@ -139,7 +146,7 @@ class Download:
 
     def as_dict(self) -> dict[str, Any]:
         names = ("id", "repo", "variant", "title", "folder", "family", "params", "quant", "state",
-                 "why", "helper_of", "written")
+                 "why", "helper_of", "written", "checked")
         return {name: getattr(self, name) for name in names} | {"files": [list(f) for f in self.files]}
 
     @classmethod
@@ -158,6 +165,8 @@ class Downloads:
         # Who hears about every change, and who gives the name of the model that has arrived.
         self.tell: Tell | None = None
         self.arrived: Callable[[Download], Awaitable[str]] | None = None
+        # Which files the other models on this Mac need.
+        self.needed: Callable[[Download], set[str]] = lambda _: set()
         self._now: Download | None = None
         self._task: asyncio.Task[None] | None = None
         self._told = 0.0
@@ -245,10 +254,8 @@ class Downloads:
 
     async def pause(self, download: Download) -> None:
         if download.state in ACTIVE:
-            await self._stop(download)
             download.state = PAUSED
-            await self._changed(download)
-            self._next()
+            await finish(self._end(download))
 
     async def resume(self, download: Download) -> None:
         if download.state in (PAUSED, FAILED):
@@ -260,14 +267,38 @@ class Downloads:
 
     async def cancel(self, download: Download) -> None:
         """Removes what was fetched, and nothing else."""
-        await self._stop(download)
         if download in self.all:
             self.all.remove(download)
-        if download.state != DONE:
-            await asyncio.to_thread(_remove, download)
-        download.state = CANCELLED
-        await self._changed(download)
-        self._next()
+        was_done, download.state = download.state == DONE, CANCELLED
+        await finish(self._end(download, remove=not was_done))
+
+    async def _end(self, download: Download, *, remove: bool = False) -> None:
+        try:
+            await self._stop(download)
+            if remove:
+                await asyncio.to_thread(self._remove, download)
+            await self._changed(download)
+        finally:
+            self._next()
+
+    def _remove(self, download: Download) -> None:
+        needed = self._needed(download)
+        for file in download.files:
+            if os.path.realpath(file.place) in needed:
+                continue
+            Path(file.place + _PART).unlink(missing_ok=True)
+            if file.place in download.written:
+                Path(file.place).unlink(missing_ok=True)
+        for folder in {Path(file.place).parent for file in download.files}:
+            with suppress(OSError):
+                for empty in (folder, folder.parent):
+                    (empty / ".DS_Store").unlink(missing_ok=True)
+                    empty.rmdir()
+
+    def _needed(self, download: Download) -> set[str]:
+        """What must stay where it is. Two sizes of a model share the part that sees, for example."""
+        coming = {f.place for other in list(self.all) if other is not download for f in other.files}
+        return {os.path.realpath(path) for path in coming | self.needed(download) if path}
 
     async def _stop(self, download: Download) -> None:
         if self._now is download and self._task is not None:
@@ -315,6 +346,8 @@ class Downloads:
                 try:
                     await self._fetch(download)
                     break
+                except _Taken:
+                    continue
                 except _Damaged:
                     why = words.WHY_DAMAGED
                 except NoRoom:
@@ -349,6 +382,7 @@ class Downloads:
 
     async def _fetch(self, download: Download) -> None:
         await asyncio.to_thread(Path(download.folder).mkdir, parents=True, exist_ok=True)
+        await self._compare(download)
         await asyncio.to_thread(_check_room, download)
         whole = 0
         for file in download.files:
@@ -356,6 +390,28 @@ class Downloads:
                 await self._fetch_file(download, file, whole)
             whole += file.size
             download.count(whole)
+
+    async def _compare(self, download: Download) -> None:
+        """A file that was there already can be another version with the same length, or a damaged
+        one. Its content is read once. When it is something else it stays as it is, and the model
+        goes into a folder of its own."""
+        for file in list(download.files):
+            if not os.path.lexists(file.place):
+                continue
+            if await asyncio.to_thread(_is_whole, file):
+                if file.place in (*download.written, *download.checked):
+                    continue
+                download.state = CHECKING
+                await self._say(download)
+                if await asyncio.to_thread(_is_right, file):
+                    download.checked.append(file.place)
+                    continue
+            needed = {os.path.realpath(file.place), *await asyncio.to_thread(self._needed, download)}
+            await asyncio.to_thread(_move_on, download, Path(file.place).parent, needed)
+            download.done = await asyncio.to_thread(_there, download)
+            return await self._compare(download)
+        download.state = RUNNING
+        self._save()
 
     async def _fetch_file(self, download: Download, file: Wanted, before: int) -> None:
         for _ in range(2):
@@ -368,7 +424,7 @@ class Downloads:
     async def _fetch_once(self, download: Download, file: Wanted, before: int) -> bool:
         """Whether the file is whole and right now. A part that is wrong is removed."""
         part = Path(file.place + _PART)
-        if _size(part) > _SLOW_TO_CHECK:
+        if file_size(part) > _SLOW_TO_CHECK:
             download.state = CHECKING
             await self._say(download)
         there = await asyncio.to_thread(_Part, part, file)
@@ -407,7 +463,7 @@ class _Part:
 
     def __init__(self, path: Path, wanted: Wanted) -> None:
         self.path, self.wanted, self.size = path, wanted, 0
-        self._begin()
+        self._sum = _sum_for(wanted)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.file: BinaryIO = open(path, "r+b" if path.exists() else "w+b")  # noqa: SIM115
         while piece := self.file.read(_PIECE):
@@ -416,18 +472,11 @@ class _Part:
         if self.size > wanted.size:
             self.begin_again()
 
-    def _begin(self) -> None:
-        # The site gives the sum of small files as git works it out.
-        kind = self.wanted.sum.partition(":")[0]
-        self._sum = hashlib.sha256() if kind == "sha256" else hashlib.sha1(usedforsecurity=False)
-        if kind != "sha256":
-            self._sum.update(b"blob %d\0" % self.wanted.size)
-
     def begin_again(self) -> None:
         self.file.seek(0)
         self.file.truncate()
         self.size = 0
-        self._begin()
+        self._sum = _sum_for(self.wanted)
 
     def add(self, piece: bytes) -> None:
         if self.size + len(piece) > self.wanted.size:
@@ -443,6 +492,8 @@ class _Part:
             return False
         os.fsync(self.file.fileno())
         self.file.close()
+        if os.path.lexists(self.wanted.place):
+            raise _Taken
         os.replace(self.path, self.wanted.place)
         return True
 
@@ -485,28 +536,72 @@ def _wanted(variant: Variant, file: RemoteFile, folder: Path) -> Wanted:
 def _place_for(variant: Variant, folder: Path) -> Path:
     """`publisher/name`, as LM Studio does it. Another one when other files with these names are
     there, for example an older version."""
-    place = folder / variant.repo
     names = [(PurePosixPath(f.path).name, f.size) for f in variant.files]
-    if any((place / name).exists() and _size(place / name) != size for name, size in names):
-        return place.with_name(f"{place.name}-{variant.revision[:7]}")
-    return place
+    return _first_free(_places(folder / variant.repo, variant.revision), names)
 
 
-def _size(path: Path) -> int:
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
+def _places(first: Path, revision: str) -> list[Path]:
+    own = f"{first.name}-{revision[:7]}"
+    return [first, first.with_name(own), *(first.with_name(f"{own}-{i}") for i in range(2, 100))]
+
+
+def _first_free(places: list[Path], files: list[tuple[str, int]]) -> Path:
+    """Where nothing with these names is, or only what may be the same."""
+    for folder in places:
+        there = [(folder / name, size) for name, size in files if os.path.lexists(folder / name)]
+        if all(file_size(path) == size for path, size in there):
+            return folder
+    raise FileExistsError(errno.EEXIST, "there is a file in each of these folders", str(places[0]))
+
+
+def _move_on(download: Download, folder: Path, needed: set[str]) -> None:
+    """The next free folder for all files that were to go into this one. What was fetched already
+    goes along, except for what another model needs where it is."""
+    files = [f for f in download.files if Path(f.place).parent == folder]
+    places = _places(folder.with_name(files[0].repo.split("/")[1]), files[0].revision)
+    later = places[places.index(folder) + 1 :] if folder in places else places
+    new = _first_free(later, [(Path(f.place).name, f.size) for f in files])
+    new.mkdir(parents=True, exist_ok=True)
+    for file in files:
+        old, place = file.place, str(new / Path(file.place).name)
+        if os.path.exists(old + _PART) and not os.path.lexists(place + _PART):
+            os.replace(old + _PART, place + _PART)
+        if old in download.written:
+            download.written.remove(old)
+            if os.path.realpath(old) not in needed and not os.path.lexists(place):
+                os.replace(old, place)
+                download.written.append(place)
+        download.files[download.files.index(file)] = file._replace(place=place)
+    if download.folder == str(folder):
+        download.folder = str(new)
 
 
 def _is_whole(file: Wanted) -> bool:
-    return _size(Path(file.place)) == file.size and Path(file.place).exists()
+    return file_size(Path(file.place)) == file.size and Path(file.place).exists()
+
+
+def _is_right(file: Wanted) -> bool:
+    """Whether the file that is there has the content of the one on the site."""
+    total = _sum_for(file)
+    with open(file.place, "rb") as there:
+        while piece := there.read(_PIECE):
+            total.update(piece)
+    return total.hexdigest() == file.sum.partition(":")[2]
+
+
+def _sum_for(file: Wanted) -> hashlib._Hash:
+    """The site gives the sum of small files as git works it out."""
+    if file.sum.startswith("sha256:"):
+        return hashlib.sha256()
+    total = hashlib.sha1(usedforsecurity=False)
+    total.update(b"blob %d\0" % file.size)
+    return total
 
 
 def _there(download: Download) -> int:
     """Bytes that need not be fetched any more."""
     return sum(
-        f.size if _is_whole(f) else min(f.size, _size(Path(f.place + _PART))) for f in download.files
+        f.size if _is_whole(f) else min(f.size, file_size(Path(f.place + _PART))) for f in download.files
     )
 
 
@@ -536,15 +631,3 @@ def _reason(exc: OSError, download: Download) -> str:
     if exc.errno in (errno.ENOSPC, errno.EDQUOT):
         return words.WHY_NO_ROOM
     return words.WHY_NOT_WRITABLE
-
-
-def _remove(download: Download) -> None:
-    for file in download.files:
-        Path(file.place + _PART).unlink(missing_ok=True)
-        if file.place in download.written:
-            Path(file.place).unlink(missing_ok=True)
-    for folder in {Path(file.place).parent for file in download.files}:
-        with suppress(OSError):
-            for empty in (folder, folder.parent):
-                (empty / ".DS_Store").unlink(missing_ok=True)
-                empty.rmdir()

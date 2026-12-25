@@ -86,3 +86,27 @@ def test_the_quick_layers_say_the_same() -> None:
         kept.append([a for layer in cache for a in layer.state])
     assert max(float(mx.abs(a - b).max() / mx.abs(a).max()) for a, b in zip(*kept, strict=True)) < 1e-4
     assert float(mx.abs(said[0] - said[1]).max()) < 1e-3
+
+
+@pytest.mark.parametrize("kinds", [["full_attention", "sliding_attention"] * 3, ["sliding_attention", "full_attention"] * 3])
+def test_reading_looks_only_from_the_last_token_in_the_last_layer(kinds: list[str]) -> None:
+    from mlx.utils import tree_map
+    from mlx_vlm.models.muse_glimmer import Model, ModelConfig
+
+    mx.random.seed(4)
+    settings = {**TINY, "text_config": {**TINY["text_config"], "layer_types": kinds}}
+    network = Model(ModelConfig.from_dict(settings)).language_model
+    network.update(tree_map(lambda a: mx.random.normal(a.shape) * (0.3 if a.ndim > 1 else 0.05), network.parameters()))
+    Watch(network.model.layers)
+    network.model = quick = muse.QuickMuse(network.model)
+    said, kept = [], []
+    for quick.last_only in (False, True):
+        cache, tokens, out, at = network.make_cache(), words(90), [], 0
+        # Past the end of the window in the second piece, and one token alone.
+        for size in (50, 39, 1):
+            out.append(network(mx.array([tokens[at : at + size]]), cache=cache, logits_to_keep=1).logits[0])
+            at += size
+        said.append(mx.concatenate(out))
+        kept.append([a for layer in cache for a in layer.state])
+    assert all(mx.array_equal(a, b) for a, b in zip(*kept, strict=True))
+    assert float(mx.abs(said[0] - said[1]).max()) < 1e-3

@@ -177,22 +177,43 @@ ENGINE_SILENT = "The model didn’t respond and was unloaded. The next message w
 LOAD_CANCELLED = "Loading was stopped"
 
 
-# The conversation is longer than what the model keeps in mind.
-def conversation_too_long(used: int, length: int) -> str:
-    return (
-        f"This conversation reached {thousands(used)}, and conversation length is set to {thousands(length)}. "
-        "Choose a longer length, or start a new session."
+# The newest part of a conversation alone is longer than what the model has room for: the last
+# message, the files that the agent has just read, images. Older messages are left out by themselves.
+# `can_be_longer` is true when a longer length can be chosen for this model on this Mac.
+def conversation_too_long(length: int, can_be_longer: bool) -> str:
+    line = (
+        "This message and any files or images read with it don’t fit in conversation length "
+        f"{thousands(length)}"
     )
+    if can_be_longer:
+        return f"{line}. Choose a longer length, or send less."
+    return f"{line}, the maximum on this Mac. Send a shorter message, or include less."
 
 
-# The engine refused a message for a reason that has no words of its own. `reason` is technical.
+# The engine refused a message for a reason that has no words of its own, or its answer made no
+# sense. `reason` is a technical text in English, or empty. 100 characters without it.
 def model_refused(reason: str) -> str:
-    return f"The model couldn’t accept this message. {reason}".strip()
+    line = "The model couldn’t reply. Send the message again, or choose another model."
+    return _with_reason(line, "The model", reason)
 
 
-# The file of the weights can't be read. `detail` is a technical reason in English.
+def _with_reason(line: str, who: str, reason: str) -> str:
+    reason = reason.strip()
+    if not reason:
+        return line
+    end = "" if reason[-1] in ".!?" else "."
+    return f"{line} {who} reported: “{reason}{end}”"
+
+
+# The file of the weights can't be read, or the engine ends whenever it loads the model.
 def damaged(name: str) -> str:
     return f"{name} couldn’t be loaded. A file may be damaged. Download it again."
+
+
+# LM Studio was asked to load a model and failed. `reason` is what its command wrote, technical, often
+# empty. 100 characters without it.
+def not_loaded_by_lm_studio(name: str, reason: str) -> str:
+    return _with_reason(f"LM Studio couldn’t load {name}. Try again there.", "LM Studio", reason)
 
 
 # --- Moving a model to the Trash ---------------------------------------------------------------
@@ -206,10 +227,17 @@ def ask_trash(name: str, size: float, helper: float = 0) -> str:
     return f"Move {name} to the Trash? It uses {gb(size)} GB of disk space."
 
 
-# The same, when the files belong to another app.
-def ask_trash_shared(app: str, helper: float = 0) -> str:
-    question = f"Move this model to the Trash? {app} also uses it and will lose access."
-    return f"{question} Its helper model will be moved too." if helper else question
+# The same, when the files lie in the folder of another app, which loses the model too.
+def ask_trash_shared(name: str, app: str, size: float, helper: float = 0) -> str:
+    if helper:
+        return (
+            f"Move {name} and its helper model to the Trash? "
+            f"{app} will lose this model too. They use {gb(size + helper)} GB of disk space."
+        )
+    return (
+        f"Move {name} to the Trash? "
+        f"{app} will lose this model too. It uses {gb(size)} GB of disk space."
+    )
 
 
 TRASH_IN_USE = "This model is loaded. Unload it first."
@@ -246,8 +274,10 @@ def helper_along(size: float) -> str:
     return f"Includes a {gb(size)} GB helper model for faster replies"
 
 
-# Somebody asked for a helper that is there already, or that does not exist.
-HELPER_NOTHING = "No helper model to download"
+# Somebody asked for the helper of a model that has one: it is here, or a part of the model itself.
+HELPER_THERE = "This model already has a helper model"
+# We know of none that fits this model.
+HELPER_NONE = "No helper model found for this model"
 
 
 # --- Getting models ----------------------------------------------------------------------------
@@ -295,11 +325,13 @@ def no_room(needed: float, free: float) -> str:
 # Time that is left, from the speed of the last seconds.
 def time_left(seconds: float) -> str:
     minutes = round(seconds / 60)
-    if minutes >= 120:
+    if minutes < 2:
+        return "1 minute left" if seconds >= 45 else "Less than 1 minute left"
+    if minutes >= 600:
         return f"{round(minutes / 60)} hours left"
-    if minutes >= 2:
-        return f"{minutes} minutes left"
-    return "1 minute left" if seconds >= 45 else "Less than 1 minute left"
+    hours, minutes = divmod(minutes, 60)
+    counted = [f"{n} {what}{'s' if n != 1 else ''}" for n, what in ((hours, "hour"), (minutes, "minute")) if n]
+    return f"{' '.join(counted)} left"
 
 
 DOWNLOAD_WAITING = "Waiting for another download"

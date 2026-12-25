@@ -72,7 +72,7 @@ final class ModelTests: XCTestCase {
         var stopped = session("s")
         stopped.lastRun = LastRun(outcome: .stopped)
         XCTAssertEqual(stopped.mark, .unfinished)
-        XCTAssertEqual(SessionLine(stopped).plain, "field-notes, you stopped it")
+        XCTAssertEqual(SessionLine(stopped).plain, "field-notes, stopped by you")
         var done = session("d")
         done.lastRun = LastRun(outcome: .completed)
         XCTAssertEqual(done.mark, .done)

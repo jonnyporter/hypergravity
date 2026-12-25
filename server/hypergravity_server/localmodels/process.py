@@ -16,7 +16,7 @@ import shutil
 import signal
 import tempfile
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +26,7 @@ from ..conversation import estimate
 from ..lmstudio import StreamEvent
 from . import sandbox, words
 from .find import Found
+from .mac import in_memory
 
 # A socket's whole path may have 103 characters.
 _LONGEST_FOLDER = 80
@@ -45,8 +46,8 @@ class LoadCancelled(EngineError):
 class ConversationTooLong(EngineError):
     """It has more tokens than the model has room for."""
 
-    def __init__(self, used: int, length: int) -> None:
-        super().__init__(words.conversation_too_long(used, length))
+    def __init__(self, used: int, length: int, *, can_be_longer: bool = True) -> None:
+        super().__init__(words.conversation_too_long(length, can_be_longer))
         self.used, self.length = used, length
 
 
@@ -230,14 +231,14 @@ class Engine:
     kind = ""
     # A new number makes files useless that `save` has written.
     version = ""
-    # Whether a file from `save` is of use only with the same helper model.
-    keeps_helper = True
 
     def __init__(self, found: Found, context_length: int, helper: Helper | None = None) -> None:
         self.found = found
         self.context_length = context_length
         self.helper = helper
         self.child: Child | None = None
+        # How much of the files that it uses from where they are is in memory. See `look`.
+        self._from_files = 0
         # Everything that has to be the same for a file of `save` to be of use later. Noted now,
         # since the file of the model may be another one by the time something is saved.
         self.identity = self._describe()
@@ -266,14 +267,16 @@ class Engine:
     def hint(self, conversation: str, path: str, text: str) -> None:
         """The model is about to rewrite this file, so guesses about its next words can come from it."""
 
-    async def read_ahead(
+    def read_ahead(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",
-    ) -> None:
-        """Reads a conversation without answering. Stops at once when real work comes."""
+    ) -> AsyncGenerator[StreamEvent, None]:
+        """Reads a conversation without answering, and says how far it is. Closing it stops the
+        reading at once."""
+        raise NotImplementedError
 
     def _describe(self) -> str:
-        parts = [self.kind, self.version, self.helper.path if self.helper and self.keeps_helper else ""]
+        parts = [self.kind, self.version, self._layout()]
         if self.found.shape.get("by_length"):
             parts.append(str(self.context_length))
         for path in self.found.files:
@@ -283,6 +286,11 @@ class Engine:
                 continue
             parts += [path, str(stat.st_size), str(stat.st_mtime_ns)]
         return "\n".join(parts)
+
+    def _layout(self) -> str:
+        """What decides how a kept conversation looks, beside the model itself. A helper does not:
+        without what it knew, only its first guesses are worse."""
+        return ""
 
     # --- What was read already ---
 
@@ -317,9 +325,22 @@ class Engine:
         """Reads such a file back. The file stays where it is."""
         return False
 
+    def _used_in_place(self) -> list[str]:
+        """The files that are not copied into the program's own memory."""
+        return []
+
+    def look(self) -> None:
+        """Finds out how much of these files is in memory. macOS does not count it as the program's
+        own, and tells its size differently each time, depending on who has read the file."""
+        # A file that was moved away meanwhile stays in memory as long as the program uses it.
+        with suppress(OSError):
+            self._from_files = sum(in_memory(Path(file)) for file in self._used_in_place())
+
     def memory_bytes(self) -> int:
         """What the model takes now, all of it in memory. 0 when it is not running."""
-        return max(usage_of(self.child.pid)) if self.alive and self.child and self.child.pid else 0
+        if not self.alive or self.child is None or self.child.pid is None:
+            return 0
+        return own_memory(self.child.pid) + self._from_files
 
     async def stop(self) -> None:
         if self.child is not None:
@@ -330,9 +351,24 @@ class Engine:
         if self.child is not None:
             self.child.kill()
 
+    async def _settle(self) -> None:
+        """After its last word or a broken connection: waits a moment for its end, which tells the reason."""
+        if self.child is not None:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(self.child.wait()), 2.0)
+
     def why_ended(self) -> EngineError:
         out = self.child is not None and self.child.ran_out_of_memory()
         return EngineError(words.OUT_OF_MEMORY if out else words.ENGINE_STOPPED)
+
+
+def reading(kept: int, done: int, total: int, seconds: float) -> StreamEvent:
+    """How far it is with reading what is new. `kept` was read earlier."""
+    new, read = max(1, total - kept), max(0, done - kept)
+    left = seconds / read * (total - done) if read and seconds else None
+    return StreamEvent(kind="reading", figures={
+        "progress": min(1.0, read / new), "tokens": read, "total": new, "seconds_left": left,
+    })
 
 
 def tokens_about(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
@@ -352,14 +388,14 @@ class _Usage(ctypes.Structure):
     _fields_ = [("uuid", ctypes.c_uint8 * 16), ("numbers", ctypes.c_uint64 * 35)]
 
 
-_RESIDENT, _FOOTPRINT = 6, 7
+_FOOTPRINT = 7
 
 
-def usage_of(pid: int) -> tuple[int, int]:
-    """Memory that is resident, and what macOS counts as the program's own, both in bytes."""
+def own_memory(pid: int) -> int:
+    """What macOS counts as a program's own memory, in bytes. The Activity Monitor shows the same."""
     usage = _Usage()
     try:
         failed = ctypes.CDLL(None).proc_pid_rusage(pid, 4, ctypes.byref(usage))
     except (OSError, AttributeError):
-        return 0, 0
-    return (0, 0) if failed else (usage.numbers[_RESIDENT], usage.numbers[_FOOTPRINT])
+        return 0
+    return 0 if failed else int(usage.numbers[_FOOTPRINT])
