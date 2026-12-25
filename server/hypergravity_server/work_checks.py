@@ -145,6 +145,17 @@ class WorkChecker:
             checks = [check for check in chosen if check.id not in passed] or chosen
         self._begin(session, Checking(checks=checks))
 
+    async def run(self, session: SessionSummary, checks: list[ChosenCheck]) -> None:
+        """Runs them now, and waits for what they say."""
+        self.drop(session.id)
+        self._begin(session, Checking(checks=checks))
+        task = self._rounds[session.id]
+        try:
+            await asyncio.wait([task])
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+
     async def stop(self, session_id: str) -> None:
         """Because a person said so."""
         live = self._keeper.live(session_id)

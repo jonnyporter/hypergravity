@@ -108,10 +108,15 @@ class WorkSteps:
                 await self._keeper.checker.fix(session)
             case "fix_clash":
                 await self._keeper.clashes.fix(session)
+            case "land":
+                await self._keeper.lander.start(session, wanted.message)
+            case "clean_up":
+                await self._keeper.lander.clean_up(session)
             case "commit":
                 await self._commit(session, wanted.message)
             case "push":
-                await git_work.push(session.workspace_path)
+                # Work that is in main is pushed with main.
+                await git_work.push(session.workspace_path, work.main.branch if work.main else None)
                 await self._keeper.look(session.id)
             case _:
                 raise StepRefused(words.NEEDS_THE_APP)
@@ -123,12 +128,13 @@ class WorkSteps:
         if self._agent.is_running(session.id):
             await self._agent.stop(session.id)
         else:
+            await self._keeper.lander.stop(session.id)
             await self._keeper.checker.stop(session.id)
         await self._keeper.wait_for_limit(session.id, False)
 
     async def _commit(self, session: SessionSummary, message: str | None) -> None:
         """In a folder that others share, only what the session itself changed."""
-        own = None if session.copy_of else self._keeper.own_files(session.id)
+        own = None if session.is_in_copy else self._keeper.own_files(session.id)
         await git_work.commit(session.workspace_path, (message or "").strip() or session.title, only=own)
         await self._keeper.look(session.id)
 

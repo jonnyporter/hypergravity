@@ -22,12 +22,13 @@ from .engine import Engine, EngineProblem
 from .git_merge import with_marks
 from .git_work import current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
-from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks
+from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
 from .projects import Projects
 from .work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
 from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
 from .work_details import Limit, limit_of, question_of, stake_of
+from .work_landing import WorkLander
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -82,6 +83,7 @@ class Live:
     checking: Checking | None = None
     checks_were_stopped: bool = False
     checks_follow: bool = False
+    landing: WorkLanding | None = None
     told: Work | None = None
     is_telling: bool = False
 
@@ -104,6 +106,7 @@ class WorkKeeper:
         self._watch_later: asyncio.Task[None] | None = None
         self.checker = WorkChecker(agent, engine, projects, self)
         self.clashes = WorkClashes(agent, engine, self)
+        self.lander = WorkLander(agent, projects, self)
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -118,12 +121,13 @@ class WorkKeeper:
         asks, line, may_always = next(
             (entry for entry in live.asking.values() if self._is_open(entry[0])), (None, "", False)
         )
+        project = self._chosen.of(record.project if record is not None and record.project else "")
         now = Now(
             has_engine=self._engine.is_there, is_looking=live.is_looking, detail=live.detail,
             step=next((step for step, _ in reversed(live.steps.values())), None),
             asks=asks, asks_line=line, may_always=may_always and session.agent_mode not in ("ask", "plan"),
-            checks=self._chosen.of(record.project).checks if record is not None and record.project else [],
-            checking=live.checking, checks_were_stopped=live.checks_were_stopped,
+            checks=project.checks, checking=live.checking, checks_were_stopped=live.checks_were_stopped,
+            landing=live.landing, lands_by_request=project.lands_by == "pull_request",
             others=self.clashes.others_of(record) if record is not None else [],
             helpers=self._helpers(session) if record is not None and record.limit is not None else [],
         )  # fmt: skip
@@ -137,7 +141,7 @@ class WorkKeeper:
 
     def is_own(self, session: SessionSummary, path: str) -> bool | None:
         """Whether the session itself changed a file. `None` when nobody took notes."""
-        if session.copy_of:
+        if session.is_in_copy:
             return True
         record = self._records.get(session.id)
         if record is None or record.root is None:
@@ -173,11 +177,16 @@ class WorkKeeper:
             await self.save(session_id)
             self.tell(session_id)
 
-    async def look(self, session_id: str) -> None:
-        """Right now, for someone who has just done something with the folder."""
+    async def look(self, session_id: str) -> Facts | None:
+        """Right now, for someone who has just done something with the folder, or is about to. `None`
+        when nobody can say how it is."""
         record = self._records.get(session_id)
-        if record is not None and self._engine.is_there and _has_work(record):
-            await self._look_now(session_id)
+        if record is None or not self._engine.is_there or not _has_work(record):
+            return None
+        return await self._look_now(session_id)
+
+    def look_soon(self, session_id: str) -> None:
+        self._look_later(session_id)
 
     def is_always_allowed(self, session: SessionSummary, command: str) -> bool:
         return command in self._chosen.of(self.project_of(session)).always_allowed
@@ -255,15 +264,27 @@ class WorkKeeper:
     async def created(self, session: SessionSummary) -> None:
         """A copy belongs to the branch that it was made from."""
         project = await project_of(session.copy_of or session.workspace_path)
-        record = WorkRecord(folder=session.workspace_path, is_copy=session.copy_of is not None, project=project)
-        if session.copy_of:
+        record = WorkRecord(folder=session.workspace_path, is_copy=session.is_in_copy, project=project)
+        if session.copy_of and record.is_copy:
             record.target = await current_branch(session.copy_of)
         self._records[session.id] = record
         live = self.live(session.id)
         live.folder, live.title = record.folder, session.title
         await self.save(session.id)
 
+    async def has_no_copy(self, session_id: str, original: str) -> None:
+        """Its copy was taken away, since its work is in main. What is known about that stays."""
+        record = self._records[session_id]
+        self.live(session_id).folder = record.folder = original
+        record.is_copy, record.root, record.touched = False, record.project, []
+        if record.facts is not None:
+            record.facts = record.facts.model_copy(update={"is_own_folder": False})
+        await self.save(session_id)
+        self._watch()
+        self.tell(session_id)
+
     def forget(self, session_id: str) -> None:
+        self.lander.drop(session_id)
         self.checker.drop(session_id)
         record = self._records.pop(session_id, None)
         self._lives.pop(session_id, None)
@@ -283,7 +304,7 @@ class WorkKeeper:
             live.run.clear()
             self.checker.drop(session.id)
             # Whoever writes has read what was there.
-            record.seen, record.run_files, record.limit = True, 0, None
+            record.seen, record.run_files, record.limit, record.not_landed = True, 0, None, None
             if live.is_stale and record.facts is not None:
                 await self._look_now(session.id, limit=_MOST_WAIT)
         elif live.steps:
@@ -491,7 +512,7 @@ class WorkKeeper:
         live.is_looking = live.is_looking or record.facts is None
         self.in_background(self._look_now(session_id))
 
-    async def _look_now(self, session_id: str, limit: float = 60) -> None:
+    async def _look_now(self, session_id: str, limit: float = 60) -> Facts | None:
         live, record = self.live(session_id), self._records[session_id]
         async with self.turn(record.project or record.folder):
             began = time.monotonic()
@@ -512,7 +533,7 @@ class WorkKeeper:
             live.looked_at, live.look_took = time.monotonic(), time.monotonic() - began
             live.is_looking = False
         if self._records.get(session_id) is not record:
-            return  # It was deleted, or works elsewhere now.
+            return None  # It was deleted, or works elsewhere now.
         if facts is not None:
             before, record.facts = record.facts, facts
             record.project = answer.get("project") or record.project
@@ -524,6 +545,7 @@ class WorkKeeper:
                 if record.project:
                     self.clashes.compare_later(record.project)
         self.tell(session_id)
+        return facts
 
     @asynccontextmanager
     async def turn(self, project: str) -> AsyncIterator[None]:
@@ -628,7 +650,7 @@ class WorkKeeper:
     def live(self, session_id: str) -> Live:
         return self._lives.setdefault(session_id, Live())
 
-    def in_background(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    def in_background(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task[None]:
         async def safely() -> None:
             try:
                 await work

@@ -213,6 +213,42 @@ INTERRUPTED: Line = "Cut off when Hypergravity closed"
 WITHOUT_ANSWER: Line = "Stopped without an answer"
 
 
+# It was to be merged into main, and that did not work for a reason that is neither a clash nor a
+# check. Main was not touched. `reason` is one of the texts below, or what Git said. The button is
+# "Try again".
+def not_landed(branch: str, reason: str) -> Line:
+    return f"Not in {branch} yet: {reason}"
+
+
+# Someone has changes in the folder of main that are not committed, in the same files. All of the
+# following go into `not_landed`, and have 40 characters at most.
+def open_changes_in(files: list[str]) -> Part:
+    return f"open changes in {_files(files)}"
+
+
+# Others merged into main each time it was about to be merged, three times in a row.
+def kept_moving(branch: str) -> Part:
+    return f"{branch} kept moving"
+
+
+# Someone is in the middle of a merge or a rebase in the folder of main.
+IN_THE_MIDDLE: Part = "its folder is in a merge"
+
+
+# A new file looks as if it held keys or passwords, so nothing was committed.
+def may_hold_secrets(path: str) -> Part:
+    return f"{Path(path).name} may hold secrets"
+
+
+# The part of Hypergravity that reads Git gave no answer.
+COULD_NOT_LOOK: Part = "the folder could not be read"
+
+
+# A check was stopped, or could say nothing because files changed while it ran.
+def said_nothing(check: str) -> Part:
+    return f"{check} did not finish"
+
+
 # ------------------------------------------------------ the limit is used up
 
 
@@ -300,6 +336,38 @@ def runs_checks(check: str, others: int) -> Line:
 
 # Its checks wait, because checks of other sessions run and the Mac should stay quick.
 WAITS_FOR_CHECKS: Line = "Waits for other checks"
+
+# The person pressed "Merge into main". The next six lines say how far it is, in this order. Some
+# are only there for a moment. First: another session of the project (`title`) is merged before it.
+def waits_for(title: str) -> Line:
+    return f"Waits for {title}"
+
+
+# It commits what is not committed yet.
+def commits_files(files: int) -> Line:
+    return f"Commits {count(files, 'file')}"
+
+
+# It looks whether main has changed the same lines in the meantime.
+def compares_with(branch: str) -> Line:
+    return f"Compares it with {branch}"
+
+
+# Main has new commits. They come into the copy first, so that the checks run with them. After this
+# the checks run, with the texts for that.
+def takes_in(commits: int, branch: str) -> Line:
+    return f"Takes in {count(commits, 'new commit')} from {branch}"
+
+
+# Everything passed.
+def merges_into(branch: str) -> Line:
+    return f"Merges it into {branch}"
+
+
+# It is merged. Now each line that it added is looked for in main.
+def looks_for_every_line(branch: str) -> Line:
+    return f"Looks for every line in {branch}"
+
 
 # It writes what the person will read, not a file.
 WRITES_ANSWER: Line = "Writes its answer"
@@ -626,6 +694,16 @@ NOT_OFFERED: Sentence = "Something has changed since. Look at it again."
 
 # Someone tried a step in the terminal that has to be looked at in the app.
 NEEDS_THE_APP: Sentence = "This has to be looked at in the app."
+
+
+# The person pressed "Remove its copy". A file with keys or settings (such as .env) is only there.
+# Git ignores it, so it is not in main, and it would be gone.
+def copy_still_has(file: str) -> Sentence:
+    return f"Its copy still has {file}, which Git ignores. Move it or delete it first."
+
+
+# The same, when something was changed there at the last moment.
+COPY_STAYS: Sentence = "Its copy has changes that are not in main, so it stays."
 
 
 # A check was to be run or chosen that is not in the project any more, or never was.

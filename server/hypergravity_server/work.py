@@ -24,6 +24,7 @@ from .models import (
     WorkChanges,
     WorkChecks,
     WorkClash,
+    WorkLanding,
     WorkLimit,
     WorkMain,
     WorkState,
@@ -134,6 +135,8 @@ class WorkRecord(BaseModel):
     seen: bool = True
     facts: Facts | None = None
     limit: Limit | None = None
+    # Why it did not get into main the last time, in words.
+    not_landed: str | None = None
     others: list[OtherWork] = Field(default_factory=list)
     # Files in which the agent had to bring two changes together. Both sides must not be left in them.
     sorted_out: list[str] = Field(default_factory=list)
@@ -185,6 +188,10 @@ class Now:
     checks: list[ChosenCheck] = field(default_factory=list)
     checking: Checking | None = None
     checks_were_stopped: bool = False
+    # It is on its way into main, or waits for its turn.
+    landing: WorkLanding | None = None
+    # The project prefers pull requests to merging right away.
+    lands_by_request: bool = False
     # Other work in the same project that changes the same files.
     others: list[ClashWith] = field(default_factory=list)
     # Who could take over when a limit is used up: id, name, part that is left.
@@ -239,6 +246,8 @@ def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_befo
     if now.asks is not None:
         return _asking(record, now)
     facts = _facts(record, now)
+    if now.landing is not None:
+        return _landing(now.landing, now, facts)
     if session.is_active:
         plan = step_of_plan(session.plan_steps)
         return Work(
@@ -257,6 +266,8 @@ def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_befo
     if record.limit is not None and record.limit.goes_on:
         return _waiting_for_limit(record.limit, facts)
     if work := _lost(record, facts):
+        return work
+    if work := _not_landed(record, facts):
         return work
     if record.limit is not None:
         return _limit(record.limit, now, facts)
@@ -399,11 +410,33 @@ def _checks(facts: Facts, now: Now) -> WorkChecks:
 
 
 def _checking(run: Checking, facts: dict[str, Any]) -> Work:
+    why = "waiting" if run.is_waiting else "checking"
+    return Work(state="working", why=why, line=_what_runs(run), next=_STOP, **facts)
+
+
+def _what_runs(run: Checking) -> str:
     if run.is_waiting:
-        return Work(state="working", why="waiting", line=words.WAITS_FOR_CHECKS, next=_STOP, **facts)
+        return words.WAITS_FOR_CHECKS
     left = run.open_ones or run.checks[-1:]
-    line = words.runs_checks(left[0].name, len(left) - 1)
-    return Work(state="working", why="checking", line=line, next=_STOP, **facts)
+    return words.runs_checks(left[0].name, len(left) - 1)
+
+
+def _landing(landing: WorkLanding, now: Now, facts: dict[str, Any]) -> Work:
+    line = landing.line if now.checking is None else _what_runs(now.checking)
+    return Work(
+        state="working", why="landing" if landing.place == 1 else "waiting", line=line, next=_STOP,
+        landing=landing.model_copy(update={"line": line}), **facts,
+    )  # fmt: skip
+
+
+def _not_landed(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
+    known = record.facts
+    if record.not_landed is None or known is None or "main" not in facts or _has_arrived(known) or known.clash:
+        return None
+    return Work(
+        state="needs_you", why="not_landed", line=words.not_landed(known.target or "main", record.not_landed),
+        next=WorkStep(do="land", title=words.TRY_AGAIN), also=[_PULL_REQUEST] if known.takes_requests else [], **facts,
+    )  # fmt: skip
 
 
 def said_by(check: ChosenCheck, result: CheckResult) -> str:
@@ -553,12 +586,14 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
         land = WorkStep(do="land", title=words.merge_into(branch), note=note)
         if facts.takes_requests:
             others = [_PULL_REQUEST]
+            if now.lands_by_request:
+                others, land = [_beside(land)], WorkStep(do=_PULL_REQUEST.do, title=_PULL_REQUEST.title)
     if checks.state == "passed":
         only = facts.results[0] if len(now.checks) == 1 and len(facts.results) == 1 else None
         line = said_by(now.checks[0], only) if only else words.checks_passed(checks.passed)
         if clash is not None:
             line = words.but_clashes(line, clash.title)
-        elif land.do == "land" and not now.is_looking:
+        elif land.do != "commit" and not now.is_looking:
             line = words.and_no_clash(line)
         return Work(state="ready", why="checked", line=line, next=land, also=others, **given)
     if is_open:

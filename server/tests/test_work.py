@@ -19,6 +19,7 @@ from hypergravity_server.models import (
     ToolCallItem,
     Work,
     WorkAsks,
+    WorkLanding,
 )
 from hypergravity_server.projects import ChosenCheck
 from hypergravity_server.work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
@@ -90,6 +91,8 @@ WEB = ChosenCheck(id="w", name="types (web)", command="npx tsc", folder="web")
 CHOSEN = Now(checks=[TESTS, BUILD])
 PASSED = [result(TESTS, passed=34), result(BUILD)]
 FAILED = [result(TESTS, "failed", passed=32, failed=2, first_failure="test_a"), result(BUILD)]
+LANDS = WorkLanding(step="merge", line=words.merges_into("main"), at="2026-12-25T10:00:00Z")
+IN_LINE = WorkLanding(step="wait", line=words.waits_for("Rate limits"), place=2, at="2026-12-25T10:00:00Z")
 RATES = ClashWith(id="s2", title="Rate limits", files=["router.ts"], kind="lines")
 
 CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, str, str, list[str]]]] = [
@@ -104,6 +107,26 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
     # A clash that is found while it works is only a fact.
     ("works", session(plan_steps=PLAN, **IS_ACTIVE), record(facts=facts(clash=["a.py"])), WRITES,
      ("working", "writing", words.with_step(words.writes("importer.py"), words.step_of_plan(3, 5)), "stop", [])),
+    # On its way into main, also when a clash is known already.
+    ("is merged", session(), record(facts=facts(clash=["a.py"])), Now(landing=LANDS),
+     ("working", "landing", words.merges_into("main"), "stop", [])),
+    ("its checks run on the way", session(), record(facts=facts()), Now(checks=[TESTS], checking=Checking([TESTS]), landing=LANDS),
+     ("working", "landing", words.runs_checks("pytest", 0), "stop", [])),
+    ("waits for its turn", session(), record(facts=facts()), Now(landing=IN_LINE),
+     ("working", "waiting", words.waits_for("Rate limits"), "stop", [])),
+    ("did not get into main", session(), record(facts=facts(takes_requests=True), not_landed=words.IN_THE_MIDDLE), Now(),
+     ("needs_you", "not_landed", words.not_landed("main", words.IN_THE_MIDDLE), "land", ["pull_request"])),
+    # What stopped it then does not matter any more.
+    ("did not get in, now a clash", session(), record(facts=facts(clash=["a.py"]), not_landed=words.IN_THE_MIDDLE), Now(),
+     ("needs_you", "clash", words.main_changed_same_lines("main", ["a.py"]), "fix_clash", ["show_clash"])),
+    ("got in by hand", session(), record(facts=facts("arrived", open_files=0), not_landed=words.IN_THE_MIDDLE), Now(),
+     ("done", "in_main", words.all_in_main(40, "main"), "", [])),
+    ("the project prefers pull requests", session(), record(facts=facts(results=PASSED, takes_requests=True)),
+     Now(checks=[TESTS, BUILD], lands_by_request=True),
+     ("ready", "checked", words.and_no_clash(words.checks_passed(35)), "pull_request", ["land"])),
+    ("the project prefers them, but there is no GitHub", session(), record(facts=facts(results=PASSED, takes_requests=False)),
+     Now(checks=[TESTS, BUILD], lands_by_request=True),
+     ("ready", "checked", words.and_no_clash(words.checks_passed(35)), "land", [])),
     ("limit", session("error"), record(limit=LIMIT), OTHERS,
      ("needs_you", "limit", words.limit_and_who_is_left("Claude Code", AT, "Codex", 71), "switch", ["wait"])),
     ("limit, nobody else", session("error"), record(limit=LIMIT), Now(),
@@ -251,6 +274,9 @@ GIVEN: dict[str, list[Any]] = {
 
 SPECIAL: dict[str, dict[str, list[Any]]] = {
     "main_changed_same_lines": {"files": GIVEN["paths"]},
+    "open_changes_in": {"files": GIVEN["paths"]},
+    "not_landed": {"reason": [words.open_changes_in(["router.ts", "b"]), words.IN_THE_MIDDLE, words.said_nothing("npm test")]},
+    "copy_still_has": {"file": ["settings.local.json"]},
     "fix_clash_message": {"files": [[words.disputed_file("router.ts", "marks", "main")]], "commits": [["Limit the rate"], []]},
 }
 

@@ -33,6 +33,11 @@ class FixRequest(BaseModel):
     what: Literal["checks", "clash"]
 
 
+class LandRequest(BaseModel):
+    # For the commit, if something is open. Otherwise it is the title.
+    message: str | None = Field(default=None, max_length=20_000)
+
+
 async def as_it_is_now(session: SessionSummary, request: Request) -> SessionSummary:
     """With what is true at this moment, also when it was changed since."""
     state = request.app.state
@@ -103,6 +108,20 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     async def fix(session: Session, body: FixRequest, request: Request) -> Any:
         """Gives what is wrong to the agent, as the step of the same name does."""
         return await do_step(session, StepRequest(do=f"fix_{body.what}"), request)
+
+    @app.post("/api/sessions/{session_id}/land", dependencies=guards, response_model=Work)
+    async def land(session: Session, body: LandRequest, request: Request) -> Any:
+        """Sends it on its way into main. How far it is stands in `landing`."""
+        return await do_step(session, StepRequest(do="land", message=body.message), request)
+
+    @app.delete("/api/sessions/{session_id}/land", dependencies=guards)
+    async def do_not_land(session: Session, request: Request) -> Work | None:
+        await request.app.state.work.lander.stop(session.id)
+        return (await as_it_is_now(session, request)).work
+
+    @app.post("/api/sessions/{session_id}/clean-up", dependencies=guards, response_model=Work)
+    async def clean_up(session: Session, request: Request) -> Any:
+        return await do_step(session, StepRequest(do="clean_up"), request)
 
 
 async def _checks(session: SessionSummary, request: Request) -> CheckAnswer:

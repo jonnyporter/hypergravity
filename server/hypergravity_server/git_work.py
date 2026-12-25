@@ -263,16 +263,17 @@ async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
     return await _do(root, "rev-parse", "--short", "HEAD")
 
 
-async def push(folder: str) -> str:
-    """Never by force. Gives back where it went."""
-    state = await state_of(folder)
-    if not state.is_repo or state.branch is None:
+async def push(folder: str, branch: str | None = None) -> str:
+    """Never by force. The branch the folder is on, or another one. Gives back where it went."""
+    branch = branch or await current_branch(folder)
+    if branch is None:
         raise GitProblem("There is no branch here that could be pushed.")
-    if state.remote is None:
+    server = await _remote_of(folder, branch) or "origin"
+    remote = _plain_remote(await _ask(folder, "remote", "get-url", server))
+    if remote is None:
         raise GitProblem("This repository has no server yet. Add one with git remote add origin.")
-    server = await _remote_of(folder, state.branch) or "origin"
-    await _do(folder, "push", "--set-upstream", server, f"HEAD:refs/heads/{state.branch}", limit=300)
-    return f"{state.remote}, {state.branch}"
+    await _do(folder, "push", "--set-upstream", server, f"refs/heads/{branch}:refs/heads/{branch}", limit=300)
+    return f"{remote}, {branch}"
 
 
 async def new_branch(folder: str, name: str) -> str:
@@ -325,9 +326,33 @@ def copies_folder() -> Path:
     return get_db_path().parent / "worktrees"
 
 
+def is_somebodys(path: str) -> bool:
+    """A file with keys or settings of a person, by its name."""
+    return bool(_LOOKS_SECRET.search(path)) or ".local" in Path(path).name
+
+
+async def only_in_copy(folder: str, project: str) -> str | None:
+    """The first file with keys or settings that Git ignores, and that would be gone with the copy."""
+    root = await _do(folder, "rev-parse", "--show-toplevel")
+    told = await _do(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+
+    def look() -> str | None:
+        for path in told.split("\0"):
+            if not path or path.endswith("/") or not is_somebodys(path):
+                continue
+            try:
+                if (Path(root) / path).read_bytes() != (Path(project) / path).read_bytes():
+                    return path
+            except OSError:
+                return path
+        return None
+
+    return await asyncio.to_thread(look)
+
+
 async def make_copy(folder: str, session_id: str) -> str:
     """A second working folder of the same repository, on a branch of its own. The place inside
-    it that matches `folder` comes back."""
+    it that matches `folder` comes back. It is the same place each time for a session."""
     root = await _ask(folder, "rev-parse", "--show-toplevel")
     if root is None:
         raise GitProblem("A copy of its own needs a folder under git.")
@@ -337,9 +362,10 @@ async def make_copy(folder: str, session_id: str) -> str:
     short = session_id.replace("-", "")[:6]
     place = copies_folder() / f"{Path(root).name}-{short}"
     await asyncio.to_thread(place.parent.mkdir, mode=0o700, parents=True, exist_ok=True)
-    await _do(
-        root, "worktree", "add", "--quiet", "-b", f"{_BRANCHES}/{short}", str(place), "HEAD", limit=300
-    )
+    branch, number = f"{_BRANCHES}/{short}", 2
+    while await tip_of(root, f"refs/heads/{branch}") is not None:
+        branch, number = f"{_BRANCHES}/{short}-{number}", number + 1
+    await _do(root, "worktree", "add", "--quiet", "-b", branch, str(place), "HEAD", limit=300)
     return str((place / inside).resolve())
 
 
@@ -383,8 +409,8 @@ def is_our_copy(folder: str) -> bool:
 async def name_copy(folder: str, session_id: str, title: str) -> None:
     """Gives the branch the name of the work, as long as it still has the one it began with."""
     short = session_id.replace("-", "")[:6]
-    old = f"{_BRANCHES}/{short}"
-    if not is_our_copy(folder) or await _ask(folder, "symbolic-ref", "--short", "HEAD") != old:
+    old = await current_branch(folder)
+    if not is_our_copy(folder) or old is None or not re.fullmatch(rf"{_BRANCHES}/{short}(-\d+)?", old):
         return
     if name := branch_name(" ".join(re.sub(r"[/.]", " ", title).split()[:6])):
         if await _ask(folder, "branch", "--move", old, f"{_BRANCHES}/{name}") is None:
@@ -403,9 +429,12 @@ async def why_keep_copy(folder: str) -> str | None:
     return None if alone == "0" else "it has commits that are nowhere else"
 
 
-async def remove_copy(folder: str) -> bool:
-    """Only if nothing is lost with it. The branch stays when it has commits of its own."""
-    if not is_our_copy(folder) or not Path(folder).is_dir() or await why_keep_copy(folder):
+async def remove_copy(folder: str, *, has_landed: bool = False) -> bool:
+    """Only if nothing is lost with it. The branch stays when it has commits of its own, also when what
+    is in them was merged in another way."""
+    if not is_our_copy(folder) or not Path(folder).is_dir():
+        return False
+    if not has_landed and await why_keep_copy(folder):
         return False
     root = await _do(folder, "rev-parse", "--show-toplevel")
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")

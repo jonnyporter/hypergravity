@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from .git_run import GitProblem, ask, do, in_words, run
-from .git_work import refuse_secrets
+from .git_work import refuse_secrets, tip_of
 
 _MARK = re.compile(rb"^(?:<{7}|\|{7}|>{7}) ", re.MULTILINE)
 
@@ -164,3 +164,95 @@ async def join(folder: str, ours: str, theirs: str, message: str) -> str:
     return await do(
         folder, "commit-tree", tree, "-p", ours, "-p", theirs, *signed, "-F", "-", given=message, limit=120
     )
+
+
+class Moved(GitProblem):
+    """The branch is not where it was any more. Nothing was done."""
+
+
+class InTheWay(GitProblem):
+    """Files that would be written over, because someone has not committed them. Nothing was done."""
+
+    def __init__(self, files: list[str]) -> None:
+        super().__init__(f"There are uncommitted changes in {', '.join(files[:3])} that this would write over.")
+        self.files = files
+
+
+class Busy(GitProblem):
+    """Someone is in the middle of a merge in that folder. Nothing was done."""
+
+
+async def take_in(root: str, branch: str) -> None:
+    """The same as a merge of that branch, when there is nothing to decide."""
+    own = await ask(root, "symbolic-ref", "--short", "HEAD") or "HEAD"
+    await _move_to(root, await join(root, "HEAD", branch, f"Merge branch '{branch}' into {own}"))
+
+
+async def put_into(root: str, branch: str, tip: str) -> None:
+    """Merges the branch the folder is on into another one, which has to be at `tip` still. The
+    folder that has that one checked out gets the new files. If there is none, only the branch moves."""
+    own = await ask(root, "symbolic-ref", "--short", "HEAD")
+    if own is None:
+        raise GitProblem("This folder is on no branch, so nothing can be merged from it.")
+    into = "" if branch in ("main", "master") else f" into {branch}"
+    if await tip_of(root, branch) != tip:
+        raise Moved
+    both = await join(root, tip, "HEAD", f"Merge branch '{own}'{into}")
+    place = await _folder_on(root, branch)
+    if place is None:
+        note = f"merge {own}: Hypergravity"
+        if await ask(root, "update-ref", "-m", note, f"refs/heads/{branch}", both, tip) is None:
+            raise Moved
+        return
+    if await is_merging(place) or await _is_rebasing(place):
+        raise Busy
+    try:
+        await _move_to(place, both)
+    except GitProblem:
+        if await tip_of(root, branch) != tip:
+            raise Moved from None
+        raise
+
+
+async def _move_to(folder: str, commit: str) -> None:
+    """To a commit that has all there is, with its files. Once begun, it goes to its end."""
+    moving = asyncio.ensure_future(run(["git", "merge", "--ff-only", "--no-autostash", "--quiet", commit], folder, limit=600))
+    try:
+        code, out, err = await asyncio.shield(moving)
+    except asyncio.CancelledError:
+        await asyncio.wait([moving], timeout=20)
+        raise
+    if code != 0:
+        if files := await _open_among(folder, commit):
+            raise InTheWay(files)
+        raise GitProblem(in_words(err or out))
+
+
+async def _open_among(folder: str, commit: str) -> list[str]:
+    """Files that are open here and different in that commit."""
+    _, status, _ = await run(["git", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], folder)
+    root = await do(folder, "rev-parse", "--show-toplevel")
+    different = await do(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", commit)
+    return sorted({entry[3:] for entry in status.split("\0") if entry[3:]} & set(different.split("\0")))
+
+
+async def _folder_on(folder: str, branch: str) -> str | None:
+    """The one that has the branch checked out, also in the middle of a rebase of it."""
+    listed = await do(folder, "worktree", "list", "--porcelain", "-z")
+    for entry in listed.split("\0\0"):
+        lines = entry.strip("\0").split("\0")
+        place = lines[0].removeprefix("worktree ")
+        if not Path(place).is_dir():
+            continue  # It was deleted, and Git has not noticed.
+        if f"branch refs/heads/{branch}" in lines or ("detached" in lines and await _is_rebasing(place, branch)):
+            return place
+    return None
+
+
+async def _is_rebasing(folder: str, branch: str | None = None) -> bool:
+    for name in ("rebase-merge", "rebase-apply"):
+        place = await ask(folder, "rev-parse", "--path-format=absolute", "--git-path", name)
+        if place and Path(place).is_dir():
+            told = Path(place, "head-name")
+            return branch is None or (told.is_file() and told.read_text().strip() == f"refs/heads/{branch}")
+    return False
