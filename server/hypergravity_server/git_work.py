@@ -11,15 +11,18 @@ import json
 import os
 import re
 import shutil
-import signal
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from .agents.programs import find_program, search_path
 from .config import get_db_path
+from .git_run import GitProblem, in_words
+from .git_run import ask as _ask
+from .git_run import do as _do
+from .git_run import run as _run
 
 # Files that are nobody's business, unless the person has committed them before.
 _LOOKS_SECRET = re.compile(
@@ -32,10 +35,6 @@ _BRANCHES = "hyg"
 _LEFT_OUT = "Too large, left out: "
 _LARGEST_IN_SNAPSHOT = 20 * 1024 * 1024
 _restoring = asyncio.Lock()
-
-
-class GitProblem(RuntimeError):
-    """Something did not work, said in words for the person."""
 
 
 class PullRequest(BaseModel):
@@ -74,83 +73,6 @@ class RestoredFile(BaseModel):
 
 class Restore(BaseModel):
     files: list[RestoredFile] = Field(default_factory=list)
-
-
-async def _run(
-    argv: list[str],
-    folder: str | Path,
-    *,
-    limit: float = 30,
-    given: str | None = None,
-    env: dict[str, str] | None = None,
-) -> tuple[int, str, str]:
-    if argv[0] == "git":
-        # That setting names a program, and what is in a folder must not start one by itself.
-        argv = ["git", "-c", "core.fsmonitor=false", *argv[1:]]
-    process = await asyncio.create_subprocess_exec(
-        *argv,
-        cwd=str(folder),
-        env={
-            **os.environ,
-            # The person's own PATH, for hooks, for signing and for how git signs in.
-            "PATH": await search_path(),
-            "GIT_TERMINAL_PROMPT": "0",
-            "GH_PROMPT_DISABLED": "1",
-            "GIT_OPTIONAL_LOCKS": "0",
-            **(env or {}),
-        },
-        stdin=asyncio.subprocess.PIPE if given is not None else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-    )
-    try:
-        out, err = await asyncio.wait_for(
-            process.communicate(given.encode() if given is not None else None), limit
-        )
-    except BaseException as exc:
-        # Asked to end, git takes its lock files away. Killed, it leaves them behind.
-        for how, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
-            try:
-                os.killpg(process.pid, how)
-            except OSError:
-                pass
-            try:
-                await asyncio.wait_for(process.wait(), patience)
-                break
-            except TimeoutError:
-                continue
-        if isinstance(exc, TimeoutError):
-            raise GitProblem(f"{argv[0]} took longer than {limit:.0f} seconds.") from exc
-        raise
-    return process.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
-
-
-async def _ask(folder: str | Path, *args: str, **more: Any) -> str | None:
-    """What git answers, or `None` if it has no answer."""
-    code, out, _ = await _run(["git", *args], folder, **more)
-    return out.strip() if code == 0 else None
-
-
-async def _do(folder: str | Path, *args: str, **more: Any) -> str:
-    code, out, err = await _run(["git", *args], folder, **more)
-    if code != 0:
-        raise GitProblem(_in_words(err or out))
-    return out.strip()
-
-
-def _in_words(text: str) -> str:
-    """The lines that say what was wrong, without the hints around them."""
-    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
-    low = text.lower()
-    if "could not read username" in low or "permission denied (publickey" in low or "authentication failed" in low:
-        return "Git could not sign in to the server. Try git push once in Terminal, then it knows how."
-    if "[rejected]" in low or "non-fast-forward" in low:
-        return "Someone else has pushed to this branch meanwhile. Pull their commits first."
-    if "please tell me who you are" in low:
-        return "Git does not know your name yet. Set it in Terminal with git config --global user.name and user.email."
-    kept = [line for line in lines if not line.startswith("hint:")]
-    return " ".join(kept[-4:])[:600] or "Git did not say what was wrong."
 
 
 def _plain_remote(url: str | None) -> str | None:
@@ -199,6 +121,16 @@ async def tip_of(folder: str | Path, branch: str) -> str | None:
     return await _ask(folder, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}")
 
 
+async def takes_pull_requests(folder: str | Path) -> bool:
+    """Whether the repository is on GitHub, and there is a program that can make one."""
+    server = await _remote_of(folder, await current_branch(folder))
+    return await _is_on_github(_plain_remote(await _ask(folder, "remote", "get-url", server or "origin")))
+
+
+async def _is_on_github(remote: str | None) -> bool:
+    return (remote or "").startswith("github.com/") and bool(find_program("gh", await search_path()))
+
+
 async def _count(folder: str | Path, commits: str) -> int:
     return int(await _ask(folder, "rev-list", "--count", commits) or 0)
 
@@ -241,8 +173,7 @@ async def state_of(
     if copy_of and (there := await _ask(copy_of, "rev-parse", "--verify", "HEAD")):
         state.original_branch = await _ask(copy_of, "symbolic-ref", "--short", "HEAD")
         state.ahead_of_original = await _count(folder, f"{there}..HEAD")
-    on_github = (state.remote or "").startswith("github.com/")
-    if on_github and find_program("gh", await search_path()):
+    if await _is_on_github(state.remote):
         state.can_open_pull_request = branch is not None and branch != main
         if with_pull_request and state.can_open_pull_request:
             state.pull_request = await _pull_request(folder)
@@ -262,6 +193,20 @@ async def _pull_request(folder: str) -> PullRequest | None:
 # Committing and sending
 
 
+class NothingToCommit(GitProblem):
+    def __init__(self) -> None:
+        super().__init__("There is nothing to commit.")
+
+
+class LooksSecret(GitProblem):
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"Nothing was committed, because {path} looks as if it holds secrets. "
+            "Add it to .gitignore, or commit it yourself in Terminal."
+        )
+        self.path = path
+
+
 async def commit(folder: str, message: str, *, only: list[str] | None = None) -> str:
     """Commits everything that has changed in the folder, and gives back the short name of it.
     With `only`, just these files, as seen from the root. Everything else stays as it is."""
@@ -277,10 +222,10 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
     new += await _ask(
         folder, "diff", "--cached", "--name-only", "--diff-filter=A", "--relative", "-z", "--", "."
     ) or ""
-    _refuse_secrets(new.split("\0"))
+    refuse_secrets(new.split("\0"))
     await _do(folder, "add", "--all", "--", ".")
     if await _ask(folder, "diff", "--cached", "--quiet", "--", ".") is not None:
-        raise GitProblem("There is nothing to commit.")
+        raise NothingToCommit
     # In a part of a repository, what waits for a commit elsewhere in it stays out of this one.
     only = ["--", "."] if await _ask(folder, "rev-parse", "--show-prefix") else []
     # Hooks may run tests and formatters.
@@ -288,12 +233,9 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
     return await _do(folder, "rev-parse", "--short", "HEAD")
 
 
-def _refuse_secrets(new: list[str]) -> None:
+def refuse_secrets(new: list[str]) -> None:
     if secret := [path for path in new if _LOOKS_SECRET.search(path)]:
-        raise GitProblem(
-            f"Nothing was committed, because {secret[0]} looks as if it holds secrets. "
-            "Add it to .gitignore, or commit it yourself in Terminal."
-        )
+        raise LooksSecret(secret[0])
 
 
 async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
@@ -312,8 +254,8 @@ async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
             if entry[0] == "?" or entry[2] == "A":
                 new.append(path)
     if not changed:
-        raise GitProblem("There is nothing to commit.")
-    _refuse_secrets(new)
+        raise NothingToCommit
+    refuse_secrets(new)
     listed = "\0".join(f":(literal){path}" for path in changed)
     from_list = ("--pathspec-from-file=-", "--pathspec-file-nul")
     await _do(root, "add", "--all", *from_list, given=listed)
@@ -321,16 +263,17 @@ async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
     return await _do(root, "rev-parse", "--short", "HEAD")
 
 
-async def push(folder: str) -> str:
-    """Never by force. Gives back where it went."""
-    state = await state_of(folder)
-    if not state.is_repo or state.branch is None:
+async def push(folder: str, branch: str | None = None) -> str:
+    """Never by force. The branch the folder is on, or another one. Gives back where it went."""
+    branch = branch or await current_branch(folder)
+    if branch is None:
         raise GitProblem("There is no branch here that could be pushed.")
-    if state.remote is None:
+    server = await _remote_of(folder, branch) or "origin"
+    remote = _plain_remote(await _ask(folder, "remote", "get-url", server))
+    if remote is None:
         raise GitProblem("This repository has no server yet. Add one with git remote add origin.")
-    server = await _remote_of(folder, state.branch) or "origin"
-    await _do(folder, "push", "--set-upstream", server, f"HEAD:refs/heads/{state.branch}", limit=300)
-    return f"{state.remote}, {state.branch}"
+    await _do(folder, "push", "--set-upstream", server, f"refs/heads/{branch}:refs/heads/{branch}", limit=300)
+    return f"{remote}, {branch}"
 
 
 async def new_branch(folder: str, name: str) -> str:
@@ -359,7 +302,7 @@ async def open_pull_request(folder: str, title: str, body: str, *, draft: bool) 
     words += ["--head", state.branch or ""] + (["--draft"] if draft else [])
     code, out, err = await _run(words, folder, given=body, limit=60)
     if code != 0:
-        raise GitProblem(_in_words(err or out))
+        raise GitProblem(in_words(err or out))
     if made := await _pull_request(folder):
         return made
     url = next((w for w in out.split() if w.startswith("https://")), "")
@@ -383,9 +326,33 @@ def copies_folder() -> Path:
     return get_db_path().parent / "worktrees"
 
 
+def is_somebodys(path: str) -> bool:
+    """A file with keys or settings of a person, by its name."""
+    return bool(_LOOKS_SECRET.search(path)) or ".local" in Path(path).name
+
+
+async def only_in_copy(folder: str, project: str) -> str | None:
+    """The first file with keys or settings that Git ignores, and that would be gone with the copy."""
+    root = await _do(folder, "rev-parse", "--show-toplevel")
+    told = await _do(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+
+    def look() -> str | None:
+        for path in told.split("\0"):
+            if not path or path.endswith("/") or not is_somebodys(path):
+                continue
+            try:
+                if (Path(root) / path).read_bytes() != (Path(project) / path).read_bytes():
+                    return path
+            except OSError:
+                return path
+        return None
+
+    return await asyncio.to_thread(look)
+
+
 async def make_copy(folder: str, session_id: str) -> str:
     """A second working folder of the same repository, on a branch of its own. The place inside
-    it that matches `folder` comes back."""
+    it that matches `folder` comes back. It is the same place each time for a session."""
     root = await _ask(folder, "rev-parse", "--show-toplevel")
     if root is None:
         raise GitProblem("A copy of its own needs a folder under git.")
@@ -395,9 +362,10 @@ async def make_copy(folder: str, session_id: str) -> str:
     short = session_id.replace("-", "")[:6]
     place = copies_folder() / f"{Path(root).name}-{short}"
     await asyncio.to_thread(place.parent.mkdir, mode=0o700, parents=True, exist_ok=True)
-    await _do(
-        root, "worktree", "add", "--quiet", "-b", f"{_BRANCHES}/{short}", str(place), "HEAD", limit=300
-    )
+    branch, number = f"{_BRANCHES}/{short}", 2
+    while await tip_of(root, f"refs/heads/{branch}") is not None:
+        branch, number = f"{_BRANCHES}/{short}-{number}", number + 1
+    await _do(root, "worktree", "add", "--quiet", "-b", branch, str(place), "HEAD", limit=300)
     return str((place / inside).resolve())
 
 
@@ -431,7 +399,7 @@ async def bring_back(folder: str, original: str) -> str:
             f"There are uncommitted changes in {Path(original).name} that this would write over. "
             "Commit them first."
         )
-    raise GitProblem(_in_words(err or out))
+    raise GitProblem(in_words(err or out))
 
 
 def is_our_copy(folder: str) -> bool:
@@ -441,8 +409,8 @@ def is_our_copy(folder: str) -> bool:
 async def name_copy(folder: str, session_id: str, title: str) -> None:
     """Gives the branch the name of the work, as long as it still has the one it began with."""
     short = session_id.replace("-", "")[:6]
-    old = f"{_BRANCHES}/{short}"
-    if not is_our_copy(folder) or await _ask(folder, "symbolic-ref", "--short", "HEAD") != old:
+    old = await current_branch(folder)
+    if not is_our_copy(folder) or old is None or not re.fullmatch(rf"{_BRANCHES}/{short}(-\d+)?", old):
         return
     if name := branch_name(" ".join(re.sub(r"[/.]", " ", title).split()[:6])):
         if await _ask(folder, "branch", "--move", old, f"{_BRANCHES}/{name}") is None:
@@ -461,9 +429,12 @@ async def why_keep_copy(folder: str) -> str | None:
     return None if alone == "0" else "it has commits that are nowhere else"
 
 
-async def remove_copy(folder: str) -> bool:
-    """Only if nothing is lost with it. The branch stays when it has commits of its own."""
-    if not is_our_copy(folder) or not Path(folder).is_dir() or await why_keep_copy(folder):
+async def remove_copy(folder: str, *, has_landed: bool = False) -> bool:
+    """Only if nothing is lost with it. The branch stays when it has commits of its own, also when what
+    is in them was merged in another way."""
+    if not is_our_copy(folder) or not Path(folder).is_dir():
+        return False
+    if not has_landed and await why_keep_copy(folder):
         return False
     root = await _do(folder, "rev-parse", "--show-toplevel")
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")

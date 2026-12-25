@@ -1196,6 +1196,8 @@ class AgentRunner:
                     session_id, {"type": "error", "message": "Session not found"}
                 )
                 return
+            if self.keeper is not None:
+                session = await self.keeper.lander.made_ready(session)
 
             cleaned_images = [img for img in (images or []) if isinstance(img, str) and img]
             user_msg = ChatMessage(
@@ -1234,6 +1236,9 @@ class AgentRunner:
                 task.add_done_callback(
                     lambda t, sid=session_id, rid=run_id: self._cleanup_task(sid, rid, t)
                 )
+        except GitProblem as exc:
+            # Without a folder of its own it must not begin.
+            await self.finish_run(session_id, run_id, "error", str(exc))
         except Exception:
             await self._end_run(session_id, "error")
             async with rt.lock:

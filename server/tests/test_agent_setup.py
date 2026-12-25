@@ -220,7 +220,7 @@ def test_an_app_that_is_too_old(mac: Mac) -> None:
 def test_one_that_is_installed_while_the_helper_runs(mac: Mac) -> None:
     for id in EVERYONE:
         agent = mac.becomes(id, "missing")
-        assert agent["detail"] == words.not_installed(agent["name"])
+        assert agent["detail"] == words.not_on_this_mac(agent["name"])
         assert agent["install"]["page"].startswith("https://") and "curl" in agent["install"]["command"]
     mac.install("claude")
     mac.install("codex", app="ChatGPT")

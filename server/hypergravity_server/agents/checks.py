@@ -217,7 +217,7 @@ async def check(id: str, place: Place, env: dict[str, str]) -> AgentInfo:
 def missing(id: str, old_app: str | None) -> AgentInfo:
     """There is no copy that could be started, at most an app that is too old to have one."""
     info = AgentInfo(id=id, name=AGENT_NAMES[id], state="missing", install=INSTALL[id])
-    info.detail = words.not_installed(info.name)
+    info.detail = words.not_on_this_mac(info.name)
     if old_app:
         _too_old(info, Place("", old_app))
     return info

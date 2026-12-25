@@ -64,6 +64,8 @@ struct FactsAnswer: Encodable, Sendable {
     var clash: [String]?
     var sameFiles: [String]?
     var landed: Landed?
+    /// What the checks said about exactly this content, without their output.
+    var results: [ResultAnswer]?
 
     static let most = 2000
 
@@ -134,6 +136,8 @@ struct ClashesAnswer: Encodable, Sendable {
         var b: String
         var files: [String]
         var kind: Kind
+        /// Files that both changed as well, in other lines.
+        var sameFiles: [String]
     }
 
     var clashes: [Clash]
@@ -154,7 +158,10 @@ extension Engine {
             return FactsAnswer(isRepo: false)
         }
         let range = WorkRange(tip: question.tip, start: question.from, paths: question.files.map(Set.init))
-        return FactsAnswer(try await core.landed.facts(of: folder, target: question.target, range: range), of: folder.worktree)
+        let facts = try await core.landed.facts(of: folder, target: question.target, range: range)
+        var answer = FactsAnswer(facts, of: folder.worktree)
+        answer.results = try await core.gates.results(in: folder.worktree, for: facts.tree).map { ResultAnswer($0, withOutput: false) }
+        return answer
     }
 
     func touched(_ question: Question) async throws -> Answer {
@@ -185,11 +192,13 @@ extension Engine {
         let workspaces = folders.map { common, folders in
             Workspace(id: common, name: folders[0].name, watchedRootPath: folders[0].rootPath, commonGitDir: common, worktrees: folders)
         }
-        let found = await core.git.computeConflictRadar(workspaces: workspaces)
+        let changed = question.changed.map { paths in Set(asked.filter { paths.contains($0.value) }.keys) }
+        let found = await core.git.computeConflictRadar(workspaces: workspaces, changed: changed)
         return ClashesAnswer(clashes: found.compactMap { item in
             guard let a = asked[item.worktreeAID], let b = asked[item.worktreeBID], item.severity != .none else { return nil }
             return ClashesAnswer.Clash(
-                id: "\(a)|\(b)", a: a, b: b, files: item.paths, kind: item.severity == .mergeConflict ? .lines : .sameFile
+                id: "\(a)|\(b)", a: a, b: b, files: item.paths, kind: item.severity == .mergeConflict ? .lines : .sameFile,
+                sameFiles: item.joinablePaths
             )
         })
     }
@@ -199,7 +208,7 @@ extension Engine {
         let other = try question.needed(question.other, "something to compare with")
         let side: ClashSide = other.hasPrefix("/") ? .folder(try await core.git.folder(at: Question.existing(other)).worktree) : .commit(other)
         guard let detail = try await core.git.clashDetail(of: folder, with: side) else {
-            throw Trouble("Git could not compare the two.")
+            throw Trouble("Git could not compare the two.", .notComparable)
         }
         return ClashAnswer(places: detail.places, wholeFiles: detail.wholeFiles)
     }

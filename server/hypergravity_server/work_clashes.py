@@ -1,0 +1,224 @@
+"""Finds open work that changes the same places, and lets an agent sort it out with main.
+
+Two sessions that change the same lines hear of it long before one of them is merged. That holds
+nobody up, because whoever is merged first has no problem. The other one then has it with main, and
+only that needs a person.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel
+
+from . import git_merge, git_work, words
+from .engine import Engine, EngineProblem
+from .git_run import GitProblem
+from .models import ClashWith, SessionSummary
+from .work import OtherWork, WorkRecord
+
+if TYPE_CHECKING:
+    from .agent import AgentRunner
+    from .work_keeper import WorkKeeper
+
+logger = logging.getLogger(__name__)
+
+# Compared again after two seconds at the earliest, and after several times what it took.
+_PAUSE, _PAUSE_TIMES = 2.0, 4.0
+
+
+class ClashPlace(BaseModel):
+    """One place that both have changed, with the lines around it that they share."""
+
+    id: int
+    path: str
+    before: list[str]
+    base: list[str]
+    first: list[str]
+    second: list[str]
+    after: list[str]
+    first_start: int | None = None
+    second_start: int | None = None
+
+
+class ClashPlaces(BaseModel):
+    """`first` is always the session that was asked about."""
+
+    places: list[ClashPlace]
+    # Files that have no lines, or that one of the two deleted.
+    whole_files: list[str]
+
+
+@dataclass
+class _Compared:
+    """The open work of one project, as it was the last time."""
+
+    states: dict[str, str] = field(default_factory=dict)
+    # What was found between two folders: files with the same lines, and files in which only other lines were changed.
+    found: dict[frozenset[str], tuple[list[str], list[str]]] = field(default_factory=dict)
+    at: float = float("-inf")
+    took: float = 0.0
+    later: asyncio.Task[None] | None = None
+
+
+class WorkClashes:
+    def __init__(self, agent: AgentRunner, engine: Engine, keeper: WorkKeeper) -> None:
+        self._agent = agent
+        self._engine = engine
+        self._keeper = keeper
+        self._projects: dict[str, _Compared] = {}
+
+    # Work against other work
+
+    def others_of(self, record: WorkRecord) -> list[ClashWith]:
+        """With the names that the sessions have now."""
+        return [
+            ClashWith(id=other.id, title=self._keeper.live(other.id).title, files=other.files, kind=other.kind)
+            for other in record.others
+            if self._keeper.record_of(other.id) is not None
+        ]
+
+    def compare_later(self, project: str) -> None:
+        """Soon, but not more often than makes sense."""
+        known = self._projects.setdefault(project, _Compared())
+        if known.later is not None and not known.later.done():
+            return
+
+        async def later() -> None:
+            due = known.at + max(_PAUSE, known.took * _PAUSE_TIMES)
+            await asyncio.sleep(max(0.0, due - time.monotonic()))
+            known.later = None
+            await self._compare(project, known)
+
+        known.later = self._keeper.in_background(later())
+
+    async def _compare(self, project: str, known: _Compared) -> None:
+        records = self._keeper.records_in(project)
+        states = {_root(record): f"{record.facts.tip} {record.facts.tree}" for record in records.values() if _is_open(record) and record.facts}
+        # Two folders that are both as they were cannot say anything new.
+        changed = [root for root, state in states.items() if known.states.get(root) != state]
+        found = {pair: clash for pair, clash in known.found.items() if pair <= states.keys() and not pair & set(changed)}
+        if changed and len(states) > 1:
+            began = time.monotonic()
+            try:
+                async with self._keeper.turn(project):
+                    began = time.monotonic()
+                    answer = await self._engine.ask("clashes", paths=sorted(states), changed=changed)
+            except EngineProblem as exc:
+                # What was known stays, and the next change asks again.
+                logger.info("The work in %s was not compared: %s", project, exc)
+                return
+            finally:
+                known.at, known.took = time.monotonic(), time.monotonic() - began
+            for clash in answer["clashes"]:
+                has_lines = clash["kind"] == "lines"
+                found[frozenset((clash["a"], clash["b"]))] = (
+                    clash["files"] if has_lines else [],
+                    clash["same_files"] if has_lines else clash["files"],
+                )
+        known.states, known.found = states, found
+        await self._tell(records, known)
+
+    async def _tell(self, records: dict[str, WorkRecord], known: _Compared) -> None:
+        for id, record in records.items():
+            others = []
+            for other_id, other in records.items():
+                if other is record or not _is_open(record) or not _is_open(other):
+                    continue
+                if _root(other) == _root(record):
+                    # They work on the same files, so nothing has to be joined.
+                    assert record.facts is not None
+                    lines, same = [], record.facts.paths
+                else:
+                    lines, same = known.found.get(frozenset((_root(record), _root(other))), ([], []))
+                # In a folder that is shared, the rest belongs to somebody else.
+                lines, same = (
+                    [path for path in files if all(one.is_copy or path in one.touched for one in (record, other))]
+                    for files in (lines, same)
+                )
+                if lines or same:
+                    others.append(OtherWork(id=other_id, files=lines or same, kind="lines" if lines else "same_file"))
+            others.sort(key=lambda other: other.kind != "lines")
+            if others != record.others and self._keeper.record_of(id) is record:
+                record.others = others
+                await self._keeper.save(id)
+                self._keeper.tell(id)
+
+    # Both sides of each place
+
+    async def places(self, session: SessionSummary, other_id: str | None) -> ClashPlaces:
+        """With another session, or with the branch where the work should end up."""
+        record = self._keeper.record_of(session.id)
+        other = self._keeper.record_of(other_id) if other_id else None
+        target = record.facts.target if record is not None and record.facts is not None else None
+        with_what = target if other_id is None else _root(other) if other is not None else None
+        if record is None or with_what is None:
+            raise GitProblem(words.ENGINE_SAYS["not_comparable"])
+        try:
+            answer = await self._engine.ask("clash", path=_root(record), other=with_what)
+        except EngineProblem as exc:
+            raise GitProblem(str(exc)) from exc
+
+        def is_theirs(path: str) -> bool:
+            return all(one is None or one.is_copy or path in one.touched for one in (record, other))
+
+        return ClashPlaces(
+            places=[ClashPlace(**place) for place in answer["places"] if is_theirs(place["path"])],
+            whole_files=[path for path in answer["whole_files"] if is_theirs(path)],
+        )
+
+    # Letting the agent sort it out
+
+    async def fix(self, session: SessionSummary) -> None:
+        """Takes main in, so that the agent sees both sides in its files, and tells it what main
+        wanted there. One round, and the checks run after it."""
+        record = self._keeper.record_of(session.id)
+        if record is None or record.facts is None or record.facts.target is None:
+            raise GitProblem(words.NOT_OFFERED)
+        root, branch = _root(record), record.facts.target
+        if not await git_merge.is_merging(root):
+            try:
+                await git_work.commit(root, session.title, only=None if record.is_copy else record.touched)
+            except git_work.NothingToCommit:
+                pass
+        disputed = await git_merge.begin_merge(root, branch)
+        if not disputed:
+            left = await git_merge.with_marks(root, record.sorted_out)
+            disputed = [git_merge.Disputed(path, "marks") for path in left]
+        if not disputed:
+            # Someone has done it by hand, or main has changed again.
+            await self._keeper.look(session.id)
+            return
+        paths = [file.path for file in disputed]
+        record.sorted_out = sorted({*record.sorted_out, *paths})
+        await self._keeper.save(session.id)
+        self._keeper.live(session.id).checks_follow = True
+        message = words.fix_clash_message(
+            branch, [words.disputed_file(file.path, file.how, branch) for file in disputed],
+            await git_merge.titles_of(root, branch, paths),
+        )  # fmt: skip
+        await self._agent.handle_user_message(session.id, message)
+
+    async def conclude(self, session_id: str) -> None:
+        """After a run in which an agent was to sort something out. As long as both sides stand in a
+        file, the merge stays open and the session needs a person."""
+        record = self._keeper.record_of(session_id)
+        if record is None or not record.sorted_out:
+            return
+        try:
+            await git_merge.conclude_merge(_root(record), None if record.is_copy else record.touched)
+        except GitProblem as exc:
+            logger.warning("A merge stays open: %s", exc)
+
+
+def _root(record: WorkRecord) -> str:
+    return record.root or record.folder
+
+
+def _is_open(record: WorkRecord) -> bool:
+    facts = record.facts
+    return facts is not None and facts.is_repo and bool(facts.files) and not facts.is_in_main

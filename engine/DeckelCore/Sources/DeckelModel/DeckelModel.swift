@@ -288,6 +288,8 @@ public struct ConflictItem: Identifiable, Codable, Sendable, Hashable {
     public let paths: [String]
     public let summary: String
     public let detectedAt: Date
+    /// Files that both changed as well, and that Git can join.
+    public var joinablePaths: [String] = []
 
     public init(
         id: String,
@@ -302,9 +304,11 @@ public struct ConflictItem: Identifiable, Codable, Sendable, Hashable {
         severity: ConflictSeverity,
         paths: [String],
         summary: String,
-        detectedAt: Date = Date()
+        detectedAt: Date = Date(),
+        joinablePaths: [String] = []
     ) {
         self.id = id
+        self.joinablePaths = joinablePaths
         self.repoID = repoID
         self.repoName = repoName
         self.worktreeAID = worktreeAID
@@ -769,7 +773,9 @@ public struct GateSpec: Identifiable, Codable, Sendable, Hashable {
     public var isTrusted: Bool
 
     public var commandSummary: String {
-        ([executable] + arguments).joined(separator: " ")
+        // A command as somebody wrote it.
+        if ["/bin/zsh", "/bin/sh"].contains(executable), arguments.count == 2, arguments[0] == "-c" { return arguments[1] }
+        return ([executable] + arguments).joined(separator: " ")
     }
 
     /// Splits typed arguments at spaces. Quotes and backslashes keep spaces, as in a shell.
@@ -835,6 +841,11 @@ public enum GateStatus: String, Codable, Sendable, Hashable {
     case stale = "Stale"
 }
 
+public enum GateObstacle: String, Codable, Sendable, Hashable {
+    case noFolder = "no_folder"
+    case noProgram = "no_program"
+}
+
 public struct GateRun: Identifiable, Codable, Sendable, Hashable {
     public let id: UUID
     public let gateID: UUID
@@ -851,6 +862,12 @@ public struct GateRun: Identifiable, Codable, Sendable, Hashable {
     public var logPath: String
     public var logExcerpt: String
     public let commandSummary: String
+    /// What the tests said. Nil in runs from before this was read.
+    public var results: TestResults?
+    /// It ran in the folder itself, because no copy could be made.
+    public var ranInFolder: Bool?
+    /// Why it could not even start, for a blocked one.
+    public var obstacle: GateObstacle?
 
     public init(
         id: UUID = UUID(),

@@ -1,0 +1,92 @@
+"""Runs git, with the person's own programs around it and without ever waiting for a password."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+from pathlib import Path
+from typing import Any
+
+from .agents.programs import search_path
+
+
+class GitProblem(RuntimeError):
+    """Something did not work, said in words for the person."""
+
+
+async def run(
+    argv: list[str],
+    folder: str | Path,
+    *,
+    limit: float = 30,
+    given: str | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[int, str, str]:
+    if argv[0] == "git":
+        # That setting names a program, and what is in a folder must not start one by itself.
+        argv = ["git", "-c", "core.fsmonitor=false", *argv[1:]]
+    process = await asyncio.create_subprocess_exec(
+        *argv,
+        cwd=str(folder),
+        env={
+            **os.environ,
+            # The person's own PATH, for hooks, for signing and for how git signs in.
+            "PATH": await search_path(),
+            "GIT_TERMINAL_PROMPT": "0",
+            "GH_PROMPT_DISABLED": "1",
+            "GIT_OPTIONAL_LOCKS": "0",
+            **(env or {}),
+        },
+        stdin=asyncio.subprocess.PIPE if given is not None else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        out, err = await asyncio.wait_for(
+            process.communicate(given.encode() if given is not None else None), limit
+        )
+    except BaseException as exc:
+        # Asked to end, git takes its lock files away. Killed, it leaves them behind.
+        for how, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
+            try:
+                os.killpg(process.pid, how)
+            except OSError:
+                pass
+            try:
+                await asyncio.wait_for(process.wait(), patience)
+                break
+            except TimeoutError:
+                continue
+        if isinstance(exc, TimeoutError):
+            raise GitProblem(f"{argv[0]} took longer than {limit:.0f} seconds.") from exc
+        raise
+    return process.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+async def ask(folder: str | Path, *args: str, **more: Any) -> str | None:
+    """What git answers, or `None` if it has no answer."""
+    code, out, _ = await run(["git", *args], folder, **more)
+    return out.strip() if code == 0 else None
+
+
+async def do(folder: str | Path, *args: str, **more: Any) -> str:
+    code, out, err = await run(["git", *args], folder, **more)
+    if code != 0:
+        raise GitProblem(in_words(err or out))
+    return out.strip()
+
+
+def in_words(text: str) -> str:
+    """The lines that say what was wrong, without the hints around them."""
+    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
+    low = text.lower()
+    if "could not read username" in low or "permission denied (publickey" in low or "authentication failed" in low:
+        return "Git could not sign in to the server. Try git push once in Terminal, then it knows how."
+    if "[rejected]" in low or "non-fast-forward" in low:
+        return "Someone else has pushed to this branch meanwhile. Pull their commits first."
+    if "please tell me who you are" in low:
+        return "Git does not know your name yet. Set it in Terminal with git config --global user.name and user.email."
+    kept = [line for line in lines if not line.startswith("hint:")]
+    return " ".join(kept[-4:])[:600] or "Git did not say what was wrong."

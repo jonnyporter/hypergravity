@@ -3,15 +3,39 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from .git_api import Session
+from .git_run import GitProblem
 from .models import SessionSummary, Work
+from .work_checks import CheckList, CheckProblem, WrittenCheck
+from .work_clashes import ClashPlaces
 from .work_keeper import WorkKeeper
 from .work_steps import StepRefused, StepRequest, WorkSteps
+
+
+class CheckRequest(BaseModel):
+    # One of the list, or all that are chosen.
+    check: str | None = Field(default=None, max_length=100)
+    # Chooses these for the project, and no others, and runs them.
+    trust: list[str | WrittenCheck] | None = Field(default=None, max_length=50)
+
+
+class CheckAnswer(CheckList):
+    work: Work | None
+
+
+class FixRequest(BaseModel):
+    what: Literal["checks", "clash"]
+
+
+class LandRequest(BaseModel):
+    # For the commit, if something is open. Otherwise it is the title.
+    message: str | None = Field(default=None, max_length=20_000)
 
 
 async def as_it_is_now(session: SessionSummary, request: Request) -> SessionSummary:
@@ -46,3 +70,63 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         if problem is not None:
             return JSONResponse(status_code=409, content={"detail": problem, "work": work.model_dump()})
         return work
+
+    @app.get("/api/sessions/{session_id}/checks", dependencies=guards)
+    async def get_checks(session: Session, request: Request) -> CheckAnswer:
+        """What can be run in its project, how it stands, and what counts."""
+        return await _checks(session, request)
+
+    @app.post("/api/sessions/{session_id}/checks", dependencies=guards)
+    async def run_checks(session: Session, body: CheckRequest, request: Request) -> CheckAnswer:
+        checker = request.app.state.work.checker
+        try:
+            if body.trust is None:
+                await checker.start(session, body.check)
+            elif await checker.choose(session, body.trust) and not request.app.state.agent.is_running(session.id):
+                checker.drop(session.id)
+                await checker.start(session)
+        except CheckProblem as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return await _checks(session, request)
+
+    @app.delete("/api/sessions/{session_id}/checks", dependencies=guards)
+    async def stop_checks(session: Session, request: Request) -> CheckAnswer:
+        await request.app.state.work.checker.stop(session.id)
+        return await _checks(session, request)
+
+    @app.get("/api/sessions/{session_id}/clash", dependencies=guards)
+    async def get_clash(
+        session: Session, request: Request, other: Annotated[str | None, Query(alias="with", max_length=100)] = None
+    ) -> ClashPlaces:
+        """Both sides of every place, with another session, or with main."""
+        try:
+            return await request.app.state.work.clashes.places(session, other)
+        except GitProblem as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/fix", dependencies=guards)
+    async def fix(session: Session, body: FixRequest, request: Request) -> Any:
+        """Gives what is wrong to the agent, as the step of the same name does."""
+        return await do_step(session, StepRequest(do=f"fix_{body.what}"), request)
+
+    @app.post("/api/sessions/{session_id}/land", dependencies=guards, response_model=Work)
+    async def land(session: Session, body: LandRequest, request: Request) -> Any:
+        """Sends it on its way into main. How far it is stands in `landing`."""
+        return await do_step(session, StepRequest(do="land", message=body.message), request)
+
+    @app.delete("/api/sessions/{session_id}/land", dependencies=guards)
+    async def do_not_land(session: Session, request: Request) -> Work | None:
+        await request.app.state.work.lander.stop(session.id)
+        return (await as_it_is_now(session, request)).work
+
+    @app.post("/api/sessions/{session_id}/clean-up", dependencies=guards, response_model=Work)
+    async def clean_up(session: Session, request: Request) -> Any:
+        return await do_step(session, StepRequest(do="clean_up"), request)
+
+
+async def _checks(session: SessionSummary, request: Request) -> CheckAnswer:
+    try:
+        listed = await request.app.state.work.checker.listed(session)
+    except CheckProblem as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return CheckAnswer(**listed.model_dump(), work=(await as_it_is_now(session, request)).work)

@@ -171,7 +171,7 @@ async def test_goes_on_when_the_limit_starts_over(
     record = office.keeper._records[session.id]
     assert record.limit is not None
     record.limit.until = "2026-01-01T10:00:00Z"
-    work = await office.until(session, lambda work: work.why == "limit")
+    work = await office.until(session, lambda work: work.why == "limit" and work.next and work.next.do != "go_on")
     assert work.state == "needs_you" and work.limit is not None and not work.limit.goes_on
 
     limit.unlink()

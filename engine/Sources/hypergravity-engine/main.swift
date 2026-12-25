@@ -1,3 +1,4 @@
+import DeckelCore
 import EngineKit
 import Foundation
 
@@ -23,8 +24,17 @@ let ending = DispatchSource.makeSignalSource(signal: SIGTERM)
 ending.setEventHandler { input.finish() }
 ending.resume()
 
+/// The same for everything that this person runs, whatever TMPDIR says.
+func checkRoom() -> URL {
+    var name = [CChar](repeating: 0, count: Int(PATH_MAX))
+    let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &name, name.count)
+    let parent = length > 0 ? String(cString: name) : NSTemporaryDirectory()
+    return URL(fileURLWithPath: parent, isDirectory: true).appendingPathComponent("net.oovra.check-room", isDirectory: true)
+}
+
 do {
-    let engine = try Engine(store: store)
+    let engine = try Engine(store: store, room: checkRoom())
+    GateRunnerService.removeLeftovers()
     for await line in lines { await engine.take(line) }
     await engine.close()
 } catch {

@@ -89,6 +89,40 @@ struct FolderFactsTests {
         await #expect(throws: DeckelError.self) { try await git.clashDetail(of: folder, with: .commit("--all")) }
     }
 
+    @Test("In the middle of a merge only the own changes count, with the files that Git could not join")
+    func mergeUnderWay() async throws {
+        let setup = try Setup("""
+        agent agent-a; sub 's/TAX = 0.06/TAX = 0.07/' src/cart.py; print one > one.txt; commit 'New tax'
+        agent agent-b; sub 's/TAX = 0.06/TAX = 0.08/' src/cart.py; commit 'A third tax'
+        main; sub 's/TAX = 0.06/TAX = 0.05/' src/cart.py; print two > two.txt; sub 's/Usage/How/' docs/guide.md; commit 'Other tax'
+        at agent-a; git merge -q --no-ff --no-commit main >/dev/null || true
+        """)
+        defer { setup.fixture.cleanup() }
+        let facts = try await setup.facts()
+        let (main, tip) = (try setup.commit("main"), try setup.commit("agent-a"))
+        #expect(facts.clash == ["src/cart.py"] && facts.files.map(\.path) == ["one.txt", "src/cart.py"])
+        #expect(facts.base == main && facts.tip == tip)
+        #expect((facts.ahead, facts.behind, facts.commits, facts.openFiles) == (1, 0, 1, 1))
+        #expect(facts.arrival.state == .open)
+
+        // For others it is still what it was before the merge.
+        let git = await setup.coordinator.git
+        let folders = try await [git.folder(at: setup.path("agent-a")).worktree, git.folder(at: setup.path("agent-b")).worktree]
+        let workspace = Workspace(id: folders[0].commonDir, name: "", watchedRootPath: "", commonGitDir: folders[0].commonDir, worktrees: folders)
+        #expect(await git.computeConflictRadar(workspaces: [workspace]).map(\.paths) == [["src/cart.py"]])
+        let detail = try #require(try await git.clashDetail(of: folders[0], with: .commit("main")))
+        #expect(detail.places.first?.first == ["TAX = 0.07"] && detail.places.first?.second == ["TAX = 0.05"])
+
+        // Without the marks and told to Git, nothing is in the way. The commit then changes nothing of this.
+        try setup.run("at agent-a; print 'TAX = 0.065' > src/cart.py; git add src/cart.py")
+        let settled = try await setup.facts()
+        #expect(settled.clash == [] && settled.files.map(\.path) == ["one.txt", "src/cart.py"] && settled.openFiles == 1)
+        try setup.run("at agent-a; commit 'Take in main'")
+        let after = try await setup.facts()
+        #expect(after.tree == settled.tree && after.base == main && after.files.map(\.path) == settled.files.map(\.path) && after.openFiles == 0)
+        #expect((after.ahead, after.behind, after.commits) == (2, 0, 1))
+    }
+
     @Test("Every line arrives with a merge, and what is changed there later is no loss")
     func arrival() async throws {
         let setup = try Setup("""

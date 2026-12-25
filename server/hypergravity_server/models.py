@@ -286,6 +286,12 @@ class SessionSummary(BaseModel):
     last_run: LastRun | None = None
     work: Work | None = None
 
+    @property
+    def is_in_copy(self) -> bool:
+        """Once its work is in main, the copy can be taken away. Then it is in the original folder
+        until the next message, which gets a new one."""
+        return self.copy_of is not None and self.copy_of != self.workspace_path
+
 
 class SessionDetail(BaseModel):
     session: SessionSummary

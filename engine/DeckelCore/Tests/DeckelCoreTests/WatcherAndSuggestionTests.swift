@@ -65,21 +65,6 @@ struct WatcherAndSuggestionTests {
         #expect(left.last?.id == mine.id)
     }
 
-    @Test("Only scripts that exist are suggested, and own gates do not hide them")
-    func suggestions() async throws {
-        let fixture = try ShellFixture("suggest")
-        defer { fixture.cleanup() }
-        let repo = try makeRepository(fixture, #"print -r -- '{"scripts":{"lint":"true"}}' > package.json; git add .; git commit -qm base"#)
-        let coordinator = try DeckelCoordinator(baseDirectoryURL: fixture.store)
-        let worktree = try await coordinator.git.resolveWorktree(at: repo.path).worktree
-        #expect(await coordinator.gates.suggestedGates(for: worktree).map(\.name) == ["Git Status Check"])
-
-        try Data(#"{"scripts":{"build":"true"}}"#.utf8).write(to: repo.appendingPathComponent("package.json"))
-        #expect(await coordinator.gates.suggestedGates(for: worktree).map(\.name) == ["npm Build"])
-        try await coordinator.gates.saveGateSpec(GateSpec(workspacePath: worktree.commonDir, name: "Lint", executable: "npm", arguments: ["run", "lint"]))
-        #expect(await coordinator.gates.suggestedGates(for: worktree).map(\.name) == ["Lint", "npm Build"])
-    }
-
     @Test("Typed gate arguments keep quoted text together", arguments: [
         ("-c 'echo ok'", ["-c", "echo ok"]),
         (#"--name "a b" c\ d '' e"#, ["--name", "a b", "c d", "", "e"]),

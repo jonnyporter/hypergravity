@@ -22,7 +22,7 @@ public struct FolderFacts: Sendable {
     public var branch: String?
     /// The commit the folder is on. Nil before the first one.
     public var tip: String?
-    /// A mark for the exact content, also of what is not committed.
+    /// A mark for the exact content of the folder, also of what is not committed, whoever changed it.
     public var tree: String
     public var target: String?
     public var targetTip: String?
@@ -39,7 +39,7 @@ public struct FolderFacts: Sendable {
     public var files: [File] = []
     /// New files that a build or an installation left there in the thousands. They are in no other number.
     public var heaps = FileHeaps()
-    /// Files that Git could not join with the target. Nil when it could not be tried.
+    /// Files that Git could not join with the target, also those of a merge that is under way. Nil when it could not be tried.
     public var clash: [String]?
     /// Files that the target changed as well since the work left it. Git can join them, unless they are in `clash`.
     public var alsoChanged: [String] = []
@@ -123,37 +123,46 @@ extension LandedWorkService {
             ],
             deadline: started.addingTimeInterval(timeLimitSeconds)
         )
-        let point = try await point(of: range, in: worktree, git: git)
+        let head = try await point(of: range, in: worktree, git: git)
         let openPaths = range.paths.map(folder.openPaths.intersection) ?? folder.openPaths
-        let hasOpenFiles = range.tip == nil && !openPaths.isEmpty
-        let tree: String
-        if hasOpenFiles || point == nil {
-            tree = try await checkpointService.currentWorktreeTreeOID(worktree: worktree, objectDirectory: objects, withoutHeaps: true)
-        } else {
-            tree = try await git.data(["rev-parse", "--verify", "\(point!)^{tree}"]).firstLine
+        var hasOpenFiles = range.tip == nil && !openPaths.isEmpty
+        let committed: String? = if let head { try await git.data(["rev-parse", "--verify", "\(head)^{tree}"]).firstLine } else { nil }
+        // The mark is for all that is in the folder, also when somebody else has open files there.
+        var content = committed
+        if committed == nil || range.tip == nil && !folder.openPaths.isEmpty {
+            content = try await checkpointService.currentWorktreeTreeOID(worktree: worktree, objectDirectory: objects, withoutHeaps: true)
         }
-        var facts = FolderFacts(root: worktree.rootPath, branch: worktree.branch, tip: worktree.headOID, tree: tree)
+        guard let tree = hasOpenFiles ? content : committed ?? content, let content else { throw DeckelError.notAGitRepository(worktree.rootPath) }
+        var facts = FolderFacts(root: worktree.rootPath, branch: worktree.branch, tip: worktree.headOID, tree: content)
         if range.tip == nil, range.paths == nil { facts.heaps = folder.heaps }
         let emptyTree = try await git.line(["hash-object", "-t", "tree", "/dev/null"]) ?? "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-        guard let point else {
+        guard let head else {
             facts.files = try await files(from: emptyTree, to: tree, openPaths: openPaths, git: git).filter(range.includes)
             facts.arrival = Arrival(state: facts.files.isEmpty ? .nothing : .open, lines: facts.files.reduce(0) { $0 + ($1.added ?? 0) })
             return facts
         }
-        async let server = server(of: range, point: point, git: git)
+        async let server = server(of: range, point: head, git: git)
+        // A merge under way counts as made. Otherwise all that it brings in would look like work of this folder.
+        let isMerging = range.tip == nil && !folder.merging.isEmpty
+        var point = head
+        if isMerging {
+            let parents = ([head] + folder.merging).flatMap { ["-p", $0] }
+            point = try await git.data(["commit-tree", tree] + parents + ["-m", "merge under way"]).firstLine
+            hasOpenFiles = false
+        }
         var target = try? await Self.resolveTarget(git, workspace: workspace, requested: wanted)
         // The branch it was meant for can be gone meanwhile.
         if target == nil, wanted != nil { target = try? await Self.resolveTarget(git, workspace: workspace, requested: nil) }
         guard let target else {
-            facts.base = point
-            facts.files = try await files(from: point, to: tree, openPaths: openPaths, git: git).filter(range.includes)
+            facts.base = head
+            facts.files = try await files(from: head, to: tree, openPaths: openPaths, git: git).filter(range.includes)
             facts.arrival = Arrival(state: facts.files.isEmpty ? .nothing : .open, lines: facts.files.reduce(0) { $0 + ($1.added ?? 0) })
             (facts.remote, facts.unpushed) = try await server
             return facts
         }
         (facts.target, facts.targetTip) = (target.name, target.commit.oid)
         let sides = try await git.data(["rev-list", "--left-right", "--count", "\(target.commit.oid)...\(point)", "--"]).firstLine.split(separator: "\t")
-        if sides.count == 2 { (facts.behind, facts.ahead) = (Int(sides[0]) ?? 0, Int(sides[1]) ?? 0) }
+        if sides.count == 2 { (facts.behind, facts.ahead) = (Int(sides[0]) ?? 0, (Int(sides[1]) ?? 0) - (isMerging ? 1 : 0)) }
 
         // Where the work starts. When all of it is in the target already, only a merge or the one who asks knows.
         let fork = try await git.line(["merge-base", point, target.commit.oid])
@@ -176,7 +185,9 @@ extension LandedWorkService {
             facts.base = start
         }
         let base = facts.base ?? emptyTree
-        facts.files = try await files(from: base, to: tree, openPaths: hasOpenFiles ? openPaths : [], git: git).filter(range.includes)
+        facts.files = try await files(
+            from: base, to: tree, openPaths: hasOpenFiles || isMerging ? openPaths : [], isMerging: isMerging, git: git
+        ).filter(range.includes)
         facts.arrival.lines = facts.files.reduce(0) { $0 + ($1.added ?? 0) }
         (facts.remote, facts.unpushed) = try await server
         if base != point {
@@ -197,6 +208,9 @@ extension LandedWorkService {
             ])
             if attempt.exitCode == 0 { facts.clash = [] }
             if attempt.exitCode == 1 { facts.clash = Set(GitReader.splitNUL(attempt.stdout).dropFirst()).filter { range.paths?.contains($0) ?? true }.sorted() }
+        }
+        if isMerging, !folder.unmergedPaths.isEmpty {
+            facts.clash = Set(facts.clash ?? []).union(folder.unmergedPaths.filter { range.paths?.contains($0) ?? true }).sorted()
         }
 
         // Nothing of it can be there while the target has not changed any of these files.
@@ -250,7 +264,9 @@ extension LandedWorkService {
         return (names.contains("origin") ? "origin" : names[0], count.flatMap(Int.init) ?? 0)
     }
 
-    private func files(from base: String, to tree: String, openPaths: Set<String>, git: GitReader) async throws -> [FolderFacts.File] {
+    private func files(
+        from base: String, to tree: String, openPaths: Set<String>, isMerging: Bool = false, git: GitReader
+    ) async throws -> [FolderFacts.File] {
         let options = ["diff-tree", "-r", "-M", "-z"]
         async let raw = git.data(options + ["--raw", base, tree])
         async let stat = git.data(options + ["--numstat", base, tree])
@@ -273,6 +289,8 @@ extension LandedWorkService {
             )
         }
         // A file can be back at the text it started from, and still be open because a commit in between says otherwise.
+        // In a merge it is one that came from the other side.
+        if isMerging { return result.sorted { $0.path < $1.path } }
         let known = Set(result.flatMap { [$0.path] + ($0.oldPath.map { [$0] } ?? []) })
         result += openPaths.subtracting(known).map { FolderFacts.File(path: $0, kind: .changed, added: 0, removed: 0, isCommitted: false) }
         return result.sorted { $0.path < $1.path }

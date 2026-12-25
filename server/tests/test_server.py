@@ -3411,7 +3411,8 @@ async def test_wormhole_host_bridge_end_to_end_http_ws_and_peer_cleanup(
                         "body_b64": "",
                     }
                 )
-                after_reset = await recv_next()
+                # News about the session may still be on its way from before.
+                after_reset = (await recv_until(lambda m: m.get("kind") == "http_resp"))[-1]
                 assert after_reset["req_id"] == "req-after-reset"
                 assert after_reset["status"] == 200
 

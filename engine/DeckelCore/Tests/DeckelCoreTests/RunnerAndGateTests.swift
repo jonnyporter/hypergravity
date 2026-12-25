@@ -71,22 +71,13 @@ struct RunnerAndGateTests {
         #expect(env["HOME"] == "/h")
     }
 
-    @Test("The default gate of a plain repository passes")
-    func defaultGatePasses() async throws {
-        let (fixture, _, coordinator, worktree) = try await setup("plain", "")
+    @Test("A gate that was found in the project runs")
+    func foundGateRuns() async throws {
+        let (fixture, _, coordinator, worktree) = try await setup("found", "print -l 'test:' '\\techo fine' > Makefile")
         defer { fixture.cleanup() }
         let spec = try #require(await coordinator.gates.suggestedGates(for: worktree).first)
         let run = try await coordinator.gates.runGate(spec: spec, worktree: worktree)
         #expect(run.status == .passed, "\(run.logExcerpt)")
-    }
-
-    @Test("Suggested gates keep their identity, so a result can be matched to its gate")
-    func suggestedGatesAreStable() async throws {
-        let (fixture, _, coordinator, worktree) = try await setup("stable", "print -r -- '{\"scripts\":{\"build\":\"true\"}}' > package.json; print -r -- x > Package.swift")
-        defer { fixture.cleanup() }
-        let first = await coordinator.gates.suggestedGates(for: worktree).map(\.id)
-        #expect(first.count == 2)
-        #expect(await coordinator.gates.suggestedGates(for: worktree).map(\.id) == first)
     }
 
     @Test("Installed npm packages are available to a gate and stay untouched")

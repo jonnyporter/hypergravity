@@ -11,6 +11,8 @@ What holds for all of them:
 - A `Note` stands small next to a button. 60 characters at most.
 - A `Part` is a piece of a line. What it goes into stands in its comment.
 - A `Sentence` stands alone, with its period. 160 characters at most.
+- A `Message` goes to an agent and stands in the conversation as if the person had written it. It
+  can have several paragraphs.
 - What stands between backticks is shown as code.
 - Names of sessions, agents, branches, files and commands are put in as they are. A line that gets
   too long through them is cut at a word, with an ellipsis.
@@ -22,7 +24,7 @@ from pathlib import Path
 
 from .hyg.words import count
 
-Line = Button = Note = Part = Sentence = str
+Line = Button = Note = Part = Sentence = Message = str
 
 
 def _large(branch: str) -> str:
@@ -64,6 +66,41 @@ def changed_without_checks(files: int) -> Line:
     return f"{count(files, 'file')} changed, no checks chosen"
 
 
+# It changed files, and the project has checks that were chosen. They have not run for the files as
+# they are now, for example because something was changed by hand since. The button is "Run checks".
+def changed_not_checked(files: int) -> Line:
+    return f"{count(files, 'file')} changed, not checked yet"
+
+
+# The same, because a person stopped the checks.
+def changed_checks_stopped(files: int) -> Line:
+    return f"{count(files, 'file')} changed, checks were stopped"
+
+
+# All checks passed for exactly these files. `checks` counts the single tests where a tool says how
+# many there were, and one for each check where it does not. The button is "Merge into main" or
+# "Commit".
+def checks_passed(checks: int) -> Line:
+    return f"{count(checks, 'check')} passed"
+
+
+# The same with a single check that does not count tests. `check` is its name, usually the command,
+# such as npm run build.
+def check_passed(check: str) -> Line:
+    return f"{check} passed"
+
+
+# Added to the two lines above when Git can merge it into main as it is.
+def and_no_clash(passed: Line) -> Line:
+    return f"{passed}, no clash"
+
+
+# Added to the same two lines when another session (`title`) that is not in main yet has changed the
+# same lines. This one can be merged anyway. The other one has to deal with it then.
+def but_clashes(passed: Line, title: str) -> Line:
+    return f"{passed}. Clashes with {title}"
+
+
 # It worked right on main. Everything is committed, but the commits are not on the server (GitHub)
 # yet. The button is "Push".
 def only_on_this_mac(commits: int) -> Line:
@@ -95,6 +132,49 @@ def lines_lost(lines: int, branch: str) -> Line:
 # decision. `files` are the files with such lines, one at least.
 def main_changed_same_lines(branch: str, files: list[str]) -> Line:
     return f"{_large(branch)} changed the same lines, in {_files(files)}"
+
+
+# Checks failed. The numbers count single tests where a tool says how many there were. The buttons
+# are "Fix them" and "Show them".
+def checks_failed(failed: int, checks: int) -> Line:
+    return f"{failed} of {count(checks, 'check')} failed"
+
+
+# The same with checks that do not count tests. `check` is the name of the first one that failed,
+# usually the command. `others` is how many failed besides that one.
+def check_failed(check: str, others: int) -> Line:
+    return f"{check} and {others} more failed" if others else f"{check} failed"
+
+
+# A check ran for so long that it was ended (after 15 minutes).
+def check_took_too_long(check: str) -> Line:
+    return f"{check} took too long"
+
+
+# A check needs a program that is not on this Mac. `program` is its command, such as npm.
+def not_installed(program: str) -> Line:
+    return f"{program} is not installed"
+
+
+# A check runs in a folder below the project that is not there any more.
+def check_folder_is_gone(folder: str) -> Line:
+    return f"The folder {folder} is gone"
+
+
+# A check could not start, and nobody can say why.
+def check_did_not_start(check: str) -> Line:
+    return f"{check} could not start"
+
+
+# Only in the list of checks: a person stopped this one.
+def check_was_stopped(check: str) -> Line:
+    return f"{check} was stopped"
+
+
+# Only in the list of checks: it had to run in the folder itself, and files changed there meanwhile.
+# So its result says nothing.
+def changed_while_checking(check: str) -> Line:
+    return f"Files changed while {check} ran"
 
 
 # The person pressed Stop, and files were changed before that. `step` is a text of `step_of_plan`,
@@ -132,6 +212,42 @@ INTERRUPTED: Line = "Cut off when Hypergravity closed"
 
 # It ended without saying or changing anything.
 WITHOUT_ANSWER: Line = "Stopped without an answer"
+
+
+# It was to be merged into main, and that did not work for a reason that is neither a clash nor a
+# check. Main was not touched. `reason` is one of the texts below, or what Git said. The button is
+# "Try again".
+def not_landed(branch: str, reason: str) -> Line:
+    return f"Not in {branch} yet: {reason}"
+
+
+# Someone has changes in the folder of main that are not committed, in the same files. All of the
+# following go into `not_landed`, and have 40 characters at most.
+def open_changes_in(files: list[str]) -> Part:
+    return f"open changes in {_files(files)}"
+
+
+# Others merged into main each time it was about to be merged, three times in a row.
+def kept_moving(branch: str) -> Part:
+    return f"{branch} kept moving"
+
+
+# Someone is in the middle of a merge or a rebase in the folder of main.
+IN_THE_MIDDLE: Part = "its folder is in a merge"
+
+
+# A new file looks as if it held keys or passwords, so nothing was committed.
+def may_hold_secrets(path: str) -> Part:
+    return f"{Path(path).name} may hold secrets"
+
+
+# The part of Hypergravity that reads Git gave no answer.
+COULD_NOT_LOOK: Part = "the folder could not be read"
+
+
+# A check was stopped, or could say nothing because files changed while it ran.
+def said_nothing(check: str) -> Part:
+    return f"{check} did not finish"
 
 
 # ------------------------------------------------------ the limit is used up
@@ -211,6 +327,48 @@ DOES: dict[str, Part] = {
     "Trying": "Tries",
     "Writing": "Writes",
 }
+
+
+# The agent is done, and the checks of the project run. `check` is the name of the one that runs,
+# usually the command. `others` is how many have not ended besides it.
+def runs_checks(check: str, others: int) -> Line:
+    return f"Runs {check} and {others} more" if others else f"Runs {check}"
+
+
+# Its checks wait, because checks of other sessions run and the Mac should stay quick.
+WAITS_FOR_CHECKS: Line = "Waits for other checks"
+
+# The person pressed "Merge into main". The next six lines say how far it is, in this order. Some
+# are only there for a moment. First: another session of the project (`title`) is merged before it.
+def waits_for(title: str) -> Line:
+    return f"Waits for {title}"
+
+
+# It commits what is not committed yet.
+def commits_files(files: int) -> Line:
+    return f"Commits {count(files, 'file')}"
+
+
+# It looks whether main has changed the same lines in the meantime.
+def compares_with(branch: str) -> Line:
+    return f"Compares it with {branch}"
+
+
+# Main has new commits. They come into the copy first, so that the checks run with them. After this
+# the checks run, with the texts for that.
+def takes_in(commits: int, branch: str) -> Line:
+    return f"Takes in {count(commits, 'new commit')} from {branch}"
+
+
+# Everything passed.
+def merges_into(branch: str) -> Line:
+    return f"Merges it into {branch}"
+
+
+# It is merged. Now each line that it added is looked for in main.
+def looks_for_every_line(branch: str) -> Line:
+    return f"Looks for every line in {branch}"
+
 
 # It writes what the person will read, not a file.
 WRITES_ANSWER: Line = "Writes its answer"
@@ -430,6 +588,15 @@ PULL_REQUEST: Button = "Pull request"
 # No checks are chosen for the project. Opens the list of what was found (tests, build and so on).
 CHOOSE_CHECKS: Button = "Choose checks"
 
+# The chosen checks have not run for the files as they are now. Runs them.
+RUN_CHECKS: Button = "Run checks"
+
+# Checks failed. The agent of the session gets a message with what failed, and works on it.
+FIX_CHECKS: Button = "Fix them"
+
+# The same. Opens the list with what each check wrote.
+SHOW_CHECKS: Button = "Show them"
+
 # It worked right on main, and the commits are only on this Mac. Sends them to the server.
 PUSH: Button = "Push"
 
@@ -473,7 +640,7 @@ def other_takes_it_in(title: str) -> Note:
 
 
 # Its program is not on this Mac. The button opens the page of the maker, where one gets it.
-def not_installed(name: str) -> Sentence:
+def not_on_this_mac(name: str) -> Sentence:
     return f"{name} is not installed on this Mac."
 
 
@@ -624,10 +791,58 @@ def already_signed_in(name: str) -> Sentence:
 
 # --------------------------------------------------- what is sent to the agent
 
-# These stand in the conversation as if the person had written them.
-
 # The person pressed "Go on", "Try again" or "Use Codex", or the time to go on by itself has come.
-GO_ON_MESSAGE: Sentence = "Go on with what is still open."
+GO_ON_MESSAGE: Message = "Go on with what is still open."
+
+
+# One check that failed. Goes into `fix_checks_message`. `failed` and `of` count its tests and are 0
+# when the tool does not say. `folder` is empty for the main folder. `failure` is what the tool said
+# about the first thing that failed, three lines at most, or None.
+def failed_check(command: str, folder: str, failed: int, of: int, failure: str | None) -> Message:
+    where = f" in {folder}" if folder else ""
+    numbers = f"{failed} of {of} failed" if of else "failed"
+    return f"- `{command}`{where}: {numbers}" + (f"\n\n```\n{failure}\n```" if failure else "")
+
+
+# The person pressed "Fix them". `failures` has a text of `failed_check` for each check that failed.
+def fix_checks_message(failures: list[str]) -> Message:
+    return (
+        "These checks failed:\n\n" + "\n".join(failures) + "\n\n"
+        "Find out why and fix the cause. Do not remove, skip or weaken a test to get there. "
+        "If a test itself is wrong, say why before you change it. The checks run again when you are done."
+    )
+
+
+# A file in which both changes stand, or one that Git cannot join at all. Goes into
+# `fix_clash_message`. `how` is one of: "marks" (both sides stand in the file, between marks),
+# "deleted_here" (the agent deleted it and main changed it), "deleted_there" (the other way round)
+# or "whole" (it is not text, such as a picture, and only one of the two can stay).
+def disputed_file(path: str, how: str, branch: str) -> Message:
+    match how:
+        case "deleted_here":
+            return f"- `{path}`: you deleted it, and {branch} changed it"
+        case "deleted_there":
+            return f"- `{path}`: {branch} deleted it, and you changed it"
+        case "whole":
+            return f"- `{path}`: not text. Yours is there now, `git show MERGE_HEAD:{path}` has the other one"
+    return f"- `{path}`"
+
+
+# The person pressed "Sort it out". Main (`branch`) is being merged into the branch of the agent at
+# this moment, and it has to decide in some places. `files` has a text of `disputed_file` for each
+# file, `commits` the titles of the commits with which main changed them, and can be empty.
+def fix_clash_message(branch: str, files: list[str], commits: list[str]) -> Message:
+    listed = "\n".join(f"- {commit}" for commit in commits)
+    why = f"What {branch} did there, by its commits:\n\n{listed}\n\n" if commits else ""
+    return (
+        f"{_large(branch)} has changed the same lines as you. It is being merged into your branch right now, and you "
+        "have to decide in these files:\n\n" + "\n".join(files) + f"\n\n{why}"
+        "Where both sides stand in a file, yours is above and the other one below, between the lines that begin with "
+        "<<<<<<< and >>>>>>>. In the middle is what both came from. Find out what each side wanted, write it so that "
+        "both hold, and take all these marks out. Do not simply drop one side. If both cannot hold together, leave the "
+        "marks where they are and ask me. Do not commit and do not undo the merge, that is done when you are ready. "
+        "Then say in one sentence for each file what you did."
+    )
 
 
 # ------------------------------------------------- when a step cannot be done
@@ -638,6 +853,26 @@ NOT_OFFERED: Sentence = "Something has changed since. Look at it again."
 
 # Someone tried a step in the terminal that has to be looked at in the app.
 NEEDS_THE_APP: Sentence = "This has to be looked at in the app."
+
+
+# The person pressed "Remove its copy". A file with keys or settings (such as .env) is only there.
+# Git ignores it, so it is not in main, and it would be gone.
+def copy_still_has(file: str) -> Sentence:
+    return f"Its copy still has {file}, which Git ignores. Move it or delete it first."
+
+
+# The same, when something was changed there at the last moment.
+COPY_STAYS: Sentence = "Its copy has changes that are not in main, so it stays."
+
+
+# A check was to be run or chosen that is not in the project any more, or never was.
+NO_SUCH_CHECK: Sentence = "This check is not there any more."
+
+# Someone wants to run the checks of a project for which none are chosen.
+NO_CHECKS_CHOSEN: Sentence = "No checks are chosen for this project yet."
+
+# Someone wants to run the checks while they run.
+CHECKS_ARE_RUNNING: Sentence = "The checks are running already."
 
 
 # ------------------------------------------------------------- when Git fails us
@@ -658,3 +893,17 @@ TOOK_TOO_LONG: Sentence = "It took too long to look at the folder."
 
 # It did not say what was wrong.
 UNKNOWN_PROBLEM: Sentence = "It did not say what was wrong."
+
+# What it says itself, by the word that it has for it. Everything else that can go wrong there is a
+# mistake of ours and says so in its own words.
+ENGINE_SAYS: dict[str, Sentence] = {
+    # The folder of a session was moved or deleted.
+    "no_folder": "The folder is not there any more.",
+    "no_check": NO_SUCH_CHECK,
+    # Someone wants to take a check away that the project brings along, such as a script of npm.
+    "not_ours": "Only a check that somebody wrote can be taken away.",
+    # A check was to be written for a folder that is not part of the project.
+    "outside": "This folder is outside of the project.",
+    # Two branches or folders that Git cannot put next to each other.
+    "not_comparable": "Git could not compare the two.",
+}

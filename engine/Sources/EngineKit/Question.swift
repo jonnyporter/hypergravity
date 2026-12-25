@@ -7,6 +7,8 @@ struct Question: Decodable, Sendable {
     var `do`: String
     var path: String?
     var paths: [String]?
+    /// Those of `paths` that are different since the last time.
+    var changed: [String]?
     var target: String?
     var from: String?
     var tip: String?
@@ -19,7 +21,7 @@ struct Question: Decodable, Sendable {
     var command: String?
     /// Below the root of the repository.
     var folder: String?
-    /// Rules for `sandbox-exec`, with FOLDER for the place where a check may write.
+    /// Rules for `sandbox-exec`. In them, FOLDER is where the files of the check are, and SCRATCH a place for everything else.
     var sandbox: String?
     /// The mark of the content that a check was asked about.
     var tree: String?
@@ -33,10 +35,21 @@ struct Question: Decodable, Sendable {
     var force: Bool?
 }
 
-/// A sentence for the person.
+/// Something that a person can run into has a word for it, since the helper has the sentences. The others are mistakes of
+/// whoever asked.
 struct Trouble: LocalizedError {
+    enum Why: String, Encodable {
+        case noFolder = "no_folder"
+        case noCheck = "no_check"
+        case notOurs = "not_ours"
+        case outside
+        case notComparable = "not_comparable"
+    }
+
+    var why: Why?
     var errorDescription: String?
-    init(_ words: String) { errorDescription = words }
+
+    init(_ words: String, _ why: Why? = nil) { (errorDescription, self.why) = (words, why) }
 }
 
 extension Question {
@@ -49,7 +62,7 @@ extension Question {
     static func existing(_ path: String) throws -> String {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw Trouble("The folder is not there any more.")
+            throw Trouble("The folder is not there any more.", .noFolder)
         }
         return path
     }

@@ -43,13 +43,14 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     async def get_git(session: Session, pull_request: bool = False) -> GitState:
         return await tried(
             git_work.state_of(
-                session.workspace_path, with_pull_request=pull_request, copy_of=session.copy_of
+                session.workspace_path, with_pull_request=pull_request, copy_of=session.copy_of if session.is_in_copy else None
             )
         )
 
     @app.post("/api/sessions/{session_id}/git/commit", dependencies=guards)
-    async def commit(session: Session, body: CommitRequest) -> dict[str, str | None]:
+    async def commit(session: Session, body: CommitRequest, request: Request) -> dict[str, str | None]:
         name = await tried(git_work.commit(session.workspace_path, body.message))
+        request.app.state.work.look_soon(session.id)
         pushed: str | None = None
         if body.push:
             try:
@@ -62,14 +63,18 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         return {"commit": name, "pushed": pushed}
 
     @app.post("/api/sessions/{session_id}/git/push", dependencies=guards)
-    async def push(session: Session) -> dict[str, str]:
-        return {"pushed": await tried(git_work.push(session.workspace_path))}
+    async def push(session: Session, request: Request) -> dict[str, str]:
+        pushed = await tried(git_work.push(session.workspace_path))
+        request.app.state.work.look_soon(session.id)
+        return {"pushed": pushed}
 
     @app.post("/api/sessions/{session_id}/git/bring-back", dependencies=guards)
-    async def bring_back(session: Session) -> dict[str, str]:
-        if session.copy_of is None:
+    async def bring_back(session: Session, request: Request) -> dict[str, str]:
+        if session.copy_of is None or not session.is_in_copy:
             raise HTTPException(status_code=409, detail="This session has no copy of its own.")
-        return {"into": await tried(git_work.bring_back(session.workspace_path, session.copy_of))}
+        into = await tried(git_work.bring_back(session.workspace_path, session.copy_of))
+        request.app.state.work.look_soon(session.id)
+        return {"into": into}
 
     @app.post("/api/sessions/{session_id}/git/branch", dependencies=guards)
     async def new_branch(session: Session, body: BranchRequest) -> dict[str, str]:
@@ -98,4 +103,6 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
                 raise HTTPException(
                     status_code=409, detail=f"“{other.title}” works in the same folder right now. Stop it first."
                 )
-        return await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))
+        found = await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))
+        request.app.state.work.look_soon(session.id)
+        return found

@@ -5,10 +5,10 @@ import DeckelModel
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 public actor LocalStore {
-    public let baseDirectoryURL: URL
+    public nonisolated let baseDirectoryURL: URL
     public let databaseURL: URL
     public let vaultDirectoryURL: URL
-    public let logsDirectoryURL: URL
+    public nonisolated let logsDirectoryURL: URL
     public let quarantineDirectoryURL: URL
 
     /// Only this actor uses it. `deinit` may close it, because then nobody else has the actor any more.
@@ -463,6 +463,51 @@ public actor LocalStore {
             }
         }
         return runs
+    }
+
+    /// What the checks said about exactly this content, the newest first. Runs for a saved state are left out, since their
+    /// mark also counts files by the thousand that others only count.
+    public func listGateRuns(worktreeID: String, tree: String) throws -> [GateRun] {
+        guard let db else { throw DeckelError.databaseError("Database closed") }
+        let sql = """
+        SELECT payload FROM gate_runs WHERE worktree_id = ? AND json_extract(payload, '$.pinnedTreeOID') = ?
+        AND json_extract(payload, '$.checkpointID') IS NULL ORDER BY started_at DESC;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw DeckelError.databaseError(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, worktreeID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, tree, -1, SQLITE_TRANSIENT)
+        var runs: [GateRun] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let text = sqlite3_column_text(stmt, 0), let run = try? decoder.decode(GateRun.self, from: Data(String(cString: text).utf8)) { runs.append(run) }
+        }
+        return runs
+    }
+
+    /// Takes out all but the newest runs of the same gate in the same worktree, and returns them.
+    public func deleteOldGateRuns(like run: GateRun, keeping count: Int = 20) throws -> [GateRun] {
+        guard let db else { throw DeckelError.databaseError("Database closed") }
+        let sql = """
+        DELETE FROM gate_runs WHERE id IN (
+            SELECT id FROM gate_runs WHERE worktree_id = ? AND gate_id = ? ORDER BY started_at DESC LIMIT -1 OFFSET ?
+        ) RETURNING payload;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw DeckelError.databaseError(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, run.worktreeID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, run.gateID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_int64(stmt, 3, Int64(count))
+        var removed: [GateRun] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let text = sqlite3_column_text(stmt, 0), let old = try? decoder.decode(GateRun.self, from: Data(String(cString: text).utf8)) { removed.append(old) }
+        }
+        return removed
     }
 
     // MARK: - Restore Journal
