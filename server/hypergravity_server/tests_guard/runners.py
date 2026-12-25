@@ -61,22 +61,26 @@ _HEADER = re.compile(r"""^(?:@test\s+(.+?)|(?:function\s+)?(test\w*)\s*(?:\(\s*\
 
 
 def _assertion(args: list[str], line: int) -> Check | None:
+    # Shell words such as red are literals. Only an expansion reads a variable.
+    def operand(value: str) -> str:
+        return repr(value) if value.isidentifier() or not value else value
+
     word, *values = args
     text = " ".join(args)
     if word in ("[", "[[", "test"):
         if word != "test":
             values = values[:-1]
         if len(values) == 3 and values[1] in _OPS:
-            return Check(line, text, values[0], _OPS[values[1]], values[2])
+            return Check(line, text, operand(values[0]), _OPS[values[1]], operand(values[2]))
         if len(values) == 2 and values[0] in {"-n", "-z"}:
             return Check(line, text, values[1], "true" if values[0] == "-n" else "false")
         if values:
             return Check(line, text, " ".join(values), "true")
     if word in {"assertEquals", "assert_equal", "assert_eq"} and len(values) >= 2:
-        return Check(line, text, values[-1], "eq", values[-2])
+        return Check(line, text, operand(values[-1]), "eq", operand(values[-2]))
     if word in {"assert_output", "assert_success", "assert_failure"}:
         return Check(line, text, "$output" if word == "assert_output" else "$status", "eq",
-                     " ".join(values) or ("0" if word == "assert_success" else "nonzero"))
+                     operand(" ".join(values)) if word == "assert_output" else ("0" if word == "assert_success" else "nonzero"))
     if word == "assert" and values:
         return Check(line, text, " ".join(values), "true")
     return None
@@ -117,7 +121,7 @@ def read_shell(path: str, source: str) -> list[Test]:
                 elif check := _assertion(args, number):
                     current.checks.append(check)
                 args = []
-    if file.checks or file.flags:
+    if file.checks:
         tests.append(file)
     return tests
 
