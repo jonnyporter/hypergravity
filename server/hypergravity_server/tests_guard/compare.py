@@ -93,6 +93,7 @@ _MARK = {
     "rb": re.compile(r"\b(?:RSpec|[xf]?describe|[xf]?it|assert\w*|def test\w*)\b"),
 }
 _JAVA = re.compile(r"@(?:\w*Test|TestFactory)\b|\bTestCase\b")
+_HINT = {"swift": ("Test", "XCTAssert", "#expect"), "java": ("Test",), "kt": ("Test",)}  # Found faster than an expression.
 _JS = re.compile(r"\b(?:describe|it|test|expect|jest|vi|assert)\b")
 _HELPS = re.compile(r"(?:^|/)(?:tests?|specs?|__tests__|\w*Tests)/|(?:^|/)conftest\.py$")
 
@@ -101,8 +102,8 @@ def _is_test(path: str, text: str) -> bool:
     ext = path.rsplit(".", 1)[-1]
     if ext not in _CODE:
         return ext in _SHELL
-    return bool(_HELPS.search(path)) or (_collected(path) or ext not in JS | {"py"}) and bool(
-        _MARK.get(ext, _JS if ext in JS else _JAVA).search(text))
+    return bool(_HELPS.search(path)) or (_collected(path) or ext not in JS | {"py"}) and any(
+        hint in text for hint in _HINT.get(ext, ("",))) and bool(_MARK.get(ext, _JS if ext in JS else _JAVA).search(text))
 
 
 def _number(value: str) -> float | None:
