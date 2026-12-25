@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 import pytest
+from test_agents import put_stand_in
 
 from hypergravity_server.hyg import words
 from hypergravity_server.hyg.__main__ import read
@@ -62,6 +63,7 @@ class Home:
             "LANG": "en_US.UTF-8",
             "HYPERGRAVITY_CONFIG": str(root / "config.json"),
             "HYPERGRAVITY_DB": str(root / "helper.db"),
+            "HYPERGRAVITY_AGENTS_IN": str(root / "programs"),
             "HYPERGRAVITY_LMS_BIN": str(SUPPORT / "fake_lms.py"),
             "FAKE_LMS_STATE": str(self.state),
             "HYPERGRAVITY_HOST": "127.0.0.1",
@@ -127,6 +129,8 @@ class Terminal:
     def __init__(self, argv: list[str], env: dict[str, str], folder: Path) -> None:
         self.pid, self._handle = pty.fork()
         if self.pid == 0:
+            # Tests that run in the background of a script are told to ignore Ctrl-C.
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.chdir(folder)
             os.execve(argv[0], argv, env)
         self.raw = ""
@@ -178,6 +182,7 @@ class Terminal:
                 return os.waitstatus_to_exitcode(code)
             time.sleep(0.05)
         os.kill(self.pid, signal.SIGKILL)
+        os.close(self._handle)  # Its end waits until what it wrote is read, or cannot be any more.
         os.waitpid(self.pid, 0)
         raise AssertionError(f"Still running:\n{self.text}")
 
@@ -431,6 +436,48 @@ def test_lists_and_state(home: Home) -> None:
     models = home.hyg(folder, "models").stdout
     assert models.startswith("● Muse Glimmer 1.5 30B")
     assert "Coder Small 8B" in models
+
+
+def test_who_can_work_here_and_signing_in(home: Home) -> None:
+    programs, here = home.root / "programs", home.folder("agents")
+    for name in ("claude", "codex", "open"):
+        put_stand_in(programs / name)
+    for name in ("claude", "codex"):
+        (programs / f"signed-out-{name}").touch()
+    listed = home.hyg(here, "agents").stdout
+    assert f"Claude Code  is not signed in. Run `{programs}/claude auth login` in Terminal" in listed
+    assert "Codex  is not signed in. To do that: hyg agents sign-in codex\n" in listed
+    assert "Antigravity  is not installed on this Mac. To get it: curl " in listed
+    refused = home.hyg(here, "-a", "codex", "hello")
+    assert refused.returncode == 1 and "hyg agents sign-in codex" in refused.stderr
+
+    # Whoever changes their mind leaves nothing that waits.
+    left = home.terminal(here, "agents", "sign-in", "codex")
+    left.sees("Sign in on the page of OpenAI")
+    left.sees("Waiting")
+    assert home.api("GET", "/api/agents")["agents"][1]["sign_in"]["state"] == "waiting"
+    left.press("\x03")
+    assert left.ends() == 130
+    assert home.api("GET", "/api/agents")["agents"][1]["sign_in"] is None
+
+    # From another computer the code comes by itself.
+    far = {"SSH_CONNECTION": "10.0.0.2 50000 10.0.0.1 22"}
+    page, code = "https://auth.openai.com/oauth/authorize", "ABCD-1234"
+    for choice, env, shows in (([], {}, page), (["--code"], {}, code), ([], far, code)):
+        (programs / "signed-out-codex").touch()
+        home.api("GET", "/api/agents?again=true")
+        argv = [sys.executable, "-m", "hypergravity_server.hyg", "agents", "sign-in", "codex", *choice]
+        terminal = Terminal(argv, home.env | env, here)
+        terminal.sees(shows)
+        (programs / "person").write_text("signs in")
+        terminal.sees("Codex  ready")
+        assert terminal.ends() == 0
+    assert "Codex  ready, Plus plan, 84 percent of week used" in home.hyg(here, "agents").stdout
+    assert (programs / "notes.jsonl").read_text().count('"page"') == 2, "with a code no page opens here"
+    # Claude Code has no button, here neither.
+    assert "in Terminal" in home.hyg(here, "agents", "sign-in", "claude").stderr
+    assert "one of these" in home.hyg(here, "agents", "sign-in", "somebody").stderr
+    assert "for example" in home.hyg(here, "agents", "codex").stderr
 
 
 def test_the_code_for_a_phone_stays_in_the_terminal(home: Home) -> None:

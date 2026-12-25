@@ -269,6 +269,10 @@ GIVEN: dict[str, list[Any]] = {
     "reason": ["The server said no."], "second": [words.PUSHES], "stake": [words.deletes_file("notes.txt")],
     "step": [words.step_of_plan(3, 12)], "task": ["the tests", None], "time": ["12:45 PM"], "title": ["Rate limits"],
     "tool": ["Notebook"], "turns": ["25", ""], "two": ["build"], "what": ["plums", None], "where": ["dist", None],
+    # Who can work here, and signing in.
+    "app": ["ChatGPT"], "cause": ["Missing optional dependency. " * 3], "maker": ["OpenAI", "Google"], "minutes": [10],
+    "part": ["--include-partial-messages"], "version": ["2.1.352"],
+    "typed": ["claude auth login", "/Applications/Gemini.app/Contents/Helpers/agy login"],
 }  # fmt: skip
 
 

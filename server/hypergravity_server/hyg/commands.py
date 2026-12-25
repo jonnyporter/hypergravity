@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import shutil
 import subprocess
@@ -128,6 +129,17 @@ async def all_agents(mac: Mac) -> list[dict[str, Any]]:
     return agents
 
 
+def why_not(agent: dict[str, Any]) -> str:
+    """What is in the way, for somebody in a terminal. In the apps a button helps with some of it."""
+    if agent["state"] == "signed_out" and agent["sign_in_on"]:
+        return f"{agent['name']} is not signed in. To do that: hyg agents sign-in {agent['id']}"
+    if agent["state"] == "missing":
+        return f"{agent['detail']} To get it: {agent['install']['command']}"
+    if agent["install"]:
+        return f"{agent['detail']} It is here: {agent['install']['page']}"
+    return agent["detail"] or f"{agent['name']} does not answer."
+
+
 async def choose_worker(
     mac: Mac, agent: str | None, model: str | None, sessions: list[dict[str, Any]]
 ) -> tuple[str, str | None]:
@@ -169,7 +181,7 @@ async def choose_worker(
 
     known = next((a for a in agents if a["id"] == agent), None)
     if known is None or known["state"] != "ready":
-        raise HygProblem((known or {}).get("detail") or f"{agent} cannot work here.")
+        raise HygProblem(why_not(known) if known else f"{agent} cannot work here.")
     if model is None:
         return agent, None
     found = find_model(known["models"], model)
@@ -543,17 +555,63 @@ async def status(desk: Desk) -> int:
 
 
 async def agents(desk: Desk) -> int:
-    desk.screen.status("Looking at the agents")
+    screen, what = desk.screen, desk.args.what
+    if what:
+        if len(what) != 2 or what[0] != "sign-in":
+            raise HygProblem("That is not clear. To sign in, for example: hyg agents sign-in codex")
+        return await _sign_in(desk, what[1])
+    screen.status("Looking at the agents")
     found = await all_agents(desk.mac)
-    desk.screen.status(None)
+    screen.status(None)
     for agent in found:
-        is_ready = agent["state"] == "ready"
-        words = "ready" if is_ready else agent["detail"] or "does not answer"
-        used = [f"{round(u['used'] * 100)} percent of {u['name'].lower()} used" for u in agent["usage"]]
-        desk.screen.tell(f"{desk.screen.bold(agent['name'])}  {', '.join([words, *used])}")
-        if is_ready and agent["models"]:
+        if agent["state"] != "ready":
+            screen.tell(f"{screen.bold(agent['name'])}  {why_not(agent).removeprefix(agent['name']).strip()}")
+            continue
+        words = ["ready", f"{agent['plan']} plan" if agent["plan"] else ""]
+        words.append(f"from the {agent['found_in']} app" if agent["found_in"] else "")
+        words += [f"{round(u['used'] * 100)} percent of {u['name'].lower()} used" for u in agent["usage"]]
+        screen.tell(f"{screen.bold(agent['name'])}  {', '.join(w for w in words if w)}")
+        if agent["models"]:
             names = ", ".join(m["name"] for m in agent["models"])
-            desk.screen.tell(f"  {desk.screen.dim(f'hyg -a {agent["id"]} -m … with {names}')}")
+            screen.tell(f"  {screen.dim(f'hyg -a {agent["id"]} -m … with {names}')}")
+        for note in agent["notes"]:
+            screen.tell(f"  {screen.dim(note)}")
+    return DONE
+
+
+async def _sign_in(desk: Desk, named: str) -> int:
+    """Starts the maker's own way to sign in, and stays until it is done."""
+    screen, id = desk.screen, AGENTS.get(named.lower(), "local")
+    if id == "local":
+        raise HygProblem(f"There is no agent {named!r}. It is one of these: codex, antigravity, claude")
+    # From another computer nobody sees a page that opens here.
+    on = "phone" if desk.args.code or "SSH_CONNECTION" in os.environ else "mac"
+    screen.status("Asking for the page")
+    ticking = asyncio.create_task(_ticks(screen))
+    try:
+        agent = await desk.mac.post(f"/api/agents/{id}/sign-in", {"on": on}, limit=60)
+        shown = None
+        while agent["state"] != "ready":
+            now = agent["sign_in"]
+            if now is None and agent["state"] != "checking":
+                raise HygProblem(why_not(agent))
+            if now and now["state"] == "failed":
+                raise HygProblem(now["line"])
+            if now and now["state"] == "waiting" and now != shown:
+                shown = now
+                screen.say("\n".join(plain(part) for part in (now["line"], now["link"], now["code"]) if part))
+                screen.status("Waiting, Ctrl-C to stop")
+            await asyncio.sleep(1)
+            found = (await desk.mac.get("/api/agents?in_view=true"))["agents"]
+            agent = next(a for a in found if a["id"] == id)
+    except asyncio.CancelledError:
+        with contextlib.suppress(HygProblem):
+            await desk.mac.delete(f"/api/agents/{id}/sign-in")
+        raise
+    finally:
+        ticking.cancel()
+        screen.status(None)
+    screen.tell(f"{screen.bold(agent['name'])}  ready")
     return DONE
 
 

@@ -13,6 +13,7 @@ from typing import Any
 from ..config import get_config_path
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
+from ..words import sign_in_first
 from .bridge import SERVER_NAME, TOOL_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, SessionGone
 from .turn import AgentTurn, Ending, read_text, short_path
@@ -239,7 +240,7 @@ class ClaudeCode:
         errors = "; ".join(str(e) for e in message.get("errors") or [])
         detail = words or errors or "Claude Code reported an error without a description."
         if "/login" in detail or "authentication" in detail.lower():
-            detail = "Claude Code is not signed in. Open Terminal, run claude, and sign in there."
+            detail = sign_in_first("Claude Code")
         return Ending("error", detail[:500])
 
     # What it does

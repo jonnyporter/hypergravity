@@ -1,0 +1,537 @@
+"""Finding the agents and signing in to them, on a Mac whose programs are all stand-ins."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from test_agents import EVERYONE, Desk, desk, put_stand_in  # noqa: F401
+
+from hypergravity_server import words
+from hypergravity_server.agents import catalog, checks, programs, setup
+from hypergravity_server.agents.claude_code import ClaudeCode
+from hypergravity_server.agents.programs import Place
+from hypergravity_server.config import ServerConfig
+from hypergravity_server.db import Database
+from hypergravity_server.main import create_app
+
+PROGRAMS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
+IN_APP = {
+    "ChatGPT": "ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+    "Gemini": "Gemini.app/Contents/Helpers/agy",
+}
+Agent = dict[str, Any]
+
+
+class Mac:
+    """A Mac with its programs, the person who has it, and the helper, asked as the apps do."""
+
+    def __init__(self, helper: TestClient, folder: Path) -> None:
+        self.helper, self.folder = helper, folder
+        self.places: dict[str, Path] = {}
+        self.said = ""
+        put_stand_in(folder / "open")
+
+    def install(self, id: str, app: str | None = None, *, signed_out: bool = False, version: str = "") -> None:
+        program = self.folder / (IN_APP[app] if app else PROGRAMS[id])
+        self.places[id] = program.parent
+        if signed_out:
+            self.put(id, f"signed-out-{PROGRAMS[id]}")
+        if version:
+            self.put(id, f"version-{PROGRAMS[id]}", version)
+        put_stand_in(program)
+
+    def put(self, id: str, name: str, text: str = "") -> None:
+        """Changes how the program is, see fake_agents.py."""
+        self.places[id].mkdir(parents=True, exist_ok=True)
+        (self.places[id] / name).write_text(text)
+
+    def on_page(self, id: str, does: str) -> None:
+        self.put(id, "person", does)
+
+    def signs_in_elsewhere(self, id: str) -> None:
+        (self.places[id] / f"signed-out-{PROGRAMS[id]}").unlink()
+
+    def notes(self, id: str | None = None) -> str:
+        """What the program was asked, or the browser."""
+        file = (self.places[id] if id else self.folder) / "notes.jsonl"
+        return file.read_text() if file.exists() else ""
+
+    def ask(self, method: str, path: str, **more: Any) -> httpx.Response:
+        answer = self.helper.request(method, f"/api/agents{path}", headers={"Authorization": "Bearer key"}, **more)
+        self.said += answer.text
+        return answer
+
+    def agent(self, id: str, **how: bool) -> Agent:
+        return next(a for a in self.ask("GET", "", params=how).json()["agents"] if a["id"] == id)
+
+    def until(self, id: str, true: Callable[[Agent], Any], **how: bool) -> Agent:
+        for _ in range(500):
+            if true(agent := self.agent(id, **how)):
+                return agent
+            time.sleep(0.02)
+        raise AssertionError(f"It stayed {agent}")
+
+    def becomes(self, id: str, state: str, **how: bool) -> Agent:
+        return self.until(id, lambda agent: agent["state"] == state, **how)
+
+    def look_again(self) -> None:
+        for _ in range(3):
+            self.ask("GET", "", params={"again": True})
+
+    def sign_in(self, id: str, on: str = "mac") -> httpx.Response:
+        return self.ask("POST", f"/{id}/sign-in", json={"on": on})
+
+
+def running(folder: Path) -> str:
+    return subprocess.run(["/usr/bin/pgrep", "-fl", str(folder)], capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def mac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> Iterator[Mac]:
+    async def path() -> str:
+        return str(tmp_path / "programs")
+
+    monkeypatch.setattr(catalog, "search_path", path)
+    monkeypatch.setattr(catalog, "_FRESH_IN_VIEW", {"signed_out": 0.1, "problem": 0.1})
+    monkeypatch.setattr(catalog, "_PAUSE_TIMES", 0)
+    config = ServerConfig(token="key", default_workspace=str(tmp_path))
+    app = create_app(config=config, db=Database(tmp_path / "test.db"), enable_mdns=False, enable_wormhole=False)
+    with TestClient(app) as helper:
+        mac = Mac(helper, tmp_path / "programs")
+        yield mac
+    # Whatever happened: nobody hears who is signed in, and nothing is left behind.
+    assert "sam@example.com" not in mac.said + caplog.text and "Sam" not in mac.said
+    assert not running(tmp_path / "programs")
+
+
+# What the plan asks for
+
+
+def test_who_only_has_the_app_of_the_maker_is_ready_without_a_click(mac: Mac) -> None:
+    mac.install("codex", app="ChatGPT")
+    codex = mac.becomes("codex", "ready")
+    assert (codex["found_in"], codex["plan"], codex["version"]) == ("ChatGPT", "Plus", "9.9.9")
+    assert codex["detail"] is None and codex["sign_in_on"] == [] and codex["models"]
+    assert '"page"' not in mac.notes()
+
+
+@pytest.mark.parametrize("app", [None, "ChatGPT"])
+def test_one_click_and_the_page_of_the_maker_opens(mac: Mac, app: str | None) -> None:
+    mac.install("codex", app, signed_out=True)
+    codex = mac.becomes("codex", "signed_out")
+    assert codex["sign_in_on"] == ["mac", "phone"] and codex["sign_in"] is None
+    in_terminal = words.not_signed_in("Codex", f"{mac.folder}/codex login")
+    assert codex["detail"] == (words.not_signed_in_app("Codex", app) if app else in_terminal)
+
+    page = "https://auth.openai.com/oauth/authorize"
+    now = {"state": "waiting", "on": "mac", "link": page, "code": None, "line": words.page_is_open("OpenAI")}
+    assert mac.sign_in("codex").json()["sign_in"] == now
+    assert mac.agent("codex")["sign_in"] == now and page in mac.notes()
+    mac.on_page("codex", "signs in")
+    assert mac.becomes("codex", "ready")["sign_in"] is None
+
+
+def test_antigravity_opens_its_page_by_itself(mac: Mac) -> None:
+    mac.install("antigravity", signed_out=True)
+    agent = mac.becomes("antigravity", "signed_out")
+    assert agent["detail"] == words.not_signed_in_mac_only("Antigravity", f"{mac.folder}/agy login")
+    assert agent["sign_in_on"] == ["mac"]
+    now = mac.sign_in("antigravity").json()["sign_in"]
+    assert (now["state"], now["link"], now["code"]) == ("waiting", None, None)
+    mac.on_page("antigravity", "signs in")
+    mac.becomes("antigravity", "ready")
+    # On the phone that would need a code that is a sign in itself.
+    mac.put("antigravity", "signed-out-agy")
+    mac.look_again()
+    mac.becomes("antigravity", "signed_out")
+    refused = mac.sign_in("antigravity", "phone")
+    assert (refused.status_code, refused.json()["detail"]) == (409, words.only_on_the_mac("Antigravity"))
+
+
+def test_from_the_phone_with_a_code(mac: Mac) -> None:
+    mac.install("codex", signed_out=True)
+    mac.becomes("codex", "signed_out")
+    now = mac.sign_in("codex", "phone").json()["sign_in"]
+    assert (now["state"], now["code"], now["link"]) == ("waiting", "ABCD-1234", "https://auth.openai.com/codex/device")
+    assert mac.sign_in("codex", "phone").json()["sign_in"] == now
+    assert mac.notes("codex").count("account/login/start") == 1, "the code stays, somebody is typing it"
+    mac.on_page("codex", "signs in")
+    mac.becomes("codex", "ready")
+    assert '"page"' not in mac.notes(), "nothing opens on the Mac"
+
+
+def test_whoever_closes_the_page_can_start_again(mac: Mac, monkeypatch: pytest.MonkeyPatch) -> None:
+    mac.install("codex", signed_out=True)
+    mac.becomes("codex", "signed_out")
+    monkeypatch.setattr(setup, "LONGEST_SECONDS", 0.6)
+    assert mac.sign_in("codex").json()["sign_in"]["state"] == "waiting"
+    ended = mac.until("codex", lambda a: a["sign_in"]["state"] == "failed")
+    assert ended["state"] == "signed_out" and "Nobody signed in" in ended["sign_in"]["line"]
+    assert not running(mac.folder), "it does not wait any longer"
+    # Nor does it say so forever.
+    mac.until("codex", lambda a: a["sign_in"] is None)
+    monkeypatch.setattr(setup, "LONGEST_SECONDS", 60)
+    for _ in range(2):  # Also while the first page is still open.
+        assert mac.sign_in("codex").json()["sign_in"]["state"] == "waiting"
+    assert mac.notes().count('"page"') == 3
+    mac.on_page("codex", "signs in")
+    mac.becomes("codex", "ready")
+
+
+@pytest.mark.parametrize(
+    ("id", "version", "update"),
+    [
+        ("claude", "2.1.110", "{folder}/claude update"),
+        ("codex", "0.155.2", "{folder}/codex update"),
+        ("codex", "0.99.0", setup.INSTALL["codex"].command),  # It would take "update" for a task.
+        ("antigravity", "1.5.0", "{folder}/agy update"),
+    ],
+)
+def test_one_that_is_too_old(mac: Mac, id: str, version: str, update: str) -> None:
+    mac.install(id, version=version)
+    agent = mac.becomes(id, "too_old")
+    update = update.format(folder=mac.folder)
+    assert agent["command"] == update
+    assert agent["detail"] == words.too_old(agent["name"], version, update)
+    assert mac.sign_in(id).json()["detail"] == agent["detail"]
+    # The person updates it, and that is all.
+    mac.put(id, f"version-{PROGRAMS[id]}", "9.9.9")
+    mac.install(id)
+    mac.becomes(id, "ready")
+
+
+def test_an_app_that_is_too_old(mac: Mac) -> None:
+    mac.install("codex", app="ChatGPT", version="0.155.0-alpha.16.4")
+    codex = mac.becomes("codex", "too_old")
+    assert (codex["found_in"], codex["version"]) == ("ChatGPT", "0.155.0-alpha.16.4")
+    assert codex["detail"] == words.too_old_app("ChatGPT") and codex["command"] is None
+    assert codex["install"]["page"] == "https://chatgpt.com/download"
+
+
+def test_one_that_is_installed_while_the_helper_runs(mac: Mac) -> None:
+    for id in EVERYONE:
+        agent = mac.becomes(id, "missing")
+        assert agent["detail"] == words.not_on_this_mac(agent["name"])
+        assert agent["install"]["page"].startswith("https://") and "curl" in agent["install"]["command"]
+    mac.install("claude")
+    mac.install("codex", app="ChatGPT")
+    mac.install("antigravity", app="Gemini")
+    assert mac.agent("codex")["state"] == "checking"
+    for id, app in zip(EVERYONE, (None, "ChatGPT", "Gemini"), strict=True):
+        agent = mac.becomes(id, "ready")
+        assert (agent["found_in"], agent["install"]) == (app, None)
+    (mac.folder / "claude").unlink()
+    mac.becomes("claude", "missing")
+
+
+# Finding
+
+
+def test_takes_the_one_in_the_app_when_the_other_is_no_good(mac: Mac) -> None:
+    mac.install("codex", version="0.155.0")
+    mac.install("codex", app="ChatGPT")
+    assert mac.becomes("codex", "ready")["found_in"] == "ChatGPT"
+
+    broken = mac.folder / "codex"
+    said = r"at file.js:1\n\033[31mError: Missing optional dependency.\033[0m\nNode.js v24.13.0\n"
+    broken.write_text(f"#!/bin/sh\nprintf '{said}' >&2; exit 1\n")
+    mac.look_again()
+    assert mac.becomes("codex", "ready")["found_in"] == "ChatGPT"
+    (mac.places["codex"] / "codex").unlink()
+    codex = mac.becomes("codex", "problem")
+    assert codex["detail"] == "Codex does not start: Missing optional dependency."
+    broken.write_text("#!/nowhere/node\n")
+    assert mac.until("codex", lambda a: "No such file" in (a["detail"] or ""), in_view=True)["state"] == "problem"
+
+
+@pytest.mark.parametrize("app", ["ChatGPT", "Codex"])
+def test_never_starts_what_the_maker_has_taken_back(mac: Mac, app: str) -> None:
+    old = mac.folder / f"{app}.app/Contents/Resources/codex"
+    put_stand_in(old)
+    os.symlink(old, mac.folder / "codex")  # The old app has also put itself on the search path.
+    codex = mac.becomes("codex", "too_old")
+    assert codex["detail"] == words.too_old_app(app) and codex["found_in"] == app
+    assert codex["install"]["page"] == "https://chatgpt.com/download"
+    assert not (old.parent / "notes.jsonl").exists()
+
+
+def test_a_link_to_the_one_in_the_app_is_that_one(mac: Mac) -> None:
+    mac.install("codex", app="ChatGPT", signed_out=True)
+    os.symlink(mac.folder / IN_APP["ChatGPT"], mac.folder / "codex")
+    codex = mac.becomes("codex", "signed_out")
+    assert (codex["found_in"], codex["command"]) == ("ChatGPT", f"{mac.folder}/codex login")
+
+
+@pytest.mark.parametrize(("plan", "shown"), [("prolite", "Pro 100"), ("team", "Business"), ("that of Sam", None)])
+def test_the_plan_has_the_name_that_people_know(mac: Mac, plan: str, shown: str | None) -> None:
+    mac.install("codex")
+    mac.put("codex", "plan", plan)
+    assert mac.becomes("codex", "ready")["plan"] == shown
+
+
+def test_the_limits_go_with_the_account(mac: Mac) -> None:
+    mac.install("codex")
+    assert mac.becomes("codex", "ready")["usage"]
+    mac.put("codex", "signed-out-codex")
+    mac.look_again()
+    assert mac.becomes("codex", "signed_out")["usage"] == []
+
+
+async def test_works_with_the_one_in_the_app(desk: Desk) -> None:  # noqa: F811
+    folder = desk.notes_file.parent
+    (folder / "codex").unlink()
+    put_stand_in(folder / IN_APP["ChatGPT"])
+    session = await desk.session("codex")
+    assert await desk.says(session, "hello") == "completed"
+    assert "turn/start" in (folder / IN_APP["ChatGPT"]).with_name("notes.jsonl").read_text()
+
+
+def test_what_the_person_types(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    put_stand_in(tmp_path / "my tools" / "codex")
+    place = Place(str(tmp_path / "my tools" / "codex"))
+    monkeypatch.setattr(programs, "_login_path", "/usr/bin")
+    assert programs.typed(place, "login") == f"'{tmp_path}/my tools/codex' login"
+    monkeypatch.setattr(programs, "_login_path", f"/usr/bin:{tmp_path}/my tools")
+    assert programs.typed(place, "login") == "codex login"
+
+
+# Signing in
+
+
+def test_claude_code_has_no_button_and_notices_it_by_itself(mac: Mac) -> None:
+    mac.install("claude", signed_out=True)
+    claude = mac.becomes("claude", "signed_out")
+    assert claude["sign_in_on"] == [] and claude["command"] == f"{mac.folder}/claude auth login"
+    assert claude["detail"] == words.sign_in_yourself("Claude Code", claude["command"])
+    refused = mac.sign_in("claude")
+    assert (refused.status_code, refused.json()["detail"]) == (409, claude["detail"])
+    assert "login" not in mac.notes("claude")
+    mac.signs_in_elsewhere("claude")
+    assert mac.becomes("claude", "ready", in_view=True)["plan"] == "Max"
+
+
+def test_nothing_is_started_when_nobody_looks(mac: Mac) -> None:
+    mac.install("codex", signed_out=True)
+    mac.becomes("codex", "signed_out")
+    before = mac.notes("codex").count("started")
+    time.sleep(0.2)
+    mac.signs_in_elsewhere("codex")
+    for _ in range(3):
+        assert mac.agent("codex")["state"] == "signed_out"
+    assert mac.notes("codex").count("started") == before
+    mac.becomes("codex", "ready", in_view=True)
+
+
+def test_signed_in_elsewhere_while_the_page_is_open(mac: Mac) -> None:
+    mac.install("codex", signed_out=True)
+    mac.becomes("codex", "signed_out")
+    assert mac.sign_in("codex").json()["sign_in"]["state"] == "waiting"
+    mac.signs_in_elsewhere("codex")
+    assert mac.becomes("codex", "ready", in_view=True)["sign_in"] is None
+    refused = mac.sign_in("codex")
+    assert (refused.status_code, refused.json()["detail"]) == (409, words.already_signed_in("Codex"))
+
+
+@pytest.mark.parametrize("id", ["codex", "antigravity"])
+def test_the_person_says_no(mac: Mac, id: str) -> None:
+    mac.install(id, signed_out=True)
+    mac.becomes(id, "signed_out")
+    mac.sign_in(id)
+    mac.on_page(id, "says no")
+    failed = mac.until(id, lambda a: a["sign_in"]["state"] == "failed")
+    maker = setup.WAYS[id].maker
+    assert failed["state"] == "signed_out"
+    assert failed["sign_in"]["line"] == words.not_let_in_because(maker, "access_denied")
+    assert mac.ask("DELETE", f"/{id}/sign-in").json()["sign_in"] is None
+
+
+@pytest.mark.parametrize("id", ["codex", "antigravity"])
+def test_the_program_breaks_while_somebody_signs_in(mac: Mac, id: str) -> None:
+    mac.install(id, signed_out=True)
+    mac.becomes(id, "signed_out")
+    mac.sign_in(id)
+    mac.on_page(id, "breaks")
+    failed = mac.until(id, lambda a: a["sign_in"]["state"] == "failed")
+    # Its last line names an account. The fixture looks whether that got out.
+    assert failed["sign_in"]["line"] == words.not_let_in(setup.WAYS[id].maker)
+
+
+def test_an_account_without_codes(mac: Mac) -> None:
+    mac.install("codex", signed_out=True)
+    mac.put("codex", "gone", "chatgptDeviceCode")
+    mac.becomes("codex", "signed_out")
+    now = mac.sign_in("codex", "phone").json()["sign_in"]
+    assert (now["state"], now["line"]) == ("failed", words.NO_CODES_ALLOWED)
+
+
+@pytest.mark.parametrize(
+    "page", ["https://openai.com.example.net/", "http://auth.openai.com/", "file:///etc", "nonsense"]
+)
+def test_opens_only_pages_of_the_maker(mac: Mac, page: str) -> None:
+    mac.install("codex", signed_out=True)
+    mac.put("codex", "page", page)
+    mac.becomes("codex", "signed_out")
+    now = mac.sign_in("codex").json()["sign_in"]
+    assert (now["state"], now["link"], now["line"]) == ("failed", None, words.not_a_page_of("OpenAI"))
+    assert '"page"' not in mac.notes()
+
+
+def test_stops_waiting(mac: Mac) -> None:
+    mac.install("codex", signed_out=True)
+    mac.becomes("codex", "signed_out")
+    mac.sign_in("codex")
+    stopped = mac.ask("DELETE", "/codex/sign-in").json()
+    assert (stopped["state"], stopped["sign_in"]) == ("signed_out", None)
+    assert "account/login/cancel" in mac.notes("codex") and not running(mac.folder)
+
+
+def test_the_helper_ends_while_somebody_signs_in(mac: Mac) -> None:
+    for id in ("codex", "antigravity"):
+        mac.install(id, signed_out=True)
+        mac.becomes(id, "signed_out")
+        mac.sign_in(id)
+    assert running(mac.folder)  # The fixture looks at what is left afterwards.
+
+
+def test_needs_the_key(mac: Mac) -> None:
+    for method, path in (("GET", ""), ("POST", "/codex/sign-in"), ("DELETE", "/codex/sign-in")):
+        assert mac.helper.request(method, f"/api/agents{path}", json={"on": "mac"}).status_code == 401
+    assert mac.sign_in("somebody").status_code == 422
+    assert mac.sign_in("codex", "moon").status_code == 422
+
+
+@pytest.mark.parametrize("id", EVERYONE)
+async def test_a_message_for_one_that_is_not_signed_in(desk: Desk, id: str) -> None:  # noqa: F811
+    session = await desk.session(id)
+    assert await desk.says(session, "hello") == "completed"
+    signed_out = desk.notes_file.with_name(f"signed-out-{PROGRAMS[id]}")
+    signed_out.touch()
+    desk.runner.agents.recheck(id)
+    await desk.runner.agents.settled()
+    assert await desk.says(session, "again") == "error"
+    name = checks.AGENT_NAMES[id]
+    assert (desk.event("error") or {})["message"] == words.sign_in_first(name)
+    signed_out.unlink()
+    assert await desk.says(session, "again") == "completed", "it is asked again before it says no"
+
+
+async def test_a_turn_that_fails_makes_it_look(desk: Desk) -> None:  # noqa: F811
+    session = await desk.session("codex")
+    assert await desk.says(session, "hello") == "completed"
+    desk.notes_file.with_name("signed-out-codex").touch()
+    assert await desk.says(session, "fail") == "error"
+    states = {info.id: info.state for info in await desk.runner.agents.settled()}
+    assert states["codex"] == "signed_out" and states["claude"] == "ready"
+
+
+# What the makers change
+
+
+@pytest.mark.parametrize(
+    ("id", "gone", "part"),
+    [
+        ("claude", "plan", "--permission-mode"),
+        ("claude", "auth", "auth status"),
+        ("codex", "account/read", "account/read"),
+        ("antigravity", "acp-1", "ACP version 1"),
+    ],
+)
+def test_says_what_it_cannot_work_without(mac: Mac, id: str, gone: str, part: str) -> None:
+    mac.install(id)
+    mac.put(id, "gone", gone)
+    agent = mac.becomes(id, "problem")
+    assert agent["detail"] == words.no_longer_has(agent["name"], "9.9.9", part)
+    # The same with one that is older than those Hypergravity was tried with: an update helps.
+    before = {"claude": "2.1.300", "codex": "0.160.0", "antigravity": "1.6.0"}[id]
+    mac.put(id, f"version-{PROGRAMS[id]}", before)
+    mac.look_again()
+    agent = mac.becomes(id, "too_old")
+    assert agent["detail"] == words.too_old(agent["name"], before, f"{mac.folder}/{PROGRAMS[id]} update")
+
+
+@pytest.mark.parametrize(
+    ("id", "gone", "note"),
+    [
+        ("claude", "--effort", words.no_longer_has("Claude Code", "9.9.9", "--effort")),
+        ("codex", "model/list", words.TELLS_NO_MODELS),
+        ("codex", "account/rateLimits/read", words.TELLS_NO_LIMITS),
+        ("antigravity", "models", words.TELLS_NO_MODELS),
+    ],
+)
+def test_goes_on_without_what_it_can_do_without(mac: Mac, id: str, gone: str, note: str) -> None:
+    mac.install(id)
+    mac.put(id, "gone", gone)
+    agent = mac.becomes(id, "ready")
+    assert agent["notes"] == [note]
+    if note == words.TELLS_NO_MODELS:  # There is always something to choose.
+        assert [model["id"] for model in agent["models"]] == [agent["default_model"]] == ["default"]
+
+
+@pytest.mark.parametrize("answer", ["[]", "{}", '{"requiresOpenaiAuth": true, "account": "somebody"}'])
+def test_never_stays_at_looking(mac: Mac, answer: str) -> None:
+    """Whatever an unknown Codex answers."""
+    script = f"""#!{sys.executable}
+import json, sys
+if "--version" in sys.argv:
+    sys.exit(print("codex-cli 10.0.0"))
+for line in sys.stdin:
+    if number := json.loads(line).get("id"):
+        print(json.dumps({{"id": number, "result": json.loads({answer!r})}}), flush=True)
+"""
+    (mac.folder / "codex").write_text(script)
+    (mac.folder / "codex").chmod(0o755)
+    codex = mac.becomes("codex", "problem")
+    assert "Hypergravity" in codex["detail"] and "update" in codex["detail"]
+
+
+async def test_knows_every_word_claude_code_is_started_with(desk: Desk) -> None:  # noqa: F811
+    used: set[str] = set()
+    for mode in ("agent", "auto", "ask", "plan"):
+        for policy in ("workspace", "read_only"):
+            session = await desk.session("claude", agent_mode=mode, sandbox_policy=policy, model_id="opus")
+            arguments = ClaudeCode("claude", {}, None, "ref")._arguments(session)  # type: ignore[arg-type]
+            used |= {word for word in arguments if word.startswith("--")}
+            assert arguments[arguments.index("--permission-mode") + 1] in checks.CLAUDE_MODES
+    assert used - {"--permission-prompt-tool"} == set(checks.CLAUDE_OPTIONS) - {"--resume"}
+
+
+def test_antigravity_tells_its_limits(mac: Mac) -> None:
+    mac.install("antigravity")
+    usage = mac.until("antigravity", lambda a: a["usage"])["usage"]
+    assert [(u["name"], round(u["used"], 2)) for u in usage] == [("5 hours", 0), ("Week", 0.6)]
+    assert usage[0]["resets_at"] is None and usage[1]["resets_at"] == 1893456000
+    # One that does not know the question would take it for a task.
+    mac.put("antigravity", "version-agy", "1.5.21")
+    before = mac.notes("antigravity").count("usage")
+    mac.look_again()
+    mac.until("antigravity", lambda a: a["version"] == "1.5.21")
+    assert mac.notes("antigravity").count("usage") == before
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [
+        ("Port 1455 is already in use.\nmore", "Port 1455 is already in use"),
+        ("\x1b[31mCannot find\tnode\x07\x1b[0m", "Cannot find node"),
+        ("No account for sam@example.com", None),
+        (f"{'So it says. ' * 7}Look at sam@example.com", None),  # Also when the end is cut off.
+        ("Bad key sk-0123456789012345678901234567890123", None),
+        ("  \n", None),
+        (
+            "Missing optional dependency @openai/codex-darwin-arm64. Reinstall Codex: npm install -g "
+            "@openai/codex@latest",
+            "Missing optional dependency @openai/codex-darwin-arm64. Reinstall Codex: npm install -g",
+        ),
+    ],
+)
+def test_passes_on_no_names_and_no_keys(said: str, shown: str | None) -> None:
+    assert setup.in_short(said) == shown
