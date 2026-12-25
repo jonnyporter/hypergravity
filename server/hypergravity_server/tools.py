@@ -1491,7 +1491,7 @@ def _probe_sandbox_exec() -> bool:
                 "/usr/bin/sandbox-exec",
                 "-p",
                 "(version 1) (allow default)",
-                "/bin/true",
+                "/usr/bin/true",
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

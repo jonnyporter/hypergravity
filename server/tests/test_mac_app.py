@@ -657,3 +657,43 @@ async def test_a_relay_that_does_not_answer_a_close_does_not_hold_up_quitting(
         assert not bridge.connected
     finally:
         server.close()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has this sandbox")
+async def test_commands_stay_in_the_project_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runs real commands: the check whether the sandbox works once failed on every Mac."""
+    from hypergravity_server import tools
+
+    monkeypatch.setattr(tools, "_sandbox_probe_cache", None)
+    monkeypatch.delenv("HYPERGRAVITY_DISABLE_SANDBOX", raising=False)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    project, outside = tmp_path / "project", tmp_path / "outside"
+    for folder in (project, outside, tmp_path / "tmp"):
+        folder.mkdir()
+
+    # Commands may always write to the temporary folders, and this test lives in one.
+    build = tools._build_sandbox_profile
+    shared = {f'(subpath "{root}{path}")' for root in ("", "/private") for path in ("/tmp", "/var/folders")}
+
+    def without_shared_folders(*args: Any, **kwargs: Any) -> str:
+        lines = build(*args, **kwargs).splitlines()
+        return "\n".join(line for line in lines if line.strip() not in shared)
+
+    monkeypatch.setattr(tools, "_build_sandbox_profile", without_shared_folders)
+
+    assert tools.is_shell_sandbox_enabled("workspace")
+    assert tools.is_shell_sandbox_enabled("read_only")
+    command = f"echo in > here.txt; echo out > '{outside}/there.txt'"
+
+    await tools.run_command_detailed(project, command, sandbox_policy="read_only")
+    assert not (project / "here.txt").exists()
+    assert not (outside / "there.txt").exists()
+
+    await tools.run_command_detailed(project, command, sandbox_policy="workspace")
+    assert (project / "here.txt").read_text() == "in\n"
+    assert not (outside / "there.txt").exists()
+
+    await tools.run_command_detailed(project, command, sandbox_policy="unrestricted")
+    assert (outside / "there.txt").read_text() == "out\n"
