@@ -30,6 +30,7 @@ from .setup import (
     Install,
     SignIn,
     Where,
+    as_plain,
     as_sentence,
     in_short,
     nothing,
@@ -160,7 +161,7 @@ class _Lacks(Exception):
 
 def _reason(said: str) -> str | None:
     """The line about what is wrong. Some programs print a page around it."""
-    lines = [line.strip() for line in said.splitlines() if line.strip()]
+    lines = [line.strip() for line in as_plain(said).splitlines() if line.strip()]
     errors = [found[1] for line in lines if (found := re.match(r"\w*error: (.+)", line, re.I))]
     return in_short((errors or lines[-1:] or [""])[0])
 

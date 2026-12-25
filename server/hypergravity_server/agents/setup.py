@@ -88,6 +88,7 @@ INSTALL = {
 # What the person types after the name of the program.
 SIGN_IN = {"claude": ("auth", "login"), "codex": ("login",), "antigravity": ("login",)}
 
+_COLOURS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # An address, or something as long as a key.
 _PRIVATE = re.compile(r"[^\s@]@[^\s@]+\.[^\s@]|[\w-]{32}")
 _CODES_ARE_OFF = re.compile(
@@ -134,9 +135,15 @@ def _page(link: str, maker: str, *hosts: str) -> str:
     return link
 
 
+def as_plain(said: str) -> str:
+    """Some programs colour what they say, also when nobody sees it."""
+    said = _COLOURS.sub("", said)
+    return "".join(c if c.isprintable() or c == "\n" else " " for c in said).strip()
+
+
 def in_short(said: str, most: int = 90) -> str | None:
     """The first line of what a program says, unless there could be a name or a key in it."""
-    line = said.strip().split("\n")[0]
+    line = as_plain(said).split("\n")[0]
     if _PRIVATE.search(line):
         return None
     return textwrap.shorten(line, most, placeholder="").rstrip(" .:,") or None

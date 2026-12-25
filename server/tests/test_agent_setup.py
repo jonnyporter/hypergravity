@@ -242,7 +242,8 @@ def test_takes_the_one_in_the_app_when_the_other_is_no_good(mac: Mac) -> None:
     assert mac.becomes("codex", "ready")["found_in"] == "ChatGPT"
 
     broken = mac.folder / "codex"
-    broken.write_text("#!/bin/sh\necho 'at file.js:1' >&2; echo 'Error: Missing optional dependency.' >&2; exit 1\n")
+    said = r"at file.js:1\n\033[31mError: Missing optional dependency.\033[0m\nNode.js v24.13.0\n"
+    broken.write_text(f"#!/bin/sh\nprintf '{said}' >&2; exit 1\n")
     mac.look_again()
     assert mac.becomes("codex", "ready")["found_in"] == "ChatGPT"
     (mac.places["codex"] / "codex").unlink()
@@ -516,6 +517,7 @@ def test_antigravity_tells_its_limits(mac: Mac) -> None:
     ("said", "shown"),
     [
         ("Port 1455 is already in use.\nmore", "Port 1455 is already in use"),
+        ("\x1b[31mCannot find\tnode\x07\x1b[0m", "Cannot find node"),
         ("No account for sam@example.com", None),
         (f"{'So it says. ' * 7}Look at sam@example.com", None),  # Also when the end is cut off.
         ("Bad key sk-0123456789012345678901234567890123", None),
