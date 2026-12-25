@@ -199,7 +199,7 @@ final class HomeLine: MacLine, @unchecked Sendable {
 }
 
 /// Each packet as one text in base64, through a room at the relay that the Mac waits in.
-final class RelayLine: MacLine, @unchecked Sendable {
+final class RelayedLine: MacLine, @unchecked Sendable {
     private let session: URLSession
     private let task: URLSessionWebSocketTask
     private let unsent = Unsent()

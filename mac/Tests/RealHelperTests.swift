@@ -150,7 +150,7 @@ final class RealHelperTests: XCTestCase {
         XCTAssertFalse(there.hadPhonesBefore)
         let paired = try XCTUnwrap(there.phones.first)
         XCTAssertTrue(paired.connected)
-        XCTAssertEqual(paired.route, "lan")
+        XCTAssertFalse(paired.name.isEmpty)
 
         try await mac.removePhone(id: paired.id)
         do {

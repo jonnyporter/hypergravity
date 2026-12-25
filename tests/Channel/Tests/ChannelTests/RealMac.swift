@@ -78,7 +78,7 @@ enum Way: String, CaseIterable, Sendable {
     func line(_ code: [String: String]) -> (any MacLine)? {
         self == .home
             ? HomeLine(base: code["lan"]!)
-            : RelayLine(relay: code["relay"]!, room: code["place"]!, proof: code["proof"]!)
+            : RelayedLine(relay: code["relay"]!, room: code["place"]!, proof: code["proof"]!)
     }
 }
 

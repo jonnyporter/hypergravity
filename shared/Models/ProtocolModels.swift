@@ -99,7 +99,7 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
             return normalizedTailscaleURL.flatMap { HomeLine(base: $0) }
         case .wormhole:
             guard let relay = normalizedWormholeURL, let room = wormholeRoomID, let proof = wormholeKey else { return nil }
-            return RelayLine(relay: relay, room: room, proof: proof)
+            return RelayedLine(relay: relay, room: room, proof: proof)
         }
     }
 
