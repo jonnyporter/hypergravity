@@ -68,6 +68,8 @@ public struct Arrival: Sendable {
     public var lines = 0
     /// Lines that were brought in and are not there now.
     public var missing = 0
+    /// Lines that arrived and were changed there by something later.
+    public var changed = 0
     /// The merge, or the last commit of the work when it went in without one.
     public var arrivedWith: LandedCommit?
     /// The commit that dropped the most of the missing lines.
@@ -341,12 +343,13 @@ extension LandedSurvey {
             }
             var perCommit: [String: Int] = [:]
             for change in lost {
-                let count = max(1, change.lines.count(where: \.isMissing))
+                let count = max(1, change.count)
                 result.missing += count
                 if let later = change.later { perCommit[later.oid, default: 0] += count }
             }
             let worst = perCommit.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
             result.lostIn = lost.first { $0.later?.oid == worst && worst != nil }?.later?.summary
+            result.changed = changes.reduce(0) { $0 + $1.changed }
             let ordered = lost + open + changes.filter { $0.status == .unclear || $0.status == .changedLater }
             result.findings = ordered.enumerated().map { finding($1, source: source, place: source.name, number: $0) }
         } catch LandedStop.timeLimit {

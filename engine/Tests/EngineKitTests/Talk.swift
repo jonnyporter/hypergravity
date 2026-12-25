@@ -31,9 +31,13 @@ final class Talk: Sendable {
     private let written: OSAllocatedUnfairLock<[JSON]>
     private let count = OSAllocatedUnfairLock(initialState: 0)
 
-    /// The shell knows `commit <title>` and `copy <branch>`, which makes a folder next to the repository.
+    /// The shell knows `commit <title>`, a minute after the last one, and `copy <branch>`, which makes a folder next to the repository.
     static let helpers = """
-    commit() { git add -A; git commit -q -m "$1"; }
+    tick() {
+      local now=$(( $(cat $TALK/clock 2>/dev/null || date -v-2H +%s) + 60 )); print $now > $TALK/clock
+      export GIT_AUTHOR_DATE="@$now +0000" GIT_COMMITTER_DATE="@$now +0000"
+    }
+    commit() { tick; git add -A; git commit -q -m "$1"; }
     copy() { git worktree add -q -b $1 ../$1 main; }
     """
 
@@ -61,6 +65,7 @@ final class Talk: Sendable {
         process.currentDirectoryURL = base.appendingPathComponent(folder)
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        environment["TALK"] = base.path
         for role in ["AUTHOR", "COMMITTER"] {
             environment["GIT_\(role)_NAME"] = "Test"
             environment["GIT_\(role)_EMAIL"] = "test@example.invalid"
