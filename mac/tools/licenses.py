@@ -1,0 +1,55 @@
+"""Writes one text with the licenses of everything inside the app.
+
+licenses.py <python folder> <fonts text> <text about Python's parts>
+"""
+
+import re
+import sys
+from importlib.metadata import distributions
+from pathlib import Path
+
+LICENSE_FILE = re.compile(r"(licen[sc]e|copying|notice|authors)", re.IGNORECASE)
+
+
+def paragraphs(text: str) -> str:
+    """Joins hard line breaks, so the text wraps in the About window."""
+    blocks = re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\x0c", "\n"))
+    return "\n\n".join(" ".join(block.split()) for block in blocks if block.strip())
+
+
+def section(title: str, body: str) -> str:
+    return f"{'=' * 12} {title} {'=' * 12}\n\n{body}"
+
+
+def main() -> None:
+    root, fonts, parts = (Path(argument) for argument in sys.argv[1:4])
+    library = next((root / "lib").glob("python3.*"))
+    texts = [
+        section("Fonts", paragraphs(fonts.read_text(encoding="utf-8"))),
+        section(
+            f"Python {sys.version.split()[0]}",
+            paragraphs((library / "LICENSE.txt").read_text(encoding="utf-8")),
+        ),
+        parts.read_text(encoding="utf-8").strip(),
+    ]
+    missing = []
+    found = distributions(path=[str(library / "site-packages")])
+    for package in sorted(found, key=lambda item: item.metadata["Name"].lower()):
+        name = package.metadata["Name"]
+        files = [
+            file
+            for file in package.files or []
+            if LICENSE_FILE.match(file.name) and ".dist-info" in str(file) and file.locate().is_file()
+        ]
+        body = "\n\n".join(paragraphs(file.locate().read_text(encoding="utf-8", errors="replace")) for file in files)
+        if not body:
+            missing.append(name)
+            kind = package.metadata.get("License-Expression") or package.metadata.get("License") or "not stated"
+            body = f"License: {kind.splitlines()[0]}"
+        texts.append(section(f"{name} {package.version}", body))
+    print("\n\n".join(texts))
+    if missing:
+        print(f"No license text inside: {', '.join(missing)}", file=sys.stderr)
+
+
+main()

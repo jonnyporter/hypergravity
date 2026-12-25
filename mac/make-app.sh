@@ -1,0 +1,114 @@
+#!/bin/zsh
+# Builds Hypergravity.app with Python and the helper inside, ready to run on a Mac that has
+# neither. It downloads nothing: Python has to be installed by uv and the packages have to be
+# in uv's cache. It installs nothing either; the app is left in the build folder.
+#
+#   SIGN_ID    signing identity, "-" (ad hoc, only for this Mac) if not set
+#   BUILD_DIR  where everything goes, mac/build if not set
+#   CONDITIONS extra Swift conditions, only for test builds
+set -euo pipefail
+
+cd "$(dirname "$0")"
+MAC="$PWD"
+SERVER="$MAC/../server"
+SIGN_ID="${SIGN_ID:--}"
+BUILD_DIR="${BUILD_DIR:-$MAC/build}"
+CONDITIONS="${CONDITIONS:-}"
+PYTHON_VERSION=3.13
+
+say() { print -r -- "==> $*"; }
+stop() { print -r -- "make-app: $*" >&2; exit 1; }
+
+command -v uv >/dev/null || stop "uv is needed to build the app (not to run it)."
+command -v xcodegen >/dev/null || stop "xcodegen is needed to build the app."
+PYTHON="$(uv python find --offline --managed-python --no-project "$PYTHON_VERSION" 2>/dev/null)" \
+  || stop "uv has no Python $PYTHON_VERSION. Install it with: uv python install $PYTHON_VERSION"
+PYTHON_HOME="$("$PYTHON" -I -c 'import sys; print(sys.base_prefix)')"
+[[ "$PYTHON_HOME" == */uv/python/* ]] || stop "This is not the Python that uv installed: $PYTHON_HOME"
+
+# A new folder for every run, so nothing old can end up in the app.
+mkdir -p "$BUILD_DIR"
+STAGE="$(mktemp -d "$BUILD_DIR/stage.XXXXXX")"
+HELPER="$STAGE/helper"
+mkdir -p "$HELPER/bin" "$HELPER/lib"
+trap 'rm -rf -- "${STAGE:?}"' EXIT
+
+say "Python from $(basename "$PYTHON_HOME")"
+LIBRARY="$HELPER/lib/python$PYTHON_VERSION"
+cp "$PYTHON_HOME/bin/python$PYTHON_VERSION" "$HELPER/bin/hypergravity-helper"
+# Left out: tests, the developer's tools, Tk, and everything that installs packages.
+rsync -a \
+  --exclude __pycache__ --exclude /site-packages --exclude '/config-*' \
+  --exclude /test --exclude /idlelib --exclude /tkinter --exclude /turtledemo --exclude /turtle.py \
+  --exclude /ensurepip --exclude /venv --exclude /pydoc_data --exclude /_pyrepl --exclude /lib2to3 \
+  --exclude '_tkinter*' --exclude '_dbm*' --exclude EXTERNALLY-MANAGED \
+  "$PYTHON_HOME/lib/python$PYTHON_VERSION/" "$LIBRARY/"
+
+say "Packages from uv's cache, as locked"
+(cd "$SERVER" && uv export --offline --frozen --no-dev --no-emit-project --quiet -o "$STAGE/requirements.txt") >/dev/null
+uv pip install --offline --quiet --no-deps --require-hashes --no-compile-bytecode --link-mode copy \
+  --python "$PYTHON" --target "$STAGE/packages" -r "$STAGE/requirements.txt" \
+  || stop "A package is not in uv's cache. Fetch it once with: cd server && uv sync --python $PYTHON_VERSION"
+# Left out: what is only used while developing the helper, tests and sources of compiled parts.
+rsync -a \
+  --exclude /bin --exclude /.lock --exclude __pycache__ --exclude tests --exclude test \
+  --exclude /watchfiles --exclude '/watchfiles-*' --exclude /dotenv --exclude '/python_dotenv-*' \
+  --exclude /yaml --exclude /_yaml --exclude '/pyyaml-*' \
+  --exclude '*.pyi' --exclude '*.c' --exclude '*.pyx' --exclude '*.pxd' \
+  "$STAGE/packages/" "$LIBRARY/site-packages/"
+rsync -a --exclude __pycache__ "$SERVER/hypergravity_server" "$LIBRARY/site-packages/"
+
+RUN="$HELPER/bin/hypergravity-helper"
+say "Licenses"
+"$RUN" -I -B tools/licenses.py "$HELPER" ../shared/Fonts/LICENSES.txt licenses/python-parts.txt > "$STAGE/Licenses.txt"
+
+# Compiled now, since the app must not change after it is signed. The compiled files do not
+# depend on dates, which copying would change.
+say "Compiling"
+"$RUN" -I -B -m compileall -q -j 0 --invalidation-mode unchecked-hash "$LIBRARY" >/dev/null
+
+say "The app"
+xcodegen generate --quiet
+conditions=()
+[[ -n "$CONDITIONS" ]] && conditions=("SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) $CONDITIONS")
+xcodebuild build -project Hypergravity.xcodeproj -scheme Hypergravity -configuration Release \
+  -destination 'platform=macOS,arch=arm64' ONLY_ACTIVE_ARCH=YES -derivedDataPath "$BUILD_DIR/dd" -jobs 6 \
+  CODE_SIGNING_ALLOWED=NO $conditions > "$BUILD_DIR/xcodebuild.log" 2>&1 \
+  || { grep -E 'error:' "$BUILD_DIR/xcodebuild.log" | sort -u >&2; stop "The app did not build. All of it: $BUILD_DIR/xcodebuild.log"; }
+
+NEW="$STAGE/Hypergravity.app"
+ditto "$BUILD_DIR/dd/Build/Products/Release/Hypergravity.app" "$NEW"
+mv "$HELPER" "$NEW/Contents/Resources/helper"
+cp "$STAGE/Licenses.txt" "$NEW/Contents/Resources/Licenses.txt"
+xattr -cr "$NEW"
+
+say "Signing with ${SIGN_ID/#-/an ad hoc signature}"
+sign=(codesign --force --options runtime --sign "$SIGN_ID")
+entitled=()
+if [[ "$SIGN_ID" == - ]]; then
+  # Without a team, the helper could not load its own signed libraries.
+  cat > "$STAGE/adhoc.entitlements" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>
+PLIST
+  entitled=(--entitlements "$STAGE/adhoc.entitlements")
+else
+  sign+=(--timestamp)
+fi
+IN="$NEW/Contents/Resources/helper"
+libraries=()
+while IFS= read -r file; do
+  [[ "$(file -b "$file")" == Mach-O* ]] && libraries+=("$file")
+done < <(find "$IN/lib" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -100 \))
+(( $#libraries )) && "${sign[@]}" $libraries 2>/dev/null
+"${sign[@]}" $entitled --identifier net.oovra.hypergravity.helper "$IN/bin/hypergravity-helper" 2>/dev/null
+"${sign[@]}" "$NEW" 2>/dev/null
+codesign --verify --deep --strict "$NEW"
+if find "$NEW" -type l -exec readlink {} + | grep -q '^/'; then stop "A link points outside the app."; fi
+
+APP="$BUILD_DIR/Hypergravity.app"
+if [[ -e "$APP" ]]; then mv "$APP" "$STAGE/before.app"; fi
+mv "$NEW" "$APP"
+say "$APP"
+say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $(( $#libraries + 1 )) signed parts inside"
