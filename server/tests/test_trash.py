@@ -44,19 +44,60 @@ def test_what_belongs_to_another_model_stays(tmp_path: Path) -> None:
     assert what_goes(first, [], []) == [one, eyes]
 
 
+def put(repo: Path, version: str, name: str, content: str) -> Path:
+    """A file as the tools of Hugging Face keep it."""
+    blob, link = repo / f"blobs/{content}", repo / f"snapshots/{version}/{name}"
+    if not blob.exists():
+        make_gguf(blob)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(f"../../blobs/{content}")
+    return link
+
+
 def test_the_cache_of_hugging_face(tmp_path: Path) -> None:
     repo = tmp_path / "hub/models--maker--name"
-    (repo / "blobs").mkdir(parents=True)
-    files = []
-    for name in ("a", "b"):
-        blob = make_gguf(repo / f"blobs/{name * 8}")
-        link = repo / f"snapshots/123/{name}.gguf"
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(f"../../blobs/{blob.name}")
-        files.append(link)
-    first, second = map(found, files)
-    assert what_goes(first, [second], []) == [files[0], (repo / "blobs/aaaaaaaa").resolve()]
-    assert what_goes(first, [], []) == [repo]
+    first, second = put(repo, "123", "a.gguf", "aaaa"), put(repo, "123", "b.gguf", "bbbb")
+    put(repo, "123", "README.md", "cccc")
+    for others in ([found(second)], []):
+        assert what_goes(found(first), others, []) == [first, (repo / "blobs/aaaa").resolve()]
+    second.unlink()
+    assert what_goes(found(first), [], []) == [repo]
+    # Another version has the same description, and a model that nobody has asked about.
+    put(repo, "456", "README.md", "cccc")
+    put(repo, "456", "a.gguf", "dddd")
+    assert what_goes(found(first), [], []) == [first.parent, (repo / "blobs/aaaa").resolve()]
+
+
+def test_the_cache_of_hugging_face_with_mlx_models(tmp_path: Path) -> None:
+    repo = tmp_path / "hub/models--maker--name"
+    for version, weights in (("123", "aaaa"), ("456", "bbbb")):
+        put(repo, version, "config.json", "cccc")
+        put(repo, version, "model.safetensors", weights)
+    folder = repo / "snapshots/123"
+    assert what_goes(found(folder, "mlx"), [], []) == [folder, (repo / "blobs/aaaa").resolve()]
+    (repo / "notes.txt").write_text("mine")
+    for file in (repo / "snapshots/456").iterdir():
+        file.unlink()
+    blobs = sorted((repo / "blobs").resolve() / name for name in ("aaaa", "cccc"))
+    assert what_goes(found(folder, "mlx"), [], []) == [folder, *blobs]
+
+
+def test_a_link_goes_itself_and_not_what_it_leads_to(tmp_path: Path) -> None:
+    models, elsewhere = tmp_path / "models", make_gguf(tmp_path / "backup/one.gguf")
+    models.mkdir()
+    (models / "one.gguf").symlink_to(elsewhere)
+    assert what_goes(found(models / "one.gguf"), [], [models]) == [models / "one.gguf"]
+    # A part of a large model that is a link to something else.
+    secret, folder = tmp_path / "secret.txt", models / "maker/two"
+    secret.write_text("private")
+    parts = [make_gguf(folder / "two-00001-of-00002.gguf"), folder / "two-00002-of-00002.gguf"]
+    parts[1].symlink_to(secret)
+    (folder / "work").mkdir()
+    two = Found(str(parts[0]), "gguf", files=[str(p) for p in parts])
+    assert what_goes(two, [], [models]) == parts
+    # Also when the drive with the file is away.
+    elsewhere.unlink()
+    assert what_goes(found(models / "one.gguf"), [], [models]) == [models / "one.gguf"]
 
 
 async def test_a_person_is_asked_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

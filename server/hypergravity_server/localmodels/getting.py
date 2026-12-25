@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -35,6 +36,8 @@ _BESIDE_RE = re.compile(
     re.IGNORECASE,
 )
 _PARTS_OF_MLX = (".safetensors", ".json", ".jinja", ".model", ".tiktoken")
+# What the tools of Hugging Face make in the folder for one model.
+_IN_CACHE = frozenset({"blobs", "refs", "snapshots", "trees", ".no_exist", ".DS_Store"})
 
 
 class Asks(Exception):
@@ -55,6 +58,7 @@ class Getting:
         self.hub = Hub(engines, site=site)
         self.downloads = Downloads(self.hub, library.folder)
         self.downloads.arrived = self._arrived
+        self.downloads.needed = self._needed
         self._look = look
 
     async def start(self) -> None:
@@ -206,6 +210,16 @@ class Getting:
         files = {f.place for f in download.files}
         return next((e.id for e in here if e.found.path in files), here[0].id if here else "")
 
+    def _needed(self, download: Download) -> set[str]:
+        """The files of all other models on this Mac, and of their helpers."""
+        own = {path for f in download.files for path in (f.place, str(Path(f.place).parent))}
+        needed: set[str] = set()
+        for entry in self.library.entries():
+            if entry.why != "incomplete" and entry.found.path not in own:
+                helper = self.library.helper_for(entry.found)
+                needed |= {*entry.found.files, entry.found.eyes, helper.path if helper else ""}
+        return needed
+
     def add_downloads(self, models: list[ModelInfo]) -> None:
         """What is being fetched is in the list too. The finder only sees its first part."""
         for download in self.downloads.all:
@@ -309,29 +323,38 @@ def what_goes(
     found: Found, others: list[Found], places: list[Path], helper: Found | None = None
 ) -> list[Path]:
     """The files of a model and its helper, and nothing else. The whole folder, when nothing else is
-    in it, so that it can be put back in one piece."""
+    in it, so that it can be put back in one piece. A link goes itself, never what it leads to."""
     path = Path(found.path)
     if helper is not None and (found.form == "mlx" or not _is_in(helper.path, path.parent)):
         return what_goes(found, others, places) + what_goes(helper, others, places)
+    going = (
+        _of_mlx(path, others, places) if found.form == "mlx" else _of_gguf(found, others, places, helper)
+    )
+    cache = next((p for p in path.parents if p.name.startswith("models--")), None)
+    return going if cache is None else _with_content(cache, going)
+
+
+def _of_gguf(found: Found, others: list[Found], places: list[Path], helper: Found | None) -> list[Path]:
     used = {f for other in others for f in (other.path, other.eyes, *other.files) if f}
-    cache = next((p for p in (path, *path.parents) if p.name.startswith("models--")), None)
-    if cache is not None and not any(_is_in(f, cache) for f in used):
-        return [cache]
-    if found.form == "mlx" and cache is None:
-        return _of_mlx(path, others, places)
     files = [Path(f) for f in found.files or [found.path]] + ([Path(helper.path)] if helper else [])
     if found.eyes and found.eyes not in used:
         files.append(Path(found.eyes))
-    folder = path if found.form == "mlx" else path.parent
-    if cache is None and folder not in places and _is_alone(folder, files, used):
+    folder = Path(found.path).parent
+    if folder not in places and _is_alone(folder, files, used):
         return [folder]
-    # The cache of Hugging Face keeps the content elsewhere, under its sum.
-    whole = {str(f) for f in files}
-    pointed = [
-        f.resolve() for f in files
-        if f.is_symlink() and not any(Path(u).resolve() == f.resolve() for u in used - whole)
-    ]
-    return [f for f in (*files, *pointed) if f.exists() or f.is_symlink()]
+    return [f for f in files if os.path.lexists(f)]
+
+
+def _with_content(cache: Path, going: list[Path]) -> list[Path]:
+    """The cache of Hugging Face has a folder for each version, with links to the content, which lies
+    beside under its sum. What no other version needs goes along."""
+    links = {f for f in (cache / "snapshots").rglob("*") if f.is_symlink() or f.is_file()}
+    mine = {f for f in links if any(_is_in(str(f), path) for path in going)}
+    if links == mine and all(inside.name in _IN_CACHE for inside in cache.iterdir()):
+        return [cache]
+    theirs, blobs = {f.resolve() for f in links - mine}, (cache / "blobs").resolve()
+    content = {f.resolve() for f in mine if f.is_symlink()} - theirs
+    return going + sorted(f for f in content if f.parent == blobs and f.exists())
 
 
 def _of_mlx(path: Path, others: list[Found], places: list[Path]) -> list[Path]:
