@@ -128,10 +128,8 @@ private struct MenuBarSession: View {
                     StatusMark(kind: session.mark, size: 16)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(1)
-                        SessionReason(line: line, code: .macMonoSmall)
+                        SessionReason(line: line, code: .macMonoSmall, lines: canAllow ? nil : 3)
                             .type(.macNote)
-                            .lineLimit(canAllow ? nil : 2)
-                            .fixedSize(horizontal: false, vertical: true)
                         // Whatever can be allowed here is shown whole.
                         if canAllow, let command = approval.flatMap({ ApprovalText($0).command(besides: line.reason) }) {
                             Text(verbatim: command).type(.macMonoSmall).foregroundStyle(HG.ink).fixedSize(horizontal: false, vertical: true)

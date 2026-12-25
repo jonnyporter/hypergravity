@@ -357,7 +357,7 @@ final class ModelTests: XCTestCase {
         let large = WindowSpace(width: 1400, showsSidebar: true, hasSide: true, wanted: 420)
         XCTAssertFalse(large.sideCovers)
         XCTAssertEqual(large.side, 420)
-        XCTAssertEqual(WindowSpace(width: 1400, showsSidebar: true, hasSide: true, wanted: 5000).side, 740)
+        XCTAssertEqual(WindowSpace(width: 1400, showsSidebar: true, hasSide: true, wanted: 5000).side, 700)
         XCTAssertEqual(WindowSpace(width: 1400, showsSidebar: true, hasSide: true, wanted: 10).side, 360)
         XCTAssertEqual(WindowSpace(width: 1000, showsSidebar: true, hasSide: false, wanted: 420).side, 0)
     }

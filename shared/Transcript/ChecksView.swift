@@ -21,7 +21,7 @@ struct ChecksView: View {
         let words = ChecksWords(checks.list, work: work?.checks, project: project)
         let isFirstChoice = words.stage == .choose
         let isChoosing = checks.ticked != nil || isFirstChoice
-        WorkPage(scrolls: isChoosing || !words.stage.isUnderWay) {
+        WorkPage(scrolls: isChoosing || words.stage != .running) {
             VStack(alignment: .leading, spacing: 0) {
                 if isChoosing {
                     WorkHead(
@@ -32,9 +32,9 @@ struct ChecksView: View {
                 } else {
                     WorkHead(title: words.title, note: words.note, since: words.stage == .running ? since : nil)
                     if words.stage == .nothing {
-                        ownCommand.padding(.top, 20)
+                        ownCommand(isAlone: true).padding(.top, 20)
                     } else if words.stage.isUnderWay {
-                        underWay
+                        underWay(words.stage)
                     } else {
                         results(words)
                     }
@@ -72,7 +72,7 @@ struct ChecksView: View {
         if let list = checks.list, !list.chosen.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 // What failed comes first.
-                ForEach(list.chosen.filter { $0.mark == .failed } + list.chosen.filter { $0.mark != .failed }) { row($0) }
+                ForEach(list.chosen.filter { $0.mark == .failed } + list.chosen.filter { $0.mark != .failed }) { row($0, title: words.title) }
                 Rule()
                 more(list)
             }
@@ -82,14 +82,15 @@ struct ChecksView: View {
     }
 
     @ViewBuilder
-    private func row(_ check: Check) -> some View {
+    private func row(_ check: Check, title: String) -> some View {
         let time = check.result?.seconds.map { DurationFormatter.short(seconds: $0) }
         VStack(alignment: .leading, spacing: 0) {
             WorkLine(
                 mark: check.mark, title: check.name, note: check.words, isNoteCode: true,
                 trailing: [check.outcome, check.outcome == nil ? nil : time].compactMap { $0 }.joined(separator: ", "), isStrong: true
             )
-            if let explanation = check.result?.explanation {
+            // Not twice, where it is what the page says on top.
+            if let explanation = check.result?.explanation, explanation != title {
                 Text.marked(explanation, code: Sized.mono)
                     .type(Sized.note)
                     .foregroundStyle(HG.ink)
@@ -143,7 +144,7 @@ struct ChecksView: View {
     // MARK: - While they run
 
     @ViewBuilder
-    private var underWay: some View {
+    private func underWay(_ stage: ChecksWords.Stage) -> some View {
         let chosen = checks.list?.chosen ?? []
         if chosen.count > 1 {
             VStack(spacing: 0) {
@@ -154,10 +155,12 @@ struct ChecksView: View {
             .padding(.horizontal, Sized.side)
             .padding(.top, 12)
         }
-        let current = chosen.first { $0.result?.state == .running }
-        LiveOutput(output: checks.socket.checkOutput, check: current?.id, before: current?.result?.output ?? "")
-            .padding(.horizontal, Sized.side)
-            .padding(.top, 16)
+        if stage == .running {
+            let current = chosen.first { $0.result?.state == .running }
+            LiveOutput(output: checks.socket.checkOutput, check: current?.id, before: CheckOutput.tidy(current?.result?.output ?? ""))
+                .padding(.horizontal, Sized.side)
+                .padding(.top, 16)
+        }
     }
 
     // MARK: - Choosing
@@ -177,7 +180,7 @@ struct ChecksView: View {
                 .overlay(alignment: .top) { Rule() }
                 .padding(.horizontal, Sized.side)
             }
-            ownCommand
+            ownCommand(isAlone: false)
                 .padding(.top, 16)
                 .overlay(alignment: .top) { Rule() }
         }
@@ -185,9 +188,9 @@ struct ChecksView: View {
     }
 
     /// For what nobody could find in the files of the project.
-    private var ownCommand: some View {
+    private func ownCommand(isAlone: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(Copy.Checks.own).type(Sized.note).foregroundStyle(HG.muted).accessibilityHidden(true)
+            if !isAlone { Text(Copy.Checks.own).type(Sized.note).foregroundStyle(HG.muted).accessibilityHidden(true) }
             TextField(Copy.Checks.own, text: $checks.own, prompt: Text(verbatim: "make test").foregroundStyle(HG.dim), axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...4)

@@ -44,8 +44,8 @@ struct Sidebar: View {
 
     private var mac: some View {
         Button { window.showMac() } label: {
-            HStack(spacing: 14) {
-                HoleOfThisMac(size: 72)
+            HStack(spacing: 13) {
+                HoleOfThisMac(size: 62)
                 MacLines()
             }
         }
@@ -63,7 +63,7 @@ struct Sidebar: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     MacLabel(group.title).padding(.horizontal, 20).padding(.bottom, 4)
                     ForEach(shown(group)) { session in
-                        SessionRow(session: session, isOpen: window.sessionID == session.id, needsYou: group.state == .needsYou) {
+                        SessionRow(session: session, isOpen: window.sessionID == session.id, lines: group.state == .done ? 1 : 3) {
                             window.show(session.id)
                         }
                         .padding(.horizontal, 10)
@@ -228,8 +228,8 @@ struct SessionRow: View {
 
     let session: SessionSummary
     let isOpen: Bool
-    /// What it needs is worth a second line.
-    var needsYou = false
+    /// The reason is whole as long as someone may have to do something.
+    var lines = 1
     let onOpen: () -> Void
 
     @State private var isOver = false
@@ -246,10 +246,9 @@ struct SessionRow: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         SessionTime(session: session)
                     }
-                    SessionReason(line: line, code: .macMonoSmall)
+                    SessionReason(line: line, code: .macMonoSmall, lines: lines)
                         .type(.macNote)
-                        .lineLimit(needsYou ? 2 : 1)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

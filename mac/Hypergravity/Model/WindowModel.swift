@@ -230,7 +230,8 @@ final class WindowModel {
 
 /// How the parts of a window share its width.
 struct WindowSpace: Equatable {
-    static let sidebar: CGFloat = 260
+    /// Wide enough for a title and its time where the window has the room.
+    static func sidebar(in width: CGFloat) -> CGFloat { min(max((width * 0.245).rounded(), 260), 300) }
     static let smallestMiddle: CGFloat = 400
     static let smallestSide: CGFloat = 360
 
@@ -243,7 +244,7 @@ struct WindowSpace: Equatable {
 
     /// - Parameter wanted: the panel's width as it was dragged.
     init(width: CGFloat, showsSidebar: Bool, hasSide: Bool, wanted: CGFloat) {
-        sidebar = showsSidebar ? Self.sidebar : 0
+        sidebar = showsSidebar ? Self.sidebar(in: width) : 0
         let rest = width - sidebar
         guard hasSide else {
             side = 0

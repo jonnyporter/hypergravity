@@ -390,17 +390,25 @@ struct SessionReason: View {
     let line: SessionLine
     /// For the code in it.
     let code: TypeStyle
+    /// `nil` for as many as it takes. In a single line the folder is left out where it would be
+    /// cut.
+    var lines: Int?
 
     var body: some View {
         let reason = Text.marked(line.reason, code: code, HG.muted)
+        let whole = line.folder.map { reason + Text(verbatim: ", \($0)").foregroundStyle(HG.dim) } ?? reason
         Group {
-            if let folder = line.folder {
-                reason + Text(verbatim: ", \(folder)").foregroundStyle(HG.dim)
+            if lines == 1 {
+                ViewThatFits(in: .horizontal) {
+                    whole.lineLimit(1)
+                    reason.lineLimit(1)
+                }
             } else {
-                reason
+                whole.lineLimit(lines)
             }
         }
         .foregroundStyle(HG.muted)
         .truncationMode(.tail)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

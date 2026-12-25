@@ -99,6 +99,18 @@ struct CheckTests {
 
     // MARK: A command of one's own
 
+    @Test func rulesAndGapsFitIntoANarrowBox() {
+        let rule = String(repeating: "=", count: 28)
+        #expect(CheckOutput.tidy("\(rule) test session starts \(rule)") == "=== test session starts ===")
+        #expect(CheckOutput.tidy("tests/test_dates.py ........FF" + String(repeating: " ", count: 43) + "[ 41%]") == "tests/test_dates.py ........FF  [ 41%]")
+        // What stands at the left keeps its place, and a short line is left alone.
+        let code = "            return datetime.strptime(text.strip(), form).date()"
+        #expect(CheckOutput.tidy(code) == code)
+        #expect(CheckOutput.tidy("a      b ---------") == "a      b ---------")
+        let blocks = CheckOutput.adding("\(rule) FAILURES \(rule)\nassert 1 == 2\n", to: [])
+        #expect(blocks.map(\.text) == ["=== FAILURES ===\nassert 1 == 2\n"])
+    }
+
     @Test func aPhoneMayNotChangeTheCommand() {
         #expect("  npm test \u{2014} \u{2014}watch\n".asCommand == "npm test -- --watch")
         #expect("echo \u{201C}it\u{2019}s\u{201D}".asCommand == "echo \"it's\"")

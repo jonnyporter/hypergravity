@@ -69,6 +69,12 @@ struct QuestionForm: View {
     var focusRequest = 0
 
     @FocusState private var isTyping: Bool
+    #if os(macOS)
+    /// It stands in the conversation, where the question should stay in sight above it.
+    private static let smallestAnswer = 1
+    #else
+    private static let smallestAnswer = 3
+    #endif
 
     var body: some View {
         let options = question.choices
@@ -106,7 +112,7 @@ struct QuestionForm: View {
                 TextField("", text: $draft.words, axis: .vertical)
                     .type(.body)
                     .foregroundStyle(HG.ink)
-                    .lineLimit(3...8)
+                    .lineLimit(Self.smallestAnswer...8)
                     .focused($isTyping)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 14)

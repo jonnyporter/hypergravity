@@ -262,10 +262,8 @@ private struct SessionRow: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             time
                         }
-                        SessionReason(line: line, code: .monoSmall)
+                        SessionReason(line: line, code: .monoSmall, lines: short == nil ? 3 : nil)
                             .type(.label)
-                            .lineLimit(short == nil ? 2 : nil)
-                            .fixedSize(horizontal: false, vertical: true)
                         // Whatever can be allowed here is shown whole.
                         if let command = short.flatMap({ ApprovalText($0).command(besides: line.reason) }) {
                             Text(verbatim: command)
