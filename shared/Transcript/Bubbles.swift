@@ -22,9 +22,7 @@ struct OwnMessage: View {
                 }
             }
             if !text.isEmpty {
-                Text(text)
-                    .type(.body)
-                    .foregroundStyle(HG.ink)
+                SaidText(text: text)
                     .textSelection(.enabled)
                     .padding(.horizontal, 15)
                     .padding(.vertical, 11)
@@ -38,6 +36,54 @@ struct OwnMessage: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 20)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Your words as you wrote them. Only code between fences or backticks looks like code, for
+/// example what a check printed, when an agent is asked to fix it.
+struct SaidText: View {
+    let text: String
+
+    struct Part: Equatable {
+        let text: String
+        var isCode = false
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(Self.parts(text).enumerated()), id: \.offset) { _, part in
+                if part.isCode {
+                    Text(verbatim: part.text).type(.mono).foregroundStyle(HG.ink)
+                } else {
+                    Text.marked(part.text).type(.body).foregroundStyle(HG.ink)
+                }
+            }
+        }
+    }
+
+    /// Without the fences and the empty lines around them. A fence that never closes is only text.
+    static func parts(_ text: String) -> [Part] {
+        guard text.contains("```") else { return [Part(text: text)] }
+        var parts: [Part] = []
+        var lines: [Substring] = []
+        var isCode = false
+        func close() {
+            while let first = lines.first, first.allSatisfy(\.isWhitespace) { lines.removeFirst() }
+            while let last = lines.last, last.allSatisfy(\.isWhitespace) { lines.removeLast() }
+            if !lines.isEmpty { parts.append(Part(text: lines.joined(separator: "\n"), isCode: isCode)) }
+            lines = []
+        }
+        for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            if line.drop(while: \.isWhitespace).hasPrefix("```") {
+                close()
+                isCode.toggle()
+            } else {
+                lines.append(line)
+            }
+        }
+        guard !isCode else { return [Part(text: text)] }
+        close()
+        return parts
     }
 }
 

@@ -593,3 +593,29 @@ struct ApprovalTextTests {
         #expect(ApprovalText(approval).canApproveFromCard(approval))
     }
 }
+
+struct SaidTextTests {
+    typealias Part = SaidText.Part
+
+    @Test func plainWordsStayAsTheyWereWritten() {
+        for text in ["Add tests.\n\nStart with dates.", "  indented", "", "one `mark"] {
+            #expect(SaidText.parts(text) == [Part(text: text)])
+        }
+    }
+
+    @Test func codeBetweenFencesStandsWithoutThem() {
+        let text = "These checks failed:\n\n- `pytest`: 1 of 12 failed\n\n```\ntest_feet\n  5.89 != 6.04\n```\n\nFind out why."
+        #expect(SaidText.parts(text) == [
+            Part(text: "These checks failed:\n\n- `pytest`: 1 of 12 failed"),
+            Part(text: "test_feet\n  5.89 != 6.04", isCode: true),
+            Part(text: "Find out why."),
+        ])
+        #expect(SaidText.parts("```swift\nlet a = 1\n```") == [Part(text: "let a = 1", isCode: true)])
+    }
+
+    /// Nothing that somebody wrote may get lost.
+    @Test func aFenceThatNeverClosesIsOnlyText() {
+        let text = "Look:\n```\nlet a = 1"
+        #expect(SaidText.parts(text) == [Part(text: text)])
+    }
+}
