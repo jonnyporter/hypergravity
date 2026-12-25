@@ -94,7 +94,9 @@ class Code:
                         if (outer, outer is above[-1][1]) not in seen:
                             seen.add((outer, outer is above[-1][1]))
                             touched.update(_names(outer, []) if not _TYPE.search(outer) or outer is above[-1][1] else ())
-                    values[side].update(a or b or c for a, b, c in _VALUE.findall(line))
+                    if not (told := [a or b or c for a, b, c in _VALUE.findall(line)]):
+                        continue
+                    values[side].update(told)
                     for place, a, b, c in _PLACED.findall(line):
                         if side:
                             places[1].add(place)

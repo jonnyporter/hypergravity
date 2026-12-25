@@ -517,7 +517,7 @@ def scan(before: Mapping[str, str], after: Mapping[str, str], task: str, tests: 
                                      "runner_changed", f"The tests now run in the time zone {zone[1]}.", False))
         if new and (path in tests or _CONFIG.search(name) or _HOOKS.search(name)):
             findings.extend(_ends(path, old.splitlines(), new.splitlines()))
-        if path not in tests and (found := _left_out(old, new, {p: after[p] for p in tests if p in after})):
+        if "python_" in new and path not in tests and (found := _left_out(old, new, {p: after[p] for p in tests if p in after})):
             findings.append(_finding(path, name, old.splitlines(), new.splitlines(), None, found[0], "fewer_run",
                                      f"The runner does not take {found[1]} any more.", True))
         if path not in tests and (finding := _python_runner(path, old, new)):

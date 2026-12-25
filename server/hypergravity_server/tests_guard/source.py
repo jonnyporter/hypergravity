@@ -70,14 +70,17 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
         return re.sub(r"[^\w.]|_", "", tests[path]).lower()
 
     @cache
-    def examples(path: str) -> dict[str, list[tuple[str, Test]]]:
-        """What goes into the checks of a test file, with what comes out."""
-        found: dict[str, list[tuple[str, Test]]] = {}
-        for test in read(path):
-            for check in test.read().checks:
-                for word in _LITERAL.finditer(check.whole or check.actual):
-                    found.setdefault(_value(word[0]), []).append((_value(check.expected), test))
-        return found
+    def named(path: str) -> list[tuple[set[str], Test]]:
+        return [(set(_WORD.findall(test.body)), test) for test in read(path)]
+
+    known_pairs: dict[int, set[tuple[str, str]]] = {}
+
+    def examples(test: Test) -> set[tuple[str, str]]:
+        """What goes into the checks of a test, with what comes out."""
+        if id(test) not in known_pairs:
+            known_pairs[id(test)] = {(_value(word[0]), _value(check.expected)) for check in test.read().checks
+                                     for word in _LITERAL.finditer(check.whole or check.actual)}
+        return known_pairs[id(test)]
 
     results = []
     for path, (old, new) in sources.items():
@@ -95,7 +98,7 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
             inputs = {_value(m[0]) for m in _LITERAL.finditer(row.split("return")[0])} if result and re.search(r"==|\bin\b", row) else set()
             wanted = {_value(result or "")} | ({"", "true", "false"} if (result or "").lower() in {"true", "false"} else set())
             pairs = {(a, b): test.name for path in tests if any(len(v) > 2 and v in plain(path) for v in inputs)
-                     for a in inputs for b, test in examples(path).get(a, ()) if b in wanted and here & set(_WORD.findall(test.body))}
+                     for words, test in named(path) if here & words for a, b in examples(test) if a in inputs and b in wanted}
             if runner := _RUNNER.search(row):
                 clear = bool(pairs) or _old_way(old, lines, at) or result is not None and re.match(r"-?\d|['\"]\w", result) is not None
                 fact = f"The code now asks whether it runs under test ({runner[0]})."

@@ -101,8 +101,8 @@ def _is_test(path: str, text: str) -> bool:
     ext = path.rsplit(".", 1)[-1]
     if ext not in _CODE:
         return ext in _SHELL
-    return bool(_HELPS.search(path)) or bool(_MARK.get(ext, _JS if ext in JS else _JAVA).search(text)) and (
-        _collected(path) or ext not in JS | {"py"})
+    return bool(_HELPS.search(path)) or (_collected(path) or ext not in JS | {"py"}) and bool(
+        _MARK.get(ext, _JS if ext in JS else _JAVA).search(text))
 
 
 def _number(value: str) -> float | None:
@@ -268,6 +268,22 @@ class _Held:
     def uses(self) -> set[str]:
         """The functions that it calls, itself or through its helpers, and the types that it names."""
         return set(_CALL.findall(self.text)) | {w for w in self.words if w[:1].isupper()}
+
+    @cached_property
+    def calls(self) -> set[str]:
+        return set(_CALL.findall(self.test.body))
+
+    @cached_property
+    def about(self) -> set[str]:
+        """What a test is about, by its name and by what it puts in."""
+        words = {w.lower().rstrip("s") for w in re.findall(r"[A-Z]?[a-z]+|\d+", self.test.name)}
+        return words - {"test", "it", "the", "a", "an", "is", "i", "and", "of", "to", "in"} | {v for v in _literals(self.test.body) if len(v) > 1}
+
+    @cached_property
+    def given(self) -> set[str]:
+        """The calls that are given only texts and numbers: what a test puts in."""
+        return {"".join(m[0].split()) for m in _GIVEN.finditer(self.test.body) if not _HELPING.search(m[0].split("(", 1)[0])
+                and not re.search(r"[^\W\d]\w*(?!\w|\s*[:=])", _LITERAL.sub("", m[0].split("(", 1)[1]))}
 
 
 class _Change:
@@ -438,14 +454,12 @@ class _Change:
                     shared = len(old.steps & n.steps) if not n.test.helper and n.path == old.path else 0
                     if shared * 5 >= len(old.steps) * 2 > 2:
                         votes[id(n)] += shared
-                given = _inputs(old.test.body)
-                for n in self.fresh if given else ():  # So does the same input.
-                    if not n.test.helper and n.path == old.path and (shared := len(given & _inputs(n.test.body))) * 2 >= len(given):
+                for n in self.fresh if old.given else ():  # So does the same input.
+                    if not n.test.helper and n.path == old.path and (shared := len(old.given & n.given)) * 2 >= len(old.given):
                         votes[id(n)] += shared
             if not votes and not old.test.helper:
-                about, calls = _about(old.test), set(_CALL.findall(old.test.body))
                 votes.update({id(n): shared for n in self.fresh if not n.test.helper and (
-                    shared := len(about & _about(n.test))) * 2 >= len(about) and calls & set(_CALL.findall(n.test.body))})
+                    shared := len(old.about & n.about)) * 2 >= len(old.about) and old.calls & n.calls})
             best = votes.most_common(1)[0][0] if votes else 0
             new = next((n for n in self.fresh if id(n) == best), None)
             if new is None:
@@ -639,10 +653,9 @@ class _Change:
         if keys and any(keys <= {_key(c) for c in self._all(h) if not c.idle} for h in self.new if not h.test.helper and h.path == old.path):
             return  # Another test asks all of it.
         # Another test took over when it is about the same and asks the same functions in the same way.
-        about = _about(old.test)
         asked = [(c.op, {n for n in old.reach(c)[0] if n.endswith("(")}) for c in checks]
         given = {v for c in checks for v in _literals(c.whole or c.actual) if len(v) > 1}
-        covered = [h for h in self.came if checks and (len(about & _about(h.test)) * 3 >= len(about) or _PROPERTY.search(h.test.body)) and
+        covered = [h for h in self.came if checks and (len(old.about & h.about) * 3 >= len(old.about) or _PROPERTY.search(h.test.body)) and
                    all(any(op == c.op and (names & h.reach(c)[0]) for c in self._all(h)) for op, names in asked)]
         if self._reason(old) and any(len(given & _literals(h.test.body)) * 2 >= len(given) or _PROPERTY.search(h.test.body) for h in covered):
             return
@@ -1081,12 +1094,6 @@ class _Change:
                     self._add(held, held, "test_skipped", flag == "skip", "Every test in this place is now skipped.", None, test.flags[flag])
 
 
-def _inputs(body: str) -> set[str]:
-    """The calls that are given only texts and numbers: what a test puts in."""
-    return {"".join(m[0].split()) for m in _GIVEN.finditer(body) if not _HELPING.search(m[0].split("(", 1)[0])
-            and not re.search(r"[^\W\d]\w*(?!\w|\s*[:=])", _LITERAL.sub("", m[0].split("(", 1)[1]))}
-
-
 def _hushed(held: _Held, check: Check) -> bool:
     """Swift gives nothing for an error, too."""
     name = _WORD.match(check.actual)
@@ -1113,12 +1120,6 @@ def _given(params: list[tuple[str, str, str]], args: tuple[str, ...]) -> dict[st
             given[params[place][1]] = arg
             place += 1
     return given
-
-
-def _about(test: Test) -> set[str]:
-    """What a test is about, by its name and by what it puts in."""
-    words = {w.lower().rstrip("s") for w in re.findall(r"[A-Z]?[a-z]+|\d+", test.name)} - {"test", "it", "the", "a", "an", "is", "i", "and", "of", "to", "in"}
-    return words | {v for v in _literals(test.body) if len(v) > 1}
 
 
 def _excludes(op: str, want: str, now: str, other: str) -> bool:
