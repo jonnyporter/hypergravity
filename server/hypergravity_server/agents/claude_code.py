@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
 import tempfile
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,8 @@ _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed":
 _HIDDEN = {"ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
            "EnterPlanMode", "ExitPlanMode", "AskUserQuestion"}
 _LOOK_ONLY = "This session may only look at things. Say what you would do instead."
+# So many seconds a question waits for the words before it.
+_PATIENCE = 2.0
 
 
 class ClaudeCode:
@@ -45,6 +49,8 @@ class ClaudeCode:
         self._todo: dict[str, PlanStep] = {}
         self._streamed: set[str] = set()
         self._drafts: dict[int, list[str]] = {}
+        # The steps that its output has told of. The question about one comes over another line.
+        self._told: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
 
     async def open(self) -> None:
         await self._bridge.start()
@@ -148,6 +154,7 @@ class ClaudeCode:
         kind = message.get("type")
         # What its helpers say to each other stays between them. Their steps show as one.
         if kind != "result" and message.get("parent_tool_use_id"):
+            self._has_told(message.get("message") or {})
             return None
         if kind == "system":
             await self._take_system(message)
@@ -155,6 +162,7 @@ class ClaudeCode:
             await self._take_piece(message.get("event") or {})
         elif kind == "assistant":
             await self._take_message(message.get("message") or {})
+            self._has_told(message.get("message") or {})
         elif kind == "user":
             await self._take_results(message)
         elif kind == "rate_limit_event":
@@ -213,6 +221,12 @@ class ClaudeCode:
                 await self._turn.think(block.get("thinking") or "")
             elif kind == "tool_use":
                 await self._note_step(block["id"], block["name"], block.get("input") or {})
+
+    def _has_told(self, message: dict[str, Any]) -> None:
+        content = message.get("content")
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") == "tool_use":
+                self._told[str(block.get("id"))].set()
 
     async def _take_results(self, message: dict[str, Any]) -> None:
         content = (message.get("message") or {}).get("content")
@@ -331,6 +345,9 @@ class ClaudeCode:
 
         if name == f"mcp__{SERVER_NAME}__{TOOL_NAME}":
             return no("This is not for direct use.")
+        # Else a step could stand above the words that announce it, when this Mac is busy.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._told[id].wait(), _PATIENCE)
         allowed = {"behavior": "allow", "updatedInput": given}
         if name == "AskUserQuestion":
             answers: dict[str, str] = {}
