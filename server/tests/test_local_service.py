@@ -766,3 +766,31 @@ async def test_forget_cannot_be_undone_by_an_unload(
         go.set()
         await asyncio.gather(unloading, deleting)
     assert models.kept.size() == 0
+
+
+async def test_making_room_spares_a_model_that_just_started(
+    make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = make()
+    there = [{"identifier": "big", "status": "idle"}]
+
+    async def held(url: str, wait: float) -> dict[str, float]:
+        return {"model_memory_gb": 17.0}
+
+    async def lms(args: list[str], timeout: float) -> tuple[int, str, str]:
+        if args[0] == "unload":
+            assert args == ["unload", "big"]
+            there.pop(0)
+        return 0, json.dumps(there), ""
+
+    def progress(share: float, detail: str) -> None:
+        if detail == words.MAKING_ROOM:
+            there.append({"identifier": "new", "status": "generating"})
+
+    monkeypatch.setattr(service, "find_lms_binary", lambda: "/usr/bin/true")
+    monkeypatch.setattr(models._lm_studio_memory, "read", held)
+    monkeypatch.setattr(models, "_run_lms", lms)
+    monkeypatch.setattr(fit, "room_now", lambda given_back: fit.Room(24 * GIB, 0))
+    with pytest.raises(EngineError, match=words.OTHER_APP_BUSY):
+        await models.load_model_streaming("one", 0, progress)
+    assert there[-1]["identifier"] == "new" and models.loading is None

@@ -524,26 +524,38 @@ class LocalModels(LMStudioClient):
         held = (await self._lm_studio_memory.read(self.base_url, wait=8.0))["model_memory_gb"]
         if not held:
             return False
-        if await self._is_lm_studio_busy():
-            raise EngineError(words.OTHER_APP_BUSY)
+        idle = await self._idle_in_lm_studio()
+        if not idle:
+            return False
         await invoke_progress(progress_cb, 0.0, words.MAKING_ROOM)
-        await super()._unload_all_unlocked()
+        # Another app may have started a model while we reported progress.
+        for name in idle:
+            if name in await self._idle_in_lm_studio():
+                code, _, _ = await self._run_lms(["unload", name], timeout=60.0)
+                if code:
+                    raise EngineError(words.OTHER_APP_BUSY)
+                self._tracked_contexts.pop(name, None)
         self._lm_studio_memory.forget()
         return True
 
-    async def _is_lm_studio_busy(self) -> bool:
+    async def _idle_in_lm_studio(self) -> list[str]:
         """When it can't be asked, its model stays where it is."""
         try:
             code, out, _ = await self._run_lms(["ps", "--json"], timeout=8.0)
             there = json.loads(out) if code == 0 else None
-        except (OSError, TimeoutError, ValueError, RuntimeError):
-            return True
+        except (OSError, TimeoutError, ValueError, RuntimeError) as exc:
+            raise EngineError(words.OTHER_APP_BUSY) from exc
         if not isinstance(there, list):
-            return True
-        return any(
-            str(model.get("status") or "idle").lower() != "idle" or model.get("queued")
-            for model in there if isinstance(model, dict)
-        )
+            raise EngineError(words.OTHER_APP_BUSY)
+        idle = []
+        for model in there:
+            name = model.get("identifier") if isinstance(model, dict) else None
+            if not isinstance(name, str) or not name or name.startswith("-"):
+                raise EngineError(words.OTHER_APP_BUSY)
+            if str(model.get("status")).lower() != "idle" or model.get("queued"):
+                raise EngineError(words.OTHER_APP_BUSY)
+            idle.append(name)
+        return idle
 
     def cancel_load(self) -> bool:
         if self._starting is None:
