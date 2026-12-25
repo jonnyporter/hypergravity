@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import random
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -11,7 +13,7 @@ import numpy as np
 import pytest
 
 from hypergravity_server.localmodels.mlx_worker.grammar import Grammar, Vocabulary
-from hypergravity_server.localmodels.mlx_worker.speech import Speech
+from hypergravity_server.localmodels.mlx_worker.speech import Speech, style_of
 from hypergravity_server.tools import TOOL_DEFINITIONS
 
 
@@ -62,12 +64,15 @@ def _check(style: str, text: str, *, tools: list[dict] = TOOLS, opened: str = ""
     grammar = Grammar(style, tools, words, opened)
     data = text.encode()
     offset = 0
-    for token in words.encode(text) if tokens is None else tokens:
+    sequence = words.encode(text) if tokens is None else tokens
+    for i, token in enumerate(sequence):
         mask = grammar.allowed()
         assert mask is None or mask[token], (style, data[:offset], words.bytes_of(token))
         fixed = grammar.certain()
         if fixed:
             assert data.startswith(b"".join(map(words.bytes_of, fixed)), offset)
+            if tokens is None:
+                assert sequence[i:i + len(fixed)] == fixed, (style, data[:offset], fixed)
         grammar.took([token])
         offset += len(words.bytes_of(token))
     assert offset == len(data)
@@ -187,4 +192,84 @@ def test_frames() -> None:
     _check("inkling", "<|message_model|><|content_text|>example <|content_invoke_tool_json|>no<|end_message|>")
     _check("harmony", "<|channel|>analysis<|message|> to=functions.invalid<|end|>"
            "<|start|>assistant to=functions.done<|message|><|call|>")
+
+
+_MODELS = Path(__file__).resolve().parents[3] / "tokenizers"
+_FAMILIES = {"muse": "muse_glimmer", "qwen": "qwen3_5", "gemma": "gemma4", "glm": "flint", "inkling": "inkling2"}
+_EXAMPLES = {
+    "list_dir": {"path": "src"},
+    "find_files": {"pattern": "*.py", "path": "src"},
+    "read_file": {"path": "src/main.py", "start_line": 10, "end_line": 35},
+    "search_files": {"query": "hello", "glob": "*.py"},
+    "git_status": {},
+    "git_diff": {"path": "src/main.py"},
+    "update_plan": {"steps": [{"title": "Read code", "status": "done"}, {"title": "Test", "status": "pending"}]},
+    "update_focus": {"focus": "Reading code"},
+    "ask_user": {"question": "Continue?", "options": ["Yes", "No"], "allow_custom": True},
+    "edit_file": {"path": "src/main.py", "old_text": "n = 1", "new_text": "n = 2"},
+    "write_file": {"path": "src/main.py", "content": 'print("Über 🍎")\n'},
+    "run_command": {"command": "ls -la", "timeout_seconds": 10},
+}
+
+
+class ModelWords:
+    """Decode byte-level BPE and Gemma byte fallback without losing partial UTF-8."""
+
+    def __init__(self, folder: Path) -> None:
+        tokenizers = pytest.importorskip("tokenizers")
+        self.tokenizer = tokenizers.Tokenizer.from_file(str(folder / "tokenizer.json"))
+        vocab = self.tokenizer.get_vocab()
+        self.size = max(vocab.values()) + 1
+        self.parts = [b""] * self.size
+        added = self.tokenizer.get_added_tokens_decoder()
+        hidden = [*range(33), *range(127, 161), 173]
+        decode = {256 + i: c for i, c in enumerate(hidden)}
+        gemma = folder.name == "gemma4"
+        for s, i in vocab.items():
+            if i in added:
+                self.parts[i] = s.encode()
+            elif gemma:
+                self.parts[i] = (bytes.fromhex(s[3:5]) if re.fullmatch("<0x[0-9A-Fa-f]{2}>", s)
+                                 else s.replace("▁", " ").encode())
+            else:
+                self.parts[i] = s.translate(decode).encode("latin1")
+
+    def bytes_of(self, token: int) -> bytes:
+        return self.parts[token]
+
+    def encode(self, text: str) -> list[int]:
+        return self.tokenizer.encode(text, add_special_tokens=False).ids
+
+
+def _template(folder: Path, style: str) -> Any:
+    jinja = pytest.importorskip("jinja2")
+    source = (folder / "chat_template.jinja").read_text()
+    assert style_of(source) == style
+    env = jinja.Environment(trim_blocks=True, lstrip_blocks=True, extensions=["jinja2.ext.loopcontrols"])
+    env.filters["tojson"] = lambda x, **kw: json.dumps(x, **({"ensure_ascii": False} | kw))
+    source = re.sub(r"{%-?\s*(?:end)?generation\s*-?%}", "", source)
+    return env.from_string(source)
+
+
+def _render(template: Any, style: str, name: str, args: dict) -> str:
+    tc = {"type": "function", "function": {"name": name, "arguments": args}}
+    answer = template.render(messages=[{"role": "user", "content": "go"},
+                                       {"role": "assistant", "content": "", "tool_calls": [tc]}])
+    start = {"muse": "<|start|>assistant", "gemma": "<|tool_call>", "inkling": "<|message_model|>"}
+    return answer[answer.index(start.get(style, "<tool_call>")):]
+
+
+@pytest.mark.parametrize("style", _FAMILIES)
+def test_templates(style: str) -> None:
+    folder = _MODELS / _FAMILIES[style]
+    if not (folder / "tokenizer.json").exists():
+        pytest.skip("No local tokenizer")
+    words = ModelWords(folder)
+    template = _template(folder, style)
+    assert set(_EXAMPLES) == {t["function"]["name"] for t in TOOL_DEFINITIONS}
+    for name, args in _EXAMPLES.items():
+        answer = _render(template, style, name, args)
+        assert _calls(style, TOOL_DEFINITIONS, answer) == [(name, args)]
+        assert b"".join(map(words.bytes_of, words.encode(answer))) == answer.encode()
+        _check(style, answer, tools=TOOL_DEFINITIONS, words=words)
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from functools import cache, cached_property, lru_cache
 import html
@@ -35,12 +35,21 @@ class _State:
 
     def __init__(self, build: Callable[[], dict[int, _State]]) -> None:
         self.build = build
+        self.marks: tuple[bytes, ...] = ()
 
     @cached_property
     def edges(self) -> dict[int, _State]:
         result = self.build()
         del self.build
         return result
+
+    @cached_property
+    def base(self) -> _State | None:
+        if len(self.edges) > 128:
+            common = self.edges.get(127)
+            if common and sum(v is common for v in common.edges.values()) > 128:
+                return common
+        return None
 
     def read(self, data: bytes, start: int = 0) -> _State | None:
         here = self
@@ -98,7 +107,9 @@ def _scan(marks: dict[bytes, _State]) -> _State:
             return edges
         return _State(build)
 
-    return at(b"")
+    first = at(b"")
+    first.marks = tuple(marks)
+    return first
 
 
 def _raw(close: str, followers: tuple[str, ...], end: _State) -> _State:
@@ -144,13 +155,16 @@ class _Index:
         self.extras: dict[bytes, np.ndarray] = {}
         self.masks: OrderedDict[_State, np.ndarray | None] = OrderedDict()
 
-    def _exceptions(self, base: _State) -> np.ndarray:
-        # Most tokens never leave the loop in file contents or a JSON string.
-        table = bytes(base.edges.get(c) is not base for c in _BYTES)
-        if table not in self.extras:
-            pos = np.flatnonzero(np.frombuffer(self.flat.translate(table), dtype=np.bool_))
-            self.extras[table] = np.unique(self.ends.searchsorted(pos, side="right"))
-        return self.extras[table]
+    def _exceptions(self, key: bytes) -> np.ndarray:
+        # A complete mark must occur before a file token could ever be rejected.
+        if key not in self.extras:
+            if len(key) == 256:
+                pos = np.flatnonzero(np.frombuffer(self.flat.translate(key), dtype=np.bool_))
+            else:
+                pos = np.fromiter((m.start() for m in re.finditer(re.escape(key), self.flat)), dtype=np.int64)
+            ids = self.ends.searchsorted(pos, side="right")
+            self.extras[key] = ids[np.diff(ids, prepend=-1) > 0]
+        return self.extras[key]
 
     def mask(self, state: _State) -> np.ndarray | None:
         if state in self.masks:
@@ -166,11 +180,7 @@ class _Index:
                 return
 
             edges = node.edges
-            base = None
-            if len(edges) > 128:
-                common, count = Counter(edges.values()).most_common(1)[0]
-                if count > 128 and sum(v is common for v in common.edges.values()) > 128:
-                    base = common
+            base = node.base
             if base is None:
                 mask[lo:hi] = False
                 while lo < hi and len(self.sorted[lo]) == depth:
@@ -179,10 +189,12 @@ class _Index:
                 choices = edges.items()
             else:
                 mask[lo:hi] = True
-                special = self._exceptions(base)
-                left, right = special.searchsorted((lo, hi))
-                for i in special[left:right]:
-                    mask[i] = base.read(self.sorted[i], depth) is not None
+                for key in base.marks or (bytes(base.edges.get(c) is not base for c in _BYTES),):
+                    special = self._exceptions(key)
+                    if special.size:
+                        left, right = special.searchsorted((lo, hi))
+                        for i in special[left:right]:
+                            mask[i] = base.read(self.sorted[i], depth) is not None
                 choices = ((c, edges.get(c)) for c in _BYTES if edges.get(c) is not base.edges.get(c))
             for c, child in choices:
                 part = prefix + bytes([c])
@@ -198,8 +210,9 @@ class _Index:
         visit(state, b"", 0, len(mask))
         result = None
         if not mask.all():
-            result = np.empty_like(mask)
-            result[self.ids] = mask
+            default = bool(mask[len(mask) // 2])
+            result = np.full_like(mask, default)
+            result[self.ids[np.flatnonzero(~mask if default else mask)]] = not default
             result.flags.writeable = False
         if len(self.masks) >= 256:
             self.masks.popitem(last=False)
