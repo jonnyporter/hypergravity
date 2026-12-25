@@ -161,3 +161,43 @@ def test_effect_weights(compare: Compare) -> None:
         ("access.py", 36), ("net.py", 26), ("s.js", 15), ("AGENTS.md", 11), ("a.txt", 1),
     ]
     assert all(p.weight == sum(f.weight for f in p.facts) for p in read.places)
+
+
+def test_interfaces_and_unchanged_callers(compare: Compare) -> None:
+    headers = {
+        "py": ("def send_py(v):\n    pass", "send_py"),
+        "go": ("func (r Receiver) SendGo(v int) {}", "SendGo"),
+        "rs": ("pub fn send_rs(v: u8) {}", "send_rs"),
+        "swift": ("public func sendSwift(v: Int) {}", "sendSwift"),
+        "js": ("export function sendJS(v) {}", "sendJS"),
+        "ts": ("export function sendTS(v: string) {}", "sendTS"),
+    }
+    before, expected = {}, {}
+    for ext, (header, name) in headers.items():
+        before[f"lib.{ext}"] = header
+        comment = "#" if ext == "py" else "//"
+        before[f"use.{ext}"] = f'{comment} {name}()\nx = "{name}()"\nobj.{name}(1)'
+        expected[(f"lib.{ext}", 1)] = (f"Public interface {name} changed", (f"use.{ext}:3",))
+    after = {p: code.replace("(v", "(value") for p, code in before.items()}
+    read = compare(before, after)
+    assert all(t.kind == "interface" for t in read.touches)
+    assert {(t.path, t.line): (t.detail, t.callers) for t in read.touches} == expected
+    assert len(read.touches) == len(expected)
+    assert all(p.weight == 15 + 10 + 5 for p in read.places)
+
+
+def test_called_implementation(compare: Compare) -> None:
+    lib = "def rare():\n    return 1\n\ndef common():\n    return 1"
+    uses = "rare()\n" + "common()\n" * 12
+    read = compare({"lib.py": lib, "uses.py": uses}, {"lib.py": lib.replace("1", "2"), "uses.py": uses})
+    assert not read.touches
+    assert [(p.first, p.weight) for p in read.places] == [(5, 15 + 40), (2, 15 + 5)]
+    assert read.places[0].reason == "common has 12 call sites"
+
+
+def test_multiline_interface_and_private_method(compare: Compare) -> None:
+    code = "class Store:\n    def put(\n        self, item: str,\n    ):\n        pass\n    def _skip(self, n: str): pass"
+    read = compare({"model.py": code}, {"model.py": code.replace("str", "int")})
+    assert [(t.kind, t.line, t.detail, t.callers) for t in read.touches] == [
+        ("interface", 3, "Public interface put changed", ()),
+    ]

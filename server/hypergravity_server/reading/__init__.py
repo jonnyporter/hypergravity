@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from .folds import fold
+from .interfaces import interfaces
 from .revisions import changes
 from .risks import risks
 from .touches import touches
@@ -15,7 +16,7 @@ __all__ = ["Fact", "Folded", "Place", "Reading", "Touch", "read_first"]
 _IMPACT = {
     "auth": 35, "money": 35, "key": 35, "database": 35,
     "command": 25, "address": 25, "package": 25,
-    "build": 10, "agent": 10, "deleted": 10,
+    "build": 10, "agent": 10, "deleted": 10, "interface": 10,
 }
 
 
@@ -26,6 +27,7 @@ def read_first(
     total = sum(len(old) + len(new) for old, new in diff.hunks)
     edits, folded, findings = fold(diff)
     effects = touches(edits, diff.before, diff.after)
+    effects.extend(interfaces(project, head, diff, edits, findings))
     effects.extend(
         Touch("deleted", path, 1, "File removed") for path in sorted(diff.before.keys() - diff.after.keys())
     )
