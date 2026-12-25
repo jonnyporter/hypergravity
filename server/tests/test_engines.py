@@ -166,7 +166,7 @@ async def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         file.chmod(0o755)
     monkeypatch.setattr(sandbox, "SANDBOX_EXEC", str(outside))
     engines: list[llama.LlamaEngine] = []
-    short = Path(tempfile.mkdtemp(prefix="hg-", dir="/tmp"))
+    short = Path(tempfile.mkdtemp(prefix="hg-", dir=os.environ.get("TMPDIR", "/tmp")))
 
     def make(**acts: Any) -> llama.LlamaEngine:
         model = tmp_path / "model.gguf"
