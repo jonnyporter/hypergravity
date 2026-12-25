@@ -29,7 +29,7 @@ from typing import Any, Literal
 
 from .history import BY_HAND, TELLING, UNKNOWN, Commit, Entry, Index, Page, Reader, Trail, commits, git, head_of, runs
 from .journal import FOUND, HAND, STEP, Edit, Journal, Patch, blob_id, is_secret_file
-from .lines import Content, again, closes, hunks, indent, key, lines, match, telling
+from .lines import Content, again, closes, hunks, indent, key, lines, match, run_of, telling
 
 __all__ = ["Origin", "Origins"]
 
@@ -323,7 +323,7 @@ def _blocks(text: list[bytes], numbers: set[int]) -> list[Block]:
 def _moved(gone: list[Block], came: list[Block], *, least: int = 2) -> Iterator[tuple[tuple[int, int], int, tuple[int, int], bool]]:
     """What went and came again: the first line and how many, the block that came, the block that went and the line
     that it was, and whether that is sure. A block that was moved twice comes from where it stood last."""
-    old, new = ([([key(line) for line in block.text], [telling(line) for line in block.text]) for block in blocks] for blocks in (gone, came))
+    old, new = ([run_of(block.text) for block in blocks] for blocks in (gone, came))
     for f, i, size, weight, places in again(old, new, least=least):
         last = max(gone[g].edit for g, _ in places)
         found = [(g, j) for g, j in places if gone[g].edit == last]

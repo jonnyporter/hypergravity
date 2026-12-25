@@ -18,8 +18,10 @@ type Hunk = tuple[int, list[bytes], int, list[bytes]]
 type Link = tuple[int, bool]
 
 _SPACES = b" \t\n\r\f\v"
-_BETWEEN_WORDS = re.compile(rb"(?<=[\w\x80-\xff])\s+(?=[\w\x80-\xff])")
-_TOKEN = re.compile(rb"[A-Za-z_$\x80-\xff][\w$\x80-\xff]*|\d[\w.]*|[^\s\w]")
+_MEANT = re.compile(rb"(?<=[\w\x80-\xff])\s+(?=[\w\x80-\xff]|\.[A-Za-z_-])")
+# The space in the selector `.card .active` means something.
+_TOKEN = re.compile(rb"[A-Za-z_$\x80-\xff][\w$\x80-\xff]*|\d[\w.]*|[^\s\w]|(?<=[\w)\]]) (?=\.[A-Za-z_-])")
+_COMMENT = re.compile(rb"(?:^|\s)(?://|#|--|/?\*).*")
 # Words that every program has. A line made of them can't be known again.
 _COMMON = frozenset(b"""and any as assert async await begin bool break case catch char class const continue def default
 del do done double elif else end enum except export extends extern false False final finally float fn for from func
@@ -30,13 +32,17 @@ this throw throws trait true True try type typedef typeof union unsigned use usi
 yield""".split())  # fmt: skip
 # After these, a name is a new one. After `import` it is the name of something that stands elsewhere.
 _DEFINES = frozenset(b"as case catch class const def enum fn for func function let struct type typealias val var".split())
+_HAS_VALUE = frozenset(b"const let type typealias val var".split())
 # Words that a value follows. After any other word, a round bracket is a call.
 _THEN_VALUE = frozenset(b"and assert await case del elif else for if in is not or raise return throw until while with yield".split())
 # A formatter puts round brackets around a whole value: after one of these, and before one of those.
-_BEFORE_WHOLE = (_THEN_VALUE | frozenset(b"= ( [ { , : > import".split())) - frozenset(b"and is not or".split())
+_BEFORE_WHOLE = (_THEN_VALUE | frozenset(b"= ( [ { , : ? > import".split())) - frozenset(b"and is not or".split())
 _AFTER_WHOLE = frozenset(b", ) ] } : {".split())
 _GOES_ON = frozenset(b"and else for if in is not or".split())
 _BELONGS_ABOVE = re.compile(rb"\s*([)\]}]|</|(end|else|elif|except|finally|catch|done|fi)\b)")
+# The first line of an entry where nothing is indented.
+_BEGINS = re.compile(rb"\[[^\]]+\]+\s*$|#+ |- |@")
+_OPENS = re.compile(rb".*[({\[:]\s*$", re.DOTALL)
 _CLOSES = re.compile(rb"(?:</[\w.:-]+>|[)\]}>;,:\s]|\b(?:end|done|fi|esac)\b)+$")
 # Longer texts are compared piece by piece, and after so many steps (a quarter of a second) the rest counts as different.
 _LONG = 1000
@@ -55,7 +61,7 @@ def lines(content: Content) -> list[bytes]:
 
 def key(line: bytes) -> int:
     """The same for lines that differ only in their spaces. "Log in" and "Login" are not the same. Zero for an empty one."""
-    bare = _BETWEEN_WORDS.sub(b"\0", line).translate(None, _SPACES)
+    bare = _MEANT.sub(b"\0", line).translate(None, _SPACES)
     return int.from_bytes(blake2b(bare, digest_size=5).digest()) if bare else 0
 
 
@@ -194,6 +200,8 @@ def _cost(text: list[bytes], at: int) -> int:
         cost += 40
     elif not is_apart and indent(below) > indent(above):
         cost += 20
+    elif _BEGINS.match(below.strip()):
+        cost -= 1
     return cost
 
 
@@ -207,19 +215,20 @@ def _is_word(token: bytes) -> bool:
 def _tokens(line: bytes) -> list[bytes]:
     if len(line) > _LONGEST:
         return [line.strip()]
-    return [b'"' if token in (b"'", b"`") else token for token in _TOKEN.findall(line)]
+    # In a shell script it matters which quotes are around a `$`.
+    return [b'"' if token == b"'" and b"$" not in line else token for token in _TOKEN.findall(line)]
 
 
 def _plain(group: list[list[bytes]], *, is_wrapped: bool) -> list[bytes]:
-    """Without what a formatter puts in or takes out: a semicolon, a comma before a bracket that closes, and round
-    brackets around a whole value where a line was wrapped. The comma in `(a,)` means something, and so do the
-    brackets in `a and (b or c)`."""
-    lines = ([token for token in line if token != b";"] for line in group)
+    """Without what a formatter puts in or takes out: a semicolon at the end, a comma before a bracket that closes,
+    the brackets in `(name) => value`, and round brackets around a whole value where a line was wrapped. The comma in
+    `(a,)` means something, and so do the brackets in `a and (b or c)`."""
+    lines = ([token for n, token in enumerate(line, 1) if token != b";" or not (is_wrapped or n == len(line))] for line in group)
     tokens = [(token, n == len(line)) for line in lines for n, token in enumerate(line, 1)]
     found: list[bytes] = []
     opened: list[tuple[int, int]] = []
     commas = 0
-    for (token, is_last), (after, _) in zip(tokens, [*tokens[1:], (b",", True)]):
+    for n, ((token, is_last), (after, _)) in enumerate(zip(tokens, [*tokens[1:], (b",", True)]), 1):
         if token in (b"(", b"[", b"{"):
             opened.append((len(found), commas))
             commas = 0
@@ -233,7 +242,8 @@ def _plain(group: list[list[bytes]], *, is_wrapped: bool) -> list[bytes]:
             is_whole = not commas or (not opened and before in (b"=", b"import", b"in", b"return", b"yield"))
             is_end = after in _AFTER_WHOLE or (is_last and _is_word(after) and after not in _GOES_ON)
             commas = outside
-            if is_wrapped and is_whole and is_end and token == b")" and before in _BEFORE_WHOLE:
+            is_one = len(found) == at + 2 and [token for token, _ in tokens[n : n + 2]] == [b"=", b">"] and _is_word(found[-1])
+            if token == b")" and (is_one or (is_wrapped and is_whole and is_end and before in _BEFORE_WHOLE)):
                 del found[at]
                 continue
         elif token == b",":
@@ -296,6 +306,11 @@ def match(changes: Sequence[tuple[object, Hunk]], whole: Callable[[object], tupl
             links[:] = [(source, True) for source in _sources(old, new)]
             continue
         shared: Counter[tuple[int, int]] = Counter()
+        # The last entry gets a comma when another one follows, and loses it when that one goes.
+        if len(new) > 1 and [*old[-1], b","] in new[:-1]:
+            links[new.index([*old[-1], b","])] = len(old) - 1, True
+        elif len(old) > 1 and [*new[-1], b","] in old[:-1]:
+            links[-1] = old.index([*new[-1], b","]), True
         for i, j, k, end, after, then in _parts(old, new, shared):
             for a, b in ((after, then), (j, end)):
                 if _says_the_same(old[i:a], new[k:b]):
@@ -348,7 +363,7 @@ def _renames(
     for file, some in pairs.items():
         likely = [pair for pair in some if count[pair] > 1 and pair in defined]
         if likely:
-            before, after = (set(chain.from_iterable(map(_tokens, text))) for text in whole(file))
+            before, after = (set(chain.from_iterable(_tokens(_COMMENT.sub(b"", line)) for line in text)) for text in whole(file))
             sure = [(x, y) for x, y in likely if x not in after and y not in before]
             olds, news = Counter(x for x, _ in sure), Counter(y for _, y in sure)
             result[file] = {x: y for x, y in sure if olds[x] == news[y] == 1}
@@ -359,9 +374,17 @@ def _is_defined(line: list[bytes], i: int) -> bool:
     before, after = line[:i], line[i + 1 : i + 3]
     if before and (before[-1] in b"=:>|" or (line[i] in _COMMON and _is_word(before[-1]) and before[-1] not in _DEFINES)):
         return False  # It is a value or a type.
+    if line[i] in _DEFINES and after and _is_word(after[0]):
+        return False  # It is `var` in `var name`.
+    if after[:1] == [b":"]:
+        return after != [b":", b"/"]  # The one in `http://` is no name.
+    if after[:1] == [b"="]:
+        return after != [b"=", b"="]
     if b"{" in before:  # What is unpacked had its name before.
         before = before[len(before) - before[::-1].index(b"{") :]
-    return not _DEFINES.isdisjoint(before) or after[:1] == [b":"] or (after[:1] == [b"="] and after != [b"=", b"="])
+    word = next((n for n in range(len(before) - 1, -1, -1) if before[n] in _DEFINES), None)
+    # In `const size = Math.floor(it)` only the first name is new.
+    return word is not None and before[-1] != b"." and (before[word] not in _HAS_VALUE or b"=" not in before[word:])
 
 
 def _is_name(token: bytes) -> bool:
@@ -371,10 +394,15 @@ def _is_name(token: bytes) -> bool:
 type Run = tuple[list[int], list[int]]
 
 
+def run_of(text: Sequence[bytes]) -> Run:
+    """The keys of some lines and how telling each one is, below zero for one that opens a block."""
+    return [key(line) for line in text], [-telling(line) if _OPENS.match(line) else telling(line) for line in text]
+
+
 def again(gone: Sequence[Run], fresh: Sequence[Run], *, least: int = 2) -> Iterator[tuple[int, int, int, int, list[tuple[int, int]]]]:
-    """Blocks of the first that turn up in the second. Each run is the keys of its lines and how telling they
-    are. Gives the run, the line, the length, how telling it is, and all the places it can have come from.
-    What is less telling than 2 also has to be the only one of its kind on both sides."""
+    """Blocks of the first that turn up in the second. Gives the run, the line, the length, how telling it is, and all
+    the places it can have come from. What is less telling than 2 also has to be the only one of its kind on both sides.
+    A line like `if error {` only counts together with what stands in the block."""
     places: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for g, (keys, _) in enumerate(gone):
         for j, value in enumerate(keys):
@@ -388,11 +416,12 @@ def again(gone: Sequence[Run], fresh: Sequence[Run], *, least: int = 2) -> Itera
             found = places.get(keys[i], []) if weights[i] else []
             most, best = max(least, 1 + (count[keys[i]] > 1 or len(found) > 1)), []
             for g, j in found[:64]:
-                source, up, down, weight = gone[g][0], 0, 1, weights[i]
+                source, up, down, weight, opened = gone[g][0], 0, 0, 0, 0
                 while i - up > done and j > up and keys[i - up - 1] == source[j - up - 1]:
                     up += 1
                 while i + down < len(keys) and j + down < len(source) and keys[i + down] == source[j + down]:
-                    weight += weights[i + down]
+                    weight += opened + max(0, weights[i + down])
+                    opened = max(0, -weights[i + down])
                     down += 1
                 if weight > most:
                     most, best = weight, []

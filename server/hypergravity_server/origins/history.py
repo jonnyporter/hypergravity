@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .journal import FOUND, Edit, Journal, Patch, by_path, short
-from .lines import Hunk, again, alike, differences, hunks, key, lines, match, slack, telling
+from .lines import Hunk, again, alike, differences, hunks, key, lines, match, run_of, slack, telling
 
 # An edit in the journal, the commit that brought it, and whether that was seen all the way. Without an edit it is
 # the commit itself. The line may also be known again only by what it says.
@@ -499,8 +499,8 @@ class Reader:
         self.ready([page for page, _, _ in losses])
         gone = [(went, page.trails[i : i + len(went)], change, page) for page, all_hunks, change in losses
                 for i, went, _, _ in all_hunks if went and i + len(went) <= len(page.trails)]  # fmt: skip
-        old = [([key(line) for line in text], [telling(line) for line in text]) for text, _, _, _ in gone]
-        new = [([change.keys[n] for n in run], [telling(change.fresh[n]) for n in run]) for change, run in fresh]
+        old = [run_of(text) for text, _, _, _ in gone]
+        new = [run_of([change.fresh[n] for n in run]) for change, run in fresh]
         anchors: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
         for f, i, size, weight, places in again(old, new, least=1):
             change, run = fresh[f]
@@ -614,7 +614,8 @@ class Reader:
         """For each new line the entries of the journal that explain it, and what was before them."""
         if not change.fresh or not self._index.by_id:
             return {}
-        until = commit.at if commit else time.time()
+        # A commit only knows the second. What was written in the same one may have been before it.
+        until = commit.at + 1 if commit else time.time()
         state = short(change.oid)
         names = {change.path, *(source for source, _, _ in change.sides)}
         # What was written after the commit can't be the reason for it, unless it was said to be in it.
