@@ -34,6 +34,8 @@ final class AppModel {
 
     /// Something that went wrong with what was asked for last.
     var problem: String?
+    /// Something to know about it that is no problem.
+    var news: String?
 
     /// Set by the app. Called for everything worth a notification.
     @ObservationIgnored var onNews: ([SessionNews]) -> Void = { _ in }
@@ -497,14 +499,15 @@ final class AppModel {
     func delete(_ id: String) async {
         deleting.insert(id)
         showSessions()
-        var kept: String?
+        var answer: DeleteSessionResponse?
         await attempt { client in
-            kept = try await client.deleteSession(id: id).kept
+            answer = try await client.deleteSession(id: id)
             self.savedCount += 1
             self.confirmed.removeAll { $0.id == id }
             self.drop(id)
         }
-        if let kept { problem = kept }
+        if let kept = answer?.kept { problem = kept }
+        news = answer?.note
         deleting.remove(id)
         showSessions()
     }

@@ -122,15 +122,16 @@ struct MainView: View {
     /// Everything the session offers right now that has to do with the way into main.
     @ViewBuilder
     private var buttons: some View {
-        let mine: [Work.Action] = [.land, .stop, .pullRequest, .openRequest, .push, .cleanUp]
+        // What stands in the way belongs here as well, so that nobody has to look for the next step.
+        let mine: [Work.Action] = [.land, .stop, .pullRequest, .openRequest, .push, .cleanUp, .fixClash, .showClash, .fixChecks, .showChecks]
         let steps = work.steps.filter { step in step.action.map(mine.contains) ?? false }
-        let main = steps.first { $0.action == .land || $0.action == .stop }
+        let main = steps.first { [.land, .stop, .fixClash, .fixChecks].contains($0.action) }
         let others = steps.filter { $0 != main }
         if !steps.isEmpty {
             WorkButtons {
                 ForEach(others) { button($0) }
             } main: {
-                if let main { button(main).mainButton(isFilled: main.action == .land && !main.isQuiet && !isQuiet) }
+                if let main { button(main).mainButton(isFilled: main.action != .stop && !main.isQuiet && !isQuiet) }
             }
             .disabled(running != nil)
         }
@@ -147,7 +148,7 @@ private struct LostLines: View {
 
     var body: some View {
         let lines = lost.lines.enumerated().map { index, text in
-            DiffLine(id: index, kind: .removed, text: text, number: lost.line.map { $0 + index })
+            DiffLine(id: index, kind: lost.isBack ? .added : .removed, text: text, number: lost.line.map { $0 + index })
         }
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: Copy.Main.place(lost.path, line: lost.line))
@@ -162,14 +163,20 @@ private struct LostLines: View {
                 .background(HG.code)
                 .overlay(alignment: .top) { Rule() }
                 .overlay(alignment: .bottom) { Rule() }
-            if let by = lost.by {
-                Text(verbatim: Copy.Main.takenOut(by.title, author: by.author, time: by.at.map { TimestampFormatter.short($0) }))
-                    .type(Sized.note)
-                    .foregroundStyle(HG.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Sized.side)
-                    .padding(.top, 8)
+            VStack(alignment: .leading, spacing: 4) {
+                if lost.more > 0 { Text(Copy.Main.more(lost.more)) }
+                if let by = lost.by {
+                    let time = by.at.map { TimestampFormatter.short($0) }
+                    Text(verbatim: lost.isBack ? Copy.Main.broughtBack(by.title, author: by.author, time: time) : Copy.Main.takenOut(by.title, author: by.author, time: time))
+                } else if lost.isBack {
+                    Text(Copy.Main.isBack)
+                }
             }
+            .type(Sized.note)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Sized.side)
+            .padding(.top, 8)
         }
     }
 }

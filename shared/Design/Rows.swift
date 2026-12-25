@@ -402,6 +402,8 @@ struct SessionReason: View {
                 ViewThatFits(in: .horizontal) {
                     whole.lineLimit(1)
                     reason.lineLimit(1)
+                    // The folder can go, but not the end of the reason.
+                    reason.lineLimit(2)
                 }
             } else {
                 whole.lineLimit(lines)

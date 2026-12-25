@@ -56,6 +56,8 @@ struct HomeScreen: View {
             }
             if let error = appState.lastError {
                 NoticeLine(text: error, isProblem: true) { appState.lastError = nil }
+            } else if let news = appState.news {
+                NoticeLine(text: news) { appState.news = nil }
             }
         }
         .padding(.horizontal, Space.side)

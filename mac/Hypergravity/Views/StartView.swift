@@ -28,7 +28,11 @@ struct StartView: View {
                 } else {
                     ReachHint()
                     if worker?.isLocal ?? true { ModelNotice() }
-                    if let problem = app.problem { ProblemLine(text: problem) { app.problem = nil } }
+                    if let problem = app.problem {
+                        ProblemLine(text: problem) { app.problem = nil }
+                    } else if let news = app.news {
+                        ProblemLine(text: news, isProblem: false) { app.news = nil }
+                    }
                     MessageBox(
                         prompt: "What should it work on?",
                         text: $window.new.text,
