@@ -187,6 +187,11 @@ struct MacSentence {
             note = "Loading, \(Int((loading.progress * 100).rounded())) percent."
             return
         }
+        if let notice = HelperNotice(app.supervisor.state) {
+            title = "Not running"
+            note = notice.title + "."
+            return
+        }
         switch app.modelServer {
         case .unknown:
             title = app.isConnected ? "Looking for models" : "Starting"

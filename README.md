@@ -30,8 +30,28 @@ This starts LM Studio if needed, syncs the Python environment, prints a scannabl
 2. Restart `./start-hypergravity.sh`. Hypergravity detects your Mac's `100.x.y.z` Tailscale IP automatically and includes both LAN and Tailscale routes in the QR code.
 3. Re-scan the QR code in Hypergravity. The app verifies your Mac's `server_id` and automatically fails over between LAN at home and Tailscale away from home.
 
+## The Mac App
+The Mac app is a window on the same sessions as the phone. It has the helper and Python inside, so the Mac needs only LM Studio.
+
+It starts the helper, starts it again when it stops, and ends it when you quit. If a helper already runs, for example from `./start-hypergravity.sh`, the app uses that one and leaves it running. It reads the same settings in `~/.hypergravity`, so paired phones keep working.
+
+Build it with `uv` and `xcodegen`. The script downloads nothing: Python 3.13 has to be installed by `uv`, and the packages have to be in its cache.
+```bash
+uv python install 3.13
+(cd server && uv sync --python 3.13)
+./mac/make-app.sh
+```
+The app is then at `mac/build/Hypergravity.app`. It is signed for this Mac only. For other Macs set `SIGN_ID` to a Developer ID and have Apple notarize the result.
+
+App tests, without a window:
+```bash
+cd mac
+xcodegen generate
+xcodebuild test -project Hypergravity.xcodeproj -scheme HypergravityTests -destination 'platform=macOS'
+```
+
 ## Testing & Development
-- **Backend test suite (36 tests):**
+- **Backend test suite:**
   ```bash
   cd /Users/alex/Developer/hypergravity/server
   uv run pytest -v

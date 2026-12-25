@@ -271,7 +271,7 @@ private struct ConnectionPage: View {
                 Text("It is an older version, so its settings can only be changed in Terminal.")
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
-                    .padding(.top, 16)
+                    .padding(.vertical, 16)
             }
             PhonesRow()
             if let problem = app.problem { ProblemLine(text: problem) { app.problem = nil }.padding(.top, 16) }

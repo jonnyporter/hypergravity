@@ -22,7 +22,7 @@ struct MenuBarPanel: View {
                         .overlay(alignment: .top) { Rule() }
                 }
                 if busy.isEmpty {
-                    Text(app.isConnected ? "No session is working." : "Starting")
+                    Text(app.isConnected ? "No session is working." : HelperNotice(app.supervisor.state) == nil ? "Starting" : "Open the window to see what is wrong.")
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
@@ -67,6 +67,8 @@ struct MenuBarPanel: View {
                 Text(words.title).type(.bar).foregroundStyle(HG.ink).lineLimit(2)
                 Text(words.note).type(.macRow).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true)
                 switch app.modelServer {
+                case _ where !app.isConnected:
+                    EmptyView()
                 case .closed, .notInstalled:
                     Button(app.modelServer == .closed ? "Start it" : "Get LM Studio") { Task { await app.startLMStudio() } }
                         .buttonStyle(.macQuiet(HG.accentText, .macRow))
