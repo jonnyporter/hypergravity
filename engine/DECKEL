@@ -1,0 +1,29 @@
+engine/DeckelCore is a copy of Packages/DeckelCore in Deckel, from commit
+b1a92a7 on the branch redesign.
+
+Changes of ours that Deckel does not have yet. Take them over there, then take
+the package from there again with engine/bring-deckel.sh, and empty this list.
+
+Platform
+  Package.swift                        macOS 14, since Hypergravity runs there
+  CommandRunner/CommandRunner.swift    a lock and a way to start programs that macOS 14 has
+  LocalStore/LocalStore.swift          a plain deinit
+
+One folder at a time, quick enough to be asked after every change
+  GitWorkspace/FolderReading.swift     new: one folder with its open files, its places, and a clash with any commit
+  GitWorkspace/TouchedFiles.swift      new: what was changed during a stretch of time
+  LandedWork/FolderFacts.swift         new: what one folder changed, and whether it is in the target
+  LandedWork/PieceOfWork.swift         new: one piece of work in full
+  LandedWork/LandedSurvey.swift        more of it can be used from there, our saved states do not count as work
+  LandedWork/LandedWorkService.swift   the same
+  LandedWork/WorkHistoryService.swift  the commits between two others
+  GitWorkspace/ClashDetail.swift       both sides of a clash for any two commits
+  DeckelModel/WorkModel.swift          whether a clash has any place
+
+New files in the thousands are counted and not read
+  DeckelModel/FileHeaps.swift          new
+  CheckpointKit/CheckpointService.swift, CheckpointKit/WorktreeSnapshotter.swift
+  GitWorkspace/GitWorkspaceService.swift
+
+Tests
+  FolderFactsTests.swift               new
