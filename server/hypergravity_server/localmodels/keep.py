@@ -77,8 +77,11 @@ class Kept:
             # On another volume this copies it, so a half copied file must not have the right name.
             place = folder / _name(file, model, conversation)
             half = place.with_suffix(".half")
-            shutil.move(file, half)
-            os.replace(half, place)
+            try:
+                shutil.move(file, half)
+                os.replace(half, place)
+            finally:
+                half.unlink(missing_ok=True)
             for older in folder.glob(_pattern(conversation)):
                 if older != place:
                     older.unlink(missing_ok=True)

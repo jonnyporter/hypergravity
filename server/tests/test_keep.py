@@ -123,3 +123,14 @@ def test_a_slot_moved_between_models_is_not_used(kept: Kept, tmp_path: Path) -> 
     second.unlink()
     first.rename(second.parent / first.name)
     assert kept.find("two", "a") is None
+
+
+def test_a_full_disk_leaves_no_partial_slot(
+    kept: Kept, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object) -> None:
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    assert not kept.take(written(tmp_path / "engine"), "model", "a", 10000)
+    assert kept.size() == 0
