@@ -73,13 +73,19 @@ def step_of_plan(steps: list[PlanStep]) -> str | None:
     return words.step_of_plan(current + 1, len(steps))
 
 
+_IS_TOOL = re.compile(r"[a-z]+(_[a-z]+)+|helper")
+
+
 def doing(state: str, detail: str | None, step: ToolCallItem | None, plan: str | None) -> str:
     """What it does at this moment."""
+    told = (detail or "").strip().removesuffix("...")
+    first, _, rest = told.partition(" ")
     if state == "running_tool" and step is not None:
         line = _step(step)
+    elif first == "Running" and _IS_TOOL.fullmatch(rest):
+        # Before anything else is known about the step.
+        line = _step(ToolCallItem(id="", name=rest, arguments_json="{}"))
     else:
-        told = (detail or "").strip().removesuffix("...")
-        first, _, rest = told.partition(" ")
         end = "," if first.endswith(",") else ""
         first = first.removesuffix(",")
         line = words.WRITES_ANSWER if told == "Writing" else f"{words.DOES.get(first, first)}{end} {rest}".strip()

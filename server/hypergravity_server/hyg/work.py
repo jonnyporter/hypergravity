@@ -121,10 +121,19 @@ async def check(desk: Desk) -> int:
 
     is_known = not args.again and not body and all(has_passed(check) for check in found["checks"] if counts(check))
     if not is_known:
-        async def start() -> None:
+        async def has_begun() -> bool:
             now = (await desk.mac.get(path, limit=60))["checks"]
-            if not any(check["result"] and check["result"]["state"] in ("running", "waiting") for check in now):
+            return any(check["result"] and check["result"]["state"] in ("running", "waiting") for check in now)
+
+        async def start() -> None:
+            if await has_begun():
+                return
+            try:
                 await desk.mac.post(path, body, limit=60)
+            except HygProblem as problem:
+                # After a run or a choice they begin by themselves, perhaps in this very moment.
+                if body or str(problem) != texts.CHECKS_ARE_RUNNING:
+                    raise
 
         def runs(work: dict[str, Any]) -> bool:
             return (work["checks"] or {}).get("state") in ("running", "waiting", "looking")

@@ -290,11 +290,11 @@ class WorkKeeper:
         live.folder, live.title = record.folder, session.title
         await self.save(session.id)
 
-    async def has_no_copy(self, session_id: str, original: str) -> None:
+    async def has_no_copy(self, session_id: str, original: str, *, in_trash: bool = False) -> None:
         """Its copy was taken away, since its work is in main. What is known about that stays."""
         record = self._records[session_id]
         self.live(session_id).folder = record.folder = original
-        record.is_copy, record.root, record.touched = False, record.project, []
+        record.is_copy, record.root, record.touched, record.in_trash = False, record.project, [], in_trash
         if record.facts is not None:
             record.facts = record.facts.model_copy(update={"is_own_folder": False})
         await self.save(session_id)
@@ -569,6 +569,7 @@ class WorkKeeper:
             if 0 < live.too_short <= _LONG_LOOKS:
                 self._look_later(session_id)
             live.unseen -= seen
+            _remember_proof(record, facts)
             before, record.facts = record.facts, facts
             record.project = answer.get("project") or record.project
             if before is not None and record.request is not None:
@@ -713,6 +714,16 @@ def _has_work(record: WorkRecord) -> bool:
 
 def _is_open_work(record: WorkRecord) -> bool:
     return _has_work(record) and not record.is_in_main
+
+
+def _remember_proof(record: WorkRecord, facts: Facts) -> None:
+    """Once every line was found in main, only a merge, a revert or another history can take them out again.
+    The first two are named by the engine."""
+    if facts.is_in_main and facts.landed.is_complete:
+        record.proven = facts.tip
+    elif facts.tip and facts.tip == record.proven and facts.landed.state == "open" and facts.landed.is_complete and not facts.open_files:
+        # Main does not even have the merge any more.
+        facts.landed.state, facts.landed.missing = "lost", max(1, facts.landed.lines)
 
 
 def _needs_a_person(facts: Facts | None) -> bool:

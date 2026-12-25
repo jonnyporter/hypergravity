@@ -66,7 +66,7 @@ async def test_both_hear_of_it_within_ten_seconds(office: Office) -> None:
     # It holds nobody up. Whoever goes first has no problem.
     for work, other in zip(works, ("Router", "Rate limits"), strict=True):
         assert work.state == "ready" and work.next is not None
-        assert (work.next.do, work.next.note) == ("land", words.other_takes_it_in(other))
+        assert (work.next.do, work.next.note) == ("land", words.OTHER_TAKES_IT_IN)
 
     places = await office.keeper.clashes.places(one, two.id)
     assert [(place.path, place.first, place.second, place.base) for place in places.places] == [

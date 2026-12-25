@@ -101,16 +101,18 @@ class WorkLander:
         if facts is None or not facts.is_in_main:
             raise GitProblem(words.NOT_OFFERED)
         root = record.root or record.folder
-        if file := await git_work.only_in_copy(root, self._keeper.project_of(session)):
-            raise GitProblem(words.copy_still_has(file))
-        if running := [program for program in await self._keeper.projects.running([record.project or root]) if program.session == session.id]:
-            raise GitProblem(words.still_runs_there(running[0].name, running[0].ports[0] if running[0].ports else None))
+        if await git_work.holds_repositories(root):
+            raise GitProblem(words.REPOSITORY_IN_COPY)
+        programs = await self._keeper.projects.running([record.project or root])
+        if program := next((program for program in programs if program.session == session.id), None):
+            raise GitProblem(words.still_runs_there(program.name, program.ports[0] if program.ports else None))
         await self._agent.closed()
-        if not await git_work.remove_copy(root, has_landed=True):
+        removed = await git_work.remove_copy(root, has_landed=True)
+        if removed is None:
             raise GitProblem(words.COPY_STAYS)
         await git_work.forget_snapshots(session.copy_of, session.id)
         await self._agent.db.update_session(session.id, workspace_path=session.copy_of)
-        await self._keeper.has_no_copy(session.id, session.copy_of)
+        await self._keeper.has_no_copy(session.id, session.copy_of, in_trash=removed.only_there is not None)
 
     async def made_ready(self, session: SessionSummary) -> SessionSummary:
         """Before a new message. Work that changes again does not go into main, and work whose copy was

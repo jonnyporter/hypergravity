@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from . import words
 from .db import utc_now
 from .engine import Engine, EngineProblem
-from .models import SessionSummary
+from .models import Asked, SessionSummary
 from .projects import ChosenCheck, Projects
 from .tools import check_sandbox_profile, is_shell_sandbox_enabled
 from .work import Checking, CheckResult, said_by
@@ -270,7 +270,7 @@ class WorkChecker:
         if not failed:
             raise CheckProblem(words.NOT_OFFERED)
         self._keeper.live(session.id).checks_follow = True
-        await self._agent.handle_user_message(session.id, words.fix_checks_message(failed))
+        await self._agent.handle_user_message(session.id, words.fix_checks_message(failed), asked=Asked(do="fix_checks"))
 
 
 def _shown(check: ChosenCheck, result: CheckResult, output: str | None, *, is_old: bool) -> ListedResult:
