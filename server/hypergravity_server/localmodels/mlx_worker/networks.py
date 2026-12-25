@@ -60,9 +60,9 @@ class _StandIns(MetaPathFinder, Loader):
 def open_networks() -> None:
     if "mlx_vlm" in sys.modules:
         return
+    if (spec := find_spec("mlx_vlm")) is None:
+        raise ImportError("mlx_vlm is not installed")
     sys.meta_path.insert(0, _StandIns())
-    spec = find_spec("mlx_vlm")
-    assert spec
     front = ModuleType("mlx_vlm")
     front.__path__, front.__version__ = list(spec.submodule_search_locations or []), "0"  # type: ignore[attr-defined]
     sys.modules["mlx_vlm"] = front

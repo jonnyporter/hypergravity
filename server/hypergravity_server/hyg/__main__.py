@@ -56,6 +56,7 @@ This Mac
   hyg load NAME        --context 64 for 64K tokens
   hyg unload
   hyg get [WORDS]      models from huggingface.co that suit this Mac, or one by its name
+                       --helper NAME for what makes a model here write faster
   hyg downloads        pause, resume or cancel, and the name
   hyg trash NAME       move a model to the Trash
   hyg pair             the code for your phone
@@ -139,7 +140,10 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
     load.add_argument("--context", type=int, default=0)
     add("unload", c.unload)
     # A name on huggingface.co, words to look for, or nothing for a few that suit this Mac.
-    add("get", c.get).add_argument("name", nargs="*")
+    get = add("get", c.get)
+    get.add_argument("name", nargs="*")
+    # The helper model for one that is here already.
+    get.add_argument("--helper", action="store_true")
     add("downloads", c.downloads).add_argument("do", nargs="*")
     add("trash", c.trash).add_argument("name", nargs="+")
     add("pair", c.pair)

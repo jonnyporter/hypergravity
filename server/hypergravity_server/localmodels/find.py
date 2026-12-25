@@ -72,6 +72,8 @@ class Found:
     owners: list[str] = field(default_factory=list)
     publisher: str = ""
     name: str = ""
+    # The model it was made from, where the file says so.
+    made_from: str = ""
     family: str = ""
     params: str = ""
     quant: str = ""
@@ -333,6 +335,12 @@ def _gguf_shape(keys: dict[str, Any], family: str) -> dict[str, Any]:
     shape = _shape_of(_with_loops(layers, start, end, rounds, shared), width)
     if family in BY_DISTANCE:
         shape["pairs"] = max((_number(at(heads, i)) for i in range(count)), default=0)
+    if ahead := _number(of("nextn_predict_layers")):
+        # It brings along what guesses ahead.
+        shape["guesses"] = ahead
+    if of("rope.scaling.type") == "longrope":
+        # It reads differently when the conversation can be longer.
+        shape["by_length"] = True
     return shape
 
 
@@ -368,6 +376,8 @@ def describe_keys(keys: dict[str, Any], path: Path, size: int) -> Found:
     found.name = given.strip() if isinstance(given, str) and given.strip() else stem
     found.quant = quant_of(stem, keys.get("general.file_type"))
     found.bits = bits_of(found.quant)
+    from_name = keys.get("general.base_model.0.name")
+    found.made_from = from_name.strip() if isinstance(from_name, str) else ""
     label = keys.get("general.size_label")
     found.params = params_of(stem) or params_of(found.name) or (label if isinstance(label, str) else "")
     found.context = _number(keys.get(f"{family}.context_length"))

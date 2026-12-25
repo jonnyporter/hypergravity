@@ -10,7 +10,7 @@ import ctypes
 import os
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from ..config import GIB, get_memory_telemetry, get_total_memory_bytes
@@ -157,6 +157,39 @@ def most_possible(found: Found, room: Room) -> int:
         else:
             low = middle
     return low * 1024
+
+
+# --- With a helper model ----------------------------------------------------------------------
+
+# Room that a helper needs to work, beside its weights and its own view of the conversation.
+_HELPER_WORK = 300 * MIB
+
+
+def together(found: Found, helper: Found | None) -> Found:
+    """A model with the one that guesses for it, as if they were one. `None` is for a model that
+    brings along what guesses."""
+    if helper is None:
+        return replace(found, size=found.size + _HELPER_WORK)
+    mine, its = found.shape, helper.shape
+    windows = {int(window): each for window, each in (mine.get("windows") or {}).items()}
+    for window, each in (its.get("windows") or {}).items():
+        windows[int(window)] = windows.get(int(window), 0) + each
+    shape = mine | {"windows": windows} | {
+        name: int(mine.get(name) or 0) + int(its.get(name) or 0) for name in ("per_token", "fixed")
+    }
+    return replace(found, size=found.size + helper.size + _HELPER_WORK, shape=shape)
+
+
+def length_with_helper(found: Found, helper: Found | None, wished: int, room: Room) -> int:
+    """How long a conversation can be when the helper comes along, or 0 when it has to stay out.
+
+    Words that come twice as fast are worth more than room for a very long conversation, but not
+    less than one that is long enough to work."""
+    both = together(found, helper)
+    most = found.context or STEPS[0]
+    length = min(wished, most) if wished else longest(both, room)
+    enough = length if wished else min(USEFUL, most)
+    return length if length >= enough and fits(both, length, room) == "yes" else 0
 
 
 # --- What this Mac has -----------------------------------------------------------------------

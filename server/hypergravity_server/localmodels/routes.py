@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
@@ -153,14 +154,17 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
 
     @app.post("/api/models/downloads", dependencies=guards)
     async def start_download(body: DownloadRequest, request: Request) -> dict[str, Any]:
-        try:
+        with _trouble_told():
             return (await ours(request).getting.get(body.repo, body.variant)).row()
-        except NoRoom as exc:
-            raise HTTPException(status_code=507, detail=str(exc)) from exc
-        except HubError as exc:
-            raise HTTPException(status_code=503 if exc.is_offline else 409, detail=str(exc)) from exc
-        except OSError as exc:
-            raise HTTPException(status_code=409, detail=words.download_failed(words.WHY_NOT_WRITABLE)) from exc
+
+    @app.post("/api/models/helper", dependencies=guards)
+    async def get_helper_model(body: ModelRequest, request: Request) -> dict[str, Any]:
+        lm = ours(request)
+        entry = lm.library.get(body.model_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail=words.not_found(body.model_id))
+        with _trouble_told():
+            return (await lm.getting.get_helper(entry)).row()
 
     @app.post("/api/models/downloads/{id}", dependencies=guards)
     async def change_download(id: str, body: DownloadChange, request: Request) -> dict[str, Any]:
@@ -198,6 +202,19 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         shown = await asyncio.create_subprocess_exec("/usr/bin/open", "-R", entry.found.path)
         await shown.wait()
         return {"status": "shown"}
+
+
+@contextmanager
+def _trouble_told() -> Iterator[None]:
+    """Turns what stops a download from beginning into an answer."""
+    try:
+        yield
+    except NoRoom as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
+    except HubError as exc:
+        raise HTTPException(status_code=503 if exc.is_offline else 409, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=409, detail=words.download_failed(words.WHY_NOT_WRITABLE)) from exc
 
 
 def _settings(lm: LocalModels) -> dict[str, Any]:

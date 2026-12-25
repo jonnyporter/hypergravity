@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import _write_private_file
-from . import families, words
+from . import families, helpers, words
 from .find import (
     CHAT,
     DRIVE_MISSING,
@@ -32,9 +32,11 @@ from .find import (
     state_of,
 )
 
+from .process import Helper
+
 _FILE = "models.json"
 # Raise it when `Found` changes, so that everything is read again.
-_FORM = 4
+_FORM = 5
 DEFAULTS: dict[str, Any] = {
     "context_length": 0,
     "idle_minutes": 15,
@@ -61,6 +63,8 @@ class Entry:
     # Why it can't be used, where that is so. Besides those of `Found` there are "unknown",
     # "needs_macos", "no_engine", "drive_missing" and "no_access".
     why: str = ""
+    # The oldest macOS that its engine runs on.
+    macos: str = ""
 
     @property
     def line(self) -> str:
@@ -71,7 +75,7 @@ class Entry:
             "no_words": words.NO_TEMPLATE,
             "foreign": words.FOREIGN,
             "unknown": words.UNSUPPORTED,
-            "needs_macos": words.NEEDS_NEWER_MACOS,
+            "needs_macos": words.needs_newer_macos(self.macos),
             "no_engine": words.ENGINE_MISSING,
             "no_access": words.NO_ACCESS,
             "drive_missing": words.drive_missing(drive_of(self.found.path)),
@@ -85,6 +89,7 @@ class Engines:
     llama: str = ""
     mlx: str = ""
     mlx_families: frozenset[str] = frozenset()
+    mlx_macos: str = "15.0"
 
 
 def tidy(name: str) -> str:
@@ -155,6 +160,7 @@ class Library:
         self.own_folder = folder / "models"
         self._lock = threading.RLock()
         self._entries: list[Entry] = []
+        self._helpers: list[Found] = []
         self._places: list[Place] = []
         self._read()
 
@@ -177,6 +183,7 @@ class Library:
             except (KeyError, TypeError):
                 continue
             entry.why = DRIVE_MISSING if drive_of(found.path) else self._why(found)
+            entry.macos = self.engines.mlx_macos
             self._entries.append(entry)
         if not same:
             return
@@ -187,6 +194,7 @@ class Library:
                 self._notes.known[path] = (mark, Found.from_dict(raw) if raw else None)
             except (ValueError, TypeError):
                 continue
+        self._helpers = [f for _, f in self._notes.known.values() if f and helpers.is_one(f)]
 
     def _save(self) -> None:
         data = {
@@ -288,12 +296,19 @@ class Library:
                 p: n for p, n in notes.known.items() if p in seen or drive_of(p)
             }
             for entry in entries:
-                entry.why = entry.why or self._why(entry.found)
+                entry.why, entry.macos = entry.why or self._why(entry.found), self.engines.mlx_macos
             entries.sort(key=lambda e: (e.title.lower(), e.id))
             self._entries, self._places = entries, places
+            self._helpers = [m for m in found if helpers.is_one(m)]
             self.looked_at = time.monotonic()
             self._save()
             return list(entries)
+
+    def helper_for(self, found: Found, repo: str = "") -> Helper | None:
+        """What guesses ahead for this model and can be used now."""
+        with self._lock:
+            there = [h for h in self._helpers if not drive_of(h.path) and Path(h.path).exists()]
+        return helpers.for_model(found, there, repo)
 
     def _why(self, found: Found) -> str:
         if found.why:

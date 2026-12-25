@@ -10,8 +10,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from ..models import ModelInfo
-from . import fit, words
+from ..models import ModelHelper, ModelInfo
+from . import fit, helpers, words
 from .downloads import DONE, Download, Downloads, room_for
 from .find import Found, read_json
 from .hub import SITE, Hub, HubError, Offer, Variant
@@ -116,6 +116,8 @@ class Getting:
         found = variant.found
         here = next((e for e in self.library.entries() if _is_same(e.found, variant)), None)
         coming = self.downloads.of(variant.repo, variant.name)
+        helper = self._missing_helper(variant, room)
+        size = found.size + (helper.size if helper else 0)
         return {
             "repo": variant.repo, "display_name": offer.title, "publisher": variant.repo.split("/")[0],
             "architecture": found.family, "params_label": found.params,
@@ -131,7 +133,9 @@ class Getting:
             "have": "yes" if here and not here.why else "downloading" if coming else "no",
             "model_id": here.id if here and not here.why else None,
             "download_id": coming.id if coming else None,
-            "room_line": words.no_room(found.size, free) if not here and found.size > free else None,
+            "room_line": words.no_room(size, free) if not here and size > free else None,
+            "helper_bytes": helper.size if helper else None,
+            "helper_line": words.helper_along(helper.size) if helper else None,
             "note": note or None,
         }
 
@@ -150,11 +154,43 @@ class Getting:
         if variant is None:
             raise HubError(words.nothing_fits(repo) if name is None else words.WHY_GONE, status=404)
         folder = await asyncio.to_thread(self.library.folder_for_new)
-        return await self.downloads.add(offer, variant, folder)
+        helper = await self._helper_along(variant)
+        return await self.downloads.add(offer, variant, folder, helper=helper)
+
+    async def _helper_along(self, variant: Variant) -> Variant | None:
+        """The model works without its helper too, so trouble with that one stops nothing."""
+        room = await asyncio.to_thread(fit.room_usual)
+        if (known := self._missing_helper(variant, room)) is None:
+            return None
+        try:
+            return await self.hub.helper(known)
+        except HubError as exc:
+            logger.info("A helper model can't be fetched: %s", exc)
+            return None
+
+    def _missing_helper(self, variant: Variant, room: fit.Room) -> helpers.Known | None:
+        """The helper of a model on offer, when it is of use on this Mac and not there yet."""
+        known = helpers.known_for(variant.found, variant.repo)
+        if known is None or self.library.helper_for(variant.found, variant.repo):
+            return None
+        return known if fit.length_with_helper(variant.found, known.as_found(), 0, room) else None
+
+    async def get_helper(self, entry: Entry) -> Download:
+        """Fetches the helper of a model that is here already. Raises HubError and NoRoom."""
+        known = helpers.known_for(entry.found)
+        there = await asyncio.to_thread(self.library.helper_for, entry.found)
+        if known is None or there is not None:
+            raise HubError(words.HELPER_NOTHING, status=404)
+        variant = await self.hub.helper(known)
+        offer = Offer(repo=known.repo, title=words.helper_title(entry.title), variants=[variant])
+        folder = await asyncio.to_thread(self.library.folder_for_new)
+        return await self.downloads.add(offer, variant, folder, helper_of=entry.id)
 
     async def _arrived(self, download: Download) -> str:
         """The name of the model that a download has become."""
         await self._look()
+        if download.helper_of:
+            return download.helper_of
         folder = Path(download.folder)
         here = [e for e in self.library.entries() if _is_in(e.found.path, folder)]
         files = {f.place for f in download.files}
@@ -165,14 +201,21 @@ class Getting:
         for download in self.downloads.all:
             if download.state == DONE:
                 continue
-            parts = {f.place for f in download.files} | {download.folder}
+            row = download.row()
+            if download.helper_of:
+                for model in models:
+                    if model.id == download.helper_of and model.helper:
+                        model.helper = ModelHelper(
+                            state="downloading", size_bytes=download.total, line=row["line"],
+                            download_id=download.id,
+                        )
+                continue
+            places = [Path(f.place) for f in download.files]
+            parts = {str(path) for place in places for path in (place, place.parent)}
             models[:] = [
                 m for m in models
-                if not (m.state == "incomplete" and m.folder and (
-                    m.folder == download.folder or m.folder in parts
-                ))
+                if not (m.state == "incomplete" and m.folder in parts)
             ]
-            row = download.row()
             models.append(ModelInfo(
                 id=f"download:{download.id}", display_name=download.title, architecture=download.family,
                 params_label=download.params, quant_format=download.quant,
@@ -189,17 +232,32 @@ class Getting:
         if "Ollama" in found.owners:
             # Its files have no names of their own, and Ollama keeps a list of them.
             raise PermissionError(words.TRASH_IN_OLLAMA)
-        if not confirmed:
-            apps = found.owners
-            question = words.ask_trash_shared(apps[0]) if apps else words.ask_trash(entry.title, found.size)
-            raise Asks(question, apps)
         others = [e.found for e in self.library.entries() if e is not entry]
+        helper = await asyncio.to_thread(self._helper_of_only, found, others)
+        if not confirmed:
+            apps, more = found.owners, helper.size if helper else 0
+            question = (
+                words.ask_trash_shared(apps[0], more) if apps
+                else words.ask_trash(entry.title, found.size, more)
+            )
+            raise Asks(question, apps)
         places = [p.folder for p in self.library.places()]
         going = await asyncio.to_thread(what_goes, found, others, places)
+        if helper is not None:
+            going += await asyncio.to_thread(what_goes, helper, others, places)
         gone = [await asyncio.to_thread(_to_trash, path) for path in going]
         await self._look()
         if not gone or not all(gone):
             raise OSError(words.TRASH_FAILED)
+
+
+    def _helper_of_only(self, found: Found, others: list[Found]) -> Found | None:
+        """Its helper, when no other model uses that one."""
+        helper = self.library.helper_for(found)
+        if helper is None or helper.found is None:
+            return None
+        used = {h.path for other in others if (h := self.library.helper_for(other))}
+        return helper.found if helper.path not in used else None
 
 
 def _size(variant: Variant, room: fit.Room) -> dict[str, Any]:

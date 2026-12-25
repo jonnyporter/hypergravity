@@ -7,15 +7,25 @@ those there are marks: copies, taken at places a conversation is likely to go on
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import mlx.core as mx
-from mlx_vlm.models.cache import ArraysCache, CacheList, KVCache, RotatingKVCache
+import numpy as np
+from mlx_vlm.models.cache import ArraysCache, AttentionSinkKVCache, CacheList, KVCache, RotatingKVCache
 
-from .window import BACK, Window
+from .window import BACK, SinkWindow, Window
+
+
+class Spot(NamedTuple):
+    """A picture among the tokens: where it begins, and how many tokens it is high and wide."""
+
+    begin: int
+    rows: int
+    columns: int
 
 
 @dataclass
@@ -39,7 +49,13 @@ def _own(cache: Any) -> Any:
         return cache
     if type(cache) is RotatingKVCache and not cache.keep:
         return Window(cache.max_size)
+    if type(cache) is AttentionSinkKVCache and cache.max_size:
+        return SinkWindow(cache.max_size)
     return cache
+
+
+def _keeps_all(cache: Any) -> bool:
+    return isinstance(cache, KVCache) and not isinstance(cache, Window)
 
 
 def _leaves(caches: Any) -> Iterator[Any]:
@@ -63,8 +79,8 @@ class State:
         self.helper: list[Any] = [_own(cache) for cache in helper()] if helper else []
         # Tokens that were read.
         self.length = 0
-        # What some families keep beside the layers: how far pictures have moved the positions.
-        self.extra: dict[str, Any] = {}
+        # The pictures among them.
+        self.spots: list[Spot] = []
         self._tries: list[tuple[Any, int]] = []
 
     def _all(self) -> list[Any]:
@@ -84,7 +100,7 @@ class State:
 
     @property
     def needs_marks(self) -> bool:
-        return any(not isinstance(cache, KVCache) for cache in _leaves(self.caches))
+        return not all(_keeps_all(cache) for cache in _leaves(self.caches))
 
     @property
     def sums_up(self) -> bool:
@@ -99,7 +115,7 @@ class State:
     def can_go_back_to(self, length: int) -> bool:
         back = self.length - length
         return back == 0 or 0 < back <= self.length and all(
-            cache.can_go_back(back) if isinstance(cache, Window) else isinstance(cache, KVCache)
+            cache.can_go_back(back) if isinstance(cache, Window) else _keeps_all(cache)
             for cache in _leaves(self.caches)
         )
 
@@ -110,7 +126,29 @@ class State:
                 cache.trim(cache.offset - length)
         for cache in self.helper:
             _shorten(cache, length)
+        self._ends_at(length)
+
+    def _ends_at(self, length: int) -> None:
         self.length = length
+        self.spots = [spot for spot in self.spots if spot.begin < length]
+
+    def positions(self, count: int) -> mx.array:
+        """For families that count time, rows and columns: three numbers for each of the next tokens.
+
+        A picture lies at one moment, and takes as much time as it is long or wide in tokens.
+        """
+        place = np.arange(self.length, self.length + count)
+        found, moved = np.stack([place] * 3), 0
+        for begin, rows, columns in self.spots:
+            behind = place - begin
+            inside = (behind >= 0) & (behind < rows * columns)
+            found[:, inside] = begin + moved
+            found[1, inside] += behind[inside] // columns
+            found[2, inside] += behind[inside] % columns
+            moved += max(rows, columns) - rows * columns
+            after = behind >= rows * columns
+            found[:, after] = place[after] + moved
+        return mx.array(found[:, None].astype(np.int32))
 
     def try_rows(self, count: int) -> None:
         """The next tokens are guesses. Some of them may be taken back when they are read."""
@@ -159,7 +197,7 @@ class State:
                 cache.offset = mark.length
             else:
                 _shorten(cache, mark.length)
-        self.length = mark.length
+        self._ends_at(mark.length)
 
     def branch(self, mark: Mark, at: int) -> State:
         """Another conversation that begins the same way, up to a place that this mark can reach."""
@@ -174,7 +212,7 @@ class State:
                 cache.clear(mark.length)
             elif mine.keys is not None:
                 cache.state = tuple(_copy(a[..., :at, :]) for a in (mine.keys, mine.values))
-        other.length, other.extra = mark.length, dict(self.extra)
+        other.length, other.spots = mark.length, list(self.spots)
         other.go_back_to(at)
         mx.eval(other.arrays())
         return other
@@ -186,13 +224,13 @@ class State:
         end = marks[-1].length
         named: dict[str, mx.array] = {}
         for index, cache in enumerate(self._all()):
-            if type(cache) is not Window and not isinstance(cache, ArraysCache) and cache.keys is not None:
+            if _keeps_all(cache) and cache.keys is not None:
                 named |= {f"all.{index}.{n}": a[..., :end, :] for n, a in enumerate((cache.keys, cache.values))}
         for number, mark in enumerate(marks):
             for index, part in enumerate(mark.parts):
                 named |= {f"{number}.{index}.{n}": a for n, a in enumerate(part or ()) if a is not None}
         lengths = ",".join(str(mark.length) for mark in marks)
-        mx.save_safetensors(str(file), named, {**notes, "marks": lengths})
+        mx.save_safetensors(str(file), named, {**notes, "marks": lengths, "spots": json.dumps(self.spots)})
 
     def read(self, file: Path) -> tuple[dict[str, str], list[Mark]]:
         """Fills these empty caches from such a file. Gives back the notes and the marks."""
@@ -208,6 +246,7 @@ class State:
             if (whole := named.get(f"all.{index}.0")) is not None:
                 cache.state = (whole, named[f"all.{index}.1"])
         mx.eval(list(named.values()))
+        self.spots = [Spot(*spot) for spot in json.loads(notes["spots"])]
         self.return_to(marks[-1])
         return notes, marks
 

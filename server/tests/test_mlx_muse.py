@@ -11,10 +11,13 @@ from typing import Any
 import pytest
 
 mx = pytest.importorskip("mlx.core")
-pytest.importorskip("mlx_vlm")
 
-from hypergravity_server.localmodels.mlx_worker import machine, muse  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.networks import open_networks  # noqa: E402
+
+open_networks()
+
+from hypergravity_server.localmodels.mlx_worker import muse  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.watch import Watch  # noqa: E402
 
 from test_mlx_machine import TINY, words  # noqa: E402
 
@@ -25,7 +28,6 @@ def chip() -> Iterator[None]:
         pytest.skip("no graphics chip")
     before = mx.default_device()
     mx.set_default_device(mx.gpu)
-    open_networks()
     yield
     mx.set_default_device(before)
 
@@ -67,12 +69,11 @@ def test_the_quick_layers_say_the_same() -> None:
     mx.random.seed(3)
     network = Model(ModelConfig.from_dict(TINY)).language_model
     network.update(tree_map(lambda a: mx.random.normal(a.shape) * (0.3 if a.ndim > 1 else 0.05), network.parameters()))
-    watch = machine._Watch(len(network.model.layers))
     said: list[Any] = []
     kept: list[Any] = []
     for quick in (False, True):
         if quick:
-            network.model.layers = [machine._Layer(layer, n, watch) for n, layer in enumerate(network.model.layers)]
+            Watch(network.model.layers)
             assert muse.fits(network.model)
             network.model = muse.QuickMuse(network.model)
         cache = network.make_cache()

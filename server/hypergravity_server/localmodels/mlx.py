@@ -8,12 +8,10 @@ from its standard output, one JSON object in each line.
 from __future__ import annotations
 
 import asyncio
-import ctypes
 import itertools
 import json
 import os
 import secrets
-import shutil
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -21,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 from ..config import GIB
-from ..conversation import estimate
 from ..lmstudio import StreamEvent, assemble_tool_calls
 from . import fit, thinking, words
 from .find import Found
@@ -33,6 +30,8 @@ from .process import (
     EngineError,
     Helper,
     ProgressCallback,
+    copy_file,
+    tokens_about,
 )
 
 _PROGRAM = Path(__file__).parent / "mlx_worker" / "start.py"
@@ -180,7 +179,7 @@ class MlxEngine(Engine):
         conversation: str,
         effort: str = "",
     ) -> AsyncIterator[StreamEvent]:
-        await self._make_room(conversation, _guess(messages, tools))
+        await self._make_room(conversation, tokens_about(messages, tools))
         calls: list[dict[str, str]] = []
         end: Event = {}
         order = self._order(
@@ -209,8 +208,8 @@ class MlxEngine(Engine):
         why = end["why"]
         if why == "too_long":
             raise ConversationTooLong(end["used"], self.context_length)
-        if why == "refused":
-            raise EngineError(words.model_refused(end["text"][:200]))
+        if why in ("refused", "unreadable"):
+            raise EngineError(words.model_refused(end.get("text", "")[:200]))
         yield StreamEvent(kind="speed", figures={name: end.get(name, 0) for name in _FIGURES})
         reason = "tool_calls" if calls and why == "stop" else why
         if whole := assemble_tool_calls(calls, reason):
@@ -226,7 +225,7 @@ class MlxEngine(Engine):
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",
     ) -> None:
-        await self._make_room(conversation, _guess(messages, tools))
+        await self._make_room(conversation, tokens_about(messages, tools))
         settings = thinking.settings_for(self._template, effort)
         await self._do("ahead", conversation, messages=messages, tools=tools, settings=settings)
 
@@ -264,6 +263,11 @@ class MlxEngine(Engine):
         if conversation in self._held:
             self._left.add(conversation)
 
+    async def erase(self, conversation: str) -> None:
+        self._left.discard(conversation)
+        if conversation in self._held:
+            await self._do("forget", conversation)
+
     def knows_beginning(self, coming: str) -> bool:
         """It can't tell without reading, so the beginning is always asked for. `restore` and
         `read_ahead` have nothing to do when it is in memory."""
@@ -283,20 +287,9 @@ class MlxEngine(Engine):
         # It can only open files in its own folder.
         here = self.child.own / f"{secrets.token_hex(4)}.safetensors"
         try:
-            await asyncio.to_thread(_copy, file, here)
+            await asyncio.to_thread(copy_file, file, here)
             return await self._do("restore", conversation, file=str(here))
         except OSError:
             return False
         finally:
             here.unlink(missing_ok=True)
-
-
-def _guess(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
-    """About how many tokens this is, rather too many."""
-    return (estimate(messages) + (len(json.dumps(tools)) // 4 if tools else 0)) * 5 // 4
-
-
-def _copy(file: Path, here: Path) -> None:
-    """On the same volume macOS makes a copy in no time that takes no room."""
-    if ctypes.CDLL(None).clonefile(os.fsencode(file), os.fsencode(here), 0) != 0:
-        shutil.copyfile(file, here)

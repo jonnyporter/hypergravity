@@ -41,6 +41,17 @@ ModelState = Literal[
 ]
 
 
+class ModelHelper(BaseModel):
+    """What guesses the next words for a model, so that it writes faster."""
+
+    state: Literal["there", "missing", "downloading", "built_in"]
+    # Whether it is at work, or will be when the model is loaded.
+    used: bool = False
+    size_bytes: int = 0
+    line: str = ""
+    download_id: str | None = None
+
+
 class ModelInfo(BaseModel):
     """A model on this Mac. docs/plan/models.md says what each field means."""
 
@@ -73,6 +84,7 @@ class ModelInfo(BaseModel):
     # Its name on huggingface.co, where the rest of it can be fetched.
     repo: str | None = None
     download_id: str | None = None
+    helper: ModelHelper | None = None
 
 
 class PlanStep(BaseModel):
