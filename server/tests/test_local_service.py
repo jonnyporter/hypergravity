@@ -640,3 +640,15 @@ async def test_cancel_before_the_pid_or_at_the_last_progress(
         await asyncio.wait_for(models.load_model_streaming("one", 0, progress), 3)
     assert models._loaded is models._starting is models.loading is None
     assert not models.cancel_load()
+
+
+async def test_a_shorter_default_length_does_not_reload_forever(make: Make) -> None:
+    models = make()
+    await models.look()
+    entry = models.library.get("one")
+    assert entry
+    entry.found.shape = {"per_token": 1_000_000}
+    async with asyncio.timeout(2):
+        events = await ask(models, context_length=service.DEFAULT_CONTEXT)
+    assert events[-1].kind == "done"
+    assert 8192 <= models.context_in_use(0) < service.DEFAULT_CONTEXT

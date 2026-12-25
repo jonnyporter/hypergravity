@@ -147,8 +147,8 @@ class Loaded:
 
     entry: Entry
     engine: Engine
-    # Nobody chose the length of its conversation, so it got what there was room for.
-    automatic: bool
+    # The default may have been shortened to fit. Asking again would give the same length.
+    wished: int
     used_at: float = field(default_factory=time.monotonic)
     doing: str | None = None
     session: str | None = None
@@ -350,10 +350,10 @@ class LocalModels(LMStudioClient):
         loaded = self._loaded
         if loaded is None or not loaded.engine.alive or loaded.entry.id != entry.id:
             return False
-        if wished is None:
+        if wished is None or wished == loaded.wished:
             return True
         if not wished:
-            return loaded.automatic or loaded.engine.context_length >= fit.USEFUL
+            return loaded.engine.context_length >= fit.USEFUL
         return loaded.engine.context_length >= min(wished, entry.found.context or wished)
 
     def context_in_use(self, wished: int) -> int:
@@ -467,7 +467,7 @@ class LocalModels(LMStudioClient):
         await self._end_engine()
         engine = self._make(entry, length, room)
         await self._start(engine, progress_cb)
-        self._loaded, self._went = Loaded(entry, engine, automatic=not wished), None
+        self._loaded, self._went = Loaded(entry, engine, wished), None
 
     def _make(self, entry: Entry, length: int, room: fit.Room) -> Engine:
         spare = room.free - fit.needed(entry.found, length)
