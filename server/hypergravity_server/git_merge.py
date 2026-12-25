@@ -8,6 +8,7 @@ folder ever stands in the middle of a merge.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -111,7 +112,9 @@ async def with_marks(root: str, paths: list[str]) -> list[str]:
 
 async def titles_of(root: str, branch: str, paths: list[str], most: int = 6) -> list[str]:
     """What the commits that this folder does not have yet say about the files."""
-    told = await ask(root, "log", "--no-merges", f"--max-count={most}", "--format=%s", f"HEAD..{branch}", "--", *paths)
+    told = await ask(
+        root, "--literal-pathspecs", "log", "--no-merges", f"--max-count={most}", "--format=%s", f"HEAD..{branch}", "--", *paths
+    )
     return (told or "").splitlines()
 
 
@@ -227,17 +230,60 @@ async def put_into(root: str, branch: str, tip: str, checked: str | None = None)
 
 async def _move_to(folder: str, commit: str) -> None:
     """To a commit that has all there is, with its files. Once begun, it goes to its end."""
+    before = await tip_of(folder, "HEAD")
     command = ["git", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", commit]
-    moving = asyncio.ensure_future(run(command, folder, limit=600))
+    # What Git says is read below, so it has to be English.
+    moving = asyncio.ensure_future(run(command, folder, limit=600, env={"LANGUAGE": "en"}))
     try:
         code, out, err = await asyncio.shield(moving)
     except asyncio.CancelledError:
         await asyncio.wait([moving], timeout=20)
         raise
-    if code != 0:
-        if files := await _open_among(folder, commit):
-            raise InTheWay(files)
-        raise GitProblem(in_words(err or out))
+    if code == 0 or (now := await tip_of(folder, "HEAD")) == commit:
+        return
+    files = await _open_among(folder, commit)
+    if files and "Aborting" in err:
+        raise InTheWay(files)
+    if now == before:
+        await _undo(folder, commit, files)
+    raise GitProblem(in_words(err or out))
+
+
+async def _undo(folder: str, commit: str, paths: list[str]) -> None:
+    """Git looks at everything before it begins, but on a full disk or in a folder that nobody may
+    write to, it ends in the middle. What it has written by then goes away again, and what it took away
+    comes back. A file that has something else in it by now is left alone."""
+    root = await do(folder, "rev-parse", "--show-toplevel")
+    told = await do(root, "ls-tree", "-r", "-z", commit)
+    rows = [row.split("\t", 1) for row in told.split("\0") if row]
+    new = {path: (about.split()[0], about.split()[2]) for about, path in rows}
+    old = set((await do(root, "ls-files", "-z")).split("\0"))
+    for path in paths:
+        place = Path(root) / path
+        if path in new and os.path.lexists(place) and await _is_from(place, root, *new[path]):
+            try:
+                place.unlink()
+                for above in place.relative_to(root).parents[:-1]:
+                    (Path(root) / above).rmdir()
+            except OSError:
+                pass  # There are other files in it, or it cannot be written to.
+    if missing := [path for path in paths if path in old and not os.path.lexists(Path(root) / path)]:
+        await do(root, "checkout-index", "--force", "-z", "--stdin", given="\0".join(missing), limit=600)
+
+
+async def _is_from(place: Path, root: str, mode: str, id: str) -> bool:
+    """Whether a file has what the commit has there, or the beginning of it."""
+    if place.is_symlink() or mode == "120000":
+        return place.is_symlink() and os.readlink(place) == await do(root, "cat-file", "blob", id)
+    if not place.is_file():
+        return False
+    if await ask(root, "hash-object", "--", str(place)) == id:
+        return True
+    size = await asyncio.to_thread(lambda: place.stat().st_size)
+    if size >= int(await do(root, "cat-file", "-s", id)):
+        return False
+    _, whole, _ = await run(["git", "cat-file", "blob", id], root)
+    return whole.startswith(await asyncio.to_thread(lambda: place.read_bytes().decode(errors="ignore")))
 
 
 async def _open_among(folder: str, commit: str) -> list[str]:
