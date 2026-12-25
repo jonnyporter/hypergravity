@@ -84,6 +84,7 @@ class Meter:
     first_used: float
     readings: int = 1
     uncertain: bool = False
+    pending: float = 0.0
 
     @classmethod
     def read(cls, old: Meter | None, limit: Usage, at: float) -> Meter | None:
@@ -109,6 +110,7 @@ class Meter:
             return cls(at, used, reset, at, used, uncertain=True)
         if at > old.at:
             old.readings += 1
+            old.pending = 0.0
         old.at, old.used = at, max(old.used, limit.used)
         return old
 
@@ -129,14 +131,14 @@ class Meter:
             rate = self.used / elapsed
 
         confidence: Confidence = "low"
-        if reset and rate is not None and self.readings >= 2 and age <= HOUR:
+        if reset and rate is not None and self.readings >= 2 and age <= HOUR and not self.pending:
             confidence = "medium"
             if (self.readings >= 4 and period and span >= period / 4
                     and age <= 15 * 60 and not self.uncertain):
                 confidence = "high"
 
         # Stale projections can warn about exhaustion but cannot prove a hard stop.
-        left = 1.0 - self.used
+        left = max(0.0, 1.0 - self.used - self.pending)
         remaining = None
         empty = now if not left else None
         if reset is not None and rate is not None:
