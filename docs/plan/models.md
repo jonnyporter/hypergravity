@@ -164,7 +164,7 @@ Events on the WebSocket of a session:
 | Event | When |
 | --- | --- |
 | `model_load_progress` | As before: `model_id`, `progress`, `detail` |
-| `model_reading` | While it reads the conversation: `progress` 0 to 1, `tokens`, `total`, `seconds_left`. The status text says the same |
+| `model_reading` | While it reads the conversation: `progress` 0 to 1, `tokens`, `total`, `seconds_left`. All that is read for one answer counts together, also what other sessions begin with. The status text says the same |
 | `tool_draft` | While it writes a tool call: `message_id`, `call` (its place in the message, from 0), `tool_name`, `path`, `field` (which part of the call grows, `content` or `command` for example) and `text` (what is new of it). The file can be shown as it grows |
 | `model_speed` | After each answer: `message_id`, `kept` (tokens it knew already), `read`, `read_seconds`, `written`, `write_seconds`, `guessed` (tokens that were guessed ahead and right) |
 | `download_updated` | `{"download": {...}}`: a download changed. At most twice a second. Goes to every open session |
