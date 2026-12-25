@@ -26,6 +26,8 @@ for told in (given["--model"], given["--model"] + ".json"):
         pass
 read: dict[int, str] = {}
 READS, WRITES = acts.get("reads", 200), 20
+if acts.get("no_helper") and "--spec-draft-model" in given:
+    sys.exit("failed to load draft model")
 if control := acts.get("control"):
     with (Path(control) / "pids").open("a") as pids:
         print(os.getpid(), file=pids)

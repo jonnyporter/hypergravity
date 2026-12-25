@@ -18,6 +18,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, NamedTuple
@@ -87,6 +88,8 @@ class Download:
     why: str = ""
     # The model it became.
     model_id: str = ""
+    # It is only the helper of a model that is here already, and this is the model.
+    helper_of: str = ""
     # What was written here. Cancelling removes only this.
     written: list[str] = field(default_factory=list)
     done: int = 0
@@ -122,6 +125,7 @@ class Download:
             "seconds_left": None if left is None else round(left),
             "left_line": None if left is None else words.time_left(left),
             "folder": self.folder, "model_id": self.model_id or None, "why": self.why or None,
+            "helper_of": self.helper_of or None,
         }
 
     @property
@@ -135,7 +139,7 @@ class Download:
 
     def as_dict(self) -> dict[str, Any]:
         names = ("id", "repo", "variant", "title", "folder", "family", "params", "quant", "state",
-                 "why", "written")
+                 "why", "helper_of", "written")
         return {name: getattr(self, name) for name in names} | {"files": [list(f) for f in self.files]}
 
     @classmethod
@@ -203,20 +207,28 @@ class Downloads:
     def rows(self) -> list[dict[str, Any]]:
         return [d.row() for d in self.all]
 
-    async def add(self, offer: Offer, variant: Variant, folder: Path) -> Download:
-        """`folder` is the one for models. The person's models are never written over."""
+    async def add(
+        self, offer: Offer, variant: Variant, folder: Path, *, helper: Variant | None = None,
+        helper_of: str = "",
+    ) -> Download:
+        """`folder` is the one for models. The person's models are never written over. `helper` is
+        fetched along with the model."""
         if there := self.of(variant.repo, variant.name):
             if there.state in (PAUSED, FAILED):
                 await self.resume(there)
             return there
         variant = await self.hub.with_files(variant)
-        place = await asyncio.to_thread(_place_for, variant, folder)
+        files: list[Wanted] = []
+        for one in (variant, helper):
+            if one is not None:
+                place = await asyncio.to_thread(_place_for, one, folder)
+                files += [_wanted(one, file, place) for file in one.files]
         download = Download(
             id=uuid.uuid4().hex[:12], repo=variant.repo, variant=variant.name, title=offer.title,
-            folder=str(place), family=variant.found.family, params=variant.found.params,
-            quant=variant.found.quant,
+            folder=str(Path(files[0].place).parent), family=variant.found.family,
+            params=variant.found.params, quant=variant.found.quant, helper_of=helper_of,
             # The small ones first. They say what the model is.
-            files=[_wanted(variant, file, place) for file in sorted(variant.files, key=lambda f: f.size)],
+            files=sorted(files, key=lambda f: f.size),
         )
         download.done = await asyncio.to_thread(_there, download)
         await asyncio.to_thread(_check_room, download)
@@ -529,10 +541,8 @@ def _remove(download: Download) -> None:
         Path(file.place + _PART).unlink(missing_ok=True)
         if file.place in download.written:
             Path(file.place).unlink(missing_ok=True)
-    folder = Path(download.folder)
-    for empty in (folder, folder.parent):
-        try:
-            (empty / ".DS_Store").unlink(missing_ok=True)
-            empty.rmdir()
-        except OSError:
-            return
+    for folder in {Path(file.place).parent for file in download.files}:
+        with suppress(OSError):
+            for empty in (folder, folder.parent):
+                (empty / ".DS_Store").unlink(missing_ok=True)
+                empty.rmdir()

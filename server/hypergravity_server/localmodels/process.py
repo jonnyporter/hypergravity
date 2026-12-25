@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import json
 import os
 import secrets
 import shutil
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..conversation import estimate
 from ..lmstudio import StreamEvent
 from . import sandbox, words
 from .find import Found
@@ -212,11 +214,14 @@ class Child:
 class Helper:
     """A small model that guesses the next words of a large one, which then only checks them."""
 
-    # A file for llama.cpp, a folder for MLX.
+    # A file for llama.cpp, a folder for MLX. Empty when the large model brings it along.
     path: str
-    # How it guesses: `dflash2`, `dspark`, `mtp`, `eagle3` and so on.
+    # How it guesses, in the words of llama.cpp: `draft-dflash`, `draft-mtp` and so on.
     kind: str
     size: int
+    # The most words it guesses at once.
+    ahead: int = 0
+    found: Found | None = None
 
 
 class Engine:
@@ -326,6 +331,17 @@ class Engine:
     def why_ended(self) -> EngineError:
         out = self.child is not None and self.child.ran_out_of_memory()
         return EngineError(words.OUT_OF_MEMORY if out else words.ENGINE_STOPPED)
+
+
+def tokens_about(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
+    """How many tokens a conversation has, rather too many than too few."""
+    return (estimate(messages) + (len(json.dumps(tools)) // 4 if tools else 0)) * 5 // 4
+
+
+def copy_file(file: Path, here: Path) -> None:
+    """On the same volume macOS makes a copy in no time that takes no room."""
+    if ctypes.CDLL(None).clonefile(os.fsencode(file), os.fsencode(here), 0) != 0:
+        shutil.copyfile(file, here)
 
 
 class _Usage(ctypes.Structure):

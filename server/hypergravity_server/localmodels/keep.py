@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import json
 import logging
 import os
 import plistlib
@@ -19,11 +20,11 @@ import re
 import shutil
 import time
 import zlib
-from collections import deque
 from contextlib import suppress
 from pathlib import Path
 
-from ..config import GIB
+from ..config import GIB, _write_private_file
+from .find import read_json
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,12 @@ _A_DAY = 60 * GIB
 class Kept:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self._written: deque[tuple[float, int]] = deque()
+        # Bytes by the minute. Neither a restart nor deleting a session begins the day anew.
+        self._usage = folder / "written.json"
+        self._written = {
+            int(minute): size for minute, size in read_json(self._usage).items()
+            if minute.isdecimal() and type(size) is int
+        }
         # Files whose content was checked since the helper started, and how they looked then.
         self._checked: dict[Path, tuple[int, ...]] = {}
 
@@ -71,9 +77,10 @@ class Kept:
 
     def has_room(self, size: int, limit: int) -> bool:
         """Whether a file of this size can be kept now."""
-        while self._written and self._written[0][0] < time.monotonic() - 24 * 3600:
-            self._written.popleft()
-        if sum(written for _, written in self._written) + size > _A_DAY:
+        now = _minute()
+        # What is written down for a time that is still to come is from a clock that was wrong.
+        self._written = {m: size for m, size in self._written.items() if now - 24 * 60 < m <= now}
+        if sum(self._written.values()) + size > _A_DAY:
             return False
         try:
             free = shutil.disk_usage(self.folder.parent).free
@@ -87,7 +94,12 @@ class Kept:
         try:
             self._make_folder(folder)
             os.chmod(file, 0o600)
-            self._written.append((time.monotonic(), file.stat().st_size))
+            size = file.stat().st_size
+            if not size or not self.has_room(size, limit):
+                file.unlink(missing_ok=True)
+                return False
+            self._written[_minute()] = self._written.get(_minute(), 0) + size
+            _write_private_file(self._usage, json.dumps(self._written))
             # On another volume this copies it, so a half copied file must not have the right name.
             place = folder / _name(file, model, conversation)
             half = place.with_suffix(".half")
@@ -190,6 +202,10 @@ def _leave_out_of_backups(folder: Path) -> None:
         ctypes.CDLL(None).setxattr(os.fsencode(folder), name, marked, len(marked), 0, 0)
     except (OSError, AttributeError):
         return
+
+
+def _minute() -> int:
+    return int(time.time() // 60)
 
 
 def _marks(file: Path) -> tuple[int, ...]:

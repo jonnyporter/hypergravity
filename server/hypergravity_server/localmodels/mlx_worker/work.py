@@ -1,0 +1,353 @@
+"""What the program does with each order: it reads a conversation, writes the answer, and keeps
+what it has read for the next one."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from .drafts import Costs, Guesser, without_numbers
+from .kept import Kept, Talk, places
+from .prompt import Message, Piece, Refused, Said, Template, common
+from .speech import Speech
+from .wire import Wire
+
+# Marks while a long text is read, so that a conversation can also be shortened in the middle.
+_EVERY = 8192
+
+Order = dict[str, Any]
+
+
+class Stopped(Exception):
+    """Somebody wanted it to stop in the middle of reading."""
+
+
+class Tokens(Protocol):
+    def encode(self, text: str) -> list[int]: ...
+    def reader(self) -> Callable[[int], str]:
+        """Turns tokens into text, one after another. A letter may need several of them."""
+
+
+class Brain(Protocol):
+    """The model. `machine.Machine`, or a simple rule in tests."""
+
+    helper_most: int
+
+    def fresh(self) -> Any: ...
+    def read(self, state: Any, tokens: list[int], told: Callable[[int], None]) -> Any: ...
+    def write(self, state: Any, first: Any, how: How) -> Writing: ...
+
+
+class Writing(Protocol):
+    guessed: int
+    steps: int
+
+    def run(self) -> Iterator[list[int]]: ...
+
+
+@dataclass(frozen=True)
+class How:
+    """How an answer is to be written."""
+
+    guesser: Guesser
+    ends: frozenset[int]
+    most: int
+    stopped: Callable[[], bool]
+    temperature: float = 0.0
+    top_p: float = 1.0
+    top_k: int = 0
+    seed: int = 0
+
+
+@dataclass(frozen=True)
+class Known:
+    """What the files of a model say about it."""
+
+    template: Template
+    style: str
+    ends: frozenset[int]
+    top_p: float = 1.0
+    top_k: int = 0
+
+
+@dataclass(frozen=True)
+class Opened:
+    """A conversation that is to go on, back at the last place that is still the same."""
+
+    talk: Talk
+    tokens: list[int]
+    # Places in it, in tokens, where another conversation or the next step may go on differently.
+    forks: tuple[int, ...]
+    # The first words of the answer, which the template has written.
+    begun: str = ""
+
+
+class Worker:
+    def __init__(
+        self, brain: Brain, tokens: Tokens, known: Known, wire: Wire, *, context: int, marks: int = 4
+    ) -> None:
+        self._brain, self._tokens, self._known, self._wire = brain, tokens, known, wire
+        self._context, self._marks = context, marks
+        self._kept = Kept(brain.fresh, tokens.encode)
+        self._costs = Costs()
+
+        self._orders: dict[str, Callable[[Order], dict[str, Any]]] = {
+            "answer": self._answer, "ahead": self._ahead, "save": self._save, "restore": self._restore,
+            "forget": self._forget,
+        }
+
+    def run(self) -> None:
+        while (order := self._wire.next()) is not None:
+            self.do(order)
+
+    def do(self, order: Order) -> None:
+        try:
+            if self._wire.stopped(order):
+                raise Stopped
+            end = self._orders[order["do"]](order)
+        except Stopped:
+            end = {"why": "stopped"}
+        except Refused as why:
+            end = {"why": "refused", "text": str(why)}
+        self._wire.say(order, event="end", held=self._kept.sizes(), **end)
+
+    # --- Orders ---
+
+    def _answer(self, order: Order) -> dict[str, Any]:
+        opened = self._open(order)
+        talk, tokens = opened.talk, opened.tokens
+        if len(tokens) >= self._context:
+            return {"why": "too_long", "used": len(tokens)}
+        kept, began = talk.state.length, time.monotonic()
+        if order["messages"][-1]["role"] == "user":
+            talk.turn = max([fork for fork in opened.forks if self._needs_mark(opened, fork)], default=len(tokens))
+        first = self._read(order, opened, lambda: self._wire.stopped(order))
+        talk.remember(self._marks)
+        self._look_into(talk, tokens, kept, order["messages"])
+        halfway = time.monotonic()
+
+        room = self._context - len(tokens)
+        how = How(
+            Guesser(talk.lookup, self._costs, self._brain.helper_most, on=order.get("guess", True)),
+            self._known.ends, min(room, order.get("longest") or room), lambda: self._wire.stopped(order),
+            order.get("temperature", 0.0), self._known.top_p, self._known.top_k, order.get("seed", 0),
+        )
+        writing = self._brain.write(talk.state, first, how)
+        written = self._write(order, opened, how, writing)
+        ended = bool(written) and written[-1] in how.ends
+        return {
+            "why": "stop" if ended else "stopped" if how.stopped() else "length",
+            "kept": kept, "read": len(tokens) - kept, "read_seconds": round(halfway - began, 3),
+            "written": len(written), "write_seconds": round(time.monotonic() - halfway, 3),
+            "guessed": writing.guessed, "steps": writing.steps,
+        }
+
+    def _write(self, order: Order, opened: Opened, how: How, writing: Writing) -> list[int]:
+        talk = opened.talk
+        speech, reader = Speech(self._known.style, order.get("tools"), opened.begun), self._tokens.reader()
+        said = Said()
+        written, whole = Piece([], "", said), 0
+        talk.pieces.append(written)
+        try:
+            for new in writing.run():
+                for token in new:
+                    written.tokens.append(token)
+                    if text := reader(token):
+                        written.text += text
+                        whole = len(written.tokens)
+                        if token not in how.ends:
+                            self._tell(order, speech.feed(text), said)
+                self._take_hint(order, talk)
+            self._tell(order, speech.end(cut=how.stopped()), said)
+            return list(written.tokens)
+        finally:
+            talk.looked = len(opened.tokens) + len(written.tokens)
+            # Half a letter at the end has no text, and so it is not there.
+            del written.tokens[whole:]
+
+    def _ahead(self, order: Order) -> dict[str, Any]:
+        """Reads what is sure to come, while nobody waits for anything."""
+        opened = self._open_ahead(order)
+        if opened.talk.state.length < len(opened.tokens) < self._context:
+            self._read(order, opened, lambda: self._wire.waiting() or self._wire.stopped(order))
+            opened.talk.remember(self._marks)
+        return {"why": "stop"}
+
+    def _save(self, order: Order) -> dict[str, Any]:
+        talk = self._kept.talks.get(order["conversation"])
+        if talk is None or not talk.state.length:
+            return {"why": "missing"}
+        talk.remember(self._marks)
+        marks = [m for m in talk.marks if m.length == talk.turn or m in talk.marks[-2:]] or [talk.state.mark()]
+        pieces = [[piece.tokens, piece.text, piece.said and vars(piece.said)] for piece in talk.pieces]
+        talk.state.write(Path(order["file"]), {"pieces": json.dumps(pieces), "turn": str(talk.turn)}, marks)
+        return {"why": "stop"}
+
+    def _restore(self, order: Order) -> dict[str, Any]:
+        name, state = order["conversation"], self._brain.fresh()
+        try:
+            notes, marks = state.read(Path(order["file"]))
+            pieces = [
+                Piece(tokens, text, Said(**said) if said else None)
+                for tokens, text, said in json.loads(notes["pieces"])
+            ]
+            turn = int(notes["turn"])
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            return {"why": "missing"}
+        self._kept.talks[name] = Talk(name, state, pieces, marks if state.needs_marks else [], turn)
+        return {"why": "stop"}
+
+    def _forget(self, order: Order) -> dict[str, Any]:
+        self._kept.talks.pop(order["conversation"], None)
+        return {"why": "stop"}
+
+    # --- Reading ---
+
+    def _open(self, order: Order) -> Opened:
+        messages = order["messages"]
+        text = self._text(order, messages, answer=True)
+        cuts = [self._beginning(order, text), common(text, self._text(order, messages))]
+        return self._back_to(order, text, cuts, text[cuts[1] :])
+
+    def _open_ahead(self, order: Order) -> Opened:
+        """More may come at the end of the last message, or something else instead of it."""
+        *before, last = order["messages"]
+        text = self._text(order, order["messages"])
+        content = last.get("content")
+        # Where its words begin, and how far they stay the same when more words come.
+        begins, end = (
+            common(text, self._text(order, [*before, {**last, "content": other}]))
+            for other in (("\u2060", f"{content}\u2060") if isinstance(content, str) else ("\u2060", "\u2060"))
+        )
+        # A word at the end may become a longer one, and then it has other tokens. So does a line
+        # break. A new line that begins with a word is a safe place.
+        lines = [found.end() for found in _NEW_LINE.finditer(text, begins, end)]
+        text = text[: lines[-1] if lines else begins]
+        return self._back_to(order, text, [self._beginning(order, text), begins])
+
+    def _back_to(self, order: Order, text: str, cuts: list[int], begun: str = "") -> Opened:
+        messages = order["messages"]
+
+        def find(piece: Piece, at: int) -> Piece | None:
+            """An answer of ours, as the template writes it. Now and then it has other spaces."""
+            assert piece.said
+            for n in range(len(messages) - 1, -1, -1):
+                if not piece.said.is_in(messages[n]):
+                    continue
+                start, end = (common(text, self._text(order, messages[:m])) for m in (n, n + 1))
+                # The mark at its end belongs to it, white space behind that does not.
+                mark = self._tokens.reader()(piece.tokens[-1])
+                end = text.rfind(mark, at, end) + len(mark)
+                if start <= at < end and piece.said.thought.strip() in text[at:end]:
+                    return Piece(piece.tokens, text[at:end], piece.said)
+            return None
+
+        talk = self._kept.open(order["conversation"], text, cuts, find)
+        return Opened(talk, talk.tokens, _in_tokens(talk.pieces, cuts), begun)
+
+    def _text(self, order: Order, messages: list[Message], answer: bool = False) -> str:
+        return self._known.template.text(messages, order.get("tools"), order.get("settings") or {}, answer)
+
+    def _beginning(self, order: Order, text: str) -> int:
+        """How much of it stands before any other question too: the instructions and the tools."""
+        first = [message for message in order["messages"][:1] if message["role"] in ("system", "developer")]
+        try:
+            one, other = (self._text(order, [*first, {"role": "user", "content": word}]) for word in "ab")
+        except Refused:
+            return 0
+        size = common(one, other)
+        return size if text.startswith(one[:size]) else 0
+
+    def _needs_mark(self, opened: Opened, fork: int) -> bool:
+        """Close to the end the mark there is enough, when one can go back a little from it."""
+        return len(opened.tokens) - fork > opened.talk.state.back
+
+    def _read(self, order: Order, opened: Opened, halt: Callable[[], bool]) -> Any:
+        """Reads what is new, and gives back what the model thinks comes next."""
+        talk, total = opened.talk, len(opened.tokens)
+        kept, began, said, first = talk.state.length, time.monotonic(), 0.0, None
+        forks = [fork for fork in opened.forks if self._needs_mark(opened, fork)]
+        for stop in places(kept, total, forks, _EVERY):
+            start = talk.state.length
+
+            def told(done: int, start: int = start) -> None:
+                nonlocal said
+                if halt():
+                    raise Stopped
+                if time.monotonic() - said > 0.2:
+                    said = time.monotonic()
+                    self._wire.say(
+                        order, event="reading", kept=kept, done=start + done, total=total,
+                        seconds=round(said - began, 3),
+                    )
+
+            first = self._brain.read(talk.state, opened.tokens[start:stop], told)
+            if stop != total:
+                talk.remember(self._marks)
+        return first
+
+    # --- Small things ---
+
+    def _tell(self, order: Order, events: Iterable[tuple[Any, ...]], said: Said) -> None:
+        for kind, *rest in events:
+            if kind == "call":
+                said.calls.append([rest[1], ""])
+                self._wire.say(order, event="call", index=rest[0], name=rest[1])
+            elif kind == "arguments":
+                said.calls[rest[0]][1] += rest[1]
+                self._wire.say(order, event="arguments", index=rest[0], text=rest[1])
+            else:
+                setattr(said, kind, getattr(said, kind) + rest[0])
+                self._wire.say(order, event=kind, text=rest[0])
+
+    def _look_into(self, talk: Talk, tokens: list[int], kept: int, messages: list[Message]) -> None:
+        """What the answer may repeat: all that was said, and files without their line numbers."""
+        if len(talk.lookup) > 6 * self._context:
+            talk.lookup, talk.looked, talk.files = type(talk.lookup)(), 0, set()
+        talk.lookup.add(tokens[min(talk.looked, kept) :], apart=kept < talk.looked)
+        talk.looked = len(tokens)
+        for message in messages:
+            content = message.get("content")
+            if message["role"] == "tool" and isinstance(content, str) and (mark := hash(content)) not in talk.files:
+                talk.files.add(mark)
+                if plain := without_numbers(content):
+                    talk.lookup.add(self._tokens.encode(self._as_written(plain)), apart=True)
+        talk.lookup.begin(tokens[-32:])
+
+    def _take_hint(self, order: Order, talk: Talk) -> None:
+        hint = self._wire.hints.pop(order["conversation"], None)
+        if hint is not None:
+            talk.lookup.follow(self._tokens.encode(self._as_written(hint[1])))
+
+    def _as_written(self, text: str) -> str:
+        """How the text of a file looks inside a call of this family."""
+        return json.dumps(text, ensure_ascii=False)[1:-1] if self._known.style in _ESCAPED else text
+
+
+# Families that write the arguments of a call as JSON. In the others a file stands there as it is.
+_ESCAPED = ("json", "inkling", "harmony", "mistral", "kimi", "plain")
+_NEW_LINE = re.compile(r"\n(?=\w)")
+
+
+def _in_tokens(pieces: list[Piece], places: list[int]) -> tuple[int, ...]:
+    """These places in the text, counted in tokens, as far as a piece begins or ends there."""
+    found, at, count = [0] * len(places), 0, 0
+    for piece in pieces:
+        at += len(piece.text)
+        count += len(piece.tokens)
+        found = [count if place == at else old for place, old in zip(places, found, strict=True)]
+    return tuple(found)
+
+
+def main(options: dict[str, Any]) -> None:
+    wire = Wire()
+    from .model import load
+
+    brain, tokens, known = load(options, lambda share: wire.say(event="loading", share=round(share, 3)))
+    wire.say(event="ready", template=known.template.source)
+    Worker(brain, tokens, known, wire, context=options["context"], marks=options.get("marks", 4)).run()

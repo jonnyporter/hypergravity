@@ -1,0 +1,23 @@
+"""The program begins here: python -I -B start.py '{"packages": [...], "model": ..., ...}'"""
+
+import importlib.util
+import json
+import os
+import sys
+from pathlib import Path
+
+if __name__ == "__main__":
+    options = json.loads(sys.argv[1])
+    # Keeps the model locked in memory between two answers. Without it macOS takes it back after
+    # two seconds, and the next answer waits until it is there again.
+    os.environ["MLX_METAL_RESIDENCY_REFRESH_INTERVAL_MS"] = "500"
+    sys.path[:0] = options["packages"]
+    # Loaded by its place, so that the files beside it (`gguf.py`, `find.py`) hide no library.
+    here = Path(__file__).resolve().parent
+    spec = importlib.util.spec_from_file_location("mlx_worker", here / "__init__.py", submodule_search_locations=[str(here)])
+    assert spec and spec.loader
+    sys.modules["mlx_worker"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sys.modules["mlx_worker"])
+    from mlx_worker.work import main
+
+    main(options)

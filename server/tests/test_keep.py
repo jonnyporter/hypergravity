@@ -60,11 +60,11 @@ def test_what_an_engine_saves_late_does_not_come_back(kept: Kept, tmp_path: Path
     place.write_bytes(content)
     assert kept.find("one", "b") is None
     Kept(kept.folder).clean(10_000, restarting=True)
-    assert not place.exists() and [f for f in kept.folder.iterdir() if f.is_file()] == []
+    assert not place.exists() and not list(kept.folder.glob("*.gone"))
     # And the one that no engine knows any more leaves no note.
     kept.forget("c")
     kept.forgotten("c")
-    assert [f for f in kept.folder.iterdir() if f.is_file()] == []
+    assert not list(kept.folder.glob("*.gone"))
 
 
 def test_the_oldest_goes_when_it_is_too_much(kept: Kept, tmp_path: Path) -> None:
@@ -149,9 +149,26 @@ def test_a_slot_moved_between_models_is_not_used(kept: Kept, tmp_path: Path) -> 
 def test_a_full_disk_leaves_no_partial_slot(
     kept: Kept, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(*args: object) -> None:
-        raise OSError(28, "disk full")
+    replace = os.replace
+
+    def fail(source: Path, target: Path) -> None:
+        if target.suffix == ".read":
+            raise OSError(28, "disk full")
+        replace(source, target)
 
     monkeypatch.setattr(os, "replace", fail)
     assert not kept.take(written(tmp_path / "engine"), "model", "a", 10000)
     assert kept.size() == 0
+
+
+def test_the_write_limit_uses_real_sizes_even_after_restart(
+    kept: Kept, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keep, "_A_DAY", 1500)
+    assert kept.take(written(tmp_path / "engine"), "model", "a", 10000)
+    kept.forget("a")
+    again = Kept(kept.folder)
+    assert again.has_room(400, 10000)
+    assert not again.has_room(600, 10000)
+    assert not again.take(written(tmp_path / "engine"), "model", "b", 10000)
+    assert again.size() == 0

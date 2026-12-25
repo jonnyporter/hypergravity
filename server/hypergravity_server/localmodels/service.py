@@ -48,7 +48,8 @@ from .find import read_json
 from .library import Engines, Entry, Library
 from .listing import describe
 from .llama import LlamaEngine
-from .process import Engine, EngineError, LoadCancelled, left_behind
+from .mlx import MlxEngine
+from .process import Engine, EngineError, Helper, LoadCancelled, left_behind
 from .turns import Turn, Turns
 
 logger = logging.getLogger(__name__)
@@ -320,10 +321,15 @@ class LocalModels(LMStudioClient):
         room = await self._room()
 
         def read() -> list[ModelInfo]:
-            return [
-                describe(entry, self.engine_for(entry), room, loaded=entry.id in there)
-                for entry in self.library.entries()
-            ]
+            rows = []
+            for entry in self.library.entries():
+                is_loaded, loaded = entry.id in there, self._loaded
+                helps = loaded.engine.helper is not None if is_loaded and loaded else None
+                rows.append(describe(
+                    entry, self.engine_for(entry), room, loaded=is_loaded, helps=helps,
+                    helper=self.library.helper_for(entry.found),
+                ))
+            return rows
 
         models = await asyncio.to_thread(read)
         self._add_what_happens(models)
@@ -504,6 +510,7 @@ class LocalModels(LMStudioClient):
             entry = again
         room = await self._room()
         length = _length_for(entry, wished, room)
+        helper = await asyncio.to_thread(self.library.helper_for, entry.found)
         if fit.fits(entry.found, length, room) != "yes":
             held = await self._lm_studio_gives_way(progress_cb)
             room = await self._room()
@@ -515,18 +522,28 @@ class LocalModels(LMStudioClient):
         await self._end_engine()
         if self._closed:
             raise LoadCancelled(words.LOAD_CANCELLED)
-        engine = self._make(entry, length, room)
+        counted = entry.found
+        if helper is not None:
+            if longest := fit.length_with_helper(entry.found, helper.found, wished, room):
+                length, counted = longest, fit.together(entry.found, helper.found)
+            else:
+                helper = None
+        spare = room.free - fit.needed(counted, length)
+        engine = self._make(entry, length, spare, helper)
         await self._start(engine, progress_cb)
         self._loaded, self._went = Loaded(entry, engine, wished), None
 
-    def _make(self, entry: Entry, length: int, room: fit.Room) -> Engine:
-        spare = room.free - fit.needed(entry.found, length)
+    def _make(self, entry: Entry, length: int, spare: int, helper: Helper | None) -> Engine:
+        """`spare` is the memory that is free beside all that the model needs."""
         if entry.found.form == "gguf":
-            assert self.engines.llama
             return LlamaEngine(
-                self.engines.llama, entry.found, length, base=self._run_folder, spare=spare
+                self.engines.llama, entry.found, length, base=self._run_folder, spare=spare,
+                helper=helper,
             )
-        raise EngineError(words.not_usable(entry.title, words.ENGINE_MISSING))
+        assert self.engines.mlx
+        return MlxEngine(
+            self.engines.mlx, entry.found, length, base=self._run_folder, spare=spare, helper=helper
+        )
 
     async def _start(self, engine: Engine, progress_cb: ProgressCallback) -> None:
         async def progress(share: float) -> None:

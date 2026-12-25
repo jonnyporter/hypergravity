@@ -21,6 +21,7 @@ import httpx
 from . import families, fit, words
 from .find import CHAT, Found, describe_folder, describe_keys
 from .gguf import NotGguf, read_beginning
+from .helpers import Known
 from .library import Engines, tidy
 
 SITE = "https://huggingface.co"
@@ -364,6 +365,17 @@ class Hub:
         ]
         size = sum(f.size for f in files if f.path.endswith(".safetensors"))
         return replace(variant, files=files, found=replace(variant.found, size=size))
+
+
+    async def helper(self, known: Known) -> Variant:
+        """A helper model with its files, exactly as we have measured it."""
+        files = [
+            f for f in await self.files(known.repo, known.revision)
+            if (f.path == f"{known.name}.gguf" if known.form == "gguf" else _MLX_FILE_RE.fullmatch(f.path))
+        ]
+        if not files:
+            raise HubError(words.WHY_GONE, status=404)
+        return Variant(known.repo, known.revision, known.name, known.as_found(), files)
 
 
 def refused(status: int) -> HubError:

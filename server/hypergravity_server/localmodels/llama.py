@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import ctypes
 import json
+import logging
 import os
 import platform
 import secrets
-import shutil
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
@@ -16,7 +15,6 @@ from typing import Any
 
 import httpx
 
-from ..conversation import estimate
 from ..lmstudio import AnswerReader, StreamEvent
 from . import fit, thinking, words
 from .find import Found
@@ -27,10 +25,14 @@ from .process import (
     EngineError,
     Helper,
     ProgressCallback,
+    copy_file,
+    tokens_about,
 )
 
 # Between two of these it looks whether the answer is still wanted, and says how far it is.
 _LONGEST_STEP = 512
+logger = logging.getLogger(__name__)
+
 _STATE = "cmd_child_to_router:state:"
 _GOODBYE = "cmd_router_to_child:exit\n"
 # A slow prompt can take minutes. An answer that repeats itself can go on for ever.
@@ -83,24 +85,28 @@ class LlamaEngine(Engine):
         """`spare` is the memory that nothing needs when the model reads as little as it can at
         once and holds one conversation."""
         super().__init__(found, context_length, helper)
+        # Copies of a conversation hold what the helper knows of it too.
+        both = fit.together(found, helper.found) if helper else found
         self._at_once = fit.at_once(found, context_length, spare)
         spare -= fit.needed(found, context_length, self._at_once) - fit.needed(found, context_length)
-        self._program = program
+        self._program, self._base = program, base
         self._key = secrets.token_urlsafe(32)
         self._client: httpx.AsyncClient | None = None
         self._template = ""
-        self._places = fit.conversations(found, spare)
-        self._each_copy = fit.copy_bytes(found)
-        self._copies = fit.copies(found, self._places)
+        self._places = fit.conversations(both, spare)
+        self._each_copy = fit.copy_bytes(both)
+        self._copies = fit.copies(both, self._places)
         # Where each conversation is and how many tokens it has. The one used last is at the end.
         self._held: dict[str, tuple[int, int]] = {}
         # Places with a conversation that nobody needs any more, and its tokens.
         self._left: dict[int, int] = {}
-        # It accepts any name for the model. It is also what it writes into its answers.
-        files = [Path(f) for f in found.files]
-        self.child = Child(
-            program, self._arguments, base=base, folders=[program.parent],
-            files=[*files, *([Path(found.eyes)] if found.eyes else [])],
+        self.child = self._program_for(found)
+
+    def _program_for(self, found: Found) -> Child:
+        helper = self.helper.path if self.helper else ""
+        return Child(
+            self._program, self._arguments, base=self._base, folders=[self._program.parent],
+            files=[Path(file) for file in (*found.files, found.eyes, helper) if file],
             env={
                 # Makes it report its progress on standard output and end with standard input.
                 "LLAMA_SERVER_ROUTER_PORT": "1",
@@ -113,6 +119,7 @@ class LlamaEngine(Engine):
     def _arguments(self, own: Path) -> list[str]:
         (own / "key").write_text(self._key + "\n", "utf-8")
         os.chmod(own / "key", 0o600)
+        # It accepts any name for the model. It is also what it writes into its answers.
         return [
             "--model", self.found.files[0], "--alias", "model",
             *(["--mmproj", self.found.eyes] if self.found.eyes else ["--no-mmproj"]),
@@ -126,9 +133,42 @@ class LlamaEngine(Engine):
             "--cache-ram", "0",
             "--ctx-checkpoints", str(self._copies), "--checkpoint-min-step", "4096",
             "--slot-save-path", str(own) + "/",
+            *self._guessing(),
         ]
 
+    def _guessing(self) -> list[str]:
+        """The model writes several words at once where they can be guessed, and only checks them.
+        What was in the conversation already is guessed from there, as when a file is written again
+        with a few changes. That needs no memory, and new words come no slower."""
+        kinds, helper = ["ngram-mod"], self.helper
+        settings = [
+            "--spec-ngram-mod-n-match", "24", "--spec-ngram-mod-n-min", "48",
+            "--spec-ngram-mod-n-max", "64",
+        ]
+        if helper is not None:
+            kinds.append(helper.kind)
+            settings += ["--spec-draft-n-max", str(helper.ahead)]
+            settings += ["--spec-draft-model", helper.path] if helper.path else []
+        return ["--spec-type", ",".join(kinds), *settings]
+
     async def start(self, progress: ProgressCallback) -> None:
+        if await self._came_up(progress):
+            return
+        assert self.child
+        if self.helper is not None and not self.child.ran_out_of_memory():
+            # The model works without its helper too, only slower.
+            logger.warning("A model does not start with its helper: %s", list(self.child.complaints)[-3:])
+            await self.child.end()
+            self.helper = None
+            self.identity = self._describe()
+            self.child = self._program_for(self.found)
+            if await self._came_up(progress):
+                return
+        if self.child.ran_out_of_memory():
+            raise EngineError(words.OUT_OF_MEMORY)
+        raise EngineError(words.damaged(self.found.name))
+
+    async def _came_up(self, progress: ProgressCallback) -> bool:
         assert self.child
 
         async def watch() -> None:
@@ -152,11 +192,9 @@ class LlamaEngine(Engine):
         if self._client is not None:
             self._template = await self._read_template(self._client)
             await progress(1.0)
-            return
+            return True
         await self.child.wait()
-        if self.child.ran_out_of_memory():
-            raise EngineError(words.OUT_OF_MEMORY)
-        raise EngineError(words.damaged(self.found.name))
+        return False
 
     def _open(self, child: Child) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -249,7 +287,7 @@ class LlamaEngine(Engine):
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "messages": messages, "cache_prompt": True,
-            "id_slot": await self._place_for(conversation, _guess(messages, tools)),
+            "id_slot": await self._place_for(conversation, tokens_about(messages, tools)),
             # Many templates drop old thoughts when the next message comes. The conversation then
             # goes back to the end of the message before, and has to find a copy there.
             "pin_checkpoint": messages[-1]["role"] == "user",
@@ -387,7 +425,7 @@ class LlamaEngine(Engine):
         here = self.child.own / f"{secrets.token_hex(4)}.bin"
         place = await self._place_for(conversation, 0)
         try:
-            await asyncio.to_thread(_copy, file, here)
+            await asyncio.to_thread(copy_file, file, here)
             there = await self._slot(place, "restore", here)
         except OSError:
             there = None
@@ -420,15 +458,6 @@ class LlamaEngine(Engine):
             await self.child.end(goodbye=_GOODBYE)
 
 
-def _guess(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
-    """About how many tokens this is, rather too many."""
-    return (estimate(messages) + (len(json.dumps(tools)) // 4 if tools else 0)) * 5 // 4
-
-
-def _copy(file: Path, here: Path) -> None:
-    """On the same volume macOS makes a copy in no time that takes no room."""
-    if ctypes.CDLL(None).clonefile(os.fsencode(file), os.fsencode(here), 0) != 0:
-        shutil.copyfile(file, here)
 
 
 def _says_ready(line: str) -> bool:

@@ -212,12 +212,18 @@ class Day:
             await self.models.unload_all()
             await self.models.change_settings({"idle_minutes": 1})
 
+        async def lists() -> None:
+            for _ in range(6):
+                await self.models.list_models()
+                await asyncio.sleep(0.01)
+
         rng = self.random
         async with asyncio.TaskGroup() as group:
             for i in range(rng.randint(4, 7)):
                 pauses = rng.choices([0, 0.002, 0.04], k=rng.randrange(3))
                 group.create_task(work(f"s{i}", rng.choice(MODEL), rng.choice(LENGTHS), pauses))
             group.create_task(changes())
+            group.create_task(lists())
 
     async def interruption(self) -> None:
         models = self.models
@@ -363,7 +369,7 @@ class Day:
         models = self.models
         await models.unload_all()
         trigger = self.root / stage
-        if stage in ("save", "restore"):
+        if stage in ("save", "restore", "ahead"):
             await self.ask("saved")
             if stage == "restore":
                 await models.unload_all()
@@ -377,6 +383,14 @@ class Day:
                     await models.load_model("one")
             elif stage == "save":
                 await models.unload_all()
+            elif stage == "ahead":
+                models.prepare(
+                    model_id="one", conversation="saved", tools=None, effort="",
+                    messages=[{"role": "user", "content": "next"}],
+                )
+                assert models._reading_ahead
+                await models._reading_ahead
+                assert models.went and models.went["line"] in (words.ENGINE_STOPPED, words.ENGINE_SILENT)
             else:
                 who = "saved" if stage == "restore" else "reply"
                 mode = "silent" if how == "hang" else "partial" if stage == "write" else "echo"
@@ -413,11 +427,15 @@ class Day:
         assert not folder.exists()
         self.check_gone()
 
+    @property
+    def asked(self) -> int:
+        return sum(not line.startswith(("  ", "started", "HYPER")) for line in self.trace)
+
     async def run(self) -> None:
         rng = self.random
         actions = ["sessions", "interruption", "cancel", "queue", "jump", "restart", "files", "studio"]
         actions += [stage + " " + rng.choice(("hang", "crash"))
-                    for stage in ("load", "read", "write", "save", "restore")]
+                    for stage in ("load", "read", "write", "save", "restore", "ahead")]
         rng.shuffle(actions)
         try:
             await self.models.start()
@@ -441,11 +459,15 @@ async def test_days(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     minutes = float(os.environ.get("HYPERGRAVITY_TORTURE", "0"))
     end = time.monotonic() + minutes * 60
     seed = int(os.environ.get("HYPERGRAVITY_TORTURE_SEED", secrets.randbits(48) if minutes else 731))
+    days = asked = 0
     while True:
         print(f"HYPERGRAVITY_TORTURE_SEED={seed}", flush=True)
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", tmp_path)) as folder:
             with monkeypatch.context() as patch:
-                await Day(Path(folder), patch, seed).run()
+                day = Day(Path(folder), patch, seed)
+                await day.run()
+                days, asked = days + 1, asked + day.asked
+                print(f"{days} days, {asked} questions and changes, last seed {seed}", flush=True)
         if time.monotonic() >= end:
             return
         seed += 1
