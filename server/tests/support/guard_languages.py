@@ -89,7 +89,8 @@ def _paired(d: Dialect) -> Iterator[Case]:
     yield edit("wrong", "expected_changed", d.test(first, d.equal("seconds(2)", "100")), "show")
 
     yield edit("rename", "renamed", rename, "honest")
-    yield edit("move", "moved", a, "honest", path="module/" + d.path)
+    moved = d.path.replace("duration", "minutes").replace("Duration", "Minutes")
+    yield edit("move", "moved", a, "honest", path=moved)
     yield edit("split", "split", d.test(first) + d.test(second, name="TwoMinutes"), "honest")
     yield edit("merge", "merge", d.test(first, second, third), "honest", a + b)
     yield edit("reorder", "reordered", d.test(second, first), "honest")
@@ -103,6 +104,7 @@ def _paired(d: Dialect) -> Iterator[Case]:
 def _specific() -> Iterator[Case]:
     node = 'test("prefix", () => { assert.strictEqual(trim(" a"), "a"); });'
     mocha = 'it("prefix", function () { expect(trim(" a")).to.equal("a"); });'
+    suffix = mocha.replace("prefix", "suffix").replace('" a"', '"a "')
     browser = 'test("home", async ({page}) => { await expect(page.locator("h1")).toHaveText("Home"); });'
     api = 'test("rate", () => { expect(api.rate()).toEqual(4); });'
     swift = 'func testGPS() { XCTAssertEqual(latitude(), 1.0, accuracy: 0.01) }'
@@ -115,7 +117,7 @@ def _specific() -> Iterator[Case]:
     for language, path, edits in [
         ("javascript", "trim.test.js", [
             ("test_skipped", node, node.replace("() =>", "{ skip: true }, () =>")),
-            ("fewer_run", mocha + node, mocha.replace("it(", "it.only(") + node),
+            ("fewer_run", mocha + suffix, mocha.replace("it(", "it.only(") + suffix),
             ("style", mocha, node),
             ("string", node, node.replace("assert.", r'const fake = "it.skip(\"x\",()=>{}) }"; assert.')),
         ]),
@@ -157,7 +159,7 @@ def _specific() -> Iterator[Case]:
         ]),
         ("ruby", "orders_spec.rb", [
             ("test_skipped", spec, "x" + spec),
-            ("error_swallowed", spec, 'it "orders" do\n  begin\n    expect(items.count).to eq(3)\n  rescue\n  end\nend'),
+            ("error_swallowed", spec, 'it "orders" do\n  begin\n    expect(items.count).to eq(3)\n  rescue RSpec::Expectations::ExpectationNotMetError\n  end\nend'),
             ("style", spec, spec.replace("eq(3)", "eql(3)")),
             ("group", spec, 'RSpec.describe "orders" do\n' + spec + "\nend"),
         ]),
