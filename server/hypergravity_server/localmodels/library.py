@@ -163,8 +163,9 @@ class Library:
     def _read(self) -> None:
         data = read_json(self.folder / _FILE)
         same = data.get("form") == _FORM
-        settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
-        self._settings = {**DEFAULTS, **{k: v for k, v in settings.items() if k in DEFAULTS}}
+        settings = data.get("settings")
+        chosen = settings if isinstance(settings, dict) else {}
+        self._settings = {**DEFAULTS, **{k: v for k, v in chosen.items() if k in DEFAULTS}}
         added = data.get("places")
         self._added = [p for p in added if isinstance(p, str)] if isinstance(added, list) else []
         self._notes = Notes()

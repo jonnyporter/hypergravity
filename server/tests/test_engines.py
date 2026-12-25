@@ -185,8 +185,14 @@ async def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     short.rmdir()
 
 
-async def ask(engine: llama.LlamaEngine, text: str) -> list[Any]:
-    return [e async for e in engine.answer([{"role": "user", "content": text}], None, 0.0, "one")]
+async def ask(engine: llama.LlamaEngine, text: str, conversation: str = "one") -> list[Any]:
+    return [e async for e in engine.answer([{"role": "user", "content": text}], None, 0.0, conversation)]
+
+
+async def kept(engine: llama.LlamaEngine, conversation: str, tokens: int, letter: str = "") -> int:
+    """How many tokens of so many it did not have to read again."""
+    events = await ask(engine, (letter or conversation[0]) * tokens * 4, conversation)
+    return next(e.figures["kept"] for e in events if e.kind == "speed")
 
 
 async def test_it_loads_with_progress_and_answers(run: Any) -> None:
@@ -199,11 +205,11 @@ async def test_it_loads_with_progress_and_answers(run: Any) -> None:
     await engine.start(progress)
     assert seen == sorted(seen) and 0 < seen[-2] < 0.5 and seen[-1] == 1.0
     assert engine.alive and engine.memory_bytes() > 10**6
-    events = await ask(engine, "hello")
+    events = await ask(engine, "x" * 3161)
     assert [e.kind for e in events] == ["reading", "reading", "content_delta", "speed", "done"]
     assert events[1].figures == {"progress": 0.5, "tokens": 400, "total": 800, "seconds_left": 2.0}
     assert events[3].figures == {
-        "kept": 200, "read": 800, "read_seconds": 4.0, "written": 20, "write_seconds": 1.0, "guessed": 3,
+        "kept": 0, "read": 800, "read_seconds": 4.0, "written": 20, "write_seconds": 1.0, "guessed": 3,
     }
     await engine.stop()
     assert engine.child.exit_code == 0 and engine.memory_bytes() == 0
@@ -237,10 +243,10 @@ async def test_leaving_an_answer_stops_the_model(run: Any) -> None:
 
 
 async def test_what_goes_wrong_is_said_in_words(run: Any) -> None:
-    engine = run()
+    engine = run(room=4096)
     await engine.start(nothing)
     with pytest.raises(EngineError, match="9K tokens, and the model has room for 4K"):
-        await ask(engine, "too long")
+        await ask(engine, "x" * 36_000)
     with pytest.raises(EngineError, match="It has no idea"):
         await ask(engine, "odd")
     with pytest.raises(EngineError) as broken:
@@ -266,14 +272,68 @@ async def test_loading_can_be_stopped_in_the_middle(run: Any) -> None:
 async def test_what_was_read_can_be_kept_and_brought_back(run: Any, tmp_path: Path) -> None:
     engine = run()
     await engine.start(nothing)
+    assert await engine.save("one") is None
+    assert await kept(engine, "one", 500) == 0
     file = await engine.save("one")
-    assert file and file.read_text() == "what was read"
+    assert file
     os.rename(file, tmp_path / "kept")
+    await engine.stop()
+
+    engine = run()
+    await engine.start(nothing)
+    assert not engine.holds("one") and not engine.knows_beginning("one")
     assert await engine.restore("one", tmp_path / "kept")
-    assert not (tmp_path / "kept").exists()
+    assert engine.holds("one") and (tmp_path / "kept").exists()
+    assert await kept(engine, "one", 500) >= 500
     (tmp_path / "wrong").write_text("something else")
-    assert not await engine.restore("one", tmp_path / "wrong")
-    assert not await engine.restore("one", tmp_path / "nowhere")
+    assert not await engine.restore("two", tmp_path / "wrong")
+    assert not await engine.restore("two", tmp_path / "nowhere")
+    assert engine.holds("one") and not engine.holds("two")
+
+
+async def test_several_conversations_share_the_memory(run: Any, tmp_path: Path) -> None:
+    engine = run()
+    await engine.start(nothing)
+    for name in "abc":
+        assert await kept(engine, name, 900) < 10
+    # Each one is still there, although the others came between.
+    assert [await kept(engine, name, 900) >= 900 for name in "abc"] == [True] * 3
+    # There is room for 4096 tokens, and a quarter of it is for the answer. The oldest one goes.
+    assert engine.gives_up_for("c", 900) == [] and engine.gives_up_for("d", 900) == ["a"]
+    assert await kept(engine, "d", 900) < 10
+    assert [engine.holds(name) for name in "abcd"] == [False, True, True, True]
+    # What nobody needs any more goes first, and only when its room is needed.
+    engine.let_go("b")
+    assert await kept(engine, "d", 900) >= 900
+    asked = [json.loads(line) for line in (tmp_path / "model.gguf.asked").read_text().splitlines()]
+    assert "erase" not in [a["what"] for a in asked] and len({a["id_slot"] for a in asked[:3]}) == 3
+    await kept(engine, "d", 1500)
+    asked = [json.loads(line) for line in (tmp_path / "model.gguf.asked").read_text().splitlines()]
+    assert [a["id_slot"] for a in asked if a["what"] == "erase"] == [asked[1]["id_slot"]]
+    assert [engine.holds(name) for name in "abcd"] == [False, False, True, True]
+
+
+async def test_a_new_conversation_begins_where_an_old_one_was(run: Any) -> None:
+    engine = run()
+    await engine.start(nothing)
+    await kept(engine, "a", 600, "x")
+    assert not engine.knows_beginning("b")
+    engine.let_go("a")
+    assert not engine.holds("a") and engine.knows_beginning("b")
+    assert await kept(engine, "b", 600, "x") >= 600
+    # It is broken off, and a part of it is there all the same.
+    answer = engine.answer([{"role": "user", "content": "forever"}], None, 0.0, "c")
+    assert (await anext(answer)).kind == "reading"
+    await answer.aclose()
+    assert engine.holds("b") and engine.holds("c")
+
+
+async def test_reading_ahead_says_nothing(run: Any, tmp_path: Path) -> None:
+    engine = run()
+    await engine.start(nothing)
+    await engine.read_ahead([{"role": "user", "content": "x" * 4000}], None, "one")
+    assert engine.holds("one") and await kept(engine, "one", 1000, "x") >= 1000
+    await engine.read_ahead([{"role": "user", "content": "odd"}], None, "one")
 
 
 async def test_the_engine_is_told_how_hard_to_think(run: Any) -> None:

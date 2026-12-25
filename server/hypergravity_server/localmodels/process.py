@@ -16,6 +16,7 @@ import signal
 import tempfile
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,8 +25,8 @@ from ..lmstudio import StreamEvent
 from . import sandbox, words
 from .find import Found
 
-# A socket's whole path may have 104 characters.
-_LONGEST_FOLDER = 90
+# A socket's whole path may have 103 characters.
+_LONGEST_FOLDER = 80
 _LINE_LIMIT = 64 * 1024 * 1024
 
 ProgressCallback = Callable[[float], Awaitable[None]]
@@ -39,13 +40,22 @@ class LoadCancelled(EngineError):
     """A person stopped the loading."""
 
 
+class ConversationTooLong(EngineError):
+    """It has more tokens than the model has room for."""
+
+    def __init__(self, used: int, length: int) -> None:
+        super().__init__(words.conversation_too_long(used, length))
+        self.used, self.length = used, length
+
+
 def private_folder(base: Path) -> Path:
     """An empty folder that only this user can open."""
     base = Path(os.path.realpath(base))
     try:
         if len(str(base)) <= _LONGEST_FOLDER:
             base.mkdir(parents=True, exist_ok=True, mode=0o700)
-            folder = base / secrets.token_hex(4)
+            # The number tells later whether its owner is still running.
+            folder = base / f"{os.getpid()}-{secrets.token_hex(3)}"
             folder.mkdir(mode=0o700)
             return folder
     except OSError:
@@ -133,10 +143,8 @@ class Child:
 
     def kill(self) -> None:
         if self.alive and self._process:
-            try:
+            with suppress(ProcessLookupError):
                 self._process.kill()
-            except ProcessLookupError:
-                pass
 
     async def end(self, goodbye: str = "", patience: float = 4.0) -> None:
         """Asks it to end, then makes it. Its folder goes too."""
@@ -150,10 +158,8 @@ class Child:
                         process.stdin.close()
                 for step in (None, signal.SIGTERM, signal.SIGKILL):
                     if step is not None:
-                        try:
+                        with suppress(ProcessLookupError):
                             process.send_signal(step)
-                        except ProcessLookupError:
-                            pass
                     try:
                         await asyncio.wait_for(asyncio.shield(process.wait()), patience)
                         break
@@ -192,6 +198,8 @@ class Engine:
     """A loaded model. `LlamaEngine` and `MlxEngine` do the work."""
 
     kind = ""
+    # A new number makes files useless that `save` has written.
+    version = ""
 
     def __init__(self, found: Found, context_length: int, helper: Helper | None = None) -> None:
         self.found = found
@@ -229,11 +237,45 @@ class Engine:
     ) -> None:
         """Reads a conversation without answering. Stops at once when real work comes."""
 
+    @property
+    def identity(self) -> str:
+        """Everything that has to be the same for a file of `save` to be of use later."""
+        parts = [self.kind, self.version, self.helper.path if self.helper else ""]
+        for path in self.found.files:
+            try:
+                stat = os.stat(path)
+            except OSError:
+                continue
+            parts += [path, str(stat.st_size), str(stat.st_mtime_ns)]
+        return "\n".join(parts)
+
+    # --- What was read already ---
+
+    # An engine can hold several conversations at once. The caller asks what has to go before
+    # another one is read, saves it where that is worth it, and lets it go.
+
+    def holds(self, conversation: str) -> bool:
+        """Whether what it has read for this conversation is still in memory."""
+        return False
+
+    def gives_up_for(self, coming: str, tokens: int = 0) -> list[str]:
+        """The conversations that have to go before this one, of about so many tokens, is read."""
+        return []
+
+    def let_go(self, conversation: str) -> None:
+        """Nobody needs it any more. It stays until its room is needed, because another one that
+        begins with the same words can go on from there."""
+
+    def knows_beginning(self, coming: str) -> bool:
+        """Whether a new conversation finds something that begins like it."""
+        return True
+
     async def save(self, conversation: str) -> Path | None:
-        """Writes what was read into a file in the engine's own folder."""
+        """Writes what was read into a new file in the engine's own folder. The caller takes it."""
         return None
 
     async def restore(self, conversation: str, file: Path) -> bool:
+        """Reads such a file back. The file stays where it is."""
         return False
 
     def memory_bytes(self) -> int:

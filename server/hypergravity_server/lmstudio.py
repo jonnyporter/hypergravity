@@ -20,6 +20,7 @@ from typing import Any, Literal, TypeVar
 import httpx
 
 from .config import get_total_memory_bytes, is_local_lm_studio_url
+from .localmodels import words
 from .models import ModelInfo
 
 PREFERRED_MODEL_ORDER = {
@@ -29,10 +30,14 @@ PREFERRED_MODEL_ORDER = {
 
 T = TypeVar("T")
 
+# For a session that leaves the length of its conversation open, when nothing better is known.
+DEFAULT_CONTEXT = 32768
+
 # How often it is checked that LM Studio is still there while nothing comes from it.
 CHECK_EVERY_SECONDS = 15.0
 
 ProgressCallback = Callable[[float, str], Awaitable[None] | None]
+Messages = list[dict[str, Any]]
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
@@ -53,14 +58,15 @@ class StreamEvent:
     kind: Literal[
         "reasoning_delta", "content_delta", "tool_draft", "tool_calls", "done",
         # Only from our own engines: what happens before the first word, and how fast it went.
-        "waiting", "reading", "speed",
+        "waiting", "loading", "reading", "speed",
     ]
     # For a `tool_draft`, its arguments as far as they are written.
     text: str = ""
     tool_name: str = ""
     tool_calls: list[AccumulatedToolCall] = field(default_factory=list)
     finish_reason: str | None = None
-    # For `reading`: progress, tokens, total, seconds_left. For `speed`: see localmodels.
+    # For `loading`: progress. For `reading`: progress, tokens, total, seconds_left. For `speed`:
+    # kept, read, read_seconds, written, write_seconds, guessed.
     figures: dict[str, Any] = field(default_factory=dict)
 
 
@@ -117,7 +123,7 @@ def start_local_server(
     return "started" if proc.returncode == 0 else "failed"
 
 
-def _is_abliterated(model_id: str, display_name: str) -> bool:
+def is_abliterated(model_id: str, display_name: str) -> bool:
     haystack = f"{model_id} {display_name}".lower()
     return any(
         kw in haystack
@@ -243,6 +249,8 @@ def _model_from_item(
         return None
     display_name = str(item.get("displayName") or model_id)
     size_bytes = int(item.get("sizeBytes") or 0)
+    is_loaded = any(lm == model_id or lm.startswith(f"{model_id}:") for lm in loaded)
+    fits = _fits_in_memory(size_bytes, total_mem_bytes)
     return ModelInfo(
         id=model_id,
         display_name=display_name,
@@ -254,10 +262,14 @@ def _model_from_item(
             item.get("format"), model_id, item.get("path"), display_name
         ),
         size_bytes=size_bytes,
-        loaded=any(lm == model_id or lm.startswith(f"{model_id}:") for lm in loaded),
-        is_abliterated=_is_abliterated(model_id, display_name),
+        loaded=is_loaded,
+        is_abliterated=is_abliterated(model_id, display_name),
         is_vision=bool(item.get("vision", False)),
-        fits_in_memory=_fits_in_memory(size_bytes, total_mem_bytes),
+        fits_in_memory=fits,
+        state="loaded" if is_loaded else "ready" if fits else "too_large",
+        line=words.LOADED if is_loaded else words.READY if fits else words.TOO_LARGE,
+        engine="lmstudio",
+        fit="yes" if fits else "no",
     )
 
 
@@ -270,7 +282,7 @@ def _instance_matches_model(inst: LoadedModelInstance, model_id: str) -> bool:
     )
 
 
-async def _invoke_progress(
+async def invoke_progress(
     cb: ProgressCallback | None, progress: float, detail: str
 ) -> None:
     if cb is None:
@@ -457,10 +469,9 @@ def assemble_tool_calls(
         if tc_id in seen_ids:
             tc_id = f"{tc_id}_{uuid.uuid4().hex[:6]}"
         seen_ids.add(tc_id)
+        # To the letter as it was written. What reads differently later has to be read again.
         assembled.append(
-            AccumulatedToolCall(
-                id=tc_id, name=buf["name"].strip(), arguments_json=json.dumps(parsed_args)
-            )
+            AccumulatedToolCall(id=tc_id, name=buf["name"].strip(), arguments_json=raw_args)
         )
     return assembled
 
@@ -479,6 +490,46 @@ class LMStudioClient:
         self.loading: dict[str, object] | None = None
         # The last full entry of each model, for when only a list without sizes can be had.
         self._known_items: dict[str, dict[str, Any]] = {}
+
+    # What only a helper with its own engines can answer, see localmodels/service.py.
+
+    async def start(self) -> None:
+        return
+
+    async def close(self) -> None:
+        return
+
+    async def look_for(self, model_id: str) -> None:
+        """Makes sure that it is known which engine runs this model."""
+
+    def is_ours(self, model_id: str) -> bool:
+        """Whether one of our own engines runs this model."""
+        return False
+
+    def context_in_use(self, wished: int) -> int:
+        """The length of a conversation that there is room for. `wished` is 0 for automatic."""
+        return wished or DEFAULT_CONTEXT
+
+    async def about_loaded(self) -> dict[str, Any] | None:
+        """The model in memory, for `/api/status`."""
+        return None
+
+    @property
+    def went(self) -> dict[str, str] | None:
+        """The model that was in memory before, and why it is not any more."""
+        return None
+
+    def prepare(
+        self, *, model_id: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
+        conversation: str, effort: str,
+    ) -> None:
+        """Reads a conversation in advance."""
+
+    def hint(self, conversation: str, path: str, text: str) -> None:
+        """The model is about to rewrite this file."""
+
+    async def forget(self, conversation: str) -> None:
+        """A session was deleted."""
 
     def cancel_load(self) -> bool:
         """Stop the model that is being loaded. Returns whether there was one to stop."""
@@ -720,9 +771,7 @@ class LMStudioClient:
         inst = instances[0]
         if not _instance_matches_model(inst, model_id):
             return False
-        if context_length is not None:
-            return inst.context_length == context_length
-        return True
+        return not context_length or inst.context_length == context_length
 
     async def _fetch_cli_items(self) -> list[dict[str, Any]] | None:
         if not is_local_lm_studio_url(self.base_url):
@@ -775,7 +824,7 @@ class LMStudioClient:
     async def load_model_streaming(
         self,
         model_id: str,
-        context_length: int = 32768,
+        context_length: int = DEFAULT_CONTEXT,
         progress_cb: ProgressCallback | None = None,
     ) -> None:
         async def report(progress: float, detail: str) -> None:
@@ -784,7 +833,7 @@ class LMStudioClient:
                 "context_length": context_length,
                 "progress": progress,
             }
-            await _invoke_progress(progress_cb, progress, detail)
+            await invoke_progress(progress_cb, progress, detail)
 
         async with self._exclusive_model_op():
             try:
@@ -796,6 +845,7 @@ class LMStudioClient:
     async def _load_unlocked(
         self, model_id: str, context_length: int, progress_cb: ProgressCallback
     ) -> None:
+        context_length = context_length or DEFAULT_CONTEXT
         instances = await self.get_loaded_instances()
         exact_match = (
             len(instances) == 1
@@ -803,16 +853,16 @@ class LMStudioClient:
             and instances[0].context_length == context_length
         )
         if exact_match:
-            await _invoke_progress(progress_cb, 1.0, f"{model_id} is ready")
+            await invoke_progress(progress_cb, 1.0, f"{model_id} is ready")
             return
 
         if instances:
-            await _invoke_progress(progress_cb, 0.02, "Unloading previous model...")
+            await invoke_progress(progress_cb, 0.02, "Unloading previous model...")
             # Do NOT swallow unload errors: abort instead of loading a second model.
             await self._unload_all_unlocked()
 
         lms_bin = self._require_local_cli()
-        await _invoke_progress(progress_cb, 0.05, f"Loading {model_id}...")
+        await invoke_progress(progress_cb, 0.05, f"Loading {model_id}...")
 
         proc = await asyncio.create_subprocess_exec(
             lms_bin,
@@ -854,7 +904,7 @@ class LMStudioClient:
                         collected_lines.append(clean)
                     if progress is not None:
                         last_progress = max(last_progress, progress)
-                        await _invoke_progress(progress_cb, last_progress, clean)
+                        await invoke_progress(progress_cb, last_progress, clean)
             rem = buf + decoder.decode(b"", final=True)
             if rem.strip():
                 progress, clean = parse_load_progress_line(rem)
@@ -862,7 +912,7 @@ class LMStudioClient:
                     collected_lines.append(clean)
                 if progress is not None:
                     last_progress = max(last_progress, progress)
-                    await _invoke_progress(progress_cb, last_progress, clean)
+                    await invoke_progress(progress_cb, last_progress, clean)
 
         try:
             await asyncio.wait_for(
@@ -889,9 +939,9 @@ class LMStudioClient:
             raise RuntimeError(f"Failed to load model '{model_id}': {detail}")
 
         self._tracked_contexts = {model_id: int(context_length)}
-        await _invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")
+        await invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")
 
-    async def load_model(self, model_id: str, context_length: int = 32768) -> None:
+    async def load_model(self, model_id: str, context_length: int = DEFAULT_CONTEXT) -> None:
         await self.load_model_streaming(model_id, context_length=context_length)
 
     async def _patiently(self, work: Awaitable[T]) -> T:
@@ -930,13 +980,20 @@ class LMStudioClient:
         self,
         *,
         model_id: str,
-        messages: list[dict[str, Any]],
+        messages: Messages | Callable[[], Messages],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.7,
+        conversation: str = "",
+        effort: str = "",
+        context_length: int = 0,
     ) -> AsyncIterator[StreamEvent]:
+        """The last three are for our own engines. LM Studio can't be told them.
+
+        `messages` can be a function that writes them out. It is asked when the model is loaded.
+        """
         body: dict[str, Any] = {
             "model": model_id,
-            "messages": messages,
+            "messages": messages() if callable(messages) else messages,
             "stream": True,
             "temperature": temperature,
         }

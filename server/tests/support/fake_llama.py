@@ -1,12 +1,14 @@
 """Stands in for llama-server: the same arguments, the same lines, the same answers, no model.
 
-The file that is given as a model says in JSON how it behaves.
+The file that is given as a model says in JSON how it behaves, or the file beside it does. A token
+is four letters long. What a place has read it knows, as the real one does.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import socketserver
 import sys
 import threading
@@ -14,16 +16,25 @@ import time
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-given = dict(zip(sys.argv[1::1], sys.argv[2::1]))
+given = dict(zip(sys.argv[1:], sys.argv[2:], strict=False))
 own = Path(given["--slot-save-path"])
-try:
-    acts = json.loads(Path(given["--model"]).read_text())
-except ValueError:
-    acts = {}
+acts: dict = {}
+for told in (given["--model"], given["--model"] + ".json"):
+    try:
+        acts |= json.loads(Path(told).read_text())
+    except (OSError, ValueError):
+        pass
+read: dict[int, str] = {}
+READS, WRITES = acts.get("reads", 200), 20
 
 
 def say(state: str, **payload: object) -> None:
     print("cmd_child_to_router:state:" + json.dumps({"state": state, "payload": payload}), flush=True)
+
+
+def note(what: str, asked: dict) -> None:
+    with open(given["--model"] + ".asked", "a") as file:
+        file.write(json.dumps({"what": what, **asked}) + "\n")
 
 
 class Answers(BaseHTTPRequestHandler):
@@ -37,28 +48,61 @@ class Answers(BaseHTTPRequestHandler):
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.headers["Authorization"] != "Bearer " + (own / "key").read_text().strip():
             return self.whole(401, {"error": {"message": "who are you"}})
-        if self.path.startswith("/slots/0"):
-            file = own / asked["filename"]
-            if "action=save" in self.path:
-                file.write_text("what was read")
-            elif file.read_text() != "what was read":
-                return self.whole(400, {"error": {"message": "not mine"}})
-            return self.whole(200, {})
-        text = asked["messages"][-1]["content"]
-        if text == "too long":
+        if place := re.match(r"/slots/(\d+)\?action=(\w+)", self.path):
+            return self.place(int(place[1]), place[2], asked)
+        return self.chat(asked)
+
+    def place(self, number: int, action: str, asked: dict) -> None:
+        note(action, {"id_slot": number})
+        assert number < int(given["--parallel"])
+        file = own / asked.get("filename", "")
+        if action == "erase":
+            read.pop(number, None)
+        elif action == "save":
+            file.write_text("read:" + read.get(number, ""))
+        elif not file.read_text().startswith("read:"):
+            read.pop(number, None)
+            return self.whole(400, {"error": {"message": "not mine"}})
+        else:
+            read[number] = file.read_text().removeprefix("read:")
+        self.whole(200, {"n_restored": len(read.get(number, "")) // 4})
+
+    def chat(self, asked: dict) -> None:
+        number, messages = asked["id_slot"], asked["messages"]
+        note("chat" if asked.get("max_tokens") != 0 else "ahead", asked)
+        whole = json.dumps([asked.get("tools"), messages])[:-2]
+        total = len(whole) // 4
+        if total > acts.get("room", 10**9):
             return self.whole(400, {"error": {
-                "type": "exceed_context_size_error", "message": "no", "n_prompt_tokens": 9000,
+                "type": "exceed_context_size_error", "message": "no", "n_prompt_tokens": total,
             }})
+        text = messages[-1]["content"]
+        text = text.rpartition("</session>\n\n")[2] if isinstance(text, str) else ""
         if text == "what did you get":
             return self.whole(400, {"error": {"message": json.dumps(asked["chat_template_kwargs"])}})
         if text == "odd":
             return self.whole(500, {"error": {"message": "It has no idea"}})
+        kept = len(os.path.commonprefix([read.get(number, ""), whole])) // 4
+        read[number] = whole
+        speed = {
+            "cache_n": kept, "prompt_n": total - kept, "prompt_ms": (total - kept) * 1000 / READS,
+            "predicted_n": 0, "predicted_ms": 0, "draft_n_accepted": 0,
+        }
+        if asked.get("max_tokens") == 0:
+            time.sleep(acts.get("ahead", 0))
+            return self.whole(200, {"choices": [{"message": {"content": ""}}], "timings": speed})
         self.send_response(200)
         self.end_headers()
-        self.piece(prompt_progress={"total": 1000, "cache": 200, "processed": 200, "time_ms": 0})
-        self.piece(prompt_progress={"total": 1000, "cache": 200, "processed": 600, "time_ms": 2000})
-        if text == "break":
-            self.words("half a")
+        half = kept + (total - kept) // 2
+        for done in (kept, half):
+            self.piece(prompt_progress={
+                "total": total, "cache": kept, "processed": done, "time_ms": (done - kept) * 1000 / READS,
+            })
+        if text == "break" or (text == "break once" and not (once := Path(given["--model"] + ".once")).exists()):
+            if text == "break":
+                self.words("half a")
+            else:
+                once.write_text("")
             os._exit(3)
         if text == "forever":
             try:
@@ -76,13 +120,10 @@ class Answers(BaseHTTPRequestHandler):
                     call |= {"id": "one"}
                     call["function"]["name"] = "write_file"
                 self.piece(choices=[{"delta": {"tool_calls": [call]}}])
-            self.piece(choices=[{"delta": {}, "finish_reason": "tool_calls"}])
         else:
             self.words("Fine.")
-            self.piece(choices=[{"delta": {}, "finish_reason": "stop"}], timings={
-                "cache_n": 200, "prompt_n": 800, "prompt_ms": 4000,
-                "predicted_n": 20, "predicted_ms": 1000, "draft_n_accepted": 3,
-            })
+        self.piece(choices=[{"delta": {}, "finish_reason": "tool_calls" if text == "tool" else "stop"}],
+                   timings=speed | {"predicted_n": 20, "predicted_ms": 20_000 / WRITES, "draft_n_accepted": 3})
         self.wfile.write(b"data: [DONE]\n\n")
         return None
 

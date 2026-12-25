@@ -798,6 +798,14 @@ def read_file(
     return truncate_output(header + "\n" + "\n".join(numbered))
 
 
+def text_of_file(workspace_path: str | Path, path: str, max_bytes: int) -> str:
+    """The text as it is. Raises an OSError or a ValueError when there is none."""
+    raw, _ = _read_bounded_workspace_file(
+        workspace_path, path, max_bytes=max_bytes, reject_binary=True
+    )
+    return raw.decode("utf-8")
+
+
 def read_workspace_file_raw(
     workspace_path: str | Path, path: str
 ) -> dict[str, Any]:

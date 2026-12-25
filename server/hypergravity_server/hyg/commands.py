@@ -563,12 +563,19 @@ async def models(desk: Desk) -> int:
     if not found:
         raise HygProblem("There are no models on this Mac, or LM Studio does not answer.")
     room = max(len(m["display_name"]) for m in found)
-    for model in sorted(found, key=lambda m: (not m["loaded"], m["display_name"].lower())):
+    for model in sorted(found, key=lambda m: (not m["loaded"], not _can_load(m), m["display_name"].lower())):
         mark = screen.good("●") if model["loaded"] else screen.dim("○")
         size = gigabytes(model["size_bytes"] / 1024**3) if model["size_bytes"] else ""
-        notes = [size, "loaded" if model["loaded"] else "", "" if model["fits_in_memory"] else "too large for this Mac"]
-        screen.tell(f"{mark} {model['display_name']:<{room}}  {screen.dim(', '.join(n for n in notes if n))}")
+        if model.get("line"):
+            says = "" if model["state"] == "ready" and model["fit"] == "yes" else model["line"]
+        else:
+            says = "loaded" if model["loaded"] else "" if model["fits_in_memory"] else "too large for this Mac"
+        screen.tell(f"{mark} {model['display_name']:<{room}}  {screen.dim(', '.join(n for n in (size, says) if n))}")
     return DONE
+
+
+def _can_load(model: dict[str, Any]) -> bool:
+    return model.get("state", "ready") in ("ready", "loading", "loaded")
 
 
 async def load(desk: Desk) -> int:
@@ -577,6 +584,8 @@ async def load(desk: Desk) -> int:
     model = find_model(found, named, "display_name")
     if model is None:
         raise HygProblem(f"No model on this Mac is called {named!r}. All of them: hyg models")
+    if not _can_load(model):
+        raise HygProblem(f"{model['display_name']} can't be loaded. {model['line']}.")
     if not model["fits_in_memory"] and not await desk.confirm(
         f"{model['display_name']} is larger than the memory of this Mac and may bring it to a halt. Load it anyway?"
     ):
@@ -586,11 +595,12 @@ async def load(desk: Desk) -> int:
     body = {"model_id": model["id"], "context_length": desk.args.context * 1024}
     ticking = asyncio.create_task(_ticks(desk.screen))
     try:
-        await desk.mac.post("/api/models/load", body, limit=900)
+        made = await desk.mac.post("/api/models/load", body, limit=900)
     finally:
         ticking.cancel()
         desk.screen.status(None)
-    desk.screen.tell(f"{model['display_name']} is loaded.")
+    room = f" There is room for {made['context_length'] // 1024}K tokens." if made.get("context_length") else ""
+    desk.screen.tell(f"{model['display_name']} is loaded.{room}")
     return DONE
 
 

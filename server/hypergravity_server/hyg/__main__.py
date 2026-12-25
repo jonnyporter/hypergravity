@@ -130,7 +130,8 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
     add("models", c.models)
     load = add("load", c.load)
     load.add_argument("name", nargs="+")
-    load.add_argument("--context", type=int, default=32)
+    # 0 is as much as there is room for.
+    load.add_argument("--context", type=int, default=0)
     add("unload", c.unload)
     add("pair", c.pair)
     add("open", c.open_here).add_argument("where", nargs="*")

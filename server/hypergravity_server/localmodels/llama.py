@@ -3,23 +3,32 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
 import os
 import secrets
+import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from ..conversation import estimate
 from ..lmstudio import AnswerReader, StreamEvent
 from . import fit, thinking, words
 from .find import Found
-from .process import Child, Engine, EngineError, Helper, ProgressCallback
+from .process import (
+    Child,
+    ConversationTooLong,
+    Engine,
+    EngineError,
+    Helper,
+    ProgressCallback,
+)
 
 _STATE = "cmd_child_to_router:state:"
 _GOODBYE = "cmd_router_to_child:exit\n"
-MIB = 1024 * 1024
 
 
 class _Reader(AnswerReader):
@@ -58,6 +67,7 @@ def reading(kept: int, done: int, total: int, seconds: float) -> StreamEvent:
 
 class LlamaEngine(Engine):
     kind = "llama"
+    version = "1.2.0-1"
 
     def __init__(
         self, program: Path, found: Found, context_length: int, *, base: Path, spare: int = 0,
@@ -68,8 +78,13 @@ class LlamaEngine(Engine):
         self._key = secrets.token_urlsafe(32)
         self._client: httpx.AsyncClient | None = None
         self._template = ""
-        # Room for conversations of other sessions, in memory that is free anyway.
-        self._others = min(4096, max(0, spare) // 2 // MIB) if spare > 1024 * MIB else 0
+        self._places = fit.conversations(found, spare)
+        self._each_copy = fit.copy_bytes(found)
+        self._copies = fit.copies(found, self._places)
+        # Where each conversation is and how many tokens it has. The one used last is at the end.
+        self._held: dict[str, tuple[int, int]] = {}
+        # Places with a conversation that nobody needs any more, and its tokens.
+        self._left: dict[int, int] = {}
         # It accepts any name for the model. It is also what it writes into its answers.
         files = [Path(f) for f in found.files]
         self.child = Child(
@@ -86,16 +101,16 @@ class LlamaEngine(Engine):
     def _arguments(self, own: Path) -> list[str]:
         (own / "key").write_text(self._key + "\n", "utf-8")
         os.chmod(own / "key", 0o600)
-        copies = fit.copies(self.found)
         return [
             "--model", self.found.files[0], "--alias", "model",
             *(["--mmproj", self.found.eyes] if self.found.eyes else ["--no-mmproj"]),
             "--host", str(own / "s.sock"), "--api-key-file", str(own / "key"),
-            "--ctx-size", str(self.context_length), "--parallel", "1",
+            "--ctx-size", str(self.context_length),
+            "--parallel", str(self._places), "--kv-unified",
             "--n-gpu-layers", "999", "--fit", "off",
             "--jinja", "--no-ui", "--offline",
-            "--cache-ram", str(self._others),
-            "--ctx-checkpoints", str(copies), "--checkpoint-min-step", "4096",
+            "--cache-ram", "0",
+            "--ctx-checkpoints", str(self._copies), "--checkpoint-min-step", "4096",
             "--slot-save-path", str(own) + "/",
         ]
 
@@ -105,8 +120,10 @@ class LlamaEngine(Engine):
         async def watch() -> None:
             # The weights are mapped from the file, so for llama.cpp they are there at once. What
             # takes the time is reading them into memory, and macOS knows how far that is.
+            share = 0.0
             while True:
-                await progress(min(0.99, self.memory_bytes() / max(1, self.found.size)))
+                share = max(share, min(0.99, self.memory_bytes() / max(1, self.found.size)))
+                await progress(share)
                 await asyncio.sleep(0.3)
 
         await self.child.start()
@@ -151,13 +168,9 @@ class LlamaEngine(Engine):
         effort: str = "",
     ) -> AsyncIterator[StreamEvent]:
         assert self._client
-        body: dict[str, Any] = {
-            "messages": messages, "stream": True, "temperature": temperature,
-            "return_progress": True, "cache_prompt": True, "id_slot": 0,
-            "chat_template_kwargs": thinking.settings_for(self._template, effort),
+        body = await self._request(conversation, messages, tools, effort) | {
+            "stream": True, "temperature": temperature, "return_progress": True,
         }
-        if tools:
-            body |= {"tools": tools, "tool_choice": "auto", "parallel_tool_calls": True}
         reader = _Reader()
         try:
             # Leaving this block closes the connection, and with it the server stops at once.
@@ -166,6 +179,9 @@ class LlamaEngine(Engine):
                     raise self._refused(await response.aread())
                 async for line in response.aiter_lines():
                     for event in reader.line(line):
+                        if event.kind == "speed":
+                            seen = event.figures
+                            self._count(conversation, seen["kept"] + seen["read"] + seen["written"])
                         yield event
                     if reader.saw_done:
                         break
@@ -179,6 +195,111 @@ class LlamaEngine(Engine):
             raise self.why_ended()
         for event in reader.finish():
             yield event
+
+    async def _request(
+        self, conversation: str, messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None, effort: str,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "messages": messages, "cache_prompt": True,
+            "id_slot": await self._place_for(conversation, _guess(messages, tools)),
+            # Many templates drop old thoughts when the next message comes. The conversation then
+            # goes back to the end of the message before, and has to find a copy there.
+            "pin_checkpoint": messages[-1]["role"] == "user",
+            "chat_template_kwargs": thinking.settings_for(self._template, effort),
+        }
+        if tools:
+            body |= {"tools": tools, "tool_choice": "auto", "parallel_tool_calls": True}
+        return body
+
+    async def read_ahead(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
+        conversation: str, effort: str = "",
+    ) -> None:
+        assert self._client
+        body = await self._request(conversation, messages, tools, effort)
+        try:
+            answer = await self._client.post("/v1/chat/completions", json=body | {"max_tokens": 0})
+            if answer.status_code == 200:
+                seen = answer.json()["timings"]
+                self._count(conversation, seen["cache_n"] + seen["prompt_n"])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            # It was only meant to save time.
+            return
+
+    # --- What it holds ---
+
+    # Each conversation has a place (a slot, as the server calls it). All places share the memory
+    # for `context_length` tokens, so a second conversation costs nothing as long as there is room.
+
+    async def _place_for(self, conversation: str, tokens: int) -> int:
+        """Its place from now on. A part of it is there also when reading it is broken off."""
+        for name in self.gives_up_for(conversation, tokens):
+            self.let_go(name)
+        place = self._next_place(conversation)
+        tokens = max(tokens, self._held.pop(conversation, (0, 0))[1])
+        self._held[conversation] = (place, tokens)
+        self._left.pop(place, None)
+        room = self.context_length - self._for_answers - sum(size for _, size in self._held.values())
+        while self._left and sum(self._left.values()) > room:
+            other = next(iter(self._left))
+            del self._left[other]
+            await self._slot(other, "erase")
+        return place
+
+    def _next_place(self, conversation: str) -> int:
+        """The one it has, or one where another conversation was, or an empty one."""
+        if conversation in self._held:
+            return self._held[conversation][0]
+        if self._left:
+            return next(reversed(self._left))
+        taken = {place for place, _ in self._held.values()}
+        return next((n for n in range(self._places) if n not in taken), 0)
+
+    def _count(self, conversation: str, tokens: int) -> None:
+        if conversation in self._held:
+            self._held[conversation] = (self._held[conversation][0], tokens)
+        # When there is no room left in the middle of an answer, the server empties the first place
+        # that does not work.
+        places = {place: name for name, (place, _) in self._held.items() if name != conversation}
+        for place in sorted(places.keys() | self._left.keys()):
+            if self._used() <= self.context_length:
+                return
+            self._left.pop(place, None)
+            self._held.pop(places.get(place, ""), None)
+
+    def _used(self) -> int:
+        return sum(size for _, size in self._held.values()) + sum(self._left.values())
+
+    @property
+    def _for_answers(self) -> int:
+        return min(8192, self.context_length // 4)
+
+    def holds(self, conversation: str) -> bool:
+        return conversation in self._held
+
+    def gives_up_for(self, coming: str, tokens: int = 0) -> list[str]:
+        others = {name: size for name, (_, size) in self._held.items() if name != coming}
+        going: list[str] = []
+        tokens = max(tokens, self._held.get(coming, (0, 0))[1])
+        room = self.context_length - self._for_answers - tokens
+        for name in list(others):
+            has_place = coming in self._held or len(others) < self._places
+            if has_place and sum(others.values()) <= room:
+                break
+            del others[name]
+            going.append(name)
+        return going
+
+    def let_go(self, conversation: str) -> None:
+        if conversation in self._held:
+            place, tokens = self._held.pop(conversation)
+            self._left[place] = tokens
+
+    def knows_beginning(self, coming: str) -> bool:
+        # A model that can't go back needs a copy of the beginning, and that is kept only where
+        # there is room for more than two.
+        return self._next_place(coming) in self._left and (self._copies > 2 or not self._each_copy)
 
     async def _settle(self) -> None:
         """After a broken connection: waits a moment, to see whether the program has ended."""
@@ -194,38 +315,63 @@ class LlamaEngine(Engine):
         except (ValueError, KeyError, TypeError):
             error = {}
         if isinstance(error, dict) and error.get("type") == "exceed_context_size_error":
-            used = int(error.get("n_prompt_tokens") or 0)
-            return EngineError(words.conversation_too_long(used, self.context_length))
+            return ConversationTooLong(int(error.get("n_prompt_tokens") or 0), self.context_length)
         return EngineError(words.model_refused(str(error.get("message", ""))[:200] if isinstance(error, dict) else ""))
 
     async def save(self, conversation: str) -> Path | None:
-        assert self._client and self.child
-        answer = await self._client.post(
-            "/slots/0", params={"action": "save"}, json={"filename": "read.bin"}, timeout=60.0
-        )
-        file = self.child.own / "read.bin"
-        return file if answer.status_code == 200 and file.exists() else None
+        assert self.child
+        if conversation not in self._held:
+            return None
+        file = self.child.own / f"{secrets.token_hex(4)}.bin"
+        saved = await self._slot(self._held[conversation][0], "save", file)
+        return file if saved is not None and file.exists() else None
 
     async def restore(self, conversation: str, file: Path) -> bool:
-        assert self._client and self.child
-        here = self.child.own / "read.bin"
+        assert self.child
+        # It can only open files in its own folder.
+        here = self.child.own / f"{secrets.token_hex(4)}.bin"
+        place = await self._place_for(conversation, 0)
         try:
-            os.rename(file, here)
+            await asyncio.to_thread(_copy, file, here)
+            there = await self._slot(place, "restore", here)
         except OSError:
-            return False
-        try:
-            answer = await self._client.post(
-                "/slots/0", params={"action": "restore"}, json={"filename": "read.bin"}, timeout=60.0
-            )
-            return answer.status_code == 200
+            there = None
         finally:
             here.unlink(missing_ok=True)
+        if there is None:
+            del self._held[conversation]
+            return False
+        self._count(conversation, int(there.get("n_restored") or 0))
+        return True
+
+    async def _slot(self, place: int, action: str, file: Path | None = None) -> dict[str, Any] | None:
+        """What the server says about it, or nothing when it did not work."""
+        assert self._client
+        try:
+            answer = await self._client.post(
+                f"/slots/{place}", params={"action": action},
+                json={"filename": file.name} if file else {}, timeout=60.0,
+            )
+            return dict(answer.json()) if answer.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, TypeError):
+            return None
 
     async def stop(self) -> None:
         if self._client is not None:
             await self._client.aclose()
         if self.child is not None:
             await self.child.end(goodbye=_GOODBYE)
+
+
+def _guess(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
+    """About how many tokens this is, rather too many."""
+    return (estimate(messages) + (len(json.dumps(tools)) // 4 if tools else 0)) * 5 // 4
+
+
+def _copy(file: Path, here: Path) -> None:
+    """On the same volume macOS makes a copy in no time that takes no room."""
+    if ctypes.CDLL(None).clonefile(os.fsencode(file), os.fsencode(here), 0) != 0:
+        shutil.copyfile(file, here)
 
 
 def _says_ready(line: str) -> bool:
