@@ -24,7 +24,7 @@ For whoever builds the screens. What the helper knows about Claude Code, Codex a
 | `plan` | "Plus", "Pro 100", "Max" and so on, if it is known. Never an account |
 | `usage` | How much of the plan is used: `name`, `used` from 0 to 1, `resets_at` in seconds or `null` |
 | `notes` | What does not fit although it works, a sentence each. Small, under the agent |
-| `version`, `models`, `default_model` | As before |
+| `version`, `models`, `default_model` | As before. One that is ready always has a model, at least "Its default" |
 
 On the iPhone only "Sign in" makes sense. Everything else happens on the Mac, so there the sentence stands alone.
 
