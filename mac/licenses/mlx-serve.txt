@@ -4,6 +4,9 @@ The products of a few tokens with packed weights (server/hypergravity_server/loc
 follow simd_qmm.zig and its kernels in mlx-serve, commit d7e0d8a7c3e60659a2b76f1bb2e5eef08d163748, which were made
 from simd_qmm.py of TensorFold. TensorFold was under the MIT License up to its version 0.5.0, and that code still is.
 
+The layers of the mixture family (server/hypergravity_server/localmodels/mlx_worker/mixture.py) follow its kernels for
+experts and for the delta rule (src/kernels/moe and src/kernels/gdn), same commit.
+
 MIT License
 
 Copyright (c) 2026 David Dalcu

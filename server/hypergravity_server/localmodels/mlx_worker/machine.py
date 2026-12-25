@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 
-from . import muse
+from . import mixture, muse
 from .helper import Helper
 from .networks import open_networks
 from .pictures import Eyes
@@ -34,6 +34,8 @@ class Machine:
         self._quick = muse.QuickMuse(holder) if muse.fits(holder) else None
         if self._quick:
             self.words.model = self._quick
+        # The same for a few tokens at once.
+        self._few = mixture.QuickMixture(self.words) if mixture.fits(self.words) else None
         self.helper: Helper | None = None
         self.eyes: Eyes | None = None
         # These count rows and columns of pictures too, and want to be told the positions.
@@ -44,7 +46,7 @@ class Machine:
         self.watch.wanted = self.helper.wanted
 
     def fresh(self) -> State:
-        return State(self.words.make_cache, self.helper.caches if self.helper else None)
+        return State((self._few or self.words).make_cache, self.helper.caches if self.helper else None)
 
     def read(self, state: State, tokens: Sequence[int], told: Callable[[int], None]) -> mx.array | None:
         """Reads all of these, and gives back what the model thinks comes after the last one.
@@ -104,6 +106,8 @@ class Machine:
         return Writer(self, state, first, how)
 
     def _pass(self, state: State, tokens: mx.array, last_only: bool = False, **given: Any) -> mx.array:
+        if self._few and tokens.shape[1] <= mixture.MOST and not given:
+            return self._few(tokens[0], state.caches, state.position, last_only=last_only)[None]
         if self._counts_rows:
             given["position_ids"] = state.positions(tokens.shape[1])
         if last_only and hasattr(self.words, "_logits_from_norm"):

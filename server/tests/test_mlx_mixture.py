@@ -1,0 +1,445 @@
+"""The quick layers of the mixture family against the library's own, with a tiny model of random numbers.
+
+They need MLX and a graphics chip, see test_mlx_machine.py.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+mx = pytest.importorskip("mlx.core")
+
+from hypergravity_server.localmodels.mlx_worker.networks import open_networks  # noqa: E402
+
+open_networks()
+
+from hypergravity_server.localmodels.mlx_worker import machine as machines  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker import mixture  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING, Costs, Guesser, Lookup  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.watch import Watch  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.work import How  # noqa: E402
+
+WORDS = 320
+TINY: dict[str, Any] = {
+    "model_type": "qwen3_5_moe", "image_token_id": 318, "video_token_id": 317, "vision_start_token_id": 316, "vision_end_token_id": 315,
+    "text_config": {
+        "model_type": "qwen3_5_moe_text", "vocab_size": WORDS, "hidden_size": 128, "num_hidden_layers": 8, "full_attention_interval": 4,
+        "linear_num_key_heads": 2, "linear_num_value_heads": 4, "linear_key_head_dim": 32, "linear_value_head_dim": 32,
+        "linear_conv_kernel_dim": 4, "num_attention_heads": 16, "num_key_value_heads": 2, "head_dim": 32, "num_experts": 40,
+        "num_experts_per_tok": 4, "moe_intermediate_size": 64, "shared_expert_intermediate_size": 64, "rms_norm_eps": 1e-6,
+        "max_position_embeddings": 4096, "tie_word_embeddings": False, "attention_bias": False,
+        "rope_parameters": {
+            "mrope_interleaved": True, "mrope_section": [2, 1, 1], "partial_rotary_factor": 0.25, "rope_theta": 10000000, "rope_type": "default",
+        },
+    },
+    "vision_config": {"model_type": "qwen3_5_moe", "depth": 1, "hidden_size": 32, "intermediate_size": 32, "out_hidden_size": 128, "num_heads": 2},
+}
+
+
+@pytest.fixture(autouse=True)
+def chip() -> Iterator[None]:
+    if not mx.metal.is_available():
+        pytest.skip("no graphics chip")
+    before = mx.default_device()
+    mx.set_default_device(mx.gpu)
+    yield
+    mx.set_default_device(before)
+
+
+def packed(layer_name: str, module: Any) -> Any:
+    if not hasattr(module, "to_quantized"):
+        return False
+    return {"group_size": 64, "bits": 8 if layer_name.endswith(("mlp.gate", "shared_expert_gate")) else 4}
+
+
+@pytest.fixture(scope="module")
+def words() -> Any:
+    """The language part of a tiny model, packed as the large one is."""
+    import mlx.nn as nn
+    from mlx.utils import tree_map_with_path
+    from mlx_vlm.models.qwen3_5_moe import Model, ModelConfig
+
+    mx.random.seed(11)
+    network = Model(ModelConfig.from_dict(TINY)).language_model
+
+    def dice(name: str, a: Any) -> Any:
+        if name.endswith("A_log"):
+            return mx.log(mx.random.uniform(0.5, 12, a.shape)).astype(mx.bfloat16)
+        if name.endswith("dt_bias"):
+            return mx.random.uniform(-5, -1, a.shape).astype(mx.bfloat16)
+        if a.ndim == 1:
+            return mx.random.uniform(0.6, 1.4, a.shape).astype(mx.bfloat16)
+        if name.endswith("conv1d.weight"):
+            return (mx.random.normal(a.shape) * 0.5).astype(mx.bfloat16)
+        return (mx.random.normal(a.shape) * (2.0 if name.endswith("mlp.gate.weight") else 1.0) * a.shape[-1] ** -0.5).astype(mx.bfloat16)
+
+    network.update(tree_map_with_path(dice, network.parameters()))
+    nn.quantize(network, group_size=64, bits=4, class_predicate=packed)
+    mx.eval(network.parameters())
+    Watch(network.model.layers)
+    assert mixture.fits(network)
+    return network
+
+
+@pytest.fixture(scope="module")
+def exact(words: Any) -> Any:
+    """The same model, computed with 32 bits throughout."""
+    import mlx.nn as nn
+    from mlx.utils import tree_flatten, tree_unflatten
+    from mlx_vlm.models.qwen3_5_moe import Model, ModelConfig
+
+    network = Model(ModelConfig.from_dict(TINY)).language_model
+    nn.quantize(network, group_size=64, bits=4, class_predicate=packed)
+    names = {name for name, _ in tree_flatten(network.parameters())}
+    given = [(name.replace(".layer.", "."), a) for name, a in tree_flatten(words.parameters())]
+    given += [(f"model.layers.{n}.{name}", a) for n, layer in enumerate(words.model.layers) for name, a in tree_flatten(layer.layer.parameters())]
+    assert {name for name, _ in given} >= names
+    network.update(tree_unflatten([(name, a.astype(mx.float32) if a.dtype == mx.bfloat16 else a) for name, a in given if name in names]))
+    return network
+
+
+def off(one: Any, true: Any) -> float:
+    """How far this is from what is true, as a share of how large that is."""
+    one, true = one.astype(mx.float32), true.astype(mx.float32)
+    return float(mx.sqrt(mx.mean((one - true) ** 2) / mx.mean(true**2)))
+
+
+def tokens(count: int, size: int = 128, seed: int = 1) -> Any:
+    mx.random.seed(seed)
+    return (mx.random.normal((count, size)) * 3).astype(mx.bfloat16)
+
+
+ROWS = [1, 2, 3, 5, 8, 16]
+
+
+@pytest.mark.parametrize("rows", ROWS)
+def test_a_product_is_what_the_library_makes_of_it(words: Any, exact: Any, rows: int) -> None:
+    x = tokens(rows)
+    for find in (lambda w: w.model.layers[0].mlp.gate, lambda w: w.model.layers[0].linear_attn.in_proj_qkv, lambda w: w.lm_head):
+        layer, true = find(words), find(exact)(x.astype(mx.float32))
+        assert off(mixture.product(x, layer), true) < 1e-5
+        assert off(mixture.product(x, layer, x.dtype), true) <= off(layer(x), true) * 1.02
+
+
+@pytest.mark.parametrize("rows", ROWS)
+def test_the_experts_say_the_same(words: Any, exact: Any, rows: int) -> None:
+    layer, following = words.model.layers[1], words.model.layers[2].input_layernorm
+    x = tokens(rows, seed=rows)
+    norm = layer.post_attention_layernorm
+    other = exact.model.layers[1]
+    true = x.astype(mx.float32) + other.mlp(other.post_attention_layernorm(x.astype(mx.float32))[None])[0]
+    theirs = x + layer.mlp(norm(x)[None])[0]
+    ours = mixture.ask(mixture.prepare(x, norm), layer.mlp, norm.eps, following)
+    assert off(ours.now, true) <= off(theirs, true) * 1.05
+    # What the next layer begins with.
+    again = mixture.prepare(ours.now, following)
+    assert mx.array_equal(ours.next, again.next) and mx.array_equal(ours.parts, again.parts)
+
+
+def test_equal_wishes_are_settled_and_nothing_is_asked_that_is_not_there(words: Any) -> None:
+    layer = words.model.layers[1]
+    gate, x = layer.mlp.gate, tokens(3)
+    before = gate.scales, gate.biases
+    gate.scales, gate.biases = (mx.zeros_like(a) for a in before)
+    norm = layer.post_attention_layernorm
+    ours = mixture.ask(mixture.prepare(x, norm), layer.mlp, norm.eps, norm)
+    asked = mx.broadcast_to(mx.arange(4), (3, 4))
+    y = norm(x)
+    theirs = x + layer.mlp.switch_mlp(y[None], asked[None])[0].mean(axis=1) + mx.sigmoid(layer.mlp.shared_expert_gate(y)) * layer.mlp.shared_expert(y)
+    assert off(ours.now, theirs) < 0.01
+    bad = mixture.ask(mixture.prepare(x * mx.nan, norm), layer.mlp, norm.eps, norm)
+    mx.eval(bad.now)
+    gate.scales, gate.biases = before
+
+
+@pytest.mark.parametrize("pieces", [[1] * 9, [3, 1, 5], [8, 16, 1], [2, 2, 2, 2]])
+def test_the_delta_rule_says_the_same(words: Any, exact: Any, pieces: list[int]) -> None:
+    from mlx_vlm.models.cache import ArraysCache
+
+    layer, other = words.model.layers[1], exact.model.layers[1]
+    norm, how = layer.input_layernorm, layer.linear_attn
+    x = tokens(sum(pieces) + 20, seed=5)
+    true_layer, true_norm = other.linear_attn, other.input_layernorm
+    true_kept, their_kept, our_kept = ArraysCache(2), ArraysCache(2), mixture.Summary(how)
+    # They begin with something read by the library, in our cache too.
+    for kept, one, before, y in ((true_kept, true_layer, true_norm, x.astype(mx.float32)), (their_kept, how, norm, x), (our_kept, how, norm, x)):
+        one(before(y[:20])[None], cache=kept)
+    at = 20
+    for rows in pieces:
+        y = x[at : at + rows]
+        at += rows
+        true = y.astype(mx.float32) + true_layer(true_norm(y.astype(mx.float32))[None], cache=true_kept)[0]
+        theirs = y + how(norm(y)[None], cache=their_kept)[0]
+        token = mixture.prepare(y, norm)
+        found = mixture.summed(how, our_kept, token, norm.eps)
+        ours = mixture.leave(found, how.out_proj, y, layer.post_attention_layernorm)
+        assert off(ours.now, true) <= off(theirs, true) * 1.1
+    # What is kept, in the library's form.
+    for mine, theirs_, true_ in zip(our_kept.cache, their_kept.cache, true_kept.cache, strict=True):
+        assert mine.shape == true_.shape
+        assert off(mine, true_) <= off(theirs_, true_) * 1.1
+
+
+@pytest.mark.parametrize("pieces", [[1] * 5, [3, 1, 5], [8, 16, 1]])
+@pytest.mark.parametrize("begin", [20, 600])
+def test_looking_back_finds_the_same(words: Any, exact: Any, pieces: list[int], begin: int) -> None:
+    from mlx_vlm.models.cache import KVCache
+
+    layer, other = words.model.layers[3], exact.model.layers[3]
+    norm, how = layer.input_layernorm, layer.self_attn
+    x = tokens(sum(pieces) + begin, seed=6)
+    true_layer, true_norm = other.self_attn, other.input_layernorm
+    kept_by = (KVCache(), KVCache(), mixture.Kept())
+    for kept, one, before, y in zip(kept_by, (true_layer, how, how), (true_norm, norm, norm), (x.astype(mx.float32), x, x), strict=True):
+        one(before(y[:begin])[None], cache=kept, mask="causal")
+    at = begin
+    for rows in pieces:
+        y = x[at : at + rows]
+        mask = "causal" if rows > 1 else None
+        true = y.astype(mx.float32) + true_layer(true_norm(y.astype(mx.float32))[None], cache=kept_by[0], mask=mask)[0]
+        theirs = y + how(norm(y)[None], cache=kept_by[1], mask=mask)[0]
+        found = mixture.looked_up(how, kept_by[2], mixture.prepare(y, norm), at, norm.eps)
+        ours = mixture.leave(found, how.o_proj, y, layer.post_attention_layernorm)
+        assert off(ours.now, true) <= off(theirs, true) * 1.1
+        at += rows
+    assert kept_by[2].offset == at
+    for mine, true_ in zip(kept_by[2].state, kept_by[0].state, strict=True):
+        assert off(mine, true_) < 0.01
+
+
+def told(words: Any, sizes: list[int], quick: Any, cache: list[Any], ids: list[int], at: int = 0) -> list[Any]:
+    out = []
+    for size in sizes:
+        out.append(quick(mx.array(ids[at : at + size]), cache, at))
+        at += size
+    mx.eval(out)
+    return out
+
+
+def test_a_token_gets_the_same_numbers_alone_and_among_others(words: Any) -> None:
+    quick = mixture.QuickMixture(words)
+    dice = random.Random(3)
+    ids = [dice.randrange(WORDS - 10) for _ in range(700)]
+    said = []
+    for sizes in ([1] * 40, [16, 16, 8], [3, 7, 1, 1, 12, 16], [5] * 8):
+        cache = quick.make_cache()
+        words(mx.array([ids[:300]]), cache=cache)
+        out = mx.concatenate(told(words, sizes, quick, cache, ids, 300))
+        said.append((out, [a for kept in cache for a in kept.state]))
+    for out, kept in said[1:]:
+        assert mx.array_equal(out, said[0][0])
+        assert all(mx.array_equal(a, b) for a, b in zip(kept, said[0][1], strict=True))
+
+
+# --- As a whole model -----------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def tiny(words: Any, tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """The same model from a folder, the way the engine loads it. With 32 bits: with fewer the library's own
+    results depend on how a text is cut, because another expert is asked now and then."""
+    import mlx.nn as nn
+    from mlx.utils import tree_flatten
+    from mlx_vlm.models.qwen3_5_moe import Model, ModelConfig
+
+    mx.set_default_device(mx.gpu)
+    whole = Model(ModelConfig.from_dict(TINY))
+    nn.quantize(whole, group_size=64, bits=4, class_predicate=lambda name, module: "vision" not in name and packed(name, module))
+    mine = {name.replace(".layer.", "."): a for name, a in tree_flatten(words.parameters())}
+    for number, layer in enumerate(words.model.layers):
+        mine |= {f"model.layers.{number}.{name}": a for name, a in tree_flatten(layer.layer.parameters())}
+    named = {name: mine.get(name.removeprefix("language_model."), a) for name, a in tree_flatten(whole.parameters())}
+    named = {name: a.astype(mx.float32) if mx.issubdtype(a.dtype, mx.floating) else a for name, a in named.items()}
+    bits: dict[str, Any] = {"group_size": 64, "bits": 4, "mode": "affine"}
+    for name, layer in whole.named_modules():
+        if getattr(layer, "bits", 0) == 8:
+            bits[name] = {"group_size": 64, "bits": 8, "mode": "affine"}
+    folder = tmp_path_factory.mktemp("mixture")
+    (folder / "config.json").write_text(json.dumps({**TINY, "quantization": bits, "quantization_config": bits}))
+    mx.save_safetensors(str(folder / "model.safetensors"), named, {"format": "mlx"})
+    machine = machines.Machine(folder, lambda share: None)
+    assert machine._few
+    return machine
+
+
+def some(count: int, seed: int = 1) -> list[int]:
+    dice = random.Random(seed)
+    return [dice.randrange(WORDS - 10) for _ in range(count)]
+
+
+def plain(tiny: Any, tokens: list[int]) -> Any:
+    """What the library says after all of these, read at once and with nothing kept."""
+    tiny.words._rope_deltas = tiny.words._position_ids = None
+    out = tiny.words(mx.array([tokens]), cache=tiny.words.make_cache()).logits[0]
+    mx.eval(out)
+    return out
+
+
+def close(one: Any, other: Any) -> bool:
+    return off(one, other) < 1e-3
+
+
+def read(tiny: Any, state: Any, tokens: list[int]) -> Any:
+    return tiny.read(state, tokens, lambda done: None)[-1]
+
+
+def test_long_and_short_pieces_in_turns(tiny: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(machines, "AT_ONCE", 100)
+    tokens, state, at = some(1500), tiny.fresh(), 0
+    for size in (330, 1, 1, 7, 100, 16, 17, 3, 250, 1, 12, 500):
+        last = read(tiny, state, tokens[at : at + size])
+        at += size
+        assert state.length == at and close(last, plain(tiny, tokens[:at])[-1])
+
+
+def test_rows_that_are_taken_back(tiny: Any) -> None:
+    tokens, state = some(300), tiny.fresh()
+    read(tiny, state, tokens)
+    for rows, kept in ((8, 1), (8, 3), (2, 2), (8, 8), (16, 2), (24, 5), (8, 8), (16, 16), (3, 1), (32, 30), (4, 4)):
+        new = some(rows, seed=len(tokens))
+        state.try_rows(rows)
+        assert close(tiny.step(state, mx.array(new)), plain(tiny, [*tokens, *new])[-rows:])
+        state.keep_rows(kept, rows)
+        tokens += new[:kept]
+        assert state.length == len(tokens)
+    assert close(read(tiny, state, some(40, seed=2)), plain(tiny, [*tokens, *some(40, seed=2)])[-1])
+
+
+@pytest.mark.parametrize("before", [0, 5])
+def test_marks_copies_and_files(tiny: Any, tmp_path: Path, before: int) -> None:
+    """Also a mark that is taken while the sum is some tokens behind."""
+    tokens, state = some(300), tiny.fresh()
+    read(tiny, state, tokens)
+    if before:
+        state.try_rows(8)
+        tiny.step(state, mx.array(some(8, seed=4)))
+        state.keep_rows(before, 8)
+        tokens += some(8, seed=4)[:before]
+    mark, more, other = state.mark(), some(33, seed=6), some(9, seed=5)
+    for token in more:
+        tiny.step(state, mx.array([token]))
+    expected = plain(tiny, [*tokens, *other])[-1]
+    assert close(read(tiny, state.branch(mark, len(tokens)), other), expected)
+    state.write(tmp_path / "kept.safetensors", {}, [mark, state.mark()])
+    again = tiny.fresh()
+    _, marks = again.read(tmp_path / "kept.safetensors")
+    for going_on in (state, again):
+        assert close(read(tiny, going_on, other), plain(tiny, [*tokens, *more, *other])[-1])
+    for place, back in ((state, mark), (again, marks[0])):
+        place.return_to(back)
+        assert close(read(tiny, place, other), expected)
+
+
+def test_a_mark_keeps_little(tiny: Any) -> None:
+    """Three tokens and the sum, not the whole piece that was read last."""
+    read(tiny, tiny.fresh(), some(1000))
+    before, state = in_use(), tiny.fresh()
+    read(tiny, state, some(1000))
+    mark = state.mark()
+    assert mark.bytes == 6 * (3 * 256 * 4 + 4 * 32 * 32 * 4)
+    del state
+    assert in_use() - before < 1.5 * mark.bytes
+
+
+def test_a_copy_has_a_buffer_of_its_own() -> None:
+    from hypergravity_server.localmodels.mlx_worker.state import _copy
+
+    for heads in (1, 2):
+        whole = mx.random.normal((1, heads, 4000, 64)).astype(mx.bfloat16)
+        mx.eval(whole)
+        before = in_use()
+        part = _copy(whole[..., 10:20, :])
+        mx.eval(part)
+        assert mx.array_equal(part, whole[..., 10:20, :]) and part.dtype == whole.dtype
+        del whole
+        assert in_use() < before - 0.9 * 4000 * heads * 64 * 2
+
+
+def test_stopping_in_the_middle(tiny: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Enough(Exception):
+        pass
+
+    monkeypatch.setattr(machines, "AT_ONCE", 100)
+    tokens, state = some(450), tiny.fresh()
+    read(tiny, state, tokens[:37])
+    for token in tokens[37:50]:
+        tiny.step(state, mx.array([token]))
+
+    def told(done: int) -> None:
+        if done > 230:
+            raise Enough
+
+    with pytest.raises(Enough):
+        tiny.read(state, tokens[50:], told)
+    assert state.length == 250
+    assert close(read(tiny, state, tokens[250:]), plain(tiny, tokens)[-1])
+
+
+def in_use() -> int:
+    """How much memory MLX has given away, after everything that runs has ended."""
+    mx.synchronize()
+    time.sleep(0.05)
+    mx.clear_cache()
+    return int(mx.get_active_memory())
+
+
+def cheap() -> Costs:
+    """Guesses cost nothing, so there are always some."""
+    costs = Costs()
+    costs._share = costs._helped = {size: 1.0 for size, _ in Costs._USUAL}
+    costs.learn = lambda *_, **__: None  # type: ignore[method-assign]
+    return costs
+
+
+class Never(Guesser):
+    def plan(self, room: int, sure: Any = ()) -> Any:
+        return NOTHING
+
+
+def written(machine: Any, tokens: list[int], guesser: Guesser, most: int = 150, **how: Any) -> tuple[list[int], Any]:
+    state = machine.fresh()
+    first = machine.read(state, tokens, lambda done: None)
+    guesser.lookup.add(tokens)
+    guesser.lookup.begin(tokens[-32:])
+    writer = machine.write(state, first, How(guesser, frozenset(), most, lambda: False, **how))
+    new = [token for part in writer.run() for token in part]
+    # All but the last one were read.
+    assert state.length == len(tokens) + len(new) - 1
+    more = some(20, seed=9)
+    assert close(read(machine, state, [new[-1], *more]), plain(machine, [*tokens, *new, *more])[-1])
+    return new, writer
+
+
+@pytest.mark.parametrize("temperature", [0.0, 0.9])
+def test_guesses_change_nothing(tiny: Any, monkeypatch: pytest.MonkeyPatch, temperature: float) -> None:
+    from hypergravity_server.localmodels.mlx_worker import drafts, writing
+
+    # More rows than these go through the library's layers, whose last digits are others.
+    monkeypatch.setattr(drafts, "MOST", mixture.MOST - 1)
+    monkeypatch.setattr(writing, "MOST", mixture.MOST - 1)
+    tokens, how = some(90), {"temperature": temperature, "top_p": 0.9, "top_k": 40, "seed": 11}
+    alone, writer = written(tiny, tokens, Never(Lookup(), Costs()), **how)
+    assert len(alone) == 150 and writer.guessed == 0
+    # A text that says it all already, with some wrong words in it.
+    lookup = Lookup()
+    lookup.add([5, 6, 7, *tokens[-10:], *alone[:60], 1, 2, 3, *alone[63:]])
+    with_text, writer = written(tiny, tokens, Guesser(lookup, cheap()), **how)
+    assert with_text == alone and writer.guessed > 100
+
+
+def test_a_stop_while_the_next_token_is_on_its_way(tiny: Any) -> None:
+    tokens, state, new = some(200), tiny.fresh(), []
+    first = tiny.read(state, tokens, lambda done: None)
+    how = How(Never(Lookup(), Costs()), frozenset(), 50, lambda: len(new) >= 4)
+    for part in tiny.write(state, first, how).run():
+        new += part
+    assert len(new) == 4 and state.length == len(tokens) + 3
+    more = some(20, seed=9)
+    assert close(read(tiny, state, [new[-1], *more]), plain(tiny, [*tokens, *new, *more])[-1])

@@ -1,5 +1,6 @@
 https://github.com/ARahim3/mlx-dspark
 The way attention is computed for a few tokens at once (server/hypergravity_server/localmodels/mlx_worker/attention.py)
+and in mixture.py beside it
 follows multirow_attn.py there, commit 70dd0763b7e69fe18f7232578f5e1a0a0f940a62.
 
 MIT License

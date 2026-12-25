@@ -1,0 +1,881 @@
+"""The layers of the mixture family, with the many small steps between its matrices put together.
+
+Three of four layers keep a sum of the text so far, one of four looks back into the text itself, and
+each asks 8 of 256 experts. The library takes about 30 steps for a layer, and each waits for the one
+before it. One token needs only 1.7 GB from memory, so most of the time the chip would wait for
+itself. Here a layer has six steps:
+
+    products   the token with the matrices in front, side by side
+    summed     what the text so far says to it, and the text with the token in it
+    (or: heads, the kept words in blocks, and the blocks together)
+    leave      the matrix behind, added to the token
+    products   who is asked, and the expert that everybody asks
+    asked      the first half of the experts that were chosen
+    answered   the second half, added to the token
+
+A token goes through the same chain of sums whether it is alone or one of 16, so guesses change
+nothing about what is written.
+
+The kernels for the experts and the delta rule follow those of mlx-serve (MIT, see mac/licenses). New
+are the choice of experts inside of the kernel that uses it, the size of a token that travels with
+it, several tokens at once with the same numbers, and that a guess is taken back without a copy.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from functools import lru_cache
+from typing import Any
+
+import mlx.core as mx
+from mlx.utils import tree_flatten
+from mlx_vlm.models.cache import ArraysCache, KVCache
+
+# So many tokens at once go through these kernels. A longer piece is read by the library's layers.
+MOST = 16
+# Rows of the ring that the delta rule reads the last tokens from: three before the first, those of
+# the last step that may still count, the new ones, and as many again that are on their way.
+RING = 64
+# How many outputs of a matrix one SIMD group computes. Never by the number of tokens: the sums of
+# squares come in these parts, and in another order the last digits would differ.
+EACH = 4
+# How many tokens more get a place at once when the kept words need more room.
+ROOM = 1024
+# The kept words are looked through in parts of so many, and the first ones each by a group of threads of
+# its own. After those a group takes four parts.
+PART, SMALL = 128, 32
+
+_COMMON = r"""
+#define UNROLL _Pragma("clang loop unroll(full)")
+
+// Eight packed weights, as the numbers they stand for.
+template <int BITS> inline void eight(const device uint32_t* from, float scale, float bias, thread float* out) {
+    UNROLL for (int j = 0; j < 8; ++j)
+        out[j] = fma(float(extract_bits(from[j * BITS / 32], uint(j * BITS % 32), uint(BITS))), scale, bias);
+}
+
+// The sum goes on with eight more numbers. Always in this order, and always one rounding for each.
+inline float chain(thread const float* w, float4 a, float4 b, float sum) {
+    UNROLL for (int j = 0; j < 4; ++j) sum = fma(w[j], a[j], sum);
+    UNROLL for (int j = 0; j < 4; ++j) sum = fma(w[4 + j], b[j], sum);
+    return sum;
+}
+
+// What a token has to be multiplied with to have the size 1. The parts are sums of its squares.
+inline float to_size(const device float* parts, int count, int size, float eps, int lane) {
+    float sum = 0.0f;
+    for (int i = lane; i < count; i += 32) sum += parts[i];
+    return precise::rsqrt(simd_sum(sum) / float(size) + eps);
+}
+
+inline float opened(float x) { return x / (1.0f + precise::exp(-x)); }
+inline float door(float x) { return 1.0f / (1.0f + precise::exp(-x)); }
+"""
+
+# The new token `now` of number n at `begin + e`: kept as it is, prepared for the next matrices, and its
+# part of the sum of squares.
+_ADD = r"""
+    UNROLL for (int n = 0; n < TOKENS; ++n) {
+        float square = 0.0f;
+        UNROLL for (int e = 0; e < EACH; ++e) {
+            const size_t place = size_t(FIRST + n) * WIDE + begin + e;
+            const T now = T(float(before[place]) + simd_sum(sum[e][n]));
+            square = fma(float(now), float(now), square);
+            if (lane == 0) {
+                after[place] = now;
+                next[place] = T(float(now) * float(norm[begin + e]));
+            }
+        }
+        if (lane == 0) parts[(size_t(FIRST + n) * WIDE + begin) / EACH] = square;
+    }
+"""
+
+_PREPARE = r"""
+    const size_t place = (size_t(thread_position_in_grid.y) * WIDE) + thread_position_in_grid.x * EACH;
+    float square = 0.0f;
+    UNROLL for (int e = 0; e < EACH; ++e) {
+        const float now = float(x[place + e]);
+        square = fma(now, now, square);
+        next[place + e] = T(now * float(norm[thread_position_in_grid.x * EACH + e]));
+    }
+    parts[place / EACH] = square;
+"""
+
+# Tokens with a packed matrix. A lane takes 16 numbers of each 512, eight at a time.
+_PRODUCT = r"""
+    const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH;
+    float sum[EACH][TOKENS];
+    UNROLL for (int e = 0; e < EACH; ++e) UNROLL for (int n = 0; n < TOKENS; ++n) sum[e][n] = 0.0f;
+    for (int at = lane * 16; at < SIZE; at += 512) {
+        UNROLL for (int two = 0; two < 2; ++two) {
+            float weights[EACH][8];
+            UNROLL for (int e = 0; e < EACH; ++e) {
+                const size_t row = size_t(begin + e), group = row * (SIZE / 64) + at / 64;
+                eight<BITS>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights[e]);
+            }
+            UNROLL for (int n = 0; n < TOKENS; ++n) {
+                const device vec<T, 4>* from = (const device vec<T, 4>*)(x + size_t(n) * SIZE + at + 8 * two);
+                const float4 a = float4(from[0]), b = float4(from[1]);
+                UNROLL for (int e = 0; e < EACH; ++e) sum[e][n] = chain(weights[e], a, b, sum[e][n]);
+            }
+        }
+    }
+"""
+_AS_IT_IS = r"""
+    UNROLL for (int e = 0; e < EACH; ++e) UNROLL for (int n = 0; n < TOKENS; ++n) {
+        const float found = simd_sum(sum[e][n]);
+        if (lane == 0) out[size_t(n) * WIDE + begin + e] = OUT(found);
+    }
+"""
+
+# Each SIMD group takes one of the chosen experts, and finds out by itself which that is.
+_ASKED = r"""
+    const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH;
+    const int n = int(thread_position_in_grid.z) / SLOTS, slot = int(thread_position_in_grid.z) % SLOTS;
+    const float by = to_size(parts + size_t(n) * PARTS, PARTS, SIZE, eps, lane);
+    const size_t to = size_t(n * SLOTS + slot) * WIDE + begin;
+    if (slot == SLOTS - 1) {
+        // Everybody asks this one, and its products were made beside those for the choice.
+        if (lane < EACH) out[to + lane] = T(opened(shared_gate[size_t(n) * WIDE + begin + lane] * by) * (shared_up[size_t(n) * WIDE + begin + lane] * by));
+        if (lane == 0 && begin == 0) shares[n * SLOTS + slot] = door(shared_door[n] * by);
+        return;
+    }
+    float wish[(EXPERTS + 31) / 32];
+    UNROLL for (int i = 0; i < (EXPERTS + 31) / 32; ++i) wish[i] = i * 32 + lane < EXPERTS ? wishes[n * EXPERTS + i * 32 + lane] : -INFINITY;
+    int expert = 0;
+    float first = 0.0f, share = 0.0f, all = 0.0f;
+    for (int k = 0; k < SLOTS - 1; ++k) {
+        float most = -INFINITY;
+        int where = EXPERTS - 1;
+        UNROLL for (int i = 0; i < (EXPERTS + 31) / 32; ++i) if (wish[i] > most) { most = wish[i]; where = i * 32 + lane; }
+        const float best = simd_max(most);
+        // With a tie the lower number is asked.
+        const int one = simd_min(most == best ? where : EXPERTS - 1);
+        UNROLL for (int i = 0; i < (EXPERTS + 31) / 32; ++i) if (i * 32 + lane == one) wish[i] = -INFINITY;
+        if (k == 0) first = best;
+        const float value = precise::exp((best - first) * by);
+        all += value;
+        if (k == slot) { expert = one; share = value; }
+    }
+    float open[EACH], up[EACH];
+    UNROLL for (int e = 0; e < EACH; ++e) open[e] = up[e] = 0.0f;
+    for (int at = lane * 16; at < SIZE; at += 512) {
+        UNROLL for (int two = 0; two < 2; ++two) {
+            const device vec<T, 4>* from = (const device vec<T, 4>*)(x + size_t(n) * SIZE + at + 8 * two);
+            const float4 a = float4(from[0]), b = float4(from[1]);
+            UNROLL for (int e = 0; e < EACH; ++e) {
+                const size_t row = size_t(expert) * WIDE + begin + e, group = row * (SIZE / 64) + at / 64;
+                const size_t place = row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4;
+                float weights[8];
+                eight<BITS>(gate_w + place, float(gate_scales[group]), float(gate_biases[group]), weights);
+                open[e] = chain(weights, a, b, open[e]);
+                eight<BITS>(up_w + place, float(up_scales[group]), float(up_biases[group]), weights);
+                up[e] = chain(weights, a, b, up[e]);
+            }
+        }
+    }
+    UNROLL for (int e = 0; e < EACH; ++e) {
+        const float one = simd_sum(open[e]) * by, other = simd_sum(up[e]) * by;
+        if (lane == 0) out[to + e] = T(opened(one) * other);
+    }
+    if (lane == 0 && begin == 0) {
+        experts[n * SLOTS + slot] = expert;
+        shares[n * SLOTS + slot] = share / all;
+    }
+"""
+
+# One token. All experts it asked, one after the other, each with its share.
+_ANSWERED = r"""
+    const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH;
+    const int FIRST = int(thread_position_in_grid.z);
+    constexpr int TOKENS = 1;
+    float sum[EACH][1];
+    UNROLL for (int e = 0; e < EACH; ++e) sum[e][0] = 0.0f;
+    for (int slot = 0; slot < SLOTS; ++slot) {
+        const bool all = slot == SLOTS - 1;
+        const device uint32_t* w = all ? shared_w : down_w;
+        const device T* scales = all ? shared_scales : down_scales;
+        const device T* biases = all ? shared_biases : down_biases;
+        const size_t first = (all ? 0 : size_t(experts[FIRST * SLOTS + slot]) * WIDE) + begin;
+        const float share = shares[FIRST * SLOTS + slot];
+        for (int at = lane * 16; at < SIZE; at += 512) {
+            UNROLL for (int two = 0; two < 2; ++two) {
+                const device vec<T, 4>* from = (const device vec<T, 4>*)(x + size_t(FIRST * SLOTS + slot) * SIZE + at + 8 * two);
+                const float4 a = float4(from[0]) * share, b = float4(from[1]) * share;
+                UNROLL for (int e = 0; e < EACH; ++e) {
+                    const size_t row = first + e, group = row * (SIZE / 64) + at / 64;
+                    float weights[8];
+                    eight<BITS>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights);
+                    sum[e][0] = chain(weights, a, b, sum[e][0]);
+                }
+            }
+        }
+    }
+"""
+
+# The delta rule: the sum of the text forgets a little, is told how far it was off about this token, and
+# answers it. A group of threads for each head of values, and each of its SIMD groups keeps EACH rows of
+# the sum. The tokens go through one after the other, first those of the last step that turned out right.
+_SUMMED_HEAD = r"""
+// One channel of the last four tokens, mixed. Those before the new ones are in the ring.
+template <typename T, int CHANNELS, int RING> inline float mixed(
+    int channel, int token, int place, const device T* ring, const device float* fresh, const device T* conv, const threadgroup float* by) {
+    float sum = 0.0f;
+    UNROLL for (int i = 0; i < 4; ++i) {
+        const int row = token - 3 + i;
+        const float one = row < 0 ? float(ring[size_t((place + row) & (RING - 1)) * CHANNELS + channel])
+                                  : float(T(fresh[size_t(row) * CHANNELS + channel] * by[row]));
+        sum = fma(one, float(conv[channel * 4 + i]), sum);
+    }
+    return opened(sum);
+}
+"""
+_SUMMED = r"""
+    constexpr int GROUPS = VALUE / EACH_ROW, MINE = KEY / 32, CHANNELS = 2 * KEYS * KEY + VALUES * VALUE;
+    const int lane = int(thread_index_in_simdgroup), group = int(simdgroup_index_in_threadgroup);
+    const int head = int(threadgroup_position_in_grid.x), key_head = head / (VALUES / KEYS), first = group * EACH_ROW;
+    device T* own_ring = (device T*)ring;
+    device float* own_pace = (device float*)pace;
+
+    threadgroup float by[MOST];
+    for (int n = group; n < tokens; n += GROUPS) {
+        const float one = to_size(parts + size_t(n) * PARTS, PARTS, SIZE, eps, lane);
+        if (lane == 0) by[n] = one;
+    }
+    threadgroup float found[MOST * VALUE];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    float sum[EACH_ROW][MINE];
+    const size_t from = (size_t(head) * VALUE + first) * KEY + lane * MINE;
+    UNROLL for (int e = 0; e < EACH_ROW; ++e) UNROLL for (int i = 0; i < MINE; ++i) sum[e][i] = before[from + e * KEY + i];
+
+    for (int token = -behind; token < tokens; ++token) {
+        const size_t row = size_t((place + token) & (RING - 1));
+        float key[MINE], query[MINE], size = 0.0f, other = 0.0f;
+        UNROLL for (int i = 0; i < MINE; ++i) {
+            key[i] = mixed<T, CHANNELS, RING>((KEYS + key_head) * KEY + lane * MINE + i, token, place, ring, fresh, conv, by);
+            size = fma(key[i], key[i], size);
+        }
+        size = precise::rsqrt(simd_sum(size) + 1e-6f);
+        UNROLL for (int i = 0; i < MINE; ++i) key[i] *= size;
+        if (token >= 0) {
+            UNROLL for (int i = 0; i < MINE; ++i) {
+                query[i] = mixed<T, CHANNELS, RING>(key_head * KEY + lane * MINE + i, token, place, ring, fresh, conv, by);
+                other = fma(query[i], query[i], other);
+            }
+            other = precise::rsqrt(simd_sum(other) + 1e-6f) * precise::rsqrt(float(KEY));
+            UNROLL for (int i = 0; i < MINE; ++i) query[i] *= other;
+        }
+        const int channel = 2 * KEYS * KEY + head * VALUE + first + lane;
+        const float value = lane < EACH_ROW ? mixed<T, CHANNELS, RING>(channel, token, place, ring, fresh, conv, by) : 0.0f;
+
+        // How much is forgotten, and how much is learnt.
+        float2 speed;
+        if (token < 0) {
+            speed = float2(pace[(row * VALUES + head) * 2], pace[(row * VALUES + head) * 2 + 1]);
+        } else {
+            const float x = float(T(forget[size_t(token) * VALUES + head] * by[token])) + float(bias[head]);
+            const float small = precise::exp(-abs(x)), more = 1.0f + small;
+            const float soft = max(x, 0.0f) + (more == 1.0f ? small : small * (precise::log(more) / (more - 1.0f)));
+            speed = float2(precise::exp(-precise::exp(float(decay[head])) * soft), door(learn[size_t(token) * VALUES + head] * by[token]));
+            if (group == 0 && lane == 0) {
+                own_pace[(row * VALUES + head) * 2] = speed.x;
+                own_pace[(row * VALUES + head) * 2 + 1] = speed.y;
+            }
+            // The token goes into the ring, in case a later step needs it.
+            if (group == 0 && head % (VALUES / KEYS) == 0) UNROLL for (int i = 0; i < MINE; ++i) {
+                const int q = key_head * KEY + lane * MINE + i, k = KEYS * KEY + q;
+                own_ring[row * CHANNELS + q] = T(fresh[size_t(token) * CHANNELS + q] * by[token]);
+                own_ring[row * CHANNELS + k] = T(fresh[size_t(token) * CHANNELS + k] * by[token]);
+            }
+            if (lane < EACH_ROW) own_ring[row * CHANNELS + channel] = T(fresh[size_t(token) * CHANNELS + channel] * by[token]);
+        }
+
+        UNROLL for (int e = 0; e < EACH_ROW; ++e) {
+            float old = 0.0f;
+            UNROLL for (int i = 0; i < MINE; ++i) {
+                sum[e][i] *= speed.x;
+                old = fma(sum[e][i], key[i], old);
+            }
+            const float change = (simd_shuffle(value, ushort(e)) - simd_sum(old)) * speed.y;
+            UNROLL for (int i = 0; i < MINE; ++i) sum[e][i] = fma(key[i], change, sum[e][i]);
+            if (token >= 0) {
+                float answer = 0.0f;
+                UNROLL for (int i = 0; i < MINE; ++i) answer = fma(sum[e][i], query[i], answer);
+                answer = simd_sum(answer);
+                if (lane == 0) found[token * VALUE + first + e] = answer;
+            }
+        }
+        // Up to here nothing can be taken back any more.
+        if (token + 1 == sure) UNROLL for (int e = 0; e < EACH_ROW; ++e) UNROLL for (int i = 0; i < MINE; ++i) after[from + e * KEY + i] = sum[e][i];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int n = group; n < tokens; n += GROUPS) {
+        float answer[VALUE / 32], size = 0.0f;
+        UNROLL for (int i = 0; i < VALUE / 32; ++i) {
+            answer[i] = found[n * VALUE + lane * (VALUE / 32) + i];
+            size = fma(answer[i], answer[i], size);
+        }
+        size = precise::rsqrt(simd_sum(size) / float(VALUE) + eps);
+        UNROLL for (int i = 0; i < VALUE / 32; ++i) {
+            const int at = lane * (VALUE / 32) + i;
+            const size_t to = (size_t(n) * VALUES + head) * VALUE + at;
+            out[to] = T((answer[i] * size * float(norm[at])) * opened(gate[to] * by[n]));
+        }
+    }
+"""
+
+# Cuts tokens into heads, brings queries and keys to their size, and turns them by their place. Keys and
+# values go straight into the room that is kept for them, see `Kept`. Whoever reads them takes the queries
+# from here too, and so waits until all of this is written.
+_HEADS = r"""
+    const int lane = int(thread_index_in_simdgroup), n = int(thread_position_in_grid.z);
+    const bool kept = int(thread_position_in_grid.y) >= HEADS;
+    const int head = int(thread_position_in_grid.y) - (kept ? HEADS : 0);
+    const float by = to_size(parts + size_t(n) * PARTS, PARTS, SIZE, eps, lane);
+    const device float* from = kept ? keys + size_t(n * KEPT + head) * HEAD : queries + size_t(n * HEADS + head) * 2 * HEAD;
+    const device T* norm = kept ? key_norm : query_norm;
+    const size_t place = size_t(head) * kept_keys_shape[2] + offset + n;
+    device T* to = kept ? (device T*)kept_keys + place * HEAD : out + size_t(n * HEADS + head) * HEAD;
+    float size = 0.0f;
+    for (int i = lane; i < HEAD; i += 32) { const float one = from[i] * by; size = fma(one, one, size); }
+    size = by * precise::rsqrt(simd_sum(size) / float(HEAD) + eps);
+    for (int i = lane; i < TURNED / 2; i += 32) {
+        const int j = i + TURNED / 2;
+        const float a = from[i] * size * float(norm[i]), b = from[j] * size * float(norm[j]);
+        const float angle = float(position + n) * turns[i];
+        const float c = precise::cos(angle), s = precise::sin(angle);
+        to[i] = T(fma(a, c, -(b * s)));
+        to[j] = T(fma(b, c, a * s));
+    }
+    for (int i = TURNED + lane; i < HEAD; i += 32) to[i] = T(from[i] * size * float(norm[i]));
+    if (kept) {
+        for (int i = lane; i < HEAD; i += 32) ((device T*)kept_values)[place * HEAD + i] = T(values[size_t(n * KEPT + head) * HEAD + i] * by);
+    } else {
+        for (int i = lane; i < HEAD; i += 32) doors[size_t(n * HEADS + head) * HEAD + i] = door(from[HEAD + i] * by);
+    }
+"""
+
+# Looks through one block of the kept words, for up to four tokens and all heads that share the words.
+# The blocks lie at the same places however long the text is and however many tokens look, or the last
+# digits would change with it. For each part of a block every SIMD group first takes some of the words
+# and all of the head, to learn how much each word matters, and then all words and some of the head.
+_LOOKED = r"""
+    constexpr int GROUPS = 8, SPAN = PART / GROUPS / 8, TILES = HEAD / 8, WIDTH = TILES < GROUPS ? 1 : TILES / GROUPS;
+    const int lane = int(thread_index_in_simdgroup), group = int(simdgroup_index_in_threadgroup);
+    const int head = int(threadgroup_position_in_grid.y), block = int(threadgroup_position_in_grid.z);
+    const int few = int(threadgroup_position_in_grid.x) * TOKENS;
+    // The first ones are small, so that a short text keeps all cores busy.
+    const int begin = (block < SMALL ? block : SMALL + (block - SMALL) * 4) * PART, end = min(length, begin + (block < SMALL ? 1 : 4) * PART);
+    const device T* own_keys = keys + size_t(head) * keys_shape[2] * HEAD;
+    const device T* own_values = values + size_t(head) * keys_shape[2] * HEAD;
+    // Each lane holds two neighbours of a matrix of 8 x 8: this row, and these columns.
+    const int quarter = lane / 4, row = (quarter & 4) + (lane / 2) % 4, column = (quarter & 2) * 2 + (lane % 2) * 2;
+    const float by = scale * 1.4426950408889634f;
+
+    threadgroup float shares[TOKENS * 8 * PART], highest[TOKENS * 8 * GROUPS], sums[TOKENS * 8 * GROUPS];
+    simdgroup_matrix<float, 8, 8> answer[TOKENS][WIDTH];
+    float most[TOKENS], all[TOKENS];
+    UNROLL for (int n = 0; n < TOKENS; ++n) {
+        most[n] = -1e30f;
+        all[n] = 0.0f;
+        UNROLL for (int w = 0; w < WIDTH; ++w) answer[n][w] = simdgroup_matrix<float, 8, 8>(0.0f);
+    }
+    for (int at = begin; at < end; at += PART) {
+        float score[TOKENS][SPAN][2];
+        UNROLL for (int s = 0; s < SPAN; ++s) {
+            const int here = at + (group * SPAN + s) * 8;
+            simdgroup_matrix<float, 8, 8> found[TOKENS];
+            UNROLL for (int n = 0; n < TOKENS; ++n) found[n] = simdgroup_matrix<float, 8, 8>(0.0f);
+            for (int tile = 0; tile < TILES; ++tile) {
+                simdgroup_matrix<T, 8, 8> word, asked;
+                simdgroup_load(word, own_keys + size_t(here) * HEAD + tile * 8, HEAD, ulong2(0, 0), true);
+                UNROLL for (int n = 0; n < TOKENS; ++n) {
+                    simdgroup_load(asked, queries + size_t(min(few + n, tokens - 1) * HEADS + head * 8) * HEAD + tile * 8, HEAD);
+                    simdgroup_multiply_accumulate(found[n], asked, word, found[n]);
+                }
+            }
+            // A token does not see those after it.
+            UNROLL for (int n = 0; n < TOKENS; ++n) UNROLL for (int e = 0; e < 2; ++e)
+                score[n][s][e] = here + column + e <= length - tokens + few + n ? found[n].thread_elements()[e] * by : -INFINITY;
+        }
+        UNROLL for (int n = 0; n < TOKENS; ++n) {
+            float high = -1e30f, sum = 0.0f;
+            UNROLL for (int s = 0; s < SPAN; ++s) high = max(high, max(score[n][s][0], score[n][s][1]));
+            high = max(high, simd_shuffle_xor(high, ushort(1)));
+            high = max(high, simd_shuffle_xor(high, ushort(8)));
+            UNROLL for (int s = 0; s < SPAN; ++s) UNROLL for (int e = 0; e < 2; ++e) {
+                const float share = exp2(score[n][s][e] - high);
+                shares[(n * 8 + row) * PART + (group * SPAN + s) * 8 + column + e] = share;
+                sum += share;
+            }
+            sum += simd_shuffle_xor(sum, ushort(1));
+            sum += simd_shuffle_xor(sum, ushort(8));
+            if (column == 0) {
+                highest[(n * 8 + row) * GROUPS + group] = high;
+                sums[(n * 8 + row) * GROUPS + group] = sum;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        UNROLL for (int n = 0; n < TOKENS; ++n) {
+            float now = most[n];
+            UNROLL for (int g = 0; g < GROUPS; ++g) now = max(now, highest[(n * 8 + row) * GROUPS + g]);
+            const float less = exp2(most[n] - now);
+            all[n] *= less;
+            UNROLL for (int w = 0; w < WIDTH; ++w) UNROLL for (int e = 0; e < 2; ++e) answer[n][w].thread_elements()[e] *= less;
+            most[n] = now;
+        }
+        for (int g = 0; g < GROUPS; ++g) {
+            float less[TOKENS];
+            UNROLL for (int n = 0; n < TOKENS; ++n) {
+                less[n] = exp2(highest[(n * 8 + row) * GROUPS + g] - most[n]);
+                all[n] = fma(less[n], sums[(n * 8 + row) * GROUPS + g], all[n]);
+            }
+            UNROLL for (int s = 0; s < SPAN; ++s) {
+                simdgroup_matrix<float, 8, 8> share[TOKENS];
+                UNROLL for (int n = 0; n < TOKENS; ++n) UNROLL for (int e = 0; e < 2; ++e)
+                    share[n].thread_elements()[e] = shares[(n * 8 + row) * PART + (g * SPAN + s) * 8 + column + e] * less[n];
+                UNROLL for (int w = 0; w < WIDTH; ++w) {
+                    if (group * WIDTH + w >= TILES) continue;
+                    simdgroup_matrix<T, 8, 8> packed;
+                    simdgroup_load(packed, own_values + size_t(at + (g * SPAN + s) * 8) * HEAD + (group * WIDTH + w) * 8, HEAD);
+                    simdgroup_matrix<float, 8, 8> value;
+                    UNROLL for (int e = 0; e < 2; ++e) value.thread_elements()[e] = float(packed.thread_elements()[e]);
+                    UNROLL for (int n = 0; n < TOKENS; ++n) simdgroup_multiply_accumulate(answer[n][w], share[n], value, answer[n][w]);
+                }
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    const size_t to = (size_t(head) * int(threadgroups_per_grid.z) + block) * int(threadgroups_per_grid.x) * TOKENS + few;
+    UNROLL for (int n = 0; n < TOKENS; ++n) {
+        UNROLL for (int w = 0; w < WIDTH; ++w)
+            if (group * WIDTH + w < TILES) simdgroup_store(answer[n][w], out + (to + n) * 8 * HEAD + (group * WIDTH + w) * 8, HEAD);
+        if (group == 0 && column == 0) { tops[(to + n) * 8 + row] = most[n]; totals[(to + n) * 8 + row] = all[n]; }
+    }
+"""
+
+# Puts the blocks together, each with its share, and closes the doors.
+_TOGETHER = r"""
+    const int count = tops_shape[1], rows = tops_shape[2];
+    const int at = int(thread_position_in_grid.x), row = int(thread_position_in_grid.y), head = int(thread_position_in_grid.z);
+    const size_t place = size_t(head) * count * rows + row;
+    float most = -1e30f, all = 0.0f, value = 0.0f;
+    for (int b = 0; b < count; ++b) most = max(most, tops[place + b * rows]);
+    for (int b = 0; b < count; ++b) {
+        const float share = exp2(tops[place + b * rows] - most);
+        all = fma(share, totals[place + b * rows], all);
+        value = fma(share, found[(place + b * rows) * HEAD + at], value);
+    }
+    const size_t to = (size_t(row / 8) * HEADS + head * 8 + row % 8) * HEAD + at;
+    out[to] = T(value / all * doors[to]);
+"""
+
+
+@lru_cache
+def _kernel(name: str, inputs: str, outputs: str, *source: str, head: str = "") -> Any:
+    return mx.fast.metal_kernel(
+        name=f"hypergravity_mixture_{name}", input_names=inputs.split(), output_names=outputs.split(),
+        header=_COMMON + head, source="".join(source),
+    )
+
+
+class Token:
+    """Some tokens between two layers: as they are, times the next norm's weights, and how large they are."""
+
+    __slots__ = ("next", "now", "parts")
+
+    def __init__(self, now: mx.array, following: mx.array, parts: mx.array) -> None:
+        self.now, self.next, self.parts = now, following, parts
+
+
+def prepare(x: mx.array, norm: Any) -> Token:
+    tokens, wide = x.shape
+    following, parts = _kernel("prepare", "x norm", "next parts", _PREPARE)(
+        inputs=[x, norm.weight], template=[("T", x.dtype), ("WIDE", wide), ("EACH", EACH)],
+        grid=(wide // EACH, tokens, 1), threadgroup=(min(256, wide // EACH), 1, 1),
+        output_shapes=[x.shape, (tokens, wide // EACH)], output_dtypes=[x.dtype, mx.float32],
+    )
+    return Token(x, following, parts)
+
+
+def product(x: mx.array, layer: Any, kind: Any = mx.float32) -> mx.array:
+    """The tokens with one packed matrix."""
+    tokens, size = x.shape
+    wide = layer.weight.shape[0]
+    each = EACH if wide % EACH == 0 else 1
+    return _kernel("product", "x w scales biases", "out", _PRODUCT, _AS_IT_IS)(
+        inputs=[x, layer.weight, layer.scales, layer.biases],
+        template=[
+            ("T", x.dtype), ("OUT", kind), ("BITS", layer.bits), ("SIZE", size), ("WIDE", wide), ("EACH", each), ("TOKENS", tokens),
+        ],
+        grid=(32, wide // each, 1), threadgroup=(32, min(8, wide // each), 1),
+        # MLX hands over less than eight numbers in another way, and would compile the next kernel again and again.
+        output_shapes=[(max(tokens, -(-8 // wide)), wide)], output_dtypes=[kind],
+    )[0]
+
+
+def leave(x: mx.array, layer: Any, before: mx.array, norm: Any) -> Token:
+    """The tokens, and what this matrix makes of `x` added to them."""
+    tokens, size = x.shape
+    wide = before.shape[1]
+    after = _kernel("leave", "x w scales biases before norm", "after next parts", "    constexpr int FIRST = 0;", _PRODUCT, _ADD)(
+        inputs=[x, layer.weight, layer.scales, layer.biases, before, norm.weight],
+        template=[("T", x.dtype), ("BITS", layer.bits), ("SIZE", size), ("WIDE", wide), ("EACH", EACH), ("TOKENS", tokens)],
+        grid=(32, wide // EACH, 1), threadgroup=(32, 8, 1),
+        output_shapes=[before.shape, before.shape, (tokens, wide // EACH)], output_dtypes=[x.dtype, x.dtype, mx.float32],
+    )
+    return Token(*after)
+
+
+def ask(token: Token, mlp: Any, eps: float, norm: Any) -> Token:
+    """The tokens, and what their experts say added to them."""
+    x, shared, many = token.next, mlp.shared_expert, mlp.switch_mlp
+    tokens, size = x.shape
+    slots, count = mlp.top_k + 1, many.num_experts
+    wide = shared.gate_proj.weight.shape[0]
+    wishes, gate, up, last = (product(x, layer) for layer in (mlp.gate, shared.gate_proj, shared.up_proj, mlp.shared_expert_gate))
+    found, experts, shares = _kernel(
+        "asked", "x parts wishes shared_gate shared_up shared_door gate_w gate_scales gate_biases up_w up_scales up_biases eps",
+        "out experts shares", _ASKED,
+    )(
+        inputs=[
+            x, token.parts, wishes, gate, up, last, many.gate_proj.weight, many.gate_proj.scales, many.gate_proj.biases,
+            many.up_proj.weight, many.up_proj.scales, many.up_proj.biases, eps,
+        ],
+        template=[
+            ("T", x.dtype), ("BITS", many.gate_proj.bits), ("SIZE", size), ("WIDE", wide), ("EACH", EACH), ("SLOTS", slots),
+            ("EXPERTS", count), ("PARTS", size // EACH),
+        ],
+        grid=(32, wide // EACH, slots * tokens), threadgroup=(32, 8, 1),
+        output_shapes=[(tokens, slots, wide), (tokens, slots), (tokens, slots)], output_dtypes=[x.dtype, mx.int32, mx.float32],
+    )
+    down, own = many.down_proj, shared.down_proj
+    after = _kernel(
+        "answered", "x experts shares down_w down_scales down_biases shared_w shared_scales shared_biases before norm",
+        "after next parts", _ANSWERED, _ADD,
+    )(
+        inputs=[found, experts, shares, down.weight, down.scales, down.biases, own.weight, own.scales, own.biases, token.now, norm.weight],
+        template=[("T", x.dtype), ("BITS", down.bits), ("SIZE", wide), ("WIDE", size), ("EACH", EACH), ("SLOTS", slots)],
+        grid=(32, size // EACH, tokens), threadgroup=(32, 8, 1),
+        output_shapes=[x.shape, x.shape, (tokens, size // EACH)], output_dtypes=[x.dtype, x.dtype, mx.float32],
+    )
+    return Token(*after)
+
+
+class Summary(ArraysCache):
+    """The sum of the text that a layer keeps, and the last tokens that are not in it for good yet.
+
+    There are two forms. In the library's own there are the last three tokens as they came from the
+    matrix, and the sum. Whoever asks for `cache` gets that. In the quick one the tokens stand in a
+    ring, and the sum may be some tokens behind: guesses that turned out right go into it with the
+    next step. So a wrong guess costs nothing, and nothing is copied.
+    """
+
+    def __init__(self, layer: Any) -> None:
+        self._layer = layer
+        self._plain: list[mx.array | None] = [None, None]
+        self._quick: tuple[mx.array, mx.array] | None = None
+        # The sum, the next place in the ring, and how many tokens before it are not in the sum yet.
+        self._sum: mx.array | None = None
+        self._place = self._behind = 0
+        self._guessed = False
+
+    # --- The library's form ---
+
+    @property
+    def cache(self) -> list[mx.array | None]:
+        if self._quick is not None:
+            if self._behind:
+                summed(self._layer, self, None)
+            # The step that wrote the sum wrote into the ring too, and MLX does not know that.
+            mx.eval(self._sum)
+            ring = self._quick[0]
+            rows = mx.array([(self._place - 3 + i) % RING for i in range(3)])
+            self._plain = [ring[rows][None], self._sum[None] if self._sum is not None else None]
+            mx.eval(self._plain)
+            self._quick = self._sum = None
+        return self._plain
+
+    @cache.setter
+    def cache(self, parts: Sequence[mx.array | None]) -> None:
+        self._plain, self._quick, self._sum, self._behind = list(parts), None, None, 0
+
+    # --- The quick form ---
+
+    def quick(self, kind: Any) -> tuple[mx.array, mx.array, mx.array]:
+        """The ring, how fast each of its tokens was learnt, and the sum."""
+        if self._quick is None:
+            how = self._layer
+            tokens, total = self._plain
+            ring = mx.zeros((RING, how.conv_dim), kind)
+            if tokens is not None:
+                ring[:3] = tokens[0].astype(kind)
+            self._quick = ring, mx.zeros((RING, how.num_v_heads, 2))
+            self._sum = mx.zeros((how.num_v_heads, how.head_v_dim, how.head_k_dim)) if total is None else total[0]
+            self._place, self._behind, self._plain = 3, 0, [None, None]
+        assert self._sum is not None
+        return *self._quick, self._sum
+
+    def went_on(self, total: mx.array, tokens: int) -> None:
+        self._sum = total
+        self._place += tokens
+        self._behind = max(0, tokens - 1) if self._guessed else 0
+
+    @property
+    def place(self) -> int:
+        return self._place
+
+    @property
+    def behind(self) -> int:
+        return self._behind
+
+    @property
+    def sure(self) -> int | None:
+        """Of the next tokens only so many can't be taken back."""
+        return 1 if self._guessed else None
+
+    def parts(self) -> tuple[Any, ...]:
+        """Everything it holds now, as it is. For coming back very soon."""
+        return tuple(self._plain) if self._quick is None else (self._quick, self._sum, self._place, self._behind)
+
+    def back_to(self, parts: tuple[Any, ...]) -> None:
+        if len(parts) == 2:
+            self.cache = parts
+        else:
+            self._quick, self._sum, self._place, self._behind = parts
+
+    def held(self) -> list[mx.array]:
+        return [a for a in (self._plain if self._quick is None else (self._sum,)) if a is not None]
+
+    @property
+    def nbytes(self) -> int:
+        return sum(a.nbytes for a in (*self.held(), *(self._quick or ())))
+
+    # --- Guesses ---
+
+    def start_speculation(self, length: int) -> int:
+        if length > MOST:
+            return super().start_speculation(length)
+        self._guessed = True
+        return length
+
+    def commit_speculation(self, accepted: Sequence[int], number: int) -> None:
+        if not self._guessed:
+            super().commit_speculation(accepted, number)
+            return
+        self._guessed = False
+        self._place -= number - accepted[0]
+        self._behind = accepted[0] - 1
+
+
+def summed(how: Any, kept: Summary, token: Token | None, eps: float = 1e-6) -> mx.array | None:
+    """What the text so far says to these tokens. Without any it only brings the sum up to date."""
+    kind = how.conv1d.weight.dtype if token is None else token.next.dtype
+    ring, pace, total = kept.quick(kind)
+    tokens = 0 if token is None else token.next.shape[0]
+    nothing = mx.zeros((8,))
+    if token is None:
+        fresh = gate = forget = learn = parts = nothing
+    else:
+        parts = token.parts
+        fresh, gate, forget, learn = (product(token.next, layer) for layer in (how.in_proj_qkv, how.in_proj_z, how.in_proj_a, how.in_proj_b))
+    keys, values, key, value, size = how.num_k_heads, how.num_v_heads, how.head_k_dim, how.head_v_dim, how.hidden_size
+    each = min(8, value // 4)
+    sure = tokens if kept.sure is None or not tokens else kept.sure
+    out, total = _kernel(
+        "summed", "before ring pace fresh gate forget learn parts conv decay bias norm place behind tokens sure eps", "out after", _SUMMED,
+        head=_SUMMED_HEAD,
+    )(
+        inputs=[
+            total, ring, pace, fresh, gate, forget, learn, parts, how.conv1d.weight, how.A_log, how.dt_bias, how.norm.weight,
+            kept.place % RING, kept.behind, tokens, sure, eps,
+        ],
+        template=[
+            ("T", kind), ("SIZE", size), ("PARTS", size // EACH), ("KEYS", keys), ("KEY", key), ("VALUES", values), ("VALUE", value),
+            ("EACH_ROW", each), ("RING", RING), ("MOST", MOST),
+        ],
+        grid=(values * (value // each) * 32, 1, 1), threadgroup=(value // each * 32, 1, 1),
+        output_shapes=[(max(tokens, 1), values * value), total.shape], output_dtypes=[kind, mx.float32],
+    )
+    kept.went_on(total, tokens)
+    return out if tokens else None
+
+
+class Kept(KVCache):
+    """Keys and values of all tokens, in room for more of them.
+
+    The quick layers write new ones right where they stay. MLX would copy everything that is kept
+    whenever the step before is still running. It knows nothing about this, so each step takes
+    something from the one before it, and whoever else asks for `keys` or `values` waits for the last.
+    """
+
+    def __init__(self) -> None:
+        self._both: list[mx.array | None] = [None, None]
+        self._last: mx.array | None = None
+        # Whether nobody else may be reading what is kept here.
+        self._own = False
+        super().__init__()
+
+    def _settled(self) -> list[mx.array | None]:
+        if self._last is not None:
+            mx.eval(self._last)
+            self._last = None
+        return self._both
+
+    @property
+    def keys(self) -> mx.array | None:
+        return self._settled()[0]
+
+    @keys.setter
+    def keys(self, new: mx.array | None) -> None:
+        self._settled()[0], self._own = new, False
+
+    @property
+    def values(self) -> mx.array | None:
+        return self._settled()[1]
+
+    @values.setter
+    def values(self, new: mx.array | None) -> None:
+        self._settled()[1], self._own = new, False
+
+    def held(self) -> list[mx.array]:
+        return [a for a in (*self._both, self._last) if a is not None]
+
+    @property
+    def nbytes(self) -> int:
+        return sum(a.nbytes for a in self._both if a is not None)
+
+    def update_and_fetch(self, keys: mx.array, values: mx.array) -> tuple[mx.array, mx.array]:
+        self.make_room(keys.shape[2], keys.shape[1], keys.shape[3], keys.dtype)
+        return super().update_and_fetch(keys, values)
+
+    def make_room(self, tokens: int, heads: int, size: int, kind: Any) -> None:
+        """Sees to it that so many more tokens have their place. It is always whole parts, because the
+        last one is read to its end."""
+        old, needed = self._both, self.offset + tokens
+        if self._own and old[0] is not None and needed <= old[0].shape[2]:
+            return
+        self._settled()
+        both = [mx.zeros((1, heads, -(-needed // ROOM) * ROOM, size), kind) for _ in range(2)]
+        if self.offset:
+            for new, a in zip(both, old, strict=True):
+                assert a is not None
+                new[..., : self.offset, :] = a[..., : self.offset, :]
+        mx.eval(both)
+        self._both, self._own = list(both), True
+
+    def places(self) -> tuple[mx.array, mx.array, mx.array]:
+        """Where to write, and what the step before this one gave."""
+        keys, values = self._both
+        assert self._own and keys is not None and values is not None
+        return keys, values, self._last if self._last is not None else mx.zeros((8,), keys.dtype)
+
+    def wrote(self, tokens: int, last: mx.array) -> None:
+        self.offset += tokens
+        self._last = last
+
+
+def looked_up(how: Any, kept: Kept, token: Token, position: int, eps: float) -> mx.array:
+    """What each token finds in the text before it."""
+    x = token.next
+    tokens, wide = x.shape
+    heads, shared, size = how.num_attention_heads, how.num_key_value_heads, how.head_dim
+    kept.make_room(tokens, shared, size, x.dtype)
+    kept_keys, kept_values, last = kept.places()
+    asked, keys, values = (product(x, layer) for layer in (how.q_proj, how.k_proj, how.v_proj))
+    turns = how.rotary_emb.inv_freq
+    queries, doors = _kernel(
+        "heads", "queries keys values parts query_norm key_norm turns kept_keys kept_values offset position eps last", "out doors", _HEADS,
+    )(
+        inputs=[
+            asked, keys, values, token.parts, how.q_norm.weight, how.k_norm.weight, turns, kept_keys, kept_values, kept.offset, position, eps, last,
+        ],
+        template=[
+            ("T", x.dtype), ("SIZE", wide), ("PARTS", wide // EACH), ("HEADS", heads), ("KEPT", shared), ("HEAD", size),
+            ("TURNED", turns.size * 2),
+        ],
+        grid=(32, heads + shared, tokens), threadgroup=(32, 1, 1),
+        output_shapes=[(tokens, heads, size), (tokens, heads, size)], output_dtypes=[x.dtype, mx.float32],
+    )
+    kept.wrote(tokens, queries)
+    parts = -(-kept.offset // PART)
+    blocks = min(parts, SMALL) + -(-max(0, parts - SMALL) // 4)
+    groups = -(-tokens // 4)
+    each = -(-tokens // groups)
+    rows = groups * each * 8
+    found = _kernel("looked", "queries keys values length tokens scale", "out tops totals", _LOOKED)(
+        inputs=[queries, kept_keys, kept_values, kept.offset, tokens, how.scale],
+        template=[("T", x.dtype), ("HEADS", heads), ("HEAD", size), ("TOKENS", each), ("PART", PART), ("SMALL", SMALL)],
+        grid=(groups * 256, shared, blocks), threadgroup=(256, 1, 1),
+        output_shapes=[(shared, blocks, rows, size), (shared, blocks, rows), (shared, blocks, rows)], output_dtypes=[mx.float32] * 3,
+    )
+    return _kernel("together", "found tops totals doors", "out", _TOGETHER)(
+        inputs=[*found, doors], template=[("T", x.dtype), ("HEADS", heads), ("HEAD", size)],
+        grid=(size, tokens * 8, shared), threadgroup=(size, 1, 1),
+        output_shapes=[(tokens, heads * size)], output_dtypes=[x.dtype],
+    )[0]
+
+
+class QuickMixture:
+    """What the model would write after each of up to 16 tokens of text, with the library's weights."""
+
+    def __init__(self, words: Any) -> None:
+        self._words, self._layers = words, words.model.layers
+
+    def __call__(self, tokens: mx.array, caches: list[Any], position: int, *, last_only: bool = False) -> mx.array:
+        """`position` is where the first of them stands. That is less than how many there were before it
+        when there were pictures among them."""
+        model, layers = self._words.model, self._layers
+        token = prepare(model.embed_tokens(tokens), layers[0].input_layernorm)
+        for number, (layer, kept) in enumerate(zip(layers, caches, strict=True)):
+            eps = layer.input_layernorm.eps
+            if layer.is_linear:
+                found, last = summed(layer.linear_attn, kept, token, eps), layer.linear_attn.out_proj
+            else:
+                found, last = looked_up(layer.self_attn, kept, token, position, eps), layer.self_attn.o_proj
+            token = leave(found, last, token.now, layer.post_attention_layernorm)
+            token = ask(token, layer.mlp, eps, layers[number + 1].input_layernorm if number + 1 < len(layers) else model.norm)
+            layer.watch.passed(number, token.now[None])
+        x = token.now[-1:] if last_only else token.now
+        return product(model.norm(x), self._words.lm_head, x.dtype)
+
+    def make_cache(self) -> list[Any]:
+        return [Summary(layer.linear_attn) if layer.is_linear else Kept() for layer in self._layers]
+
+
+def fits(words: Any) -> bool:
+    """Whether this is the family, packed the way these kernels were written for."""
+    if type(words).__module__ != "mlx_vlm.models.qwen3_5_moe.language" or mx.default_device() != mx.gpu:
+        return False
+
+    def packed(layer: Any) -> bool:
+        return (
+            getattr(layer, "bits", 0) in (4, 8) and layer.group_size == 64 and getattr(layer, "mode", "affine") == "affine"
+            and layer.get("biases") is not None and "bias" not in layer
+        )
+
+    # The kernels know one kind of numbers for everything that isn't packed.
+    kinds = {a.dtype for _, a in tree_flatten(words.parameters()) if mx.issubdtype(a.dtype, mx.floating)}
+    if len(kinds) != 1 or not packed(words.get("lm_head")):
+        return False
+    for layer in words.model.layers:
+        mlp = layer.mlp
+        experts = [mlp.switch_mlp.gate_proj, mlp.switch_mlp.up_proj, mlp.switch_mlp.down_proj, mlp.shared_expert.down_proj]
+        beside = [mlp.gate, mlp.shared_expert_gate, mlp.shared_expert.gate_proj, mlp.shared_expert.up_proj]
+        if layer.is_linear:
+            how = layer.linear_attn
+            own = [how.in_proj_qkv, how.in_proj_z, how.in_proj_a, how.in_proj_b, how.out_proj]
+            shape = how.conv_kernel_size == 4 and how.head_k_dim % 32 == 0 and how.head_v_dim % 32 == 0
+        else:
+            how = layer.self_attn
+            own = [how.q_proj, how.k_proj, how.v_proj, how.o_proj]
+            shape = (
+                how.head_dim in (32, 64, 128, 256) and how.rotary_emb.attention_scaling == 1
+                and how.num_attention_heads == 8 * how.num_key_value_heads
+            )
+        if not (shape and mlp.norm_topk_prob and all(packed(one) for one in (*experts, *beside, *own))):
+            return False
+        if len({one.bits for one in experts}) != 1 or mlp.shared_expert.gate_proj.weight.shape[0] != experts[0].weight.shape[1]:
+            return False
+    return True
