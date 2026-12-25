@@ -411,3 +411,28 @@ def test_walk(style: str, prefix: str) -> None:
             assert isinstance(args.get("a", []), list)
             assert all(type(n) is int for n in args.get("a", []))
 
+
+def test_xml_followers() -> None:
+    start = "<tool_call><function=update_plan><parameter=steps>"
+    end = "</parameter></function></tool_call>"
+    bad = start + '[{"title":"a</parameter><parameter=path>b","status":"done"}]' + end
+    assert isinstance(_calls("qwen", TOOL_DEFINITIONS, bad)[0][1]["steps"], str)
+    _reject("qwen", bad, TOOL_DEFINITIONS)
+    good = bad.replace("<parameter=path>", "<other>")
+    _check("qwen", good, tools=TOOL_DEFINITIONS)
+    for ws in ("\v", "\f", "\u00a0", "\u2003"):
+        prefix = f"<tool_call>{ws}<function=edit_file><parameter=path>x</parameter>{ws}"
+        invalid = prefix + "</function></tool_call>"
+        assert _calls("qwen", TOOL_DEFINITIONS, invalid) == [("edit_file", {"path": "x"})]
+        _reject("qwen", invalid, TOOL_DEFINITIONS)
+        valid = prefix + "<parameter=old_text>a</parameter><parameter=new_text>b" + end
+        _check("qwen", valid, tools=TOOL_DEFINITIONS)
+
+
+def test_file() -> None:
+    body = 'a </parameter> \t </not-a-tag> </ </think> <|"|> <|end_message|> 🍎 "\\ \n' * 600
+    for style in ("qwen", "muse", "glm", "gemma", "harmony", "json", "inkling"):
+        text = _write(style, "do", {"x": body}, "")
+        assert _calls(style, TOOLS, text) == [("do", {"x": body})]
+        _check(style, text, words=_CHUNKS)
+

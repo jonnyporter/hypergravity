@@ -26,6 +26,8 @@ class Vocabulary(Protocol):
 
 _BYTES = bytes(range(256))
 _SPACE = b" \t\r\n"
+_TRIM = _SPACE + b"\v\f\x1c\x1d\x1e\x1f"
+_WIDE_SPACE = tuple(chr(i).encode() for i in range(128, 0x3001) if chr(i).isspace())
 _DIGITS = b"0123456789"
 _HEX = string.hexdigits.encode()
 
@@ -87,6 +89,12 @@ def _space(end: _State, chars: bytes = _SPACE) -> _State:
     return node
 
 
+def _trim(end: _State) -> _State:
+    """Speech uses str.isspace outside JSON, including after a possible closing mark."""
+    node = _State(lambda: _overrides(end, [(s, node) for s in _WIDE_SPACE]).edges | dict.fromkeys(_TRIM, node))
+    return node
+
+
 def _scan(marks: dict[bytes, _State]) -> _State:
     """Remember just the suffix that could still grow into a mark."""
     prefixes = {key[:i] for key in marks for i in range(len(key))}
@@ -137,8 +145,25 @@ def _raw(close: str, followers: tuple[str, ...], end: _State) -> _State:
             return edges
         return _State(build)
 
-    value = _scan({close.encode(): _space(check(b""))})
+    value = _scan({close.encode(): _trim(check(b""))})
     return value
+
+
+def _typed(schema: dict, close: str, followers: tuple[str, ...], tail: _State) -> _State:
+    # A tag inside a nested JSON string can still end the XML parameter.
+    finish = _lit(close, tail)
+    start = _value(schema, _trim(finish), "xml")
+    if speech._schema_types(schema) <= {"boolean", "integer", "number", "null"}:
+        return _trim(start)
+    leaving = finish.edges[ord("<")]
+
+    @cache
+    def guard(node: _State, raw: _State) -> _State:
+        if node is leaving:
+            return node
+        return _State(lambda: {c: guard(dest, raw.edges[c]) for c, dest in node.edges.items() if c in raw.edges})
+
+    return _trim(guard(start, _raw(close, followers, _State(dict))))
 
 
 class _Index:
@@ -325,8 +350,8 @@ def _field(options: dict[str, _State], extra: _State | None, stop: str, *, trim:
                     last = _lit(stop, dest)
                     edges.update(last.edges)
                     if trim:
-                        trailing = _State(lambda: (base.edges if base else {}) | last.edges | dict.fromkeys(_SPACE, trailing))
-                        edges.update(dict.fromkeys(_SPACE, trailing))
+                        trailing = _trim(_State(lambda: (base.edges if base else {}) | last.edges))
+                        edges.update(trailing.edges)
             for c, group in groups.items():
                 edges[c] = match(group)
             return edges
@@ -339,7 +364,7 @@ def _field(options: dict[str, _State], extra: _State | None, stop: str, *, trim:
         else:
             base = _scan({stop.encode(): extra})
     node = match({k.encode(): v for k, v in options.items()})
-    return _space(node) if trim else node
+    return _trim(node) if trim else node
 
 
 def _number(end: _State, integer: bool) -> _State:
@@ -468,19 +493,20 @@ def _xml(spec: speech._XmlSpec, tools: dict[str, dict], end: _State) -> _State:
         if not spec.attr_tags:
             return _field(names, extra, spec.key_end)
         if spec.unescape:
-            names = {html.escape(k): v for k, v in names.items()}
+            names = {word: v for k, v in names.items()
+                     for word in (html.escape(k), html.escape(k).replace("&#x27;", "&#39;"))}
 
-        quoted = {k: _space(_lit(">", v)) for k, v in names.items()}
+        quoted = {k: _trim(_lit(">", v)) for k, v in names.items()}
         if spec.str_attr and props:
             for key, dest in names.items():
                 kinds = speech._schema_types(props[key])
                 flag = "true" if "string" in kinds and kinds <= {"string", "null"} else "false"
                 marked = _lit(f'string="{flag}"', quoted[key])
-                quoted[key] = _space(_either(_lit(">", dest), marked))
-        other = _space(_lit(">", extra)) if extra else None
+                quoted[key] = _trim(_either(_lit(">", dest), marked))
+        other = _trim(_lit(">", extra)) if extra else None
         bare = _field(names, extra, ">", forbidden=_SPACE)
         value = _overrides(bare, [(q.encode(), _field(quoted, other, q, forbidden=b">")) for q in ("'", '"')])
-        return _space(_lit("name", _space(_lit("=", _space(value)))))
+        return _trim(_lit("name", _trim(_lit("=", _trim(value)))))
 
     def body(schema: dict) -> _State:
         props, extra = _fields(schema)
@@ -503,8 +529,8 @@ def _xml(spec: speech._XmlSpec, tools: dict[str, dict], end: _State) -> _State:
                         else:
                             val = _raw(spec.param_end, followers, tail)
                     else:
-                        val = _space(_value(param, _space(_lit(spec.param_end, tail)), "xml"))
-                    return _space(_lit(spec.val_open, val)) if spec.val_open else val
+                        val = _typed(param, spec.param_end, followers, tail)
+                    return _trim(_lit(spec.val_open, val)) if spec.val_open else val
 
                 choices: list[_State] = []
                 if props or extra is not None:
@@ -513,17 +539,17 @@ def _xml(spec: speech._XmlSpec, tools: dict[str, dict], end: _State) -> _State:
                     choices.extend(_lit(s, head) for s in spec.param_open)
                 if not missing:
                     choices.append(_lit(spec.invoke_end, end if spec.val_open else again))
-                return _space(_either(*choices)).edges
+                return _trim(_either(*choices)).edges
             return _State(build)
         return params(frozenset(schema.get("required", ())))
 
     names = {name: body(schema) for name, schema in tools.items()}
     if spec.val_open:
-        return _space(_either(*(_lit(name, dest) for name, dest in names.items())))
+        return _trim(_either(*(_lit(name, dest) for name, dest in names.items())))
     head = tag(names)
     invoke = _either(*(_lit(s, head) for s in spec.invoke_open))
-    again = _space(_either(invoke, _lit(spec.block_end, end)))
-    return _space(invoke)
+    again = _trim(_either(invoke, _lit(spec.block_end, end)))
+    return _trim(invoke)
 
 
 _XML = {"muse": speech._MUSE_SPEC, "qwen": speech._QWEN_SPEC, "glm": speech._GLM_SPEC,
