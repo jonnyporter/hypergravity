@@ -3,6 +3,8 @@ import SwiftUI
 /// What becomes of the changes: commit them, push them, ask others to look at them.
 struct CommitScreen: View {
     @ObservedObject var chat: ChatModel
+    /// Someone wants a pull request, so whatever is missing for it comes first.
+    private let isForRequest: Bool
     @ObservedObject private var git: GitWork
 
     @EnvironmentObject private var navigator: Navigator
@@ -17,8 +19,9 @@ struct CommitScreen: View {
     @State private var words = ""
     @State private var isDraft = false
 
-    init(chat: ChatModel) {
+    init(chat: ChatModel, isForRequest: Bool = false) {
         self.chat = chat
+        self.isForRequest = isForRequest
         git = chat.git
     }
 
@@ -52,11 +55,16 @@ struct CommitScreen: View {
         }
     }
 
-    private enum Next { case commit, push, pullRequest, bringBack, nothing }
+    private enum Next { case branch, commit, push, pullRequest, bringBack, nothing }
 
     private var hasChanges: Bool { files?.isEmpty != true }
 
+    private func need(_ state: GitState) -> GitState.RequestNeed? {
+        isForRequest && files != nil ? state.requestNeed(hasChanges: hasChanges) : nil
+    }
+
     private func next(_ state: GitState) -> Next {
+        if case .branch = need(state) { return .branch }
         if hasChanges { return .commit }
         if state.canOpenPullRequest, state.pullRequest == nil, state.aheadOfMain > 0 { return .pullRequest }
         if state.unpushedWords != nil { return .push }
@@ -74,6 +82,8 @@ struct CommitScreen: View {
         .padding(.bottom, 20)
 
         switch next(state) {
+        case .branch:
+            WordField(label: "Name of the new branch", text: $branch)
         case .commit:
             if let files { CommittedFiles(files: files).padding(.bottom, 20) }
             WordField(label: "What has changed", text: $git.message, lines: 2...8)
@@ -107,7 +117,7 @@ struct CommitScreen: View {
     @ViewBuilder
     private func otherWays(_ state: GitState) -> some View {
         let step = next(state)
-        let branch = step == .commit || step == .bringBack ? nil : state.bringsBackInto
+        let branch = [.branch, .commit, .bringBack].contains(step) ? nil : state.bringsBackInto
         let pushes = step == .pullRequest && state.unpushedWords != nil
         if branch != nil || pushes {
             VStack(alignment: .leading, spacing: 8) {
@@ -157,6 +167,10 @@ struct CommitScreen: View {
     @ViewBuilder
     private func button(_ state: GitState) -> some View {
         switch next(state) {
+        case .branch:
+            Button(git.step == .branch ? "Making it" : "Make the branch") { Task { await git.makeBranch(branch) } }
+                .buttonStyle(.pill())
+                .disabled(branch.isEmpty || git.isBusy)
         case .commit:
             let push = pushes && state.remote != nil
             Button(git.step == .commit ? "Committing" : push ? "Commit and push" : "Commit") {
@@ -188,6 +202,7 @@ struct CommitScreen: View {
 
     private func title(_ state: GitState) -> String {
         switch next(state) {
+        case .branch: return "Open a pull request"
         case .commit: return files.map { "Commit \(CountWords.files($0.count))" } ?? "Commit the changes"
         case .push: return "Push the commits"
         case .pullRequest: return "Open a pull request"
@@ -200,12 +215,13 @@ struct CommitScreen: View {
         let place = GitWork.place(state) + "."
         let rest: String?
         switch next(state) {
+        case .branch: rest = nil
         case .commit: rest = files == nil ? nil : "Every change in this folder goes in."
         case .push, .pullRequest: rest = state.unpushedWords
         case .bringBack: rest = "What was committed goes into the folder this copy was made from."
         case .nothing: rest = nil
         }
-        return [git.news, place, rest].compactMap { $0 }.joined(separator: " ")
+        return [git.news, need(state)?.words ?? place, rest].compactMap { $0 }.joined(separator: " ")
     }
 
     private func look() async {

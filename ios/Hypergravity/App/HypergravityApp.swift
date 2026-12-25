@@ -77,7 +77,6 @@ struct RouteScreen: View {
         case .colors: ColorsScreen()
         case .tip: TipScreen()
         case let .newSession(draft): NewSessionScreen(draft: draft)
-        case let .moreChoices(draft): MoreChoicesScreen(draft: draft)
         case let .folder(draft):
             FolderScreen(start: draft.folder) { folder in
                 draft.folder = folder
@@ -90,10 +89,10 @@ struct RouteScreen: View {
         case let .chatQuestion(chat, questionID): QuestionScreen(chat: chat, questionID: questionID)
         case let .chatChanges(chat): ChangesScreen(chat: chat)
         case let .chatFile(chat, path): FileScreen(chat: chat, path: path)
-        case let .chatChoices(chat): ChatChoicesScreen(chat: chat)
+        case let .chatWork(chat, place): WorkScreen(chat: chat, place: place)
         case let .chatModels(chat): ChatModelsScreen(chat: chat)
         case let .chatLoading(chat): ChatLoadingScreen(chat: chat)
-        case let .chatCommit(chat): CommitScreen(chat: chat)
+        case let .chatCommit(chat, forRequest): CommitScreen(chat: chat, isForRequest: forRequest)
         case let .chatRestore(chat): RestoreScreen(chat: chat)
         case let .chatFolder(chat):
             FolderScreen(start: chat.session.workspacePath) { folder in

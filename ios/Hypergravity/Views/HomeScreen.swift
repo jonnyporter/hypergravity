@@ -114,59 +114,34 @@ private struct BusyHome: View {
     @EnvironmentObject private var navigator: Navigator
     @State private var problems: [String: String] = [:]
     @State private var toDelete: SessionSummary?
-
-    private struct Groups {
-        var waiting: [SessionSummary] = []
-        var working: [SessionSummary] = []
-        var earlier: [SessionSummary] = []
-
-        init(_ sessions: [SessionSummary]) {
-            for session in sessions {
-                if session.isWaiting { waiting.append(session) }
-                else if session.isActive { working.append(session) }
-                else { earlier.append(session) }
-            }
-            // The one that has waited longest comes first, and stays there.
-            waiting.sort { $0.updatedAt < $1.updatedAt }
-            working.sort { ($0.activeStartedAt ?? "") > ($1.activeStartedAt ?? "") }
-            earlier.sort { $0.updatedAt > $1.updatedAt }
-        }
-    }
+    /// Of what is done, only the newest few are shown at first.
+    @State private var showsAllDone = false
 
     var body: some View {
-        let groups = Groups(appState.sessions)
+        let groups = SessionGroups(appState.sessions).groups
         List {
             Group {
                 MacHero(isCovered: isCovered)
-                    .padding(.top, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
 
-                if !groups.waiting.isEmpty {
-                    SectionLabel("Waiting for you").padding(.top, 14).padding(.bottom, 10)
-                    ForEach(Array(groups.waiting.enumerated()), id: \.element.id) { index, session in
-                        waitingCard(session, place: index)
-                            .padding(.bottom, index + 1 < groups.waiting.count ? 10 : 0)
+                ForEach(groups) { group in
+                    SectionLabel(group.title)
+                        .padding(.top, group.id == groups.first?.id ? 14 : 22)
+                        .padding(.bottom, 8)
+                    ForEach(Array((showsAllDone ? group.sessions : group.few()).enumerated()), id: \.element.id) { place, session in
+                        row(session, place: place, isFirst: group.id == groups.first?.id && place == 0)
                             .deletable { toDelete = session }
                     }
-                }
-                if !groups.working.isEmpty {
-                    SectionLabel("Working")
-                        .padding(.top, groups.waiting.isEmpty ? 14 : 26)
-                        .padding(.bottom, 10)
-                    ForEach(groups.working) { session in
-                        SessionRow(session: session, kind: .working) { open(session) }
-                            .deletable { toDelete = session }
-                    }
-                }
-                if !groups.earlier.isEmpty {
-                    SectionLabel("Earlier").padding(.top, 14).padding(.bottom, 10)
-                    ForEach(groups.earlier) { session in
-                        SessionRow(session: session, kind: .done) { open(session) }
-                            .deletable { toDelete = session }
+                    if group.hidesSome {
+                        Button(showsAllDone ? Copy.List.fewer : Copy.List.all(group.sessions.count)) { showsAllDone.toggle() }
+                            .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+                            .padding(.leading, SessionRow.indent)
                     }
                 }
             }
             .frame(maxWidth: ScreenWidth.column - 2 * Space.side)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .listRowInsets(EdgeInsets(top: 0, leading: Space.side, bottom: 0, trailing: Space.side))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
@@ -191,47 +166,30 @@ private struct BusyHome: View {
         }
     }
 
-    @ViewBuilder
-    private func waitingCard(_ session: SessionSummary, place: Int) -> some View {
-        let need = appState.needs[session.id]
-        VStack(alignment: .leading, spacing: 8) {
-            WaitingCard(
-                title: session.title,
-                need: cardNeed(need),
-                isSending: need?.approval.map { appState.submittingApprovalIDs.contains($0.id) } ?? false,
-                place: place,
-                onLook: { look(at: session, need) },
-                onApprove: { approval in
-                    Task { problems[session.id] = await appState.decide(approval, .approve) }
-                }
-            )
-            if let problem = problems[session.id] { ProblemText(problem) }
-        }
+    private func row(_ session: SessionSummary, place: Int, isFirst: Bool) -> some View {
+        let need = session.isWaiting ? appState.needs[session.id] : nil
+        return SessionRow(
+            session: session, need: need, place: place, isFirst: isFirst,
+            isSending: need?.approval.map { appState.submittingApprovalIDs.contains($0.id) } ?? false,
+            problem: problems[session.id],
+            onOpen: { open(session, need) },
+            onDecide: { approval, decision in
+                Task { problems[session.id] = await appState.decide(approval, decision) }
+            }
+        )
     }
 
-    private func cardNeed(_ need: SessionNeed?) -> WaitingCard.Need {
-        switch need {
-        case let .approval(approval): return .approval(approval)
-        case let .question(question): return .question(question)
-        case nil: return .unknown
+    /// What waits for an answer opens at once, everything else opens its conversation.
+    private func open(_ session: SessionSummary, _ need: SessionNeed?) {
+        if case let .approval(approval) = need {
+            return navigator.open(.approval(sessionID: session.id, approval: approval))
         }
-    }
-
-    private func look(at session: SessionSummary, _ need: SessionNeed?) {
-        switch need {
-        case let .approval(approval):
-            navigator.open(.approval(sessionID: session.id, approval: approval))
-        case let .question(question):
-            guard let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else { return }
-            navigator.path += [.chat(chat), .chatQuestion(chat, questionID: question.id)]
-        case nil:
-            open(session)
-        }
-    }
-
-    private func open(_ session: SessionSummary) {
         guard let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else { return }
-        navigator.open(.chat(chat))
+        if case let .question(question) = need {
+            navigator.path += [.chat(chat), .chatQuestion(chat, questionID: question.id)]
+        } else {
+            navigator.open(.chat(chat))
+        }
     }
 }
 
@@ -246,24 +204,6 @@ private extension View {
 }
 
 extension SessionSummary {
-    var isWaiting: Bool {
-        hasPendingApproval || hasPendingQuestion || activeState == .waitingApproval || activeState == .waitingAnswer
-    }
-
-    /// What it does now, from its plan where it has one.
-    var workNote: String {
-        if let step = planSteps.first(where: { $0.status == .inProgress }) { return step.title }
-        let focus = currentFocus?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !focus.isEmpty { return focus }
-        switch activeState {
-        case .loadingModel: return "Loading the model"
-        case .thinking: return "Thinking"
-        case .streaming: return "Writing"
-        case .runningTool: return "At work in \(workspaceName)"
-        case .idle, .waitingApproval, .waitingAnswer: return workspaceName
-        }
-    }
-
     /// How it ended. `nil` while it works or waits, and before the first message.
     var ending: RunEnding? {
         if case let .ended(ending) = RunState(session: self) { return ending }
@@ -285,35 +225,114 @@ extension SessionSummary {
     }
 }
 
+/// One session: how it stands, its name and why it stands there. What it asks can be answered
+/// right here where all of it fits.
 private struct SessionRow: View {
     let session: SessionSummary
-    let kind: StatusMark.Kind
-    let action: () -> Void
+    var need: SessionNeed?
+    /// Changes when the row moves, so that a tap on its way is not taken.
+    var place = 0
+    /// The first one that needs someone has the one filled button of the screen.
+    var isFirst = false
+    var isSending = false
+    var problem: String?
+    let onOpen: () -> Void
+    let onDecide: (ApprovalRequest, ApprovalDecision) -> Void
+
+    @State private var armed: String?
+
+    /// Where the words begin behind the mark.
+    static let indent: CGFloat = 28
+
+    private var key: String { "\(need?.id ?? "") \(place)" }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                StatusMark(kind: kind == .done && session.ending?.offersToGoOn == true ? .unfinished : kind)
-                RowText(title: session.title, note: kind == .working ? session.workNote : session.doneNote, isStrong: true)
-                if kind == .working, let start = session.activeStartedAt.flatMap(TimestampFormatter.parse) {
-                    RunningClock(since: start)
-                } else {
-                    Text(TimestampFormatter.short(session.updatedAt))
-                        .type(.monoSmall)
-                        .foregroundStyle(HG.dim)
+        let line = SessionLine(session, approval: need?.approval, question: need?.question)
+        let short = need?.approval.flatMap { ApprovalText($0).canApproveFromCard($0) ? $0 : nil }
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onOpen) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    StatusMark(kind: session.mark, size: 14)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(session.title)
+                                .type(.rowStrong)
+                                .foregroundStyle(HG.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            time
+                        }
+                        SessionReason(line: line, code: .monoSmall)
+                            .type(.label)
+                            .lineLimit(short == nil ? 2 : nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                        // Whatever can be allowed here is shown whole.
+                        if let command = short.flatMap({ ApprovalText($0).command(besides: line.reason) }) {
+                            Text(verbatim: command)
+                                .type(.monoSmall)
+                                .foregroundStyle(HG.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
                 }
+                .padding(.vertical, 10)
+                .frame(minHeight: 58)
             }
-            .padding(.vertical, 8)
-            .frame(minHeight: 66)
-            .overlay(alignment: .top) { Rule() }
+            .buttonStyle(.row)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(session.title), \(session.mark.spoken)")
+            .accessibilityValue(line.plain)
+            .accessibilityAddTraits(.isButton)
+            if need != nil {
+                HStack(spacing: 18) { answers(short) }
+                    .disabled(isSending)
+                    .padding(.leading, Self.indent)
+                    .padding(.top, 2)
+                    .padding(.bottom, 12)
+            }
+            if let problem { ProblemText(problem).padding(.leading, Self.indent).padding(.bottom, 12) }
         }
-        .buttonStyle(.row)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        .overlay(alignment: .top) { Rule() }
+        .task(id: key) {
+            armed = nil
+            try? await Task.sleep(for: ApprovalGuard.delay)
+            if !Task.isCancelled { armed = key }
+        }
+    }
+
+    /// - Parameter short: an approval of which nothing is left unseen here.
+    @ViewBuilder
+    private func answers(_ short: ApprovalRequest?) -> some View {
+        if let short {
+            // Only what was said about this very approval counts.
+            let known = session.work.flatMap { $0.asks == nil || $0.asks?.id == short.id ? $0 : nil }
+            Button(known?.offers(.allow)?.title ?? Copy.Row.allow) { if armed == key { onDecide(short, .approve) } }
+                .mainButton(isFilled: isFirst, size: .small)
+            Button(known?.offers(.refuse)?.title ?? Copy.Row.refuse) { if armed == key { onDecide(short, .reject) } }
+                .plainButton(isStrong: true)
+        } else {
+            Button(need?.question == nil ? Copy.Row.look : session.work?.offers(.answer)?.title ?? Copy.Row.answer, action: onOpen)
+                .mainButton(isFilled: isFirst, size: .small)
+        }
+    }
+
+    /// Nothing runs while it waits for an answer.
+    @ViewBuilder
+    private var time: some View {
+        if session.isWaiting {
+            EmptyView()
+        } else if session.isActive, let start = session.activeStartedAt.flatMap(TimestampFormatter.parse) {
+            RunningClock(since: start)
+        } else {
+            Text(TimestampFormatter.short(session.updatedAt))
+                .type(.monoSmall)
+                .foregroundStyle(HG.dim)
+        }
     }
 }
 
-/// The Mac at a glance: the loaded model in words, its memory as a ring.
+/// The Mac at a glance: its memory as a ring, its model and what is free in words.
 private struct MacHero: View {
     let isCovered: Bool
 
@@ -323,36 +342,39 @@ private struct MacHero: View {
 
     var body: some View {
         let words = MacSentence(appState)
-        let hole = MemoryHole(
-            share: MemoryShare(status: appState.serverStatus, models: appState.models),
-            state: state,
-            size: 136,
-            touch: .turn,
-            isCovered: isCovered,
-            onTap: { navigator.open(.mac) }
-        )
-        let text = Button { navigator.open(.mac) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(words.title).type(.name).foregroundStyle(HG.ink)
-                Text(words.note).type(.small).foregroundStyle(HG.muted)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 16))
+        layout {
+            MemoryHole(
+                share: MemoryShare(status: appState.serverStatus, models: appState.models),
+                state: state,
+                size: 88,
+                touch: .turn,
+                isCovered: isCovered,
+                onTap: { navigator.open(.mac) }
+            )
+            Button { navigator.open(.mac) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Copy.List.yourMac(MacWords.kind(appState.connectionConfig?.macName ?? "")))
+                        .type(.name)
+                        .foregroundStyle(HG.ink)
+                    Group {
+                        Text(words.model)
+                        if !words.memory.isEmpty { Text(words.memory) }
+                    }
+                    .type(.label)
+                    .foregroundStyle(HG.muted)
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 44)
             }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: 44)
-        }
-        .buttonStyle(.row)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Opens your Mac and its models")
-
-        if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 12) { hole; text }
-        } else {
-            HStack(spacing: 10) {
-                text
-                hole.padding(.trailing, -6)
-            }
-            .frame(minHeight: 148)
+            .buttonStyle(.row)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens your Mac and its models")
         }
     }
 
@@ -367,37 +389,34 @@ private struct MacHero: View {
     }
 }
 
-/// The Mac's state in a title and a sentence.
+/// What the Mac is ready for: the model in one line, its memory in the other.
 struct MacSentence {
-    let title: String
-    let note: String
+    let model: String
+    let memory: String
 
     @MainActor
     init(_ appState: AppState) {
-        let mac = MacWords.kind(appState.connectionConfig?.macName ?? "")
         guard let status = appState.serverStatus else {
-            title = "Your \(mac)"
-            note = "Looking for it."
+            (model, memory) = ("Looking for it.", "")
             return
         }
         let free = status.hasMemoryTelemetry
             ? "\(MemoryWords.number(status.memoryAvailableGB)) of \(MemoryWords.gigabytes(status.memoryTotalGB)) memory free."
             : ""
         if let load = appState.load, load.phase == .running {
-            title = "Loading \(appState.displayName(for: load.modelID))"
-            note = "On your \(mac). This can take a minute."
+            model = "Loading \(appState.displayName(for: load.modelID))"
+            memory = "This can take a minute."
         } else if !status.lmStudioOnline {
-            title = "LM Studio is not open"
-            note = "Open it on your \(mac) to use its models."
+            model = "LM Studio is not open"
+            memory = Copy.List.opensLMStudio
         } else if let name = appState.loadedModelDisplayName {
-            title = name
+            model = name
             let share = MemoryShare(status: status, models: appState.models)
-            note = share?.isModelMostlyOnDisk == true
-                ? "Loaded on your \(mac), but mostly moved to the disk while nobody used it. The first answer takes longer."
-                : "Loaded on your \(mac). \(free)".trimmingCharacters(in: .whitespaces)
+            // In a line this short only the fact. The page says how much and why.
+            memory = share?.isModelMostlyOnDisk == true ? "Loaded, mostly on the disk now." : free.isEmpty ? "Loaded." : free
         } else {
-            title = "No model loaded"
-            note = "Your \(mac) loads one when you start. \(free)".trimmingCharacters(in: .whitespaces)
+            model = "No model loaded"
+            memory = free.isEmpty ? Copy.List.loadsOne : free
         }
     }
 }

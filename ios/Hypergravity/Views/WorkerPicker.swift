@@ -6,8 +6,8 @@ struct WorkerPicker: View {
     let worker: Worker?
     /// While it works, only a model of the same agent can take over.
     var isWorking = false
-    /// Above the models of the Mac, where they need it.
-    var context: Binding<ContextLengthOption>?
+    @Binding var effort: ReasoningEffort
+    @Binding var context: ContextLengthOption
     let onChooseLocal: (ModelInfo) -> Void
     let onChooseAgent: (Worker) -> Void
 
@@ -17,6 +17,7 @@ struct WorkerPicker: View {
 
     var body: some View {
         let place = shown ?? worker?.agentID ?? Worker.local
+        let agent = appState.agents.first { $0.id == place }
         let isBlocked = isWorking && place != worker?.agentID
         VStack(alignment: .leading, spacing: 0) {
             if !appState.agents.isEmpty {
@@ -36,16 +37,28 @@ struct WorkerPicker: View {
                     .padding(.bottom, 14)
             }
             Group {
-                if let agent = appState.agents.first(where: { $0.id == place }) {
+                if agent?.problem == nil, takesEffort(in: place) {
+                    SectionLabel("How long it thinks").padding(.bottom, 6)
+                    SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
+                        .padding(.bottom, 14)
+                }
+                if let agent {
                     AgentModelList(agent: agent, worker: worker, onChoose: onChooseAgent)
                 } else {
-                    if let context { ContextPicker(context: context).padding(.bottom, 14) }
+                    // The other agents look after their own memory.
+                    ContextPicker(context: $context).padding(.bottom, 14)
                     ModelList(selectedID: worker?.isLocal == true ? worker?.modelID : nil, onChoose: onChooseLocal) { _ in EmptyView() }
                 }
             }
             .disabled(isBlocked)
             .opacity(isBlocked ? 0.5 : 1)
         }
+    }
+
+    /// Some models do not let anyone choose.
+    private func takesEffort(in place: String) -> Bool {
+        guard let worker, worker.agentID == place else { return true }
+        return worker.takesEffort(agents: appState.agents)
     }
 }
 

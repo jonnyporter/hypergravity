@@ -10,7 +10,6 @@ enum Route: Hashable {
     case colors
     case tip
     case newSession(NewSessionDraft)
-    case moreChoices(NewSessionDraft)
     case folder(NewSessionDraft)
     case modelForNew(NewSessionDraft)
     /// An approval looked at from the home screen, without opening its session.
@@ -19,24 +18,31 @@ enum Route: Hashable {
     case chatApproval(ChatModel, approvalID: String)
     case chatQuestion(ChatModel, questionID: String)
     case chatChanges(ChatModel)
+    /// The checks, a clash or the main branch, as far as they are about this session.
+    case chatWork(ChatModel, WorkPlace)
     case chatFile(ChatModel, path: String)
-    case chatChoices(ChatModel)
     case chatModels(ChatModel)
     case chatLoading(ChatModel)
     case chatFolder(ChatModel)
-    case chatCommit(ChatModel)
+    /// Commit and push, or a pull request with what it still needs before.
+    case chatCommit(ChatModel, forRequest: Bool = false)
     case chatRestore(ChatModel)
 
     /// The open conversation this screen belongs to.
     var chat: ChatModel? {
         switch self {
         case let .chat(chat), let .chatApproval(chat, _), let .chatQuestion(chat, _), let .chatChanges(chat),
-             let .chatFile(chat, _), let .chatChoices(chat), let .chatModels(chat), let .chatLoading(chat),
-             let .chatFolder(chat), let .chatCommit(chat), let .chatRestore(chat):
+             let .chatWork(chat, _), let .chatFile(chat, _), let .chatModels(chat), let .chatLoading(chat),
+             let .chatFolder(chat), let .chatCommit(chat, _), let .chatRestore(chat):
             return chat
         default:
             return nil
         }
+    }
+
+    /// Where a fact about the work of a session leads.
+    static func page(_ place: WorkPlace, of chat: ChatModel) -> Route {
+        place == .changes ? .chatChanges(chat) : .chatWork(chat, place)
     }
 }
 
@@ -70,6 +76,22 @@ final class Navigator: ObservableObject {
     func back(to isTarget: (Route) -> Bool) {
         guard let index = path.lastIndex(where: isTarget) else { return }
         path = Array(path[...index])
+    }
+
+    /// Carries out a step of a session, or leads to where someone has to look first.
+    func take(_ step: Work.Step, in chat: ChatModel) {
+        switch WorkSteps.place(of: step, in: chat.work) {
+        case .answer:
+            if let question = chat.socket.pendingQuestions.first { open(.chatQuestion(chat, questionID: question.id)) }
+        case let .work(place): open(.page(place, of: chat))
+        case .goBack: open(.chatRestore(chat))
+        case .pullRequest: open(.chatCommit(chat, forRequest: true))
+        case let .web(url): UIApplication.shared.open(url)
+        case nil:
+            chat.run(step)
+            // What it does now is told there.
+            if path.last != .chat(chat), step.action?.startsWriting == true { back(to: { $0 == .chat(chat) }) }
+        }
     }
 
     /// A conversation stays connected while any of its screens is open, and no longer.
