@@ -277,7 +277,7 @@ def helper_along(size: float) -> str:
 # Somebody asked for the helper of a model that has one: it is here, or a part of the model itself.
 HELPER_THERE = "This model already has a helper model"
 # We know of none that fits this model.
-HELPER_NONE = "No helper model exists for this model"
+HELPER_NONE = "No helper model found for this model"
 
 
 # --- Getting models ----------------------------------------------------------------------------
