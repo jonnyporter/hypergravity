@@ -25,28 +25,39 @@ _UNITS = {"read": "tokens/s read", "per_second": "tokens/s written", "first": "s
 
 def _value(turn: dict[str, Any], what: str) -> float:
     if what == "read":
-        return (turn["prompt"] - (turn["kept"] or 0)) / turn["first"]
+        # Nothing of these texts was known before.
+        return float(turn["prompt"] / turn["first"])
     return float(turn[what])
 
 
-def _middle(numbers: dict[str, Any], test: str, what: str) -> tuple[float, int]:
-    turns = [turn for turn in numbers["tests"].get(test, []) if not turn.get("broken")]
-    return (median(_value(turn, what) for turn in turns), len(turns)) if turns else (0.0, 0)
+def _middle(numbers: dict[str, Any], test: str, what: str) -> tuple[float, int, int]:
+    """The median, the clock of the graphics cores then, and how many turns there are."""
+    turns = numbers["tests"].get(test, [])
+    if not turns:
+        return 0.0, 0, 0
+    clocks = [turn["gpu"]["mhz"] for turn in turns if turn.get("gpu", {}).get("mhz")]
+    return median(_value(turn, what) for turn in turns), round(median(clocks)) if clocks else 0, len(turns)
 
 
 def table(theirs: dict[str, Any], ours: dict[str, Any]) -> str:
     names = [numbers["engine"]["name"] for numbers in (theirs, ours)]
-    lines = [f"| Test | What | {names[0]} | {names[1]} | Better by | Turns |", "|---|---|---:|---:|---:|---:|"]
+    lines = [
+        f"| Test | What | {names[0]} | {names[1]} | Better by | Clock in MHz | Turns |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
     for test, what in _COUNTS.items():
-        (one, turns), (other, more) = (_middle(numbers, test, what) for numbers in (theirs, ours))
+        (one, slow, turns), (other, fast, more) = (_middle(numbers, test, what) for numbers in (theirs, ours))
         if not turns and not more:
             continue
         ratio = (other / one if what in ("read", "per_second") else one / other) if one and other else 0
         cells = [f"{value:.1f}" if value else "" for value in (one, other)]
-        lines.append(f"| {test} | {_UNITS[what]} | {cells[0]} | {cells[1]} | {f'{ratio:.2f}x' if ratio else ''} | {turns}, {more} |")
+        lines.append(
+            f"| {test} | {_UNITS[what]} | {cells[0]} | {cells[1]} | {f'{ratio:.2f}x' if ratio else ''} "
+            f"| {slow or '?'}, {fast or '?'} | {turns}, {more} |"
+        )
     for what, name in (("loaded_gb", "Memory when loaded"), ("most_gb", "Memory at most"), ("swapped_out_gb", "Written to swap")):
         one, other = (numbers.get("memory", {}).get(what) for numbers in (theirs, ours))
-        lines.append(f"| {name} | GB | {one if one is not None else ''} | {other if other is not None else ''} | | |")
+        lines.append(f"| {name} | GB | {one if one is not None else ''} | {other if other is not None else ''} | | | |")
     return "\n".join(lines)
 
 

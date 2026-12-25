@@ -1,0 +1,43 @@
+# Bench: engines for MLX models side by side
+
+The same tests for LM Studio and for our own engine, with the same model files, the same messages and tools, and temperature 0. All texts are public: they come from Python's own standard library, so everybody who has the same Python measures the same thing. `texts.py` says which one it was.
+
+## How to run it
+
+It needs a Mac with Apple silicon, Python 3.13 with the helper's packages (`server/.venv`), and a folder with an MLX model.
+
+```sh
+cd server
+.venv/bin/python -B ../bench/run.py --engine lmstudio --model "<folder of the model>" --out ../lmstudio.json
+.venv/bin/python -B ../bench/run.py --engine ours --model "<folder of the model>" --out ../ours.json \
+    --option packages=<folder with mlx> --option helper=<folder of the helper model>
+.venv/bin/python -B ../bench/table.py ../lmstudio.json ../ours.json
+```
+
+- `--tests read,write` runs only some of them, `--first 1 --turns 1` only the second turn. A file that is there already is added to, so a long comparison can be done in pieces.
+- `--option alone` turns guessing ahead off in our engine.
+- `--show` also prints what the model wrote.
+- LM Studio has to be installed. The bench loads the model there under a name of its own, with the settings that are set there, and unloads it at the end. It changes no setting.
+- It ends with 75 when somebody else uses LM Studio, or when less than 60 % of the memory is free.
+
+## What it measures
+
+| Test | What happens |
+|---|---|
+| A read 8K, 30K | A new conversation with that much code. Time to the first word. |
+| B write after 2K, 16K | A new module of 400 tokens, with that much code before it. |
+| C give back a file | A file of about 250 lines, with one name changed. Also checked: how many of the lines are right. |
+| D the same as a call | The same, but as the argument of `write_file`, after it read the file with `read_file`. |
+| E next step after 30K | The result of a tool with 1,500 tokens, when 30,000 are known already. |
+| F after a pause, 30K | The model was unloaded meanwhile. From the question to the first word, with loading. |
+| G new session | Instructions and tools of 6,000 tokens that a session before had too, also after a pause. |
+| H a whole run | An agent with 12 steps. What its tools give back is fixed, so both do the same work. |
+
+Every conversation begins with a line of its own, so nothing can be known from an earlier test unless the test is about that.
+
+## What to look out for
+
+- **Heat.** After about two minutes of full work macOS lowers the clock of the graphics cores, here from 1,430 to about 1,000 MHz, and everything takes longer. Every result has the clock it was measured at (`gpu.mhz`) and the heat before and after (`heat`, 0 is cool). Let the Mac rest until it is cool, take turns between the engines, and compare results with a similar clock.
+- **Other work.** Close what uses the processor or the graphics chip. `gpu.busy` tells how much of the time the graphics chip was working.
+- **Three turns.** The texts differ from turn to turn. The table takes the median.
+- **First words.** For models that think, the first word is the first one of the thoughts.
