@@ -21,6 +21,9 @@ ToolCallStatus = Literal[
 ]
 ApprovalDecision = Literal["approve", "reject", "approve_session"]
 MessageRole = Literal["user", "assistant", "tool", "steer"]
+RunOutcome = Literal[
+    "completed", "empty", "cut_off", "stopped", "error", "turn_limit", "interrupted"
+]
 
 
 class ModelInfo(BaseModel):
@@ -100,6 +103,20 @@ NEW_SESSION_TITLE = "New session"
 UNNAMED_TITLES = (NEW_SESSION_TITLE, "New Chat")
 
 
+class LastRun(BaseModel):
+    """How the work on the last message ended, so that no screen has to guess.
+
+    completed: it said it was done. empty: it stopped without a word. cut_off: its answer reached
+    the length limit. stopped: a person stopped it. error: something failed, `detail` says what.
+    turn_limit: it used all its steps. interrupted: the helper ended while it worked.
+    """
+
+    outcome: RunOutcome
+    detail: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+
+
 class SessionSummary(BaseModel):
     id: str
     title: str
@@ -120,6 +137,8 @@ class SessionSummary(BaseModel):
     is_active: bool = False
     active_state: str = "idle"
     active_started_at: str | None = None
+    # `None` for a session from an older helper, or one that has not worked yet.
+    last_run: LastRun | None = None
 
 
 class SessionDetail(BaseModel):

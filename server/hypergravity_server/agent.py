@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from fastapi import WebSocket
 
@@ -22,6 +22,7 @@ from .models import (
     PlanStep,
     PlanStepStatus,
     QueuedSteer,
+    RunOutcome,
     SessionSummary,
     ToolCallItem,
     UserQuestion,
@@ -39,6 +40,12 @@ from .tools import (
 
 MAX_TOOL_TURNS = 25
 MAX_STEER_EXTENSION_TURNS = 2
+# How often in a row it is asked to go on after a reply with nothing in it.
+MAX_EMPTY_REPLIES = 2
+EMPTY_REPLY_NUDGE = (
+    "[Hypergravity]: Your last reply was empty, so nothing happened. If the work is not done, "
+    "go on with the next step now. If it is done, say in a few words what you did."
+)
 SUBSCRIBER_QUEUE_MAXSIZE = 256
 SUBSCRIBER_SEND_TIMEOUT_SECONDS = 5.0
 
@@ -91,6 +98,13 @@ MODE_INSTRUCTIONS: dict[str, str] = {
         "Use update_plan and update_focus to keep the user informed, and ask_user only when blocked on an ambiguous requirement."
     ),
 }
+
+
+class StepResult(NamedTuple):
+    """What one answer of the model asked for, and why it stopped writing."""
+
+    tool_calls: list[AccumulatedToolCall]
+    finish_reason: str | None
 
 
 @dataclass
@@ -450,7 +464,8 @@ class AgentRunner:
         return rt
 
     async def reconcile_startup(self) -> tuple[int, int]:
-        """Mark stale pending approvals/questions from prior crashed processes as cancelled."""
+        """Mark stale approvals, questions and runs from prior crashed processes as over."""
+        await self.db.close_open_runs()
         return await self.db.cancel_all_pending()
 
     def is_running(self, session_id: str) -> bool:
@@ -535,7 +550,14 @@ class AgentRunner:
                 {"type": "approval_cancelled", "approval_id": aid},
             )
 
-    async def stop(self, session_id: str) -> None:
+    async def _end_run(
+        self, session_id: str, outcome: RunOutcome, detail: str | None = None
+    ) -> dict[str, Any] | None:
+        """Stores why the work ended, and gives it back for the status that tells everyone."""
+        run = await self.db.end_run(session_id, outcome, detail)
+        return run.model_dump() if run is not None else None
+
+    async def stop(self, session_id: str, *, outcome: RunOutcome = "stopped") -> None:
         rt = self._rt(session_id)
         async with rt.lock:
             target_run_id = rt.active_run_id
@@ -599,6 +621,8 @@ class AgentRunner:
                 {"type": "steer_cancelled", "steer_id": steer.id},
             )
 
+        # Before a new message can come in, which is refused until the lines below.
+        last_run = await self._end_run(session_id, outcome)
         async with rt.lock:
             if rt.active_run_id == target_run_id:
                 rt.active_run_id = None
@@ -614,13 +638,14 @@ class AgentRunner:
                 "state": "idle",
                 "detail": "Stopped",
                 "started_at": None,
+                "last_run": last_run,
             },
         )
 
     async def shutdown(self) -> None:
         session_ids = set(self._runtimes.keys()) | set(self._load_tasks.keys())
         for session_id in list(session_ids):
-            await self.stop(session_id)
+            await self.stop(session_id, outcome="interrupted")
         self.broadcaster.close_all()
 
     async def resolve_approval(
@@ -986,11 +1011,13 @@ class AgentRunner:
                 return
             rt.active_run_id = run_id
             rt.active_state = "thinking"
-            rt.active_started_at = utc_now()
+            started_at = utc_now()
+            rt.active_started_at = started_at
             rt.pending_interrupt = False
             rt.interrupted_step_gen = 0
 
         try:
+            await self.db.begin_run(session_id, started_at)
             session = await self.db.get_session(session_id)
             if session is None:
                 async with rt.lock:
@@ -1038,6 +1065,7 @@ class AgentRunner:
                     lambda t, sid=session_id, rid=run_id: self._cleanup_task(sid, rid, t)
                 )
         except Exception:
+            await self._end_run(session_id, "error")
             async with rt.lock:
                 if rt.active_run_id == run_id:
                     rt.active_run_id = None
@@ -1286,7 +1314,8 @@ class AgentRunner:
         session: SessionSummary,
         openai_messages: list[dict[str, Any]],
         assistant_msg: ChatMessage,
-    ) -> list[AccumulatedToolCall]:
+    ) -> StepResult:
+        finish_reason: str | None = None
         reasoning_chunks: list[str] = []
         content_chunks: list[str] = []
         accumulated_calls: list[AccumulatedToolCall] = []
@@ -1345,6 +1374,8 @@ class AgentRunner:
                     ):
                         reasoning_ended_mono = time.monotonic()
                     accumulated_calls = event.tool_calls
+                elif event.kind == "done":
+                    finish_reason = event.finish_reason
         finally:
             if reasoning_started_mono is not None:
                 end = (
@@ -1356,13 +1387,14 @@ class AgentRunner:
                     max(0.1, end - reasoning_started_mono), 1
                 )
 
-        return accumulated_calls
+        return StepResult(accumulated_calls, finish_reason)
 
     async def _run_loop(self, session_id: str, run_id: str) -> None:
         rt = self._rt(session_id)
         current_assistant: ChatMessage | None = None
         max_turns = MAX_TOOL_TURNS
         turn = 0
+        empty_replies = 0
         try:
             session = await self.db.get_session(session_id)
             if session is None:
@@ -1383,6 +1415,8 @@ class AgentRunner:
                 openai_messages = self._build_openai_messages(
                     session, history, is_vision=is_vision
                 )
+                if empty_replies:
+                    openai_messages.append({"role": "user", "content": EMPTY_REPLY_NUDGE})
 
                 await self._set_status_and_broadcast(
                     session_id, "thinking", "Thinking..."
@@ -1404,7 +1438,7 @@ class AgentRunner:
                     {"type": "message_created", "message": assistant_msg.model_dump()},
                 )
 
-                interrupted, raw_calls = await self._run_cancellable_step(
+                interrupted, step = await self._run_cancellable_step(
                     session_id,
                     run_id,
                     self._stream_llm_step(
@@ -1431,7 +1465,7 @@ class AgentRunner:
                     turn += 1
                     continue
 
-                accumulated_calls: list[AccumulatedToolCall] = raw_calls or []
+                accumulated_calls: list[AccumulatedToolCall] = list(step.tool_calls) if step else []
 
                 # Dedicated-block ATEM fallback only (inert for prose/fenced code).
                 if not accumulated_calls and assistant_msg.content:
@@ -1443,19 +1477,35 @@ class AgentRunner:
                         accumulated_calls = fallback_calls
 
                 if not accumulated_calls:
+                    outcome: RunOutcome = "completed"
+                    if step and step.finish_reason == "length":
+                        outcome = "cut_off"
+                    elif not assistant_msg.content.strip():
+                        outcome = "empty"
                     await self.db.update_message(assistant_msg)
                     await self.broadcaster.broadcast(
                         session_id,
                         {
                             "type": "turn_completed",
                             "message": assistant_msg.model_dump(),
-                            "outcome": "completed",
+                            "outcome": outcome,
                         },
                     )
                     current_assistant = None
 
+                    # Some models end a turn without a word although the work is not done.
+                    if (
+                        outcome == "empty"
+                        and empty_replies < MAX_EMPTY_REPLIES
+                        and turn + 1 < max_turns
+                    ):
+                        empty_replies += 1
+                        turn += 1
+                        continue
+
                     # Atomically check steer queue before transitioning running -> idle (M01).
                     should_continue = False
+                    last_run = None
                     async with rt.lock:
                         if rt.steer_queue:
                             should_continue = True
@@ -1465,12 +1515,14 @@ class AgentRunner:
                             ):
                                 max_turns += 1
                         else:
+                            last_run = await self._end_run(session_id, outcome)
                             if rt.active_run_id == run_id:
                                 rt.active_run_id = None
                                 rt.active_task = None
                                 rt.active_state = "idle"
                                 rt.active_started_at = None
                     if should_continue:
+                        empty_replies = 0
                         turn += 1
                         continue
 
@@ -1481,9 +1533,12 @@ class AgentRunner:
                             "state": "idle",
                             "detail": "",
                             "started_at": None,
+                            "last_run": last_run,
                         },
                     )
                     return
+
+                empty_replies = 0
 
                 assistant_msg.tool_calls = [
                     ToolCallItem(
@@ -1548,6 +1603,7 @@ class AgentRunner:
 
                 # If at turn limit with queued steers, extend up to cap or reject steers cleanly (M01).
                 if turn + 1 >= max_turns:
+                    last_run = None
                     async with rt.lock:
                         has_steers = bool(rt.steer_queue)
                         if has_steers and max_turns < MAX_TOOL_TURNS + MAX_STEER_EXTENSION_TURNS:
@@ -1556,6 +1612,9 @@ class AgentRunner:
                         else:
                             leftover_steers = list(rt.steer_queue)
                             rt.steer_queue.clear()
+                            last_run = await self._end_run(
+                                session_id, "turn_limit", str(turn + 1)
+                            )
                             if rt.active_run_id == run_id:
                                 rt.active_run_id = None
                                 rt.active_task = None
@@ -1584,6 +1643,7 @@ class AgentRunner:
                             "state": "idle",
                             "detail": "Reached maximum tool turns",
                             "started_at": None,
+                            "last_run": last_run,
                         },
                     )
                     return
@@ -1628,6 +1688,7 @@ class AgentRunner:
                         "outcome": "error",
                     },
                 )
+            last_run = await self._end_run(session_id, "error", str(exc)[:500] or None)
             async with rt.lock:
                 if rt.active_run_id == run_id:
                     rt.active_run_id = None
@@ -1645,6 +1706,7 @@ class AgentRunner:
                     "state": "idle",
                     "detail": "",
                     "started_at": None,
+                    "last_run": last_run,
                 },
             )
 

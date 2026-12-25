@@ -190,6 +190,64 @@ def _extract_context_length(item: dict[str, Any]) -> int | None:
     return None
 
 
+def _items_from_rest(payload: Any) -> list[dict[str, Any]]:
+    """LM Studio's own web list (`/api/v1/models`), written the way `lms ls --json` does."""
+    models = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return []
+    items: list[dict[str, Any]] = []
+    for model in models:
+        if not isinstance(model, dict) or not model.get("key"):
+            continue
+        capabilities = model.get("capabilities")
+        instances = model.get("loaded_instances")
+        items.append(
+            {
+                "modelKey": str(model["key"]),
+                "type": model.get("type"),
+                "displayName": model.get("display_name"),
+                "architecture": model.get("architecture"),
+                "sizeBytes": model.get("size_bytes"),
+                "paramsString": model.get("params_string"),
+                "format": model.get("format"),
+                "vision": bool(
+                    isinstance(capabilities, dict) and capabilities.get("vision")
+                ),
+                "instances": instances if isinstance(instances, list) else [],
+            }
+        )
+    return items
+
+
+def _model_from_item(
+    item: dict[str, Any], loaded: set[str], total_mem_bytes: int
+) -> ModelInfo | None:
+    """One entry of `lms ls --json`. `None` for something that can't hold a conversation."""
+    if item.get("type") in ("embedding", "embeddings"):
+        return None
+    model_id = str(item.get("modelKey") or item.get("id") or item.get("path") or "")
+    if not model_id:
+        return None
+    display_name = str(item.get("displayName") or model_id)
+    size_bytes = int(item.get("sizeBytes") or 0)
+    return ModelInfo(
+        id=model_id,
+        display_name=display_name,
+        architecture=str(item.get("architecture") or "unknown"),
+        params_label=_extract_params_label(
+            item.get("paramsString"), display_name, model_id
+        ),
+        quant_format=_detect_quant_format(
+            item.get("format"), model_id, item.get("path"), display_name
+        ),
+        size_bytes=size_bytes,
+        loaded=any(lm == model_id or lm.startswith(f"{model_id}:") for lm in loaded),
+        is_abliterated=_is_abliterated(model_id, display_name),
+        is_vision=bool(item.get("vision", False)),
+        fits_in_memory=_fits_in_memory(size_bytes, total_mem_bytes),
+    )
+
+
 def _instance_matches_model(inst: LoadedModelInstance, model_id: str) -> bool:
     return (
         inst.model_id == model_id
@@ -259,6 +317,8 @@ class LMStudioClient:
         self._load_process: asyncio.subprocess.Process | None = None
         self._load_cancelled = False
         self.loading: dict[str, object] | None = None
+        # The last full entry of each model, for when only a list without sizes can be had.
+        self._known_items: dict[str, dict[str, Any]] = {}
 
     def cancel_load(self) -> bool:
         """Stop the model that is being loaded. Returns whether there was one to stop."""
@@ -356,7 +416,7 @@ class LMStudioClient:
         """Return currently loaded model instances with verified effective context lengths."""
         if is_local_lm_studio_url(self.base_url):
             try:
-                rc, out, _ = await self._run_lms(["ps", "--json"], timeout=8.0)
+                rc, out, _ = await self._run_lms(["ps", "--json"], timeout=5.0)
                 if rc == 0 and out.strip():
                     items = json.loads(out)
                     if isinstance(items, list):
@@ -391,6 +451,20 @@ class LMStudioClient:
             except (OSError, TimeoutError, ValueError, RuntimeError):
                 pass
 
+        rest_items = await self._fetch_rest_items()
+        if rest_items is not None:
+            return [
+                LoadedModelInstance(
+                    model_id=item["modelKey"],
+                    identifier=str(inst["id"]),
+                    context_length=_extract_context_length(inst)
+                    or self._tracked_contexts.get(item["modelKey"]),
+                )
+                for item in rest_items
+                for inst in item["instances"]
+                if isinstance(inst, dict) and inst.get("id")
+            ]
+
         try:
             async with httpx.AsyncClient(timeout=3.0) as client:
                 resp = await client.get(f"{self.base_url}/api/v0/models")
@@ -421,6 +495,53 @@ class LMStudioClient:
 
         return []
 
+    async def _fetch_rest_items(self) -> list[dict[str, Any]] | None:
+        """The list over HTTP, with names and sizes. `None` where LM Studio is too old for it."""
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                resp = await client.get(f"{self.base_url}/api/v1/models")
+                if resp.status_code != 200:
+                    return None
+                return _items_from_rest(resp.json()) or None
+        except (httpx.HTTPError, ValueError):
+            return None
+
+    async def _fetch_plain_items(self) -> list[dict[str, Any]]:
+        """The oldest lists. They have no sizes and no names, so what is known fills them in."""
+        items: list[dict[str, Any]] = []
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                resp = await client.get(f"{self.base_url}/api/v0/models")
+                if resp.status_code != 200:
+                    resp = await client.get(f"{self.base_url}/v1/models")
+                if resp.status_code != 200:
+                    return []
+                payload = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return []
+        data = payload.get("data", []) if isinstance(payload, dict) else []
+        for raw in data:
+            if not isinstance(raw, dict) or not raw.get("id"):
+                continue
+            model_id = str(raw["id"])
+            if "embedding" in model_id.lower() or raw.get("type") == "embeddings":
+                continue
+            items.append(
+                {
+                    "modelKey": model_id,
+                    "architecture": raw.get("architecture") or raw.get("arch"),
+                    "sizeBytes": raw.get("size_bytes"),
+                    "format": raw.get("compatibility_type"),
+                    "vision": bool(raw.get("vision"))
+                    or raw.get("type") == "vlm"
+                    or "vision" in model_id.lower()
+                    or "glimmer" in model_id.lower(),
+                    "isLoaded": raw.get("state") == "loaded",
+                    **self._known_items.get(model_id, {}),
+                }
+            )
+        return items
+
     async def get_loaded_models(self) -> list[str]:
         instances = await self.get_loaded_instances()
         seen: list[str] = []
@@ -443,118 +564,38 @@ class LMStudioClient:
             return inst.context_length == context_length
         return True
 
+    async def _fetch_cli_items(self) -> list[dict[str, Any]] | None:
+        if not is_local_lm_studio_url(self.base_url):
+            return None
+        try:
+            rc, out, _ = await self._run_lms(["ls", "--json"], timeout=6.0)
+            raw = json.loads(out) if rc == 0 and out.strip() else None
+        except (OSError, TimeoutError, ValueError, RuntimeError):
+            return None
+        if not isinstance(raw, list):
+            return None
+        return [item for item in raw if isinstance(item, dict)]
+
     async def list_models(self) -> list[ModelInfo]:
-        loaded_models = await self.get_loaded_models()
-        loaded_set = set(loaded_models)
+        loaded = set(await self.get_loaded_models())
         total_mem_bytes = get_total_memory_bytes()
 
+        items = await self._fetch_cli_items()
+        if items is None:
+            items = await self._fetch_rest_items()
+        if items is None:
+            items = await self._fetch_plain_items()
+            loaded |= {str(item["modelKey"]) for item in items if item.get("isLoaded")}
+
         models: list[ModelInfo] = []
-        parsed_from_cli = False
-
-        if is_local_lm_studio_url(self.base_url):
-            try:
-                rc, out, _ = await self._run_lms(["ls", "--json"], timeout=10.0)
-                if rc == 0 and out.strip():
-                    raw = json.loads(out)
-                    if isinstance(raw, list):
-                        for item in raw:
-                            if not isinstance(item, dict):
-                                continue
-                            if item.get("type") == "embedding":
-                                continue
-                            model_id = str(
-                                item.get("modelKey")
-                                or item.get("id")
-                                or item.get("path")
-                                or ""
-                            )
-                            if not model_id:
-                                continue
-                            display_name = str(item.get("displayName") or model_id)
-                            arch = str(item.get("architecture") or "unknown")
-                            size_bytes = int(item.get("sizeBytes") or 0)
-                            is_vision = bool(item.get("vision", False))
-                            is_loaded = model_id in loaded_set or any(
-                                lm == model_id or lm.startswith(f"{model_id}:")
-                                for lm in loaded_set
-                            )
-                            params_label = _extract_params_label(
-                                item.get("paramsString"), display_name, model_id
-                            )
-                            quant_format = _detect_quant_format(
-                                item.get("format"),
-                                model_id,
-                                item.get("path"),
-                                display_name,
-                            )
-                            models.append(
-                                ModelInfo(
-                                    id=model_id,
-                                    display_name=display_name,
-                                    architecture=arch,
-                                    params_label=params_label,
-                                    quant_format=quant_format,
-                                    size_bytes=size_bytes,
-                                    loaded=is_loaded,
-                                    is_abliterated=_is_abliterated(model_id, display_name),
-                                    is_vision=is_vision,
-                                    fits_in_memory=_fits_in_memory(
-                                        size_bytes, total_mem_bytes
-                                    ),
-                                )
-                            )
-                        parsed_from_cli = True
-            except (OSError, TimeoutError, ValueError, RuntimeError):
-                parsed_from_cli = False
-
-        if not parsed_from_cli:
-            try:
-                async with httpx.AsyncClient(timeout=4.0) as client:
-                    resp = await client.get(f"{self.base_url}/api/v0/models")
-                    if resp.status_code != 200:
-                        resp = await client.get(f"{self.base_url}/v1/models")
-                    if resp.status_code == 200:
-                        payload = resp.json()
-                        data = (
-                            payload.get("data", []) if isinstance(payload, dict) else []
-                        )
-                        for item in data:
-                            if not isinstance(item, dict) or not item.get("id"):
-                                continue
-                            model_id = str(item["id"])
-                            if "embedding" in model_id.lower():
-                                continue
-                            size_bytes = int(item.get("size_bytes") or 0)
-                            is_loaded = (
-                                item.get("state") == "loaded"
-                                or model_id in loaded_set
-                            )
-                            models.append(
-                                ModelInfo(
-                                    id=model_id,
-                                    display_name=model_id,
-                                    architecture=str(
-                                        item.get("architecture") or "unknown"
-                                    ),
-                                    params_label=_extract_params_label(
-                                        None, model_id, model_id
-                                    ),
-                                    quant_format=_detect_quant_format(
-                                        None, model_id, None, model_id
-                                    ),
-                                    size_bytes=size_bytes,
-                                    loaded=is_loaded,
-                                    is_abliterated=_is_abliterated(model_id, model_id),
-                                    is_vision=bool(item.get("vision"))
-                                    or "vision" in model_id.lower()
-                                    or "glimmer" in model_id.lower(),
-                                    fits_in_memory=_fits_in_memory(
-                                        size_bytes, total_mem_bytes
-                                    ),
-                                )
-                            )
-            except (httpx.HTTPError, ValueError):
-                pass
+        for item in items:
+            model = _model_from_item(item, loaded, total_mem_bytes)
+            if model is None:
+                continue
+            models.append(model)
+            if model.size_bytes > 0:
+                known = {k: v for k, v in item.items() if k not in ("instances", "isLoaded")}
+                self._known_items[model.id] = known
 
         models.sort(key=_model_sort_key)
         return models

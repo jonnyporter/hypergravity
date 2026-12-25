@@ -18,8 +18,10 @@ from .models import (
     AgentMode,
     ApprovalRequest,
     ChatMessage,
+    LastRun,
     PlanStep,
     ReasoningEffort,
+    RunOutcome,
     SandboxPolicy,
     SessionSummary,
     ToolCallItem,
@@ -119,7 +121,14 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("context_length", "INTEGER NOT NULL DEFAULT 32768"),
     ("plan_steps_json", "TEXT NOT NULL DEFAULT '[]'"),
     ("current_focus", "TEXT"),
+    ("run_outcome", "TEXT"),
+    ("run_detail", "TEXT"),
+    ("run_started_at", "TEXT"),
+    ("run_ended_at", "TEXT"),
 ]
+
+# Stands in `run_outcome` while a run is under way. No client ever sees it.
+RUNNING = "running"
 
 _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("thinking_seconds", "REAL"),
@@ -272,7 +281,83 @@ class Database:
             message_count=message_count,
             has_pending_approval=has_pending_approval,
             has_pending_question=has_pending_question,
+            last_run=self._row_to_last_run(row),
         )
+
+    @staticmethod
+    def _row_to_last_run(row: aiosqlite.Row) -> LastRun | None:
+        outcome = row["run_outcome"]
+        if not outcome or outcome == RUNNING:
+            return None
+        return LastRun(
+            outcome=outcome,
+            detail=row["run_detail"],
+            started_at=row["run_started_at"],
+            ended_at=row["run_ended_at"],
+        )
+
+    async def begin_run(self, session_id: str, started_at: str) -> None:
+        """Notes that it works, so that a helper that ends in the middle of it leaves a trace."""
+
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    UPDATE sessions SET run_outcome = ?, run_detail = NULL,
+                        run_started_at = ?, run_ended_at = NULL
+                    WHERE id = ?
+                    """,
+                    (RUNNING, started_at, session_id),
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def end_run(
+        self, session_id: str, outcome: RunOutcome, detail: str | None = None
+    ) -> LastRun | None:
+        """Notes how a run ended. Returns `None` when no run was under way, so the reason that
+        came first stays."""
+
+        async def _op() -> LastRun | None:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    """
+                    UPDATE sessions SET run_outcome = ?, run_detail = ?, run_ended_at = ?
+                    WHERE id = ? AND run_outcome = ?
+                    """,
+                    (outcome, detail, utc_now(), session_id, RUNNING),
+                )
+                await conn.commit()
+                if not cur.rowcount:
+                    return None
+                async with conn.execute(
+                    "SELECT * FROM sessions WHERE id = ?", (session_id,)
+                ) as found:
+                    row = await found.fetchone()
+                return self._row_to_last_run(row) if row is not None else None
+
+        return await self._run_write(_op)
+
+    async def close_open_runs(self) -> None:
+        """At the start nothing works yet. Whatever still says so was interrupted."""
+
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    UPDATE sessions SET run_outcome = 'interrupted', run_ended_at = updated_at
+                    WHERE run_outcome = ?
+                    """,
+                    (RUNNING,),
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
 
     async def list_sessions(self) -> list[SessionSummary]:
         async with self._connect() as conn:

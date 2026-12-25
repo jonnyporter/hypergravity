@@ -42,6 +42,7 @@ from .config import (
 from .db import Database
 from .lmstudio import LMStudioClient
 from .local_api import register_local_routes, register_overview_routes
+from .model_memory import ModelMemory
 from .models import (
     NEW_SESSION_TITLE,
     ApprovalDecisionRequest,
@@ -315,6 +316,7 @@ def create_app(
         app.state.wormhole = None
         app.state.clients = ClientTracker()
         app.state.live_sockets = set()
+        app.state.model_memory = ModelMemory()
 
         should_mdns = (
             enable_mdns
@@ -347,6 +349,7 @@ def create_app(
         finally:
             await relay.stop()
             await agent.shutdown()
+            await app.state.model_memory.close()
             if mdns_proc is not None and mdns_proc.returncode is None:
                 mdns_proc.terminate()
                 try:
@@ -441,10 +444,18 @@ def create_app(
             request.app.state, "wormhole_url", cfg.wormhole_url
         )
         lm: LMStudioClient = request.app.state.lmstudio
-        online, loaded_models, mem, (lan_url, tailscale_url) = await asyncio.gather(
+        model_memory: ModelMemory = request.app.state.model_memory
+        (
+            online,
+            loaded_models,
+            mem,
+            model_mem,
+            (lan_url, tailscale_url),
+        ) = await asyncio.gather(
             lm.is_online(),
             lm.get_loaded_models(),
             asyncio.to_thread(get_memory_telemetry),
+            model_memory.read(cfg.lm_studio_url),
             async_get_network_urls(cfg.port),
         )
         wormhole_bridge: WormholeHostBridge | None = getattr(
@@ -464,6 +475,7 @@ def create_app(
             "memory_used_gb": mem["memory_used_gb"],
             "memory_available_gb": mem["memory_available_gb"],
             "swap_used_gb": mem["swap_used_gb"],
+            **(model_mem if loaded_models else {}),
         }
 
     @app.get("/api/models", dependencies=[Depends(require_auth)])
@@ -481,6 +493,7 @@ def create_app(
             await lm.load_model_streaming(
                 body.model_id, context_length=body.context_length
             )
+            request.app.state.model_memory.forget()
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         return {
@@ -494,6 +507,7 @@ def create_app(
         lm: LMStudioClient = request.app.state.lmstudio
         try:
             await lm.unload_all()
+            request.app.state.model_memory.forget()
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         return {"status": "unloaded"}
