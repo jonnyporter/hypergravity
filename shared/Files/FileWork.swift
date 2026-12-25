@@ -1,0 +1,630 @@
+import Foundation
+import Observation
+
+/// One file that is open. It keeps what was typed until it is on the disk, brings in what others
+/// write, and asks only when both have changed the same lines.
+///
+/// Everything about the file happens one after the other. And every text that comes from outside
+/// is compared with the last one both sides had. So an answer that comes late, twice or in
+/// another order than expected can do no harm.
+@MainActor @Observable
+final class FileWork: Identifiable {
+    enum Phase: Equatable {
+        case opening
+        case open
+        /// It could not be opened, and why.
+        case failed(String)
+    }
+
+    enum Saving: Equatable {
+        case saved
+        case underWay
+        /// It is only here. The words say what stands in the way.
+        case stopped(String)
+    }
+
+    /// Something only the person can decide. Nothing is saved until then.
+    enum Question: Equatable {
+        case clash(FileClash)
+        /// The folder is on another branch than when the file was opened.
+        case otherBranch(String)
+        case gone
+    }
+
+    private(set) var key: FileKey
+    private(set) var phase = Phase.opening
+    private(set) var saving = Saving.saved
+    private(set) var question: Question?
+    private(set) var dropped: [DroppedLines] = []
+    /// What the helper said about the file. Its text is not kept here.
+    private(set) var file: OpenedFile?
+    private(set) var text: FileText?
+    /// Shown as plain letters although it is a file with keys.
+    let isAsText: Bool
+
+    /// Where one was when the page was closed.
+    @ObservationIgnored var place: (selection: NSRange, top: PagePlace)?
+    /// A line to go to as soon as there is a page.
+    var target: FileTarget?
+
+    nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
+
+    @ObservationIgnored private let service: any FilesService
+    @ObservationIgnored private let drafts: FileDrafts?
+    @ObservationIgnored private let look: () -> CodeLook
+    /// Told after a new version is known, so that the helper hears what is on the screen.
+    @ObservationIgnored var onVersion: () -> Void = {}
+
+    /// The last text that both this page and the disk had, and its version.
+    @ObservationIgnored private var base = ""
+    @ObservationIgnored private(set) var version = ""
+    /// The base is a text that the helper has never had as a file, so it has to be sent along.
+    @ObservationIgnored private var baseIsOurs = false
+    /// Counts what the person did.
+    @ObservationIgnored private var edits = 0
+    @ObservationIgnored private var savedEdits = 0
+    @ObservationIgnored private var queue: Task<Void, Never>?
+    @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private var isSaveQueued = false
+    @ObservationIgnored private var failures = 0
+    @ObservationIgnored private var refreshFailures = 0
+    /// Something was written while a question was open.
+    @ObservationIgnored private var isBehind = false
+    @ObservationIgnored private var lastKept = ContinuousClock.now
+
+    /// How long somebody has to stop typing before it is saved.
+    nonisolated static let pause = Duration.milliseconds(1500)
+    @ObservationIgnored private let pause: Duration
+
+    init(_ key: FileKey, asText: Bool = false, service: any FilesService, drafts: FileDrafts? = nil, pause: Duration = FileWork.pause, look: @escaping () -> CodeLook) {
+        self.key = key
+        isAsText = asText
+        (self.service, self.drafts, self.pause, self.look) = (service, drafts, pause, look)
+    }
+
+    var hasUnsaved: Bool { edits != savedEdits }
+    var canType: Bool { phase == .open && file?.canWrite == true && question == nil }
+    /// A file of no project is written only when somebody says so.
+    private var savesByItself: Bool { file?.whyNot != .alone }
+
+    // MARK: - One after the other
+
+    private func then(_ work: @escaping @MainActor () async -> Void) {
+        let before = queue
+        queue = Task {
+            await before?.value
+            await work()
+        }
+    }
+
+    /// Everything that is under way or waits for its turn is done.
+    func settled() async {
+        while let now = queue {
+            await now.value
+            if now == queue { return }
+        }
+    }
+
+    // MARK: - Opening
+
+    /// Also when it is open already: then what has changed since is brought in.
+    func open() {
+        then { [weak self] in await self?.openNow() }
+    }
+
+    private func openNow() async {
+        do {
+            let opened = try await service.open(key, asText: isAsText)
+            guard let new = opened.text else {
+                (file, phase, text) = (opened, .open, nil)
+                return
+            }
+            refreshFailures = 0
+            if text == nil {
+                start(opened, new)
+            } else {
+                (file, phase) = (Self.withoutText(opened), .open)
+                if question == .gone { question = nil }
+                await bring(new, opened.version, opened.marks)
+            }
+        } catch {
+            if text == nil {
+                phase = .failed(error.localizedDescription)
+            } else if (error as? APIError)?.statusCode == 404 {
+                question = .gone
+                keep()
+            } else {
+                // What is shown may be an old one, so ask again.
+                refreshFailures += 1
+                let wait = pause(after: refreshFailures)
+                Task { [weak self] in
+                    try? await Task.sleep(for: wait)
+                    self?.open()
+                }
+            }
+        }
+    }
+
+    /// Soon at first, later every half minute.
+    private func pause(after failures: Int) -> Duration { pause * min(1 << min(failures, 5), 20) }
+
+    private static func withoutText(_ file: OpenedFile) -> OpenedFile {
+        var file = file
+        file.text = nil
+        return file
+    }
+
+    private func start(_ opened: OpenedFile, _ new: String) {
+        let text = FileText(new, language: .of(path: key.path), look: look())
+        text.setMarks(opened.marks)
+        text.onEdit = { [weak self] in self?.typed() }
+        (base, version) = (new, opened.version)
+        (file, self.text, phase) = (Self.withoutText(opened), text, .open)
+        onVersion()
+        // Something was typed here before and never reached the disk.
+        guard let draft = drafts?.draft(for: key), draft.text != new else { return }
+        let merge = Merge(base: Lines.split(draft.base), mine: Lines.split(draft.text), theirs: Lines.split(new))
+        if merge.isClean {
+            let mine = Lines.applying(merge.changes(), to: merge.mine)
+            text.replaceAll(with: mine)
+        } else {
+            text.replaceAll(with: merge.mine)
+            (base, version, baseIsOurs) = (draft.base, draft.version, true)
+        }
+        if text.string != base { typed() }
+    }
+
+    // MARK: - Saving
+
+    private func typed() {
+        edits += 1
+        if saving == .saved { saving = .underWay }
+        // Somebody who types on and on is not interrupted, but a crash must not take much.
+        if ContinuousClock.now - lastKept > .seconds(10) { keep() }
+        guard savesByItself, question == nil else { return }
+        wait(pause)
+    }
+
+    private func wait(_ duration: Duration) {
+        timer?.cancel()
+        timer = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.save()
+        }
+    }
+
+    /// At once: with ⌘S, and when somebody leaves the field, the page or the app.
+    func save(isAsked: Bool = false) {
+        timer?.cancel()
+        guard hasUnsaved, question == nil, savesByItself || isAsked, !isSaveQueued else { return }
+        isSaveQueued = true
+        then { [weak self] in
+            guard let self else { return }
+            isSaveQueued = false
+            await saveNow()
+        }
+    }
+
+    private func saveNow() async {
+        await text?.written()
+        guard let text, hasUnsaved, question == nil else { return }
+        let sent = text.string, at = edits
+        guard sent != base else {
+            // Typed and taken back again.
+            savedEdits = at
+            saving = .saved
+            drafts?.forget(key)
+            return
+        }
+        do {
+            var answer = try await service.save(key, sent, basedOn: version, base: baseIsOurs ? base : nil)
+            if answer == .baseNeeded { answer = try await service.save(key, sent, basedOn: version, base: base) }
+            failures = 0
+            await take(answer, sent, at)
+        } catch {
+            stop(error)
+        }
+    }
+
+    private func take(_ answer: SaveAnswer, _ sent: String, _ at: Int) async {
+        switch answer {
+        case .saved(let version, let marks):
+            (base, self.version, savedEdits, baseIsOurs) = (sent, version, at, false)
+            finish(marks)
+        case .merged(let changes, let version, let marks, _):
+            let disk = Lines.join(Lines.applying(changes, to: Lines.split(sent)))
+            // From here on both have had what was sent. The version stays the old one until their
+            // changes are in the text too, or saving would throw them out.
+            (base, savedEdits, baseIsOurs) = (sent, at, true)
+            await bring(disk, version, marks)
+        case .clash(let theirs, let version, let who):
+            await text?.written()
+            ask(theirs, version, who)
+        case .otherBranch(let branch):
+            question = .otherBranch(branch)
+            keep()
+        case .baseNeeded:
+            stop(APIError.decodingError("base_needed"))
+        }
+    }
+
+    /// A version is on the disk and in the text.
+    private func finish(_ marks: [LineMark]) {
+        onVersion()
+        if hasUnsaved {
+            // More was typed since. The marks are for lines that have moved, the next ones fit.
+            if case .stopped = saving, failures > 0 {} else { saving = .underWay }
+            if savesByItself { wait(pause) }
+        } else {
+            saving = .saved
+            text?.setMarks(marks)
+            drafts?.forget(key)
+        }
+    }
+
+    private func stop(_ error: Error) {
+        keep()
+        guard (error as? APIError)?.statusCode != 404 else { return question = .gone }
+        saving = .stopped(error.localizedDescription)
+        guard savesByItself else { return }
+        failures += 1
+        wait(pause(after: failures))
+    }
+
+    /// Keeps on this device what is not on the disk yet. Never a file with keys.
+    func keep() {
+        lastKept = .now
+        guard let drafts, let text, hasUnsaved, file?.kind == .text else { return }
+        drafts.keep(FileDrafts.Draft(key: key, text: text.string, base: base, version: version))
+    }
+
+    /// The connection is back, or the person wants to try again.
+    func retry() {
+        failures = 0
+        if case .failed = phase { phase = .opening; open() } else { save(isAsked: true) }
+    }
+
+    // MARK: - What others write
+
+    /// The text on the disk is another one. What was typed stays, theirs comes in around it.
+    private func bring(_ disk: String, _ version: String, _ marks: [LineMark], asksNow: Bool = false) async {
+        await text?.written()
+        guard let text else { return }
+        guard version != self.version || disk != base else { return finish(marks) }
+        let mine = text.string
+        let merge = Merge(base: Lines.split(base), mine: Lines.split(mine), theirs: Lines.split(disk))
+        guard merge.isClean else {
+            // The person is typing in the very lines. When it is saved, the helper says so too,
+            // and then there is time to ask.
+            return asksNow ? ask(disk, version, nil) : save()
+        }
+        text.take(TextChanges(merge.changes(), in: text.letters, text.lines))
+        (base, self.version, baseIsOurs) = (disk, version, false)
+        if !hasUnsaved || text.string == disk { savedEdits = edits }
+        finish(marks)
+    }
+
+    func hear(_ news: FileNews) {
+        then { [weak self] in await self?.hearNow(news) }
+    }
+
+    private func hearNow(_ news: FileNews) async {
+        switch news {
+        case .changed(let from, let version, let changes, let marks, _):
+            if version == self.version, question != .gone { return }
+            if question != nil, question != .gone { return isBehind = true }
+            if text != nil, question == nil, let changes, from == self.version, !baseIsOurs {
+                await bring(Lines.join(Lines.applying(changes, to: Lines.split(base))), version, marks)
+            } else {
+                await openNow()
+            }
+        case .gone(let path):
+            if let path { key.path = path; onVersion() } else { question = .gone; keep() }
+        case .branch(let branch):
+            if hasUnsaved { question = .otherBranch(branch); keep() } else { await openNow() }
+        case .dropped(let lines):
+            if !dropped.contains(where: { $0.id == lines.id }) { dropped.append(lines) }
+        }
+    }
+
+    // MARK: - Asking
+
+    private func ask(_ theirs: String, _ version: String, _ who: String?) {
+        guard let text else { return }
+        let merge = Merge(base: Lines.split(base), mine: Lines.split(text.string), theirs: Lines.split(theirs))
+        guard !merge.isClean else {
+            // What was typed since has settled it.
+            text.take(TextChanges(merge.changes(), in: text.letters, text.lines))
+            (base, self.version, baseIsOurs) = (theirs, version, false)
+            return finish([])
+        }
+        question = .clash(FileClash(merge: merge, theirs: theirs, version: version, who: who))
+        keep()
+    }
+
+    /// The person has chosen for each place. It can be taken back like something typed.
+    func decide(_ choices: [Int: FileClash.Choice]) {
+        guard case .clash(let clash) = question, let text else { return }
+        text.take(TextChanges(clash.merge.changes(), in: text.letters, text.lines))
+        text.replaceAll(with: clash.lines(choices))
+        (base, version, baseIsOurs, question) = (clash.theirs, clash.version, false, nil)
+        edits += 1
+        saving = .underWay
+        save(isAsked: true)
+        catchUp()
+    }
+
+    private func catchUp() {
+        guard isBehind else { return }
+        isBehind = false
+        open()
+    }
+
+    /// The branch is another one: write what is here into it, or see what it has.
+    func answerBranch(keepsMine: Bool) {
+        guard case .otherBranch = question else { return }
+        question = nil
+        isBehind = false
+        if keepsMine {
+            then { [weak self] in await self?.saveOnOtherBranch() }
+        } else {
+            forgetWhatWasTyped()
+        }
+    }
+
+    /// Only what was typed goes into the file of this branch, not everything else that the other
+    /// branch had.
+    private func saveOnOtherBranch() async {
+        do {
+            let opened = try await service.open(key, asText: isAsText)
+            guard let theirs = opened.text else { return }
+            file = Self.withoutText(opened)
+            await bring(theirs, opened.version, opened.marks, asksNow: true)
+            if question == nil { await saveNow() }
+        } catch {
+            stop(error)
+        }
+    }
+
+    private func forgetWhatWasTyped() {
+        savedEdits = edits
+        drafts?.forget(key)
+        then { [weak self] in
+            guard let self else { return }
+            guard let opened = try? await service.open(key, asText: isAsText), let theirs = opened.text else { return }
+            file = Self.withoutText(opened)
+            text?.replaceAll(with: Lines.split(theirs))
+            (base, version, baseIsOurs, savedEdits, saving) = (theirs, opened.version, false, edits, .saved)
+            finish(opened.marks)
+        }
+    }
+
+    /// The file was deleted. What is shown here becomes a new one of the same name.
+    func makeAgain() {
+        guard question == .gone, let text else { return }
+        then { [weak self] in
+            guard let self else { return }
+            do {
+                let now = text.string
+                try await service.make(key, text: now, isFolder: false)
+                question = nil
+                savedEdits = edits
+                await openNow()
+            } catch {
+                stop(error)
+            }
+        }
+    }
+
+    // MARK: Lines that somebody dropped
+
+    func putBack(_ lines: DroppedLines) {
+        then { [weak self] in
+            guard let self, let text else { return }
+            let now = text.string, at = edits
+            do {
+                let answer = try await service.putBack(lines, key)
+                dropped.removeAll { $0.id == lines.id }
+                if case .saved = answer { return await openNow() }
+                await take(answer, now, at)
+            } catch {
+                stop(error)
+            }
+        }
+    }
+
+    func letGo(_ lines: DroppedLines) {
+        dropped.removeAll { $0.id == lines.id }
+        let (service, key) = (service, key)
+        Task { try? await service.letGo(lines, key) }
+    }
+}
+
+/// A place in a file to go to. Lines and columns count from 1.
+struct FileTarget: Equatable, Sendable {
+    var line: Int
+    var column = 1
+    var length = 0
+    /// Going to the same place twice is two things.
+    var id = UUID()
+}
+
+/// Both changed the same lines of a file.
+struct FileClash: Equatable, Sendable {
+    enum Choice: Equatable, Sendable { case mine, theirs, both }
+
+    let merge: Merge
+    let theirs: String
+    let version: String
+    let who: String?
+
+    static func == (a: FileClash, b: FileClash) -> Bool { a.version == b.version && a.merge.places == b.merge.places }
+
+    /// My text with what they changed elsewhere, and in each place what was chosen.
+    func lines(_ choices: [Int: Choice]) -> [String] {
+        var result = merge.mine
+        for change in merge.changes({ choices[$0.id] ?? .mine == .mine ? .mine : .theirs }).reversed() {
+            let start = change.line - 1
+            let place = merge.places.first { $0.mine == start..<start + change.count && $0.theirs.count == change.lines.count }
+            let mine = place.map { choices[$0.id] == .both ? Array(merge.mine[$0.mine]) : [] } ?? []
+            result.replaceSubrange(start..<start + change.count, with: mine + change.lines)
+        }
+        return result
+    }
+}
+
+// MARK: - What is not on the disk yet
+
+/// Keeps text on this device that could not be saved, so that not even a crash takes it away.
+final class FileDrafts: @unchecked Sendable {
+    struct Draft: Codable, Sendable {
+        var key: FileKey
+        var text: String
+        /// The text that both had last, to bring the two together later.
+        var base: String
+        var version: String
+    }
+
+    private let folder: URL
+    private let queue = DispatchQueue(label: "net.oovra.hypergravity.drafts", qos: .utility)
+
+    init(folder: URL) { self.folder = folder }
+
+    /// The name of a file says nothing about what is in it.
+    private func url(_ key: FileKey) -> URL {
+        let bytes = (try? JSONEncoder.sorted.encode(key)) ?? Data()
+        let sum = bytes.reduce(into: UInt64(0xcbf2_9ce4_8422_2325)) { $0 = ($0 ^ UInt64($1)) &* 0x0000_0100_0000_01b3 }
+        return folder.appending(path: String(sum, radix: 16) + ".draft")
+    }
+
+    func keep(_ draft: Draft) {
+        queue.async { [self] in
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            guard let data = try? JSONEncoder().encode(draft) else { return }
+            #if os(iOS)
+            try? data.write(to: url(draft.key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            #else
+            try? data.write(to: url(draft.key), options: .atomic)
+            #endif
+        }
+    }
+
+    func draft(for key: FileKey) -> Draft? {
+        queue.sync { (try? Data(contentsOf: url(key))).flatMap { try? JSONDecoder().decode(Draft.self, from: $0) } }
+    }
+
+    func forget(_ key: FileKey) { queue.async { [self] in try? FileManager.default.removeItem(at: url(key)) } }
+
+    func all() -> [FileKey] {
+        queue.sync {
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            return files.compactMap { try? JSONDecoder().decode(Draft.self, from: Data(contentsOf: $0)).key }
+        }
+    }
+}
+
+private extension JSONEncoder {
+    static var sorted: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return encoder
+    }
+}
+
+// MARK: - All that are open
+
+/// The files that are open on this device, for one Mac. A page that is closed leaves its file
+/// here for a while, with what can be taken back.
+@MainActor @Observable
+final class OpenFiles {
+    @ObservationIgnored let service: any FilesService
+    @ObservationIgnored private let drafts: FileDrafts?
+    @ObservationIgnored private let look: (FileKey) -> CodeLook
+    @ObservationIgnored private var works: [FileWork] = []
+    @ObservationIgnored private var shown: [FileWork.ID: Int] = [:]
+    @ObservationIgnored private var listening: Task<Void, Never>?
+
+    /// Closed ones that are kept. The oldest goes first, but never one with something unsaved.
+    private static let mostKept = 20
+
+    @ObservationIgnored private let pause: Duration
+
+    init(_ service: any FilesService, drafts: FileDrafts? = nil, pause: Duration = FileWork.pause, look: @escaping (FileKey) -> CodeLook) {
+        (self.service, self.drafts, self.pause, self.look) = (service, drafts, pause, look)
+    }
+
+    func work(_ key: FileKey, asText: Bool = false) -> FileWork {
+        if let index = works.firstIndex(where: { $0.key == key && $0.isAsText == asText }) {
+            let work = works.remove(at: index)
+            works.append(work)
+            return work
+        }
+        let work = FileWork(key, asText: asText, service: service, drafts: drafts, pause: pause) { [look] in look(key) }
+        work.onVersion = { [weak self] in self?.tellWatched() }
+        works.append(work)
+        return work
+    }
+
+    /// A page shows it. From now on the helper says when somebody writes into it.
+    func show(_ work: FileWork) {
+        shown[work.id, default: 0] += 1
+        guard shown[work.id] == 1 else { return }
+        listen()
+        work.open()
+        tellWatched()
+    }
+
+    func hide(_ work: FileWork) {
+        work.save()
+        shown[work.id, default: 1] -= 1
+        guard shown[work.id] == 0 else { return }
+        shown[work.id] = nil
+        tellWatched()
+        let closed = works.filter { shown[$0.id] == nil && !$0.hasUnsaved && $0.question == nil }
+        let extra = Set(closed.dropLast(Self.mostKept).map(\.id))
+        works.removeAll { extra.contains($0.id) }
+    }
+
+    private func tellWatched() {
+        let open = works.filter { shown[$0.id] != nil }
+        let files = Dictionary(open.map { ($0.key, $0.version) }) { a, _ in a }
+        Task { [service] in await service.watch(files) }
+    }
+
+    private func listen() {
+        guard listening == nil else { return }
+        listening = Task { [weak self, service] in
+            for await news in await service.news() {
+                guard let self else { return }
+                switch news {
+                case .about(let key, let news): for work in works where work.key == key { work.hear(news) }
+                case .connected: connected()
+                }
+            }
+        }
+    }
+
+    /// The connection was away: ask again how each open file stands, and try what is not saved.
+    func connected() {
+        for work in works where shown[work.id] != nil { work.open() }
+        for work in works where work.hasUnsaved { work.retry() }
+    }
+
+    var unsaved: [FileWork] { works.filter(\.hasUnsaved) }
+
+    /// Before the app goes away.
+    func saveAll() async {
+        for work in unsaved {
+            work.save()
+            work.keep()
+        }
+        for work in unsaved { await work.settled() }
+    }
+
+    /// Text that an earlier run of the app could not save. It goes in by itself where nobody has
+    /// to be asked.
+    func finishDrafts() {
+        for key in drafts?.all() ?? [] where !works.contains(where: { $0.key == key }) { work(key).open() }
+    }
+}

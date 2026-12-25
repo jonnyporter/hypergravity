@@ -81,6 +81,7 @@ final class FileText: NSObject, NSTextStorageDelegate {
     lazy var indent = Indent.of(before, lines, language)
 
     func add(_ page: FilePageView) { pages.add(page) }
+    func remove(_ page: FilePageView) { pages.remove(page) }
 
     private var shown: [FilePageView] { pages.allObjects.compactMap { $0 as? FilePageView } }
 
@@ -325,6 +326,22 @@ final class FileText: NSObject, NSTextStorageDelegate {
         isEditing = false
         guard let step = TextChanges.difference(NSRange(location: 0, length: old.length), before as String, in: old) else { return }
         history.add(step.range, old: old.substring(with: step.range), new: step.text, selection: selection, kind: .other)
+    }
+
+    /// Other lines, as one step that can be taken back. Only what differs is touched.
+    func replaceAll(with new: [String]) {
+        let changes = TextChanges(Lines.changes(from: Lines.split(string), to: new), in: before, lines)
+        guard let first = changes.all.first else { return }
+        edit(NSRange(location: first.range.location, length: 0)) {
+            for change in changes.all.reversed() { storage.replaceCharacters(in: change.range, with: change.text) }
+        }
+        isEdited = false
+        shown.forEach { $0.drawAgain() }
+    }
+
+    /// Waits while a word is being composed.
+    func written() async {
+        while isComposing { await withCheckedContinuation { waiting in whenWritten { waiting.resume() } } }
     }
 
     // MARK: - Marks

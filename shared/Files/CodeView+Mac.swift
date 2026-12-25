@@ -120,6 +120,7 @@ final class CodeTextView: NSTextView, FilePageView {
     /// A closed page must not go on laying out the text, which may stay in memory.
     func close() {
         file.composing(false)
+        file.remove(self)
         file.storage.removeLayoutManager(layout)
     }
 
