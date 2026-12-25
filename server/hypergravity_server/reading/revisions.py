@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
@@ -25,6 +26,16 @@ class Changes:
     before: dict[str, tuple[str, ...]] = field(default_factory=dict)
     after: dict[str, tuple[str, ...]] = field(default_factory=dict)
     hunks: list[tuple[list[Line], list[Line]]] = field(default_factory=list)
+    _trees: dict[tuple[str, ...], ast.Module | None] = field(default_factory=dict)
+
+    def tree(self, lines: tuple[str, ...]) -> ast.Module | None:
+        """Share parsed Python only for the duration of this review."""
+        if lines not in self._trees:
+            try:
+                self._trees[lines] = ast.parse("\n".join(lines))
+            except (SyntaxError, ValueError, RecursionError):
+                self._trees[lines] = None
+        return self._trees[lines]
 
 
 def _blobs(project: Path, objects: set[bytes]) -> dict[bytes, tuple[str, ...]]:
@@ -46,7 +57,7 @@ def _blobs(project: Path, objects: set[bytes]) -> dict[bytes, tuple[str, ...]]:
     return blobs
 
 
-def _lines(path: str, files: dict[str, tuple[str, ...]], start: bytes, size: bytes) -> list[Line]:
+def _lines(path: str, files: dict[str, tuple[str, ...]], start: bytes, size: bytes | None) -> list[Line]:
     first = int(start)
     source = files.get(path, ())
     return [

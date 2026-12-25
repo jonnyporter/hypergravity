@@ -6,18 +6,9 @@ import ast
 import re
 from collections import defaultdict
 from collections.abc import Mapping
-from functools import lru_cache
 
+from .revisions import Changes
 from .types import Edit, Fact, Line
-
-
-@lru_cache(maxsize=8)
-def tree(lines: tuple[str, ...]) -> ast.Module | None:
-    try:
-        return ast.parse("\n".join(lines))
-    except (SyntaxError, ValueError, RecursionError):
-        return None
-
 
 # Safety barriers and unsafe inputs come first, then changes to control flow,
 # then values worth checking even without evidence that execution changed.
@@ -33,7 +24,7 @@ def _ignored(statement: ast.stmt) -> bool:
     return isinstance(statement, (ast.Pass, ast.Continue, ast.Break))
 
 
-def _python(lines: tuple[str, ...]) -> _Signals:
+def _python(lines: tuple[str, ...], diff: Changes) -> _Signals:
     """Read Python constructs that may be spread across several lines."""
     result: _Signals = defaultdict(set)
     # A single-line signature needs no second walk over the whole module.
@@ -43,7 +34,7 @@ def _python(lines: tuple[str, ...]) -> _Signals:
         for line in lines
     ):
         return result
-    module = tree(lines)
+    module = diff.tree(lines)
     if module is None:
         return result
     floats: set[str] = set()
@@ -140,7 +131,7 @@ def _where_follows(line: Line, lines: tuple[str, ...]) -> bool:
     return False
 
 
-def _signals(line: Line | None, files: dict[str, tuple[str, ...]], cache: dict[str, _Signals]) -> set[str]:
+def _signals(line: Line | None, diff: Changes, cache: dict[str, _Signals], new: bool) -> set[str]:
     if line is None:
         return set()
     code = line.text.strip()
@@ -150,11 +141,12 @@ def _signals(line: Line | None, files: dict[str, tuple[str, ...]], cache: dict[s
     if suffix in _CONFIG:
         return {"setting"} if "=" in code or ":" in code else set()
 
+    files = diff.after if new else diff.before
     plain = _code(line)
     flags = {token.lastgroup for token in _TOKENS.finditer(plain) if token.lastgroup}
     if suffix in {"py", "pyi"}:
         if line.path not in cache:
-            cache[line.path] = _python(files[line.path])
+            cache[line.path] = _python(files[line.path], diff)
         flags.update(cache[line.path].get(line.number, ()))
     if suffix in _SHELL and plain.startswith(("[", "test ")):
         flags.add("check")
@@ -187,8 +179,7 @@ def _signals(line: Line | None, files: dict[str, tuple[str, ...]], cache: dict[s
 
 def risks(
     edits: list[Edit],
-    before: dict[str, tuple[str, ...]],
-    after: dict[str, tuple[str, ...]],
+    diff: Changes,
     covered: Mapping[str, set[int]] | None,
 ) -> dict[Line, list[Fact]]:
     result: dict[Line, list[Fact]] = {}
@@ -196,8 +187,8 @@ def risks(
     head: dict[str, _Signals] = {}
     for edit in edits:
         old, new = edit.old, edit.new
-        was = _signals(old, before, base)
-        now = _signals(new, after, head)
+        was = _signals(old, diff, base, False)
+        now = _signals(new, diff, head, True)
         facts: list[Fact] = []
         for tag, label in (
             ("check", "A check was removed"),

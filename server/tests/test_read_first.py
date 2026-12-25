@@ -201,3 +201,26 @@ def test_multiline_interface_and_private_method(compare: Compare) -> None:
     assert [(t.kind, t.line, t.detail, t.callers) for t in read.touches] == [
         ("interface", 3, "Public interface put changed", ()),
     ]
+
+
+def test_five_thousand_lines(compare: Compare) -> None:
+    """Time read_first including Git. Creating the two revisions is outside the timer."""
+    base = "".join(f"sink.record({i}, current)\n" for i in range(2500))
+    moved = base.replace("current", "result").replace("record(1234", "record(4321")
+    added = "def publish(sink):\n" + "".join(f"    sink.save({i})\n" for i in range(4999))
+    pairs = [
+        ({"one.py": base}, {"two.py": moved}),
+        ({"one.py": base}, {"one.py": base.replace("current", "0")}),
+        ({"use.py": "publish(store)"}, {"use.py": "publish(store)", "new.py": added}),
+    ]
+    compare.prepare(pairs)
+    for scenario, (before, after) in zip(("move", "replace", "add"), pairs, strict=True):
+        timings = []
+        for _ in range(5):
+            result = compare(before, after)
+            timings.append(round(compare.elapsed * 1000, 1))
+            assert result.total == 5000
+            assert len(result.places) == (1 if scenario == "move" else 40)
+            if scenario == "move":
+                assert result.places[0].first == 1235
+        print(f"\n5,000 lines ({scenario}), ms {timings}")

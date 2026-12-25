@@ -34,7 +34,7 @@ def read_first(
     impact = {}
     for effect in effects:
         impact.setdefault((effect.path, effect.line), {})[effect.kind] = Fact(effect.detail, _IMPACT[effect.kind])
-    facts = risks(edits, diff.before, diff.after, covered)
+    facts = risks(edits, diff, covered)
     places = []
     for edit in edits:
         line = edit.at

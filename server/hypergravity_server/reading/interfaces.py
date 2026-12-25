@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .revisions import Changes, git
-from .risks import tree
 from .types import Edit, Fact, Line, Touch
 
 
@@ -62,10 +61,10 @@ def _language(path: str) -> str:
     return _LANG.get(path.rsplit(".", 1)[-1], "")
 
 
-def _declarations(lang: str, lines: tuple[str, ...]) -> Iterator[Declaration]:
+def _declarations(lang: str, lines: tuple[str, ...], diff: Changes) -> Iterator[Declaration]:
     if lang == "py":
         if any("def " in line or "class " in line for line in lines):
-            if module := tree(lines):
+            if module := diff.tree(lines):
                 yield from _python(lines, module.body)
         return
     pattern = _DECL[lang]
@@ -99,11 +98,13 @@ def _callers(project: Path, head: str, symbols: set[tuple[str, str]]) -> dict[tu
         return sites
     languages = {lang for lang, _ in symbols}
     paths = ["*." + ext for ext, lang in _LANG.items() if lang in languages]
-    patterns = sorted({name for _, name in symbols})
+    # Git tests each fixed pattern separately. For many names, filter on
+    # the opening parenthesis and check identifiers in one pass here.
+    patterns = sorted({name for _, name in symbols}) if len(symbols) <= 3 else ["("]
     revision = head + "^{tree}"
     try:
         data = git(
-            project, "grep", "--threads=1", "-I", "-n", "-z", "-w", "-F", "--no-color",
+            project, "grep", "--threads=1", "-I", "-n", "-z", "-F", "--no-color",
             "-f", "-", "--end-of-options", revision, "--", *paths, data="\n".join(patterns).encode(),
         )
     except subprocess.CalledProcessError as exc:
@@ -134,7 +135,9 @@ def interfaces(
         if key not in scopes:
             lines = (diff.after if new else diff.before)[line.path]
             scope = scopes[key] = {}
-            for declaration in _declarations(lang, lines):
+            if lang == "py" and re.search(r"(?:^|/)tests?/|(?:^|/)test_[^/]+\.py$|_test\.py$", line.path):
+                return None
+            for declaration in _declarations(lang, lines, diff):
                 for number in range(declaration.first, declaration.end + 1):
                     scope[number] = declaration
         return scopes[key].get(line.number)
