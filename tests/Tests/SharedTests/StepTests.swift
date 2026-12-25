@@ -157,8 +157,10 @@ struct StepWordsTests {
         ("run_command", #"{"command":"pytest"}"#, "Skipped due to user steering update.", "Didn’t run pytest, skipped"),
         ("run_command", #"{"command":"pytest"}"#, "Blocked: session is in 'plan' (read-only) mode.", "Didn’t run pytest, not allowed"),
         ("edit_file", #"{"path":"App.swift"}"#, "Interrupted by user steering.", "Didn’t change App.swift, stopped"),
-        ("read_file", #"{"path":"App.swift"}"#, "Cancelled by user.", "Read App.swift, stopped"),
-        ("run_command", #"{"command":"pytest"}"#, "Rejected by user.", "Denied pytest"),
+        ("read_file", #"{"path":"App.swift"}"#, "Cancelled by user.", "Didn’t read App.swift, stopped"),
+        ("web_fetch", #"{"url":"https://example.com/a"}"#, "Skipped due to user steering update.", "Didn’t read example.com/a, skipped"),
+        ("ask_user", #"{"question":"Which one?"}"#, "Cancelled by user.", "Question unanswered, stopped"),
+        ("run_command", #"{"command":"pytest"}"#, "Rejected by user.", "Didn’t run pytest, denied"),
     ])
     func onlyWhatYouRefusedSaysYouSaidNo(name: String, arguments: String, output: String, words: String) {
         let tool = makeTool(name: name, argumentsJSON: arguments, status: .rejected, output: output)
@@ -182,17 +184,63 @@ struct StepWordsTests {
             status: .rejected
         )
 
-        #expect(StepWords.describe(command).plain == "Denied rm -rf build")
-        #expect(StepWords.describe(edit).plain == "Denied change to App.swift")
-        #expect(StepWords.describe(read).plain == "Read App.swift, denied")
+        #expect(StepWords.describe(command).plain == "Didn’t run rm -rf build, denied")
+        #expect(StepWords.describe(edit).plain == "Didn’t change App.swift, denied")
+        #expect(StepWords.describe(read).plain == "Didn’t read App.swift, denied")
     }
 
     @Test func stepsWithoutArgumentsStillReadAsSentences() {
         let noCommand = makeTool(name: "run_command", status: .rejected)
         let noPath = makeTool(name: "edit_file", status: .rejected)
 
-        #expect(StepWords.describe(noCommand).plain == "Denied a command")
-        #expect(StepWords.describe(noPath).plain == "Denied change")
+        #expect(StepWords.describe(noCommand).plain == "Didn’t run a command, denied")
+        #expect(StepWords.describe(noPath).plain == "Didn’t change a file, denied")
+    }
+
+    /// The helper says the same in `hyg`, from `_TO_DO` in hyg/words.py.
+    @Test(arguments: [
+        ("run_command", #"{"command":"npm test"}"#, "Running npm test", "Ran npm test", "Didn’t run npm test, denied", "Ran npm test, failed"),
+        ("write_file", #"{"path":"a/New.swift"}"#, "Writing New.swift", "Wrote New.swift", "Didn’t write New.swift, denied", "Couldn’t write New.swift"),
+        ("edit_file", #"{"path":"a/App.swift"}"#, "Changing App.swift", "Changed App.swift", "Didn’t change App.swift, denied", "Couldn’t change App.swift"),
+        ("read_file", #"{"path":"a/App.swift"}"#, "Reading App.swift", "Read App.swift", "Didn’t read App.swift, denied", "Couldn’t read App.swift"),
+        ("list_dir", #"{"path":"a/src"}"#, "Looking in src", "Looked in src", "Didn’t look in src, denied", "Couldn’t look in src"),
+        ("list_dir", "{}", "Looking in the folder", "Looked in the folder", "Didn’t look in the folder, denied", "Couldn’t look in the folder"),
+        ("find_files", #"{"pattern":"*.py"}"#, "Looking for *.py", "Looked for *.py", "Didn’t look for *.py, denied", "Couldn’t look for *.py"),
+        ("search_files", #"{"query":"Diff"}"#, "Searching for Diff", "Searched for Diff", "Didn’t search for Diff, denied", "Couldn’t search for Diff"),
+        ("search_files", "{}", "Searching files", "Searched files", "Didn’t search files, denied", "Couldn’t search files"),
+        ("git_diff", #"{"path":"App.swift"}"#, "Viewing changes in App.swift", "Viewed changes in App.swift", "Didn’t view changes in App.swift, denied", "Couldn’t view changes in App.swift"),
+        ("web_search", #"{"query":"swift"}"#, "Searching the web for swift", "Searched the web for swift", "Didn’t search the web for swift, denied", "Couldn’t search the web for swift"),
+        ("web_search", "{}", "Searching the web", "Searched the web", "Didn’t search the web, denied", "Couldn’t search the web"),
+        ("web_fetch", #"{"url":"https://example.com/a"}"#, "Reading example.com/a", "Read example.com/a", "Didn’t read example.com/a, denied", "Couldn’t read example.com/a"),
+        ("helper", #"{"task":"Look for it"}"#, "Using another agent for Look for it", "Used another agent for Look for it", "Didn’t use another agent for Look for it, denied", "Couldn’t use another agent for Look for it"),
+        ("helper", "{}", "Using another agent", "Used another agent", "Didn’t use another agent, denied", "Couldn’t use another agent"),
+        ("mcp_tool", #"{"tool":"linear"}"#, "Using linear", "Used linear", "Didn’t use linear, denied", "Couldn’t use linear"),
+        ("ask_user", "{}", "Asking a question", "Question answered", "Question unanswered", "Couldn’t ask a question"),
+    ])
+    func everyKindOfStepSaysWhatHappened(name: String, arguments: String, now: String, past: String, denied: String, failed: String) {
+        func words(_ status: ToolCallStatus) -> String { StepWords.describe(makeTool(name: name, argumentsJSON: arguments, status: status)).plain }
+        #expect(words(.running) == now)
+        #expect(words(.pendingApproval) == now)
+        #expect(words(.completed) == past)
+        #expect(words(.rejected) == denied)
+        #expect(words(.error) == failed)
+        #expect(StepWords.describe(makeTool(name: name, argumentsJSON: arguments, status: .error)).isBad)
+        #expect(!StepWords.describe(makeTool(name: name, argumentsJSON: arguments, status: .rejected)).isBad)
+    }
+
+    @Test func whatWasNotDoneIsNotCounted() {
+        func read(_ file: String, _ status: ToolCallStatus = .completed, _ output: String? = nil) -> ToolCallItem {
+            makeTool(id: file, name: "read_file", argumentsJSON: #"{"path":"\#(file)"}"#, status: status, output: output)
+        }
+        func words(_ tools: ToolCallItem...) -> StepText { StepWords.describe(TranscriptStep(id: "s", tools: tools)) }
+
+        #expect(words(read("a"), read("b"), read("c", .rejected)).plain == "Read 2 files, 1 denied")
+        #expect(words(read("a"), read("b", .error), read("c", .rejected, "Skipped due to user steering update.")).plain == "Read 1 file, 1 skipped, 1 failed")
+        #expect(words(read("a", .rejected), read("b", .rejected), read("c", .rejected)).plain == "Didn’t read a and 2 more, denied")
+        #expect(words(read("a", .error), read("b", .error)).plain == "Couldn’t read a and 1 more")
+        #expect(words(read("a", .error), read("b", .error)).isBad)
+        #expect(words(read("a", .rejected), read("b", .error)).plain == "Didn’t read a and 1 more, 1 denied, 1 failed")
+        #expect(!words(read("a"), read("b", .error)).isBad)
     }
 
     @Test func aZeroInFrontDoesNotHideTheRealNumber() {
@@ -223,11 +271,11 @@ struct StepWordsTests {
             output: "Interrupted"
         )
 
-        #expect(StepWords.describe(interruptedCommand).rest == ", stopped")
+        #expect(StepWords.describe(interruptedCommand).plain == "Didn’t finish swift build, stopped")
         #expect(StepWords.describe(interruptedCommand).isBad)
-        #expect(StepWords.describe(cancelledEdit).rest == ", stopped")
+        #expect(StepWords.describe(cancelledEdit).plain == "Didn’t change App.swift, stopped")
         #expect(StepWords.describe(cancelledEdit).isBad)
-        #expect(StepWords.describe(interruptedRead).rest == ", stopped")
+        #expect(StepWords.describe(interruptedRead).plain == "Didn’t read App.swift, stopped")
         #expect(StepWords.describe(interruptedRead).isBad)
     }
 

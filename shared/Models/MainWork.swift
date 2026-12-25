@@ -86,10 +86,11 @@ struct MainWords: Equatable, Sendable {
             }
         case .lost?:
             title = Copy.Main.lost(main?.missing ?? 0, branch)
-            notes = [piece?.lost.isEmpty == false ? Copy.Main.lostNoteWithLines : Copy.Main.lostNote]
+            let missing = main?.missing ?? 0
+            notes = [piece?.lost.isEmpty == false ? Copy.Main.lostNoteWithLines(missing) : Copy.Main.lostNote(missing)]
         case .unclear?:
             title = Copy.Main.unclear(main?.missing ?? 0, branch)
-            notes = [Copy.Main.unclearNote]
+            notes = [Copy.Main.unclearNote(main?.missing ?? 0)]
         case .looking?:
             title = Copy.Main.looking(branch)
         case .open?, nil:

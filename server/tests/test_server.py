@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -229,6 +230,15 @@ def _auth_headers(token: str = TEST_TOKEN) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def test_who_takes_over_gets_a_model_of_its_own(tmp_path: Path, workspace: Path) -> None:
+    app, _, _ = _make_test_app(tmp_path, workspace)
+    with TestClient(app) as client:
+        model_of = app.state.steps._default_model_of
+        assert client.portal is not None
+        assert client.portal.call(model_of, "local") == "muse-glimmer-1.5-30b-mlx"
+        assert client.portal.call(model_of, "codex") == "default"
+
+
 def _receive_until(ws, predicate, max_events: int = 80) -> list[dict[str, Any]]:
     collected: list[dict[str, Any]] = []
     for _ in range(max_events):
@@ -368,9 +378,7 @@ async def test_workspace_tools_streaming_and_git(git_workspace: Path) -> None:
 
     # 3. read_file
     content = read_file(git_workspace, "hello.txt", start_line=2, end_line=3)
-    assert "2: line two" in content
-    assert "3: line three" in content
-    assert "1: line one" not in content
+    assert re.fullmatch(r"File: hello\.txt \(lines 2-3 of \d+\)\nline two\nline three", content)
 
     # 4. search_files
     found = await search_files(git_workspace, "Hello", glob="*.py")

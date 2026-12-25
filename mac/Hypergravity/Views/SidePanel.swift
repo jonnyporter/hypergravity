@@ -264,7 +264,7 @@ struct ChangesPage: View {
         }
         let branch = changes.branch.map { " on \($0)" } ?? ""
         if changes.files.isEmpty, let ahead {
-            return "\(ahead.count == 1 ? "1 commit" : "\(ahead.count) commits")\(branch) \(ahead.count == 1 ? "is" : "are") not in \(ahead.of) yet."
+            return "\(CountWords.commits(ahead.count))\(branch) \(ahead.count == 1 ? "is" : "are") not in \(ahead.of) yet."
         }
         guard let totals = conversation.changeTotals else { return "All changes\(branch) are committed." }
         return "Uncommitted changes\(branch). \(CountWords.changes(added: totals.added, removed: totals.removed))."
@@ -346,7 +346,7 @@ private struct ChangedFile: View {
     private var isDeleted: Bool { file.status.contains("D") }
 
     private func note(_ diff: FileDiff) -> String {
-        let how = isDeleted ? "Deleted" : diff.isNewFile ? "New" : diff.places.count > 1 ? "Changed in \(diff.places.count) places" : "Changed"
+        let how = isDeleted ? "Deleted" : diff.isNewFile ? "New" : diff.places.count > 1 ? "Changed in \(CountWords.number(diff.places.count)) places" : "Changed"
         return file.isOwn == false ? Copy.Changes.byOthers(how) : how
     }
 }
@@ -409,7 +409,7 @@ private struct FilesPage: View {
                 if let content {
                     FileText(content: content)
                 } else {
-                    Text(problem ?? "Loading file").type(.macRow).foregroundStyle(HG.muted).padding(20)
+                    Text(problem ?? "Loading file").type(.macRow).foregroundStyle(problem == nil ? HG.muted : HG.bad).padding(20)
                     Spacer()
                 }
             } else {

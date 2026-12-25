@@ -9,7 +9,7 @@ struct ModeChoice: View {
     let onChoose: (AgentMode) -> Void
 
     var body: some View {
-        ChoiceButton(title: mode.label, label: "Agent mode", width: 380) { close in
+        ChoiceButton(choice: .mode, title: mode.label, label: "Agent mode", width: 380) { close in
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 10) {
                     MacLabel("Agent mode")
@@ -54,7 +54,7 @@ struct FolderChoice: View {
     }
 
     var body: some View {
-        ChoiceButton(title: title, short: folder.map(PathWords.name), label: "Folder") { close in
+        ChoiceButton(choice: .folder, title: title, short: folder.map(PathWords.name), label: "Folder") { close in
             VStack(alignment: .leading, spacing: 8) {
                 MacLabel("Folder on this Mac")
                 VStack(spacing: 0) {

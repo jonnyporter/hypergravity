@@ -80,7 +80,7 @@ struct OutputBox: View {
         let shown = isCut ? lines.suffix(limit).joined(separator: "\n") : text
         VStack(alignment: .leading, spacing: 0) {
             if isCut {
-                Button("Show all \(lines.count) lines") { showsAll = true }
+                Button("Show all \(CountWords.lines(lines.count))") { showsAll = true }
                     .buttonStyle(.quiet(HG.muted, .label, alignment: .leading))
                     .padding(.horizontal, 14)
                 Rule()

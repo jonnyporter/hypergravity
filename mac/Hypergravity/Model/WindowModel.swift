@@ -73,6 +73,8 @@ final class WindowModel {
         case auto(String?)
         /// `nil` lets the person choose the message.
         case restore(String, before: String?)
+        /// Takes the models out of memory while a session works with one.
+        case unload
 
         var id: Self { self }
     }
