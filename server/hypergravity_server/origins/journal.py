@@ -260,9 +260,9 @@ class Journal:
         return row[0] if row else None
 
     def reason(self, edit: int) -> tuple[Any, ...]:
-        """Kind, session, text, whether it is held back, step, worker, time, commit, checks."""
+        """Kind, session, text, whether it is held back, step, worker, time, checks."""
         return self.db.execute("""
-            SELECT kind, session, text, is_held_back, name, worker, steps.at, commit_id, checks FROM edits
+            SELECT kind, session, text, is_held_back, name, worker, steps.at, checks FROM edits
             JOIN steps ON steps.id = step JOIN requests ON requests.id = request
             LEFT JOIN landings ON landings.id = landing WHERE edits.id = ?
         """, (edit,)).fetchone()  # fmt: skip

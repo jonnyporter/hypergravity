@@ -170,11 +170,17 @@ class Origins:
                         kept.add(i + link[0])
         gone = [Block(i, went) for i, went, _, _ in found if went]
         is_new = {n for _, _, k, came in found for n in range(k, k + len(came)) if n not in links or links[n] & 1}
-        for (n, size), _, (_, j), _ in _moved(gone, _blocks(new, is_new)):
+        for (n, size), _, (_, j), _ in _moved(gone, _blocks(new, is_new), least=1):
             links.update((n + d, 2 * (j + d + 1)) for d in range(size))
             is_new.difference_update(range(n, n + size))
+        # A line that went and came is not a new one, also when nobody can say which of them it is.
+        lost = {key(line) for block in gone for line in block.text}
+        unclear = [n for n in is_new if telling(new[n]) and key(new[n]) in lost]
+        for n in unclear:
+            links.pop(n, None)
+        is_new.difference_update(unclear)
         came = _blocks(new, is_new)
-        away = []
+        away = [(n, 1, 0, _NOWHERE) for n in unclear]
         # Something can be put there before it is taken away here, or after.
         for (n, size), _, (g, j), is_sure in _moved(self._cut.get(session, []), came):
             away.append((n, size, self._cut[session][g].edit, j if is_sure else _NOWHERE))
@@ -305,12 +311,12 @@ class Origins:
         number = int(request[1]) if request else None
         if not id:
             return Origin("git", commit.text if commit else None, None, commit.date if commit else None, oid, author=author, pull_request=number)
-        kind, session, text, is_held_back, step, worker, at, landed, checks = self._journal.reason(id)
+        kind, session, text, is_held_back, step, worker, at, checks = self._journal.reason(id)
         date = datetime.fromtimestamp(at, UTC).isoformat()
         if kind != STEP:
             return Origin("hand", None, None, date, oid or None, author=author, pull_request=number)
         return Origin(
-            "step", text, worker, date, oid or landed, json.loads(checks) if checks else None, session, step, author, number,
+            "step", text, worker, date, oid or None, json.loads(checks) if checks and oid else None, session, step, author, number,
             is_held_back=bool(is_held_back),
         )  # fmt: skip
 
@@ -325,11 +331,11 @@ def _blocks(text: list[bytes], numbers: set[int]) -> list[Block]:
     return [Block(run[0], [text[n] for n in run]) for run in runs(numbers)]
 
 
-def _moved(gone: list[Block], came: list[Block]) -> Iterator[tuple[tuple[int, int], int, tuple[int, int], bool]]:
+def _moved(gone: list[Block], came: list[Block], *, least: int = 2) -> Iterator[tuple[tuple[int, int], int, tuple[int, int], bool]]:
     """What went and came again: the first line and how many, the block that came, the block that went and the line
     that it was, and whether that is sure. A block that was moved twice comes from where it stood last."""
     old, new = ([([key(line) for line in block.text], [telling(line) for line in block.text]) for block in blocks] for blocks in (gone, came))
-    for f, i, size, weight, places in again(old, new):
+    for f, i, size, weight, places in again(old, new, least=least):
         last = max(gone[g].edit for g, _ in places)
         found = [(g, j) for g, j in places if gone[g].edit == last]
         g, j = found[0]

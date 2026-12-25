@@ -27,8 +27,14 @@ module mut namespace new nil none None not null open or override package pass pr
 raise ref repeat required return self Self set short some static str string String struct super switch template then
 this throw throws trait true True try type typedef typeof union unsigned use using var virtual void where while with
 yield""".split())  # fmt: skip
-# After these, a name is a new one.
-_DEFINES = frozenset(b"as case catch class const def enum fn for func function import let struct type typealias val var".split())
+# After these, a name is a new one. After `import` it is the name of something that stands elsewhere.
+_DEFINES = frozenset(b"as case catch class const def enum fn for func function let struct type typealias val var".split())
+# Words that a value follows. After any other word, a round bracket is a call.
+_THEN_VALUE = frozenset(b"and assert await case del elif else for if in is not or raise return throw until while with yield".split())
+# A formatter puts round brackets around a whole value: after one of these, and before one of those.
+_BEFORE_WHOLE = (_THEN_VALUE | frozenset(b"= ( [ { , : > import".split())) - frozenset(b"and is not or".split())
+_AFTER_WHOLE = frozenset(b", ) ] } : {".split())
+_GOES_ON = frozenset(b"and else for if in is not or".split())
 _BELONGS_ABOVE = re.compile(rb"\s*([)\]}]|</|(end|else|elif|except|finally|catch|done|fi)\b)")
 _CLOSES = re.compile(rb"(?:</[\w.:-]+>|[)\]}>;,:\s]|\b(?:end|done|fi|esac)\b)+$")
 # Longer texts are compared piece by piece, and after so many steps (a quarter of a second) the rest counts as different.
@@ -204,14 +210,34 @@ def _tokens(line: bytes) -> list[bytes]:
 
 
 def _plain(group: list[list[bytes]], *, is_wrapped: bool) -> list[bytes]:
-    """Without what a formatter puts in or takes out: a comma before a bracket that closes, a semicolon,
-    and round brackets where a line was wrapped."""
+    """Without what a formatter puts in or takes out: a semicolon, a comma before a bracket that closes, and round
+    brackets around a whole value where a line was wrapped. The comma in `(a,)` means something, and so do the
+    brackets in `a and (b or c)`."""
+    lines = ([token for token in line if token != b";"] for line in group)
+    tokens = [(token, n == len(line)) for line in lines for n, token in enumerate(line, 1)]
     found: list[bytes] = []
-    for token in chain.from_iterable(group):
-        if token in (b")", b"]", b"}") and found and found[-1] == b",":
-            found.pop()
-        if token != b";" and not (is_wrapped and token in (b"(", b")")):
-            found.append(token)
+    opened: list[tuple[int, int]] = []
+    commas = 0
+    for (token, is_last), (after, _) in zip(tokens, [*tokens[1:], (b",", True)]):
+        if token in (b"(", b"[", b"{"):
+            opened.append((len(found), commas))
+            commas = 0
+        elif token in (b")", b"]", b"}") and opened:
+            at, outside = opened.pop()
+            before = found[at - 1] if at else b"="
+            is_call = before in (b")", b"]", b">") or (_is_word(before) and before not in _THEN_VALUE)
+            if found[-1] == b"," and (token != b")" or commas > 1 or is_call):
+                found.pop()
+                commas -= 1
+            is_whole = not commas or (not opened and before in (b"=", b"import", b"in", b"return", b"yield"))
+            is_end = after in _AFTER_WHOLE or (is_last and _is_word(after) and after not in _GOES_ON)
+            commas = outside
+            if is_wrapped and is_whole and is_end and token == b")" and before in _BEFORE_WHOLE:
+                del found[at]
+                continue
+        elif token == b",":
+            commas += 1
+        found.append(token)
     return found
 
 
@@ -329,10 +355,12 @@ def _renames(
 
 
 def _is_defined(line: list[bytes], i: int) -> bool:
-    before, after = line[max(0, i - 1) : i], line[i + 1 : i + 3]
-    if before and (before[0] in b"=:>|" or (line[i] in _COMMON and _is_word(before[0]) and before[0] not in _DEFINES)):
+    before, after = line[:i], line[i + 1 : i + 3]
+    if before and (before[-1] in b"=:>|" or (line[i] in _COMMON and _is_word(before[-1]) and before[-1] not in _DEFINES)):
         return False  # It is a value or a type.
-    return not _DEFINES.isdisjoint(line[:i]) or after[:1] == [b":"] or (after[:1] == [b"="] and after != [b"=", b"="])
+    if b"{" in before:  # What is unpacked had its name before.
+        before = before[len(before) - before[::-1].index(b"{") :]
+    return not _DEFINES.isdisjoint(before) or after[:1] == [b":"] or (after[:1] == [b"="] and after != [b"=", b"="])
 
 
 def _is_name(token: bytes) -> bool:
@@ -342,20 +370,23 @@ def _is_name(token: bytes) -> bool:
 type Run = tuple[list[int], list[int]]
 
 
-def again(gone: Sequence[Run], fresh: Sequence[Run]) -> Iterator[tuple[int, int, int, int, list[tuple[int, int]]]]:
+def again(gone: Sequence[Run], fresh: Sequence[Run], *, least: int = 2) -> Iterator[tuple[int, int, int, int, list[tuple[int, int]]]]:
     """Blocks of the first that turn up in the second. Each run is the keys of its lines and how telling they
-    are. Gives the run, the line, the length, how telling it is, and all the places it can have come from."""
+    are. Gives the run, the line, the length, how telling it is, and all the places it can have come from.
+    What is less telling than 2 also has to be the only one of its kind on both sides."""
     places: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for g, (keys, _) in enumerate(gone):
         for j, value in enumerate(keys):
             if value:
                 places[value].append((g, j))
+    count = Counter(chain.from_iterable(keys for keys, _ in fresh))
     for f, (keys, weights) in enumerate(fresh):
         i = done = 0
         while i < len(keys):
-            most, best = 1, []
             # A line that says nothing only counts beside others. So blocks are found by the first line that does.
-            for g, j in places.get(keys[i], ())[:64] if weights[i] else ():
+            found = places.get(keys[i], []) if weights[i] else []
+            most, best = max(least, 1 + (count[keys[i]] > 1 or len(found) > 1)), []
+            for g, j in found[:64]:
                 source, up, down, weight = gone[g][0], 0, 1, weights[i]
                 while i - up > done and j > up and keys[i - up - 1] == source[j - up - 1]:
                     up += 1
@@ -364,7 +395,7 @@ def again(gone: Sequence[Run], fresh: Sequence[Run]) -> Iterator[tuple[int, int,
                     down += 1
                 if weight > most:
                     most, best = weight, []
-                if weight == most > 1:
+                if weight == most:
                     best.append((g, j, up, down))
             if best:
                 up, down = min(up for _, _, up, _ in best), min(down for _, _, _, down in best)

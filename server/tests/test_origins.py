@@ -11,34 +11,43 @@ import pytest
 from histories import limited, many, told
 from hypergravity_server.origins import Origins
 from hypergravity_server.origins.history import Reader
+from hypergravity_server.origins.lines import match, telling
 
 
-def test_steps_keep_their_own_checks_and_the_edits_in_between(tmp_path: Path) -> None:
-    db = tmp_path / "history.sqlite"
+def test_steps_keep_their_own_checks_and_the_edits_in_between(repo: Path, tmp_path: Path) -> None:
+    db, dates = tmp_path / "history.sqlite", repo / "dates"
     start = "class Importer:\n"
     first = start + "    limit = 1970\n"
     hand = first + "    allow_negative = True\n"
     last = hand.replace("1970", "1900")
+    dates.write_text(start)
+    begin = save(repo, "Begin")
     with Origins(db) as notes:
         notes.wrote("a", "Use the epoch", "one", "A", "dates", start, first)
-        notes.landed("a", "old", {"passed": 34})
+        dates.write_text(first)
+        old = save(repo, "Dates")
+        notes.landed("a", old, {"passed": 34})
         notes.wrote("a", "Accept older records", "two", "B", "dates", hand, last)
-        assert [origin.confidence for origin in notes.why(tmp_path, "dates", 1, last)] == ["around"] * 2
-        assert notes.why(tmp_path, "dates", 2, last)[0].commit is None
-        notes.landed("a", "new", 12)
-        notes.followed("old", "intermediate")
-        notes.followed("intermediate", "squashed")
-        notes.followed("new", "squashed")
+        assert notes.why(repo, "dates", 1, last)[0].commit == begin
+        # It is not in a commit yet, so nothing was checked.
+        assert [(origin.commit, origin.checks) for origin in notes.why(repo, "dates", 2, last)] == [(None, None), (old, {"passed": 34})]
+        dates.write_text(last)
+        new = save(repo, "Older dates")
+        notes.landed("a", new, 12)
+        git(repo, "reset", "--soft", begin)
+        squashed = save(repo, "Dates, also older ones")
+        notes.followed(old, new)
+        notes.followed(new, squashed)
     assert b"allow_negative" not in db.read_bytes()
     with Origins(db) as notes:
-        now, prior = notes.why(tmp_path, "dates", 2, last)
+        now, prior = notes.why(repo, "dates", 2, last)
         assert (now.message, now.worker, now.step, now.checks) == ("Accept older records", "B", "two", 12)
         assert (prior.message, prior.worker, prior.step, prior.checks) == ("Use the epoch", "A", "one", {"passed": 34})
-        assert now.date and prior.date and now.commit == prior.commit == "squashed"
-        assert notes.why(tmp_path, "dates", 3, last)[0].kind == "hand"
-        assert notes.why(tmp_path, "dates", 2, last.replace("1900", "1800"))[0].kind == "hand"
+        assert now.date and prior.date and now.commit == prior.commit == squashed
+        assert notes.why(repo, "dates", 3, last)[0].kind == "hand"
+        assert notes.why(repo, "dates", 2, last.replace("1900", "1800"))[0].kind == "hand"
         for line in (0, -1, 4):
-            assert not notes.why(tmp_path, "dates", line, last)
+            assert not notes.why(repo, "dates", line, last)
     notes.forget()
     assert not db.exists()
 
@@ -69,6 +78,9 @@ def test_do_not_guess_between_two_writers(tmp_path: Path) -> None:
         notes.wrote("c", "Another", "three", "C", "c", None, one + two)
         assert [notes.why(tmp_path, "c", n, one + two)[0].worker for n in (1, 2, 3, 4)] == ["C"] * 4
         assert not notes.why(tmp_path, "absent", 1, "return value\n")
+        # What was there before the first step is not known, but the line below it is.
+        notes.wrote("d", "Below", "four", "D", "d", one, one + two)
+        assert [(origin.message, origin.confidence) for origin in notes.why(tmp_path, "d", 1, one + two)] == [("Below", "around")]
         assert not notes.why(tmp_path, "c", 1, b"a\0b")
 
 
@@ -204,6 +216,89 @@ def test_a_new_name_is_not_another_function(tmp_path: Path) -> None:
             notes.wrote("a", "Write it", "1", "A", was, None, text)
             notes.wrote("b", "Change it", "1", "B", was, text, changed)
             assert notes.why(tmp_path, was, 1, changed)[0].worker == notes.why(tmp_path, was, 2, changed)[0].worker == worker
+
+
+_HASH = "from hashlib import md5\n\n\ndef name(text):\n    return md5(text).hexdigest()\n"
+_HTTP = "def start():\n    port = 80\n    return port\n\n\ndef check():\n    return ok\n"
+_PRICE = "def total(price):\n    tax = price * 0.08\n    return price + tax\n"
+_SHIPPING = _PRICE.replace("    return", "    shipping = 5\n    return")
+_TRACE = "    client.trace_mode()\n"
+_USERS = "def test_users(client):\n    start = open_session()\n    client.accept(json)\n" + _TRACE + "    assert client.get(users)\n"
+_ORDERS = "def test_orders(client):\n    start = open_session()\n    client.accept(json)\n    assert client.get(orders)\n    assert currency(start)\n"
+_TRACED = _ORDERS.replace("    assert client", _TRACE + "    assert client")
+_CHECKS = "def user(user):\n    if not user.active:\n        audit(denied)\n        return 1\n\n\ndef order(order):\n    if not order.paid:\n        audit(denied)\n        return 2\n"
+_AUDIT = "        audit(denied)\n"
+
+
+@pytest.mark.parametrize(
+    "story, path, line, reasons",
+    [
+        # Another function is no new name for the old one.
+        ([("", "Hash", {"x": _HASH}), ("A", "Safer", {"x": _HASH.replace("md5", "sha256")}), ("", "Go on", {})], "x", 5, ["Safer", "Hash"]),
+        # Squashed when the branch below had moved on, and one short line is all of it.
+        ([("", "Begin", {"x": _HTTP}), ("A", "Use HTTPS", {"x": _HTTP.replace("80", "443")}), ("", "Check", {"x": _HTTP.replace("ok", "well")}),
+          ("read", "", {}), ("", "Squashed (#12)", {"x": _HTTP.replace("80", "443").replace("ok", "well")})], "x", 2, ["Use HTTPS", "Begin"]),
+        # Somebody changed another line between the steps of two sessions.
+        ([("", "Begin", {"x": _PRICE}), ("A", "Shipping", {"x": _SHIPPING}), ("put", "", {"x": _SHIPPING.replace("0.08", "0.1")}),
+          ("B", "Discount", {"x": _SHIPPING.replace("0.08", "0.1") + "discount = 2\n"}), ("A", "lands", {})], "x", 3, ["Shipping"]),
+        # Two wrote the same, and the work of the first one was taken.
+        ([("", "Begin", {"x": _HTTP}), ("A", "Use HTTPS", {"x": _HTTP.replace("80", "443")}), ("put", "", {"x": _HTTP}),
+          ("B", "Try it", {"x": _HTTP.replace("80", "443")}), ("A", "lands", {})], "x", 2, ["Use HTTPS", "Begin"]),
+        # Short lines that changed places are not each other.
+        ([("", "Begin", {"x": "import app.io\n"}), ("", "See", {"x": "import app.ui\nimport app.io\n"}),
+          ("", "Keep", {"x": "import app.ui\nimport app.io\nimport app.db\n"}), ("A", "Sort", {"x": "import app.db\nimport app.io\nimport app.ui\n"}),
+          ("", "Sorted", {})], "x", 1, ["Keep"]),
+        # A file that says the same as another one, which came long before.
+        ([("A", "Users", {"x": _USERS}), ("A", "lands", {}), ("", "Orders", {"y": _USERS})], "y", 1, ["Orders", "Users"]),
+        # The first three lines of the copy stand in both tests.
+        ([("", "Users", {"x": _USERS}), ("", "Orders", {"x": _USERS + _ORDERS}), ("", "Trace", {"x": _USERS + _TRACED}),
+          ("", "Refunds", {"y": _TRACED.replace("test_orders", "test_refunds")})], "y", 2, ["Refunds", "Orders"]),
+        # Only the second of two equal lines came back.
+        ([("", "Users", {"x": _CHECKS[:_CHECKS.index("def order")]}), ("", "Orders", {"x": _CHECKS}), ("", "Quiet", {"x": _CHECKS.replace(_AUDIT, "")}),
+          ("", "Again\n\nThis reverts commit {}.", {"x": "return 1".join([_CHECKS.split("return 1")[0].replace(_AUDIT, ""), _CHECKS.split("return 1")[1]])})],
+         "x", 8, ["Orders"]),
+    ],
+)  # fmt: skip
+def test_stories(repo: Path, tmp_path: Path, story: list[tuple[str, str, dict[str, str]]], path: str, line: int, reasons: list[str]) -> None:
+    """Without a name in front it is a commit. `A` and `B` are sessions, and their work can land. `put` changes files, and nobody notes it."""
+    commit = ""
+    with Origins(tmp_path / "db") as notes:
+        for who, message, files in story:
+            for name, text in files.items():
+                file = repo / name
+                if who in ("A", "B"):
+                    notes.wrote(who, message, "1", who, name, file.read_text() if file.exists() else None, text)
+                file.write_text(text)
+            if not who or message == "lands":
+                commit = save(repo, message.format(commit))
+                if who:
+                    notes.landed(who, commit)
+            elif who == "read":
+                assert notes.prepare(repo)
+        found = notes.why(repo, path, line, (repo / path).read_text())
+        assert [(origin.message or "").split("\n")[0] for origin in found or []] == reasons
+
+
+def test_what_a_formatter_does_and_what_it_never_does() -> None:
+    def is_same(old: str, new: str) -> bool:
+        before, after = old.encode().split(b"\n"), new.encode().split(b"\n")
+        [links] = match([(0, (0, before, 0, after))], lambda _: (before, after))
+        return all(link and link[1] for link, line in zip(links, after) if telling(line))
+
+    for old, new in [
+        ("found = first_value or other_value", "found = (\n    first_value\n    or other_value\n)"), ("load(first_value)", "load(\n    first_value,\n)"),
+        ("from orders import first_value, other_value", "from orders import (\n    first_value,\n    other_value,\n)"),
+        ("found = (first_value)\nother = second_value", "found = first_value\n\nother = second_value"),
+        ("found = load<Order>(first_value)", "found = load<Order>(\n  first_value,\n);"),
+    ]:  # fmt: skip
+        assert is_same(old, new) and is_same(new, old)
+    for old, new in [
+        ("execute(query, (user_id))", "execute(query, (user_id,))"), ("text = pattern % (user_id)", "text = pattern % (user_id,)"),
+        ("return (member or coupon) and not expired", "return member or (\n    coupon and not expired\n)"),
+        ("load((first_value, other_value))", "load(\n    first_value, other_value\n)"),
+        ("found = price * (amount + shipping)", "found = (\n    price * amount + shipping\n)"),
+    ]:  # fmt: skip
+        assert not is_same(old, new) and not is_same(new, old)
 
 
 def test_after_a_restart_and_a_change_by_hand(repo: Path, tmp_path: Path) -> None:
