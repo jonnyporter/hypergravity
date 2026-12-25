@@ -180,8 +180,8 @@ private struct SplitDiffBlock: View {
 
     private func spoken(_ line: DiffLine) -> String {
         switch line.kind {
-        case .added: return "Added: \(line.text)"
-        case .removed: return "Removed: \(line.text)"
+        case .added: return Copy.Changes.added(line.text)
+        case .removed: return Copy.Changes.removed(line.text)
         case .context, .note: return line.text
         }
     }

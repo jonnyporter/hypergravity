@@ -515,6 +515,9 @@ enum Copy {
         static let addPicture = "Add a picture"
         /// Where: the same drawing. When: a picture is being made smaller for sending. Longest: 40.
         static let addingPicture = "Adding a picture"
+        /// Where: VoiceOver only, for the choice of who works, in the box on the iPhone. `name` is a
+        /// model or an agent. Longest without `name`: 20.
+        static func worker(_ name: String) -> String { "Model, \(name)" }
     }
 
     // MARK: - The list of changes
@@ -524,6 +527,11 @@ enum Copy {
         /// person, work in the same folder, and this file was not changed by this session. `how`
         /// is "Changed", "New" or "Deleted". Longest without `how`: 30.
         static func byOthers(_ how: String) -> String { "\(how), not by this session" }
+
+        /// Where: VoiceOver only, for one line of a file, where the eye sees green or red. `line` is
+        /// the code itself. Longest without `line`: 20.
+        static func added(_ line: String) -> String { "Added: \(line)" }
+        static func removed(_ line: String) -> String { "Removed: \(line)" }
 
         /// Where: a quiet line under the title of the list. When: there are thousands of new files
         /// or very large ones that Git does not know, for example in `node_modules`. They are only

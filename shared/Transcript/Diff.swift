@@ -16,8 +16,8 @@ struct DiffLine: Identifiable, Equatable, Sendable {
     /// For VoiceOver, which sees no colours.
     var spoken: String {
         switch kind {
-        case .added: return "Added: \(text)"
-        case .removed: return "Removed: \(text)"
+        case .added: return Copy.Changes.added(text)
+        case .removed: return Copy.Changes.removed(text)
         case .context, .note: return text
         }
     }

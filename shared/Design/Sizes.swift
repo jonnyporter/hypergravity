@@ -27,6 +27,7 @@ enum Sized {
     /// The line with the facts.
     static let fact = TypeStyle.macMono
     static let factHeight: CGFloat = 22
+    static let factLines: CGFloat = 0
     static let factReach: CGFloat = -3
     #else
     static let title = TypeStyle.headline
@@ -41,6 +42,8 @@ enum Sized {
     static let column = ScreenWidth.column
     static let fact = TypeStyle.monoSmall
     static let factHeight: CGFloat = 36
+    /// Two lines of them stand closer together than what a finger may touch around each.
+    static let factLines: CGFloat = -13
     static let factReach: CGFloat = -4
     #endif
 }

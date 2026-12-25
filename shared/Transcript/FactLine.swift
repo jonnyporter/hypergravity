@@ -7,7 +7,7 @@ struct FactLine: View {
     let onOpen: (WorkPlace) -> Void
 
     var body: some View {
-        Flow(spacing: 16) {
+        Flow(spacing: 16, lineSpacing: Sized.factLines) {
             ForEach(facts) { fact in
                 if let place = fact.opens {
                     Button { onOpen(place) } label: { words(fact) }

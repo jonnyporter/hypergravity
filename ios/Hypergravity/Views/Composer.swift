@@ -299,7 +299,7 @@ struct ComposerBar: View {
             }
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-        .accessibilityLabel("Model, \(appState.name(worker))")
+        .accessibilityLabel(Copy.Box.worker(appState.name(worker)))
     }
 
     private var addPicture: some View {
@@ -328,7 +328,7 @@ struct ComposerBar: View {
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityHint("Interrupts it")
-        } else if !chat.isWorking || isCommand, !isBareSlash {
+        } else if !isBareSlash {
             Button("Send") { send(nil) }
                 .buttonStyle(.pill(main, height: 44, fillsWidth: false))
                 .fixedSize()
