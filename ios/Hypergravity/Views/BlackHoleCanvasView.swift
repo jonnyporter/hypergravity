@@ -107,20 +107,20 @@ private struct BlackHoleQuality {
     let extent: Double
     let frameInterval: Double
 
-    init(size: CGFloat, fillsWidth: Bool, thermallyThrottled: Bool = false) {
+    init(size: CGFloat, fillsWidth: Bool, mode: BlackHoleMode = .idle, thermallyThrottled: Bool = false) {
         switch size {
         case ..<40:
             maxSteps = thermallyThrottled ? 28 : 40
             stepScale = thermallyThrottled ? 0.25 : 0.20
             octaves = thermallyThrottled ? 1 : 2
             extent = 5.4
-            frameInterval = 1.0 / 30.0
+            frameInterval = (mode == .idle) ? (1.0 / 20.0) : (1.0 / 30.0)
         case ..<72:
             maxSteps = thermallyThrottled ? 30 : 44
             stepScale = thermallyThrottled ? 0.24 : 0.18
             octaves = thermallyThrottled ? 1 : 2
             extent = 6.2
-            frameInterval = 1.0 / 30.0
+            frameInterval = (mode == .idle) ? (1.0 / 20.0) : (1.0 / 30.0)
         case ..<180:
             maxSteps = thermallyThrottled ? 44 : 72
             stepScale = thermallyThrottled ? 0.19 : 0.135
@@ -302,7 +302,7 @@ struct BlackHoleView: View {
     /// Capped at 60 Hz during drag/shockwave, dropping to 30 Hz under Low Power Mode or thermal pressure.
     private func frameInterval(for quality: BlackHoleQuality) -> Double {
         if ProcessInfo.processInfo.isLowPowerModeEnabled || isThermallyThrottled {
-            return 1.0 / 30.0
+            return max(quality.frameInterval, 1.0 / 30.0)
         }
         if dragOffset != nil || shockStart != nil {
             return 1.0 / 60.0
@@ -323,6 +323,7 @@ struct BlackHoleView: View {
         let quality = BlackHoleQuality(
             size: size,
             fillsWidth: fillsWidth,
+            mode: mode,
             thermallyThrottled: isThermallyThrottled
         )
         TimelineView(.animation(minimumInterval: frameInterval(for: quality), paused: isPaused)) { timeline in

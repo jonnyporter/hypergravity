@@ -76,6 +76,7 @@ class ChatMessage(BaseModel):
     role: MessageRole
     content: str = ""
     reasoning_content: str | None = None
+    thinking_seconds: float | None = None
     image_data_urls: list[str] = Field(default_factory=list)
     tool_calls: list[ToolCallItem] = Field(default_factory=list)
     created_at: str
@@ -111,6 +112,9 @@ class SessionSummary(BaseModel):
     message_count: int = 0
     has_pending_approval: bool = False
     has_pending_question: bool = False
+    is_active: bool = False
+    active_state: str = "idle"
+    active_started_at: str | None = None
 
 
 class SessionDetail(BaseModel):
@@ -121,6 +125,7 @@ class SessionDetail(BaseModel):
     queued_steers: list[QueuedSteer] = Field(default_factory=list)
     is_active: bool = False
     active_state: str = "idle"
+    active_started_at: str | None = None
 
 
 class CreateSessionRequest(BaseModel):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -413,6 +414,7 @@ class _SessionRuntime:
     interrupted_step_gen: int = 0
     pending_interrupt: bool = False
     active_state: str = "idle"
+    active_started_at: str | None = None
     policy_revision: int = 0
     in_flight_commit: asyncio.Task[Any] | None = None
     steer_queue: list[QueuedSteer] = field(default_factory=list)
@@ -470,6 +472,13 @@ class AgentRunner:
             return False, "idle"
         return True, rt.active_state or ("loading_model" if load_active else "thinking")
 
+    def get_runtime_started_at(self, session_id: str) -> str | None:
+        is_active, _ = self.get_runtime_status(session_id)
+        if not is_active:
+            return None
+        rt = self._runtimes.get(session_id)
+        return rt.active_started_at if rt is not None else None
+
     def get_queued_steers(self, session_id: str) -> list[QueuedSteer]:
         rt = self._runtimes.get(session_id)
         if rt is None:
@@ -483,10 +492,20 @@ class AgentRunner:
     async def _set_status_and_broadcast(
         self, session_id: str, state: str, detail: str
     ) -> None:
-        self._rt(session_id).active_state = state
+        rt = self._rt(session_id)
+        rt.active_state = state
+        if state == "idle":
+            rt.active_started_at = None
+        elif rt.active_started_at is None:
+            rt.active_started_at = utc_now()
         await self.broadcaster.broadcast(
             session_id,
-            {"type": "status", "state": state, "detail": detail},
+            {
+                "type": "status",
+                "state": state,
+                "detail": detail,
+                "started_at": rt.active_started_at,
+            },
         )
 
     async def notify_session_updated(
@@ -585,10 +604,16 @@ class AgentRunner:
                 rt.active_task = None
             rt.stopping_run_id = None
             rt.active_state = "idle"
+            rt.active_started_at = None
 
         await self.broadcaster.broadcast(
             session_id,
-            {"type": "status", "state": "idle", "detail": "Stopped"},
+            {
+                "type": "status",
+                "state": "idle",
+                "detail": "Stopped",
+                "started_at": None,
+            },
         )
 
     async def shutdown(self) -> None:
@@ -960,6 +985,7 @@ class AgentRunner:
                 return
             rt.active_run_id = run_id
             rt.active_state = "thinking"
+            rt.active_started_at = utc_now()
             rt.pending_interrupt = False
             rt.interrupted_step_gen = 0
 
@@ -970,6 +996,7 @@ class AgentRunner:
                     if rt.active_run_id == run_id:
                         rt.active_run_id = None
                         rt.active_state = "idle"
+                        rt.active_started_at = None
                 await self.broadcaster.broadcast(
                     session_id, {"type": "error", "message": "Session not found"}
                 )
@@ -1015,6 +1042,7 @@ class AgentRunner:
                     rt.active_run_id = None
                     rt.active_task = None
                     rt.active_state = "idle"
+                    rt.active_started_at = None
             raise
 
     def _cleanup_task(
@@ -1028,6 +1056,7 @@ class AgentRunner:
         if rt.active_run_id == run_id:
             rt.active_run_id = None
             rt.active_state = "idle"
+            rt.active_started_at = None
 
     async def _is_model_vision_capable(self, model_id: str) -> bool:
         if model_id in self._vision_cache:
@@ -1261,43 +1290,70 @@ class AgentRunner:
         content_chunks: list[str] = []
         accumulated_calls: list[AccumulatedToolCall] = []
         streaming_started = False
+        reasoning_started_mono: float | None = None
+        reasoning_ended_mono: float | None = None
 
-        async for event in self.lmstudio.stream_chat_completion(
-            model_id=session.model_id,
-            messages=openai_messages,
-            tools=TOOL_DEFINITIONS,
-        ):
-            if event.kind == "reasoning_delta":
-                reasoning_chunks.append(event.text)
-                assistant_msg.reasoning_content = "".join(reasoning_chunks)
-                await self.broadcaster.broadcast(
-                    session.id,
-                    {
-                        "type": "reasoning_delta",
-                        "message_id": assistant_msg.id,
-                        "delta": event.text,
-                    },
-                )
-            elif event.kind == "content_delta":
-                if not streaming_started:
-                    streaming_started = True
-                    await self._set_status_and_broadcast(
+        try:
+            async for event in self.lmstudio.stream_chat_completion(
+                model_id=session.model_id,
+                messages=openai_messages,
+                tools=TOOL_DEFINITIONS,
+            ):
+                if event.kind == "reasoning_delta":
+                    if event.text and reasoning_started_mono is None:
+                        reasoning_started_mono = time.monotonic()
+                    reasoning_chunks.append(event.text)
+                    assistant_msg.reasoning_content = "".join(reasoning_chunks)
+                    await self.broadcaster.broadcast(
                         session.id,
-                        "streaming",
-                        "Streaming response...",
+                        {
+                            "type": "reasoning_delta",
+                            "message_id": assistant_msg.id,
+                            "delta": event.text,
+                        },
                     )
-                content_chunks.append(event.text)
-                assistant_msg.content = "".join(content_chunks)
-                await self.broadcaster.broadcast(
-                    session.id,
-                    {
-                        "type": "content_delta",
-                        "message_id": assistant_msg.id,
-                        "delta": event.text,
-                    },
+                elif event.kind == "content_delta":
+                    if (
+                        event.text
+                        and reasoning_started_mono is not None
+                        and reasoning_ended_mono is None
+                    ):
+                        reasoning_ended_mono = time.monotonic()
+                    if not streaming_started:
+                        streaming_started = True
+                        await self._set_status_and_broadcast(
+                            session.id,
+                            "streaming",
+                            "Streaming response...",
+                        )
+                    content_chunks.append(event.text)
+                    assistant_msg.content = "".join(content_chunks)
+                    await self.broadcaster.broadcast(
+                        session.id,
+                        {
+                            "type": "content_delta",
+                            "message_id": assistant_msg.id,
+                            "delta": event.text,
+                        },
+                    )
+                elif event.kind == "tool_calls":
+                    if (
+                        event.tool_calls
+                        and reasoning_started_mono is not None
+                        and reasoning_ended_mono is None
+                    ):
+                        reasoning_ended_mono = time.monotonic()
+                    accumulated_calls = event.tool_calls
+        finally:
+            if reasoning_started_mono is not None:
+                end = (
+                    reasoning_ended_mono
+                    if reasoning_ended_mono is not None
+                    else time.monotonic()
                 )
-            elif event.kind == "tool_calls":
-                accumulated_calls = event.tool_calls
+                assistant_msg.thinking_seconds = round(
+                    max(0.1, end - reasoning_started_mono), 1
+                )
 
         return accumulated_calls
 
@@ -1412,13 +1468,19 @@ class AgentRunner:
                                 rt.active_run_id = None
                                 rt.active_task = None
                                 rt.active_state = "idle"
+                                rt.active_started_at = None
                     if should_continue:
                         turn += 1
                         continue
 
                     await self.broadcaster.broadcast(
                         session_id,
-                        {"type": "status", "state": "idle", "detail": ""},
+                        {
+                            "type": "status",
+                            "state": "idle",
+                            "detail": "",
+                            "started_at": None,
+                        },
                     )
                     return
 
@@ -1497,6 +1559,7 @@ class AgentRunner:
                                 rt.active_run_id = None
                                 rt.active_task = None
                                 rt.active_state = "idle"
+                                rt.active_started_at = None
                     if turn + 1 < max_turns:
                         turn += 1
                         continue
@@ -1519,6 +1582,7 @@ class AgentRunner:
                             "type": "status",
                             "state": "idle",
                             "detail": "Reached maximum tool turns",
+                            "started_at": None,
                         },
                     )
                     return
@@ -1568,13 +1632,19 @@ class AgentRunner:
                     rt.active_run_id = None
                     rt.active_task = None
                     rt.active_state = "idle"
+                    rt.active_started_at = None
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "error", "message": str(exc)},
             )
             await self.broadcaster.broadcast(
                 session_id,
-                {"type": "status", "state": "idle", "detail": ""},
+                {
+                    "type": "status",
+                    "state": "idle",
+                    "detail": "",
+                    "started_at": None,
+                },
             )
 
     async def _execute_coordination_tool(

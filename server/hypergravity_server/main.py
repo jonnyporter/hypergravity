@@ -82,6 +82,20 @@ def _extract_bearer(authorization: str | None) -> str | None:
     return None
 
 
+def _attach_runtime_status(
+    session: SessionSummary, agent: AgentRunner
+) -> SessionSummary:
+    is_active, active_state = agent.get_runtime_status(session.id)
+    active_started_at = agent.get_runtime_started_at(session.id)
+    return session.model_copy(
+        update={
+            "is_active": is_active,
+            "active_state": active_state,
+            "active_started_at": active_started_at,
+        }
+    )
+
+
 def _build_quick_paths(default_workspace: str) -> list[dict[str, str]]:
     home = Path.home()
     candidates = [
@@ -508,8 +522,13 @@ def create_app(
     @app.get("/api/sessions", dependencies=[Depends(require_auth)])
     async def list_sessions(request: Request) -> dict[str, Any]:
         database: Database = request.app.state.db
+        agent: AgentRunner = request.app.state.agent
         sessions = await database.list_sessions()
-        return {"sessions": [s.model_dump() for s in sessions]}
+        return {
+            "sessions": [
+                _attach_runtime_status(s, agent).model_dump() for s in sessions
+            ]
+        }
 
     @app.post("/api/sessions", dependencies=[Depends(require_auth)])
     async def create_session(
@@ -544,19 +563,20 @@ def create_app(
         session = await database.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
+        session = _attach_runtime_status(session, agent)
         messages = await database.list_messages(session_id)
         pending_approvals = await database.list_pending_approvals(session_id)
         pending_questions = await database.list_pending_questions(session_id)
         queued_steers = agent.get_queued_steers(session_id)
-        is_active, active_state = agent.get_runtime_status(session_id)
         return SessionDetail(
             session=session,
             messages=messages,
             pending_approvals=pending_approvals,
             pending_questions=pending_questions,
             queued_steers=queued_steers,
-            is_active=is_active,
-            active_state=active_state,
+            is_active=session.is_active,
+            active_state=session.active_state,
+            active_started_at=session.active_started_at,
         )
 
     @app.patch("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
@@ -611,7 +631,7 @@ def create_app(
                 sandbox_policy_changed=sandbox_policy_changed,
             )
 
-        return updated
+        return _attach_runtime_status(updated, agent)
 
     @app.delete("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
     async def delete_session(

@@ -26,6 +26,82 @@ private struct PickedImageData: Transferable {
     }
 }
 
+private struct ChatScrollGeometry: Equatable {
+    let offsetY: CGFloat
+    let contentHeight: CGFloat
+    let containerHeight: CGFloat
+}
+
+private struct ChatScrollTrackingModifier: ViewModifier {
+    @Binding var isPinnedToBottom: Bool
+    @Binding var isUserScrolling: Bool
+    @Binding var lastOffsetY: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollPhaseChange { _, newPhase in
+                    switch newPhase {
+                    case .interacting, .decelerating:
+                        isUserScrolling = true
+                    case .idle:
+                        isUserScrolling = false
+                    case .tracking, .animating:
+                        break
+                    @unknown default:
+                        isUserScrolling = false
+                    }
+                }
+                .onScrollGeometryChange(for: ChatScrollGeometry.self) { geometry in
+                    ChatScrollGeometry(
+                        offsetY: geometry.visibleRect.minY,
+                        contentHeight: geometry.contentSize.height,
+                        containerHeight: geometry.visibleRect.height
+                    )
+                } action: { _, geo in
+                    let distanceFromBottom = max(0, geo.contentHeight - (geo.offsetY + geo.containerHeight))
+                    if isUserScrolling {
+                        if geo.contentHeight > geo.containerHeight + 10, geo.offsetY < lastOffsetY - 2 {
+                            isPinnedToBottom = false
+                        } else if distanceFromBottom <= 44 {
+                            isPinnedToBottom = true
+                        } else if distanceFromBottom > 60 {
+                            isPinnedToBottom = false
+                        }
+                    } else if !isPinnedToBottom && distanceFromBottom <= 36 {
+                        isPinnedToBottom = true
+                    }
+                    lastOffsetY = geo.offsetY
+                }
+        } else {
+            content
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 8).onChanged { value in
+                        if value.translation.height > 12 {
+                            isPinnedToBottom = false
+                        }
+                    }
+                )
+        }
+    }
+}
+
+private extension View {
+    func chatScrollTracking(
+        isPinnedToBottom: Binding<Bool>,
+        isUserScrolling: Binding<Bool>,
+        lastOffsetY: Binding<CGFloat>
+    ) -> some View {
+        modifier(
+            ChatScrollTrackingModifier(
+                isPinnedToBottom: isPinnedToBottom,
+                isUserScrolling: isUserScrolling,
+                lastOffsetY: lastOffsetY
+            )
+        )
+    }
+}
+
 struct ChatView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var tipJar: TipJarManager
@@ -57,13 +133,24 @@ struct ChatView: View {
     @State private var expandedReasoningIDs: Set<String> = []
     @State private var expandedActivityGroupIDs: Set<String> = []
     @State private var shockwaveTrigger: Int = 0
-    @State private var activityStartedAt: Date? = nil
+    @State private var timelineItems: [ChatTimelineItem] = []
+    @State private var isPinnedToBottom: Bool = true
+    @State private var isUserScrolling: Bool = false
+    @State private var lastScrollOffsetY: CGFloat = 0
+    @State private var scrollToBottomRequest: Int = 0
     @FocusState private var isComposerFocused: Bool
 
     init(session: SessionSummary, apiClient: APIClient) {
         self.apiClient = apiClient
         _session = State(initialValue: session)
-        _socket = StateObject(wrappedValue: SessionSocket(sessionID: session.id, apiClient: apiClient))
+        let initialActivityStart = session.activeStartedAt.flatMap(TimestampFormatter.parse)
+        _socket = StateObject(
+            wrappedValue: SessionSocket(
+                sessionID: session.id,
+                apiClient: apiClient,
+                initialActivityStartedAt: initialActivityStart
+            )
+        )
     }
 
     private var currentBlackHoleMode: BlackHoleMode {
@@ -104,141 +191,70 @@ struct ChatView: View {
     }
 
     var body: some View {
+        chatRootWithPresentations
+            .onChange(of: selectedPhotoItems) { _, newItems in
+                guard !newItems.isEmpty else { return }
+                photoEncodingTask?.cancel()
+                photoEncodingTask = Task { await encodePickedPhotos(newItems) }
+            }
+            .onChange(of: appState.networkGeneration) { _, _ in
+                socket.reconnectNow()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                switch newPhase {
+                case .background:
+                    socket.handleBackground()
+                case .active:
+                    Task { await socket.handleForegroundResume() }
+                default:
+                    break
+                }
+            }
+            .onChange(of: socket.agentState) { _, newState in
+                if newState == .idle {
+                    evaluateTipPromptIfIdle()
+                }
+            }
+            .onChange(of: socket.pendingApprovals) { _, _ in
+                rebuildTimelineItems()
+            }
+            .onChange(of: socket.pendingQuestions) { _, _ in
+                rebuildTimelineItems()
+            }
+            .onChange(of: socket.activityStartedAt) { _, _ in
+                rebuildTimelineItems()
+            }
+            .onChange(of: socket.connectionState) { _, newState in
+                if !newState.isConnected {
+                    hasPendingCompletedTurnForTip = false
+                    pendingTipTurnMessageID = nil
+                }
+            }
+            .onChange(of: tipJar.shouldPresentTipPrompt) { _, shouldShow in
+                if shouldShow {
+                    evaluateTipPromptIfIdle()
+                }
+            }
+            .onAppear {
+                configureSocketCallbacks()
+                rebuildTimelineItems()
+                socket.start()
+            }
+            .onDisappear {
+                photoEncodingTask?.cancel()
+                photoEncodingTask = nil
+                socket.disconnect()
+            }
+    }
+
+    private var chatRootWithPresentations: some View {
         ZStack {
             CosmicBackgroundView(accentGlow: backgroundGlowTint)
 
             VStack(spacing: 0) {
-                compactStatusStrip
-
-                if let loadProgress = socket.modelLoadProgress {
-                    modelLoadProgressBanner(loadProgress)
-                } else if socket.agentState == .loadingModel {
-                    modelLoadProgressBanner(
-                        ModelLoadProgress(
-                            modelID: session.modelID,
-                            progress: 0.15,
-                            detail: socket.statusDetail ?? "Loading model into Mac memory..."
-                        )
-                    )
-                }
-
-                if hasPlanOrFocus {
-                    PlanChecklistView(
-                        focus: socket.currentFocus,
-                        steps: socket.planSteps,
-                        isAgentActive: socket.agentState.isActive
-                    )
-                }
-
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            if socket.isLoadingHistory && socket.messages.isEmpty {
-                                VStack(spacing: 14) {
-                                    BlackHoleView(mode: .thinking, size: 74, isOccluded: isSheetOccluding)
-                                    Text("Loading conversation...")
-                                        .font(.subheadline)
-                                        .foregroundStyle(HGTheme.textSecondary)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 54)
-                            } else if socket.messages.isEmpty {
-                                emptyChatPrompt
-                            } else {
-                                ForEach(timelineItems) { item in
-                                    timelineRow(item)
-                                        .id(item.id)
-                                }
-                            }
-
-                            if shouldShowLiveActivityCard {
-                                liveActivityCard
-                                    .id("LIVE_ACTIVITY_CARD")
-                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                            }
-
-                            Color.clear
-                                .frame(height: 1)
-                                .id("BOTTOM_ANCHOR")
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.top, 12)
-                        .padding(.bottom, 18)
-                    }
-                    .refreshable {
-                        await socket.refreshHistoryNow()
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: socket.streamRevision) { _, _ in
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
-                        }
-                    }
-                    .onChange(of: socket.messages.count) { _, _ in
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
-                        }
-                    }
-                    .onChange(of: shouldShowLiveActivityCard) { _, isVisible in
-                        if isVisible {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
-                            }
-                        }
-                    }
-                    .onChange(of: socket.agentState) { _, newState in
-                        if newState.isActive {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
-                            }
-                        }
-                    }
-                    .onChange(of: scrollToToolAnchorID) { _, targetID in
-                        guard let targetID else { return }
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            proxy.scrollTo(targetID, anchor: .center)
-                        }
-                        scrollToToolAnchorID = nil
-                    }
-                }
-
-                if let connectionError = socket.connectionError, !socket.connectionState.isConnected {
-                    let message = appState.message(for: connectionError) ?? connectionError.localizedDescription
-                    NoticeCard(
-                        systemImage: "wifi.exclamationmark",
-                        title: socket.needsManualRetry ? "Session Disconnected" : socket.connectionState.label,
-                        message: message,
-                        tint: HGTheme.amberGold,
-                        actionTitle: "Reconnect",
-                        action: {
-                            socket.reconnectNow()
-                        }
-                    )
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-                }
-
-                if let error = socket.lastError {
-                    errorBanner(error)
-                }
-
-                if let firstQuestion = socket.pendingQuestions.first {
-                    stickyQuestionBanner(firstQuestion)
-                }
-
-                if !socket.pendingApprovals.isEmpty {
-                    stickyApprovalBanner
-                }
-
-                if !socket.queuedSteers.isEmpty {
-                    queuedSteersStrip
-                }
-
-                if shouldShowSlashStrip {
-                    slashCommandStrip
-                }
-
-                composerBar
+                chatHeaderBar
+                chatTimelineArea
+                chatFooterArea
             }
         }
         .navigationTitle(session.title)
@@ -302,7 +318,8 @@ struct ChatView: View {
         )
         .confirmationDialog("Select Agent Mode", isPresented: $showModePickerDialog, titleVisibility: .visible) {
             ForEach(AgentMode.allCases) { mode in
-                Button(mode == session.agentMode ? "\(mode.label) (Active)" : mode.label) {
+                let buttonTitle = mode == session.agentMode ? "\(mode.label) (Active)" : mode.label
+                Button(buttonTitle) {
                     requestAgentModeChange(mode)
                 }
             }
@@ -318,55 +335,202 @@ struct ChatView: View {
         } message: {
             Text("In Auto mode, Hypergravity runs shell commands and edits files on your Mac without per-action confirmation.")
         }
-        .onChange(of: selectedPhotoItems) { _, newItems in
-            guard !newItems.isEmpty else { return }
-            photoEncodingTask?.cancel()
-            photoEncodingTask = Task { await encodePickedPhotos(newItems) }
-        }
-        .onChange(of: appState.networkGeneration) { _, _ in
-            socket.reconnectNow()
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            switch newPhase {
-            case .background:
-                socket.handleBackground()
-            case .active:
-                Task { await socket.handleForegroundResume() }
-            default:
-                break
+    }
+
+    // MARK: - Living Top Status Strip & Main Layout Sections
+
+    private var chatHeaderBar: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                compactStatusStrip
+
+                if hasPlanOrFocus {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.07))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 12)
+
+                    PlanChecklistView(
+                        focus: socket.currentFocus,
+                        steps: socket.planSteps,
+                        isAgentActive: socket.agentState.isActive
+                    )
+                }
             }
-        }
-        .onChange(of: socket.agentState) { oldState, newState in
-            if newState.isActive && (!oldState.isActive || activityStartedAt == nil) {
-                activityStartedAt = Date()
-            } else if newState == .idle {
-                activityStartedAt = nil
-                evaluateTipPromptIfIdle()
+            .background(HGTheme.glassFill)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(HGTheme.specularBorderGradient)
+                    .frame(height: 0.75)
             }
-        }
-        .onChange(of: socket.connectionState) { _, newState in
-            if !newState.isConnected {
-                hasPendingCompletedTurnForTip = false
-                pendingTipTurnMessageID = nil
+
+            if let loadProgress = socket.modelLoadProgress {
+                modelLoadProgressBanner(loadProgress)
+            } else if socket.agentState == .loadingModel {
+                modelLoadProgressBanner(
+                    ModelLoadProgress(
+                        modelID: session.modelID,
+                        progress: 0.15,
+                        detail: socket.statusDetail ?? "Loading model into Mac memory..."
+                    )
+                )
             }
-        }
-        .onChange(of: tipJar.shouldPresentTipPrompt) { _, shouldShow in
-            if shouldShow {
-                evaluateTipPromptIfIdle()
-            }
-        }
-        .onAppear {
-            configureSocketCallbacks()
-            socket.start()
-        }
-        .onDisappear {
-            photoEncodingTask?.cancel()
-            photoEncodingTask = nil
-            socket.disconnect()
         }
     }
 
-    // MARK: - Living Top Status Strip
+    private var chatTimelineArea: some View {
+        ScrollViewReader { proxy in
+            ZStack(alignment: .bottomTrailing) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if socket.isLoadingHistory && socket.messages.isEmpty {
+                            VStack(spacing: 14) {
+                                BlackHoleView(mode: .thinking, size: 74, isOccluded: isSheetOccluding)
+                                Text("Loading conversation...")
+                                    .font(.subheadline)
+                                    .foregroundStyle(HGTheme.textSecondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 54)
+                        } else if socket.messages.isEmpty {
+                            emptyChatPrompt
+                        } else {
+                            ForEach(timelineItems) { item in
+                                timelineRow(item)
+                                    .id(item.id)
+                            }
+                        }
+
+                        if shouldShowLiveActivityCard {
+                            liveActivityCard
+                                .id("LIVE_ACTIVITY_CARD")
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+
+                        Color.clear
+                            .frame(height: 1)
+                            .id("BOTTOM_ANCHOR")
+                            .onAppear {
+                                if #available(iOS 18.0, *) {
+                                    // iOS 18 uses onScrollGeometryChange for precise bottom pinning.
+                                } else {
+                                    isPinnedToBottom = true
+                                }
+                            }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 18)
+                }
+                .chatScrollTracking(
+                    isPinnedToBottom: $isPinnedToBottom,
+                    isUserScrolling: $isUserScrolling,
+                    lastOffsetY: $lastScrollOffsetY
+                )
+                .refreshable {
+                    await socket.refreshHistoryNow()
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: socket.streamRevision) { _, _ in
+                    rebuildTimelineItems()
+                    if isPinnedToBottom && !isUserScrolling {
+                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                    }
+                }
+                .onChange(of: socket.messages.count) { _, _ in
+                    rebuildTimelineItems()
+                    if isPinnedToBottom && !isUserScrolling {
+                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                    }
+                }
+                .onChange(of: shouldShowLiveActivityCard) { _, isVisible in
+                    if isVisible && isPinnedToBottom && !isUserScrolling {
+                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                    }
+                }
+                .onChange(of: socket.agentState) { _, newState in
+                    rebuildTimelineItems()
+                    if newState.isActive && isPinnedToBottom && !isUserScrolling {
+                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                    }
+                }
+                .onChange(of: scrollToBottomRequest) { _, _ in
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                    }
+                }
+                .onChange(of: scrollToToolAnchorID) { _, targetID in
+                    guard let targetID else { return }
+                    isPinnedToBottom = false
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        proxy.scrollTo(targetID, anchor: .center)
+                    }
+                    scrollToToolAnchorID = nil
+                }
+
+                if !isPinnedToBottom && !socket.messages.isEmpty {
+                    Button {
+                        isPinnedToBottom = true
+                        scrollToBottomRequest += 1
+                    } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(HGTheme.textPrimary)
+                            .frame(width: 38, height: 38)
+                            .floatingGlass(in: Circle(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Jump to latest")
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: isPinnedToBottom)
+        }
+    }
+
+    private var chatFooterArea: some View {
+        VStack(spacing: 0) {
+            if let connectionError = socket.connectionError, !socket.connectionState.isConnected {
+                let message = appState.message(for: connectionError) ?? connectionError.localizedDescription
+                NoticeCard(
+                    systemImage: "wifi.exclamationmark",
+                    title: socket.needsManualRetry ? "Session Disconnected" : socket.connectionState.label,
+                    message: message,
+                    tint: HGTheme.amberGold,
+                    actionTitle: "Reconnect",
+                    action: {
+                        socket.reconnectNow()
+                    }
+                )
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+            }
+
+            if let error = socket.lastError {
+                errorBanner(error)
+            }
+
+            if let firstQuestion = socket.pendingQuestions.first {
+                stickyQuestionBanner(firstQuestion)
+            }
+
+            if !socket.pendingApprovals.isEmpty {
+                stickyApprovalBanner
+            }
+
+            if !socket.queuedSteers.isEmpty {
+                queuedSteersStrip
+            }
+
+            if shouldShowSlashStrip {
+                slashCommandStrip
+            }
+
+            composerBar
+        }
+    }
 
     private var compactStatusStrip: some View {
         HStack(spacing: 8) {
@@ -460,12 +624,6 @@ struct ChatView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(HGTheme.glassFill)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(HGTheme.specularBorderGradient)
-                .frame(height: 0.75)
-        }
     }
 
     // MARK: - Glowing Model Load Banner
@@ -639,8 +797,8 @@ struct ChatView: View {
 
     // MARK: - Timeline Grouping & Message Rendering
 
-    private var timelineItems: [ChatTimelineItem] {
-        buildTimelineItems(from: socket.messages)
+    private func rebuildTimelineItems() {
+        timelineItems = buildTimelineItems(from: socket.messages)
     }
 
     private func buildTimelineItems(from messages: [ChatMessage]) -> [ChatTimelineItem] {
@@ -713,13 +871,18 @@ struct ChatView: View {
                 )
 
                 if !trimmedReasoning.isEmpty {
+                    let startedAt = isStreamingReasoning
+                        ? (socket.reasoningStartedAtByMessageID[msg.id] ?? socket.activityStartedAt)
+                        : nil
                     group.steps.append(
                         ActivityStep(
                             id: "THINK_\(msg.id)",
                             kind: .thinking(
                                 messageID: msg.id,
                                 text: trimmedReasoning,
-                                isStreaming: isStreamingReasoning
+                                isStreaming: isStreamingReasoning,
+                                durationSeconds: msg.thinkingSeconds,
+                                startedAt: startedAt
                             )
                         )
                     )
@@ -932,15 +1095,23 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let reasoning = message.reasoningContent,
                !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let lastVisibleID = socket.messages.last(where: { $0.role != .tool })?.id
+                let isStreamingReasoning = (socket.agentState == .thinking && message.id == lastVisibleID)
+                let startedAt = isStreamingReasoning
+                    ? (socket.reasoningStartedAtByMessageID[message.id] ?? socket.activityStartedAt)
+                    : nil
                 thinkingDisclosure(
                     messageID: message.id,
                     reasoning: reasoning,
-                    isStreamingReasoning: socket.agentState == .thinking && message.id == socket.messages.last?.id
+                    isStreamingReasoning: isStreamingReasoning,
+                    durationSeconds: message.thinkingSeconds,
+                    startedAt: startedAt
                 )
             }
 
             if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 MarkdownContentView(text: message.content)
+                    .equatable()
             }
 
             if !message.toolCalls.isEmpty {
@@ -974,8 +1145,18 @@ struct ChatView: View {
         .padding(.vertical, 2)
     }
 
-    private func thinkingDisclosure(messageID: String, reasoning: String, isStreamingReasoning: Bool) -> some View {
+    private func thinkingDisclosure(
+        messageID: String,
+        reasoning: String,
+        isStreamingReasoning: Bool,
+        durationSeconds: Double?,
+        startedAt: Date?
+    ) -> some View {
         let isExpanded = expandedReasoningIDs.contains(messageID)
+        let completedTitle = durationSeconds.map {
+            "Thought for \(DurationFormatter.short(seconds: $0))"
+        } ?? "Thinking"
+
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.16)) {
@@ -990,13 +1171,26 @@ struct ChatView: View {
                     Image(systemName: "brain")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(HGTheme.violet)
-                    Text(isStreamingReasoning ? "Thinking..." : "Thinking")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(HGTheme.textSecondary)
                     if isStreamingReasoning {
+                        if let startedAt {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                Text("Thinking... \(DurationFormatter.elapsed(since: startedAt, now: context.date))")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(HGTheme.textSecondary)
+                            }
+                        } else {
+                            Text("Thinking...")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(HGTheme.textSecondary)
+                        }
                         ProgressView()
                             .controlSize(.mini)
                             .tint(HGTheme.violet)
+                    } else {
+                        Text(completedTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(HGTheme.textSecondary)
                     }
                     Spacer()
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
@@ -1082,12 +1276,9 @@ struct ChatView: View {
         }()
 
         return HStack(alignment: .center, spacing: 9) {
-            BlackHoleView(
-                mode: socket.agentState.isActive ? currentBlackHoleMode : .thinking,
-                size: 20,
-                isOccluded: isSheetOccluding
-            )
-            .clipShape(Circle())
+            ProgressView()
+                .controlSize(.small)
+                .tint(liveActivityTint)
 
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(liveActivityHeadline)
@@ -1105,9 +1296,9 @@ struct ChatView: View {
 
             Spacer(minLength: 6)
 
-            if socket.agentState.isActive, let startedAt = activityStartedAt {
+            if socket.agentState.isActive, let startedAt = socket.activityStartedAt {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(formattedElapsedTime(since: startedAt, now: context.date))
+                    Text(DurationFormatter.elapsed(since: startedAt, now: context.date))
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(liveActivityTint)
@@ -1128,16 +1319,6 @@ struct ChatView: View {
             highlightColor: liveActivityTint.opacity(0.55)
         )
         .animation(.easeInOut(duration: 0.2), value: socket.agentState)
-    }
-
-    private func formattedElapsedTime(since start: Date, now: Date) -> String {
-        let totalSeconds = max(0, Int(now.timeIntervalSince(start)))
-        let minutes = totalSeconds / 60
-        let seconds = totalSeconds % 60
-        if minutes > 0 {
-            return String(format: "%dm %02ds", minutes, seconds)
-        }
-        return "\(seconds)s"
     }
 
     // MARK: - Sticky Pending Question & Approval Banners
@@ -1457,8 +1638,7 @@ struct ChatView: View {
     }
 
     private var shouldShowSlashStrip: Bool {
-        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.hasPrefix("/") || (trimmed.isEmpty && attachedImageDataURLs.isEmpty)
+        draftText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
     }
 
     private var slashCommandStrip: some View {
@@ -1717,7 +1897,8 @@ struct ChatView: View {
         attachedImageDataURLs = []
         isComposerFocused = false
         shockwaveTrigger += 1
-        activityStartedAt = Date()
+        isPinnedToBottom = true
+        scrollToBottomRequest += 1
 
         Task {
             let sent = await socket.sendMessage(content: text, images: images)
@@ -1748,6 +1929,8 @@ struct ChatView: View {
         attachedImageDataURLs = []
         isComposerFocused = false
         shockwaveTrigger += 1
+        isPinnedToBottom = true
+        scrollToBottomRequest += 1
         Task {
             let sent = await socket.sendSteer(content: trimmed, mode: mode, images: images)
             if !sent {

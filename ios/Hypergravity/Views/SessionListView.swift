@@ -13,13 +13,48 @@ struct SessionListView: View {
     @State private var globalSheetSession: SessionSummary? = nil
     @State private var pulseAttention: Bool = false
 
+    private struct LivePollKey: Equatable {
+        let isActive: Bool
+        let pairingGeneration: Int
+    }
+
     private var isSheetOccluding: Bool {
         showWorkspacePicker || showSettingsSheet || showPairingSheet || showTipJarSheet
+    }
+
+    private var isHomeOccluded: Bool {
+        isSheetOccluding || !navPath.isEmpty
+    }
+
+    private var livePollKey: LivePollKey {
+        LivePollKey(
+            isActive: appState.isPaired && scenePhase == .active && navPath.isEmpty && !isSheetOccluding,
+            pairingGeneration: appState.pairingGeneration
+        )
     }
 
     private var headerBlackHoleMode: BlackHoleMode {
         if appState.sessions.contains(where: { $0.hasPendingApproval || $0.hasPendingQuestion }) {
             return .waitingApproval
+        }
+        let activeSessions = appState.sessions.filter(\.isActive)
+        if !activeSessions.isEmpty {
+            if activeSessions.contains(where: { $0.activeState == .waitingApproval || $0.activeState == .waitingAnswer }) {
+                return .waitingApproval
+            }
+            if activeSessions.contains(where: { $0.activeState == .runningTool }) {
+                return .runningTool
+            }
+            if activeSessions.contains(where: { $0.activeState == .streaming }) {
+                return .streaming
+            }
+            if activeSessions.contains(where: { $0.activeState == .thinking }) {
+                return .thinking
+            }
+            if activeSessions.contains(where: { $0.activeState == .loadingModel }) {
+                return .loading(nil)
+            }
+            return .thinking
         }
         if appState.isConnected && appState.loadedModelDisplayName != nil {
             return .streaming
@@ -185,6 +220,15 @@ struct SessionListView: View {
             .task {
                 await appState.refreshAll()
             }
+            .task(id: livePollKey) {
+                guard livePollKey.isActive else { return }
+                await appState.refreshLiveSilently()
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 3_500_000_000)
+                    guard !Task.isCancelled else { break }
+                    await appState.refreshLiveSilently()
+                }
+            }
             .onAppear {
                 withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
                     pulseAttention = true
@@ -239,7 +283,7 @@ struct SessionListView: View {
                                 size: 54,
                                 interactive: false,
                                 showStarfield: false,
-                                isOccluded: isSheetOccluding
+                                isOccluded: isHomeOccluded
                             )
 
                             Circle()
@@ -319,7 +363,7 @@ struct SessionListView: View {
                         size: 124,
                         interactive: true,
                         showStarfield: true,
-                        isOccluded: isSheetOccluding
+                        isOccluded: isHomeOccluded
                     )
 
                     Text("No Sessions Yet")
@@ -405,20 +449,46 @@ struct SessionListView: View {
         }
     }
 
+    private func activeVisuals(for state: AgentState) -> (label: String, systemImage: String, color: Color) {
+        switch state {
+        case .thinking:
+            return ("Thinking", "brain", HGTheme.violet)
+        case .runningTool:
+            return ("Running tool", "terminal", HGTheme.cyan)
+        case .streaming:
+            return ("Streaming", "waveform", HGTheme.cyan)
+        case .loadingModel:
+            return ("Loading", "cpu", HGTheme.accent)
+        case .waitingApproval:
+            return ("Approve", "exclamationmark.shield.fill", HGTheme.amberGold)
+        case .waitingAnswer:
+            return ("Question", "questionmark.bubble.fill", HGTheme.amberGold)
+        case .idle:
+            return ("Working", "sparkles", HGTheme.violet)
+        }
+    }
+
     private func sessionRow(_ session: SessionSummary) -> some View {
         let modeColor = HGTheme.color(for: session.agentMode)
         let needsAttention = session.hasPendingApproval || session.hasPendingQuestion
+        let activeInfo = activeVisuals(for: session.activeState)
+        let isActivelyRunning = session.isActive && !needsAttention
+        let accentBarColor: Color = needsAttention
+            ? HGTheme.amberGold
+            : (isActivelyRunning ? activeInfo.color : modeColor)
         let highlight: Color? = session.hasPendingApproval
             ? HGTheme.amberGold
-            : (session.hasPendingQuestion ? HGTheme.amberGold.opacity(0.82) : nil)
+            : (session.hasPendingQuestion
+                ? HGTheme.amberGold.opacity(0.82)
+                : (isActivelyRunning ? activeInfo.color.opacity(0.55) : nil))
 
         return HStack(spacing: 0) {
             // Subtle luminous mode accent bar
             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(needsAttention ? HGTheme.amberGold : modeColor)
+                .fill(accentBarColor)
                 .frame(width: 3)
                 .padding(.vertical, 10)
-                .shadow(color: (needsAttention ? HGTheme.amberGold : modeColor).opacity(0.75), radius: 5)
+                .shadow(color: accentBarColor.opacity(0.75), radius: 5)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -468,6 +538,23 @@ struct SessionListView: View {
                             tint: HGTheme.amberGold
                         )
                         .shadow(color: HGTheme.amberGold.opacity(pulseAttention ? 0.65 : 0.2), radius: pulseAttention ? 8 : 3)
+                    } else if session.isActive {
+                        if let startedAt = session.activeStartedAt.flatMap(TimestampFormatter.parse) {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                StatusPill(
+                                    text: "\(activeInfo.label) · \(DurationFormatter.elapsed(since: startedAt, now: context.date))",
+                                    systemImage: activeInfo.systemImage,
+                                    tint: activeInfo.color
+                                )
+                                .monospacedDigit()
+                            }
+                        } else {
+                            StatusPill(
+                                text: activeInfo.label,
+                                systemImage: activeInfo.systemImage,
+                                tint: activeInfo.color
+                            )
+                        }
                     }
                 }
 
@@ -494,9 +581,9 @@ struct SessionListView: View {
         .padding(.leading, 5)
         .cosmicGlassCard(
             cornerRadius: 17,
-            elevated: needsAttention,
+            elevated: needsAttention || isActivelyRunning,
             highlightColor: highlight,
-            borderWidth: needsAttention ? 1.25 : 1
+            borderWidth: needsAttention ? 1.25 : (isActivelyRunning ? 1.15 : 1)
         )
     }
 }

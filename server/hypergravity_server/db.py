@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL,
     content TEXT NOT NULL DEFAULT '',
     reasoning_content TEXT,
+    thinking_seconds REAL,
     image_data_urls_json TEXT NOT NULL DEFAULT '[]',
     tool_calls_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
@@ -119,6 +120,10 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("current_focus", "TEXT"),
 ]
 
+_MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("thinking_seconds", "REAL"),
+)
+
 
 class Database:
     def __init__(self, db_path: Path | str | None = None) -> None:
@@ -163,6 +168,14 @@ class Database:
                     if col_name not in cols:
                         await conn.execute(
                             f"ALTER TABLE sessions ADD COLUMN {col_name} {col_def}"
+                        )
+
+                async with conn.execute("PRAGMA table_info(messages)") as cur:
+                    msg_cols = {row[1] for row in await cur.fetchall()}
+                for col_name, col_def in _MESSAGE_MIGRATIONS:
+                    if col_name not in msg_cols:
+                        await conn.execute(
+                            f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}"
                         )
 
                 # Repair any existing duplicate (session_id, seq) ties in stable rowid order
@@ -451,8 +464,9 @@ class Database:
                         """
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
-                            image_data_urls_json, tool_calls_json, created_at, seq
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            thinking_seconds, image_data_urls_json, tool_calls_json,
+                            created_at, seq
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -460,6 +474,7 @@ class Database:
                             msg.role,
                             msg.content,
                             msg.reasoning_content,
+                            msg.thinking_seconds,
                             json.dumps(msg.image_data_urls),
                             json.dumps([tc.model_dump() for tc in msg.tool_calls]),
                             msg.created_at,
@@ -485,12 +500,13 @@ class Database:
                 await conn.execute(
                     """
                     UPDATE messages
-                    SET content = ?, reasoning_content = ?, tool_calls_json = ?
+                    SET content = ?, reasoning_content = ?, thinking_seconds = ?, tool_calls_json = ?
                     WHERE id = ?
                     """,
                     (
                         msg.content,
                         msg.reasoning_content,
+                        msg.thinking_seconds,
                         json.dumps([tc.model_dump() for tc in msg.tool_calls]),
                         msg.id,
                     ),
@@ -502,6 +518,23 @@ class Database:
                 await conn.commit()
 
         await self._run_write(_op)
+
+    @staticmethod
+    def _row_to_message(row: aiosqlite.Row) -> ChatMessage:
+        raw_images = json.loads(row["image_data_urls_json"] or "[]")
+        raw_tools = json.loads(row["tool_calls_json"] or "[]")
+        raw_thinking = row["thinking_seconds"]
+        return ChatMessage(
+            id=row["id"],
+            session_id=row["session_id"],
+            role=row["role"],
+            content=row["content"],
+            reasoning_content=row["reasoning_content"],
+            thinking_seconds=float(raw_thinking) if raw_thinking is not None else None,
+            image_data_urls=raw_images,
+            tool_calls=[ToolCallItem.model_validate(tc) for tc in raw_tools],
+            created_at=row["created_at"],
+        )
 
     async def list_messages(self, session_id: str) -> list[ChatMessage]:
         async with self._connect() as conn:
@@ -517,23 +550,7 @@ class Database:
             ) as cur:
                 rows = await cur.fetchall()
 
-        messages: list[ChatMessage] = []
-        for row in rows:
-            raw_images = json.loads(row["image_data_urls_json"] or "[]")
-            raw_tools = json.loads(row["tool_calls_json"] or "[]")
-            messages.append(
-                ChatMessage(
-                    id=row["id"],
-                    session_id=row["session_id"],
-                    role=row["role"],
-                    content=row["content"],
-                    reasoning_content=row["reasoning_content"],
-                    image_data_urls=raw_images,
-                    tool_calls=[ToolCallItem.model_validate(tc) for tc in raw_tools],
-                    created_at=row["created_at"],
-                )
-            )
-        return messages
+        return [self._row_to_message(row) for row in rows]
 
     # ------------------------------------------------------------------
     # Approvals

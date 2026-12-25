@@ -1346,6 +1346,9 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var messageCount: Int
     var hasPendingApproval: Bool
     var hasPendingQuestion: Bool
+    var isActive: Bool = false
+    var activeState: AgentState = .idle
+    var activeStartedAt: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1364,6 +1367,9 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case messageCount = "message_count"
         case hasPendingApproval = "has_pending_approval"
         case hasPendingQuestion = "has_pending_question"
+        case isActive = "is_active"
+        case activeState = "active_state"
+        case activeStartedAt = "active_started_at"
     }
 
     init(
@@ -1382,7 +1388,10 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         updatedAt: String,
         messageCount: Int = 0,
         hasPendingApproval: Bool = false,
-        hasPendingQuestion: Bool = false
+        hasPendingQuestion: Bool = false,
+        isActive: Bool = false,
+        activeState: AgentState = .idle,
+        activeStartedAt: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -1400,6 +1409,9 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.messageCount = messageCount
         self.hasPendingApproval = hasPendingApproval
         self.hasPendingQuestion = hasPendingQuestion
+        self.isActive = isActive
+        self.activeState = activeState
+        self.activeStartedAt = activeStartedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -1423,6 +1435,16 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         messageCount = try c.decodeIfPresent(Int.self, forKey: .messageCount) ?? 0
         hasPendingApproval = try c.decodeIfPresent(Bool.self, forKey: .hasPendingApproval) ?? false
         hasPendingQuestion = try c.decodeIfPresent(Bool.self, forKey: .hasPendingQuestion) ?? false
+        let decodedActiveState: AgentState
+        if let rawState = try c.decodeIfPresent(String.self, forKey: .activeState),
+           let parsed = AgentState(rawValue: rawState) {
+            decodedActiveState = parsed
+        } else {
+            decodedActiveState = .idle
+        }
+        activeState = decodedActiveState
+        isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? decodedActiveState.isActive
+        activeStartedAt = try c.decodeIfPresent(String.self, forKey: .activeStartedAt)
     }
 
     var workspaceName: String {
@@ -1521,6 +1543,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
     let queuedSteers: [QueuedSteer]
     let isActive: Bool
     let activeState: AgentState
+    let activeStartedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case session
@@ -1530,6 +1553,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
         case queuedSteers = "queued_steers"
         case isActive = "is_active"
         case activeState = "active_state"
+        case activeStartedAt = "active_started_at"
     }
 
     init(from decoder: Decoder) throws {
@@ -1548,6 +1572,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
         }
         activeState = decodedActiveState
         isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? decodedActiveState.isActive
+        activeStartedAt = try c.decodeIfPresent(String.self, forKey: .activeStartedAt)
     }
 }
 
@@ -1560,6 +1585,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     var imageDataURLs: [String]
     var toolCalls: [ToolCallItem]
     let createdAt: String
+    var thinkingSeconds: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1570,6 +1596,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         case imageDataURLs = "image_data_urls"
         case toolCalls = "tool_calls"
         case createdAt = "created_at"
+        case thinkingSeconds = "thinking_seconds"
     }
 
     init(
@@ -1580,7 +1607,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         reasoningContent: String? = nil,
         imageDataURLs: [String] = [],
         toolCalls: [ToolCallItem] = [],
-        createdAt: String = ISO8601DateFormatter().string(from: Date())
+        createdAt: String = ISO8601DateFormatter().string(from: Date()),
+        thinkingSeconds: Double? = nil
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -1590,6 +1618,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         self.imageDataURLs = imageDataURLs
         self.toolCalls = toolCalls
         self.createdAt = createdAt
+        self.thinkingSeconds = thinkingSeconds
     }
 
     init(from decoder: Decoder) throws {
@@ -1603,6 +1632,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
         toolCalls = try c.decodeIfPresent([ToolCallItem].self, forKey: .toolCalls) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        thinkingSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingSeconds)
     }
 }
 
@@ -1820,7 +1850,7 @@ enum ClientEvent: Encodable, Sendable {
 }
 
 enum ServerEvent: Decodable, Sendable {
-    case status(state: AgentState, detail: String?)
+    case status(state: AgentState, detail: String?, startedAt: String?)
     case modelLoadProgress(modelID: String, progress: Double, detail: String?)
     case focusUpdated(focus: String?)
     case planUpdated(steps: [PlanStep])
@@ -1846,6 +1876,7 @@ enum ServerEvent: Decodable, Sendable {
         case type
         case state
         case detail
+        case startedAt = "started_at"
         case modelID = "model_id"
         case progress
         case focus
@@ -1872,7 +1903,8 @@ enum ServerEvent: Decodable, Sendable {
             let rawState = try c.decodeIfPresent(String.self, forKey: .state) ?? "idle"
             let state = AgentState(rawValue: rawState) ?? .idle
             let detail = try c.decodeIfPresent(String.self, forKey: .detail)
-            self = .status(state: state, detail: detail)
+            let startedAt = try c.decodeIfPresent(String.self, forKey: .startedAt)
+            self = .status(state: state, detail: detail, startedAt: startedAt)
         case "model_load_progress":
             let modelID = try c.decodeIfPresent(String.self, forKey: .modelID) ?? ""
             let progress = try c.decodeIfPresent(Double.self, forKey: .progress) ?? 0

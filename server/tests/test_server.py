@@ -37,7 +37,7 @@ from hypergravity_server.lmstudio import (
     parse_load_progress_line,
 )
 from hypergravity_server.main import create_app
-from hypergravity_server.models import ModelInfo, SessionSummary
+from hypergravity_server.models import ChatMessage, ModelInfo, SessionSummary
 from hypergravity_server.pairing import (
     build_pairing_uri,
     render_qr_png,
@@ -173,8 +173,17 @@ class MockLMStudioClient(LMStudioClient):
 
 
 @pytest.fixture
-def workspace(tmp_path: Path) -> Path:
-    ws = tmp_path / "workspace"
+def workspace() -> Any:
+    # Create the workspace outside any git repo. pytest's tmp_path /
+    # basetemp can fall back to the CWD when TMPDIR is unset, which
+    # puts "non-git" workspaces inside the hypergravity repo itself
+    # and git correctly reports them as inside a work tree.
+    import shutil
+    import tempfile
+
+    base = Path(os.environ.get("TMPDIR") or "/tmp")
+    tmp_dir = Path(tempfile.mkdtemp(prefix="hg-tests-", dir=str(base)))
+    ws = tmp_dir / "workspace"
     ws.mkdir()
     (ws / "hello.txt").write_text("line one\nline two\nline three\n", encoding="utf-8")
     sub = ws / "src"
@@ -182,7 +191,8 @@ def workspace(tmp_path: Path) -> Path:
     (sub / "app.py").write_text(
         'def greet(name):\n    return f"Hello, {name}!"\n', encoding="utf-8"
     )
-    return ws
+    yield ws
+    shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 @pytest.fixture
@@ -4493,3 +4503,338 @@ async def test_steer_with_images_queue_drain_vision_and_start_fresh(
         steer_db_msgs = [m for m in detail["messages"] if m["role"] == "steer"]
         assert len(steer_db_msgs) == 1
         assert steer_db_msgs[0]["image_data_urls"] == [img1]
+
+
+# ---------------------------------------------------------------------------
+# Authoritative Run Timing, Live Session Runtime Status, and Thinking Duration
+# ---------------------------------------------------------------------------
+
+
+def test_runtime_status_started_at_and_thinking_seconds(
+    tmp_path: Path, workspace: Path
+) -> None:
+    mock_lm = MockLMStudioClient(
+        loaded_models=["muse-glimmer-1.5-30b-mlx"],
+        stream_delay=0.03,
+        scripted_turns=[
+            # Turn 0: reasoning -> tool call requiring approval (no content_delta)
+            [
+                StreamEvent(kind="reasoning_delta", text="Planning the file write. "),
+                StreamEvent(kind="reasoning_delta", text="Ready to call write_file."),
+                StreamEvent(
+                    kind="tool_calls",
+                    tool_calls=[
+                        AccumulatedToolCall(
+                            id="call_timing_1",
+                            name="write_file",
+                            arguments_json=json.dumps(
+                                {"path": "timing_note.txt", "content": "hello timing\n"}
+                            ),
+                        )
+                    ],
+                ),
+                StreamEvent(kind="done", finish_reason="tool_calls"),
+            ],
+            # Turn 1: reasoning -> content_delta
+            [
+                StreamEvent(kind="reasoning_delta", text="Verifying write result."),
+                StreamEvent(kind="content_delta", text="Created timing_note.txt."),
+                StreamEvent(kind="done", finish_reason="stop"),
+            ],
+            # Turn 2 (separate run): no reasoning at all -> thinking_seconds stays None
+            [
+                StreamEvent(kind="content_delta", text="Plain reply."),
+                StreamEvent(kind="done", finish_reason="stop"),
+            ],
+        ],
+    )
+    app, _, _ = _make_test_app(tmp_path / "run_timing", workspace, mock_lm=mock_lm)
+
+    with TestClient(app) as client:
+        sid = client.post(
+            "/api/sessions",
+            json={"workspace_path": str(workspace), "agent_mode": "agent"},
+            headers=_auth_headers(),
+        ).json()["id"]
+
+        # Idle before any run
+        list_idle = client.get("/api/sessions", headers=_auth_headers()).json()["sessions"]
+        sess_idle = next(s for s in list_idle if s["id"] == sid)
+        assert sess_idle["is_active"] is False
+        assert sess_idle["active_state"] == "idle"
+        assert sess_idle["active_started_at"] is None
+
+        detail_idle = client.get(f"/api/sessions/{sid}", headers=_auth_headers()).json()
+        assert detail_idle["is_active"] is False
+        assert detail_idle["active_state"] == "idle"
+        assert detail_idle["active_started_at"] is None
+        assert detail_idle["session"]["is_active"] is False
+        assert detail_idle["session"]["active_state"] == "idle"
+        assert detail_idle["session"]["active_started_at"] is None
+
+        with client.websocket_connect(
+            f"/ws/sessions/{sid}", headers=_auth_headers()
+        ) as ws:
+            ws.send_json({"type": "send_message", "content": "Write timing_note.txt"})
+
+            # Wait until approval status is broadcast
+            phase1_events = _receive_until(
+                ws,
+                lambda e: e.get("type") == "status"
+                and e.get("state") == "waiting_approval",
+            )
+            approval_req = next(
+                e["approval"]
+                for e in phase1_events
+                if e.get("type") == "approval_required"
+            )
+            phase1_statuses = [e for e in phase1_events if e.get("type") == "status"]
+            assert phase1_statuses
+            run_started_at = phase1_statuses[0]["started_at"]
+            assert isinstance(run_started_at, str) and run_started_at.endswith("Z")
+            assert all(e["started_at"] == run_started_at for e in phase1_statuses)
+
+            # Live runtime status on GET /api/sessions, GET /api/sessions/{id}, PATCH /api/sessions/{id}
+            list_active = client.get("/api/sessions", headers=_auth_headers()).json()[
+                "sessions"
+            ]
+            sess_active = next(s for s in list_active if s["id"] == sid)
+            assert sess_active["is_active"] is True
+            assert sess_active["active_state"] == "waiting_approval"
+            assert sess_active["active_started_at"] == run_started_at
+
+            detail_active = client.get(
+                f"/api/sessions/{sid}", headers=_auth_headers()
+            ).json()
+            assert detail_active["is_active"] is True
+            assert detail_active["active_state"] == "waiting_approval"
+            assert detail_active["active_started_at"] == run_started_at
+            assert detail_active["session"]["is_active"] is True
+            assert detail_active["session"]["active_state"] == "waiting_approval"
+            assert detail_active["session"]["active_started_at"] == run_started_at
+
+            patched = client.patch(
+                f"/api/sessions/{sid}",
+                json={"title": "Timing Session"},
+                headers=_auth_headers(),
+            ).json()
+            assert patched["is_active"] is True
+            assert patched["active_state"] == "waiting_approval"
+            assert patched["active_started_at"] == run_started_at
+
+            # Approve tool call and wait for run to complete
+            ws.send_json(
+                {
+                    "type": "approval_decision",
+                    "approval_id": approval_req["id"],
+                    "decision": "approve",
+                }
+            )
+            phase2_events = _receive_until(
+                ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
+            )
+            all_run_events = phase1_events + phase2_events
+            all_statuses = [e for e in all_run_events if e.get("type") == "status"]
+            non_idle_statuses = [e for e in all_statuses if e["state"] != "idle"]
+            seen_states = {e["state"] for e in non_idle_statuses}
+            assert {"thinking", "waiting_approval", "running_tool", "streaming"} <= seen_states
+            assert all(e["started_at"] == run_started_at for e in non_idle_statuses)
+            assert all_statuses[-1]["state"] == "idle"
+            assert all_statuses[-1]["started_at"] is None
+
+            # Both assistant turn_completed events carry thinking_seconds >= 0.1
+            turn_completed = [
+                e["message"]
+                for e in all_run_events
+                if e.get("type") == "turn_completed"
+            ]
+            assert len(turn_completed) == 2
+            for msg in turn_completed:
+                assert isinstance(msg["thinking_seconds"], float)
+                assert msg["thinking_seconds"] >= 0.1
+
+            # Second run with no reasoning deltas -> thinking_seconds is None
+            ws.send_json({"type": "send_message", "content": "Say hi"})
+            run2_events = _receive_until(
+                ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
+            )
+            run2_completed = [
+                e["message"]
+                for e in run2_events
+                if e.get("type") == "turn_completed"
+            ]
+            assert len(run2_completed) == 1
+            assert run2_completed[0]["thinking_seconds"] is None
+
+        # After idle, both GET /api/sessions and GET /api/sessions/{id} clear runtime status
+        list_after = client.get("/api/sessions", headers=_auth_headers()).json()[
+            "sessions"
+        ]
+        sess_after = next(s for s in list_after if s["id"] == sid)
+        assert sess_after["is_active"] is False
+        assert sess_after["active_state"] == "idle"
+        assert sess_after["active_started_at"] is None
+
+        detail_after = client.get(
+            f"/api/sessions/{sid}", headers=_auth_headers()
+        ).json()
+        assert detail_after["is_active"] is False
+        assert detail_after["active_state"] == "idle"
+        assert detail_after["active_started_at"] is None
+        assert detail_after["session"]["is_active"] is False
+        assert detail_after["session"]["active_state"] == "idle"
+        assert detail_after["session"]["active_started_at"] is None
+
+        assistant_msgs = [
+            m for m in detail_after["messages"] if m["role"] == "assistant"
+        ]
+        assert len(assistant_msgs) == 3
+        assert isinstance(assistant_msgs[0]["thinking_seconds"], float)
+        assert assistant_msgs[0]["thinking_seconds"] >= 0.1
+        assert isinstance(assistant_msgs[1]["thinking_seconds"], float)
+        assert assistant_msgs[1]["thinking_seconds"] >= 0.1
+        assert assistant_msgs[2]["thinking_seconds"] is None
+
+
+def test_stop_mid_reasoning_records_thinking_seconds_and_clears_started_at(
+    tmp_path: Path, workspace: Path
+) -> None:
+    gate = asyncio.Event()
+
+    class BlockingReasoningLM(MockLMStudioClient):
+        async def stream_chat_completion(
+            self,
+            *,
+            model_id: str,
+            messages: list[dict[str, Any]],
+            tools: list[dict[str, Any]] | None = None,
+            temperature: float = 0.7,
+        ) -> AsyncIterator[StreamEvent]:
+            yield StreamEvent(kind="reasoning_delta", text="Thinking deeply...")
+            await asyncio.sleep(0.05)
+            await gate.wait()
+            yield StreamEvent(kind="done", finish_reason="stop")
+
+    mock_lm = BlockingReasoningLM(loaded_models=["muse-glimmer-1.5-30b-mlx"])
+    app, _, _ = _make_test_app(tmp_path / "stop_reasoning", workspace, mock_lm=mock_lm)
+
+    with TestClient(app) as client:
+        sid = client.post(
+            "/api/sessions",
+            json={"workspace_path": str(workspace)},
+            headers=_auth_headers(),
+        ).json()["id"]
+
+        with client.websocket_connect(
+            f"/ws/sessions/{sid}", headers=_auth_headers()
+        ) as ws:
+            ws.send_json({"type": "send_message", "content": "Think forever"})
+            _receive_until(ws, lambda e: e.get("type") == "reasoning_delta")
+
+            ws.send_json({"type": "stop_generation"})
+            stop_events = _receive_until(
+                ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
+            )
+            assert stop_events[-1]["started_at"] is None
+            completed = [
+                e["message"]
+                for e in stop_events
+                if e.get("type") == "turn_completed"
+            ]
+            assert len(completed) == 1
+            assert isinstance(completed[0]["thinking_seconds"], float)
+            assert completed[0]["thinking_seconds"] >= 0.1
+
+        detail = client.get(f"/api/sessions/{sid}", headers=_auth_headers()).json()
+        assert detail["is_active"] is False
+        assert detail["active_started_at"] is None
+        assistant_msgs = [m for m in detail["messages"] if m["role"] == "assistant"]
+        assert len(assistant_msgs) == 1
+        assert isinstance(assistant_msgs[0]["thinking_seconds"], float)
+        assert assistant_msgs[0]["thinking_seconds"] >= 0.1
+
+
+@pytest.mark.asyncio
+async def test_db_legacy_messages_thinking_seconds_migration(
+    tmp_path: Path, workspace: Path
+) -> None:
+    db_path = tmp_path / "legacy_messages.db"
+    async with aiosqlite.connect(str(db_path)) as conn:
+        await conn.execute(
+            """
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                workspace_path TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                reasoning_effort TEXT NOT NULL DEFAULT 'medium',
+                agent_mode TEXT NOT NULL DEFAULT 'agent',
+                sandbox_policy TEXT NOT NULL DEFAULT 'workspace',
+                context_length INTEGER NOT NULL DEFAULT 32768,
+                auto_approve INTEGER NOT NULL DEFAULT 0,
+                plan_steps_json TEXT NOT NULL DEFAULT '[]',
+                current_focus TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        await conn.execute(
+            """
+            CREATE TABLE messages (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                reasoning_content TEXT,
+                image_data_urls_json TEXT NOT NULL DEFAULT '[]',
+                tool_calls_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+            )
+            """
+        )
+        await conn.execute(
+            """
+            INSERT INTO sessions (id, title, workspace_path, model_id, created_at, updated_at)
+            VALUES ('sess-1', 'Legacy', ?, 'muse-glimmer-1.5-30b-mlx', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+            """,
+            (str(workspace),),
+        )
+        await conn.execute(
+            """
+            INSERT INTO messages (id, session_id, role, content, reasoning_content, image_data_urls_json, tool_calls_json, created_at, seq)
+            VALUES ('msg-legacy', 'sess-1', 'assistant', 'Old reply', 'Old thought', '[]', '[]', '2026-01-01T00:00:01Z', 1)
+            """
+        )
+        await conn.commit()
+
+    db = Database(db_path)
+    await db.init()
+
+    msgs = await db.list_messages("sess-1")
+    assert len(msgs) == 1
+    assert msgs[0].id == "msg-legacy"
+    assert msgs[0].content == "Old reply"
+    assert msgs[0].reasoning_content == "Old thought"
+    assert msgs[0].thinking_seconds is None
+
+    new_msg = ChatMessage(
+        id="msg-new",
+        session_id="sess-1",
+        role="assistant",
+        content="New reply",
+        reasoning_content="New thought",
+        thinking_seconds=2.4,
+        created_at="2026-01-01T00:00:02Z",
+    )
+    await db.add_message(new_msg)
+    loaded = await db.list_messages("sess-1")
+    assert len(loaded) == 2
+    assert loaded[1].thinking_seconds == 2.4
+
+    new_msg.thinking_seconds = 3.7
+    await db.update_message(new_msg)
+    reloaded = await db.list_messages("sess-1")
+    assert reloaded[1].thinking_seconds == 3.7

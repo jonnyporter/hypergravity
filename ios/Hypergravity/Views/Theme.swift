@@ -144,6 +144,32 @@ enum TimestampFormatter {
     }
 }
 
+enum DurationFormatter {
+    static func short(seconds: Double) -> String {
+        let clamped = max(0, seconds)
+        if clamped < 1 {
+            return "<1s"
+        }
+        let rounded = Int(clamped.rounded())
+        if rounded < 60 {
+            return "\(rounded)s"
+        }
+        let minutes = rounded / 60
+        let secs = rounded % 60
+        return "\(minutes)m \(String(format: "%02d", secs))s"
+    }
+
+    static func elapsed(since start: Date, now: Date) -> String {
+        let totalSeconds = max(0, Int(now.timeIntervalSince(start)))
+        let minutes = totalSeconds / 60
+        let seconds = totalSeconds % 60
+        if minutes > 0 {
+            return "\(minutes)m \(String(format: "%02d", seconds))s"
+        }
+        return "\(seconds)s"
+    }
+}
+
 // MARK: - Image Utilities
 
 enum ImageEncodingHelper {

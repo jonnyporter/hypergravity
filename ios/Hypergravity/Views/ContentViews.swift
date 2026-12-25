@@ -114,11 +114,37 @@ struct MarkdownBlock: Identifiable {
     let kind: Kind
 }
 
+private final class MarkdownBlockCacheEntry: NSObject {
+    let blocks: [MarkdownBlock]
+
+    init(_ blocks: [MarkdownBlock]) {
+        self.blocks = blocks
+    }
+}
+
+private final class AttributedStringCacheEntry: NSObject {
+    let value: AttributedString
+
+    init(_ value: AttributedString) {
+        self.value = value
+    }
+}
+
 /// A line-level Markdown parser. It handles the block structure that language models actually
 /// produce, and stays stable while text streams in. Inline styling is left to Foundation.
 enum MarkdownBlockParser {
+    private static let cache: NSCache<NSString, MarkdownBlockCacheEntry> = {
+        let cache = NSCache<NSString, MarkdownBlockCacheEntry>()
+        cache.countLimit = 256
+        return cache
+    }()
+
     static func parse(_ input: String) -> [MarkdownBlock] {
         guard !input.isEmpty else { return [] }
+        let cacheKey = input as NSString
+        if let cached = cache.object(forKey: cacheKey) {
+            return cached.blocks
+        }
         var blocks: [MarkdownBlock] = []
         var paragraph: [String] = []
         var quote: [String] = []
@@ -192,6 +218,7 @@ enum MarkdownBlockParser {
             append(.code(language: language, code: code.joined(separator: "\n")))
         }
         flush()
+        cache.setObject(MarkdownBlockCacheEntry(blocks), forKey: cacheKey)
         return blocks
     }
 
@@ -232,8 +259,12 @@ enum MarkdownBlockParser {
     }
 }
 
-struct MarkdownContentView: View {
+struct MarkdownContentView: View, Equatable {
     let text: String
+
+    static func == (lhs: MarkdownContentView, rhs: MarkdownContentView) -> Bool {
+        lhs.text == rhs.text
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -301,6 +332,12 @@ private struct MarkdownBlockView: View {
 }
 
 private struct InlineMarkdownText: View {
+    private static let cache: NSCache<NSString, AttributedStringCacheEntry> = {
+        let cache = NSCache<NSString, AttributedStringCacheEntry>()
+        cache.countLimit = 512
+        return cache
+    }()
+
     let text: String
     var font: Font = .callout
     var color: Color = HGTheme.textPrimary
@@ -316,22 +353,30 @@ private struct InlineMarkdownText: View {
     }
 
     private static func attributed(_ raw: String) -> AttributedString {
-        guard var result = try? AttributedString(
+        let cacheKey = raw as NSString
+        if let cached = cache.object(forKey: cacheKey) {
+            return cached.value
+        }
+        let parsed: AttributedString
+        if var result = try? AttributedString(
             markdown: raw,
             options: AttributedString.MarkdownParsingOptions(
                 interpretedSyntax: .inlineOnlyPreservingWhitespace
             )
-        ) else {
-            return AttributedString(raw)
+        ) {
+            let codeRanges = result.runs
+                .filter { $0.inlinePresentationIntent?.contains(.code) == true }
+                .map(\.range)
+            for range in codeRanges {
+                result[range].font = .system(.subheadline, design: .monospaced)
+                result[range].backgroundColor = .white.opacity(0.08)
+            }
+            parsed = result
+        } else {
+            parsed = AttributedString(raw)
         }
-        let codeRanges = result.runs
-            .filter { $0.inlinePresentationIntent?.contains(.code) == true }
-            .map(\.range)
-        for range in codeRanges {
-            result[range].font = .system(.subheadline, design: .monospaced)
-            result[range].backgroundColor = .white.opacity(0.08)
-        }
-        return result
+        cache.setObject(AttributedStringCacheEntry(parsed), forKey: cacheKey)
+        return parsed
     }
 }
 

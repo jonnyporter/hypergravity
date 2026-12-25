@@ -2,7 +2,13 @@ import SwiftUI
 
 struct ActivityStep: Identifiable, Equatable {
     enum Kind: Equatable {
-        case thinking(messageID: String, text: String, isStreaming: Bool)
+        case thinking(
+            messageID: String,
+            text: String,
+            isStreaming: Bool,
+            durationSeconds: Double?,
+            startedAt: Date?
+        )
         case note(messageID: String, text: String)
         case tool(messageID: String, toolCall: ToolCallItem)
     }
@@ -38,7 +44,7 @@ struct ActivityGroup: Identifiable, Equatable {
 
         for step in steps {
             switch step.kind {
-            case let .thinking(_, _, isStreaming):
+            case let .thinking(_, _, isStreaming, _, _):
                 if isStreaming {
                     hasStreamingThinking = true
                 }
@@ -77,14 +83,24 @@ struct ActivityGroup: Identifiable, Equatable {
 
     var summaryText: String {
         var thinkingCount = 0
+        var totalThinkingSeconds: Double = 0
+        var hasThinkingDuration = false
+        var hasStreamingThinking = false
         var toolCounts: [String: Int] = [:]
         var toolRunningOnly: [String: Bool] = [:]
         var toolOrder: [String] = []
 
         for step in steps {
             switch step.kind {
-            case .thinking:
+            case let .thinking(_, _, isStreaming, durationSeconds, _):
                 thinkingCount += 1
+                if isStreaming {
+                    hasStreamingThinking = true
+                }
+                if let durationSeconds {
+                    totalThinkingSeconds += durationSeconds
+                    hasThinkingDuration = true
+                }
             case .note:
                 break
             case let .tool(_, toolCall):
@@ -98,9 +114,19 @@ struct ActivityGroup: Identifiable, Equatable {
             }
         }
 
+        if thinkingCount == 1 && toolOrder.isEmpty && hasThinkingDuration && !hasStreamingThinking {
+            return "Thought for \(DurationFormatter.short(seconds: totalThinkingSeconds))"
+        }
+
         var parts: [String] = []
         if thinkingCount > 0 {
-            parts.append(thinkingCount == 1 ? "Thinking" : "Thinking (\(thinkingCount))")
+            if hasThinkingDuration {
+                parts.append("Thought for \(DurationFormatter.short(seconds: totalThinkingSeconds))")
+            } else if hasStreamingThinking {
+                parts.append("Thinking...")
+            } else {
+                parts.append(thinkingCount == 1 ? "Thinking" : "Thinking (\(thinkingCount))")
+            }
         }
         for name in toolOrder {
             guard let count = toolCounts[name], count > 0 else { continue }
@@ -282,11 +308,13 @@ struct ActivityGroupView: View {
     @ViewBuilder
     private func stepRow(_ step: ActivityStep) -> some View {
         switch step.kind {
-        case let .thinking(messageID, text, isStreaming):
+        case let .thinking(messageID, text, isStreaming, durationSeconds, startedAt):
             ActivityThinkingRow(
                 messageID: messageID,
                 reasoning: text,
                 isStreaming: isStreaming,
+                durationSeconds: durationSeconds,
+                startedAt: startedAt,
                 expandedReasoningIDs: $expandedReasoningIDs
             )
         case let .note(_, text):
@@ -334,10 +362,19 @@ private struct ActivityThinkingRow: View {
     let messageID: String
     let reasoning: String
     let isStreaming: Bool
+    let durationSeconds: Double?
+    let startedAt: Date?
     @Binding var expandedReasoningIDs: Set<String>
 
     private var isExpanded: Bool {
         expandedReasoningIDs.contains(messageID)
+    }
+
+    private var completedTitle: String {
+        if let durationSeconds {
+            return "Thought for \(DurationFormatter.short(seconds: durationSeconds))"
+        }
+        return "Thinking"
     }
 
     var body: some View {
@@ -355,13 +392,26 @@ private struct ActivityThinkingRow: View {
                     Image(systemName: "brain")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(HGTheme.violet)
-                    Text(isStreaming ? "Thinking..." : "Thinking")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(HGTheme.textSecondary)
                     if isStreaming {
+                        if let startedAt {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                Text("Thinking... \(DurationFormatter.elapsed(since: startedAt, now: context.date))")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(HGTheme.textSecondary)
+                            }
+                        } else {
+                            Text("Thinking...")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(HGTheme.textSecondary)
+                        }
                         ProgressView()
                             .controlSize(.mini)
                             .tint(HGTheme.violet)
+                    } else {
+                        Text(completedTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(HGTheme.textSecondary)
                     }
                     Spacer()
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")

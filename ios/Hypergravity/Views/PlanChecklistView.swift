@@ -56,18 +56,35 @@ struct PlanChecklistView: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 11)
+                .padding(.vertical, 9)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(steps.isEmpty)
 
             if isExpanded && !steps.isEmpty {
+                Rectangle()
+                    .fill(Color.white.opacity(0.06))
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 14)
+
                 PlanStepList(steps: steps)
+                    .background(Color.black.opacity(0.16))
                     .transition(.opacity)
             }
         }
-        .cosmicGlassCard(cornerRadius: 16, elevated: true)
+        .overlay(alignment: .bottomLeading) {
+            if !steps.isEmpty && completedCount < steps.count {
+                let ratio = Double(completedCount) / Double(steps.count)
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(HGTheme.cyan.opacity(0.75))
+                        .frame(width: max(ratio > 0 ? 6 : 0, geo.size.width * ratio), height: 1.5)
+                }
+                .frame(height: 1.5)
+                .allowsHitTesting(false)
+            }
+        }
         .animation(.snappy(duration: 0.25), value: completedCount)
     }
 }
@@ -121,8 +138,8 @@ private struct PlanStepList: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.top, 2)
-            .padding(.bottom, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
             .background {
                 GeometryReader { proxy in
                     Color.clear

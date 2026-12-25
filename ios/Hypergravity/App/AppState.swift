@@ -490,6 +490,74 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Lightweight background poll for Home live status. Never flashes `isRefreshing`
+    /// and never interrupts an active user pull-to-refresh or wipes `lastError`.
+    func refreshLiveSilently() async {
+        guard let client = apiClient, !isRefreshing else { return }
+        let expectedGeneration = pairingGeneration
+
+        do {
+            if !isConnected {
+                let (route, health) = try await client.probeFastestRoute(timeout: 2.5)
+                guard !Task.isCancelled,
+                      pairingGeneration == expectedGeneration,
+                      apiClient === client,
+                      !isRefreshing else {
+                    return
+                }
+                if var cfg = connectionConfig {
+                    var metaChanged = false
+                    if cfg.activeRoute != route {
+                        cfg.activeRoute = route
+                        metaChanged = true
+                    }
+                    if cfg.serverID == nil, let discoveredID = health.serverID {
+                        cfg.serverID = discoveredID
+                        metaChanged = true
+                    }
+                    if metaChanged {
+                        await client.updateConfig(cfg)
+                        guard !Task.isCancelled,
+                              pairingGeneration == expectedGeneration,
+                              apiClient === client,
+                              !isRefreshing else {
+                            return
+                        }
+                        connectionConfig = cfg
+                        try? ConnectionConfigStore.save(cfg)
+                    }
+                }
+            }
+
+            async let statusTask = client.fetchStatus()
+            async let sessionsTask = client.fetchSessions()
+            let (status, fetchedSessions) = try await (statusTask, sessionsTask)
+
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  !isRefreshing else {
+                return
+            }
+
+            if let expectedID = connectionConfig?.serverID,
+               let statusID = status.serverID,
+               expectedID != statusID {
+                return
+            }
+
+            if serverStatus != status {
+                serverStatus = status
+            }
+            if sessions != fetchedSessions {
+                sessions = fetchedSessions
+            }
+            connectionSucceeded()
+        } catch {
+            // Silently ignore transient polling errors without disturbing UI state.
+        }
+    }
+
     func refreshModelsAndStatus() async {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
