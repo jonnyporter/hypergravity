@@ -84,10 +84,11 @@ enum ConnectionIssue: Equatable, Sendable {
         case .needsLocalNetwork:
             return "This pairing works only on your Wi-Fi at home. Scan the code on your Mac again to use it from anywhere."
         case let .macUnreachable(_, hasRemoteRoute, _, onLocalNetwork):
-            if !onLocalNetwork || hasRemoteRoute {
-                return "It may be asleep, or Hypergravity is not open on it."
-            }
-            return "It may be asleep, or off your Wi-Fi."
+            let why = !onLocalNetwork || hasRemoteRoute
+                ? "It may be asleep, or Hypergravity is not open on it."
+                : "It may be asleep or off your Wi-Fi, or Hypergravity is not open on it."
+            // Nobody listens on the Mac then, so the phone can't start it.
+            return why + " Turn on \"\(MacWords.opensAtStart)\" there, and it is back after every restart."
         case .identityMismatch:
             return "Another computer answered at the saved address, so the key was not sent. If you set up Hypergravity on your Mac again, pair it again."
         case .unauthorized:

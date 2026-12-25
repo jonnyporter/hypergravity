@@ -1,4 +1,3 @@
-import ServiceManagement
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
@@ -83,39 +82,19 @@ private struct PageScroll<Content: View>: View {
     }
 }
 
-private struct SwitchRow: View {
-    let title: String
-    var note: String?
-    var hasRule = true
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Toggle(isOn: $isOn) { MacRowText(title: title, note: note, noteLines: nil) }
-            .toggleStyle(MacSwitchStyle())
-            .padding(.vertical, 8)
-            .frame(minHeight: 46)
-            .overlay(alignment: .top) { if hasRule { Rule() } }
-    }
-}
-
 // MARK: - General
 
 private struct GeneralPage: View {
     @Environment(AppModel.self) private var app
-    @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var loginProblem: String?
 
     var body: some View {
         @Bindable var preferences = app.preferences
         PageScroll {
-            SwitchRow(title: "Open at login", hasRule: false, isOn: Binding(get: { opensAtLogin }, set: { setLogin($0) }))
-            if let loginProblem {
-                Text(loginProblem).type(.macNote).foregroundStyle(HG.bad).padding(.bottom, 10)
-            }
-            SwitchRow(title: "Show it in the menu bar", isOn: $preferences.showsMenuBarItem)
+            OpenAtStartRow(hasRule: false)
+            SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(
                 title: "Keep the Mac awake while it works",
-                note: "Only while a session is working. The screen may still go dark.",
+                note: "Only while a session is working. A Mac that sleeps can't be reached from your phone. The screen may go dark.",
                 isOn: $preferences.keepsAwake
             )
             .onChange(of: preferences.keepsAwake) { _, _ in app.updateKeepAwake() }
@@ -155,17 +134,6 @@ private struct GeneralPage: View {
                 .overlay(alignment: .top) { Rule() }
             }
         }
-    }
-
-    private func setLogin(_ on: Bool) {
-        do {
-            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            loginProblem = SMAppService.mainApp.status == .requiresApproval
-                ? "macOS wants you to allow it first, in System Settings under Login Items." : nil
-        } catch {
-            loginProblem = "This did not work. You can add Hypergravity in System Settings under Login Items."
-        }
-        opensAtLogin = SMAppService.mainApp.status == .enabled
     }
 }
 

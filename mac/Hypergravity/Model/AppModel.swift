@@ -8,9 +8,11 @@ final class AppModel {
     let supervisor: HelperSupervisor
     let preferences: Preferences
     let keepAwake = KeepAwake()
+    let login: LoginItem
 
     private(set) var status: ServerStatus?
     private(set) var models: [ModelInfo] = []
+    /// With the choices just made, whether the helper has confirmed them or not.
     private(set) var sessions: [SessionSummary] = []
     private(set) var groups = SessionGroups([])
     private(set) var approvals: [ApprovalRequest] = []
@@ -26,8 +28,6 @@ final class AppModel {
     private(set) var isOldHelper = false
     private(set) var isStartingLMStudio = false
 
-    /// Sessions whose work ended with a helper that went away, until they work again.
-    private(set) var cutOff: Set<String> = []
     @ObservationIgnored private var knownLosses = 0
 
     /// Something that went wrong with what was asked for last.
@@ -51,9 +51,19 @@ final class AppModel {
     @ObservationIgnored private var knownPending: Set<String>?
     @ObservationIgnored private var deciding: Set<String> = []
 
-    init(supervisor: HelperSupervisor? = nil, preferences: Preferences? = nil) {
+    /// The sessions as the helper last told them.
+    @ObservationIgnored private var confirmed: [SessionSummary] = []
+    @ObservationIgnored private var changes: [String: PendingChanges] = [:]
+    @ObservationIgnored private var deleting: Set<String> = []
+    /// The last save of each session. The next one waits for it, so that they arrive in order.
+    @ObservationIgnored private var saving: [String: Task<Void, Never>] = [:]
+    /// Counts what was saved. A list that was asked for before that is out of date.
+    @ObservationIgnored private var savedCount = 0
+
+    init(supervisor: HelperSupervisor? = nil, preferences: Preferences? = nil, login: LoginItem? = nil) {
         self.supervisor = supervisor ?? HelperSupervisor()
         self.preferences = preferences ?? Preferences()
+        self.login = login ?? LoginItem()
     }
 
     // MARK: - Start and stop
@@ -105,12 +115,13 @@ final class AppModel {
         }
         if connected != running { await connect(running) }
         guard let client else { return }
+        let savedCount = savedCount
         do {
             async let sessions = client.fetchSessions()
             async let pending = pending(client)
             let (newSessions, newPending) = try await (sessions, pending)
             guard supervisor.running == running else { return }
-            take(newSessions, newPending)
+            take(savedCount == self.savedCount ? newSessions : confirmed, newPending)
             if !isConnected {
                 isConnected = true
                 for conversation in conversations.values where holders[conversation.id, default: 0] > 0 {
@@ -170,29 +181,31 @@ final class AppModel {
         // What was there when the app started is not news.
         if let knownPending {
             let news = SessionNews.between(
-                old: sessions, new: new, known: knownPending,
+                old: confirmed, new: new, known: knownPending,
                 approvals: pending.approvals, questions: pending.questions,
                 isAfterLoss: supervisor.losses != knownLosses
             )
             if !news.isEmpty { onNews(news) }
-            for case let .cutOff(session) in news { cutOff.insert(session.id) }
         }
         let waiting = Set(pending.approvals.map(\.id) + pending.questions.map(\.id))
         if let answered = knownPending?.subtracting(waiting), !answered.isEmpty { onAnswered(answered) }
         knownPending = waiting
         knownLosses = supervisor.losses
-        if !cutOff.isEmpty { cutOff.subtract(new.filter { $0.isActive }.map(\.id)) }
         let open = pending.approvals.filter { !deciding.contains($0.id) }
         if approvals != open { approvals = open }
         if questions != pending.questions { questions = pending.questions }
-        if sessions != new { sessions = new }
+        confirmed = new
+        showSessions()
         if !hasSessions { hasSessions = true }
-        sortSessions()
         updateKeepAwake()
     }
 
-    private func sortSessions() {
-        let sorted = SessionGroups(sessions)
+    private func showSessions() {
+        let shown = confirmed
+            .filter { !deleting.contains($0.id) }
+            .map { changes[$0.id]?.applied(to: $0) ?? $0 }
+        if sessions != shown { sessions = shown }
+        let sorted = SessionGroups(shown)
         if groups != sorted { groups = sorted }
     }
 
@@ -345,6 +358,7 @@ final class AppModel {
                 preferences.used(folder: folder)
                 preferences.lastMode = new.mode == .auto ? .agent : new.mode
             }
+            savedCount += 1
             replace(session)
             if let conversation = conversation(session.id) {
                 hold(conversation)
@@ -361,26 +375,56 @@ final class AppModel {
         }
     }
 
-    func update(_ id: String, _ change: UpdateSessionRequest) async {
-        await attempt { client in self.replace(try await client.updateSession(id: id, request: change)) }
+    /// Shows a choice at once and saves it behind that. If the helper refuses, the old one comes
+    /// back with the reason.
+    func choose(_ id: String, _ change: SessionChanges) {
+        let number = changes[id, default: PendingChanges()].add(change)
+        showSessions()
+        let earlier = saving[id]
+        saving[id] = Task {
+            await earlier?.value
+            await attempt { client in
+                let session = try await client.updateSession(id: id, request: UpdateSessionRequest(change))
+                self.savedCount += 1
+                self.replace(session, without: number)
+            }
+            changes[id]?.remove(number)
+            if changes[id]?.isEmpty == true {
+                changes[id] = nil
+                saving[id] = nil
+            }
+            showSessions()
+        }
+    }
+
+    /// The same, for whoever has to know that it is saved.
+    func update(_ id: String, _ change: SessionChanges) async {
+        choose(id, change)
+        await saving[id]?.value
     }
 
     func delete(_ id: String) async {
+        deleting.insert(id)
+        showSessions()
         await attempt { client in
             _ = try await client.deleteSession(id: id)
-            self.sessions.removeAll { $0.id == id }
-            self.sortSessions()
+            self.savedCount += 1
+            self.confirmed.removeAll { $0.id == id }
             self.drop(id)
         }
+        deleting.remove(id)
+        showSessions()
     }
 
-    private func replace(_ session: SessionSummary) {
-        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
-            sessions[index] = session
+    /// - Parameter number: the choice that is part of it now.
+    private func replace(_ session: SessionSummary, without number: Int? = nil) {
+        if let number { changes[session.id]?.remove(number) }
+        if let index = confirmed.firstIndex(where: { $0.id == session.id }) {
+            confirmed[index] = session
         } else {
-            sessions.insert(session, at: 0)
+            confirmed.insert(session, at: 0)
         }
-        sortSessions()
+        showSessions()
     }
 
     /// Decides through the open conversation if there is one, so it shows the outcome at once.
@@ -503,6 +547,16 @@ final class AppModel {
         } else {
             problem = error.localizedDescription
         }
+    }
+}
+
+extension UpdateSessionRequest {
+    init(_ change: SessionChanges) {
+        self.init(
+            title: change.title, modelID: change.modelID, reasoningEffort: change.effort, agentMode: change.mode,
+            sandboxPolicy: change.sandbox, contextLength: change.context, autoApprove: change.approvesEverything,
+            workspacePath: change.folder
+        )
     }
 }
 

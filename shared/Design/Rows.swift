@@ -149,6 +149,7 @@ struct SegmentRow<Value: Hashable>: View {
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
+        .sensoryFeedback(.selection, trigger: selection)
         .padding(3)
         .background { RoundedRectangle(cornerRadius: 13).fill(HG.raised) }
         .accessibilityElement(children: .contain)
@@ -156,67 +157,129 @@ struct SegmentRow<Value: Hashable>: View {
     }
 }
 
-/// How far it may go alone: four stops on one line, from asking to working by itself.
+/// How far it may go alone: a knob on a line with four stops, from asking to working by itself,
+/// and what the nearest stop means. The knob follows the finger and settles on the nearest stop
+/// when it is let go. A tap on a stop works as well.
 struct ReachPicker: View {
     let mode: AgentMode
-    /// Called with the stop that was tapped. Whoever owns the value decides whether to take it.
+    /// Called with the stop it was let go on. Whoever owns the value decides whether to take
+    /// it; the knob goes back if not.
     let onChoose: (AgentMode) -> Void
 
     @ScaledMetric(relativeTo: .subheadline) private var labelHeight: CGFloat = 24
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where the finger holds the knob, 0...1 along the line.
+    @State private var held: Double?
 
-    private let stops = AgentMode.allCases
+    private static let stops = AgentMode.allCases
+    private static let last = Double(stops.count - 1)
+    private static let inset: CGFloat = 11
+
+    /// The stop that would be taken now.
+    private var nearest: AgentMode {
+        held.map { Self.stops[Int(($0 * Self.last).rounded())] } ?? mode
+    }
 
     var body: some View {
-        let index = stops.firstIndex(of: mode) ?? 0
-        GeometryReader { proxy in
-            let step = (proxy.size.width - 22) / CGFloat(stops.count - 1)
+        VStack(alignment: .leading, spacing: 8) {
+            line
+            // Room for the longest one, so that nothing below moves while it is dragged.
             ZStack(alignment: .topLeading) {
-                HG.rule
-                    .frame(width: proxy.size.width - 22, height: 2)
-                    .offset(x: 11, y: 21)
-                HG.muted
-                    .frame(width: step * CGFloat(index), height: 2)
-                    .offset(x: 11, y: 21)
-                ForEach(Array(stops.enumerated()), id: \.element) { position, stop in
-                    let isOn = position == index
-                    let side: CGFloat = isOn ? 22 : 12
-                    let x = 11 + step * CGFloat(position)
-                    Circle()
-                        .fill(isOn ? HG.accent : (position < index ? HG.muted : HG.background))
-                        .overlay {
-                            if position > index { Circle().strokeBorder(HG.dim, lineWidth: 1.5) }
-                        }
-                        .frame(width: side, height: side)
-                        .position(x: x, y: 22)
-                    let isFirst = position == 0
-                    let isLast = position == stops.count - 1
-                    // The outer labels start at the edge, so they get less than the inner ones.
-                    let width = min(isFirst || isLast ? step * 0.6 + 5 : step * 0.8, 120)
-                    Text(stop.label)
-                        .type(isOn ? .smallStrong : .small)
-                        .foregroundStyle(isOn ? HG.ink : HG.muted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .frame(width: width, alignment: isFirst ? .leading : (isLast ? .trailing : .center))
-                        .position(
-                            x: isFirst ? width / 2 : (isLast ? proxy.size.width - width / 2 : x),
-                            y: 41 + labelHeight / 2
-                        )
-                    Button { onChoose(stop) } label: { Color.clear.contentShape(Rectangle()) }
-                        .buttonStyle(.plain)
-                        .frame(width: min(step, 90), height: 42 + labelHeight)
-                        .position(x: x, y: (42 + labelHeight) / 2)
-                        .accessibilityLabel(stop.label)
-                        .accessibilityHint(stop.explanation)
-                        .accessibilityAddTraits(isOn ? .isSelected : [])
+                ForEach(Self.stops, id: \.self) { stop in
+                    Text(stop.explanation)
+                        .opacity(stop == nearest ? 1 : 0)
+                        .accessibilityHidden(stop != nearest)
                 }
             }
-            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: mode)
+            .type(.small)
+            .foregroundStyle(HG.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .sensoryFeedback(trigger: nearest) { _, _ in
+            // Only what a finger does is felt, not what the Mac says.
+            held == nil ? nil : .selection
+        }
+        .sensoryFeedback(trigger: held == nil) { _, isFree in isFree ? .impact(weight: .light) : nil }
+    }
+
+    private var line: some View {
+        GeometryReader { proxy in
+            let length = proxy.size.width - 2 * Self.inset
+            let place = held ?? Double(Self.stops.firstIndex(of: mode) ?? 0) / Self.last
+            let knob = Self.inset + length * place
+            ZStack(alignment: .topLeading) {
+                HG.rule
+                    .frame(width: length, height: 2)
+                    .offset(x: Self.inset, y: 21)
+                HG.muted
+                    .frame(width: length * place, height: 2)
+                    .offset(x: Self.inset, y: 21)
+                ForEach(Array(Self.stops.enumerated()), id: \.element) { position, stop in
+                    mark(stop, at: position, place: place, length: length, width: proxy.size.width)
+                }
+                Circle()
+                    .fill(HG.accent)
+                    .frame(width: 22, height: 22)
+                    .scaleEffect(held == nil ? 1 : 1.25)
+                    .position(x: knob, y: 22)
+                SlideArea(inset: Self.inset) { held = $0 } onEnd: { isTaken in
+                    let stop = nearest
+                    held = nil
+                    if isTaken { onChoose(stop) }
+                }
+            }
+            .animation(reduceMotion || held != nil ? nil : .snappy(duration: 0.24), value: place)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: held == nil)
         }
         .frame(height: 42 + labelHeight)
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("How far it may go alone")
+        .accessibilityValue(mode.label)
+        .accessibilityAdjustableAction { direction in
+            step(direction == .increment ? 1 : -1)
+        }
+        #if os(macOS)
+        .focusable(interactions: .activate)
+        .onMoveCommand { direction in
+            switch direction {
+            case .right: step(1)
+            case .left: step(-1)
+            default: break
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func mark(_ stop: AgentMode, at position: Int, place: Double, length: CGFloat, width: CGFloat) -> some View {
+        let step = length / Self.last
+        let x = Self.inset + step * CGFloat(position)
+        let isPassed = Double(position) / Self.last <= place
+        let isOn = stop == nearest
+        let isFirst = position == 0
+        let isLast = position == Self.stops.count - 1
+        // The outer labels start at the edge, so they get less than the inner ones.
+        let room = min(isFirst || isLast ? step * 0.6 + 5 : step * 0.8, 120)
+        Circle()
+            .fill(isPassed ? HG.muted : HG.background)
+            .overlay {
+                if !isPassed { Circle().strokeBorder(HG.dim, lineWidth: 1.5) }
+            }
+            .frame(width: 12, height: 12)
+            .position(x: x, y: 22)
+        Text(stop.label)
+            .type(isOn ? .smallStrong : .small)
+            .foregroundStyle(isOn ? HG.ink : HG.muted)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(width: room, alignment: isFirst ? .leading : (isLast ? .trailing : .center))
+            .position(x: isFirst ? room / 2 : (isLast ? width - room / 2 : x), y: 41 + labelHeight / 2)
+    }
+
+    private func step(_ by: Int) {
+        guard let index = Self.stops.firstIndex(of: mode), Self.stops.indices.contains(index + by) else { return }
+        onChoose(Self.stops[index + by])
     }
 }
 

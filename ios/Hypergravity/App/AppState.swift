@@ -511,11 +511,22 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Asks a second time before it gives up. One lost answer is no lost connection.
+    private func patiently<Answer: Sendable>(_ ask: () async throws -> Answer) async throws -> Answer {
+        do {
+            return try await ask()
+        } catch {
+            guard !error.isCancellation, (error as? APIError)?.statusCode == nil else { throw error }
+            try await Task.sleep(for: .milliseconds(500))
+            return try await ask()
+        }
+    }
+
     func refreshSessions() async {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
         do {
-            let fetched = try await client.fetchSessions()
+            let fetched = try await patiently { try await client.fetchSessions() }
             guard !Task.isCancelled,
                   pairingGeneration == expectedGeneration,
                   apiClient === client else { return }
@@ -583,6 +594,7 @@ final class AppState: ObservableObject {
                 return
             }
 
+            let hasOtherModel = serverStatus.map { $0.loadedModels != status.loadedModels || $0.lmStudioOnline != status.lmStudioOnline } ?? true
             if serverStatus != status {
                 serverStatus = status
             }
@@ -591,6 +603,12 @@ final class AppState: ObservableObject {
             }
             connectionSucceeded()
             await refreshNeeds()
+            // Which one is loaded can change on the Mac as well.
+            if hasOtherModel || models.isEmpty || models.contains(where: { $0.loaded && $0.sizeBytes == 0 }),
+               let fetchedModels = try? await client.fetchModels(),
+               !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client, fetchedModels != models {
+                models = fetchedModels
+            }
         } catch {
             guard !error.isCancellation,
                   pairingGeneration == expectedGeneration,
@@ -737,9 +755,11 @@ final class AppState: ObservableObject {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
         do {
-            async let statusTask = client.fetchStatus()
-            async let modelsTask = client.fetchModels()
-            let (status, fetchedModels) = try await (statusTask, modelsTask)
+            let (status, fetchedModels) = try await patiently {
+                async let statusTask = client.fetchStatus()
+                async let modelsTask = client.fetchModels()
+                return try await (statusTask, modelsTask)
+            }
             guard !Task.isCancelled,
                   pairingGeneration == expectedGeneration,
                   apiClient === client else { return }
@@ -817,12 +837,16 @@ final class AppState: ObservableObject {
     func deleteSession(id: String) async {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
+        // Gone at once, and back again if the Mac says no.
+        let before = sessions
+        sessions.removeAll { $0.id == id }
         do {
             _ = try await client.deleteSession(id: id)
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
             sessions.removeAll { $0.id == id }
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+            if let kept = before.first(where: { $0.id == id }), !sessions.contains(where: { $0.id == id }) { sessions.append(kept) }
             requestFailed(error)
         }
     }

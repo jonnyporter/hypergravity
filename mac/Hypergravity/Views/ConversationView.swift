@@ -100,7 +100,7 @@ struct ConversationView: View {
 
     private var plan: PlanProgress? {
         let steps = socket.planSteps.isEmpty ? session.planSteps : socket.planSteps
-        return steps.isEmpty ? nil : PlanProgress(steps: steps, focus: socket.currentFocus)
+        return steps.isEmpty ? nil : PlanProgress(steps: steps, focus: socket.currentFocus, isWorking: isWorking)
     }
 
     // MARK: - The conversation
@@ -111,20 +111,27 @@ struct ConversationView: View {
             state: socket.agentState,
             startedAt: socket.activityStartedAt,
             thinkingStartedAt: socket.reasoningStartedAtByMessageID,
-            liveWords: liveWords,
             isPending: { socket.pendingApproval(for: $0, inMessageID: $1) != nil || socket.pendingQuestion(for: $0, inMessageID: $1) != nil }
         )
     }
 
-    private var liveWords: String? {
-        switch socket.agentState {
-        case .loadingModel:
-            guard let load = socket.modelLoadProgress else { return "Loading the model" }
-            return "Loading \(app.modelName(load.modelID)), \(load.percentText)"
-        case .thinking: return "Thinking"
-        case .runningTool: return "Working"
-        case .idle, .streaming, .waitingApproval, .waitingAnswer: return nil
+    /// What it does now, or how it ended.
+    private var run: RunState {
+        // The list knows it before the conversation has been read.
+        guard socket.hasHistory || isWorking else { return RunState(session: session) }
+        var words: String?
+        if socket.agentState == .loadingModel, let load = socket.modelLoadProgress {
+            words = "Loading \(app.modelName(load.modelID)), \(load.percentText)"
         }
+        return RunState(
+            state: socket.agentState,
+            startedAt: socket.activityStartedAt,
+            workWords: words,
+            run: socket.lastRun ?? session.lastRun,
+            steps: socket.planSteps.isEmpty ? session.planSteps : socket.planSteps,
+            messages: socket.messages,
+            updatedAt: session.updatedAt
+        )
     }
 
     private var transcript: some View {
@@ -141,11 +148,6 @@ struct ConversationView: View {
                         }
                         .frame(maxWidth: 520, alignment: .leading)
                         .padding(.top, 8)
-                    }
-                    if app.cutOff.contains(session.id), !isWorking {
-                        Text("It was cut off here, because its helper stopped. The helper runs again. Tell it to go on.")
-                            .type(.macRow)
-                            .foregroundStyle(HG.muted)
                     }
                     ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
                         QueuedMessage(
@@ -214,9 +216,7 @@ struct ConversationView: View {
                 }
             }
             .overlay {
-                if items.isEmpty, socket.isLoadingHistory || !socket.connectionState.isConnected {
-                    Text("Opening the session").type(.macBody).foregroundStyle(HG.muted)
-                }
+                if items.isEmpty, !socket.hasHistory { OpeningSession() }
             }
         }
     }
@@ -250,25 +250,27 @@ struct ConversationView: View {
                     app.problem = nil
                 }
             }
+            RunLine(
+                state: run,
+                isInReach: app.isConnected && socket.connectionState.isConnected,
+                onStop: { Task { await socket.stopGeneration() } },
+                onGoOn: { Task { await conversation.goOn() } }
+            )
+            .padding(.horizontal, 4)
+            .padding(.bottom, -6)
             box
-            if isWorking {
-                HStack {
-                    Text(conversation.hasDraft ? "Return puts it in line. Steer now interrupts it." : " ")
-                        .type(.macNote)
-                        .foregroundStyle(HG.dim)
-                    Spacer()
-                    Button("Stop") { Task { await socket.stopGeneration() } }
-                        .buttonStyle(.macQuiet(HG.bad, .macRow))
-                        .help("Stop (\(AppCommand.stop.keys))")
-                }
-                .padding(.horizontal, 4)
-                .padding(.top, -6)
+            if isSteering {
+                Text("Return puts it in line. Steer now interrupts it.")
+                    .type(.macNote)
+                    .foregroundStyle(HG.dim)
+                    .padding(.horizontal, 4)
+                    .padding(.top, -4)
             }
         }
         .frame(maxWidth: Self.column)
         .padding(.horizontal, 24)
         .padding(.top, 8)
-        .padding(.bottom, isWorking ? 10 : 24)
+        .padding(.bottom, isSteering ? 10 : 24)
         .frame(maxWidth: .infinity)
     }
 
@@ -303,20 +305,20 @@ struct ConversationView: View {
                 if mode == .auto {
                     if session.agentMode != .auto { window.ask = .auto(session.id) }
                 } else {
-                    change(UpdateSessionRequest(agentMode: mode))
+                    change(SessionChanges(mode: mode))
                 }
             }
             // Two answers need the room while it works, and nothing else can change then.
             if !isSteering {
                 ModelChoice(modelID: session.modelID) { model in
-                    change(UpdateSessionRequest(modelID: model.id))
+                    change(SessionChanges(modelID: model.id))
                 }
-                SessionFolder(session: session) { change(UpdateSessionRequest(workspacePath: $0)) }
+                SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
                 MoreChoices(
-                    sandbox: value(\.sandboxPolicy) { UpdateSessionRequest(sandboxPolicy: $0) },
-                    effort: value(\.reasoningEffort) { UpdateSessionRequest(reasoningEffort: $0) },
-                    context: value(\.contextLength) { UpdateSessionRequest(contextLength: $0) },
-                    approvesAll: value(\.autoApprove) { UpdateSessionRequest(autoApprove: $0) }
+                    sandbox: value(\.sandboxPolicy) { SessionChanges(sandbox: $0) },
+                    effort: value(\.reasoningEffort) { SessionChanges(effort: $0) },
+                    context: value(\.contextLength) { SessionChanges(context: $0) },
+                    approvesAll: value(\.autoApprove) { SessionChanges(approvesEverything: $0) }
                 )
             }
         } actions: {
@@ -333,12 +335,29 @@ struct ConversationView: View {
 
     private func send(now: Bool) { window.send(now: now, app) }
 
-    private func change(_ request: UpdateSessionRequest) {
-        Task { await app.update(session.id, request) }
-    }
+    private func change(_ change: SessionChanges) { app.choose(session.id, change) }
 
-    private func value<Value>(_ path: KeyPath<SessionSummary, Value>, _ request: @escaping (Value) -> UpdateSessionRequest) -> Binding<Value> {
+    private func value<Value>(_ path: KeyPath<SessionSummary, Value>, _ request: @escaping (Value) -> SessionChanges) -> Binding<Value> {
         Binding(get: { session[keyPath: path] }, set: { change(request($0)) })
+    }
+}
+
+/// While an existing session is read. A quick one shows nothing, so that nothing flashes.
+struct OpeningSession: View {
+    @State private var isSlow = false
+
+    var body: some View {
+        VStack(spacing: 14) {
+            OrbitRing(size: 34, dotSize: 9, lineWidth: 1.5)
+            Text("Opening the session").type(.macBody).foregroundStyle(HG.muted)
+        }
+        .opacity(isSlow ? 1 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .task {
+            try? await Task.sleep(for: .milliseconds(200))
+            isSlow = true
+        }
     }
 }
 
@@ -437,7 +456,7 @@ enum SlashCommand {
             if mode == .auto {
                 window.ask = .auto(session.id)
             } else {
-                Task { await app.update(session.id, UpdateSessionRequest(agentMode: mode)) }
+                app.choose(session.id, SessionChanges(mode: mode))
             }
         default:
             return false

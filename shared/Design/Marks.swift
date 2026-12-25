@@ -47,6 +47,8 @@ struct StatusMark: View {
         case waiting
         /// An open ring.
         case done
+        /// A broken ring: it stopped before it was over.
+        case unfinished
     }
 
     let kind: Kind
@@ -68,6 +70,15 @@ struct StatusMark: View {
         case .done:
             Circle().strokeBorder(HG.dim, lineWidth: 1.5).frame(width: side, height: side)
                 .accessibilityHidden(true)
+        case .unfinished:
+            ZStack {
+                Circle().trim(from: 0.07, to: 0.43).stroke(HG.muted, lineWidth: 1.8)
+                Circle().trim(from: 0.57, to: 0.93).stroke(HG.muted, lineWidth: 1.8)
+            }
+            .rotationEffect(.degrees(90))
+            .padding(0.9)
+            .frame(width: side, height: side)
+            .accessibilityHidden(true)
         }
     }
 }

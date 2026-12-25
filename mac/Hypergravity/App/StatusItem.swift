@@ -19,6 +19,7 @@ final class StatusItem {
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
+        desk.followDock()
         #if !HG_TESTING
         guard shows else {
             close()
@@ -46,9 +47,16 @@ final class StatusItem {
         if panel == nil { open() } else { close() }
     }
 
-    private func open() {
+    /// Shows once where it went when its last window was closed.
+    func introduce() {
+        guard item != nil, panel == nil, !desk.app.preferences.knowsMenuBar else { return }
+        desk.app.preferences.knowsMenuBar = true
+        open(isIntroduction: true)
+    }
+
+    private func open(isIntroduction: Bool = false) {
         guard let button = item?.button, let bar = button.window else { return }
-        let panel = Self.makePanel(desk.app)
+        let panel = Self.makePanel(desk.app, isIntroduction: isIntroduction)
         let place = bar.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = (bar.screen ?? NSScreen.main)?.visibleFrame ?? .zero
         let x = min(max(place.midX - panel.frame.width / 2, screen.minX + 8), screen.maxX - panel.frame.width - 8)
@@ -82,8 +90,8 @@ final class StatusItem {
         panel = nil
     }
 
-    static func makePanel(_ app: AppModel) -> NSPanel {
-        let host = NSHostingController(rootView: MenuBarPanel().environment(app))
+    static func makePanel(_ app: AppModel, isIntroduction: Bool = false) -> NSPanel {
+        let host = NSHostingController(rootView: MenuBarPanel(isIntroduction: isIntroduction).environment(app))
         host.sizingOptions = [.preferredContentSize]
         host.safeAreaRegions = []
         let panel = FloatingPanel(contentViewController: host)

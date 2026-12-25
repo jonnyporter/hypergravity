@@ -68,6 +68,95 @@ final class ModelTests: XCTestCase {
         XCTAssertFalse(SessionWords.matches(one, "cafe harbor"))
     }
 
+    func testTheListSaysWhenWorkStoppedBeforeItWasOver() {
+        var stopped = session("s")
+        stopped.lastRun = LastRun(outcome: .stopped)
+        XCTAssertEqual(stopped.mark, .unfinished)
+        XCTAssertEqual(SessionWords.line(stopped, approval: nil, question: nil), "field-notes, you stopped it")
+        var done = session("d")
+        done.lastRun = LastRun(outcome: .completed)
+        XCTAssertEqual(done.mark, .done)
+        XCTAssertEqual(SessionWords.line(done, approval: nil, question: nil), "field-notes, done")
+        XCTAssertEqual(session("w", active: true, state: .streaming).mark, .working)
+        XCTAssertEqual(session("a", approval: true).mark, .waiting)
+    }
+
+    // MARK: - Opening with the Mac
+
+    /// Stands in for macOS, which must not be touched by a test.
+    private final class PretendMac {
+        var state = LoginItem.State.off
+        var answer = LoginItem.State.on
+        var refuses = false
+        var openedSettings = 0
+
+        struct Refused: Error {}
+
+        var keeper: LoginItem.Keeper {
+            LoginItem.Keeper(
+                read: { self.state },
+                add: {
+                    if self.refuses { throw Refused() }
+                    self.state = self.answer
+                },
+                remove: { self.state = .off },
+                openSettings: { self.openedSettings += 1 }
+            )
+        }
+    }
+
+    func testOpeningWithTheMacGoesOnAndOff() {
+        let mac = PretendMac()
+        let login = LoginItem(keeper: mac.keeper)
+        XCTAssertFalse(login.isOn)
+        login.set(true)
+        XCTAssertTrue(login.isOn)
+        XCTAssertNil(login.problem)
+        login.set(false)
+        XCTAssertEqual(login.state, .off)
+    }
+
+    func testMacOSMayWantAYesFirst() {
+        let mac = PretendMac()
+        mac.answer = .needsApproval
+        let login = LoginItem(keeper: mac.keeper)
+        login.set(true)
+        // Not on yet, and it does not claim to be.
+        XCTAssertFalse(login.isOn)
+        XCTAssertEqual(login.state, .needsApproval)
+        login.openSettings()
+        XCTAssertEqual(mac.openedSettings, 1)
+        mac.state = .on
+        login.look()
+        XCTAssertTrue(login.isOn)
+    }
+
+    func testARefusalIsSaidAndGoneOnceItWorks() {
+        let mac = PretendMac()
+        mac.refuses = true
+        let login = LoginItem(keeper: mac.keeper)
+        login.set(true)
+        XCTAssertFalse(login.isOn)
+        XCTAssertNotNil(login.problem)
+        mac.refuses = false
+        login.set(true)
+        XCTAssertTrue(login.isOn)
+        XCTAssertNil(login.problem)
+    }
+
+    func testTheWelcomeAndTheHintsAreShownOnce() throws {
+        let name = "hypergravity.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let first = Preferences(defaults: defaults)
+        XCTAssertFalse(first.isWelcomed || first.knowsMenuBar || first.hidesReachHint)
+        first.isWelcomed = true
+        first.knowsMenuBar = true
+        first.hidesReachHint = true
+        let second = Preferences(defaults: defaults)
+        XCTAssertTrue(second.isWelcomed && second.knowsMenuBar && second.hidesReachHint)
+    }
+
     // MARK: - News
 
     func testNewsAreGivenOnceAndNotForWhatWasThere() {

@@ -6,19 +6,22 @@ struct PlanProgress: Equatable, Sendable {
     let title: String
     /// The step under way, counted from one, or how many there are once all are done.
     let position: Int
+    /// Whether it is at it now. A step can be under way in the plan and nobody works on it.
+    let isWorking: Bool
 
-    init?(steps: [PlanStep], focus: String? = nil) {
+    init?(steps: [PlanStep], focus: String? = nil, isWorking: Bool = true) {
         let focus = focus?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !steps.isEmpty || !focus.isEmpty else { return nil }
         self.steps = steps
+        self.isWorking = isWorking
         if steps.isEmpty {
             title = focus
             position = 0
         } else if let index = steps.firstIndex(where: { $0.status == .inProgress }) {
-            title = steps[index].title
+            title = isWorking ? steps[index].title : "Not finished: " + steps[index].title
             position = index + 1
         } else if let index = steps.firstIndex(where: { $0.status == .pending }) {
-            title = "Next: " + steps[index].title
+            title = (isWorking ? "Next: " : "Not started: ") + steps[index].title
             position = index + 1
         } else {
             title = steps.contains { $0.status == .failed } ? "The plan is over, not everything worked" : "The plan is done"
@@ -51,9 +54,10 @@ struct PlanStrip: View {
                         .accessibilityHidden(true)
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(progress.title)
-                            .foregroundStyle(HG.ink)
-                            .lineLimit(isOpen ? nil : 1)
+                        // Open, the list below names the step itself.
+                        Text(isOpen ? "The plan" : progress.title)
+                            .foregroundStyle(isOpen ? HG.muted : HG.ink)
+                            .lineLimit(1)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if let count = progress.count {
@@ -72,7 +76,7 @@ struct PlanStrip: View {
             if isOpen {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
-                        PlanRow(step: step)
+                        PlanRow(step: step, isWorking: progress.isWorking)
                     }
                 }
                 .padding(.bottom, 10)
@@ -84,7 +88,7 @@ struct PlanStrip: View {
     private func color(for status: PlanStepStatus) -> Color {
         switch status {
         case .done: return HG.accent
-        case .inProgress: return HG.ink
+        case .inProgress: return progress.isWorking ? HG.ink : HG.dim
         case .failed: return HG.bad
         case .pending, .skipped: return HG.rule
         }
@@ -94,12 +98,15 @@ struct PlanStrip: View {
 /// One step of the plan, with the same marks as everywhere.
 struct PlanRow: View {
     let step: PlanStep
+    /// The mark goes round only while it really works.
+    let isWorking: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             switch step.status {
             case .done: ChoiceMark(isOn: true, size: 14)
-            case .inProgress: OrbitRing(size: 14, dotSize: 5)
+            case .inProgress:
+                if isWorking { OrbitRing(size: 14, dotSize: 5) } else { StatusMark(kind: .unfinished, size: 14) }
             case .failed: Circle().strokeBorder(HG.bad, lineWidth: 1.5).frame(width: 14, height: 14)
             case .pending, .skipped: ChoiceMark(isOn: false, size: 14)
             }
@@ -124,14 +131,15 @@ struct PlanRow: View {
         switch step.status {
         case .failed: return "Did not work"
         case .skipped: return "Skipped"
-        case .done, .inProgress, .pending: return nil
+        case .inProgress: return isWorking ? nil : "Not finished"
+        case .done, .pending: return nil
         }
     }
 
     private var spoken: String {
         switch step.status {
         case .done: return "Done"
-        case .inProgress: return "Under way"
+        case .inProgress: return isWorking ? "Under way" : "Not finished"
         case .pending: return "To do"
         case .failed: return "Did not work"
         case .skipped: return "Skipped"

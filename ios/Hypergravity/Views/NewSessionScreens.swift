@@ -39,14 +39,10 @@ struct NewSessionScreen: View {
                     .buttonStyle(.row)
 
                     SectionLabel("How far it may go alone").padding(.top, 24).padding(.bottom, 8)
-                    ReachPicker(mode: draft.mode) { mode in
+                    // It stays on Auto while the sheet asks, and goes back if the answer is no.
+                    ReachPicker(mode: asksForAuto ? .auto : draft.mode) { mode in
                         if mode == .auto, draft.mode != .auto { asksForAuto = true } else { draft.mode = mode }
                     }
-                    Text(draft.mode.explanation)
-                        .type(.small)
-                        .foregroundStyle(HG.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 10)
 
                     SectionLabel("Model").padding(.top, 24).padding(.bottom, 8)
                     link(modelName, modelNote, to: .modelForNew(draft))
@@ -82,7 +78,10 @@ struct NewSessionScreen: View {
 
     private var modelNote: String {
         guard let model else { return "Get one in LM Studio on your Mac" }
-        if model.loaded { return "Loaded, ready at once" }
+        if model.loaded {
+            return MemoryShare(status: appState.serverStatus, models: appState.models)?.isModelMostlyOnDisk == true
+                ? "Loaded, but the first answer takes longer" : "Loaded, ready at once"
+        }
         if !model.fitsInMemory { return "Too large for this Mac" }
         return "Loads with your first message"
     }
@@ -199,7 +198,7 @@ struct ModelForNewScreen: View {
                 } trailing: { _ in EmptyView() }
                 .padding(.horizontal, Space.side)
             }
-            .refreshable { await appState.refreshModelsAndStatus() }
+            .pullForNews { await appState.refreshModelsAndStatus() }
         }
         .screen()
         .sheet(item: $asked) { model in

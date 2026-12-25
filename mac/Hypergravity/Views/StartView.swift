@@ -27,6 +27,7 @@ struct StartView: View {
                 if let notice = HelperNotice(app.supervisor.state) {
                     NoticeView(notice: notice)
                 } else {
+                    ReachHint()
                     ModelNotice()
                     if let problem = app.problem { ProblemLine(text: problem) { app.problem = nil } }
                     MessageBox(

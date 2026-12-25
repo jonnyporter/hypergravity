@@ -14,6 +14,8 @@ final class Desk: NSObject {
     private(set) var current: WindowModel?
 
     @ObservationIgnored private(set) var windows: [Shown] = []
+    /// The last window was closed and it goes on in the menu bar.
+    @ObservationIgnored var onLeftAlone: () -> Void = {}
 
     /// A window and what it is for.
     final class Shown {
@@ -29,7 +31,7 @@ final class Desk: NSObject {
     }
 
     enum Kind: Hashable {
-        case main, session(String), pair, settings, about
+        case main, session(String), welcome, pair, settings, about
     }
 
     private init(app: AppModel) {
@@ -87,6 +89,15 @@ final class Desk: NSObject {
 
     func openPairing() { openFixed(.pair, "Pair a phone", PairView()) }
 
+    func openWelcome() {
+        openFixed(.welcome, "Welcome", WelcomeView { [weak self] pairs in
+            guard let self else { return }
+            app.preferences.isWelcomed = true
+            find(.welcome)?.window.close()
+            if pairs { openPairing() }
+        })
+    }
+
     func openAbout() { openFixed(.about, "About Hypergravity", AboutView()) }
 
     func openSettings(_ page: SettingsPage? = nil) {
@@ -98,6 +109,14 @@ final class Desk: NSObject {
 
     private func find(_ kind: Kind) -> Shown? { windows.first { $0.kind == kind } }
 
+    /// Without a window it leaves the Dock, as long as it has its place in the menu bar.
+    func followDock() {
+        #if !HG_TESTING
+        let policy: NSApplication.ActivationPolicy = windows.isEmpty && app.preferences.showsMenuBarItem ? .accessory : .regular
+        if NSApplication.shared.activationPolicy() != policy { NSApplication.shared.setActivationPolicy(policy) }
+        #endif
+    }
+
     private func front(_ shown: Shown) {
         if shown.window.isMiniaturized { shown.window.deminiaturize(nil) }
         shown.window.show()
@@ -107,6 +126,7 @@ final class Desk: NSObject {
     private func open(_ shown: Shown) {
         shown.window.delegate = self
         windows.append(shown)
+        followDock()
         front(shown)
     }
 
@@ -170,7 +190,12 @@ extension Desk: NSWindowDelegate {
         windows.removeAll { $0 === shown }
         if shown.model != nil, current === shown.model { current = windows.last { $0.model != nil }?.model }
         // Ends what the views had under way.
-        DispatchQueue.main.async { shown.window.contentViewController = nil }
+        DispatchQueue.main.async { [weak self] in
+            shown.window.contentViewController = nil
+            guard let self, windows.isEmpty, app.preferences.showsMenuBarItem else { return }
+            followDock()
+            onLeftAlone()
+        }
     }
 
     func windowWillEnterFullScreen(_ note: Notification) { setFullScreen(note, true) }

@@ -54,6 +54,11 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var streamRevision: Int = 0
     @Published private(set) var isLoadingHistory: Bool = false
     @Published private(set) var activityStartedAt: Date?
+    /// How the last run ended. `nil` while it works, and where the Mac did not say.
+    @Published private(set) var lastRun: LastRun?
+    /// Off until the Mac has told once what was said so far. Before that an empty
+    /// conversation means nothing.
+    @Published private(set) var hasHistory = false
     @Published private(set) var reasoningStartedAtByMessageID: [String: Date] = [:]
 
     private struct PendingToolOutputKey: Hashable {
@@ -87,6 +92,8 @@ final class SessionSocket: ObservableObject {
     private var reconnectAttempt = 0
     private var connectionGeneration = 0
     private var eventClock: UInt64 = 0
+    /// Counts what the Mac said about its state, so that an older answer can't undo it.
+    private var stateClock: UInt64 = 0
     private var awaitingPongSince: Date?
     private var lastEventReceivedAt: Date = Date()
     private var backgroundedAt: Date?
@@ -246,10 +253,23 @@ final class SessionSocket: ObservableObject {
     /// has changed, the app has returned to the foreground, or someone tapped Retry.
     func reconnectNow() {
         guard isAttached else { return }
+        backgroundedAt = nil
         tearDownActiveTransport()
         reconnectAttempt = 0
         connectionState = .connecting
         start()
+    }
+
+    /// Asks for everything again. A connection that is gone or does not answer is made anew,
+    /// and this returns once that worked or failed.
+    func refreshNow() async {
+        guard isAttached else { return }
+        if connectionState.isConnected, hasActiveTransport {
+            await refreshHistoryNow()
+            guard connectionError != nil else { return }
+        }
+        reconnectNow()
+        await connectTask?.value
     }
 
     func start() {
@@ -322,13 +342,14 @@ final class SessionSocket: ObservableObject {
         guard isAttached else { return }
         let generation = connectionGeneration
         let clockBeforeFetch = eventClock
+        let stateBeforeFetch = stateClock
         beginHistoryFetch()
         defer { endHistoryFetch() }
 
         do {
             let detail = try await apiClient.fetchSessionDetail(id: sessionID)
             guard !Task.isCancelled, isAttached else { return }
-            applySessionDetail(detail, clockBeforeFetch: clockBeforeFetch)
+            applySessionDetail(detail, clockBeforeFetch: clockBeforeFetch, stateBeforeFetch: stateBeforeFetch)
         } catch {
             guard !error.isCancellation, isAttached else { return }
             if let apiError = error as? APIError, apiError.isTerminalAuthOrNotFound {
@@ -352,6 +373,7 @@ final class SessionSocket: ObservableObject {
     private func loadHistory(generation: Int) async {
         guard generation == connectionGeneration, shouldStayConnected else { return }
         let clockBeforeFetch = eventClock
+        let stateBeforeFetch = stateClock
         beginHistoryFetch()
         defer { endHistoryFetch() }
 
@@ -363,7 +385,7 @@ final class SessionSocket: ObservableObject {
                 return
             }
 
-            applySessionDetail(detail, clockBeforeFetch: clockBeforeFetch)
+            applySessionDetail(detail, clockBeforeFetch: clockBeforeFetch, stateBeforeFetch: stateBeforeFetch)
         } catch {
             guard !error.isCancellation, generation == connectionGeneration else { return }
             if let apiError = error as? APIError, apiError.isTerminalAuthOrNotFound {
@@ -374,9 +396,10 @@ final class SessionSocket: ObservableObject {
         }
     }
 
-    private func applySessionDetail(_ detail: SessionDetail, clockBeforeFetch: UInt64) {
+    private func applySessionDetail(_ detail: SessionDetail, clockBeforeFetch: UInt64, stateBeforeFetch: UInt64) {
         flushPendingDeltas()
         mergeHistoricalMessages(detail.messages)
+        if !hasHistory { hasHistory = true }
 
         if eventClock == clockBeforeFetch {
             // No live socket events arrived during the fetch: install authoritative snapshot state.
@@ -395,7 +418,9 @@ final class SessionSocket: ObservableObject {
             }
 
             // Derive authoritative agentState from SessionDetail.activeState & isActive (H15).
-            if detail.activeState.isActive {
+            if stateClock != stateBeforeFetch {
+                // The Mac has said something newer in the meantime.
+            } else if detail.activeState.isActive {
                 agentState = detail.activeState
             } else if !pendingApprovals.isEmpty {
                 agentState = .waitingApproval
@@ -425,6 +450,7 @@ final class SessionSocket: ObservableObject {
         }
 
         if agentState.isActive {
+            lastRun = nil
             if let raw = detail.activeStartedAt ?? detail.session.activeStartedAt,
                let parsed = TimestampFormatter.parse(raw) {
                 activityStartedAt = parsed
@@ -433,6 +459,7 @@ final class SessionSocket: ObservableObject {
             }
         } else {
             activityStartedAt = nil
+            if let run = detail.session.lastRun { lastRun = run }
         }
 
         rebuildOwnershipMaps(from: messages)
@@ -1423,8 +1450,10 @@ final class SessionSocket: ObservableObject {
         }
 
         switch event {
-        case let .status(state, detail, startedAt):
+        case let .status(state, detail, startedAt, run):
             flushPendingDeltas()
+            stateClock += 1
+            lastRun = state.isActive ? nil : (run ?? lastRun)
             agentState = state
             statusDetail = (detail?.isEmpty == true) ? nil : detail
             if state.isActive {

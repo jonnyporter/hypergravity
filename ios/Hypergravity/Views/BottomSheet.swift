@@ -52,6 +52,8 @@ struct AutoSheet: View {
     let sandbox: SandboxPolicy
     let folder: String?
     let onTurnOn: () -> Void
+    /// Where the sheet has something to go back to. Otherwise it closes.
+    var onCancel: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
 
@@ -69,7 +71,7 @@ struct AutoSheet: View {
                     dismiss()
                 }
                 .buttonStyle(.pill())
-                Button("Keep asking me") { dismiss() }
+                Button("Cancel") { if let onCancel { onCancel() } else { dismiss() } }
                     .buttonStyle(.pill(.outlined))
             }
         }

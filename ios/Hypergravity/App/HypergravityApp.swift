@@ -54,7 +54,7 @@ private struct RootView: View {
             presenting: appState.pendingPairingProposal
         ) { _ in
             Button("Pair", role: .destructive) { appState.confirmPendingPairing() }
-            Button("Keep the old one", role: .cancel) { appState.cancelPendingPairing() }
+            Button("Cancel", role: .cancel) { appState.cancelPendingPairing() }
         } message: { proposal in
             Text("This phone is paired with \(appState.connectionConfig?.macName ?? "another Mac"). The new one is at \(proposal.preferredBaseURL ?? "an unknown address").")
         }
@@ -95,7 +95,8 @@ struct RouteScreen: View {
         case let .chatLoading(chat): ChatLoadingScreen(chat: chat)
         case let .chatFolder(chat):
             FolderScreen(start: chat.session.workspacePath) { folder in
-                Task { if await chat.update(folder: folder) { navigator.back() } }
+                chat.choose(SessionChanges(folder: folder))
+                navigator.back()
             }
         }
     }

@@ -46,7 +46,7 @@ struct SidePanel: View {
                 }
                 switch window.side ?? .changes {
                 case .changes: ChangesPage(conversation: conversation, session: session, width: width, widest: widest, onWidth: onWidth)
-                case .plan: PlanPage(steps: socket.planSteps.isEmpty ? session.planSteps : socket.planSteps)
+                case .plan: PlanPage(steps: socket.planSteps.isEmpty ? session.planSteps : socket.planSteps, isWorking: socket.agentState.isActive)
                 case .files: FilesPage(conversation: conversation, session: session)
                 }
             }
@@ -252,11 +252,12 @@ private struct ChangedFile: View {
 
 private struct PlanPage: View {
     let steps: [PlanStep]
+    let isWorking: Bool
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if let progress = PlanProgress(steps: steps) {
+                if let progress = PlanProgress(steps: steps, isWorking: isWorking) {
                     Text(progress.title)
                         .type(.macTitle)
                         .foregroundStyle(HG.ink)
@@ -266,7 +267,7 @@ private struct PlanPage: View {
                         Text("Step \(count)").type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(steps.enumerated()), id: \.offset) { _, step in PlanRow(step: step) }
+                        ForEach(Array(steps.enumerated()), id: \.offset) { _, step in PlanRow(step: step, isWorking: isWorking) }
                     }
                     .padding(.top, 16)
                 } else {

@@ -9,6 +9,11 @@ final class Preferences {
     var tellsWaiting: Bool { didSet { store(tellsWaiting, "NotifyWaiting") } }
     var tellsDone: Bool { didSet { store(tellsDone, "NotifyDone") } }
     var showsMenuBarItem: Bool { didSet { store(showsMenuBarItem, "MenuBarItem") } }
+    /// The welcome was read to its end.
+    var isWelcomed: Bool { didSet { store(isWelcomed, "Welcomed") } }
+    /// Someone has seen where it goes when its window is closed.
+    var knowsMenuBar: Bool { didSet { store(knowsMenuBar, "KnowsMenuBar") } }
+    var hidesReachHint: Bool { didSet { store(hidesReachHint, "HidesReachHint") } }
     var hasQuickQuestion: Bool { didSet { store(hasQuickQuestion, "QuickQuestion") } }
     var quickQuestionKey: KeyChoice { didSet { storeKey() } }
 
@@ -26,6 +31,9 @@ final class Preferences {
         tellsWaiting = flag("NotifyWaiting", true)
         tellsDone = flag("NotifyDone", true)
         showsMenuBarItem = flag("MenuBarItem", true)
+        isWelcomed = flag("Welcomed", false)
+        knowsMenuBar = flag("KnowsMenuBar", false)
+        hidesReachHint = flag("HidesReachHint", false)
         hasQuickQuestion = flag("QuickQuestion", false)
         quickQuestionKey = defaults.data(forKey: "QuickQuestionKey")
             .flatMap { try? JSONDecoder().decode(KeyChoice.self, from: $0) } ?? .original

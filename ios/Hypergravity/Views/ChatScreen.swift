@@ -14,6 +14,7 @@ struct ChatScreen: View {
     @State private var height: CGFloat = 800
     @State private var showsReach = false
     @State private var showsTip = false
+    @State private var cameFromBackground = false
 
     private var isOnTop: Bool { navigator.path.last == .chat(chat) }
 
@@ -34,14 +35,17 @@ struct ChatScreen: View {
         .onAppear { chat.open() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .background: chat.socket.handleBackground()
-            case .active: Task { await chat.socket.handleForegroundResume() }
+            case .background: cameFromBackground = true
+            case .active:
+                // From the background the whole app connects anew, and this session with it.
+                if cameFromBackground { cameFromBackground = false } else { Task { await chat.socket.handleForegroundResume() } }
             default: break
             }
         }
         .onChange(of: appState.networkGeneration) { _, _ in chat.socket.reconnectNow() }
         .onChange(of: tipJar.shouldPresentTipPrompt) { _, _ in offerTip() }
         .onChange(of: isOnTop) { _, _ in offerTip() }
+        .onChange(of: isOnTop && !showsReach, initial: true) { _, isWatched in chat.isWatched = isWatched }
         // A sheet does not always inherit these, and would crash without them.
         .sheet(isPresented: $showsReach) { ReachSheet(chat: chat).environmentObject(navigator) }
         .sheet(isPresented: $showsTip, onDismiss: tipJar.dismissPrompt) { TipScreen().environmentObject(tipJar) }
@@ -113,15 +117,13 @@ private struct Conversation: View {
 
     var body: some View {
         if isEmpty {
-            if chat.socket.isLoadingHistory {
-                HStack(spacing: 12) {
-                    StatusMark(kind: .working)
-                    Text("Opening the session").type(.small).foregroundStyle(HG.muted)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityElement(children: .combine)
-            } else {
+            if chat.isBlank {
                 BlankConversation(chat: chat)
+            } else if chat.socket.hasHistory {
+                // The first words are on their way to the screen.
+                Color.clear
+            } else {
+                Opening(isInReach: chat.isInReach)
             }
         } else {
             ScrollViewReader { proxy in
@@ -139,7 +141,7 @@ private struct Conversation: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .refreshable { await chat.socket.refreshHistoryNow() }
+                .pullForNews { await chat.socket.refreshNow() }
                 .modifier(ScrollWatch(follows: $follows, isTouched: $isTouched, lastOffset: $lastOffset))
                 .overlay(alignment: .bottomTrailing) {
                     if !follows {
@@ -239,6 +241,25 @@ private struct Conversation: View {
         case let .question(question): navigator.open(.chatQuestion(chat, questionID: question.id))
         case .unknown: break
         }
+    }
+}
+
+/// Until the Mac has sent what was said so far.
+private struct Opening: View {
+    let isInReach: Bool
+
+    var body: some View {
+        VStack(spacing: 18) {
+            if isInReach { OrbitRing(size: 44, dotSize: 12, lineWidth: 2) } else { QuietHole(size: 84) }
+            Text(isInReach ? "Opening the session" : "The session opens once your Mac answers")
+                .type(.small)
+                .foregroundStyle(HG.muted)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
@@ -347,18 +368,18 @@ struct ReachSheet: View {
 
     var body: some View {
         if asksForAuto {
-            AutoSheet(sandbox: chat.session.sandboxPolicy, folder: chat.session.workspacePath) { choose(.auto) }
+            AutoSheet(sandbox: chat.session.sandboxPolicy, folder: chat.session.workspacePath) {
+                chat.choose(SessionChanges(mode: .auto))
+            } onCancel: {
+                asksForAuto = false
+            }
         } else {
             BottomSheet(title: "How far it may go alone") {
                 ReachPicker(mode: chat.session.agentMode) { mode in
-                    if mode == .auto, chat.session.agentMode != .auto { asksForAuto = true } else { choose(mode) }
+                    guard mode != chat.session.agentMode else { return }
+                    if mode == .auto { asksForAuto = true } else { chat.choose(SessionChanges(mode: mode)) }
                 }
                 .padding(.top, 20)
-                Text(chat.session.agentMode.explanation)
-                    .type(.small)
-                    .foregroundStyle(HG.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
                 Button {
                     dismiss()
                     navigator.open(.chatChoices(chat))
@@ -372,10 +393,5 @@ struct ReachSheet: View {
                     .padding(.top, 12)
             }
         }
-    }
-
-    private func choose(_ mode: AgentMode) {
-        guard mode != chat.session.agentMode else { return }
-        Task { _ = await chat.update(mode: mode) }
     }
 }

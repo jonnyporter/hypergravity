@@ -15,9 +15,9 @@ struct PairView: View {
             words.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 60)
-        .padding(.top, 62)
-        .padding(.bottom, 50)
-        .frame(width: 880, height: 480)
+        .padding(.top, 58)
+        .padding(.bottom, 44)
+        .frame(width: 880)
         .background(alignment: .leading) {
             // Behind everything, half as bright, so the code stands out.
             BlackHoleView(state: app.phones.contains(where: \.connected) ? .running : .opening, size: 520, framing: .open, isCovered: rests)
@@ -78,6 +78,7 @@ struct PairView: View {
                 .padding(.bottom, 18)
             row(models.title, models.note, isDone: models.isReady)
             row(phone.title, phone.note, isDone: phone.isReady)
+            OpenAtStartRow()
             HStack(spacing: 10) {
                 Button(didCopy ? "Copied" : "Copy a link instead") { copy() }
                     .buttonStyle(.macPill(isFilled: false, height: 36))
@@ -145,7 +146,7 @@ struct PairView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Spacer()
-                Button("Keep this one") { asksForNew = false }
+                Button("Cancel") { asksForNew = false }
                     .buttonStyle(.macPill(isFilled: false))
                     .keyboardShortcut(.cancelAction)
                 Button("Make a new code") {

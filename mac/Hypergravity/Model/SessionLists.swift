@@ -31,6 +31,13 @@ struct SessionGroups: Equatable {
 extension SessionSummary {
     var isWaiting: Bool { hasPendingApproval || hasPendingQuestion }
 
+    var mark: StatusMark.Kind {
+        if isWaiting { return .waiting }
+        if isActive { return .working }
+        if case let .ended(ending) = RunState(session: self), ending.offersToGoOn { return .unfinished }
+        return .done
+    }
+
     var startedAt: Date? { activeStartedAt.flatMap(TimestampFormatter.parse) }
 }
 
@@ -43,16 +50,14 @@ enum SessionWords {
             if let question { return question.question }
             return session.hasPendingQuestion ? "Asks you something" : "Waits for you"
         }
-        guard session.isActive else { return PathWords.name(session.workspacePath) }
-        if let step { return step }
-        switch session.activeState {
-        case .loadingModel: return "Loading the model"
-        case .streaming: return "Writing"
-        case .runningTool:
-            if let focus = session.currentFocus, !focus.isEmpty { return focus }
-            return "Working"
-        case .idle, .thinking, .waitingApproval, .waitingAnswer: return "Thinking"
+        guard session.isActive else {
+            let folder = PathWords.name(session.workspacePath)
+            guard case let .ended(ending) = RunState(session: session) else { return "\(folder), not started yet" }
+            return "\(folder), \(ending.short)"
         }
+        if let step { return step }
+        if session.activeState == .runningTool, let focus = session.currentFocus, !focus.isEmpty { return focus }
+        return session.activeState.workWords
     }
 
     static func sentence(_ approval: ApprovalRequest) -> String {

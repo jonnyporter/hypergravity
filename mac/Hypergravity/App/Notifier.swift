@@ -51,12 +51,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             case let .question(session, question) where preferences.tellsWaiting && !isSeen(session):
                 send(question.id, session, question.question, Category.plain, hasSound: true)
             case let .done(session) where preferences.tellsDone && !isSeen(session):
-                send("done-\(session.id)", session, "It is done.", Category.plain, hasSound: false)
+                send("done-\(session.id)", session, Self.words(session), Category.plain, hasSound: false)
             case let .cutOff(session) where preferences.tellsWaiting && !isSeen(session):
                 send("done-\(session.id)", session, "It was cut off before it was done.", Category.plain, hasSound: true)
             default: break
             }
         }
+    }
+
+    /// It stops for more than one reason, and only one of them is being done.
+    private static func words(_ session: SessionSummary) -> String {
+        guard case let .ended(ending) = RunState(session: session), ending.offersToGoOn else { return "It is done." }
+        return [ending.title, ending.detail].compactMap { $0 }.joined(separator: ". ") + "."
     }
 
     private func isSeen(_ session: SessionSummary) -> Bool {

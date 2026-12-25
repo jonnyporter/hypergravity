@@ -37,12 +37,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifier.start()
         desk.app.start()
         statusItem.follow()
+        desk.onLeftAlone = { [weak self] in self?.statusItem.introduce() }
         quick.follow()
         #if HG_TESTING
         Driver.shared.start(desk, quick)
         #else
         // Opened at login it stays in the menu bar, if it has a place there.
-        if !(isLoginLaunch && desk.app.preferences.showsMenuBarItem), desk.windows.isEmpty { desk.openMain() }
+        if isLoginLaunch, desk.app.preferences.showsMenuBarItem {
+            desk.followDock()
+        } else if desk.windows.isEmpty {
+            desk.openMain()
+            if !desk.app.preferences.isWelcomed { desk.openWelcome() }
+        }
         #endif
     }
 
@@ -107,9 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
         let alert = NSAlert()
         alert.messageText = busy.count == 1 ? "\"\(busy[0].title)\" is not done yet" : "\(busy.count) sessions are not done yet"
-        alert.informativeText = "Quitting stops the work. What was said and changed so far is kept."
+        alert.informativeText = "Quitting stops the work, and your phone can't reach this Mac until you open Hypergravity again. What was said and changed so far is kept."
         alert.addButton(withTitle: "Quit")
-        alert.addButton(withTitle: "Keep It Open")
+        alert.addButton(withTitle: "Cancel")
         NSApplication.shared.activate()
         return alert.runModal() == .alertFirstButtonReturn
         #endif

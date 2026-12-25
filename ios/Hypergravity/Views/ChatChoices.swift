@@ -17,12 +17,12 @@ struct ChatChoicesScreen: View {
                             .padding(.horizontal, Space.side)
                     }
                     WorkChoices(
-                        sandbox: binding(chat.session.sandboxPolicy) { _ = await chat.update(sandbox: $0) },
-                        effort: binding(chat.session.reasoningEffort) { _ = await chat.update(effort: $0) },
+                        sandbox: binding(chat.session.sandboxPolicy) { SessionChanges(sandbox: $0) },
+                        effort: binding(chat.session.reasoningEffort) { SessionChanges(effort: $0) },
                         context: binding(ContextLengthOption.nearest(to: chat.session.contextLength)) {
-                            _ = await chat.update(context: $0.rawValue)
+                            SessionChanges(context: $0.rawValue)
                         },
-                        approvesEverything: binding(chat.session.autoApprove) { _ = await chat.update(approvesEverything: $0) },
+                        approvesEverything: binding(chat.session.autoApprove) { SessionChanges(approvesEverything: $0) },
                         isNew: false
                     )
                     VStack(alignment: .leading, spacing: 0) {
@@ -40,10 +40,9 @@ struct ChatChoicesScreen: View {
         .screen()
     }
 
-    private func binding<Value: Equatable>(_ value: Value, _ save: @escaping (Value) async -> Void) -> Binding<Value> {
+    private func binding<Value: Equatable>(_ value: Value, _ change: @escaping (Value) -> SessionChanges) -> Binding<Value> {
         Binding(get: { value }, set: { new in
-            guard new != value else { return }
-            Task { await save(new) }
+            if new != value { chat.choose(change(new)) }
         })
     }
 
@@ -83,7 +82,7 @@ struct ChatModelsScreen: View {
                 }
                 .padding(.horizontal, Space.side)
             }
-            .refreshable { await appState.refreshModelsAndStatus() }
+            .pullForNews { await appState.refreshModelsAndStatus() }
         }
         .screen()
         .task { await appState.refreshModelsAndStatus() }
@@ -93,9 +92,8 @@ struct ChatModelsScreen: View {
                     chat.loadModel(id: model.id, context: context.rawValue)
                     navigator.replaceTop(with: .chatLoading(chat))
                 } else {
-                    Task {
-                        if await chat.update(context: context.rawValue, modelID: model.id) { navigator.back(to: { $0 == .chat(chat) }) }
-                    }
+                    chat.choose(SessionChanges(context: context.rawValue, modelID: model.id))
+                    navigator.back(to: { $0 == .chat(chat) })
                 }
             }
         }

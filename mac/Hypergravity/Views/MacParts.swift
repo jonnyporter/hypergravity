@@ -126,6 +126,22 @@ struct MacSwitchStyle: ToggleStyle {
     }
 }
 
+/// A switch with what it does, as one line of a page.
+struct SwitchRow: View {
+    let title: String
+    var note: String?
+    var hasRule = true
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) { MacRowText(title: title, note: note, noteLines: nil) }
+            .toggleStyle(MacSwitchStyle())
+            .padding(.vertical, 8)
+            .frame(minHeight: 46)
+            .overlay(alignment: .top) { if hasRule { Rule() } }
+    }
+}
+
 /// A cross that closes a panel.
 struct CloseButton: View {
     let label: String

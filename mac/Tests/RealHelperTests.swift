@@ -114,4 +114,47 @@ final class RealHelperTests: XCTestCase {
         let log = try String(contentsOf: files.log, encoding: .utf8)
         XCTAssertFalse(log.contains(settings.token))
     }
+
+    func testAChoiceShowsAtOnceIsSavedAndComesBackWhenRefused() async throws {
+        let name = "hypergravity.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let supervisor = make()
+        supervisor.start(newPort: port)
+        try await wait(for: "running") { supervisor.running != nil }
+        let keeper = LoginItem.Keeper(read: { .off }, add: {}, remove: {}, openSettings: {})
+        let app = AppModel(supervisor: supervisor, preferences: Preferences(defaults: defaults), login: LoginItem(keeper: keeper))
+        app.start()
+        try await wait(for: "connected") { app.isConnected }
+        let client = try XCTUnwrap(app.client)
+        let id = try await client.createSession(CreateSessionRequest(
+            title: "Notes", workspacePath: folder.path, modelID: "coder", reasoningEffort: .medium, agentMode: .agent,
+            sandboxPolicy: .workspace, contextLength: 32768, autoApprove: false
+        )).id
+        app.refresh()
+        try await wait(for: "in the list") { app.session(id) != nil }
+
+        // Three quick ones, as when someone tries what each does. All show before any is saved.
+        app.choose(id, SessionChanges(effort: .high))
+        app.choose(id, SessionChanges(context: 65536))
+        app.choose(id, SessionChanges(effort: .low))
+        XCTAssertEqual(app.session(id)?.reasoningEffort, .low)
+        XCTAssertEqual(app.session(id)?.contextLength, 65536)
+        await app.update(id, SessionChanges(mode: .plan))
+        let saved = try await client.fetchSessionDetail(id: id).session
+        XCTAssertEqual(saved.reasoningEffort, .low)
+        XCTAssertEqual(saved.contextLength, 65536)
+        XCTAssertEqual(saved.agentMode, .plan)
+        XCTAssertEqual(app.session(id), saved)
+
+        // A folder that is not there is refused: the old one comes back, with the reason.
+        app.choose(id, SessionChanges(folder: folder.path + "/nowhere"))
+        XCTAssertEqual(app.session(id)?.workspacePath, folder.path + "/nowhere")
+        try await wait(for: "the reason") { app.problem != nil }
+        XCTAssertEqual(app.session(id)?.workspacePath, saved.workspacePath)
+
+        await app.delete(id)
+        XCTAssertNil(app.session(id))
+        await app.stop()
+    }
 }

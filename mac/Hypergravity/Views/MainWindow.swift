@@ -65,7 +65,10 @@ struct MainWindow: View {
             } else if app.hasSessions {
                 PlainPage(title: "This session is gone", text: "It was deleted.")
             } else {
-                StartView()
+                VStack(spacing: 0) {
+                    TopBar(hasRule: false) { Spacer() }
+                    OpeningSession()
+                }
             }
         case .mac:
             MacView()

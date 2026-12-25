@@ -14,10 +14,6 @@ struct ModeChoice: View {
                     if chosen == .auto { close() }
                     onChoose(chosen)
                 }
-                Text(mode.explanation)
-                    .type(.macNote)
-                    .foregroundStyle(HG.muted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -42,7 +38,8 @@ struct ModelChoice: View {
                             ForEach(app.models) { model in
                                 MacChoiceRow(
                                     title: model.displayName,
-                                    note: model.loaded ? "Loaded, ready at once" : model.fitText,
+                                    note: !model.loaded ? model.fitText
+                                        : app.memory?.isModelMostlyOnDisk == true ? "Loaded, but the first answer takes longer" : "Loaded, ready at once",
                                     isOn: model.id == modelID,
                                     trailing: model.sizeText
                                 ) {

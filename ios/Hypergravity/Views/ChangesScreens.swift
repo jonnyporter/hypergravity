@@ -39,7 +39,7 @@ struct ChangesScreen: View {
                     .buttonStyle(.pill(.outlined))
                 }
             }
-            .refreshable { await load() }
+            .pullForNews { await load() }
         }
         .screen()
         .task { if answer == nil { await load() } }

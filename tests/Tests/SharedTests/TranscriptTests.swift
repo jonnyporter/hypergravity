@@ -244,6 +244,24 @@ struct TranscriptTests {
         }
     }
 
+    @Test func nothingLooksAtWorkOnceTheSessionStopped() throws {
+        let tool = makeTool(id: "tc1", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#, status: .running)
+        func last(_ messages: [ChatMessage], _ state: AgentState) throws -> TranscriptStep {
+            let steps = Transcript.items(from: messages, state: state).compactMap { item -> TranscriptActivity? in
+                if case let .activity(activity) = item { return activity } else { return nil }
+            }.flatMap(\.steps)
+            return try #require(steps.first)
+        }
+        let cut = makeMessage(id: "m1", role: .assistant, content: "", toolCalls: [tool])
+        #expect(try last([cut], .runningTool).isRunning)
+        let stopped = try last([cut], .idle)
+        #expect(!stopped.isRunning)
+        #expect(StepWords.describe(stopped).plain == "Did not finish swift test, stopped")
+        // The next run is under way, this step belongs to one that broke off.
+        let newer = makeMessage(id: "m2", role: .assistant, content: "Again.")
+        #expect(try !last([cut, newer], .streaming).isRunning)
+    }
+
     @Test func idsStayTheSameAndUniqueWhenAMessageGrows() {
         let user = makeMessage(id: "u1", role: .user, content: "Fix the parser")
         let t1Running = makeTool(id: "tc1", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#, status: .running)
@@ -273,56 +291,6 @@ struct TranscriptTests {
 
             previousItemIDs = itemIDs
             previousStepIDs = stepIDs
-        }
-    }
-
-    @Test func liveWordsAppearOnlyWhenNoRunningStepSaysItAlready() {
-        let runningTool = makeMessage(
-            id: "a1",
-            role: .assistant,
-            toolCalls: [makeTool(id: "tc1", name: "run_command", argumentsJSON: #"{"command":"swift test"}"#, status: .running)]
-        )
-        let withRunningTool = Transcript.items(
-            from: [runningTool],
-            state: .runningTool,
-            startedAt: fixedDate,
-            liveWords: "Working"
-        )
-        if case let .activity(activity) = withRunningTool.last {
-            #expect(activity.steps.allSatisfy { $0.live == nil })
-        } else {
-            Issue.record("Expected an activity item")
-        }
-
-        let runningThought = makeMessage(id: "a2", role: .assistant, reasoningContent: "Thinking")
-        let withRunningThought = Transcript.items(
-            from: [runningThought],
-            state: .thinking,
-            startedAt: fixedDate,
-            liveWords: "Thinking"
-        )
-        if case let .activity(activity) = withRunningThought.last {
-            #expect(activity.steps.allSatisfy { $0.live == nil })
-        } else {
-            Issue.record("Expected an activity item")
-        }
-
-        let finishedTool = makeMessage(
-            id: "a3",
-            role: .assistant,
-            toolCalls: [makeTool(id: "tc1", name: "read_file", argumentsJSON: #"{"path":"a.swift"}"#, status: .completed)]
-        )
-        let afterFinishedTool = Transcript.items(
-            from: [finishedTool],
-            state: .thinking,
-            startedAt: fixedDate,
-            liveWords: "Waiting for model"
-        )
-        if case let .activity(activity) = afterFinishedTool.last {
-            #expect(activity.steps.last?.live == "Waiting for model")
-            #expect(activity.steps.last?.startedAt == fixedDate)
-        } else {
-            Issue.record("Expected an activity item with live words")
         }
     }
 

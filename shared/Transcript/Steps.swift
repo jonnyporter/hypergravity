@@ -18,13 +18,11 @@ struct TranscriptStep: Identifiable, Equatable, Sendable {
     var thoughts: [Thought] = []
     /// Short remarks between two tools, kept with the step they led to.
     var remarks: [String] = []
-    /// Set while the Mac is busy with something that has no tool or thought of its own yet.
-    var live: String?
     /// When the work under way began.
     var startedAt: Date?
 
     var isRunning: Bool {
-        live != nil || tools.contains { $0.status == .running }
+        tools.contains { $0.status == .running }
             || (tools.isEmpty && thoughts.contains(where: \.isRunning))
     }
 
@@ -39,7 +37,8 @@ struct TranscriptStep: Identifiable, Equatable, Sendable {
 struct StepText: Equatable, Sendable {
     enum Trailing: Equatable, Sendable {
         case counts(added: Int, removed: Int)
-        case text(String)
+        /// How long it took, in seconds.
+        case duration(Double)
         case none
     }
 
@@ -56,9 +55,7 @@ struct StepText: Equatable, Sendable {
 enum StepWords {
     static func describe(_ step: TranscriptStep, seconds: Double? = nil) -> StepText {
         var text: StepText
-        if let live = step.live {
-            text = StepText(words: live)
-        } else if step.tools.isEmpty {
+        if step.tools.isEmpty {
             text = thinking(step.thoughts)
         } else if step.tools.count == 1 {
             text = describe(step.tools[0])
@@ -66,7 +63,7 @@ enum StepWords {
             text = looks(step.tools)
         }
         if text.trailing == .none, let seconds, seconds >= 1, !step.isRunning {
-            text.trailing = .text(DurationFormatter.short(seconds: seconds))
+            text.trailing = .duration(seconds)
         }
         return text
     }
@@ -79,6 +76,7 @@ enum StepWords {
         }
         let file = value("path").map(PathWords.name)
         let isRunning = tool.status == .running
+        let wasCut = wasCut(tool)
 
         var text: StepText
         switch tool.name {
@@ -86,6 +84,9 @@ enum StepWords {
             let command = value("command").map(shortCommand)
             switch tool.status {
             case .running: text = StepText(words: "Running", code: command)
+            case .rejected where wasCut:
+                let words = tool.output?.hasPrefix("Skipped") == true || tool.output?.hasPrefix("Blocked") == true ? "Did not run" : "Did not finish"
+                return StepText(words: command == nil ? words + " a command" : words, code: command, rest: ending(tool))
             case .rejected: return StepText(words: command == nil ? "You said no to a command" : "You said no to", code: command)
             default: text = StepText(words: "Ran", code: command)
             }
@@ -93,6 +94,10 @@ enum StepWords {
         case "edit_file", "write_file":
             let diff = tool.diffPreview.map(FileDiff.cached)
             let isNew = tool.name == "write_file" && (diff?.isNewFile ?? true)
+            if wasCut {
+                let words = isNew ? "Did not write" : "Did not change"
+                return StepText(words: file == nil ? words + " a file" : words, code: file, rest: ending(tool))
+            }
             if tool.status == .rejected {
                 return StepText(words: file == nil ? "You said no to a change" : "You said no to a change in", code: file)
             }
@@ -131,6 +136,7 @@ enum StepWords {
             text = StepText(words: isRunning ? "Moving on in the plan" : "Moved on in the plan")
         case "ask_user":
             text = StepText(words: tool.status == .completed ? "You answered its question" : "Asked you a question")
+            if tool.status == .rejected, !wasCut { return StepText(words: "You did not answer its question") }
         default:
             text = StepText(words: isRunning ? "Using" : "Used", code: tool.name.replacingOccurrences(of: "_", with: " "))
         }
@@ -138,9 +144,16 @@ enum StepWords {
             text.rest = ending(tool)
             text.isBad = true
         } else if tool.status == .rejected {
-            text.rest = ", you said no"
+            text.rest = wasCut ? ending(tool) : ", you said no"
         }
         return text
+    }
+
+    /// The helper writes a step that was cut off, skipped or not allowed as rejected, like one
+    /// the user said no to. Only its output tells them apart.
+    static func wasCut(_ tool: ToolCallItem) -> Bool {
+        guard tool.status == .rejected, let output = tool.output else { return false }
+        return ["Interrupted", "Cancelled", "Skipped", "Blocked"].contains { output.hasPrefix($0) }
     }
 
     /// How a step that did not work ended, as far as its output says.
@@ -173,7 +186,7 @@ enum StepWords {
         if thoughts.contains(where: \.isRunning) { return StepText(words: "Thinking") }
         var text = StepText(words: "Thought about it")
         let seconds = thoughts.compactMap(\.seconds).reduce(0, +)
-        if seconds >= 1 { text.trailing = .text(DurationFormatter.short(seconds: seconds)) }
+        if seconds >= 1 { text.trailing = .duration(seconds) }
         return text
     }
 
@@ -362,8 +375,13 @@ private struct StepTrailing: View {
             switch trailing {
             case let .counts(added, removed):
                 ChangeCounts(added: added, removed: removed)
-            case let .text(text):
-                Text(text).type(.monoSmall).foregroundStyle(HG.dim).fixedSize()
+            case let .duration(seconds):
+                // Written like the clock that counted it.
+                Text(DurationFormatter.clock(seconds: seconds.rounded()))
+                    .type(.monoSmall)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize()
+                    .accessibilityLabel("took \(DurationFormatter.spoken(seconds: seconds.rounded()))")
             case .none:
                 EmptyView()
             }

@@ -41,15 +41,19 @@ struct ModelInfoWordsTests {
     }
 
     @Test func fitTextDescribesMemoryFitAndVisionSupport() {
-        let fits = ModelInfo(id: "m1", displayName: "A", isVision: false, fitsInMemory: true)
-        let fitsVision = ModelInfo(id: "m2", displayName: "B", isVision: true, fitsInMemory: true)
-        let tooLarge = ModelInfo(id: "m3", displayName: "C", isVision: false, fitsInMemory: false)
-        let tooLargeVision = ModelInfo(id: "m4", displayName: "D", isVision: true, fitsInMemory: false)
+        let fits = ModelInfo(id: "m1", displayName: "A", sizeBytes: 5_000_000_000, isVision: false, fitsInMemory: true)
+        let fitsVision = ModelInfo(id: "m2", displayName: "B", sizeBytes: 5_000_000_000, isVision: true, fitsInMemory: true)
+        let tooLarge = ModelInfo(id: "m3", displayName: "C", sizeBytes: 90_000_000_000, isVision: false, fitsInMemory: false)
+        let tooLargeVision = ModelInfo(id: "m4", displayName: "D", sizeBytes: 90_000_000_000, isVision: true, fitsInMemory: false)
+        let unknown = ModelInfo(id: "m5", displayName: "E", isVision: false, fitsInMemory: true)
+        let unknownVision = ModelInfo(id: "m6", displayName: "F", isVision: true, fitsInMemory: false)
 
         #expect(fits.fitText == "Fits")
         #expect(fitsVision.fitText == "Fits, can see pictures")
         #expect(tooLarge.fitText == "Too large for this Mac")
         #expect(tooLargeVision.fitText == "Too large for this Mac")
+        #expect(unknown.fitText == "Size unknown")
+        #expect(unknownVision.fitText == "Size unknown, can see pictures")
     }
 }
 

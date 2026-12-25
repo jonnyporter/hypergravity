@@ -35,6 +35,8 @@ The Mac app is a window on the same sessions as the phone. It has the helper and
 
 It starts the helper, starts it again when it stops, and ends it when you quit. If a helper already runs, for example from `./start-hypergravity.sh`, the app uses that one and leaves it running. It reads the same settings in `~/.hypergravity`, so paired phones keep working.
 
+The phone reaches the Mac only while the app is open. Two switches keep it that way, on the welcome and in the settings: **Open when the Mac starts** opens it after every login, and **Stay in the menu bar** keeps it working after its window is closed. Only Quit ends it.
+
 Build it with `uv` and `xcodegen`. The script downloads nothing: Python 3.13 has to be installed by `uv`, and the packages have to be in its cache.
 ```bash
 uv python install 3.13

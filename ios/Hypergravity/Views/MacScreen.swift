@@ -4,6 +4,7 @@ import SwiftUI
 struct MacScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var context: ContextLengthOption = .k32
     @State private var asked: ModelInfo?
@@ -32,7 +33,16 @@ struct MacScreen: View {
             }
         }
         .screen()
-        .task { await appState.refreshModelsAndStatus() }
+        .task(id: scenePhase == .active && navigator.path.last == .mac) {
+            guard scenePhase == .active, navigator.path.last == .mac else { return }
+            await appState.refreshModelsAndStatus()
+            // Memory changes all the time. Old numbers would look like current ones.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(3500))
+                guard !Task.isCancelled else { return }
+                await appState.refreshLiveSilently()
+            }
+        }
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: context) { choice in
                 guard choice == .load else { return }
@@ -42,7 +52,7 @@ struct MacScreen: View {
         }
         .confirmationDialog("Unload while a session works?", isPresented: $asksToUnload, titleVisibility: .visible) {
             Button("Unload", role: .destructive, action: unload)
-            Button("Keep it loaded", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text("The session stops until a model is loaded again.")
         }
@@ -89,7 +99,7 @@ struct MacScreen: View {
                 .padding(.horizontal, Space.side)
             }
         }
-        .refreshable { await appState.refreshModelsAndStatus() }
+        .pullForNews { await appState.refreshModelsAndStatus() }
     }
 
     private var loadedCount: Int { appState.models.filter(\.loaded).count }
@@ -115,26 +125,29 @@ struct MacScreen: View {
             // The ring says the same in one sentence.
             .accessibilityHidden(true)
         }
-        if let swap = appState.serverStatus?.swapUsedGB, swap >= 1 {
-            Text("Memory is short. \(MemoryWords.gigabytes(swap)) of it is on the disk.")
+        if let note = MemoryWords.note(status: appState.serverStatus, share: share) {
+            Text(note)
                 .type(.label)
                 .foregroundStyle(HG.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 28)
                 .padding(.top, 8)
         }
     }
 
     @ViewBuilder
     private func legends(_ share: MemoryShare) -> some View {
-        legend(HG.accent, "Model", share.model)
-        legend(HG.dim, "Apps", share.apps)
-        legend(HG.rule, "Free", share.free)
+        legend(HG.accent, "Model", share.modelText)
+        legend(HG.dim, "Apps", MemoryWords.gigabytes(share.apps))
+        legend(HG.rule, "Free", MemoryWords.gigabytes(share.free))
     }
 
-    private func legend(_ color: Color, _ title: String, _ value: Double) -> some View {
+    private func legend(_ color: Color, _ title: String, _ value: String) -> some View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 10, height: 10)
             Text(title).type(.label).foregroundStyle(HG.muted)
-            Text(MemoryWords.gigabytes(value)).type(.monoSmall).foregroundStyle(HG.ink)
+            Text(value).type(.monoSmall).foregroundStyle(HG.ink)
         }
         .fixedSize()
     }
@@ -319,12 +332,17 @@ struct ModelList<Trailing: View>: View {
         return "There is no model yet. Get one in LM Studio on your Mac."
     }
 
+    private var loadedNote: String {
+        MemoryShare(status: appState.serverStatus, models: appState.models)?.isModelMostlyOnDisk == true
+            ? "Loaded, mostly on the disk now" : "Loaded"
+    }
+
     private func row(_ model: ModelInfo) -> some View {
         HStack(spacing: 14) {
             Button { onChoose(model) } label: {
                 HStack(spacing: 14) {
                     ChoiceMark(isOn: selectedID.map { $0 == model.id } ?? model.loaded)
-                    RowText(title: model.displayName, note: model.loaded ? "Loaded" : model.fitText, isStrong: true)
+                    RowText(title: model.displayName, note: model.loaded ? loadedNote : model.fitText, isStrong: true)
                 }
                 .padding(.vertical, 8)
                 .frame(minHeight: 62)
@@ -400,10 +418,10 @@ struct ModelSheet: View {
                     if isForSession, !model.loaded {
                         Button("Use it, load it later") { choose(.useWithoutLoading) }.buttonStyle(.pill(.outlined))
                     } else {
-                        Button("Not now") { dismiss() }.buttonStyle(.pill(.outlined))
+                        Button("Cancel") { dismiss() }.buttonStyle(.pill(.outlined))
                     }
                 } else {
-                    Button("Not now") { dismiss() }.buttonStyle(.pill())
+                    Button("Cancel") { dismiss() }.buttonStyle(.pill())
                     Button(isForNew ? "Use it anyway" : "Load it anyway") { choose(.load) }.buttonStyle(.pill(.outlined))
                 }
             }
@@ -433,11 +451,12 @@ struct ModelSheet: View {
         if model.loaded {
             return isForSession
                 ? "It is loaded. This session goes on with it."
-                : "It is loaded and takes \(model.sizeText). Loading it again changes how much it can keep in mind to \(context.label)."
+                : "It is loaded. Loading it again changes how much it can keep in mind to \(context.label)."
         }
         let others = appState.models.filter(\.loaded).map(\.displayName)
         let room = others.isEmpty ? "" : " \(others.formatted(.list(type: .and))) will be unloaded first to make room."
-        return "It takes \(model.sizeText) and keeps \(context.label) tokens in mind.\(room)"
+        let size = model.sizeText.isEmpty ? "Your \(mac) does not say how large it is. It" : "It takes \(model.sizeText) and"
+        return "\(size) keeps \(context.label) tokens in mind.\(room)"
     }
 
     private var loadTitle: String {

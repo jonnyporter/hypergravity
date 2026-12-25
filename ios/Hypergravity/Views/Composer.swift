@@ -52,12 +52,18 @@ struct ComposerBar: View {
         isCommand && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) == "/"
     }
 
-    /// Stopping is one of the commands, so their list does not need the line below.
-    private var hasFooter: Bool { chat.isWorking && !isCommand && !isTight }
+    private var hasFooter: Bool { chat.isWorking && chat.canSend && !isCommand && !isTight }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             notices
+            if !isTight {
+                RunLine(
+                    state: chat.runState, isInReach: chat.isInReach,
+                    onStop: { chat.stop() }, onGoOn: { chat.goOn() }
+                )
+                .padding(.bottom, 8)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 if isCommand {
                     ViewThatFits(in: .vertical) {
@@ -78,8 +84,9 @@ struct ComposerBar: View {
             .clipShape(RoundedRectangle(cornerRadius: 18))
             if hasFooter { footer }
         }
+        .keepsKeyboard()
         .padding(.horizontal, Space.side)
-        .padding(.top, 14)
+        .padding(.top, 10)
         .padding(.bottom, hasFooter ? 0 : max(bottomSpace, 10))
         .frame(maxWidth: ScreenWidth.column)
         .frame(maxWidth: .infinity)
@@ -270,35 +277,21 @@ struct ComposerBar: View {
         }
     }
 
-    /// In one line, or in two when the text is set large.
+    /// Under the field while a message is written to it as it works.
     private var footer: some View {
-        let isSteering = chat.canSend
         let hint = Text("Steer now interrupts it").type(.label).foregroundStyle(HG.dim)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 18) {
-                if isSteering { hint }
+                hint
                 Spacer(minLength: 0)
-                if isSteering { addPicture }
-                stop
+                addPicture
             }
             VStack(alignment: .leading, spacing: 0) {
-                if isSteering { hint }
-                HStack(spacing: 18) {
-                    if isSteering { addPicture }
-                    Spacer(minLength: 0)
-                    stop
-                }
+                hint
+                addPicture
             }
         }
         .padding(.top, 4)
-    }
-
-    private var stop: some View {
-        Button("Stop") { chat.stop() }
-            .buttonStyle(.quiet(HG.bad, .small, alignment: .trailing))
-            .fixedSize()
-            .accessibilityLabel("Stop it")
-            .disabled(!chat.isInReach)
     }
 
     // MARK: Actions
@@ -336,7 +329,7 @@ struct ComposerBar: View {
                 // The sheet asks first.
                 showsReach = true
             } else if mode != chat.session.agentMode {
-                Task { _ = await chat.update(mode: mode) }
+                chat.choose(SessionChanges(mode: mode))
             }
         }
         return true

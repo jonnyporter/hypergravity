@@ -77,6 +77,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             NSMenuItem(title: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""),
         ] { windows.addItem(item) }
         bar.addItem(submenu(windows))
+        help.addItem(item("Using It with Your Phone", #selector(welcome)))
         help.addItem(command(.keyboard))
         bar.addItem(submenu(help))
 
@@ -128,6 +129,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     // MARK: - Doing it
 
     @objc private func about() { desk.openAbout() }
+    @objc private func welcome() { desk.openWelcome() }
     @objc private func settings() { desk.openSettings() }
     @objc private func mainWindow() { desk.openMain() }
 

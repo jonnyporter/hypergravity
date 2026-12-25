@@ -37,10 +37,10 @@ struct AskView: View {
             .padding(.top, 8)
     }
 
-    private func buttons(_ yes: String, no: String, isReady: Bool = true, _ action: @escaping () -> Void) -> some View {
+    private func buttons(_ yes: String, isReady: Bool = true, _ action: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Spacer()
-            Button(no) { dismiss() }
+            Button("Cancel") { dismiss() }
                 .buttonStyle(.macPill(isFilled: false))
                 .keyboardShortcut(.cancelAction)
             Button(yes) {
@@ -72,8 +72,8 @@ struct AskView: View {
                 name = app.session(id)?.title ?? ""
                 isTyping = true
             }
-        buttons("Rename", no: "Cancel", isReady: !trimmed.isEmpty) {
-            Task { await app.update(id, UpdateSessionRequest(title: trimmed)) }
+        buttons("Rename", isReady: !trimmed.isEmpty) {
+            app.choose(id, SessionChanges(title: trimmed))
         }
     }
 
@@ -84,7 +84,7 @@ struct AskView: View {
         text(session?.isActive == true
             ? "It is still working and will stop. The conversation is gone afterwards. Files it changed stay as they are."
             : "The conversation is gone afterwards, on your phone too. Files it changed stay as they are.")
-        buttons("Delete", no: "Keep it") { Task { await app.delete(id) } }
+        buttons("Delete") { Task { await app.delete(id) } }
     }
 
     @ViewBuilder
@@ -97,9 +97,9 @@ struct AskView: View {
         if let folder {
             Text(verbatim: PathWords.short(folder)).type(.mono).foregroundStyle(HG.ink).padding(.top, 10)
         }
-        buttons("Turn on Auto", no: "Keep asking me") {
+        buttons("Turn on Auto") {
             if let id {
-                Task { await app.update(id, UpdateSessionRequest(agentMode: .auto)) }
+                app.choose(id, SessionChanges(mode: .auto))
             } else {
                 window?.new.mode = .auto
             }

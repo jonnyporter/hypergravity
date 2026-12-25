@@ -48,7 +48,7 @@ struct ConnectionScreen: View {
                 navigator.home()
                 appState.disconnectAndUnpair()
             }
-            Button("Keep it", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text("This phone forgets the Mac and its keys. Your sessions stay on the Mac.")
         }

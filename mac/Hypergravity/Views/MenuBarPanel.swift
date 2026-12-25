@@ -3,6 +3,8 @@ import SwiftUI
 /// What the menu bar item shows: the model, the sessions that wait or work, the phone.
 struct MenuBarPanel: View {
     @Environment(AppModel.self) private var app
+    /// Opened by itself, the first time the last window was closed.
+    var isIntroduction = false
 
     private static let most = 5
 
@@ -10,6 +12,15 @@ struct MenuBarPanel: View {
         @Bindable var preferences = app.preferences
         let busy = app.groups.waiting + app.groups.working
         VStack(alignment: .leading, spacing: 0) {
+            if isIntroduction {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Hypergravity keeps working up here").type(.bar).foregroundStyle(HG.ink)
+                    Text("Your phone still reaches it. Only Quit ends it.").type(.macRow).foregroundStyle(HG.muted)
+                }
+                .accessibilityElement(children: .combine)
+                .padding(.bottom, 16)
+                Rule().padding(.bottom, 16)
+            }
             model
             VStack(spacing: 0) {
                 ForEach(busy.prefix(Self.most)) { session in
@@ -33,9 +44,10 @@ struct MenuBarPanel: View {
             .padding(.top, 18)
 
             phone.padding(.vertical, 14)
+            OpenAtStartRow()
             Rule()
             Toggle(isOn: $preferences.keepsAwake) {
-                Text("Keep the Mac awake while it works").type(.macRow).foregroundStyle(HG.muted)
+                Text("Keep the Mac awake while it works").type(.macRow).foregroundStyle(HG.ink)
             }
             .toggleStyle(MacSwitchStyle())
             .padding(.vertical, 12)
@@ -109,7 +121,7 @@ private struct MenuBarSession: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onOpen) {
                 HStack(spacing: 12) {
-                    StatusMark(kind: session.isWaiting ? .waiting : .working, size: 16)
+                    StatusMark(kind: session.mark, size: 16)
                     MacRowText(
                         title: session.title,
                         note: SessionWords.line(session, approval: approval, question: app.question(for: session.id)),

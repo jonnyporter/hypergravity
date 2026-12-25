@@ -9,7 +9,8 @@ import SwiftUI
 final class ChatModel: ObservableObject, Hashable {
     static let mostPictures = 4
 
-    @Published var session: SessionSummary
+    /// With the choices just made, whether the Mac has confirmed them or not.
+    @Published private(set) var session: SessionSummary
     @Published var draft = ""
     @Published var pictures: [String] = []
     @Published var isAddingPictures = false
@@ -31,6 +32,17 @@ final class ChatModel: ObservableObject, Hashable {
 
     private unowned let appState: AppState
     private unowned let tipJar: TipJarManager
+    /// What the Mac last said about the session.
+    private var confirmed: SessionSummary
+    private var pending = PendingChanges()
+    /// The last save. The next one waits for it, so that they arrive in order.
+    private var saving: Task<Bool, Never>?
+    /// Off while another screen or a sheet lies on the conversation. Its words then arrive
+    /// without redrawing anything.
+    var isWatched = true {
+        didSet { if isWatched, !oldValue { refreshScreen() } }
+    }
+    private var lastSeen: Glance?
     private var watchers: Set<AnyCancellable> = []
     private var stepStarts: [String: Date] = [:]
     /// Steps that were under way when the session was opened. When they began is not known.
@@ -46,6 +58,7 @@ final class ChatModel: ObservableObject, Hashable {
     init?(session: SessionSummary, appState: AppState, tipJar: TipJarManager) {
         guard let client = appState.apiClient else { return nil }
         self.session = session
+        confirmed = session
         self.appState = appState
         self.tipJar = tipJar
         self.client = client
@@ -76,7 +89,7 @@ final class ChatModel: ObservableObject, Hashable {
 
     private func listen() {
         socket.onSessionUpdated = { [weak self] updated in
-            self?.session = updated
+            self?.take(updated)
             self?.appState.upsertLocalSession(updated)
         }
         socket.onTurnCompleted = { [weak self] message, outcome in
@@ -85,18 +98,18 @@ final class ChatModel: ObservableObject, Hashable {
         socket.onRunInterruptedOrFailed = { [weak self] in self?.forgetTip() }
         socket.onAutoApproveEnabled = { [weak self] in
             guard let self else { return }
-            session.autoApprove = true
-            appState.upsertLocalSession(session)
+            change { $0.autoApprove = true }
+            appState.upsertLocalSession(confirmed)
         }
         socket.onPendingApprovalsChanged = { [weak self] hasPending in
             guard let self else { return }
-            session.hasPendingApproval = hasPending
+            change { $0.hasPendingApproval = hasPending }
             appState.setPendingApprovalFlag(sessionID: session.id, hasPending: hasPending)
             tellHome()
         }
         socket.onPendingQuestionsChanged = { [weak self] hasPending in
             guard let self else { return }
-            session.hasPendingQuestion = hasPending
+            change { $0.hasPendingQuestion = hasPending }
             appState.setPendingQuestionFlag(sessionID: session.id, hasPending: hasPending)
             tellHome()
         }
@@ -108,16 +121,13 @@ final class ChatModel: ObservableObject, Hashable {
             socket.lastError = nil
         }
 
-        // Every change of the connection redraws the screens that watch this model. The parts
-        // that sort the conversation run once per change of the run loop at most.
-        socket.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &watchers)
+        // The connection changes with every word that arrives. The screens hear of it a few
+        // times a second at most.
         socket.objectWillChange
             .throttle(for: .milliseconds(60), scheduler: DispatchQueue.main, latest: true)
             // The change is announced before it happens.
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.rebuild() }
+            .sink { [weak self] _ in self?.connectionChanged() }
             .store(in: &watchers)
         socket.$agentState
             .removeDuplicates()
@@ -128,6 +138,52 @@ final class ChatModel: ObservableObject, Hashable {
                 self?.offerTipIfDue()
             }
             .store(in: &watchers)
+    }
+
+    /// What screens other than the conversation show of the connection.
+    private struct Glance: Equatable {
+        let state: AgentState
+        let connection: SocketConnectionState
+        let approvals: [ApprovalRequest]
+        let questions: [UserQuestion]
+        let submitting: Set<String>
+        let plan: [PlanStep]
+        let load: ModelLoadProgress?
+        let error: String?
+        let hasHistory: Bool
+    }
+
+    private func connectionChanged() {
+        guard isWatched else {
+            let now = Glance(
+                state: socket.agentState, connection: socket.connectionState,
+                approvals: socket.pendingApprovals, questions: socket.pendingQuestions,
+                submitting: socket.submittingApprovalIDs.union(socket.submittingQuestionIDs),
+                plan: socket.planSteps, load: socket.modelLoadProgress, error: socket.lastError,
+                hasHistory: socket.hasHistory
+            )
+            guard now != lastSeen else { return }
+            lastSeen = now
+            return refreshScreen()
+        }
+        refreshScreen()
+    }
+
+    private func refreshScreen() {
+        rebuild()
+        objectWillChange.send()
+    }
+
+    /// The Mac's word on the session. Choices it has not heard of yet stay as they are.
+    private func take(_ updated: SessionSummary) {
+        confirmed = updated
+        let shown = pending.applied(to: updated)
+        if shown != session { session = shown }
+    }
+
+    private func change(_ edit: (inout SessionSummary) -> Void) {
+        edit(&confirmed)
+        take(confirmed)
     }
 
     private func tellHome() {
@@ -144,7 +200,6 @@ final class ChatModel: ObservableObject, Hashable {
             state: socket.agentState,
             startedAt: socket.activityStartedAt,
             thinkingStartedAt: socket.reasoningStartedAtByMessageID,
-            liveWords: liveWords,
             isPending: { [socket] tool, messageID in
                 tool.status == .pendingApproval || tool.status == .waitingAnswer
                     || socket.pendingApproval(for: tool, inMessageID: messageID) != nil
@@ -156,26 +211,35 @@ final class ChatModel: ObservableObject, Hashable {
         if timed != items { items = timed }
     }
 
-    /// What to say while it is busy and no step says so. Waiting has a place of its own.
-    private var liveWords: String? {
-        switch socket.agentState {
-        case .idle, .waitingApproval, .waitingAnswer: return nil
-        case .loadingModel:
-            let name = appState.displayName(for: wantedModel?.id ?? session.modelID)
+    /// What it does now or how it ended, for the line above the message field.
+    var runState: RunState {
+        guard socket.hasHistory || isWorking else { return RunState(session: session) }
+        var words: String?
+        if socket.agentState == .loadingModel {
             let progress = ModelLoad.real(socket.modelLoadProgress?.progress)
-            return "Loading \(name)" + (progress.map { ", \(Int($0 * 100)) percent" } ?? "")
-        case .thinking: return "Thinking"
-        // The words themselves are on screen as they arrive.
-        case .streaming: return socket.messages.last?.content.isEmpty == false ? nil : "Writing"
-        case .runningTool: return "Working"
+            words = "Loading \(appState.displayName(for: wantedModel?.id ?? session.modelID))"
+                + (progress.map { ", \(Int($0 * 100)) percent" } ?? "")
         }
+        return RunState(
+            state: socket.agentState, startedAt: socket.activityStartedAt, workWords: words,
+            run: socket.lastRun, steps: steps, messages: socket.messages, updatedAt: session.updatedAt
+        )
     }
+
+    /// Nothing was said in it yet. Before the Mac has answered, only its count of messages
+    /// tells.
+    var isBlank: Bool {
+        guard socket.messages.isEmpty, !isWorking else { return false }
+        return socket.hasHistory || session.messageCount == 0
+    }
+
+    func goOn() { start(with: RunEnding.goOn) }
 
     private func timeSteps(_ next: [TranscriptItem]) {
         let now = Date()
         let isFirstLook = items.isEmpty
         for case let .activity(activity) in next {
-            for step in activity.steps where step.id != "LIVE" {
+            for step in activity.steps {
                 if step.isRunning {
                     if isFirstLook { lateSteps.insert(step.id) }
                     if stepStarts[step.id] == nil, !lateSteps.contains(step.id) { stepStarts[step.id] = now }
@@ -221,9 +285,12 @@ final class ChatModel: ObservableObject, Hashable {
         return parts.joined(separator: ", ")
     }
 
+    private var steps: [PlanStep] { socket.planSteps.isEmpty ? session.planSteps : socket.planSteps }
+
     var plan: PlanProgress? {
-        let steps = socket.planSteps.isEmpty ? session.planSteps : socket.planSteps
-        return PlanProgress(steps: steps, focus: socket.currentFocus ?? session.currentFocus)
+        // A focus without steps is about work under way. Nothing is under way once it stopped.
+        let focus = isWorking ? socket.currentFocus ?? session.currentFocus : nil
+        return PlanProgress(steps: steps, focus: focus, isWorking: isWorking && isInReach)
     }
 
     var need: WaitingCard.Need? {
@@ -301,21 +368,39 @@ final class ChatModel: ObservableObject, Hashable {
 
     // MARK: - Choices
 
-    func update(
-        mode: AgentMode? = nil, effort: ReasoningEffort? = nil, sandbox: SandboxPolicy? = nil,
-        context: Int? = nil, approvesEverything: Bool? = nil, modelID: String? = nil, folder: String? = nil
-    ) async -> Bool {
-        do {
-            session = try await appState.updateSession(
-                id: session.id, modelID: modelID, reasoningEffort: effort, agentMode: mode,
-                sandboxPolicy: sandbox, contextLength: context, autoApprove: approvesEverything,
-                workspacePath: folder
-            )
-            return true
-        } catch {
-            socket.lastError = appState.message(for: error)
-            return false
+    /// Shows the choice at once and tells the Mac after that. If the Mac refuses, the old one
+    /// comes back with the reason.
+    @discardableResult
+    func update(_ change: SessionChanges) async -> Bool { await save(change).value }
+
+    func choose(_ change: SessionChanges) { save(change) }
+
+    @discardableResult
+    private func save(_ change: SessionChanges) -> Task<Bool, Never> {
+        let id = pending.add(change)
+        take(confirmed)
+        let earlier = saving
+        let save = Task { [weak self] () -> Bool in
+            _ = await earlier?.value
+            guard let self else { return false }
+            defer {
+                pending.remove(id)
+                take(confirmed)
+            }
+            do {
+                confirmed = try await appState.updateSession(
+                    id: session.id, title: change.title, modelID: change.modelID, reasoningEffort: change.effort,
+                    agentMode: change.mode, sandboxPolicy: change.sandbox, contextLength: change.context,
+                    autoApprove: change.approvesEverything, workspacePath: change.folder
+                )
+                return true
+            } catch {
+                socket.lastError = appState.message(for: error)
+                return false
+            }
         }
+        saving = save
+        return save
     }
 
     /// The session keeps its old model until the new one is in memory.
@@ -330,7 +415,7 @@ final class ChatModel: ObservableObject, Hashable {
     private func modelLoaded(_ id: String) {
         Task {
             if let wanted = wantedModel, wanted.id == id {
-                _ = await update(context: wanted.context, modelID: wanted.id)
+                await update(SessionChanges(context: wanted.context, modelID: wanted.id))
                 wantedModel = nil
             }
             await appState.refreshModelsAndStatus()
@@ -352,7 +437,7 @@ final class ChatModel: ObservableObject, Hashable {
         Task {
             await refreshChanges()
             await appState.refreshSessions()
-            if let fresh = appState.sessions.first(where: { $0.id == session.id }) { session = fresh }
+            if let fresh = appState.sessions.first(where: { $0.id == session.id }) { take(fresh) }
         }
     }
 

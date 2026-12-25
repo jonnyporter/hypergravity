@@ -1072,6 +1072,10 @@ struct ServerStatus: Codable, Equatable, Sendable {
     let memoryUsedGB: Double
     let memoryAvailableGB: Double
     let swapUsedGB: Double
+    /// What the loaded model takes in all, as the Mac measures it. `nil` where it can't tell.
+    let modelMemoryGB: Double?
+    /// The part of that which the Mac has moved out of memory because nobody used it.
+    let modelMovedOutGB: Double?
 
     enum CodingKeys: String, CodingKey {
         case serverID = "server_id"
@@ -1087,6 +1091,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case memoryUsedGB = "memory_used_gb"
         case memoryAvailableGB = "memory_available_gb"
         case swapUsedGB = "swap_used_gb"
+        case modelMemoryGB = "model_memory_gb"
+        case modelMovedOutGB = "model_moved_out_gb"
     }
 
     init(from decoder: Decoder) throws {
@@ -1106,6 +1112,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
         memoryUsedGB = try c.decodeIfPresent(Double.self, forKey: .memoryUsedGB) ?? 0
         memoryAvailableGB = try c.decodeIfPresent(Double.self, forKey: .memoryAvailableGB) ?? 0
         swapUsedGB = try c.decodeIfPresent(Double.self, forKey: .swapUsedGB) ?? 0
+        modelMemoryGB = try c.decodeIfPresent(Double.self, forKey: .modelMemoryGB)
+        modelMovedOutGB = try c.decodeIfPresent(Double.self, forKey: .modelMovedOutGB)
     }
 
     var hasMemoryTelemetry: Bool {
@@ -1329,6 +1337,33 @@ struct SessionsResponse: Codable, Sendable {
     let sessions: [SessionSummary]
 }
 
+enum RunOutcome: String, Codable, Sendable {
+    case completed
+    /// It ended its turn without a word.
+    case empty
+    case cutOff = "cut_off"
+    case stopped
+    case error
+    case turnLimit = "turn_limit"
+    /// The helper ended while it worked.
+    case interrupted
+}
+
+/// How the work on the last message ended.
+struct LastRun: Codable, Equatable, Hashable, Sendable {
+    let outcome: RunOutcome
+    var detail: String?
+    var startedAt: String?
+    var endedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case outcome
+        case detail
+        case startedAt = "started_at"
+        case endedAt = "ended_at"
+    }
+}
+
 struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     let id: String
     var title: String
@@ -1349,6 +1384,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var isActive: Bool = false
     var activeState: AgentState = .idle
     var activeStartedAt: String? = nil
+    /// `nil` before the first run, and from a helper that does not keep it.
+    var lastRun: LastRun? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1370,6 +1407,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case isActive = "is_active"
         case activeState = "active_state"
         case activeStartedAt = "active_started_at"
+        case lastRun = "last_run"
     }
 
     init(
@@ -1391,7 +1429,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         hasPendingQuestion: Bool = false,
         isActive: Bool = false,
         activeState: AgentState = .idle,
-        activeStartedAt: String? = nil
+        activeStartedAt: String? = nil,
+        lastRun: LastRun? = nil
     ) {
         self.id = id
         self.title = title
@@ -1412,6 +1451,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.isActive = isActive
         self.activeState = activeState
         self.activeStartedAt = activeStartedAt
+        self.lastRun = lastRun
     }
 
     init(from decoder: Decoder) throws {
@@ -1445,6 +1485,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         activeState = decodedActiveState
         isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? decodedActiveState.isActive
         activeStartedAt = try c.decodeIfPresent(String.self, forKey: .activeStartedAt)
+        // One this version does not know is as good as none.
+        lastRun = try? c.decodeIfPresent(LastRun.self, forKey: .lastRun)
     }
 
     var workspaceName: String {
@@ -1850,7 +1892,7 @@ enum ClientEvent: Encodable, Sendable {
 }
 
 enum ServerEvent: Decodable, Sendable {
-    case status(state: AgentState, detail: String?, startedAt: String?)
+    case status(state: AgentState, detail: String?, startedAt: String?, lastRun: LastRun?)
     case modelLoadProgress(modelID: String, progress: Double, detail: String?)
     case focusUpdated(focus: String?)
     case planUpdated(steps: [PlanStep])
@@ -1893,6 +1935,7 @@ enum ServerEvent: Decodable, Sendable {
         case question
         case questionID = "question_id"
         case outcome
+        case lastRun = "last_run"
     }
 
     init(from decoder: Decoder) throws {
@@ -1904,7 +1947,8 @@ enum ServerEvent: Decodable, Sendable {
             let state = AgentState(rawValue: rawState) ?? .idle
             let detail = try c.decodeIfPresent(String.self, forKey: .detail)
             let startedAt = try c.decodeIfPresent(String.self, forKey: .startedAt)
-            self = .status(state: state, detail: detail, startedAt: startedAt)
+            let lastRun = try? c.decodeIfPresent(LastRun.self, forKey: .lastRun)
+            self = .status(state: state, detail: detail, startedAt: startedAt, lastRun: lastRun)
         case "model_load_progress":
             let modelID = try c.decodeIfPresent(String.self, forKey: .modelID) ?? ""
             let progress = try c.decodeIfPresent(Double.self, forKey: .progress) ?? 0

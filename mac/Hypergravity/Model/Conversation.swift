@@ -51,6 +51,9 @@ final class Conversation: Identifiable {
         if pictures.isEmpty { pictures = images }
     }
 
+    /// Asks it to finish what is still open.
+    func goOn() async { _ = await socket.sendMessage(content: RunEnding.goOn, images: []) }
+
     /// Moves a message that waits in line to the front.
     func sendNow(_ steer: QueuedSteer) async {
         await socket.cancelSteer(steerID: steer.id)

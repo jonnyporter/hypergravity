@@ -70,6 +70,64 @@ enum BlackHoleTouch: Equatable, Sendable {
     case turnAndRipple
 }
 
+/// What happens on the screen around a black hole: a finger that moves anywhere on it, and the
+/// page being pulled down for news. The holes on that screen follow.
+///
+/// Not observable on purpose. A hole asks once per frame, and nothing else has to be drawn.
+@MainActor
+final class ScreenPull {
+    /// How far the finger has gone since it came down.
+    fileprivate(set) var drag: CGSize?
+    /// How fast it goes, in points per second.
+    fileprivate(set) var pace = 0.0
+    fileprivate(set) var rippleStart: Date?
+    fileprivate var refreshes = 0
+
+    func move(to translation: CGSize?, pace: Double = 0) {
+        drag = translation
+        self.pace = translation == nil ? 0 : pace
+    }
+
+    /// The disk turns faster until the news is there, and a ripple goes through it first.
+    func whileRefreshing(_ work: @escaping @MainActor () async -> Void) async {
+        refreshes += 1
+        rippleStart = Date()
+        let start = ContinuousClock.now
+        // In a task of its own: SwiftUI cancels the one it pulls with as soon as the page
+        // changes, and the answer would be lost.
+        await Task { await work() }.value
+        // An answer that comes at once would look as if nothing had happened.
+        try? await Task.sleep(until: start + .milliseconds(450), clock: .continuous)
+        refreshes -= 1
+    }
+
+    fileprivate var push: Double {
+        min(pace / 900, 1) * 16 + (refreshes > 0 ? 11 : 0)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var screenPull: ScreenPull?
+}
+
+extension View {
+    /// Pull down for news. The black hole on the screen takes part in it.
+    func pullForNews(_ work: @escaping @MainActor () async -> Void) -> some View {
+        modifier(PullForNews(work: work))
+    }
+}
+
+private struct PullForNews: ViewModifier {
+    let work: @MainActor () async -> Void
+    @Environment(\.screenPull) private var pull
+
+    func body(content: Content) -> some View {
+        content.refreshable {
+            if let pull { await pull.whileRefreshing(work) } else { await Task { await work() }.value }
+        }
+    }
+}
+
 /// The one look, the same for every black hole in the app.
 private enum BlackHoleLook {
     static let exposure = 2.1
@@ -136,6 +194,8 @@ private final class BlackHoleDynamics {
     private var kelvin = Palette.warmest
     private var phase = Double.random(in: 0..<phasePeriod)
     private var clock = 0.0
+    /// What a finger or a refresh adds to the speed. It comes quickly and dies away slowly.
+    private var push = 0.0
     private var orbit = SIMD2<Double>.zero
     private var orbitVelocity = SIMD2<Double>.zero
     private var lastDate: Date?
@@ -156,6 +216,7 @@ private final class BlackHoleDynamics {
         kelvin targetKelvin: Double,
         orbitTarget: SIMD2<Double>,
         isDragging: Bool,
+        push targetPush: Double,
         shockStart: Date?,
         framing: BlackHoleFraming
     ) -> Frame {
@@ -174,7 +235,9 @@ private final class BlackHoleDynamics {
         brightness += (state.brightness - brightness) * ease
         kelvin += (targetKelvin - kelvin) * (1 - exp(-9 * dt))
 
-        phase = (phase + dt * current).truncatingRemainder(dividingBy: Self.phasePeriod)
+        push += (targetPush - push) * (1 - exp(-(targetPush > push ? 9 : 1.5) * dt))
+
+        phase = (phase + dt * (current + push)).truncatingRemainder(dividingBy: Self.phasePeriod)
         clock = (clock + dt).truncatingRemainder(dividingBy: 3600)
         stepOrbit(toward: orbitTarget, isDragging: isDragging, dt: dt)
 
@@ -238,6 +301,7 @@ struct BlackHoleView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.screenPull) private var pull
 
     @State private var dynamics = BlackHoleDynamics()
     @State private var isVisible = false
@@ -266,7 +330,7 @@ struct BlackHoleView: View {
     }
 
     /// Azimuth and elevation offsets, saturating so the camera never flips over the pole.
-    private var orbitTarget: SIMD2<Double> {
+    private func orbitTarget(_ drag: CGSize?) -> SIMD2<Double> {
         guard let drag else { return .zero }
         return SIMD2(-1.1 * tanh(Double(drag.width) / 150), 0.85 * tanh(Double(drag.height) / 150))
     }
@@ -284,7 +348,8 @@ struct BlackHoleView: View {
         .overlay {
             if touch != .none {
                 BlackHoleTouchArea(
-                    onDrag: { drag = $0 },
+                    // Where the whole screen is followed, that includes the hole itself.
+                    onDrag: { if pull == nil { drag = $0 } },
                     onTap: touch == .turnAndRipple || onTap != nil ? { tapped() } : nil
                 )
             }
@@ -320,15 +385,17 @@ struct BlackHoleView: View {
 
     private func frame(at date: Date, kelvin: Double) -> BlackHoleDynamics.Frame {
         if reduceMotion {
-            return dynamics.still(state: state, kelvin: kelvin, orbit: orbitTarget, framing: framing)
+            return dynamics.still(state: state, kelvin: kelvin, orbit: orbitTarget(drag), framing: framing)
         }
+        let drag = drag ?? pull?.drag
         return dynamics.advance(
             to: date,
             state: state,
             kelvin: kelvin,
-            orbitTarget: orbitTarget,
+            orbitTarget: orbitTarget(drag),
             isDragging: drag != nil,
-            shockStart: shockStart,
+            push: pull?.push ?? 0,
+            shockStart: shockStart ?? pull?.rippleStart,
             framing: framing
         )
     }

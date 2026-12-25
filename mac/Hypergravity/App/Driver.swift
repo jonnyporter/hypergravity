@@ -52,6 +52,8 @@ final class Driver {
         case "main": desk.openMain()
         case "pair": desk.openPairing()
         case "about": desk.openAbout()
+        case "welcome": desk.openWelcome()
+        case "login": desk.app.login.set(rest == "on")
         case "settings": desk.openSettings(SettingsPage(rawValue: rest) ?? .general)
         case "quick": quick.open()
         case "ask-quick":
@@ -59,7 +61,7 @@ final class Driver {
             quick.send()
         case "menubar":
             extra["menubar"]?.orderOut(nil)
-            let panel = StatusItem.makePanel(desk.app)
+            let panel = StatusItem.makePanel(desk.app, isIntroduction: rest == "first")
             extra["menubar"] = panel
             Self.show(panel)
         case "number": desk.show(number: Int(rest) ?? 1)
@@ -80,7 +82,7 @@ final class Driver {
         case "open-folder": (NSApplication.shared.delegate as? AppDelegate)?.application(.shared, open: [URL(fileURLWithPath: rest)])
         case "mode": desk.current?.new.mode = AgentMode(rawValue: rest) ?? .agent
         case "session-mode":
-            if let id = desk.current?.sessionID, let mode = AgentMode(rawValue: rest) { await desk.app.update(id, UpdateSessionRequest(agentMode: mode)) }
+            if let id = desk.current?.sessionID, let mode = AgentMode(rawValue: rest) { await desk.app.update(id, SessionChanges(mode: mode)) }
         case "file": desk.current?.file = rest
         case "ask-auto": desk.current?.ask = .auto(desk.current?.sessionID)
         case "ask-none": desk.current?.ask = nil
@@ -88,7 +90,7 @@ final class Driver {
             guard let id = desk.current?.sessionID, let socket = desk.app.conversation(id)?.socket, let question = socket.pendingQuestions.first else { return "no question" }
             await socket.answerQuestion(questionID: question.id, answer: rest)
         case "rename":
-            if let id = desk.current?.sessionID { await desk.app.update(id, UpdateSessionRequest(title: rest)) }
+            if let id = desk.current?.sessionID { await desk.app.update(id, SessionChanges(title: rest)) }
         case "delete": if let id = desk.current?.sessionID { await desk.app.delete(id) }
         case "load": Task { await desk.app.load(rest, contextLength: 32768) }
         case "unload": await desk.app.unloadModels()
@@ -160,6 +162,7 @@ final class Driver {
         case "main": return desk.windows.first { $0.kind == .main }?.window
         case "pair": return desk.windows.first { $0.kind == .pair }?.window
         case "about": return desk.windows.first { $0.kind == .about }?.window
+        case "welcome": return desk.windows.first { $0.kind == .welcome }?.window
         case "settings": return desk.windows.first { $0.kind == .settings }?.window
         case "alone": return desk.windows.first { if case .session = $0.kind { return true } else { return false } }?.window
         case "quick": return NSApplication.shared.windows.first { $0.isVisible && $0 is FloatingPanel && $0 !== extra["menubar"] }
@@ -240,7 +243,7 @@ final class Driver {
                     around.windingRule = .evenOdd
                     around.addClip()
                 }
-                let hole = BlackHoleView(size: frame.width, framing: ["pair", "about"].contains(name) || frame.width > 300 ? .open : .ring)
+                let hole = BlackHoleView(size: frame.width, framing: ["pair", "about", "welcome"].contains(name) || frame.width > 300 ? .open : .ring)
                 let renderer = ImageRenderer(content: hole.environment(\.scenePhase, .active))
                 renderer.scale = 2
                 renderer.nsImage?.draw(in: frame, from: .zero, operation: .lighten, fraction: opacity)
@@ -282,8 +285,9 @@ final class Driver {
             "loading": app.loading.map { "\($0.modelID) \($0.progress)" } ?? "",
             "problem": app.problem ?? "",
             "awake": app.keepAwake.isHeld,
+            "login": "\(app.login.state)",
             "phones": app.phones.filter(\.connected).count,
-            "sessions": app.groups.all.map { ["id": $0.id, "title": $0.title, "active": $0.isActive, "waiting": $0.isWaiting, "mode": $0.agentMode.rawValue] as [String: Any] },
+            "sessions": app.groups.all.map { ["id": $0.id, "title": $0.title, "active": $0.isActive, "waiting": $0.isWaiting, "line": SessionWords.line($0, approval: nil, question: nil), "mode": $0.agentMode.rawValue] as [String: Any] },
             "approvals": app.approvals.map(\.toolName),
         ]
         if let window = desk.current {

@@ -155,7 +155,7 @@ private struct BusyHome: View {
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         .contentMargins(.bottom, 24, for: .scrollContent)
-        .refreshable { await appState.refreshAll() }
+        .pullForNews { await appState.refreshAll() }
         .confirmationDialog(
             "Delete \(toDelete?.title ?? "this session")?",
             isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
@@ -165,7 +165,7 @@ private struct BusyHome: View {
             Button("Delete", role: .destructive) {
                 Task { await appState.deleteSession(id: session.id) }
             }
-            Button("Keep it", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("The conversation is removed from your Mac. Files it changed stay as they are.")
         }
@@ -244,12 +244,14 @@ extension SessionSummary {
         }
     }
 
-    /// Where it worked and how far it got.
-    var doneNote: String {
-        guard !planSteps.isEmpty else { return messageCount == 0 ? "\(workspaceName), not started yet" : workspaceName }
-        let done = planSteps.filter { $0.status == .done || $0.status == .skipped }.count
-        return done == planSteps.count ? "\(workspaceName), plan done" : "\(workspaceName), \(done) of \(planSteps.count) steps done"
+    /// How it ended. `nil` while it works or waits, and before the first message.
+    var ending: RunEnding? {
+        if case let .ended(ending) = RunState(session: self) { return ending }
+        return nil
     }
+
+    /// Where it worked and how it ended.
+    var doneNote: String { "\(workspaceName), \(ending?.short ?? "not started yet")" }
 
     var pastNote: String {
         if isWaiting { return "Was waiting for you" }
@@ -271,7 +273,7 @@ private struct SessionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                StatusMark(kind: kind)
+                StatusMark(kind: kind == .done && session.ending?.offersToGoOn == true ? .unfinished : kind)
                 RowText(title: session.title, note: kind == .working ? session.workNote : session.doneNote, isStrong: true)
                 if kind == .working, let start = session.activeStartedAt.flatMap(TimestampFormatter.parse) {
                     RunningClock(since: start)
@@ -369,7 +371,10 @@ struct MacSentence {
             note = "Open it on your \(mac) to use its models."
         } else if let name = appState.loadedModelDisplayName {
             title = name
-            note = "Loaded on your \(mac). \(free)".trimmingCharacters(in: .whitespaces)
+            let share = MemoryShare(status: status, models: appState.models)
+            note = share?.isModelMostlyOnDisk == true
+                ? "Loaded on your \(mac), but mostly moved to the disk while nobody used it. The first answer takes longer."
+                : "Loaded on your \(mac). \(free)".trimmingCharacters(in: .whitespaces)
         } else {
             title = "No model loaded"
             note = "Your \(mac) loads one when you start. \(free)".trimmingCharacters(in: .whitespaces)
@@ -497,7 +502,7 @@ private struct OfflineHome: View {
             .frame(maxWidth: ScreenWidth.column)
             .frame(maxWidth: .infinity)
         }
-        .refreshable { await appState.refreshAll() }
+        .pullForNews { await appState.refreshAll() }
     }
 }
 

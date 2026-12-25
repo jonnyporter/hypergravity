@@ -27,17 +27,17 @@ enum Transcript {
     /// - Parameters:
     ///   - isPending: whether a tool waits for an approval or an answer, and so is shown
     ///     elsewhere.
-    ///   - liveWords: what to say while the Mac is busy and no running step says it already.
     static func items(
         from messages: [ChatMessage],
         state: AgentState,
         startedAt: Date? = nil,
         thinkingStartedAt: [String: Date] = [:],
-        liveWords: String? = nil,
         isPending: (ToolCallItem, String) -> Bool = { _, _ in false }
     ) -> [TranscriptItem] {
         let visible = messages.filter { $0.role != .tool }
         let lastID = visible.last?.id
+        // Only the newest answer can have work under way, and only while the session works.
+        let workingID = state == .idle ? nil : visible.last(where: { $0.role == .assistant })?.id
         var items: [TranscriptItem] = []
         var steps: [TranscriptStep] = []
         var waitingThoughts: [Thought] = []
@@ -96,6 +96,7 @@ enum Transcript {
             }
 
             for tool in message.toolCalls where !isPending(tool, message.id) {
+                let tool = message.id == workingID ? tool : ended(tool)
                 let isLook = StepWords.isLook(tool.name)
                 if isLook, waitingRemarks.isEmpty, var last = steps.last,
                    !last.tools.isEmpty, last.tools.allSatisfy({ StepWords.isLook($0.name) }) {
@@ -126,17 +127,18 @@ enum Transcript {
             waitingRemarks = []
         }
 
-        if let liveWords, !steps.contains(where: \.isRunning) {
-            if steps.isEmpty, waitingThoughts.isEmpty { activityID = "LIVE" }
-            if !waitingThoughts.isEmpty {
-                steps.append(TranscriptStep(id: waitingThoughts[0].id, thoughts: waitingThoughts, remarks: waitingRemarks))
-                waitingThoughts = []
-                waitingRemarks = []
-            }
-            steps.append(TranscriptStep(id: "LIVE", live: liveWords, startedAt: startedAt))
-        }
         flush()
         return items
+    }
+
+    /// A step that still says it is open although nothing works on it any more, for instance
+    /// because the Mac was switched off in the middle of it. What it had written stays.
+    private static func ended(_ tool: ToolCallItem) -> ToolCallItem {
+        guard [.running, .pendingApproval, .waitingAnswer].contains(tool.status) else { return tool }
+        var tool = tool
+        tool.status = .rejected
+        tool.output = ["Interrupted.", tool.output].compactMap(\.self).joined(separator: "\n")
+        return tool
     }
 
     /// One plain sentence between two tools belongs to the step it announces.

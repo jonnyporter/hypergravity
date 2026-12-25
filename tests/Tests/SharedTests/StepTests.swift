@@ -152,6 +152,19 @@ struct StepWordsTests {
         #expect(text.words == "Read 1 file")
     }
 
+    @Test(arguments: [
+        ("run_command", #"{"command":"pytest"}"#, "Cancelled by user.", "Did not finish pytest, stopped"),
+        ("run_command", #"{"command":"pytest"}"#, "Skipped due to user steering update.", "Did not run pytest, skipped"),
+        ("run_command", #"{"command":"pytest"}"#, "Blocked: session is in 'plan' (read-only) mode.", "Did not run pytest, held back"),
+        ("edit_file", #"{"path":"App.swift"}"#, "Interrupted by user steering.", "Did not change App.swift, stopped"),
+        ("read_file", #"{"path":"App.swift"}"#, "Cancelled by user.", "Read App.swift, stopped"),
+        ("run_command", #"{"command":"pytest"}"#, "Rejected by user.", "You said no to pytest"),
+    ])
+    func onlyWhatYouRefusedSaysYouSaidNo(name: String, arguments: String, output: String, words: String) {
+        let tool = makeTool(name: name, argumentsJSON: arguments, status: .rejected, output: output)
+        #expect(StepWords.describe(tool).plain == words)
+    }
+
     @Test func rejectedStepsSayYouSaidNo() {
         let command = makeTool(
             name: "run_command",
@@ -268,7 +281,7 @@ struct StepWordsTests {
             tools: [makeTool(name: "run_command", argumentsJSON: #"{"command":"swift test"}"#, status: .running)]
         )
 
-        #expect(StepWords.describe(done, seconds: 12).trailing == .text("12 s"))
+        #expect(StepWords.describe(done, seconds: 12).trailing == .duration(12))
         #expect(StepWords.describe(running, seconds: 12).trailing == .none)
     }
 }

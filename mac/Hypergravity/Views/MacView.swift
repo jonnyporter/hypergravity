@@ -45,20 +45,30 @@ struct MacView: View {
     @ViewBuilder
     private var legend: some View {
         if let share = app.memory {
-            HStack(spacing: 20) {
-                part("Model", share.model, HG.accent)
-                part("Apps", share.apps, HG.dim)
-                part("Free", share.free, HG.rule)
+            VStack(spacing: 14) {
+                HStack(spacing: 20) {
+                    part("Model", share.modelText, HG.accent)
+                    part("Apps", MemoryWords.gigabytes(share.apps), HG.dim)
+                    part("Free", MemoryWords.gigabytes(share.free), HG.rule)
+                }
+                .accessibilityHidden(true)
+                if let note = MemoryWords.note(status: app.status, share: share) {
+                    Text(note)
+                        .type(.macRow)
+                        .foregroundStyle(HG.muted)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 420)
+                }
             }
-            .accessibilityHidden(true)
         }
     }
 
-    private func part(_ name: String, _ amount: Double, _ color: Color) -> some View {
+    private func part(_ name: String, _ amount: String, _ color: Color) -> some View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(name).type(.macRow).foregroundStyle(HG.muted)
-            Text(MemoryWords.gigabytes(amount)).type(.macMono).foregroundStyle(HG.ink)
+            Text(amount).type(.macMono).foregroundStyle(HG.ink)
         }
     }
 
@@ -108,10 +118,14 @@ private struct ModelRow: View {
     let context: Int
     let canLoadAgain: Bool
 
+    private var loadedNote: String {
+        app.memory?.isModelMostlyOnDisk == true ? "Loaded, mostly on the disk now" : "Loaded"
+    }
+
     var body: some View {
         HStack(spacing: 14) {
             ChoiceMark(isOn: model.loaded, size: 15)
-            MacRowText(title: model.displayName, note: model.loaded ? "Loaded" : model.fitText, isStrong: model.loaded)
+            MacRowText(title: model.displayName, note: model.loaded ? loadedNote : model.fitText, isStrong: model.loaded)
             if app.loading == nil {
                 if model.loaded {
                     if canLoadAgain {

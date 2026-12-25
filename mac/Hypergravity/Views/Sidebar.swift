@@ -213,7 +213,9 @@ struct MacSentence {
             note = free ?? "One is loaded when you send a message."
         case .ready:
             title = app.loadedModel?.displayName ?? app.status?.loadedModels.first.map(app.modelName) ?? "Ready"
-            note = ["Loaded.", free].compactMap { $0 }.joined(separator: " ")
+            // In a line this short only the fact. The page says how much and why.
+            let loaded = app.memory?.isModelMostlyOnDisk == true ? "Loaded, mostly on the disk now." : "Loaded."
+            note = [loaded, free].compactMap { $0 }.joined(separator: " ")
         }
     }
 }
@@ -232,19 +234,25 @@ struct SessionRow: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 11) {
-                StatusMark(kind: session.isWaiting ? .waiting : session.isActive ? .working : .done, size: 15)
+                StatusMark(kind: session.mark, size: 15)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(session.title).type(.macRow).foregroundStyle(HG.ink)
+                    HStack(spacing: 8) {
+                        Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        SessionTime(session: session)
+                    }
+                    // How it stands is never cut short.
                     Text(SessionWords.line(session, approval: app.approval(for: session.id), question: app.question(for: session.id)))
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                SessionTime(session: session)
             }
             .padding(.horizontal, 10)
-            .frame(height: 48)
+            .padding(.vertical, 6)
+            .frame(minHeight: 48)
             .background { RoundedRectangle(cornerRadius: 9).fill(isOpen ? HG.accentSoft : isOver ? HG.raised : .clear) }
         }
         .buttonStyle(.row)

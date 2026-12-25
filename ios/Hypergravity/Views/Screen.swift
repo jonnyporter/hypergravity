@@ -117,14 +117,155 @@ extension View {
 
 private struct ScreenModifier: ViewModifier {
     @Environment(\.dismiss) private var dismiss
+    @State private var pull = ScreenPull()
+    @State private var writing = WritingArea()
 
     func body(content: Content) -> some View {
         content
+            .environment(\.screenPull, pull)
+            .environment(\.writingArea, writing)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(ScreenTouches(pull: pull, writing: writing).accessibilityHidden(true))
             .background(HG.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationBarBackButtonHidden()
             .accessibilityAction(.escape) { dismiss() }
+    }
+}
+
+/// The parts of a screen that belong to writing. A tap anywhere else puts the keyboard away.
+@MainActor
+final class WritingArea {
+    fileprivate let views = NSHashTable<UIView>.weakObjects()
+
+    fileprivate func contains(_ touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view {
+            if current is UITextInput { return true }
+            view = current.superview
+        }
+        return views.allObjects.contains { $0.window != nil && $0.bounds.contains(touch.location(in: $0)) }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry fileprivate var writingArea: WritingArea?
+}
+
+extension View {
+    /// Taps in here leave the keyboard open.
+    func keepsKeyboard() -> some View { modifier(KeepsKeyboard()) }
+}
+
+private struct KeepsKeyboard: ViewModifier {
+    @Environment(\.writingArea) private var writing
+
+    func body(content: Content) -> some View {
+        content.background(Marker(writing: writing).accessibilityHidden(true))
+    }
+
+    private struct Marker: UIViewRepresentable {
+        let writing: WritingArea?
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            view.isUserInteractionEnabled = false
+            return view
+        }
+
+        func updateUIView(_ view: UIView, context: Context) { writing?.views.add(view) }
+    }
+}
+
+/// Sees every touch on a screen and takes none away: the black hole follows the finger, and a
+/// tap beside the text puts the keyboard away.
+private struct ScreenTouches: UIViewRepresentable {
+    let pull: ScreenPull
+    let writing: WritingArea
+
+    func makeCoordinator() -> Coordinator { Coordinator(pull: pull, writing: writing) }
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        probe.coordinator = context.coordinator
+        return probe
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {}
+
+    static func dismantleUIView(_ view: Probe, coordinator: Coordinator) { coordinator.leave() }
+
+    /// Finds the view of the screen it stands on.
+    final class Probe: UIView {
+        weak var coordinator: Coordinator?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var next: UIResponder? = self
+            while let current = next, !(current is UIViewController) { next = current.next }
+            if let screen = (next as? UIViewController)?.viewIfLoaded { coordinator?.watch(screen) }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private let pull: ScreenPull
+        private let writing: WritingArea
+        private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
+        private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+
+        init(pull: ScreenPull, writing: WritingArea) {
+            self.pull = pull
+            self.writing = writing
+            super.init()
+            pan.maximumNumberOfTouches = 1
+            for recognizer in [pan, tap] {
+                recognizer.cancelsTouchesInView = false
+                recognizer.delaysTouchesEnded = false
+                recognizer.delegate = self
+            }
+        }
+
+        func watch(_ screen: UIView) {
+            guard pan.view !== screen else { return }
+            leave()
+            screen.addGestureRecognizer(pan)
+            screen.addGestureRecognizer(tap)
+        }
+
+        func leave() {
+            pan.view?.removeGestureRecognizer(pan)
+            tap.view?.removeGestureRecognizer(tap)
+            pull.move(to: nil)
+        }
+
+        @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed:
+                // Measured in the window, since the page moves under the finger.
+                let way = recognizer.translation(in: nil), speed = recognizer.velocity(in: nil)
+                pull.move(to: CGSize(width: way.x, height: way.y), pace: hypot(speed.x, speed.y))
+            default:
+                pull.move(to: nil)
+            }
+        }
+
+        @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
+            let window = recognizer.view?.window
+            // The tap itself comes first: a button must not move away under it.
+            DispatchQueue.main.async { window?.endEditing(true) }
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            recognizer === pan || !writing.contains(touch)
+        }
+
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
     }
 }
 

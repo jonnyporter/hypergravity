@@ -11,6 +11,17 @@ enum MemoryWords {
     }
 
     static func gigabytes(_ gigabytes: Double) -> String { "\(number(gigabytes)) GB" }
+
+    /// What the ring can't show: that the model is loaded and yet mostly on the disk, or that
+    /// the whole Mac is short of memory.
+    static func note(status: ServerStatus?, share: MemoryShare?) -> String? {
+        if let share, share.isModelMostlyOnDisk {
+            return "The model is loaded, but \(number(share.modelOnDisk)) of its \(gigabytes(share.model + share.modelOnDisk)) "
+                + "were moved to the disk while nobody used it. The first answer takes longer."
+        }
+        guard let swap = status?.swapUsedGB, swap >= 1 else { return nil }
+        return "Memory is short. \(gigabytes(swap)) of it is on the disk."
+    }
 }
 
 extension ModelInfo {
@@ -21,12 +32,62 @@ extension ModelInfo {
 
     /// One line on whether it can be used here.
     var fitText: String {
+        // Without a size nobody can tell.
+        if sizeBytes <= 0 { return isVision ? "Size unknown, can see pictures" : "Size unknown" }
         if !fitsInMemory { return "Too large for this Mac" }
         return isVision ? "Fits, can see pictures" : "Fits"
     }
 }
 
 // MARK: - Choices
+
+/// Choices for a session that the Mac has not confirmed yet.
+struct SessionChanges: Equatable, Sendable {
+    var mode: AgentMode?
+    var effort: ReasoningEffort?
+    var sandbox: SandboxPolicy?
+    var context: Int?
+    var approvesEverything: Bool?
+    var modelID: String?
+    var folder: String?
+    var title: String?
+
+    func applied(to session: SessionSummary) -> SessionSummary {
+        var session = session
+        if let mode { session.agentMode = mode }
+        if let effort { session.reasoningEffort = effort }
+        if let sandbox { session.sandboxPolicy = sandbox }
+        if let context { session.contextLength = context }
+        if let approvesEverything { session.autoApprove = approvesEverything }
+        if let modelID { session.modelID = modelID }
+        if let folder { session.workspacePath = folder }
+        if let title { session.title = title }
+        return session
+    }
+}
+
+/// Shows a choice the moment it is made. What the Mac last said stays underneath and comes back
+/// if it refuses.
+struct PendingChanges: Sendable {
+    private var changes: [(id: Int, change: SessionChanges)] = []
+    private var lastID = 0
+
+    var isEmpty: Bool { changes.isEmpty }
+
+    mutating func add(_ change: SessionChanges) -> Int {
+        lastID += 1
+        changes.append((lastID, change))
+        return lastID
+    }
+
+    mutating func remove(_ id: Int) {
+        changes.removeAll { $0.id == id }
+    }
+
+    func applied(to session: SessionSummary) -> SessionSummary {
+        changes.reduce(session) { $1.change.applied(to: $0) }
+    }
+}
 
 extension AgentMode {
     /// What it does on its own and what it asks for first.
@@ -107,6 +168,13 @@ enum PathWords {
 // MARK: - The Mac
 
 enum MacWords {
+    /// The switch in the Mac app, named the same on the phone.
+    static let opensAtStart = "Open when the Mac starts"
+    /// Before someone has logged in, macOS opens nothing.
+    static let opensAtStartNote = "Ready for your phone once you have logged in."
+    static let staysInMenuBar = "Stay in the menu bar"
+    static let staysInMenuBarNote = "Close the window and it keeps working there while you use your phone."
+
     /// What sort of Mac it is, from its name on the network. The name itself is often long and
     /// may carry a person's name.
     static func kind(_ name: String) -> String {
