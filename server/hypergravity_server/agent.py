@@ -1,0 +1,2037 @@
+"""Multi-step Antigravity-style agentic loop, steering queue, approvals, and questions."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from fastapi import WebSocket
+
+from .db import Database, utc_now
+from .lmstudio import AccumulatedToolCall, LMStudioClient
+from .models import (
+    ApprovalRequest,
+    ChatMessage,
+    LoadModelRequest,
+    PlanStep,
+    PlanStepStatus,
+    QueuedSteer,
+    SessionSummary,
+    ToolCallItem,
+    UserQuestion,
+)
+from .tools import (
+    ALL_TOOLS,
+    APPROVAL_REQUIRED_TOOLS,
+    COORDINATION_TOOLS,
+    TOOL_DEFINITIONS,
+    FilePreimageMismatchError,
+    build_tool_preview,
+    execute_tool_detailed,
+    validate_tool_arguments,
+)
+
+MAX_TOOL_TURNS = 25
+MAX_STEER_EXTENSION_TURNS = 2
+SUBSCRIBER_QUEUE_MAXSIZE = 256
+SUBSCRIBER_SEND_TIMEOUT_SECONDS = 5.0
+
+_APPROVAL_INVALIDATED = "__invalidated__"
+
+REASONING_STRENGTH_MAP: dict[str, int] = {
+    "low": 8,
+    "medium": 32,
+    "high": 256,
+    "xhigh": 512,
+}
+
+_VALID_PLAN_STATUSES: set[str] = {"pending", "in_progress", "done", "failed", "skipped"}
+
+_ATEM_DEDICATED_RE = re.compile(
+    r"^\s*<(?:atem:)?function_calls>(.*?)</(?:atem:)?function_calls>\s*$",
+    re.DOTALL | re.IGNORECASE,
+)
+_ATEM_INVOKE_RE = re.compile(
+    r"<(?:atem:)?invoke\s+name=[\"']([^\"']+)[\"']\s*>(.*?)</(?:atem:)?invoke>",
+    re.DOTALL | re.IGNORECASE,
+)
+_ATEM_PARAM_RE = re.compile(
+    r"<(?:atem:)?parameter\s+name=[\"']([^\"']+)[\"']\s*>(.*?)</(?:atem:)?parameter>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+_INT_PARAM_NAMES = {"start_line", "end_line", "timeout_seconds"}
+_JSON_PARAM_NAMES = {"steps", "options", "allow_custom"}
+
+MODE_INSTRUCTIONS: dict[str, str] = {
+    "ask": (
+        "Mode: ASK (read-only Q&A). Mutating and shell tools (edit_file, write_file, run_command) "
+        "are disabled. Use read-only tools (list_dir, find_files, read_file, search_files, git_status, git_diff) "
+        "to inspect the workspace and answer the user's questions clearly."
+    ),
+    "plan": (
+        "Mode: PLAN (read-only planning). Mutating and shell tools (edit_file, write_file, run_command) "
+        "are disabled. Inspect files with read-only tools, build and update a structured checklist via update_plan, "
+        "report progress with update_focus, use ask_user if important decisions need clarification, and ask the user "
+        "for confirmation before switching to Agent mode to execute changes."
+    ),
+    "agent": (
+        "Mode: AGENT (interactive coding). Read-only and coordination tools run automatically. "
+        "File edits and writes pause for user approval unless auto-approve is enabled; shell commands always require approval. "
+        "Use update_plan for multi-step work and update_focus to communicate your current activity."
+    ),
+    "auto": (
+        "Mode: AUTO (autonomous workspace execution). All tools run automatically inside the workspace sandbox. "
+        "Use update_plan and update_focus to keep the user informed, and ask_user only when blocked on an ambiguous requirement."
+    ),
+}
+
+
+@dataclass
+class ResolveOutcome:
+    status: Literal["ok", "not_found", "conflict", "invalid"]
+    detail: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+
+def build_system_prompt(session: SessionSummary) -> str:
+    strength = REASONING_STRENGTH_MAP.get(session.reasoning_effort, 32)
+    mode_note = MODE_INSTRUCTIONS.get(session.agent_mode, MODE_INSTRUCTIONS["agent"])
+    return (
+        f"Reasoning strength: {strength}.\n\n"
+        "You are Hypergravity, a local-first agentic coding and macOS workspace assistant.\n"
+        f"Active workspace directory: {session.workspace_path}\n"
+        f"{mode_note}\n\n"
+        "Guidelines:\n"
+        "- All file paths are resolved relative to the active workspace directory.\n"
+        "- Use read-only tools (list_dir, find_files, read_file, search_files, git_status, git_diff) to inspect before editing.\n"
+        "- Use update_plan to maintain a clear checklist and update_focus to update the live status pill.\n"
+        "- Use ask_user when you need an explicit decision from the user.\n"
+        "- Use edit_file for surgical changes, write_file for new or full files, and run_command for shell tasks.\n"
+        "- Keep answers clear, concise, and grounded in actual tool outputs."
+    )
+
+
+def parse_atem_fallback_tool_calls(
+    content: str,
+) -> tuple[str, list[AccumulatedToolCall]]:
+    """Parse `<atem:function_calls>` ONLY when the entire trimmed content is a dedicated block.
+
+    Prose replies and fenced markdown code examples are kept completely inert.
+    """
+    if not content or "function_calls>" not in content.lower():
+        return content, []
+
+    stripped = content.strip()
+    if "```" in stripped or "~~~" in stripped:
+        return content, []
+
+    block_match = _ATEM_DEDICATED_RE.match(stripped)
+    if not block_match:
+        return content, []
+
+    block_body = block_match.group(1)
+    parsed: list[AccumulatedToolCall] = []
+
+    for inv_match in _ATEM_INVOKE_RE.finditer(block_body):
+        tool_name = inv_match.group(1).strip()
+        if tool_name not in ALL_TOOLS:
+            return content, []
+        inv_body = inv_match.group(2)
+        params: dict[str, Any] = {}
+        for param_match in _ATEM_PARAM_RE.finditer(inv_body):
+            p_name = param_match.group(1).strip()
+            p_val: Any = param_match.group(2)
+            if p_val.startswith("\n") and p_val.endswith("\n"):
+                p_val = p_val[1:-1]
+            if p_name in _INT_PARAM_NAMES:
+                try:
+                    p_val = int(str(p_val).strip())
+                except ValueError:
+                    return content, []
+            elif p_name in _JSON_PARAM_NAMES:
+                try:
+                    p_val = json.loads(str(p_val).strip())
+                except json.JSONDecodeError:
+                    return content, []
+            params[p_name] = p_val
+
+        if not params and inv_body.strip().startswith("{"):
+            try:
+                loaded_json = json.loads(inv_body.strip())
+                if isinstance(loaded_json, dict):
+                    params = loaded_json
+                else:
+                    return content, []
+            except json.JSONDecodeError:
+                return content, []
+
+        try:
+            validated = validate_tool_arguments(tool_name, params)
+        except ValueError:
+            return content, []
+
+        parsed.append(
+            AccumulatedToolCall(
+                id=f"call_atem_{uuid.uuid4().hex[:12]}",
+                name=tool_name,
+                arguments_json=json.dumps(validated),
+            )
+        )
+
+    if not parsed:
+        return content, []
+
+    return "", parsed
+
+
+class _Subscriber:
+    """Bounded per-WebSocket send queue with send timeout so slow clients never block others."""
+
+    def __init__(
+        self,
+        session_id: str,
+        ws: WebSocket,
+        on_dead: Any,
+        maxsize: int = SUBSCRIBER_QUEUE_MAXSIZE,
+    ) -> None:
+        self.session_id = session_id
+        self.ws = ws
+        self.on_dead = on_dead
+        self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
+        self.closed = False
+        self._task: asyncio.Task[None] = asyncio.create_task(
+            self._pump(), name=f"hg-ws-pump-{session_id}"
+        )
+
+    async def _pump(self) -> None:
+        try:
+            while not self.closed:
+                event = await self.queue.get()
+                try:
+                    await asyncio.wait_for(
+                        self.ws.send_json(event),
+                        timeout=SUBSCRIBER_SEND_TIMEOUT_SECONDS,
+                    )
+                except Exception:
+                    self.closed = True
+                    self.on_dead(self.session_id, self.ws)
+                    try:
+                        await self.ws.close(code=1013)
+                    except Exception:
+                        pass
+                    return
+        except asyncio.CancelledError:
+            return
+
+    def enqueue(self, event: dict[str, Any]) -> bool:
+        if self.closed:
+            return False
+        try:
+            self.queue.put_nowait(event)
+            return True
+        except asyncio.QueueFull:
+            self.closed = True
+            self._task.cancel()
+            return False
+
+    def stop(self) -> None:
+        self.closed = True
+        if not self._task.done():
+            self._task.cancel()
+
+
+class SessionBroadcaster:
+    """Manages active WebSocket subscribers per session with bounded non-blocking fan-out."""
+
+    def __init__(self) -> None:
+        self._subscribers: dict[str, dict[WebSocket, _Subscriber]] = {}
+
+    def connect(self, session_id: str, ws: WebSocket) -> None:
+        subs = self._subscribers.setdefault(session_id, {})
+        existing = subs.get(ws)
+        if existing is not None:
+            existing.stop()
+        subs[ws] = _Subscriber(session_id, ws, self.disconnect)
+
+    def disconnect(self, session_id: str, ws: WebSocket) -> None:
+        subs = self._subscribers.get(session_id)
+        if not subs:
+            return
+        sub = subs.pop(ws, None)
+        if sub is not None:
+            sub.stop()
+        if not subs:
+            self._subscribers.pop(session_id, None)
+
+    async def broadcast(self, session_id: str, event: dict[str, Any]) -> None:
+        subs = list(self._subscribers.get(session_id, {}).values())
+        if not subs:
+            return
+        dead: list[WebSocket] = []
+        for sub in subs:
+            if not sub.enqueue(event):
+                dead.append(sub.ws)
+        for ws in dead:
+            self.disconnect(session_id, ws)
+            try:
+                await ws.close(code=1013)
+            except Exception:
+                pass
+        # Yield once so healthy local subscribers can flush promptly in FIFO order.
+        await asyncio.sleep(0)
+
+    def close_all(self) -> None:
+        for subs in list(self._subscribers.values()):
+            for sub in list(subs.values()):
+                sub.stop()
+        self._subscribers.clear()
+
+
+@dataclass
+class _WaiterEntry:
+    future: asyncio.Future[str]
+    session_id: str
+    run_id: str
+
+
+class ApprovalManager:
+    """Coordinates pending tool approvals via asyncio.Future keyed by approval_id."""
+
+    def __init__(self) -> None:
+        self._waiters: dict[str, _WaiterEntry] = {}
+
+    def register(self, approval: ApprovalRequest, *, run_id: str) -> asyncio.Future[str]:
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[str] = loop.create_future()
+        self._waiters[approval.id] = _WaiterEntry(
+            future=fut, session_id=approval.session_id, run_id=run_id
+        )
+        return fut
+
+    def has_live_waiter(
+        self, approval_id: str, session_id: str | None = None
+    ) -> tuple[bool, str | None]:
+        entry = self._waiters.get(approval_id)
+        if entry is None or entry.future.done():
+            return False, None
+        if session_id is not None and entry.session_id != session_id:
+            return False, None
+        return True, entry.run_id
+
+    def resolve_future(self, approval_id: str, decision: str) -> bool:
+        entry = self._waiters.pop(approval_id, None)
+        if entry is not None and not entry.future.done():
+            entry.future.set_result(decision)
+            return True
+        return False
+
+    def cleanup(self, approval_id: str) -> None:
+        self._waiters.pop(approval_id, None)
+
+    def cancel_for_session(self, session_id: str) -> list[str]:
+        cancelled: list[str] = []
+        for aid, entry in list(self._waiters.items()):
+            if entry.session_id == session_id:
+                self._waiters.pop(aid, None)
+                cancelled.append(aid)
+                if not entry.future.done():
+                    entry.future.cancel()
+        return cancelled
+
+    def invalidate_for_session(self, session_id: str) -> list[str]:
+        invalidated: list[str] = []
+        for aid, entry in list(self._waiters.items()):
+            if entry.session_id == session_id:
+                self._waiters.pop(aid, None)
+                invalidated.append(aid)
+                if not entry.future.done():
+                    entry.future.set_result(_APPROVAL_INVALIDATED)
+        return invalidated
+
+
+class QuestionManager:
+    """Coordinates pending interactive `ask_user` questions via asyncio.Future."""
+
+    def __init__(self) -> None:
+        self._waiters: dict[str, _WaiterEntry] = {}
+
+    def register(self, question: UserQuestion, *, run_id: str) -> asyncio.Future[str]:
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[str] = loop.create_future()
+        self._waiters[question.id] = _WaiterEntry(
+            future=fut, session_id=question.session_id, run_id=run_id
+        )
+        return fut
+
+    def has_live_waiter(
+        self, question_id: str, session_id: str | None = None
+    ) -> tuple[bool, str | None]:
+        entry = self._waiters.get(question_id)
+        if entry is None or entry.future.done():
+            return False, None
+        if session_id is not None and entry.session_id != session_id:
+            return False, None
+        return True, entry.run_id
+
+    def resolve_future(self, question_id: str, answer: str) -> bool:
+        entry = self._waiters.pop(question_id, None)
+        if entry is not None and not entry.future.done():
+            entry.future.set_result(answer)
+            return True
+        return False
+
+    def cleanup(self, question_id: str) -> None:
+        self._waiters.pop(question_id, None)
+
+    def cancel_for_session(self, session_id: str) -> list[str]:
+        cancelled: list[str] = []
+        for qid, entry in list(self._waiters.items()):
+            if entry.session_id == session_id:
+                self._waiters.pop(qid, None)
+                cancelled.append(qid)
+                if not entry.future.done():
+                    entry.future.cancel()
+        return cancelled
+
+
+@dataclass
+class _SessionRuntime:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    active_run_id: str | None = None
+    active_task: asyncio.Task[None] | None = None
+    stopping_run_id: str | None = None
+    active_step_task: asyncio.Task[Any] | None = None
+    active_step_gen: int = 0
+    interrupted_step_gen: int = 0
+    pending_interrupt: bool = False
+    active_state: str = "idle"
+    policy_revision: int = 0
+    in_flight_commit: asyncio.Task[Any] | None = None
+    steer_queue: list[QueuedSteer] = field(default_factory=list)
+
+
+class AgentRunner:
+    """Executes multi-step agent sessions with streaming, steering, tools, approvals, and questions."""
+
+    def __init__(
+        self,
+        *,
+        db: Database,
+        lmstudio: LMStudioClient,
+        broadcaster: SessionBroadcaster,
+        approvals: ApprovalManager,
+        questions: QuestionManager | None = None,
+    ) -> None:
+        self.db = db
+        self.lmstudio = lmstudio
+        self.broadcaster = broadcaster
+        self.approvals = approvals
+        self.questions = questions or QuestionManager()
+        self._runtimes: dict[str, _SessionRuntime] = {}
+        self._load_tasks: dict[str, asyncio.Task[None]] = {}
+        self._vision_cache: dict[str, bool] = {}
+
+    def _rt(self, session_id: str) -> _SessionRuntime:
+        rt = self._runtimes.get(session_id)
+        if rt is None:
+            rt = _SessionRuntime()
+            self._runtimes[session_id] = rt
+        return rt
+
+    async def reconcile_startup(self) -> tuple[int, int]:
+        """Mark stale pending approvals/questions from prior crashed processes as cancelled."""
+        return await self.db.cancel_all_pending()
+
+    def is_running(self, session_id: str) -> bool:
+        rt = self._runtimes.get(session_id)
+        if rt is None:
+            return False
+        if rt.active_run_id is not None:
+            return True
+        return rt.active_task is not None and not rt.active_task.done()
+
+    def get_runtime_status(self, session_id: str) -> tuple[bool, str]:
+        rt = self._runtimes.get(session_id)
+        if rt is None:
+            return False, "idle"
+        load_active = (
+            session_id in self._load_tasks and not self._load_tasks[session_id].done()
+        )
+        is_active = self.is_running(session_id) or load_active
+        if not is_active:
+            return False, "idle"
+        return True, rt.active_state or ("loading_model" if load_active else "thinking")
+
+    def get_queued_steers(self, session_id: str) -> list[QueuedSteer]:
+        rt = self._runtimes.get(session_id)
+        if rt is None:
+            return []
+        return list(rt.steer_queue)
+
+    def _has_queued_steers(self, session_id: str) -> bool:
+        rt = self._runtimes.get(session_id)
+        return bool(rt and rt.steer_queue)
+
+    async def _set_status_and_broadcast(
+        self, session_id: str, state: str, detail: str
+    ) -> None:
+        self._rt(session_id).active_state = state
+        await self.broadcaster.broadcast(
+            session_id,
+            {"type": "status", "state": state, "detail": detail},
+        )
+
+    async def notify_session_updated(
+        self,
+        session_id: str,
+        *,
+        mode_changed_to_readonly: bool = False,
+        workspace_changed: bool = False,
+    ) -> None:
+        """Invalidate pending approvals when session mode becomes read-only or workspace changes."""
+        if not (mode_changed_to_readonly or workspace_changed):
+            return
+        rt = self._rt(session_id)
+        async with rt.lock:
+            rt.policy_revision += 1
+            fut_ids = self.approvals.invalidate_for_session(session_id)
+        db_ids = await self.db.cancel_pending_approvals(session_id)
+        for aid in sorted(set(fut_ids) | set(db_ids)):
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "approval_cancelled", "approval_id": aid},
+            )
+
+    async def stop(self, session_id: str) -> None:
+        rt = self._rt(session_id)
+        async with rt.lock:
+            target_run_id = rt.active_run_id
+            target_task = rt.active_task
+            rt.stopping_run_id = target_run_id or "__stopping__"
+            rt.pending_interrupt = False
+
+            cancelled_steers = list(rt.steer_queue)
+            rt.steer_queue.clear()
+
+            fut_app_ids = self.approvals.cancel_for_session(session_id)
+            fut_q_ids = self.questions.cancel_for_session(session_id)
+
+            load_task = self._load_tasks.pop(session_id, None)
+            if load_task is not None and not load_task.done():
+                load_task.cancel()
+
+            if target_task is not None and not target_task.done():
+                target_task.cancel()
+
+            commit_task = rt.in_flight_commit
+
+        if load_task is not None:
+            try:
+                await load_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+
+        if target_task is not None:
+            try:
+                await target_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+
+        if commit_task is not None and not commit_task.done():
+            try:
+                await commit_task
+            except BaseException:
+                pass
+
+        db_app_ids = await self.db.cancel_pending_approvals(session_id)
+        db_q_ids = await self.db.cancel_pending_questions(session_id)
+
+        for aid in sorted(set(fut_app_ids) | set(db_app_ids)):
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "approval_cancelled", "approval_id": aid},
+            )
+        for qid in sorted(set(fut_q_ids) | set(db_q_ids)):
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "question_cancelled", "question_id": qid},
+            )
+        for steer in cancelled_steers:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "steer_cancelled", "steer_id": steer.id},
+            )
+
+        async with rt.lock:
+            if rt.active_run_id == target_run_id:
+                rt.active_run_id = None
+                rt.active_task = None
+            rt.stopping_run_id = None
+            rt.active_state = "idle"
+
+        await self.broadcaster.broadcast(
+            session_id,
+            {"type": "status", "state": "idle", "detail": "Stopped"},
+        )
+
+    async def shutdown(self) -> None:
+        session_ids = set(self._runtimes.keys()) | set(self._load_tasks.keys())
+        for session_id in list(session_ids):
+            await self.stop(session_id)
+        self.broadcaster.close_all()
+
+    async def resolve_approval(
+        self,
+        approval_id: str,
+        decision: str,
+        *,
+        expected_session_id: str | None = None,
+    ) -> ResolveOutcome:
+        if decision not in ("approve", "reject", "approve_session"):
+            return ResolveOutcome("invalid", f"Invalid approval decision: {decision}")
+
+        record = await self.db.get_approval(approval_id)
+        if record is None:
+            return ResolveOutcome("not_found", f"Approval not found: {approval_id}")
+
+        session_id = str(record["session_id"])
+        if expected_session_id is not None and session_id != expected_session_id:
+            return ResolveOutcome(
+                "conflict",
+                "Approval does not belong to this session.",
+            )
+
+        rt = self._rt(session_id)
+        async with rt.lock:
+            has_live, waiter_run_id = self.approvals.has_live_waiter(
+                approval_id, session_id=session_id
+            )
+            if not has_live or (
+                rt.stopping_run_id is not None and rt.stopping_run_id == waiter_run_id
+            ):
+                return ResolveOutcome(
+                    "conflict",
+                    f"Approval {approval_id} is no longer pending or active.",
+                )
+
+            won = await self.db.claim_approval(approval_id, session_id, decision)
+            if not won:
+                return ResolveOutcome(
+                    "conflict",
+                    f"Approval {approval_id} was already resolved or cancelled.",
+                )
+
+            delivered = self.approvals.resolve_future(approval_id, decision)
+            if not delivered:
+                return ResolveOutcome(
+                    "conflict",
+                    f"Approval {approval_id} waiter is no longer active.",
+                )
+
+            if decision == "approve_session":
+                await self.db.update_session(session_id, auto_approve=True)
+
+        return ResolveOutcome("ok")
+
+    async def resolve_question(
+        self,
+        question_id: str,
+        answer: str,
+        *,
+        expected_session_id: str | None = None,
+    ) -> ResolveOutcome:
+        record = await self.db.get_question(question_id)
+        if record is None:
+            return ResolveOutcome("not_found", f"Question not found: {question_id}")
+
+        session_id = str(record["session_id"])
+        if expected_session_id is not None and session_id != expected_session_id:
+            return ResolveOutcome(
+                "conflict",
+                "Question does not belong to this session.",
+            )
+
+        cleaned = answer.strip()
+        if not cleaned:
+            return ResolveOutcome("invalid", "Answer must not be empty.")
+
+        allow_custom = bool(record["allow_custom"])
+        try:
+            options = json.loads(record["options_json"] or "[]")
+        except json.JSONDecodeError:
+            options = []
+        if not allow_custom and cleaned not in options:
+            return ResolveOutcome(
+                "invalid",
+                "Answer must match one of the provided options.",
+            )
+
+        rt = self._rt(session_id)
+        async with rt.lock:
+            has_live, waiter_run_id = self.questions.has_live_waiter(
+                question_id, session_id=session_id
+            )
+            if not has_live or (
+                rt.stopping_run_id is not None and rt.stopping_run_id == waiter_run_id
+            ):
+                return ResolveOutcome(
+                    "conflict",
+                    f"Question {question_id} is no longer pending or active.",
+                )
+
+            won = await self.db.claim_question(question_id, session_id, cleaned)
+            if not won:
+                return ResolveOutcome(
+                    "conflict",
+                    f"Question {question_id} was already answered or cancelled.",
+                )
+
+            delivered = self.questions.resolve_future(question_id, cleaned)
+            if not delivered:
+                return ResolveOutcome(
+                    "conflict",
+                    f"Question {question_id} waiter is no longer active.",
+                )
+
+        return ResolveOutcome("ok")
+
+    async def handle_load_model(
+        self,
+        session_id: str,
+        model_id: str,
+        context_length: int = 32768,
+    ) -> None:
+        session = await self.db.get_session(session_id)
+        if session is None:
+            await self.broadcaster.broadcast(
+                session_id, {"type": "error", "message": "Session not found"}
+            )
+            return
+
+        try:
+            validated = LoadModelRequest(
+                model_id=model_id.strip(),
+                context_length=context_length,
+            )
+        except Exception as exc:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": f"Invalid load_model request: {exc}"},
+            )
+            return
+
+        existing = self._load_tasks.get(session_id)
+        if existing is not None and not existing.done():
+            existing.cancel()
+            try:
+                await existing
+            except asyncio.CancelledError:
+                pass
+
+        async def _do_load() -> None:
+            try:
+                await self._set_status_and_broadcast(
+                    session_id,
+                    "loading_model",
+                    f"Loading {validated.model_id}...",
+                )
+
+                async def _on_progress(progress: float, detail: str) -> None:
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "model_load_progress",
+                            "model_id": validated.model_id,
+                            "progress": round(float(progress), 4),
+                            "detail": detail,
+                        },
+                    )
+
+                await self.lmstudio.load_model_streaming(
+                    validated.model_id,
+                    context_length=validated.context_length,
+                    progress_cb=_on_progress,
+                )
+                # Persist session model/context ONLY AFTER loading succeeds (M04).
+                await self.db.update_session(
+                    session_id,
+                    model_id=validated.model_id,
+                    context_length=validated.context_length,
+                )
+                await self._set_status_and_broadcast(
+                    session_id,
+                    "idle",
+                    f"Loaded {validated.model_id}",
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                await self.broadcaster.broadcast(
+                    session_id, {"type": "error", "message": str(exc)}
+                )
+                await self._set_status_and_broadcast(session_id, "idle", "")
+
+        task = asyncio.create_task(_do_load(), name=f"hg-load-{session_id}")
+        self._load_tasks[session_id] = task
+        task.add_done_callback(
+            lambda t, sid=session_id: self._load_tasks.pop(sid, None)
+            if self._load_tasks.get(sid) is t
+            else None
+        )
+
+    async def handle_steer(
+        self,
+        session_id: str,
+        content: str,
+        mode: str = "queue",
+    ) -> None:
+        session = await self.db.get_session(session_id)
+        if session is None:
+            await self.broadcaster.broadcast(
+                session_id, {"type": "error", "message": "Session not found"}
+            )
+            return
+
+        cleaned = content.strip()
+        if not cleaned:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": "Steering message must not be empty."},
+            )
+            return
+
+        rt = self._rt(session_id)
+        steer_mode = "interrupt" if mode == "interrupt" else "queue"
+        fut_app_ids: list[str] = []
+        fut_q_ids: list[str] = []
+        start_fresh = False
+
+        async with rt.lock:
+            if rt.stopping_run_id is not None:
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "error",
+                        "message": "Session is currently stopping; please retry shortly.",
+                    },
+                )
+                return
+
+            if rt.active_run_id is None:
+                start_fresh = True
+            else:
+                steer = QueuedSteer(
+                    id=str(uuid.uuid4()),
+                    content=cleaned,
+                    mode=steer_mode,
+                    created_at=utc_now(),
+                )
+                rt.steer_queue.append(steer)
+
+                if steer_mode == "interrupt":
+                    # Capture exact active step task & mark generation BEFORE any await (H06).
+                    rt.pending_interrupt = True
+                    if rt.active_step_task is not None and not rt.active_step_task.done():
+                        rt.interrupted_step_gen = rt.active_step_gen
+                        rt.active_step_task.cancel()
+                    fut_app_ids = self.approvals.cancel_for_session(session_id)
+                    fut_q_ids = self.questions.cancel_for_session(session_id)
+
+        if start_fresh:
+            await self.handle_user_message(session_id, cleaned)
+            return
+
+        await self.broadcaster.broadcast(
+            session_id,
+            {"type": "steer_queued", "steer": steer.model_dump()},
+        )
+
+        if steer_mode == "interrupt":
+            db_app_ids = await self.db.cancel_pending_approvals(session_id)
+            db_q_ids = await self.db.cancel_pending_questions(session_id)
+            for aid in sorted(set(fut_app_ids) | set(db_app_ids)):
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "approval_cancelled", "approval_id": aid},
+                )
+            for qid in sorted(set(fut_q_ids) | set(db_q_ids)):
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "question_cancelled", "question_id": qid},
+                )
+
+    async def cancel_steer(self, session_id: str, steer_id: str) -> bool:
+        rt = self._rt(session_id)
+        removed = False
+        async with rt.lock:
+            for idx, item in enumerate(rt.steer_queue):
+                if item.id == steer_id:
+                    rt.steer_queue.pop(idx)
+                    removed = True
+                    break
+        if removed:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "steer_cancelled", "steer_id": steer_id},
+            )
+        return removed
+
+    async def _drain_steers(self, session_id: str) -> list[ChatMessage]:
+        rt = self._rt(session_id)
+        async with rt.lock:
+            if not rt.steer_queue:
+                return []
+            pending = list(rt.steer_queue)
+            rt.steer_queue.clear()
+
+        applied: list[ChatMessage] = []
+        for steer in pending:
+            steer_msg = ChatMessage(
+                id=str(uuid.uuid4()),
+                session_id=session_id,
+                role="steer",
+                content=steer.content,
+                created_at=utc_now(),
+            )
+            await self.db.add_message(steer_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "steer_applied",
+                    "steer_id": steer.id,
+                    "message": steer_msg.model_dump(),
+                },
+            )
+            applied.append(steer_msg)
+        return applied
+
+    async def handle_user_message(
+        self,
+        session_id: str,
+        content: str,
+        images: list[str] | None = None,
+    ) -> None:
+        rt = self._rt(session_id)
+        run_id = str(uuid.uuid4())
+
+        # Reserve session atomically under per-session lock BEFORE any suspending write (H05).
+        async with rt.lock:
+            if rt.stopping_run_id is not None:
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "error",
+                        "message": "Session is currently stopping; please retry shortly.",
+                    },
+                )
+                return
+            if rt.active_run_id is not None or (
+                rt.active_task is not None and not rt.active_task.done()
+            ):
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "error",
+                        "message": "A response is already being generated for this session. Use steer to queue or interrupt.",
+                    },
+                )
+                return
+            rt.active_run_id = run_id
+            rt.active_state = "thinking"
+            rt.pending_interrupt = False
+            rt.interrupted_step_gen = 0
+
+        try:
+            session = await self.db.get_session(session_id)
+            if session is None:
+                async with rt.lock:
+                    if rt.active_run_id == run_id:
+                        rt.active_run_id = None
+                        rt.active_state = "idle"
+                await self.broadcaster.broadcast(
+                    session_id, {"type": "error", "message": "Session not found"}
+                )
+                return
+
+            cleaned_images = [img for img in (images or []) if isinstance(img, str) and img]
+            user_msg = ChatMessage(
+                id=str(uuid.uuid4()),
+                session_id=session_id,
+                role="user",
+                content=content,
+                image_data_urls=cleaned_images,
+                created_at=utc_now(),
+            )
+            await self.db.add_message(user_msg)
+
+            if session.title == "New Chat" and content.strip():
+                first_line = content.strip().splitlines()[0]
+                new_title = first_line[:48].rstrip()
+                if len(first_line) > 48:
+                    new_title += "..."
+                await self.db.update_session(session_id, title=new_title)
+
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "message_created", "message": user_msg.model_dump()},
+            )
+
+            async with rt.lock:
+                if rt.active_run_id != run_id or rt.stopping_run_id == run_id:
+                    return
+                task = asyncio.create_task(
+                    self._run_loop(session_id, run_id),
+                    name=f"hypergravity-agent-{session_id}",
+                )
+                rt.active_task = task
+                task.add_done_callback(
+                    lambda t, sid=session_id, rid=run_id: self._cleanup_task(sid, rid, t)
+                )
+        except Exception:
+            async with rt.lock:
+                if rt.active_run_id == run_id:
+                    rt.active_run_id = None
+                    rt.active_task = None
+                    rt.active_state = "idle"
+            raise
+
+    def _cleanup_task(
+        self, session_id: str, run_id: str, task: asyncio.Task[None]
+    ) -> None:
+        rt = self._runtimes.get(session_id)
+        if rt is None:
+            return
+        if rt.active_task is task:
+            rt.active_task = None
+        if rt.active_run_id == run_id:
+            rt.active_run_id = None
+            rt.active_state = "idle"
+
+    async def _is_model_vision_capable(self, model_id: str) -> bool:
+        if model_id in self._vision_cache:
+            return self._vision_cache[model_id]
+        try:
+            models = await self.lmstudio.list_models()
+            for m in models:
+                self._vision_cache[m.id] = bool(m.is_vision)
+            if model_id in self._vision_cache:
+                return self._vision_cache[model_id]
+        except Exception:
+            pass
+        return True
+
+    @staticmethod
+    def _estimate_group_tokens(group: list[dict[str, Any]]) -> int:
+        total = 0
+        for entry in group:
+            content = entry.get("content")
+            if isinstance(content, str):
+                total += max(1, len(content) // 4)
+            elif isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict):
+                        if part.get("type") == "text":
+                            total += max(1, len(str(part.get("text", ""))) // 4)
+                        elif part.get("type") == "image_url":
+                            total += 512
+            if "tool_calls" in entry:
+                total += max(1, len(json.dumps(entry["tool_calls"])) // 4)
+            total += 8
+        return total
+
+    def _build_openai_messages(
+        self,
+        session: SessionSummary,
+        history: list[ChatMessage],
+        *,
+        is_vision: bool = True,
+    ) -> list[dict[str, Any]]:
+        system_msg: dict[str, Any] = {
+            "role": "system",
+            "content": build_system_prompt(session),
+        }
+        groups: list[list[dict[str, Any]]] = []
+
+        for msg in history:
+            if msg.role == "user":
+                if msg.image_data_urls and is_vision:
+                    parts: list[dict[str, Any]] = []
+                    if msg.content:
+                        parts.append({"type": "text", "text": msg.content})
+                    for url in msg.image_data_urls:
+                        parts.append({"type": "image_url", "image_url": {"url": url}})
+                    groups.append([{"role": "user", "content": parts}])
+                elif msg.image_data_urls and not is_vision:
+                    note = f"[Omitted {len(msg.image_data_urls)} image(s): active model does not support vision]"
+                    text = f"{msg.content}\n{note}".strip() if msg.content else note
+                    groups.append([{"role": "user", "content": text}])
+                else:
+                    groups.append([{"role": "user", "content": msg.content}])
+            elif msg.role == "steer":
+                groups.append(
+                    [
+                        {
+                            "role": "user",
+                            "content": f"[User steering update]: {msg.content}",
+                        }
+                    ]
+                )
+            elif msg.role == "assistant":
+                # Skip failed empty assistant placeholders (M16).
+                if not msg.content and not msg.tool_calls:
+                    continue
+                group: list[dict[str, Any]] = []
+                entry: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": msg.content,
+                }
+                if msg.tool_calls:
+                    entry["tool_calls"] = [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.name,
+                                "arguments": tc.arguments_json,
+                            },
+                        }
+                        for tc in msg.tool_calls
+                    ]
+                group.append(entry)
+                for tc in msg.tool_calls:
+                    group.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": tc.output
+                            if tc.output is not None
+                            else f"Status: {tc.status}",
+                        }
+                    )
+                groups.append(group)
+            elif msg.role == "tool":
+                groups.append([{"role": "tool", "content": msg.content}])
+
+        # Budget history against session.context_length, trimming oldest complete groups (M16).
+        ctx_limit = max(1024, int(session.context_length or 32768))
+        reserve = max(512, min(4096, ctx_limit // 4))
+        system_tokens = self._estimate_group_tokens([system_msg])
+        available = max(256, ctx_limit - reserve - system_tokens)
+
+        kept_reversed: list[list[dict[str, Any]]] = []
+        used = 0
+        for group in reversed(groups):
+            cost = self._estimate_group_tokens(group)
+            if kept_reversed and (used + cost) > available:
+                break
+            kept_reversed.append(group)
+            used += cost
+
+        result: list[dict[str, Any]] = [system_msg]
+        for group in reversed(kept_reversed):
+            result.extend(group)
+        return result
+
+    async def _ensure_model_loaded(self, session: SessionSummary) -> None:
+        model_id = session.model_id
+        ctx_len = session.context_length
+
+        # Preserve compatibility with simple test mocks that override only get_loaded_models.
+        lm_cls = type(self.lmstudio)
+        if (
+            lm_cls.get_loaded_models is not LMStudioClient.get_loaded_models
+            and lm_cls.get_loaded_instances is LMStudioClient.get_loaded_instances
+        ):
+            loaded = await self.lmstudio.get_loaded_models()
+            is_loaded = any(
+                lm == model_id or lm.startswith(f"{model_id}:") for lm in loaded
+            )
+        else:
+            is_loaded = await self.lmstudio.is_model_loaded(
+                model_id, context_length=ctx_len
+            )
+
+        if not is_loaded:
+            await self._set_status_and_broadcast(
+                session.id,
+                "loading_model",
+                f"Loading {model_id}...",
+            )
+
+            async def _on_progress(progress: float, detail: str) -> None:
+                await self.broadcaster.broadcast(
+                    session.id,
+                    {
+                        "type": "model_load_progress",
+                        "model_id": model_id,
+                        "progress": round(float(progress), 4),
+                        "detail": detail,
+                    },
+                )
+
+            await self.lmstudio.load_model_streaming(
+                model_id,
+                context_length=ctx_len,
+                progress_cb=_on_progress,
+            )
+
+    async def _run_cancellable_step(
+        self, session_id: str, run_id: str, coro: Any
+    ) -> tuple[bool, Any]:
+        """Execute a step that can be interrupted by `steer(mode='interrupt')` without killing `_run_loop`."""
+        rt = self._rt(session_id)
+        async with rt.lock:
+            if rt.stopping_run_id == run_id:
+                coro.close()
+                raise asyncio.CancelledError()
+            if rt.pending_interrupt:
+                rt.pending_interrupt = False
+                coro.close()
+                return True, None
+            rt.active_step_gen += 1
+            my_gen = rt.active_step_gen
+            step_task = asyncio.create_task(coro)
+            rt.active_step_task = step_task
+
+        try:
+            result = await step_task
+            return False, result
+        except asyncio.CancelledError:
+            async with rt.lock:
+                is_stopping = rt.stopping_run_id == run_id
+                was_interrupted = (
+                    not is_stopping
+                    and (rt.pending_interrupt or rt.interrupted_step_gen == my_gen)
+                )
+                if was_interrupted:
+                    rt.pending_interrupt = False
+                    if rt.interrupted_step_gen == my_gen:
+                        rt.interrupted_step_gen = 0
+            if not step_task.done():
+                step_task.cancel()
+            try:
+                await step_task
+            except asyncio.CancelledError:
+                pass
+            if was_interrupted:
+                return True, None
+            raise
+        finally:
+            async with rt.lock:
+                if rt.active_step_task is step_task:
+                    rt.active_step_task = None
+
+    async def _stream_llm_step(
+        self,
+        *,
+        session: SessionSummary,
+        openai_messages: list[dict[str, Any]],
+        assistant_msg: ChatMessage,
+    ) -> list[AccumulatedToolCall]:
+        reasoning_chunks: list[str] = []
+        content_chunks: list[str] = []
+        accumulated_calls: list[AccumulatedToolCall] = []
+        streaming_started = False
+
+        async for event in self.lmstudio.stream_chat_completion(
+            model_id=session.model_id,
+            messages=openai_messages,
+            tools=TOOL_DEFINITIONS,
+        ):
+            if event.kind == "reasoning_delta":
+                reasoning_chunks.append(event.text)
+                assistant_msg.reasoning_content = "".join(reasoning_chunks)
+                await self.broadcaster.broadcast(
+                    session.id,
+                    {
+                        "type": "reasoning_delta",
+                        "message_id": assistant_msg.id,
+                        "delta": event.text,
+                    },
+                )
+            elif event.kind == "content_delta":
+                if not streaming_started:
+                    streaming_started = True
+                    await self._set_status_and_broadcast(
+                        session.id,
+                        "streaming",
+                        "Streaming response...",
+                    )
+                content_chunks.append(event.text)
+                assistant_msg.content = "".join(content_chunks)
+                await self.broadcaster.broadcast(
+                    session.id,
+                    {
+                        "type": "content_delta",
+                        "message_id": assistant_msg.id,
+                        "delta": event.text,
+                    },
+                )
+            elif event.kind == "tool_calls":
+                accumulated_calls = event.tool_calls
+
+        return accumulated_calls
+
+    async def _run_loop(self, session_id: str, run_id: str) -> None:
+        rt = self._rt(session_id)
+        current_assistant: ChatMessage | None = None
+        max_turns = MAX_TOOL_TURNS
+        turn = 0
+        try:
+            session = await self.db.get_session(session_id)
+            if session is None:
+                return
+
+            while turn < max_turns:
+                # Apply any queued steering updates before starting the next LLM step.
+                await self._drain_steers(session_id)
+
+                session = await self.db.get_session(session_id)
+                if session is None:
+                    return
+
+                await self._ensure_model_loaded(session)
+                is_vision = await self._is_model_vision_capable(session.model_id)
+
+                history = await self.db.list_messages(session_id)
+                openai_messages = self._build_openai_messages(
+                    session, history, is_vision=is_vision
+                )
+
+                await self._set_status_and_broadcast(
+                    session_id, "thinking", "Thinking..."
+                )
+
+                assistant_msg = ChatMessage(
+                    id=str(uuid.uuid4()),
+                    session_id=session_id,
+                    role="assistant",
+                    content="",
+                    reasoning_content=None,
+                    tool_calls=[],
+                    created_at=utc_now(),
+                )
+                current_assistant = assistant_msg
+                await self.db.add_message(assistant_msg)
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "message_created", "message": assistant_msg.model_dump()},
+                )
+
+                interrupted, raw_calls = await self._run_cancellable_step(
+                    session_id,
+                    run_id,
+                    self._stream_llm_step(
+                        session=session,
+                        openai_messages=openai_messages,
+                        assistant_msg=assistant_msg,
+                    ),
+                )
+
+                if interrupted:
+                    await self.db.update_message(assistant_msg)
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "turn_completed",
+                            "message": assistant_msg.model_dump(),
+                        },
+                    )
+                    current_assistant = None
+                    # Reserve an extra turn if interrupted near the ceiling (M01).
+                    if turn + 1 >= max_turns and max_turns < MAX_TOOL_TURNS + MAX_STEER_EXTENSION_TURNS:
+                        max_turns += 1
+                    turn += 1
+                    continue
+
+                accumulated_calls: list[AccumulatedToolCall] = raw_calls or []
+
+                # Dedicated-block ATEM fallback only (inert for prose/fenced code).
+                if not accumulated_calls and assistant_msg.content:
+                    cleaned_content, fallback_calls = parse_atem_fallback_tool_calls(
+                        assistant_msg.content
+                    )
+                    if fallback_calls:
+                        assistant_msg.content = cleaned_content
+                        accumulated_calls = fallback_calls
+
+                if not accumulated_calls:
+                    await self.db.update_message(assistant_msg)
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "turn_completed",
+                            "message": assistant_msg.model_dump(),
+                        },
+                    )
+                    current_assistant = None
+
+                    # Atomically check steer queue before transitioning running -> idle (M01).
+                    should_continue = False
+                    async with rt.lock:
+                        if rt.steer_queue:
+                            should_continue = True
+                            if (
+                                turn + 1 >= max_turns
+                                and max_turns < MAX_TOOL_TURNS + MAX_STEER_EXTENSION_TURNS
+                            ):
+                                max_turns += 1
+                        else:
+                            if rt.active_run_id == run_id:
+                                rt.active_run_id = None
+                                rt.active_task = None
+                                rt.active_state = "idle"
+                    if should_continue:
+                        turn += 1
+                        continue
+
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {"type": "status", "state": "idle", "detail": ""},
+                    )
+                    return
+
+                assistant_msg.tool_calls = [
+                    ToolCallItem(
+                        id=call.id,
+                        name=call.name,
+                        arguments_json=call.arguments_json,
+                        status="running",
+                    )
+                    for call in accumulated_calls
+                ]
+                await self.db.update_message(assistant_msg)
+
+                for idx, tc in enumerate(assistant_msg.tool_calls):
+                    tool_interrupted, _ = await self._run_cancellable_step(
+                        session_id,
+                        run_id,
+                        self._execute_single_tool_call(
+                            session_id=session_id,
+                            run_id=run_id,
+                            assistant_msg=assistant_msg,
+                            tc=tc,
+                        ),
+                    )
+                    if tool_interrupted:
+                        if tc.status in ("pending_approval", "waiting_answer", "running"):
+                            tc.status = "rejected"
+                            tc.output = "Interrupted by user steering."
+                            await self.db.update_message(assistant_msg)
+                            await self.broadcaster.broadcast(
+                                session_id,
+                                {
+                                    "type": "tool_call_updated",
+                                    "message_id": assistant_msg.id,
+                                    "tool_call": tc.model_dump(),
+                                },
+                            )
+                        for rem in assistant_msg.tool_calls[idx + 1 :]:
+                            rem.status = "rejected"
+                            rem.output = "Skipped due to user steering interrupt."
+                        break
+
+                    if self._has_queued_steers(session_id) and idx + 1 < len(
+                        assistant_msg.tool_calls
+                    ):
+                        for rem in assistant_msg.tool_calls[idx + 1 :]:
+                            rem.status = "rejected"
+                            rem.output = "Skipped due to user steering update."
+                        break
+
+                await self.db.update_message(assistant_msg)
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "turn_completed",
+                        "message": assistant_msg.model_dump(),
+                    },
+                )
+                current_assistant = None
+
+                # If at turn limit with queued steers, extend up to cap or reject steers cleanly (M01).
+                if turn + 1 >= max_turns:
+                    async with rt.lock:
+                        has_steers = bool(rt.steer_queue)
+                        if has_steers and max_turns < MAX_TOOL_TURNS + MAX_STEER_EXTENSION_TURNS:
+                            max_turns += 1
+                            has_steers = False
+                        else:
+                            leftover_steers = list(rt.steer_queue)
+                            rt.steer_queue.clear()
+                            if rt.active_run_id == run_id:
+                                rt.active_run_id = None
+                                rt.active_task = None
+                                rt.active_state = "idle"
+                    if turn + 1 < max_turns:
+                        turn += 1
+                        continue
+                    for st in leftover_steers:
+                        await self.broadcaster.broadcast(
+                            session_id,
+                            {"type": "steer_cancelled", "steer_id": st.id},
+                        )
+                    if leftover_steers:
+                        await self.broadcaster.broadcast(
+                            session_id,
+                            {
+                                "type": "error",
+                                "message": "Reached maximum tool turns; queued steering update could not be applied.",
+                            },
+                        )
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "status",
+                            "state": "idle",
+                            "detail": "Reached maximum tool turns",
+                        },
+                    )
+                    return
+
+                turn += 1
+
+        except asyncio.CancelledError:
+            if current_assistant is not None:
+                updated_tcs: list[ToolCallItem] = []
+                for tc in current_assistant.tool_calls:
+                    if tc.status in ("pending_approval", "waiting_answer", "running"):
+                        tc.status = "rejected"
+                        tc.output = "Cancelled by user."
+                        updated_tcs.append(tc)
+                await self.db.update_message(current_assistant)
+                for tc in updated_tcs:
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "tool_call_updated",
+                            "message_id": current_assistant.id,
+                            "tool_call": tc.model_dump(),
+                        },
+                    )
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "turn_completed",
+                        "message": current_assistant.model_dump(),
+                    },
+                )
+            raise
+        except Exception as exc:
+            if current_assistant is not None:
+                await self.db.update_message(current_assistant)
+            async with rt.lock:
+                if rt.active_run_id == run_id:
+                    rt.active_run_id = None
+                    rt.active_task = None
+                    rt.active_state = "idle"
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": str(exc)},
+            )
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "status", "state": "idle", "detail": ""},
+            )
+
+    async def _execute_coordination_tool(
+        self,
+        *,
+        session_id: str,
+        run_id: str,
+        assistant_msg: ChatMessage,
+        tc: ToolCallItem,
+        arguments: dict[str, Any],
+    ) -> None:
+        if tc.name == "update_plan":
+            raw_steps = arguments["steps"]
+            validated: list[PlanStep] = []
+            for item in raw_steps:
+                if not isinstance(item, dict) or not item.get("title"):
+                    continue
+                status_raw = str(item.get("status") or "pending")
+                status: PlanStepStatus = (
+                    status_raw if status_raw in _VALID_PLAN_STATUSES else "pending"  # type: ignore[assignment]
+                )
+                validated.append(
+                    PlanStep(title=str(item["title"]), status=status)
+                )
+
+            tc.status = "running"
+            await self.db.update_message(assistant_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_call_started",
+                    "message_id": assistant_msg.id,
+                    "tool_call": tc.model_dump(),
+                },
+            )
+
+            await self.db.update_plan(session_id, validated)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "plan_updated",
+                    "steps": [s.model_dump() for s in validated],
+                },
+            )
+            tc.status = "completed"
+            tc.output = f"Updated plan with {len(validated)} step(s)."
+            await self.db.update_message(assistant_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_call_updated",
+                    "message_id": assistant_msg.id,
+                    "tool_call": tc.model_dump(),
+                },
+            )
+            return
+
+        if tc.name == "update_focus":
+            focus = str(arguments.get("focus") or "").strip()
+            tc.status = "running"
+            await self.db.update_message(assistant_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_call_started",
+                    "message_id": assistant_msg.id,
+                    "tool_call": tc.model_dump(),
+                },
+            )
+
+            await self.db.update_focus(session_id, focus or None)
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "focus_updated", "focus": focus},
+            )
+            tc.status = "completed"
+            tc.output = f"Focus updated: {focus}" if focus else "Focus cleared."
+            await self.db.update_message(assistant_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_call_updated",
+                    "message_id": assistant_msg.id,
+                    "tool_call": tc.model_dump(),
+                },
+            )
+            return
+
+        if tc.name == "ask_user":
+            question_text = arguments["question"]
+            options = arguments["options"]
+            allow_custom = arguments["allow_custom"]
+
+            user_question = UserQuestion(
+                id=str(uuid.uuid4()),
+                session_id=session_id,
+                tool_call_id=tc.id,
+                question=question_text,
+                options=options,
+                allow_custom=allow_custom,
+                created_at=utc_now(),
+            )
+            tc.status = "waiting_answer"
+            tc.question_id = user_question.id
+
+            # Register waiter BEFORE persisting or broadcasting (H03).
+            rt = self._rt(session_id)
+            async with rt.lock:
+                if rt.stopping_run_id == run_id:
+                    raise asyncio.CancelledError()
+                fut = self.questions.register(user_question, run_id=run_id)
+
+            try:
+                await self.db.create_question(user_question)
+                await self.db.update_message(assistant_msg)
+
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "tool_call_started",
+                        "message_id": assistant_msg.id,
+                        "tool_call": tc.model_dump(),
+                    },
+                )
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "question_required",
+                        "message_id": assistant_msg.id,
+                        "question": user_question.model_dump(),
+                    },
+                )
+                await self._set_status_and_broadcast(
+                    session_id, "waiting_answer", user_question.question
+                )
+
+                answer = await fut
+            except BaseException:
+                await self.db.cancel_question(user_question.id)
+                raise
+            finally:
+                self.questions.cleanup(user_question.id)
+
+            tc.status = "completed"
+            tc.output = f"User answered: {answer}"
+            await self.db.update_message(assistant_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_call_updated",
+                    "message_id": assistant_msg.id,
+                    "tool_call": tc.model_dump(),
+                },
+            )
+            return
+
+    async def _emit_tool_validation_error(
+        self,
+        session_id: str,
+        assistant_msg: ChatMessage,
+        tc: ToolCallItem,
+        message: str,
+    ) -> None:
+        tc.status = "error"
+        tc.output = message
+        await self.db.update_message(assistant_msg)
+        await self.broadcaster.broadcast(
+            session_id,
+            {
+                "type": "tool_call_started",
+                "message_id": assistant_msg.id,
+                "tool_call": tc.model_dump(),
+            },
+        )
+        await self.broadcaster.broadcast(
+            session_id,
+            {
+                "type": "tool_call_updated",
+                "message_id": assistant_msg.id,
+                "tool_call": tc.model_dump(),
+            },
+        )
+
+    async def _execute_single_tool_call(
+        self,
+        *,
+        session_id: str,
+        run_id: str,
+        assistant_msg: ChatMessage,
+        tc: ToolCallItem,
+    ) -> None:
+        session = await self.db.get_session(session_id)
+        if session is None:
+            tc.status = "error"
+            tc.output = "Session no longer exists."
+            return
+
+        if tc.name not in ALL_TOOLS:
+            await self._emit_tool_validation_error(
+                session_id, assistant_msg, tc, f"Unknown tool: {tc.name}"
+            )
+            return
+
+        try:
+            raw_arguments = json.loads(tc.arguments_json or "{}")
+            arguments = validate_tool_arguments(tc.name, raw_arguments)
+        except (json.JSONDecodeError, ValueError) as exc:
+            await self._emit_tool_validation_error(
+                session_id, assistant_msg, tc, f"Invalid tool arguments: {exc}"
+            )
+            return
+
+        # Coordination tools: update_plan, update_focus, ask_user.
+        if tc.name in COORDINATION_TOOLS:
+            await self._execute_coordination_tool(
+                session_id=session_id,
+                run_id=run_id,
+                assistant_msg=assistant_msg,
+                tc=tc,
+                arguments=arguments,
+            )
+            return
+
+        rt = self._rt(session_id)
+        mutation_plan = None
+        pinned_workspace = session.workspace_path
+
+        # Mutating / execution tools: enforce agent_mode, policy revision, and approval gates.
+        if tc.name in APPROVAL_REQUIRED_TOOLS:
+            session = await self.db.get_session(session_id)
+            if session is None:
+                return
+            pinned_workspace = session.workspace_path
+            start_policy_rev = rt.policy_revision
+
+            if session.agent_mode in ("ask", "plan"):
+                tc.status = "rejected"
+                tc.output = (
+                    f"Blocked: session is in '{session.agent_mode}' (read-only) mode. "
+                    f"Tool '{tc.name}' is not permitted until the user switches to 'agent' or 'auto' mode."
+                )
+                await self.db.update_message(assistant_msg)
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "tool_call_started",
+                        "message_id": assistant_msg.id,
+                        "tool_call": tc.model_dump(),
+                    },
+                )
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "tool_call_updated",
+                        "message_id": assistant_msg.id,
+                        "tool_call": tc.model_dump(),
+                    },
+                )
+                return
+
+            try:
+                preview = await asyncio.to_thread(
+                    build_tool_preview,
+                    pinned_workspace,
+                    tc.name,
+                    arguments,
+                )
+            except Exception as exc:
+                await self._emit_tool_validation_error(
+                    session_id, assistant_msg, tc, f"Error: {exc}"
+                )
+                return
+
+            tc.diff_preview = preview.diff_preview
+            mutation_plan = preview.mutation_plan
+
+            # C01: In `agent` mode, `auto_approve` only auto-approves file edits;
+            # `run_command` always requires per-command approval unless in `auto` mode.
+            if session.agent_mode == "auto":
+                requires_approval = False
+            elif tc.name == "run_command":
+                requires_approval = True
+            else:
+                requires_approval = not session.auto_approve
+
+            if requires_approval:
+                approval = ApprovalRequest(
+                    id=str(uuid.uuid4()),
+                    session_id=session_id,
+                    tool_call_id=tc.id,
+                    tool_name=tc.name,
+                    summary=preview.summary,
+                    arguments_json=tc.arguments_json,
+                    diff_preview=preview.diff_preview,
+                    command=preview.command,
+                    sandboxed=preview.sandboxed,
+                    created_at=utc_now(),
+                )
+                tc.status = "pending_approval"
+                tc.approval_id = approval.id
+
+                # Register waiter BEFORE persisting or broadcasting (H03).
+                async with rt.lock:
+                    if rt.stopping_run_id == run_id:
+                        raise asyncio.CancelledError()
+                    fut = self.approvals.register(approval, run_id=run_id)
+
+                try:
+                    await self.db.create_approval(approval)
+                    await self.db.update_message(assistant_msg)
+
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "tool_call_started",
+                            "message_id": assistant_msg.id,
+                            "tool_call": tc.model_dump(),
+                        },
+                    )
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "approval_required",
+                            "message_id": assistant_msg.id,
+                            "approval": approval.model_dump(),
+                        },
+                    )
+                    await self._set_status_and_broadcast(
+                        session_id, "waiting_approval", approval.summary
+                    )
+
+                    decision = await fut
+                except BaseException:
+                    await self.db.cancel_approval(approval.id)
+                    raise
+                finally:
+                    self.approvals.cleanup(approval.id)
+
+                if decision == _APPROVAL_INVALIDATED:
+                    tc.status = "rejected"
+                    tc.output = "Blocked: approval invalidated because session mode or workspace changed."
+                    await self.db.update_message(assistant_msg)
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "tool_call_updated",
+                            "message_id": assistant_msg.id,
+                            "tool_call": tc.model_dump(),
+                        },
+                    )
+                    return
+
+                if decision == "reject":
+                    tc.status = "rejected"
+                    tc.output = "Rejected by user."
+                    await self.db.update_message(assistant_msg)
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "tool_call_updated",
+                            "message_id": assistant_msg.id,
+                            "tool_call": tc.model_dump(),
+                        },
+                    )
+                    return
+
+                # Re-verify session policy & workspace after approval wait (H04).
+                fresh_session = await self.db.get_session(session_id)
+                if (
+                    fresh_session is None
+                    or rt.policy_revision != start_policy_rev
+                    or fresh_session.agent_mode in ("ask", "plan")
+                    or fresh_session.workspace_path != pinned_workspace
+                ):
+                    tc.status = "rejected"
+                    tc.output = (
+                        "Blocked: session mode or workspace changed before execution."
+                    )
+                    await self.db.update_message(assistant_msg)
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "tool_call_updated",
+                            "message_id": assistant_msg.id,
+                            "tool_call": tc.model_dump(),
+                        },
+                    )
+                    return
+
+                tc.status = "running"
+                await self.db.update_message(assistant_msg)
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "tool_call_updated",
+                        "message_id": assistant_msg.id,
+                        "tool_call": tc.model_dump(),
+                    },
+                )
+            else:
+                tc.status = "running"
+                await self.db.update_message(assistant_msg)
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "tool_call_started",
+                        "message_id": assistant_msg.id,
+                        "tool_call": tc.model_dump(),
+                    },
+                )
+        else:
+            tc.status = "running"
+            await self.db.update_message(assistant_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_call_started",
+                    "message_id": assistant_msg.id,
+                    "tool_call": tc.model_dump(),
+                },
+            )
+
+        await self._set_status_and_broadcast(
+            session_id, "running_tool", f"Running {tc.name}..."
+        )
+
+        async def _on_output_delta(delta: str) -> None:
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_output_delta",
+                    "message_id": assistant_msg.id,
+                    "tool_call_id": tc.id,
+                    "delta": delta,
+                },
+            )
+
+        def _is_cancelled() -> bool:
+            return rt.stopping_run_id == run_id or rt.pending_interrupt
+
+        try:
+            if mutation_plan is not None:
+                # Track in-flight file commit so Stop awaits completion before returning (H07).
+                commit_coro = execute_tool_detailed(
+                    pinned_workspace,
+                    tc.name,
+                    arguments,
+                    mutation_plan=mutation_plan,
+                    is_cancelled=_is_cancelled,
+                )
+                commit_task = asyncio.create_task(commit_coro)
+                rt.in_flight_commit = commit_task
+                try:
+                    exec_res = await asyncio.shield(commit_task)
+                except asyncio.CancelledError:
+                    try:
+                        await commit_task
+                    except BaseException:
+                        pass
+                    raise
+                finally:
+                    if rt.in_flight_commit is commit_task:
+                        rt.in_flight_commit = None
+            else:
+                exec_res = await execute_tool_detailed(
+                    pinned_workspace,
+                    tc.name,
+                    arguments,
+                    on_output_delta=_on_output_delta if tc.name == "run_command" else None,
+                )
+
+            tc.status = "error" if exec_res.is_error else "completed"
+            tc.output = exec_res.output
+        except FilePreimageMismatchError as exc:
+            tc.status = "error"
+            tc.output = f"Error: {exc}"
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            tc.status = "error"
+            tc.output = f"Error: {exc}"
+
+        await self.db.update_message(assistant_msg)
+        await self.broadcaster.broadcast(
+            session_id,
+            {
+                "type": "tool_call_updated",
+                "message_id": assistant_msg.id,
+                "tool_call": tc.model_dump(),
+            },
+        )

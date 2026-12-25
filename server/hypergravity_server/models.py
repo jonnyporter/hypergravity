@@ -1,0 +1,153 @@
+"""Pydantic data models matching ARCHITECTURE.md."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
+AgentMode = Literal["ask", "plan", "agent", "auto"]
+PlanStepStatus = Literal["pending", "in_progress", "done", "failed", "skipped"]
+SteerMode = Literal["queue", "interrupt"]
+ToolCallStatus = Literal[
+    "pending_approval",
+    "waiting_answer",
+    "running",
+    "completed",
+    "rejected",
+    "error",
+]
+ApprovalDecision = Literal["approve", "reject", "approve_session"]
+MessageRole = Literal["user", "assistant", "tool", "steer"]
+
+
+class ModelInfo(BaseModel):
+    id: str
+    display_name: str
+    architecture: str = "unknown"
+    params_label: str = ""
+    quant_format: str = "MLX"
+    size_bytes: int = 0
+    loaded: bool = False
+    is_abliterated: bool = False
+    is_vision: bool = False
+    fits_in_memory: bool = True
+
+
+class PlanStep(BaseModel):
+    title: str
+    status: PlanStepStatus = "pending"
+
+
+class QueuedSteer(BaseModel):
+    id: str
+    content: str
+    mode: SteerMode = "queue"
+    created_at: str
+
+
+class UserQuestion(BaseModel):
+    id: str
+    session_id: str
+    tool_call_id: str
+    question: str
+    options: list[str] = Field(default_factory=list)
+    allow_custom: bool = True
+    created_at: str
+
+
+class ToolCallItem(BaseModel):
+    id: str
+    name: str
+    arguments_json: str
+    status: ToolCallStatus = "running"
+    diff_preview: str | None = None
+    output: str | None = None
+    approval_id: str | None = None
+    question_id: str | None = None
+
+
+class ChatMessage(BaseModel):
+    id: str
+    session_id: str
+    role: MessageRole
+    content: str = ""
+    reasoning_content: str | None = None
+    image_data_urls: list[str] = Field(default_factory=list)
+    tool_calls: list[ToolCallItem] = Field(default_factory=list)
+    created_at: str
+
+
+class ApprovalRequest(BaseModel):
+    id: str
+    session_id: str
+    tool_call_id: str
+    tool_name: str
+    summary: str
+    arguments_json: str
+    diff_preview: str | None = None
+    command: str | None = None
+    sandboxed: bool | None = None
+    created_at: str
+
+
+class SessionSummary(BaseModel):
+    id: str
+    title: str
+    workspace_path: str
+    model_id: str
+    reasoning_effort: ReasoningEffort = "medium"
+    agent_mode: AgentMode = "agent"
+    context_length: int = 32768
+    auto_approve: bool = False
+    plan_steps: list[PlanStep] = Field(default_factory=list)
+    current_focus: str | None = None
+    created_at: str
+    updated_at: str
+    message_count: int = 0
+    has_pending_approval: bool = False
+    has_pending_question: bool = False
+
+
+class SessionDetail(BaseModel):
+    session: SessionSummary
+    messages: list[ChatMessage]
+    pending_approvals: list[ApprovalRequest]
+    pending_questions: list[UserQuestion] = Field(default_factory=list)
+    queued_steers: list[QueuedSteer] = Field(default_factory=list)
+    is_active: bool = False
+    active_state: str = "idle"
+
+
+class CreateSessionRequest(BaseModel):
+    title: str | None = None
+    workspace_path: str | None = None
+    model_id: str | None = None
+    reasoning_effort: ReasoningEffort = "medium"
+    agent_mode: AgentMode = "agent"
+    context_length: int = Field(default=32768, ge=1024, le=1048576)
+    auto_approve: bool = False
+
+
+class UpdateSessionRequest(BaseModel):
+    title: str | None = None
+    model_id: str | None = None
+    reasoning_effort: ReasoningEffort | None = None
+    agent_mode: AgentMode | None = None
+    context_length: int | None = Field(default=None, ge=1024, le=1048576)
+    auto_approve: bool | None = None
+    workspace_path: str | None = None
+
+
+class LoadModelRequest(BaseModel):
+    model_id: str = Field(min_length=1)
+    context_length: int = Field(default=32768, ge=1024, le=1048576)
+
+
+class ApprovalDecisionRequest(BaseModel):
+    decision: ApprovalDecision
+
+
+class QuestionAnswerRequest(BaseModel):
+    answer: str

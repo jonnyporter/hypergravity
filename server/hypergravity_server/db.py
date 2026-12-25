@@ -1,0 +1,875 @@
+"""SQLite persistence layer for Hypergravity."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import uuid
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, TypeVar
+
+import aiosqlite
+
+from .config import get_db_path
+from .models import (
+    AgentMode,
+    ApprovalRequest,
+    ChatMessage,
+    PlanStep,
+    ReasoningEffort,
+    SessionSummary,
+    ToolCallItem,
+    UserQuestion,
+)
+
+T = TypeVar("T")
+
+BUSY_TIMEOUT_MS = 5000
+MAX_WRITE_RETRIES = 5
+
+
+def utc_now() -> str:
+    """Return an ISO-8601 UTC timestamp string (second precision, Z suffix)."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+SCHEMA_SQL = """
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    workspace_path TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    reasoning_effort TEXT NOT NULL DEFAULT 'medium',
+    agent_mode TEXT NOT NULL DEFAULT 'agent',
+    context_length INTEGER NOT NULL DEFAULT 32768,
+    auto_approve INTEGER NOT NULL DEFAULT 0,
+    plan_steps_json TEXT NOT NULL DEFAULT '[]',
+    current_focus TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    reasoning_content TEXT,
+    image_data_urls_json TEXT NOT NULL DEFAULT '[]',
+    tool_calls_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_session_seq
+    ON messages(session_id, seq);
+
+CREATE TABLE IF NOT EXISTS approvals (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    arguments_json TEXT NOT NULL,
+    diff_preview TEXT,
+    command TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    decision TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_approvals_session_status
+    ON approvals(session_id, status);
+
+CREATE TABLE IF NOT EXISTS questions (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    options_json TEXT NOT NULL DEFAULT '[]',
+    allow_custom INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'pending',
+    answer TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_questions_session_status
+    ON questions(session_id, status);
+"""
+
+_SESSION_MIGRATIONS: list[tuple[str, str]] = [
+    ("agent_mode", "TEXT NOT NULL DEFAULT 'agent'"),
+    ("context_length", "INTEGER NOT NULL DEFAULT 32768"),
+    ("plan_steps_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("current_focus", "TEXT"),
+]
+
+
+class Database:
+    def __init__(self, db_path: Path | str | None = None) -> None:
+        self.db_path = Path(db_path) if db_path is not None else get_db_path()
+        self._write_lock = asyncio.Lock()
+
+    def _connect(self, *, isolation_level: str | None = "") -> aiosqlite.Connection:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        return aiosqlite.connect(
+            str(self.db_path),
+            timeout=10.0,
+            isolation_level=isolation_level,
+        )
+
+    async def _configure_conn(self, conn: aiosqlite.Connection) -> None:
+        await conn.execute("PRAGMA foreign_keys = ON")
+        await conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+
+    async def _run_write(self, fn: Callable[[], Awaitable[T]]) -> T:
+        async with self._write_lock:
+            for attempt in range(MAX_WRITE_RETRIES):
+                try:
+                    return await fn()
+                except sqlite3.OperationalError as exc:
+                    msg = str(exc).lower()
+                    if ("locked" in msg or "busy" in msg) and attempt < MAX_WRITE_RETRIES - 1:
+                        await asyncio.sleep(0.02 * (attempt + 1))
+                        continue
+                    raise
+            raise RuntimeError("Exceeded SQLite write retry budget")
+
+    async def init(self) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await conn.executescript(SCHEMA_SQL)
+                await self._configure_conn(conn)
+
+                # Safely add new columns if upgrading an existing database.
+                async with conn.execute("PRAGMA table_info(sessions)") as cur:
+                    cols = {row[1] for row in await cur.fetchall()}
+                for col_name, col_def in _SESSION_MIGRATIONS:
+                    if col_name not in cols:
+                        await conn.execute(
+                            f"ALTER TABLE sessions ADD COLUMN {col_name} {col_def}"
+                        )
+
+                # Repair any existing duplicate (session_id, seq) ties in stable rowid order
+                # before enforcing UNIQUE(session_id, seq).
+                async with conn.execute(
+                    """
+                    SELECT DISTINCT session_id FROM messages
+                    GROUP BY session_id, seq
+                    HAVING COUNT(*) > 1
+                    """
+                ) as cur:
+                    dup_sessions = [row[0] for row in await cur.fetchall()]
+
+                for sid in dup_sessions:
+                    async with conn.execute(
+                        """
+                        SELECT id FROM messages
+                        WHERE session_id = ?
+                        ORDER BY seq ASC, rowid ASC
+                        """,
+                        (sid,),
+                    ) as cur:
+                        msg_ids = [row[0] for row in await cur.fetchall()]
+                    # Shift to negative temporary values first to avoid transient collisions.
+                    for idx, mid in enumerate(msg_ids, start=1):
+                        await conn.execute(
+                            "UPDATE messages SET seq = ? WHERE id = ?",
+                            (-idx, mid),
+                        )
+                    for idx, mid in enumerate(msg_ids, start=1):
+                        await conn.execute(
+                            "UPDATE messages SET seq = ? WHERE id = ?",
+                            (idx, mid),
+                        )
+
+                await conn.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_session_seq
+                        ON messages(session_id, seq)
+                    """
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def _row_to_session_summary(
+        self, conn: aiosqlite.Connection, row: aiosqlite.Row
+    ) -> SessionSummary:
+        session_id = row["id"]
+        async with conn.execute(
+            "SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ?",
+            (session_id,),
+        ) as cur:
+            msg_row = await cur.fetchone()
+            message_count = int(msg_row["cnt"]) if msg_row else 0
+
+        async with conn.execute(
+            "SELECT COUNT(*) AS cnt FROM approvals WHERE session_id = ? AND status = 'pending'",
+            (session_id,),
+        ) as cur:
+            app_row = await cur.fetchone()
+            has_pending_approval = bool(app_row["cnt"]) if app_row else False
+
+        async with conn.execute(
+            "SELECT COUNT(*) AS cnt FROM questions WHERE session_id = ? AND status = 'pending'",
+            (session_id,),
+        ) as cur:
+            q_row = await cur.fetchone()
+            has_pending_question = bool(q_row["cnt"]) if q_row else False
+
+        raw_plan = json.loads(row["plan_steps_json"] or "[]")
+        plan_steps = [PlanStep.model_validate(step) for step in raw_plan]
+
+        return SessionSummary(
+            id=row["id"],
+            title=row["title"],
+            workspace_path=row["workspace_path"],
+            model_id=row["model_id"],
+            reasoning_effort=row["reasoning_effort"],
+            agent_mode=row["agent_mode"] or "agent",
+            context_length=int(row["context_length"] or 32768),
+            auto_approve=bool(row["auto_approve"]),
+            plan_steps=plan_steps,
+            current_focus=row["current_focus"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            message_count=message_count,
+            has_pending_approval=has_pending_approval,
+            has_pending_question=has_pending_question,
+        )
+
+    async def list_sessions(self) -> list[SessionSummary]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM sessions ORDER BY updated_at DESC, rowid DESC"
+            ) as cur:
+                rows = await cur.fetchall()
+            return [await self._row_to_session_summary(conn, row) for row in rows]
+
+    async def create_session(
+        self,
+        *,
+        title: str,
+        workspace_path: str,
+        model_id: str,
+        reasoning_effort: ReasoningEffort = "medium",
+        agent_mode: AgentMode = "agent",
+        context_length: int = 32768,
+        auto_approve: bool = False,
+        session_id: str | None = None,
+    ) -> SessionSummary:
+        sid = session_id or str(uuid.uuid4())
+        now = utc_now()
+
+        async def _op() -> SessionSummary:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO sessions (
+                        id, title, workspace_path, model_id,
+                        reasoning_effort, agent_mode, context_length,
+                        auto_approve, plan_steps_json, current_focus,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
+                    """,
+                    (
+                        sid,
+                        title,
+                        workspace_path,
+                        model_id,
+                        reasoning_effort,
+                        agent_mode,
+                        int(context_length),
+                        int(auto_approve),
+                        now,
+                        now,
+                    ),
+                )
+                await conn.commit()
+                async with conn.execute(
+                    "SELECT * FROM sessions WHERE id = ?", (sid,)
+                ) as cur:
+                    row = await cur.fetchone()
+                assert row is not None
+                return await self._row_to_session_summary(conn, row)
+
+        return await self._run_write(_op)
+
+    async def get_session(self, session_id: str) -> SessionSummary | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM sessions WHERE id = ?", (session_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                return None
+            return await self._row_to_session_summary(conn, row)
+
+    async def update_session(
+        self, session_id: str, **updates: Any
+    ) -> SessionSummary | None:
+        allowed = {
+            "title",
+            "model_id",
+            "reasoning_effort",
+            "agent_mode",
+            "context_length",
+            "auto_approve",
+            "workspace_path",
+            "current_focus",
+        }
+        fields: dict[str, Any] = {}
+        for k, v in updates.items():
+            if k == "plan_steps" and v is not None:
+                fields["plan_steps_json"] = json.dumps(
+                    [
+                        s.model_dump() if isinstance(s, PlanStep) else s
+                        for s in v
+                    ]
+                )
+            elif k in allowed and v is not None:
+                if k == "auto_approve":
+                    fields[k] = int(v)
+                elif k == "context_length":
+                    fields[k] = int(v)
+                else:
+                    fields[k] = v
+
+        async def _op() -> SessionSummary | None:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                async with conn.execute(
+                    "SELECT * FROM sessions WHERE id = ?", (session_id,)
+                ) as cur:
+                    existing = await cur.fetchone()
+                if existing is None:
+                    return None
+
+                fields["updated_at"] = utc_now()
+                set_clause = ", ".join(f"{col} = ?" for col in fields)
+                values = list(fields.values()) + [session_id]
+                await conn.execute(
+                    f"UPDATE sessions SET {set_clause} WHERE id = ?", values
+                )
+                await conn.commit()
+
+                async with conn.execute(
+                    "SELECT * FROM sessions WHERE id = ?", (session_id,)
+                ) as cur:
+                    row = await cur.fetchone()
+                assert row is not None
+                return await self._row_to_session_summary(conn, row)
+
+        return await self._run_write(_op)
+
+    async def update_plan(
+        self, session_id: str, steps: list[PlanStep]
+    ) -> SessionSummary | None:
+        return await self.update_session(session_id, plan_steps=steps)
+
+    async def update_focus(
+        self, session_id: str, focus: str | None
+    ) -> SessionSummary | None:
+        async def _op() -> SessionSummary | None:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                async with conn.execute(
+                    "SELECT * FROM sessions WHERE id = ?", (session_id,)
+                ) as cur:
+                    existing = await cur.fetchone()
+                if existing is None:
+                    return None
+
+                await conn.execute(
+                    "UPDATE sessions SET current_focus = ?, updated_at = ? WHERE id = ?",
+                    (focus, utc_now(), session_id),
+                )
+                await conn.commit()
+                async with conn.execute(
+                    "SELECT * FROM sessions WHERE id = ?", (session_id,)
+                ) as cur:
+                    row = await cur.fetchone()
+                assert row is not None
+                return await self._row_to_session_summary(conn, row)
+
+        return await self._run_write(_op)
+
+    async def delete_session(self, session_id: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    "DELETE FROM sessions WHERE id = ?", (session_id,)
+                )
+                await conn.commit()
+                return cur.rowcount > 0
+
+        return await self._run_write(_op)
+
+    async def add_message(self, msg: ChatMessage) -> ChatMessage:
+        async def _op() -> ChatMessage:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?",
+                        (msg.session_id,),
+                    ) as cur:
+                        row = await cur.fetchone()
+                        next_seq = (int(row[0]) if row else 0) + 1
+
+                    await conn.execute(
+                        """
+                        INSERT INTO messages (
+                            id, session_id, role, content, reasoning_content,
+                            image_data_urls_json, tool_calls_json, created_at, seq
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            msg.id,
+                            msg.session_id,
+                            msg.role,
+                            msg.content,
+                            msg.reasoning_content,
+                            json.dumps(msg.image_data_urls),
+                            json.dumps([tc.model_dump() for tc in msg.tool_calls]),
+                            msg.created_at,
+                            next_seq,
+                        ),
+                    )
+                    await conn.execute(
+                        "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                        (utc_now(), msg.session_id),
+                    )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+            return msg
+
+        return await self._run_write(_op)
+
+    async def update_message(self, msg: ChatMessage) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    UPDATE messages
+                    SET content = ?, reasoning_content = ?, tool_calls_json = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        msg.content,
+                        msg.reasoning_content,
+                        json.dumps([tc.model_dump() for tc in msg.tool_calls]),
+                        msg.id,
+                    ),
+                )
+                await conn.execute(
+                    "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                    (utc_now(), msg.session_id),
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def list_messages(self, session_id: str) -> list[ChatMessage]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT * FROM messages
+                WHERE session_id = ?
+                ORDER BY seq ASC, rowid ASC
+                """,
+                (session_id,),
+            ) as cur:
+                rows = await cur.fetchall()
+
+        messages: list[ChatMessage] = []
+        for row in rows:
+            raw_images = json.loads(row["image_data_urls_json"] or "[]")
+            raw_tools = json.loads(row["tool_calls_json"] or "[]")
+            messages.append(
+                ChatMessage(
+                    id=row["id"],
+                    session_id=row["session_id"],
+                    role=row["role"],
+                    content=row["content"],
+                    reasoning_content=row["reasoning_content"],
+                    image_data_urls=raw_images,
+                    tool_calls=[ToolCallItem.model_validate(tc) for tc in raw_tools],
+                    created_at=row["created_at"],
+                )
+            )
+        return messages
+
+    # ------------------------------------------------------------------
+    # Approvals
+    # ------------------------------------------------------------------
+
+    async def create_approval(self, req: ApprovalRequest) -> ApprovalRequest:
+        async def _op() -> ApprovalRequest:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO approvals (
+                        id, session_id, tool_call_id, tool_name, summary,
+                        arguments_json, diff_preview, command, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                    """,
+                    (
+                        req.id,
+                        req.session_id,
+                        req.tool_call_id,
+                        req.tool_name,
+                        req.summary,
+                        req.arguments_json,
+                        req.diff_preview,
+                        req.command,
+                        req.created_at,
+                    ),
+                )
+                await conn.execute(
+                    "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                    (utc_now(), req.session_id),
+                )
+                await conn.commit()
+            return req
+
+        return await self._run_write(_op)
+
+    async def get_approval(self, approval_id: str) -> dict[str, Any] | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM approvals WHERE id = ?", (approval_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+    async def claim_approval(
+        self, approval_id: str, session_id: str, decision: str
+    ) -> bool:
+        """Atomically transition a pending approval for `session_id` to approved/rejected."""
+        new_status = "rejected" if decision == "reject" else "approved"
+        now = utc_now()
+
+        async def _op() -> bool:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    cur = await conn.execute(
+                        """
+                        UPDATE approvals
+                        SET status = ?, decision = ?, resolved_at = ?
+                        WHERE id = ? AND session_id = ? AND status = 'pending'
+                        """,
+                        (new_status, decision, now, approval_id, session_id),
+                    )
+                    won = cur.rowcount == 1
+                    await conn.execute("COMMIT")
+                    return won
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def resolve_approval(self, approval_id: str, decision: str) -> bool:
+        record = await self.get_approval(approval_id)
+        if record is None:
+            return False
+        return await self.claim_approval(approval_id, str(record["session_id"]), decision)
+
+    async def cancel_approval(self, approval_id: str) -> bool:
+        now = utc_now()
+
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    """
+                    UPDATE approvals
+                    SET status = 'cancelled', decision = 'reject', resolved_at = ?
+                    WHERE id = ? AND status = 'pending'
+                    """,
+                    (now, approval_id),
+                )
+                await conn.commit()
+                return cur.rowcount == 1
+
+        return await self._run_write(_op)
+
+    async def cancel_pending_approvals(self, session_id: str) -> list[str]:
+        now = utc_now()
+
+        async def _op() -> list[str]:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT id FROM approvals WHERE session_id = ? AND status = 'pending'",
+                        (session_id,),
+                    ) as cur:
+                        ids = [str(row[0]) for row in await cur.fetchall()]
+                    if ids:
+                        await conn.execute(
+                            """
+                            UPDATE approvals
+                            SET status = 'cancelled', decision = 'reject', resolved_at = ?
+                            WHERE session_id = ? AND status = 'pending'
+                            """,
+                            (now, session_id),
+                        )
+                    await conn.execute("COMMIT")
+                    return ids
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def list_pending_approvals(self, session_id: str) -> list[ApprovalRequest]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT * FROM approvals
+                WHERE session_id = ? AND status = 'pending'
+                ORDER BY created_at ASC
+                """,
+                (session_id,),
+            ) as cur:
+                rows = await cur.fetchall()
+
+        return [
+            ApprovalRequest(
+                id=row["id"],
+                session_id=row["session_id"],
+                tool_call_id=row["tool_call_id"],
+                tool_name=row["tool_name"],
+                summary=row["summary"],
+                arguments_json=row["arguments_json"],
+                diff_preview=row["diff_preview"],
+                command=row["command"],
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
+
+    # ------------------------------------------------------------------
+    # Interactive User Questions (`ask_user`)
+    # ------------------------------------------------------------------
+
+    async def create_question(self, req: UserQuestion) -> UserQuestion:
+        async def _op() -> UserQuestion:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO questions (
+                        id, session_id, tool_call_id, question,
+                        options_json, allow_custom, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+                    """,
+                    (
+                        req.id,
+                        req.session_id,
+                        req.tool_call_id,
+                        req.question,
+                        json.dumps(req.options),
+                        int(req.allow_custom),
+                        req.created_at,
+                    ),
+                )
+                await conn.execute(
+                    "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                    (utc_now(), req.session_id),
+                )
+                await conn.commit()
+            return req
+
+        return await self._run_write(_op)
+
+    async def get_question(self, question_id: str) -> dict[str, Any] | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM questions WHERE id = ?", (question_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+    async def claim_question(
+        self, question_id: str, session_id: str, answer: str
+    ) -> bool:
+        """Atomically transition a pending question for `session_id` to answered."""
+        now = utc_now()
+
+        async def _op() -> bool:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    cur = await conn.execute(
+                        """
+                        UPDATE questions
+                        SET status = 'answered', answer = ?, resolved_at = ?
+                        WHERE id = ? AND session_id = ? AND status = 'pending'
+                        """,
+                        (answer, now, question_id, session_id),
+                    )
+                    won = cur.rowcount == 1
+                    await conn.execute("COMMIT")
+                    return won
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def resolve_question(self, question_id: str, answer: str) -> bool:
+        record = await self.get_question(question_id)
+        if record is None:
+            return False
+        return await self.claim_question(question_id, str(record["session_id"]), answer)
+
+    async def cancel_question(self, question_id: str) -> bool:
+        now = utc_now()
+
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    """
+                    UPDATE questions
+                    SET status = 'cancelled', resolved_at = ?
+                    WHERE id = ? AND status = 'pending'
+                    """,
+                    (now, question_id),
+                )
+                await conn.commit()
+                return cur.rowcount == 1
+
+        return await self._run_write(_op)
+
+    async def cancel_pending_questions(self, session_id: str) -> list[str]:
+        now = utc_now()
+
+        async def _op() -> list[str]:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT id FROM questions WHERE session_id = ? AND status = 'pending'",
+                        (session_id,),
+                    ) as cur:
+                        ids = [str(row[0]) for row in await cur.fetchall()]
+                    if ids:
+                        await conn.execute(
+                            """
+                            UPDATE questions
+                            SET status = 'cancelled', resolved_at = ?
+                            WHERE session_id = ? AND status = 'pending'
+                            """,
+                            (now, session_id),
+                        )
+                    await conn.execute("COMMIT")
+                    return ids
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def cancel_all_pending(self) -> tuple[int, int]:
+        """Reconcile stale pending approvals and questions left behind by a prior process."""
+        now = utc_now()
+
+        async def _op() -> tuple[int, int]:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    c1 = await conn.execute(
+                        """
+                        UPDATE approvals
+                        SET status = 'cancelled', decision = 'reject', resolved_at = ?
+                        WHERE status = 'pending'
+                        """,
+                        (now,),
+                    )
+                    c2 = await conn.execute(
+                        """
+                        UPDATE questions
+                        SET status = 'cancelled', resolved_at = ?
+                        WHERE status = 'pending'
+                        """,
+                        (now,),
+                    )
+                    await conn.execute("COMMIT")
+                    return (c1.rowcount or 0, c2.rowcount or 0)
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def list_pending_questions(self, session_id: str) -> list[UserQuestion]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT * FROM questions
+                WHERE session_id = ? AND status = 'pending'
+                ORDER BY created_at ASC
+                """,
+                (session_id,),
+            ) as cur:
+                rows = await cur.fetchall()
+
+        return [
+            UserQuestion(
+                id=row["id"],
+                session_id=row["session_id"],
+                tool_call_id=row["tool_call_id"],
+                question=row["question"],
+                options=json.loads(row["options_json"] or "[]"),
+                allow_custom=bool(row["allow_custom"]),
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]

@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+
+# Python / uv
+server/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Xcode / iOS
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Local runtime state
+.env
+*.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

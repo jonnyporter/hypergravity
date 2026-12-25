@@ -1,0 +1,1801 @@
+"""Workspace-sandboxed 12-tool suite, git inspection, and OpenAI function schemas."""
+
+from __future__ import annotations
+
+import asyncio
+import codecs
+import difflib
+import errno
+import fnmatch
+import hashlib
+import inspect
+import os
+import re
+import shutil
+import signal
+import stat
+import sys
+import tempfile
+import threading
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+MAX_OUTPUT_CHARS = 16384
+MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
+MAX_FILE_READ_BYTES = 256 * 1024
+MAX_READ_LINES = 500
+MAX_LIST_ENTRIES = 500
+MAX_FIND_ENTRIES = 500
+MAX_SEARCH_MATCHES = 100
+MAX_UNTRACKED_DIFF_BYTES = 256 * 1024
+MAX_SUBPROCESS_COLLECT_BYTES = 512 * 1024
+
+SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".build",
+    "DerivedData",
+    ".DS_Store",
+}
+
+READ_ONLY_TOOLS = frozenset(
+    {
+        "list_dir",
+        "find_files",
+        "read_file",
+        "search_files",
+        "git_status",
+        "git_diff",
+    }
+)
+COORDINATION_TOOLS = frozenset({"update_plan", "update_focus", "ask_user"})
+APPROVAL_REQUIRED_TOOLS = frozenset({"edit_file", "write_file", "run_command"})
+ALL_TOOLS = READ_ONLY_TOOLS | COORDINATION_TOOLS | APPROVAL_REQUIRED_TOOLS
+
+_SENSITIVE_ENV_EXACT = frozenset(
+    {
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "HF_TOKEN",
+        "HUGGING_FACE_HUB_TOKEN",
+        "NPM_TOKEN",
+        "PYPI_TOKEN",
+        "TWINE_PASSWORD",
+        "DOCKER_PASSWORD",
+        "SLACK_TOKEN",
+        "STRIPE_API_KEY",
+        "GEMINI_API_KEY",
+    }
+)
+_SENSITIVE_ENV_PREFIXES = (
+    "AWS_",
+    "GOOGLE_",
+    "GCP_",
+    "AZURE_",
+    "HYPERGRAVITY_",
+    "OPENAI_",
+    "ANTHROPIC_",
+    "GH_",
+    "GITHUB_",
+    "HF_",
+)
+_SENSITIVE_ENV_SUFFIXES = (
+    "_API_KEY",
+    "_SECRET",
+    "_SECRET_KEY",
+    "_ACCESS_TOKEN",
+    "_AUTH_TOKEN",
+    "_PRIVATE_KEY",
+    "_PASSWORD",
+)
+
+_WORKSPACE_COMMIT_LOCKS_GUARD = threading.Lock()
+_WORKSPACE_COMMIT_LOCKS: dict[str, threading.Lock] = {}
+
+OutputDeltaCallback = Callable[[str], Awaitable[None] | None]
+
+
+class WorkspaceSecurityError(ValueError):
+    """Raised when a path escapes the session's workspace directory."""
+
+
+class FilePreimageMismatchError(RuntimeError):
+    """Raised when a target file changed on disk between preview and commit."""
+
+
+class FileTooLargeError(ValueError):
+    """Raised when a requested file exceeds the bounded preview/read byte cap."""
+
+
+class BinaryFileError(ValueError):
+    """Raised when a requested file appears to be binary (contains NUL bytes)."""
+
+
+@dataclass
+class FileMutationPlan:
+    workspace_root: str
+    rel_path: str
+    expected_existed: bool
+    expected_sha256: str | None
+    proposed_bytes: bytes
+    summary: str
+    diff_preview: str
+    operation: str  # "edit_file" | "write_file"
+
+
+@dataclass
+class ToolPreview:
+    summary: str
+    diff_preview: str | None = None
+    command: str | None = None
+    sandboxed: bool | None = None
+    mutation_plan: FileMutationPlan | None = None
+
+
+@dataclass
+class CommandResult:
+    output: str
+    exit_code: int
+    timed_out: bool = False
+    truncated: bool = False
+
+    @property
+    def is_error(self) -> bool:
+        return self.timed_out or self.exit_code != 0
+
+
+@dataclass
+class ToolExecutionResult:
+    output: str
+    is_error: bool = False
+
+
+TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_dir",
+            "description": "List files and subdirectories inside a directory within the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path inside the workspace (defaults to '.').",
+                        "default": ".",
+                    }
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_files",
+            "description": "Recursively find files matching a glob pattern inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": "Filename or path glob pattern (defaults to '*').",
+                        "default": "*",
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Relative directory inside the workspace to search (defaults to '.').",
+                        "default": ".",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read numbered lines from a UTF-8 text file inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path to the file inside the workspace.",
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "1-based starting line number (default 1).",
+                        "default": 1,
+                    },
+                    "end_line": {
+                        "type": "integer",
+                        "description": "1-based ending line number inclusive (default 250).",
+                        "default": 250,
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_files",
+            "description": "Search text or regex across files in the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Text or regex pattern to search for.",
+                    },
+                    "glob": {
+                        "type": "string",
+                        "description": "Optional filename glob filter (default '*').",
+                        "default": "*",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "git_status",
+            "description": "Show git branch and working tree status for the active workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "git_diff",
+            "description": "Show unified git diff for the workspace or a specific relative path.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Optional relative file or directory path inside the workspace.",
+                        "default": "",
+                    }
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_plan",
+            "description": "Update the live task checklist displayed on the user's device.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "description": "Ordered list of plan steps.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string"},
+                                "status": {
+                                    "type": "string",
+                                    "enum": [
+                                        "pending",
+                                        "in_progress",
+                                        "done",
+                                        "failed",
+                                        "skipped",
+                                    ],
+                                },
+                            },
+                            "required": ["title", "status"],
+                        },
+                    }
+                },
+                "required": ["steps"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_focus",
+            "description": "Update the live activity pill shown to the user (e.g. 'Running pytest suite').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "focus": {
+                        "type": "string",
+                        "description": "Short present-participle activity description.",
+                    }
+                },
+                "required": ["focus"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ask_user",
+            "description": "Pause execution and present an interactive question with choices to the user on their iPhone.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "description": "Clear question for the user.",
+                    },
+                    "options": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Suggested answer options.",
+                    },
+                    "allow_custom": {
+                        "type": "boolean",
+                        "description": "Whether the user may enter a custom free-text response (default true).",
+                        "default": True,
+                    },
+                },
+                "required": ["question", "options"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Replace exact target text in an existing file inside the workspace. Blocked in ask/plan modes; requires approval in agent mode unless auto-approve is enabled.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path to the file inside the workspace.",
+                    },
+                    "old_text": {
+                        "type": "string",
+                        "description": "Exact existing text to replace.",
+                    },
+                    "new_text": {
+                        "type": "string",
+                        "description": "Replacement text.",
+                    },
+                },
+                "required": ["path", "old_text", "new_text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Create or overwrite a file inside the workspace. Blocked in ask/plan modes; requires approval in agent mode unless auto-approve is enabled.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path to the file inside the workspace.",
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Full UTF-8 text content to write.",
+                    },
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_command",
+            "description": "Execute a shell command inside the workspace with live streaming output. Blocked in ask/plan modes; requires per-command approval in agent mode.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "Shell command to execute.",
+                    },
+                    "timeout_seconds": {
+                        "type": "integer",
+                        "description": "Timeout in seconds (default 90, max 300).",
+                        "default": 90,
+                    },
+                },
+                "required": ["command"],
+            },
+        },
+    },
+]
+
+
+def _get_workspace_commit_lock(workspace_root: str) -> threading.Lock:
+    with _WORKSPACE_COMMIT_LOCKS_GUARD:
+        lock = _WORKSPACE_COMMIT_LOCKS.get(workspace_root)
+        if lock is None:
+            lock = threading.Lock()
+            _WORKSPACE_COMMIT_LOCKS[workspace_root] = lock
+        return lock
+
+
+def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Strictly validate required tool arguments before preview or execution."""
+    if not isinstance(arguments, dict):
+        raise ValueError("Tool arguments must be a JSON object")
+
+    if tool_name == "edit_file":
+        path = arguments.get("path")
+        old_text = arguments.get("old_text")
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("edit_file requires a non-empty string 'path'")
+        if not isinstance(old_text, str) or not old_text:
+            raise ValueError("edit_file requires a non-empty string 'old_text'")
+        if "new_text" not in arguments or not isinstance(arguments["new_text"], str):
+            raise ValueError("edit_file requires a string 'new_text' field")
+        return {
+            "path": path,
+            "old_text": old_text,
+            "new_text": arguments["new_text"],
+        }
+
+    if tool_name == "write_file":
+        path = arguments.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("write_file requires a non-empty string 'path'")
+        if "content" not in arguments or not isinstance(arguments["content"], str):
+            raise ValueError("write_file requires a string 'content' field")
+        return {
+            "path": path,
+            "content": arguments["content"],
+        }
+
+    if tool_name == "run_command":
+        command = arguments.get("command")
+        if not isinstance(command, str) or not command.strip():
+            raise ValueError("run_command requires a non-empty string 'command'")
+        raw_timeout = arguments.get("timeout_seconds", 90)
+        try:
+            timeout_val = int(raw_timeout)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("run_command 'timeout_seconds' must be an integer") from exc
+        return {
+            "command": command,
+            "timeout_seconds": max(1, min(300, timeout_val)),
+        }
+
+    if tool_name == "read_file":
+        path = arguments.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("read_file requires a non-empty string 'path'")
+        try:
+            start_line = int(arguments.get("start_line", 1))
+            end_line = int(arguments.get("end_line", 250))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("read_file start_line/end_line must be integers") from exc
+        return {
+            "path": path,
+            "start_line": start_line,
+            "end_line": end_line,
+        }
+
+    if tool_name == "search_files":
+        query = arguments.get("query")
+        if not isinstance(query, str) or not query:
+            raise ValueError("search_files requires a non-empty string 'query'")
+        glob = arguments.get("glob", "*")
+        if not isinstance(glob, str):
+            raise ValueError("search_files 'glob' must be a string")
+        return {"query": query, "glob": glob}
+
+    if tool_name == "list_dir":
+        path = arguments.get("path", ".")
+        if not isinstance(path, str):
+            raise ValueError("list_dir 'path' must be a string")
+        return {"path": path}
+
+    if tool_name == "find_files":
+        pattern = arguments.get("pattern", "*")
+        path = arguments.get("path", ".")
+        if not isinstance(pattern, str) or not isinstance(path, str):
+            raise ValueError("find_files 'pattern' and 'path' must be strings")
+        return {"pattern": pattern, "path": path}
+
+    if tool_name == "git_status":
+        return {}
+
+    if tool_name == "git_diff":
+        path = arguments.get("path", "")
+        if not isinstance(path, str):
+            raise ValueError("git_diff 'path' must be a string")
+        return {"path": path}
+
+    if tool_name == "update_plan":
+        if "steps" not in arguments or not isinstance(arguments["steps"], list):
+            raise ValueError("'steps' must be a list of {title, status} objects.")
+        return {"steps": arguments["steps"]}
+
+    if tool_name == "update_focus":
+        focus = arguments.get("focus")
+        if focus is None:
+            focus = ""
+        if not isinstance(focus, str):
+            raise ValueError("update_focus 'focus' must be a string")
+        return {"focus": focus}
+
+    if tool_name == "ask_user":
+        question = arguments.get("question")
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError("'question' must not be empty.")
+        raw_options = arguments.get("options", [])
+        if not isinstance(raw_options, list):
+            raise ValueError("'options' must be a list of strings.")
+        options = [str(opt).strip() for opt in raw_options if str(opt).strip()]
+        raw_allow_custom = arguments.get("allow_custom", True)
+        if not isinstance(raw_allow_custom, bool):
+            allow_custom = bool(raw_allow_custom)
+        else:
+            allow_custom = raw_allow_custom
+        if not allow_custom and not options:
+            raise ValueError(
+                "ask_user requires at least one non-empty option when allow_custom is false."
+            )
+        return {
+            "question": question.strip(),
+            "options": options,
+            "allow_custom": allow_custom,
+        }
+
+    raise ValueError(f"Unknown tool: {tool_name}")
+
+
+def truncate_output(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    kept = text[:limit]
+    omitted = len(text) - limit
+    return f"{kept}\n\n... [output truncated, {omitted} chars omitted]"
+
+
+def resolve_workspace_path(workspace_path: str | Path, target_path: str = ".") -> Path:
+    root = Path(workspace_path).expanduser().resolve()
+    if not target_path or target_path.strip() == ".":
+        return root
+
+    candidate_input = Path(target_path)
+    if candidate_input.is_absolute():
+        resolved = candidate_input.resolve()
+    else:
+        resolved = (root / candidate_input).resolve()
+
+    if not resolved.is_relative_to(root):
+        raise WorkspaceSecurityError(
+            f"Path '{target_path}' escapes workspace '{root}'"
+        )
+    return resolved
+
+
+def _open_workspace_file_readonly(
+    workspace_path: str | Path, target_path: str
+) -> tuple[int, Path, str]:
+    """Open a verified regular file inside workspace_path using O_NOFOLLOW component traversal."""
+    root = Path(workspace_path).expanduser().resolve()
+    resolved = resolve_workspace_path(root, target_path)
+    rel = resolved.relative_to(root)
+    if not rel.parts:
+        raise IsADirectoryError(f"Not a file: {target_path}")
+
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+
+    cur_fd = os.open(str(root), dir_flags)
+    try:
+        for part in rel.parts[:-1]:
+            if part in ("", ".", ".."):
+                raise WorkspaceSecurityError(f"Invalid path component in '{target_path}'")
+            try:
+                next_fd = os.open(part, dir_flags | nofollow, dir_fd=cur_fd)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise WorkspaceSecurityError(
+                        f"Symlink component rejected for '{target_path}'"
+                    ) from exc
+                raise
+            os.close(cur_fd)
+            cur_fd = next_fd
+
+        leaf = rel.parts[-1]
+        if leaf in ("", ".", ".."):
+            raise WorkspaceSecurityError(f"Invalid filename in '{target_path}'")
+        try:
+            file_fd = os.open(leaf, os.O_RDONLY | nofollow, dir_fd=cur_fd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise WorkspaceSecurityError(
+                    f"Symlink file rejected for '{target_path}'"
+                ) from exc
+            if exc.errno == errno.ENOENT:
+                raise FileNotFoundError(f"File not found: {target_path}") from exc
+            if exc.errno == errno.EISDIR:
+                raise IsADirectoryError(f"Not a file: {target_path}") from exc
+            raise
+    finally:
+        os.close(cur_fd)
+
+    try:
+        st = os.fstat(file_fd)
+        if stat.S_ISDIR(st.st_mode):
+            raise IsADirectoryError(f"Not a file: {target_path}")
+        if not stat.S_ISREG(st.st_mode):
+            raise WorkspaceSecurityError(f"Not a regular file: {target_path}")
+    except Exception:
+        os.close(file_fd)
+        raise
+
+    return file_fd, root, rel.as_posix()
+
+
+def _read_bounded_workspace_file(
+    workspace_path: str | Path,
+    target_path: str,
+    *,
+    max_bytes: int = MAX_FILE_READ_BYTES,
+    reject_binary: bool = True,
+) -> tuple[bytes, str]:
+    """Read a workspace file off a verified descriptor with size check BEFORE reading."""
+    fd, _, rel = _open_workspace_file_readonly(workspace_path, target_path)
+    try:
+        st = os.fstat(fd)
+        if st.st_size > max_bytes:
+            raise FileTooLargeError(
+                f"File '{rel}' is too large ({st.st_size} bytes; limit is {max_bytes} bytes)"
+            )
+        with os.fdopen(fd, "rb", closefd=True) as f:
+            fd = -1
+            raw = f.read(max_bytes + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    if len(raw) > max_bytes:
+        raise FileTooLargeError(
+            f"File '{rel}' exceeds {max_bytes} bytes limit"
+        )
+    if reject_binary and b"\x00" in raw[:8192]:
+        raise BinaryFileError(f"File '{rel}' appears to be binary")
+    return raw, rel
+
+
+def _sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _format_size(size: int) -> str:
+    if size < 1024:
+        return f"{size}B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f}KB"
+    return f"{size / (1024 * 1024):.1f}MB"
+
+
+def list_dir(workspace_path: str | Path, path: str = ".") -> str:
+    target = resolve_workspace_path(workspace_path, path)
+    if not target.exists():
+        raise FileNotFoundError(f"Directory not found: {path}")
+    if not target.is_dir():
+        raise NotADirectoryError(f"Not a directory: {path}")
+
+    entries = list(target.iterdir())
+    entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()))
+
+    lines: list[str] = []
+    for entry in entries[:MAX_LIST_ENTRIES]:
+        if entry.is_dir():
+            lines.append(f"{entry.name}/")
+        else:
+            try:
+                size = _format_size(entry.stat().st_size)
+                lines.append(f"{entry.name} ({size})")
+            except OSError:
+                lines.append(entry.name)
+
+    if len(entries) > MAX_LIST_ENTRIES:
+        lines.append(f"... ({len(entries) - MAX_LIST_ENTRIES} more entries)")
+
+    if not lines:
+        return "(empty directory)"
+    return truncate_output("\n".join(lines))
+
+
+def find_files(
+    workspace_path: str | Path, pattern: str = "*", path: str = "."
+) -> str:
+    root = Path(workspace_path).expanduser().resolve()
+    start_dir = resolve_workspace_path(root, path)
+    if not start_dir.exists():
+        raise FileNotFoundError(f"Directory not found: {path}")
+    if not start_dir.is_dir():
+        raise NotADirectoryError(f"Not a directory: {path}")
+
+    glob_pat = pattern or "*"
+    results: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(start_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for filename in sorted(filenames):
+            full = Path(dirpath) / filename
+            try:
+                resolved = full.resolve()
+                if not resolved.is_relative_to(root):
+                    continue
+                rel = resolved.relative_to(root).as_posix()
+            except (OSError, ValueError):
+                continue
+
+            if fnmatch.fnmatch(filename, glob_pat) or fnmatch.fnmatch(rel, glob_pat):
+                results.append(rel)
+                if len(results) >= MAX_FIND_ENTRIES:
+                    results.append("... (result limit reached)")
+                    return truncate_output("\n".join(results))
+
+    if not results:
+        return "No files matched."
+    return truncate_output("\n".join(results))
+
+
+def read_file(
+    workspace_path: str | Path,
+    path: str,
+    start_line: int = 1,
+    end_line: int = 250,
+) -> str:
+    raw, rel = _read_bounded_workspace_file(
+        workspace_path,
+        path,
+        max_bytes=MAX_FILE_READ_BYTES,
+        reject_binary=True,
+    )
+    start = max(1, int(start_line))
+    end = max(start, int(end_line))
+    if end - start + 1 > MAX_READ_LINES:
+        end = start + MAX_READ_LINES - 1
+
+    text = raw.decode("utf-8", errors="replace")
+    all_lines = text.splitlines()
+    total = len(all_lines)
+    if total == 0:
+        return f"File: {rel} (0 lines, empty)"
+
+    sliced = all_lines[start - 1 : end]
+    actual_end = min(end, total)
+    header = f"File: {rel} (lines {start}-{actual_end} of {total})"
+    numbered = [f"{start + i}: {line}" for i, line in enumerate(sliced)]
+    return truncate_output(header + "\n" + "\n".join(numbered))
+
+
+def read_workspace_file_raw(
+    workspace_path: str | Path, path: str
+) -> dict[str, Any]:
+    raw, rel = _read_bounded_workspace_file(
+        workspace_path,
+        path,
+        max_bytes=MAX_FILE_READ_BYTES,
+        reject_binary=True,
+    )
+    text = raw.decode("utf-8", errors="replace")
+    line_count = len(text.splitlines()) if text else 0
+    return {
+        "path": rel,
+        "content": text,
+        "line_count": line_count,
+    }
+
+
+def _search_files_python(root: Path, query: str, glob: str) -> str:
+    try:
+        pattern = re.compile(query)
+        use_regex = True
+    except re.error:
+        pattern = None
+        use_regex = False
+
+    matches: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for filename in sorted(filenames):
+            file_path = Path(dirpath) / filename
+            try:
+                resolved = file_path.resolve()
+                if not resolved.is_relative_to(root):
+                    continue
+                rel = resolved.relative_to(root).as_posix()
+            except (OSError, ValueError):
+                continue
+
+            if glob and glob != "*":
+                if not (fnmatch.fnmatch(filename, glob) or fnmatch.fnmatch(rel, glob)):
+                    continue
+
+            try:
+                raw, _ = _read_bounded_workspace_file(
+                    root, rel, max_bytes=MAX_FILE_READ_BYTES, reject_binary=True
+                )
+                content = raw.decode("utf-8", errors="replace")
+            except (OSError, WorkspaceSecurityError, FileTooLargeError, BinaryFileError):
+                continue
+
+            for lineno, line in enumerate(content.splitlines(), start=1):
+                matched = (
+                    bool(pattern.search(line))
+                    if use_regex and pattern is not None
+                    else (query in line)
+                )
+                if matched:
+                    matches.append(f"{rel}:{lineno}:{line}")
+                    if len(matches) >= MAX_SEARCH_MATCHES:
+                        matches.append("... (match limit reached)")
+                        return truncate_output("\n".join(matches))
+
+    if not matches:
+        return "No matches found."
+    return truncate_output("\n".join(matches))
+
+
+async def _run_bounded_subprocess(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    timeout: float = 30.0,
+    max_stdout_bytes: int = MAX_SUBPROCESS_COLLECT_BYTES,
+) -> tuple[int, bytes, bytes]:
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        cwd=str(cwd),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    pgid = proc.pid
+    stdout_buf = bytearray()
+    stderr_buf = bytearray()
+
+    async def _drain(stream: asyncio.StreamReader | None, buf: bytearray, cap: int) -> None:
+        if stream is None:
+            return
+        while True:
+            chunk = await stream.read(8192)
+            if not chunk:
+                break
+            rem = cap - len(buf)
+            if rem > 0:
+                buf.extend(chunk[:rem])
+
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(
+                _drain(proc.stdout, stdout_buf, max_stdout_bytes),
+                _drain(proc.stderr, stderr_buf, 64 * 1024),
+                proc.wait(),
+            ),
+            timeout=timeout,
+        )
+    except asyncio.TimeoutError:
+        await _terminate_process_group(pgid, proc)
+        return (-1, bytes(stdout_buf), b"command timed out")
+    except asyncio.CancelledError:
+        await _terminate_process_group(pgid, proc)
+        raise
+    finally:
+        await _terminate_process_group(pgid, proc, only_if_alive=True)
+
+    return (proc.returncode or 0, bytes(stdout_buf), bytes(stderr_buf))
+
+
+async def search_files(
+    workspace_path: str | Path, query: str, glob: str = "*"
+) -> str:
+    root = resolve_workspace_path(workspace_path, ".")
+    if not query:
+        raise ValueError("Search query must not be empty")
+
+    rg_bin = shutil.which("rg")
+    if rg_bin:
+        base_cmd = [
+            rg_bin,
+            "--line-number",
+            "--no-heading",
+            "--color",
+            "never",
+            "--max-count",
+            "50",
+            "--glob",
+            "!.git/**",
+            "--glob",
+            "!node_modules/**",
+            "--glob",
+            "!.venv/**",
+        ]
+        if glob and glob != "*":
+            base_cmd.extend(["--glob", glob])
+
+        cmd = base_cmd + ["--", query, "."]
+        rc, stdout_b, stderr_b = await _run_bounded_subprocess(cmd, cwd=root, timeout=30.0)
+        if rc == 0:
+            lines = stdout_b.decode("utf-8", errors="replace").splitlines()
+            if len(lines) > MAX_SEARCH_MATCHES:
+                lines = lines[:MAX_SEARCH_MATCHES] + ["... (match limit reached)"]
+            return truncate_output("\n".join(lines))
+        if rc == 1:
+            return "No matches found."
+        if rc == 2:
+            # Regex syntax error: retry with --fixed-strings BEFORE the single `--` delimiter.
+            fixed_cmd = base_cmd + ["--fixed-strings", "--", query, "."]
+            rc2, stdout2_b, stderr2_b = await _run_bounded_subprocess(
+                fixed_cmd, cwd=root, timeout=30.0
+            )
+            if rc2 == 0:
+                lines = stdout2_b.decode("utf-8", errors="replace").splitlines()
+                if len(lines) > MAX_SEARCH_MATCHES:
+                    lines = lines[:MAX_SEARCH_MATCHES] + ["... (match limit reached)"]
+                return truncate_output("\n".join(lines))
+            if rc2 == 1:
+                return "No matches found."
+            err_msg = stderr2_b.decode("utf-8", errors="replace").strip() or stderr_b.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"ripgrep search failed: {err_msg or f'exit code {rc2}'}")
+        err_msg = stderr_b.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ripgrep search failed: {err_msg or f'exit code {rc}'}")
+
+    return await asyncio.to_thread(_search_files_python, root, query, glob)
+
+
+async def _run_git_bytes(
+    root: Path, args: list[str], timeout: float = 15.0
+) -> tuple[int, bytes, bytes]:
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return (127, b"", b"git is not installed")
+    return await _run_bounded_subprocess([git_bin, *args], cwd=root, timeout=timeout)
+
+
+async def _run_git(
+    root: Path, args: list[str], timeout: float = 15.0
+) -> tuple[int, str, str]:
+    rc, stdout_b, stderr_b = await _run_git_bytes(root, args, timeout=timeout)
+    return (
+        rc,
+        stdout_b.decode("utf-8", errors="replace"),
+        stderr_b.decode("utf-8", errors="replace"),
+    )
+
+
+@dataclass
+class _GitContext:
+    ws_root: Path
+    repo_root: Path
+    ws_prefix: str  # "" at repo root, or "sub/dir/"
+
+
+async def _resolve_git_context(workspace_path: str | Path) -> _GitContext | None:
+    ws_root = resolve_workspace_path(workspace_path, ".")
+    rc_check, out_check, _ = await _run_git(
+        ws_root, ["rev-parse", "--is-inside-work-tree"]
+    )
+    if rc_check != 0 or out_check.strip() != "true":
+        return None
+
+    rc_top, out_top, _ = await _run_git(ws_root, ["rev-parse", "--show-toplevel"])
+    if rc_top != 0 or not out_top.strip():
+        return None
+    repo_root = Path(out_top.strip()).resolve()
+    if ws_root == repo_root:
+        ws_prefix = ""
+    elif ws_root.is_relative_to(repo_root):
+        ws_prefix = ws_root.relative_to(repo_root).as_posix() + "/"
+    else:
+        return None
+    return _GitContext(ws_root=ws_root, repo_root=repo_root, ws_prefix=ws_prefix)
+
+
+def _parse_porcelain_v1_z(
+    raw_bytes: bytes, ws_prefix: str
+) -> list[tuple[str, str]]:
+    """Parse `git status --porcelain=v1 -z` output, scoping strictly to `ws_prefix`."""
+    entries: list[tuple[str, str]] = []
+    if not raw_bytes:
+        return entries
+    tokens = raw_bytes.split(b"\x00")
+    i = 0
+    n = len(tokens)
+    while i < n:
+        token = tokens[i]
+        i += 1
+        if not token:
+            continue
+        text = token.decode("utf-8", errors="replace")
+        if len(text) < 4:
+            continue
+        xy = text[:2]
+        dest_path = text[3:]
+        # For renames/copies in porcelain v1 -z, git emits `XY NEW\0OLD\0`.
+        if xy[0] in ("R", "C") or xy[1] in ("R", "C"):
+            if i < n:
+                i += 1  # consume source path
+        if ws_prefix:
+            if not dest_path.startswith(ws_prefix):
+                continue
+            rel_path = dest_path[len(ws_prefix) :]
+        else:
+            rel_path = dest_path
+        if not rel_path or rel_path.startswith("../"):
+            continue
+        entries.append((xy, rel_path))
+    return entries
+
+
+async def _get_git_branch(ws_root: Path) -> str | None:
+    rc_branch, branch_out, _ = await _run_git(
+        ws_root, ["rev-parse", "--abbrev-ref", "HEAD"]
+    )
+    branch: str | None = (
+        branch_out.strip() if rc_branch == 0 and branch_out.strip() else None
+    )
+    if not branch:
+        rc_sym, sym_out, _ = await _run_git(ws_root, ["symbolic-ref", "--short", "HEAD"])
+        if rc_sym == 0 and sym_out.strip():
+            branch = sym_out.strip()
+    return branch
+
+
+async def git_status(workspace_path: str | Path) -> str:
+    ctx = await _resolve_git_context(workspace_path)
+    if ctx is None:
+        return "Not a git repository."
+
+    branch = await _get_git_branch(ctx.ws_root)
+    rc, raw_out, raw_err = await _run_git_bytes(
+        ctx.ws_root,
+        ["status", "--porcelain=v1", "-z", "-uall", "--", "."],
+    )
+    if rc != 0:
+        err = raw_err.decode("utf-8", errors="replace").strip()
+        return f"git status failed: {err}"
+
+    entries = _parse_porcelain_v1_z(raw_out, ctx.ws_prefix)
+    lines: list[str] = []
+    if branch:
+        lines.append(f"## {branch}")
+    for xy, rel_path in entries:
+        lines.append(f"{xy} {rel_path}")
+    if not entries and not lines:
+        return "Working tree clean."
+    if not entries and lines:
+        return "\n".join(lines) + "\nWorking tree clean."
+    return truncate_output("\n".join(lines))
+
+
+async def git_diff(workspace_path: str | Path, path: str = "") -> str:
+    ctx = await _resolve_git_context(workspace_path)
+    if ctx is None:
+        return "Not a git repository."
+
+    rel_target = "."
+    if path and path.strip():
+        resolved = resolve_workspace_path(ctx.ws_root, path.strip())
+        rel_target = resolved.relative_to(ctx.ws_root).as_posix() or "."
+
+    rc_head, _, _ = await _run_git(ctx.ws_root, ["rev-parse", "--verify", "HEAD"])
+    common_flags = ["--no-ext-diff", "--no-textconv", "--relative"]
+    if rc_head == 0:
+        diff_args = ["diff", *common_flags, "HEAD", "--", rel_target]
+    else:
+        diff_args = ["diff", *common_flags, "--", rel_target]
+
+    rc, out, err = await _run_git(ctx.ws_root, diff_args)
+    if rc != 0:
+        return f"git diff failed: {err.strip()}"
+    if not out.strip() and rc_head != 0:
+        cached_args = ["diff", *common_flags, "--cached", "--", rel_target]
+        _, cached_out, _ = await _run_git(ctx.ws_root, cached_args)
+        out = cached_out
+    if not out.strip():
+        return "(no diff)"
+    return truncate_output(out)
+
+
+def _normalize_porcelain_status(xy: str) -> str:
+    if xy == "??":
+        return "?"
+    if "R" in xy:
+        return "R"
+    if "A" in xy:
+        return "A"
+    if "D" in xy:
+        return "D"
+    if "M" in xy:
+        return "M"
+    return xy.strip() or "M"
+
+
+def _make_unified_diff(
+    old_text: str, new_text: str, from_label: str, to_label: str
+) -> str:
+    diff_iter = difflib.unified_diff(
+        old_text.splitlines(keepends=True),
+        new_text.splitlines(keepends=True),
+        fromfile=from_label,
+        tofile=to_label,
+        lineterm="\n",
+    )
+    rendered: list[str] = []
+    for line in diff_iter:
+        if line.endswith("\n"):
+            rendered.append(line)
+        else:
+            rendered.append(line + "\n")
+            rendered.append("\\ No newline at end of file\n")
+    diff = "".join(rendered)
+    if not diff:
+        return "(no changes)"
+    return truncate_output(diff)
+
+
+def _preview_untracked_file(ws_root: Path, rel_path: str) -> str:
+    """Build a bounded diff preview for an untracked file without unbounded reads."""
+    try:
+        fd, _, verified_rel = _open_workspace_file_readonly(ws_root, rel_path)
+    except (OSError, WorkspaceSecurityError, IsADirectoryError):
+        return ""
+    try:
+        st = os.fstat(fd)
+        if st.st_size > MAX_UNTRACKED_DIFF_BYTES:
+            return (
+                f"New file {verified_rel} ({st.st_size} bytes, too large to preview)"
+            )
+        with os.fdopen(fd, "rb", closefd=True) as f:
+            fd = -1
+            raw_bytes = f.read(MAX_UNTRACKED_DIFF_BYTES + 1)
+    except OSError:
+        return ""
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    if len(raw_bytes) > MAX_UNTRACKED_DIFF_BYTES:
+        return f"New file {verified_rel} (>{MAX_UNTRACKED_DIFF_BYTES} bytes, too large to preview)"
+    if b"\x00" in raw_bytes[:8192]:
+        return f"Binary file {verified_rel} ({len(raw_bytes)} bytes)"
+    content = raw_bytes.decode("utf-8", errors="replace")
+    return _make_unified_diff("", content, "/dev/null", f"b/{verified_rel}")
+
+
+async def get_workspace_git_changes(workspace_path: str | Path) -> dict[str, Any]:
+    """Return git repo status, branch, and per-file unified diffs scoped to workspace_path."""
+    ctx = await _resolve_git_context(workspace_path)
+    if ctx is None:
+        return {"is_git_repo": False, "branch": None, "files": []}
+
+    branch = await _get_git_branch(ctx.ws_root)
+    rc_head, _, _ = await _run_git(ctx.ws_root, ["rev-parse", "--verify", "HEAD"])
+    has_head = rc_head == 0
+
+    rc_status, raw_status_out, raw_status_err = await _run_git_bytes(
+        ctx.ws_root,
+        ["status", "--porcelain=v1", "-z", "-uall", "--", "."],
+    )
+    if rc_status != 0:
+        err_msg = raw_status_err.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git status failed: {err_msg or f'exit code {rc_status}'}")
+
+    parsed_entries = _parse_porcelain_v1_z(raw_status_out, ctx.ws_prefix)
+    common_diff_flags = ["--no-ext-diff", "--no-textconv", "--relative"]
+    files: list[dict[str, str]] = []
+
+    for xy, rel_path in parsed_entries:
+        try:
+            resolve_workspace_path(ctx.ws_root, rel_path)
+        except WorkspaceSecurityError:
+            continue
+
+        status_code = _normalize_porcelain_status(xy)
+        diff_text = ""
+
+        if xy == "??":
+            diff_text = await asyncio.to_thread(
+                _preview_untracked_file, ctx.ws_root, rel_path
+            )
+        else:
+            if has_head:
+                _, diff_out, _ = await _run_git(
+                    ctx.ws_root,
+                    ["diff", *common_diff_flags, "HEAD", "--", rel_path],
+                )
+            else:
+                _, diff_out, _ = await _run_git(
+                    ctx.ws_root,
+                    ["diff", *common_diff_flags, "--cached", "--", rel_path],
+                )
+                if not diff_out.strip():
+                    _, diff_out, _ = await _run_git(
+                        ctx.ws_root,
+                        ["diff", *common_diff_flags, "--", rel_path],
+                    )
+            diff_text = truncate_output(diff_out) if diff_out else ""
+
+        files.append(
+            {
+                "path": rel_path,
+                "status": status_code,
+                "diff": diff_text,
+            }
+        )
+
+    return {
+        "is_git_repo": True,
+        "branch": branch,
+        "files": files,
+    }
+
+
+def _verify_parent_inside_workspace(root: Path, target: Path) -> None:
+    """Verify no existing ancestor component between root and target is a symlink escaping root."""
+    rel = target.relative_to(root)
+    cur = root
+    for part in rel.parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink():
+            resolved = cur.resolve()
+            if not resolved.is_relative_to(root):
+                raise WorkspaceSecurityError(
+                    f"Symlink directory '{cur}' escapes workspace '{root}'"
+                )
+
+
+def preview_edit_file(
+    workspace_path: str | Path, path: str, old_text: str, new_text: str
+) -> ToolPreview:
+    root = Path(workspace_path).expanduser().resolve()
+    if not old_text:
+        raise ValueError("old_text must not be empty")
+
+    raw_bytes, rel = _read_bounded_workspace_file(
+        root, path, max_bytes=MAX_FILE_READ_BYTES * 4, reject_binary=True
+    )
+    original = raw_bytes.decode("utf-8")
+    if old_text not in original:
+        raise ValueError(f"Target text not found in {path}")
+
+    updated = original.replace(old_text, new_text, 1)
+    proposed_bytes = updated.encode("utf-8")
+    diff = _make_unified_diff(original, updated, f"a/{rel}", f"b/{rel}")
+    summary = f"Edit file: {rel}"
+    plan = FileMutationPlan(
+        workspace_root=str(root),
+        rel_path=rel,
+        expected_existed=True,
+        expected_sha256=_sha256_hex(raw_bytes),
+        proposed_bytes=proposed_bytes,
+        summary=summary,
+        diff_preview=diff,
+        operation="edit_file",
+    )
+    return ToolPreview(summary=summary, diff_preview=diff, mutation_plan=plan)
+
+
+def preview_write_file(
+    workspace_path: str | Path, path: str, content: str
+) -> ToolPreview:
+    root = Path(workspace_path).expanduser().resolve()
+    target = resolve_workspace_path(root, path)
+    _verify_parent_inside_workspace(root, target)
+    rel = target.relative_to(root).as_posix()
+    proposed_bytes = content.encode("utf-8")
+
+    if target.exists() or target.is_symlink():
+        if target.is_symlink():
+            raise WorkspaceSecurityError(f"Refusing to overwrite symlink: {path}")
+        if target.is_dir():
+            raise IsADirectoryError(f"Cannot overwrite directory: {path}")
+        raw_bytes, rel = _read_bounded_workspace_file(
+            root, path, max_bytes=MAX_FILE_READ_BYTES * 4, reject_binary=False
+        )
+        original = raw_bytes.decode("utf-8", errors="replace")
+        diff = _make_unified_diff(original, content, f"a/{rel}", f"b/{rel}")
+        summary = f"Overwrite file: {rel}"
+        expected_existed = True
+        expected_sha256: str | None = _sha256_hex(raw_bytes)
+    else:
+        diff = _make_unified_diff("", content, "/dev/null", f"b/{rel}")
+        summary = f"Create file: {rel}"
+        expected_existed = False
+        expected_sha256 = None
+
+    plan = FileMutationPlan(
+        workspace_root=str(root),
+        rel_path=rel,
+        expected_existed=expected_existed,
+        expected_sha256=expected_sha256,
+        proposed_bytes=proposed_bytes,
+        summary=summary,
+        diff_preview=diff,
+        operation="write_file",
+    )
+    return ToolPreview(summary=summary, diff_preview=diff, mutation_plan=plan)
+
+
+def _check_preimage(root: Path, plan: FileMutationPlan) -> Path:
+    target = resolve_workspace_path(root, plan.rel_path)
+    _verify_parent_inside_workspace(root, target)
+    if target.is_symlink():
+        raise WorkspaceSecurityError(f"Refusing to mutate symlink: {plan.rel_path}")
+    if plan.expected_existed:
+        if not target.exists():
+            raise FilePreimageMismatchError(
+                f"File '{plan.rel_path}' was removed after preview; aborting write."
+            )
+        if not target.is_file():
+            raise FilePreimageMismatchError(
+                f"Target '{plan.rel_path}' is no longer a regular file; aborting write."
+            )
+        current_bytes, _ = _read_bounded_workspace_file(
+            root, plan.rel_path, max_bytes=MAX_FILE_READ_BYTES * 4, reject_binary=False
+        )
+        if _sha256_hex(current_bytes) != plan.expected_sha256:
+            raise FilePreimageMismatchError(
+                f"File '{plan.rel_path}' changed on disk since preview; aborting write."
+            )
+    else:
+        if target.exists():
+            raise FilePreimageMismatchError(
+                f"File '{plan.rel_path}' was created on disk since preview; aborting write."
+            )
+    return target
+
+
+def commit_file_mutation(
+    plan: FileMutationPlan,
+    *,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> str:
+    """Verify preimage + cancellation and atomically replace target via same-dir temp file."""
+    root = Path(plan.workspace_root).expanduser().resolve()
+    lock = _get_workspace_commit_lock(str(root))
+    with lock:
+        if is_cancelled is not None and is_cancelled():
+            raise RuntimeError("File mutation cancelled before commit.")
+
+        target = _check_preimage(root, plan)
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        existing_mode: int | None = None
+        if plan.expected_existed and target.exists():
+            try:
+                existing_mode = stat.S_IMODE(os.stat(target).st_mode)
+            except OSError:
+                existing_mode = None
+
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{target.name}.",
+            suffix=".hg_tmp",
+            dir=str(target.parent),
+        )
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(plan.proposed_bytes)
+                f.flush()
+                os.fsync(f.fileno())
+            if existing_mode is not None:
+                try:
+                    os.chmod(tmp_path, existing_mode)
+                except OSError:
+                    pass
+
+            # Final verification immediately prior to atomic rename.
+            if is_cancelled is not None and is_cancelled():
+                raise RuntimeError("File mutation cancelled before atomic replace.")
+            _check_preimage(root, plan)
+            os.replace(tmp_path, target)
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    if plan.operation == "edit_file":
+        return f"Successfully edited {plan.rel_path}\n{plan.diff_preview}"
+    action = "Updated" if plan.expected_existed else "Created"
+    return f"{action} {plan.rel_path} ({len(plan.proposed_bytes)} bytes)"
+
+
+def edit_file(
+    workspace_path: str | Path, path: str, old_text: str, new_text: str
+) -> str:
+    preview = preview_edit_file(workspace_path, path, old_text, new_text)
+    assert preview.mutation_plan is not None
+    return commit_file_mutation(preview.mutation_plan)
+
+
+def write_file(workspace_path: str | Path, path: str, content: str) -> str:
+    preview = preview_write_file(workspace_path, path, content)
+    assert preview.mutation_plan is not None
+    return commit_file_mutation(preview.mutation_plan)
+
+
+def is_shell_sandbox_enabled() -> bool:
+    return (
+        sys.platform == "darwin"
+        and Path("/usr/bin/sandbox-exec").is_file()
+        and os.environ.get("HYPERGRAVITY_DISABLE_SANDBOX", "") != "1"
+    )
+
+
+def _build_sanitized_env() -> dict[str, str]:
+    sanitized: dict[str, str] = {}
+    for key, value in os.environ.items():
+        upper = key.upper()
+        if upper in _SENSITIVE_ENV_EXACT:
+            continue
+        if any(upper.startswith(prefix) for prefix in _SENSITIVE_ENV_PREFIXES):
+            continue
+        if any(upper.endswith(suffix) for suffix in _SENSITIVE_ENV_SUFFIXES):
+            continue
+        sanitized[key] = value
+    return sanitized
+
+
+def _build_macos_sandbox_profile(workspace_root: Path) -> str:
+    escaped = str(workspace_root).replace("\\", "\\\\").replace('"', '\\"')
+    return (
+        "(version 1)\n"
+        "(allow default)\n"
+        "(deny file-write*)\n"
+        "(allow file-write*\n"
+        f'    (subpath "{escaped}")\n'
+        '    (literal "/dev/null")\n'
+        '    (literal "/dev/tty")\n'
+        '    (literal "/dev/stdout")\n'
+        '    (literal "/dev/stderr")\n'
+        '    (subpath "/dev/fd"))\n'
+    )
+
+
+def preview_run_command(
+    workspace_path: str | Path, command: str, timeout_seconds: int = 90
+) -> ToolPreview:
+    resolve_workspace_path(workspace_path, ".")
+    if not command or not command.strip():
+        raise ValueError("command must not be empty")
+    short_cmd = command.strip().splitlines()[0]
+    if len(short_cmd) > 120:
+        short_cmd = short_cmd[:117] + "..."
+    sandboxed = is_shell_sandbox_enabled()
+    return ToolPreview(
+        summary=f"Run shell command: {short_cmd}",
+        diff_preview=None,
+        command=command,
+        sandboxed=sandboxed,
+    )
+
+
+def _pgid_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+async def _terminate_process_group(
+    pgid: int,
+    proc: asyncio.subprocess.Process,
+    *,
+    only_if_alive: bool = False,
+) -> None:
+    """Terminate the entire process group (SIGTERM -> grace wait -> SIGKILL), even if leader exited."""
+    if only_if_alive and not _pgid_alive(pgid) and proc.returncode is not None:
+        return
+
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+    for _ in range(5):
+        if not _pgid_alive(pgid):
+            break
+        await asyncio.sleep(0.05)
+
+    if _pgid_alive(pgid):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
+    if proc.returncode is None:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=1.0)
+        except (asyncio.TimeoutError, ProcessLookupError, OSError):
+            pass
+
+
+async def _emit_delta(cb: OutputDeltaCallback | None, text: str) -> None:
+    if cb is None or not text:
+        return
+    res = cb(text)
+    if inspect.isawaitable(res):
+        await res
+
+
+async def run_command_detailed(
+    workspace_path: str | Path,
+    command: str,
+    timeout_seconds: int = 90,
+    on_output_delta: OutputDeltaCallback | None = None,
+) -> CommandResult:
+    root = resolve_workspace_path(workspace_path, ".")
+    if not command or not command.strip():
+        raise ValueError("command must not be empty")
+
+    timeout = max(1, min(300, int(timeout_seconds)))
+    env = _build_sanitized_env()
+
+    if is_shell_sandbox_enabled():
+        profile = _build_macos_sandbox_profile(root)
+        exec_args = [
+            "/usr/bin/sandbox-exec",
+            "-p",
+            profile,
+            "/bin/zsh",
+            "-lc",
+            command,
+        ]
+    else:
+        exec_args = ["/bin/zsh", "-lc", command]
+
+    proc = await asyncio.create_subprocess_exec(
+        *exec_args,
+        cwd=str(root),
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    pgid = proc.pid
+
+    stdout_parts: list[str] = []
+    stderr_parts: list[str] = []
+    cap_state: dict[str, Any] = {"bytes": 0, "truncated": False}
+    truncation_marker = "\n... [output truncated at 64KB limit]\n"
+
+    async def _append_bounded(bucket: list[str], text: str) -> None:
+        if not text or cap_state["truncated"]:
+            return
+        encoded = text.encode("utf-8", errors="replace")
+        remaining = MAX_COMMAND_OUTPUT_BYTES - int(cap_state["bytes"])
+        if len(encoded) <= remaining:
+            cap_state["bytes"] = int(cap_state["bytes"]) + len(encoded)
+            bucket.append(text)
+            await _emit_delta(on_output_delta, text)
+        else:
+            kept = encoded[: max(0, remaining)].decode("utf-8", errors="ignore")
+            cap_state["bytes"] = MAX_COMMAND_OUTPUT_BYTES
+            cap_state["truncated"] = True
+            if kept:
+                bucket.append(kept)
+                await _emit_delta(on_output_delta, kept)
+            bucket.append(truncation_marker)
+            await _emit_delta(on_output_delta, truncation_marker)
+
+    async def _read_stream(
+        stream: asyncio.StreamReader | None, bucket: list[str]
+    ) -> None:
+        if stream is None:
+            return
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        while True:
+            chunk = await stream.read(4096)
+            if not chunk:
+                break
+            if cap_state["truncated"]:
+                continue
+            text = decoder.decode(chunk)
+            if text:
+                await _append_bounded(bucket, text)
+        if not cap_state["truncated"]:
+            tail = decoder.decode(b"", final=True)
+            if tail:
+                await _append_bounded(bucket, tail)
+
+    reader_task = asyncio.gather(
+        _read_stream(proc.stdout, stdout_parts),
+        _read_stream(proc.stderr, stderr_parts),
+        proc.wait(),
+    )
+
+    try:
+        await asyncio.wait_for(reader_task, timeout=timeout)
+    except asyncio.TimeoutError:
+        await _terminate_process_group(pgid, proc)
+        return CommandResult(
+            output=f"Command timed out after {timeout}s (exit_code=-1)",
+            exit_code=-1,
+            timed_out=True,
+            truncated=bool(cap_state["truncated"]),
+        )
+    except asyncio.CancelledError:
+        await _terminate_process_group(pgid, proc)
+        raise
+    finally:
+        # Always terminate any surviving descendants in the process group.
+        await _terminate_process_group(pgid, proc, only_if_alive=True)
+
+    exit_code = proc.returncode if proc.returncode is not None else 0
+    stdout = "".join(stdout_parts)
+    stderr = "".join(stderr_parts)
+    parts: list[str] = [f"exit_code: {exit_code}"]
+    if stdout:
+        parts.append(f"stdout:\n{stdout}")
+    if stderr:
+        parts.append(f"stderr:\n{stderr}")
+    return CommandResult(
+        output=truncate_output("\n".join(parts)),
+        exit_code=exit_code,
+        timed_out=False,
+        truncated=bool(cap_state["truncated"]),
+    )
+
+
+async def run_command(
+    workspace_path: str | Path,
+    command: str,
+    timeout_seconds: int = 90,
+    on_output_delta: OutputDeltaCallback | None = None,
+) -> str:
+    res = await run_command_detailed(
+        workspace_path,
+        command,
+        timeout_seconds=timeout_seconds,
+        on_output_delta=on_output_delta,
+    )
+    return res.output
+
+
+def build_tool_preview(
+    workspace_path: str | Path, tool_name: str, arguments: dict[str, Any]
+) -> ToolPreview:
+    validated = validate_tool_arguments(tool_name, arguments)
+    if tool_name == "edit_file":
+        return preview_edit_file(
+            workspace_path,
+            path=validated["path"],
+            old_text=validated["old_text"],
+            new_text=validated["new_text"],
+        )
+    if tool_name == "write_file":
+        return preview_write_file(
+            workspace_path,
+            path=validated["path"],
+            content=validated["content"],
+        )
+    if tool_name == "run_command":
+        return preview_run_command(
+            workspace_path,
+            command=validated["command"],
+            timeout_seconds=validated["timeout_seconds"],
+        )
+    return ToolPreview(summary=f"Run tool: {tool_name}")
+
+
+async def execute_tool_detailed(
+    workspace_path: str | Path,
+    tool_name: str,
+    arguments: dict[str, Any],
+    on_output_delta: OutputDeltaCallback | None = None,
+    *,
+    mutation_plan: FileMutationPlan | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> ToolExecutionResult:
+    validated = validate_tool_arguments(tool_name, arguments)
+    if tool_name == "list_dir":
+        out = await asyncio.to_thread(list_dir, workspace_path, validated["path"])
+        return ToolExecutionResult(output=out, is_error=False)
+    if tool_name == "find_files":
+        out = await asyncio.to_thread(
+            find_files, workspace_path, validated["pattern"], validated["path"]
+        )
+        return ToolExecutionResult(output=out, is_error=False)
+    if tool_name == "read_file":
+        out = await asyncio.to_thread(
+            read_file,
+            workspace_path,
+            validated["path"],
+            validated["start_line"],
+            validated["end_line"],
+        )
+        return ToolExecutionResult(output=out, is_error=False)
+    if tool_name == "search_files":
+        out = await search_files(
+            workspace_path, query=validated["query"], glob=validated["glob"]
+        )
+        return ToolExecutionResult(output=out, is_error=False)
+    if tool_name == "git_status":
+        out = await git_status(workspace_path)
+        return ToolExecutionResult(output=out, is_error=False)
+    if tool_name == "git_diff":
+        out = await git_diff(workspace_path, path=validated["path"])
+        return ToolExecutionResult(output=out, is_error=False)
+    if tool_name in ("edit_file", "write_file"):
+        if mutation_plan is not None:
+            out = await asyncio.to_thread(
+                commit_file_mutation, mutation_plan, is_cancelled=is_cancelled
+            )
+            return ToolExecutionResult(output=out, is_error=False)
+        if tool_name == "edit_file":
+            out = await asyncio.to_thread(
+                edit_file,
+                workspace_path,
+                validated["path"],
+                validated["old_text"],
+                validated["new_text"],
+            )
+            return ToolExecutionResult(output=out, is_error=False)
+        out = await asyncio.to_thread(
+            write_file,
+            workspace_path,
+            validated["path"],
+            validated["content"],
+        )
+        return ToolExecutionResult(output=out, is_error=False)
+    if tool_name == "run_command":
+        cmd_res = await run_command_detailed(
+            workspace_path,
+            command=validated["command"],
+            timeout_seconds=validated["timeout_seconds"],
+            on_output_delta=on_output_delta,
+        )
+        return ToolExecutionResult(output=cmd_res.output, is_error=cmd_res.is_error)
+    raise ValueError(f"Unknown tool: {tool_name}")
+
+
+async def execute_tool(
+    workspace_path: str | Path,
+    tool_name: str,
+    arguments: dict[str, Any],
+    on_output_delta: OutputDeltaCallback | None = None,
+) -> str:
+    res = await execute_tool_detailed(
+        workspace_path,
+        tool_name,
+        arguments,
+        on_output_delta=on_output_delta,
+    )
+    return res.output
