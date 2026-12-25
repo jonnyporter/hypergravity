@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
-from itertools import zip_longest
+from collections import Counter, defaultdict
 
 from .revisions import Changes
-from .types import Edit, Folded, Line
+from .types import Edit, Fact, Folded, Line
 
 
 _LOCKS = {
@@ -35,29 +34,182 @@ def mechanical(path: str, lines: tuple[str, ...]) -> str:
     return ""
 
 
-def _space(old: Line | None, new: Line | None) -> bool:
-    if not old or not new:
-        line = old or new
-        assert line
-        return not line.text.strip()
-    if old.path.endswith((".py", ".yml", ".yaml")):
-        if len(old.text) - len(old.text.lstrip()) != len(new.text) - len(new.text.lstrip()):
-            return False
-    return _TOKENS.findall(old.text) == _TOKENS.findall(new.text)
+_RESERVED = set("""
+    if elif else not and or in is as for while do try catch except return throw raise
+    async await true false null nil None True False self this super var let const def
+    break continue public private static class func function fn guard assert
+""".split())
+Tokens = tuple[str, ...]
 
 
-def fold(changes: Changes) -> tuple[list[Edit], list[Folded]]:
-    counts: Counter[tuple[str, str]] = Counter()
-    skip = {path: mechanical(path, lines) for path, lines in (changes.before | changes.after).items()}
-    edits = []
-    for removed, added in changes.hunks:
-        path = (removed or added)[0].path if removed or added else ""
-        if skip.get(path):
-            counts[path, skip[path]] += len(removed) + len(added)
+def _shape(tokens: Tokens) -> Tokens:
+    return tuple("_" if t.isidentifier() and t not in _RESERVED else t for t in tokens)
+
+
+def _renames(
+    old: list[Line], left: list[Tokens], right: list[Tokens], pairs: dict[int, int],
+) -> dict[tuple[str, str], str]:
+    # A name in Swift can be renamed differently from the same name in Python.
+    votes: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
+    for i, j in pairs.items():
+        if left[i] == right[j] or _shape(left[i]) != _shape(right[j]):
             continue
-        for old, new in zip_longest(removed, added):
-            if _space(old, new):
-                counts[path, "only white space"] += int(old is not None) + int(new is not None)
+        for a, b in set(zip(left[i], right[j])):
+            if a != b:
+                votes[old[i].path.rsplit(".", 1)[-1], a][b] += 1
+    renames = {}
+    for key, counts in votes.items():
+        replacement, n = counts.most_common(1)[0]
+        # Require evidence on three lines and twice as many votes as alternatives.
+        if n >= 3 and n * 3 >= counts.total() * 2:
+            renames[key] = replacement
+    return renames
+
+
+def _pairs(
+    old: list[Line], new: list[Line], left: list[Tokens], right: list[Tokens], hints: dict[int, int],
+) -> dict[int, int]:
+    """Anchor matching runs anywhere, then pair the edits between them."""
+    matches: dict[int, int] = {}
+    taken: set[int] = set()
+    index: dict[Tokens, list[int]] = defaultdict(list)
+    for j, key in enumerate(right):
+        if key:
+            index[key].append(j)
+
+    def free(i: int, j: int) -> bool:
+        return 0 <= i < len(old) and 0 <= j < len(new) and i not in matches and j not in taken
+
+    def adjacent(i: int, j: int, di: int, dj: int) -> bool:
+        return (old[i].path == old[di].path and new[j].path == new[dj].path
+                and old[di].number - old[i].number == new[dj].number - new[j].number)
+
+    def anchor(i: int, j: int) -> None:
+        matches[i] = j
+        taken.add(j)
+        for step in (-1, 1):
+            a, b = i + step, j + step
+            while free(a, b) and left[a] == right[b] and adjacent(i, j, a, b):
+                matches[a] = b
+                taken.add(b)
+                a += step
+                b += step
+
+    # Distinctive lines before common ones such as closing braces.
+    frequency = Counter(left)
+    for i, key in enumerate(left):
+        js = index.get(key)
+        if js and len(js) == frequency[key] == 1 and free(i, js[0]):
+            anchor(i, js[0])
+    for i, key in enumerate(left):
+        if i in matches:
+            continue
+        j = hints.get(i)
+        if j is not None and j not in taken and key == right[j]:
+            anchor(i, j)
+        elif js := index.get(key):
+            while js and js[-1] in taken:
+                js.pop()
+            if js and len(key) > 1:
+                anchor(i, js.pop())
+
+    # In a moved block with every identifier changed, anchor on punctuation,
+    # keywords and literals shared by the two versions.
+    shapes: dict[Tokens, list[int]] = defaultdict(list)
+    for j, key in enumerate(right):
+        if j not in taken and len(key) > 1:
+            shapes[_shape(key)].append(j)
+    for i, key in enumerate(left):
+        if i in matches or i in hints or len(key) < 2:
+            continue
+        js = shapes.get(_shape(key))
+        if js and len(js) == 1 and js[0] not in taken:
+            anchor(i, js[0])
+
+    # Preserve the new location for edits inside a move. Stop at another
+    # anchor so an insertion or deletion does not shift the following lines.
+    for i, j in list(matches.items()):
+        for step in (-1, 1):
+            a, b = i + step, j + step
+            while free(a, b) and adjacent(i, j, a, b):
+                matches[a] = b
+                taken.add(b)
+                a += step
+                b += step
+    for i, j in hints.items():
+        if free(i, j):
+            matches[i] = j
+            taken.add(j)
+    return matches
+
+
+def fold(changes: Changes) -> tuple[list[Edit], list[Folded], dict[Line, list[Fact]]]:
+    counts: Counter[tuple[str, str, str]] = Counter()
+    skip = {path: mechanical(path, lines) for path, lines in (changes.before | changes.after).items()}
+    old: list[Line] = []
+    new: list[Line] = []
+    hints = {}
+    for removed, added in changes.hunks:
+        if not (removed or added):
+            continue
+        path = (removed or added)[0].path
+        if skip[path]:
+            counts[path, skip[path], ""] += len(removed) + len(added)
+            continue
+        for offset in range(min(len(removed), len(added))):
+            hints[len(old) + offset] = len(new) + offset
+        old.extend(removed)
+        new.extend(added)
+
+    left = [tuple(_TOKENS.findall(line.text)) for line in old]
+    right = [tuple(_TOKENS.findall(line.text)) for line in new]
+    pairs = _pairs(old, new, left, right, hints) if old and new else {}
+    names = _renames(old, left, right, pairs)
+    taken = set(pairs.values())
+    edits: list[Edit] = []
+    findings: dict[Line, list[Fact]] = {}
+    for i, a in enumerate(old):
+        j = pairs.get(i)
+        if j is None:
+            if not left[i]:
+                counts[a.path, "only white space", ""] += 1
             else:
-                edits.append(Edit(old, new))
-    return edits, [Folded(path, size, why) for (path, why), size in counts.items()]
+                edits.append(Edit(a, None))
+            continue
+        b = new[j]
+        moved = hints.get(i) != j
+        key = left[i]
+        if key != right[j] and names:
+            suffix = a.path.rsplit(".", 1)[-1]
+            key = tuple(names.get((suffix, t), t) for t in key)
+        if key == right[j]:
+            why, detail = "only white space", ""
+            if key != left[i]:
+                why = "renamed the same way"
+                detail = ", ".join(dict.fromkeys(f"{x} to {y}" for x, y in zip(left[i], key) if x != y))
+            elif moved:
+                why = "moved"
+            elif left[i] and a.path.endswith((".py", ".yml", ".yaml")) and (
+                len(a.text) - len(a.text.lstrip()) != len(b.text) - len(b.text.lstrip())
+            ):
+                findings[b] = [Fact("Indentation can change the enclosing block", 60)]
+                edits.append(Edit(a, b))
+                continue
+            counts[a.path, why, detail] += 1
+            counts[b.path, why, detail] += 1
+            continue
+        edits.append(Edit(a, b))
+        if key != left[i] and len(key) == len(right[j]):
+            for source, expected, actual in zip(left[i], key, right[j]):
+                if source != expected and actual != expected:
+                    findings[b] = [Fact(f"Other uses rename {source} to {expected} here", 80)]
+                    break
+        elif moved:
+            findings[b] = [Fact("Line changed inside moved code", 15)]
+    for j, b in enumerate(new):
+        if j not in taken:
+            if right[j]:
+                edits.append(Edit(None, b))
+            else:
+                counts[b.path, "only white space", ""] += 1
+    return edits, [Folded(p, n, why, detail) for (p, why, detail), n in counts.items()], findings

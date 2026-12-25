@@ -7,7 +7,10 @@ from pathlib import Path
 from time import perf_counter
 
 import pytest
+from support.reading_corpus import test_hidden_mistakes  # noqa: F401
+from support.reading_risks import test_covered_branch, test_reading_risks, test_reading_risks_without_a_hazard
 
+from support.reading_touches import test_semantic_touches  # noqa: F401
 from hypergravity_server.reading import Reading, read_first
 
 
@@ -29,27 +32,41 @@ class Compare:
     def __init__(self, folder: Path):
         self.folder = folder
         self.elapsed = 0.0
+        self.trees: dict[bytes, str] = {}
         subprocess.run(["git", "init", "-q", str(folder)], check=True)
+
+    def prepare(self, pairs: list[tuple[dict[str, str], dict[str, str]]]) -> None:
+        data = bytearray()
+        for pair in pairs:
+            for files in pair:
+                snapshot = _snapshot("tree", files)
+                if snapshot not in self.trees:
+                    name = f"tree{len(self.trees)}"
+                    self.trees[snapshot] = name
+                    data.extend(_snapshot(name, files))
+        if data:
+            subprocess.run(
+                ["git", "fast-import", "--quiet"], cwd=self.folder, check=True, input=data,
+            )
 
     def __call__(
         self, before: dict[str, str], after: dict[str, str],
         covered: dict[str, set[int]] | None = None, most: int = 40,
     ) -> Reading:
-        subprocess.run(
-            ["git", "fast-import", "--quiet", "--force"], cwd=self.folder, check=True,
-            input=_snapshot("before", before) + _snapshot("after", after),
-        )
+        self.prepare([(before, after)])
+        base, head = (self.trees[_snapshot("tree", files)] for files in (before, after))
         start = perf_counter()
-        result = read_first(self.folder, "before", "after", covered, most)
+        result = read_first(self.folder, base, head, covered, most)
         self.elapsed = perf_counter() - start
         return result
 
 
-@pytest.fixture
-def compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Compare:
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    return Compare(tmp_path)
+@pytest.fixture(scope="module")
+def compare(tmp_path_factory: pytest.TempPathFactory):
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+        env.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        yield Compare(tmp_path_factory.mktemp("reading"))
 
 
 def test_unchanged(compare: Compare) -> None:
@@ -92,3 +109,55 @@ def test_whitespace_in_a_string(compare: Compare) -> None:
     read = compare({"a.py": 'a="a b"\nb=c+d'}, {"a.py": 'a="ab"\nb = c + d'})
     assert [p.first for p in read.places] == [1]
     assert read.folded[0].lines == 2
+
+
+def test_moved_to_two_files(compare: Compare) -> None:
+    lines = [f"record.store({i}, item)" for i in range(30)]
+    moved = ["    " + line.replace("item", "value") for line in lines]
+    moved[4] = "    record.store(5, value)"
+    moved[23] = "    record.store(23, typo)"
+    read = compare({"old.ts": "\n".join(lines)}, {
+        "left.ts": "\n".join(moved[:15]),
+        "right.ts": "\n".join(moved[15:]),
+    })
+    assert read.total == 60
+    assert sum(f.lines for f in read.folded) == 56
+    assert {(p.path, p.first) for p in read.places} == {("left.ts", 5), ("right.ts", 9)}
+    assert read.places[0].first == 9
+    assert any(f.weight == 80 and "item to value" in f.reason for f in read.places[0].facts)
+
+
+def test_single_exception(compare: Compare) -> None:
+    lines = [f"store({i}, current)" for i in range(61)]
+    renamed = [line.replace("current", "selected") for line in lines]
+    renamed[58] = "store(58, selectd)"
+    read = compare({"a.js": "\n".join(lines)}, {"a.js": "\n".join(renamed)})
+    assert [(f.why, f.lines, f.detail) for f in read.folded] == [
+        ("renamed the same way", 120, "current to selected")
+    ]
+    assert [(p.path, p.first) for p in read.places] == [("a.js", 59)]
+
+
+def test_repeated_lock_in_move(compare: Compare) -> None:
+    old = "start()\nmutex.lock()\na()\nmutex.unlock()\nb()\nmutex.lock()\nc()\nmutex.unlock()"
+    change = compare({"a.swift": old}, {"b.swift": old.replace("mutex.lock()\n", "", 1)})
+    assert [(p.path, p.first, p.side) for p in change.places] == [("a.swift", 2, "base")]
+    assert "lock" in change.places[0].reason
+
+
+def test_indentation_and_literals(compare: Compare) -> None:
+    before = "if run:\n    a()\n    b()\n"
+    read = compare({"a.py": before}, {"a.py": before.replace("    b", "b")})
+    assert [(p.first, p.reason) for p in read.places] == [(3, "Indentation can change the enclosing block")]
+    assert any(f.weight == 60 for f in read.places[0].facts)
+
+
+def test_effect_weights(compare: Compare) -> None:
+    read = compare({"s.js": "x = 1"}, {
+        "a.txt": "hi", "s.js": "x = 2", "AGENTS.md": "run the checks",
+        "net.py": 'fetch("https://example.org")', "access.py": "login()",
+    })
+    assert [(p.path, p.weight) for p in read.places] == [
+        ("access.py", 36), ("net.py", 26), ("s.js", 15), ("AGENTS.md", 11), ("a.txt", 1),
+    ]
+    assert all(p.weight == sum(f.weight for f in p.facts) for p in read.places)
