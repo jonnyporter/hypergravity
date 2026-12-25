@@ -34,7 +34,9 @@ final class PairingModel: ObservableObject {
         guard !isLooking else { return }
         phase = .ready
         macName = config?.macName ?? ""
-        address = config?.normalizedLANURL ?? ""
+        // Plain http is what it assumes anyway.
+        let known = config?.normalizedLANURL ?? ""
+        address = known.hasPrefix("http://") ? String(known.dropFirst(7)) : known
         key = config?.token ?? ""
         relay = config?.normalizedWormholeURL ?? ""
         room = config?.wormholeRoomID ?? ""
