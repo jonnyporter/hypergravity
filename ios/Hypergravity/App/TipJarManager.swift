@@ -20,22 +20,22 @@ final class TipJarManager: ObservableObject {
     static let tiers: [TipTierDescriptor] = [
         TipTierDescriptor(
             id: "net.oovra.hypergravity.tip.1",
-            title: "Photon Tip",
+            title: "Small tip",
             fallbackPrice: "$1.00"
         ),
         TipTierDescriptor(
             id: "net.oovra.hypergravity.tip.3",
-            title: "Orbital Coffee",
+            title: "Medium tip",
             fallbackPrice: "$3.00"
         ),
         TipTierDescriptor(
             id: "net.oovra.hypergravity.tip.5",
-            title: "Accretion Boost",
+            title: "Large tip",
             fallbackPrice: "$5.00"
         ),
         TipTierDescriptor(
             id: "net.oovra.hypergravity.tip.10",
-            title: "Supermassive Supporter",
+            title: "Generous tip",
             fallbackPrice: "$10.00"
         )
     ]
@@ -193,17 +193,17 @@ final class TipJarManager: ObservableObject {
                 case let .verified(transaction):
                     await handleVerifiedTransaction(transaction, celebrate: true)
                 case let .unverified(_, verificationError):
-                    errorMessage = "The App Store could not confirm the tip. \(verificationError.localizedDescription)"
+                    errorMessage = "The App Store couldn’t verify the tip. \(verificationError.localizedDescription)"
                 }
             case .pending:
-                statusMessage = "The tip waits for approval. Thank you."
+                statusMessage = "Waiting for approval. Thank you."
             case .userCancelled:
                 break
             @unknown default:
                 break
             }
         } catch {
-            errorMessage = "The tip did not go through. \(error.localizedDescription)"
+            errorMessage = "Couldn’t complete the tip. \(error.localizedDescription)"
         }
     }
 
@@ -246,7 +246,7 @@ final class TipJarManager: ObservableObject {
 
         // Persist durably BEFORE finishing the StoreKit transaction so crashes never lose supporter status.
         guard Self.persistRecord(record) else {
-            errorMessage = "This phone could not note your tip. Try again in a moment."
+            errorMessage = "Couldn’t save your tip on this device. Try again in a moment."
             return
         }
 

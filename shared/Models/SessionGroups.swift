@@ -139,7 +139,7 @@ struct SessionLine: Equatable, Sendable {
             // As it was before there were reasons.
             reason = "\(session.workspaceName), \(ending.short)"
         } else {
-            reason = "\(session.workspaceName), not started yet"
+            reason = "\(session.workspaceName), not started"
         }
     }
 

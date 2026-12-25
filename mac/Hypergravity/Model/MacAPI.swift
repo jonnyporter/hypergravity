@@ -44,9 +44,9 @@ struct SeenPhone: Codable, Equatable, Sendable {
 
     var place: String {
         switch route {
-        case "tailscale": return "Through Tailscale"
-        case "relay": return "Through the relay"
-        default: return "On the same network"
+        case "tailscale": return "Via Tailscale"
+        case "relay": return "Via relay"
+        default: return "Same network"
         }
     }
 }

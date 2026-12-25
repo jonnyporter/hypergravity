@@ -22,7 +22,7 @@ struct RunEnding: Equatable, Sendable {
     var offersToGoOn: Bool { kind != .done }
 
     /// What is sent when someone asks it to go on.
-    static let goOn = "Go on with what is still open."
+    static let goOn = "Continue with the remaining work."
 
     /// - Parameters:
     ///   - run: what the Mac wrote down. Helpers before it did that say nothing, so the
@@ -30,7 +30,7 @@ struct RunEnding: Equatable, Sendable {
     ///   - messages: the conversation, where it is at hand.
     init(run: LastRun?, steps: [PlanStep], messages: [ChatMessage]? = nil, updatedAt: String? = nil) {
         let open = steps.filter { $0.status == .inProgress || $0.status == .pending }.count
-        let left = open == 0 ? nil : "\(open) of \(steps.count) \(steps.count == 1 ? "step" : "steps") still open"
+        let left = open == 0 ? nil : "\(open) of \(steps.count) \(steps.count == 1 ? "step" : "steps") remaining"
         let outcome = run?.outcome ?? Self.guess(from: messages)
         endedAt = (run?.endedAt ?? updatedAt).flatMap(TimestampFormatter.parse)
         if let start = run?.startedAt.flatMap(TimestampFormatter.parse), let end = run?.endedAt.flatMap(TimestampFormatter.parse), end > start {
@@ -47,34 +47,34 @@ struct RunEnding: Equatable, Sendable {
                 short = steps.isEmpty ? "done" : "plan done"
             } else {
                 kind = .unfinished
-                title = ended("It stopped")
+                title = ended("Stopped")
                 short = ended("stopped")
             }
         case .empty:
             kind = .unfinished
-            title = ended("It stopped without an answer")
+            title = ended("Stopped without an answer")
             short = ended("stopped without an answer")
         case .cutOff:
             kind = .unfinished
-            title = "Its answer got too long and was cut off"
+            title = "Answer cut off, too long"
             short = "answer cut off"
         case .stopped:
             kind = .unfinished
-            title = ended("You stopped it")
-            short = ended("you stopped it")
+            title = ended("Stopped by you")
+            short = ended("stopped by you")
         case .turnLimit:
             kind = .unfinished
-            title = ended("It reached its limit of \(run?.detail ?? "25") turns")
-            short = ended("reached its limit")
+            title = ended("Reached limit of \(run?.detail ?? "25") turns")
+            short = ended("reached turn limit")
         case .interrupted:
             kind = .unfinished
-            title = ended("It was cut off when Hypergravity closed on the Mac")
+            title = ended("Cut off when Hypergravity closed on your Mac")
             short = ended("cut off")
         case .error:
             kind = .failed
-            title = "Something went wrong"
+            title = "Stopped with an error"
             detail = run?.detail
-            short = "something went wrong"
+            short = "failed"
         }
     }
 
@@ -114,7 +114,7 @@ extension AgentState {
     var workWords: String {
         switch self {
         case .idle, .waitingApproval, .waitingAnswer, .runningTool: return "Working"
-        case .loadingModel: return "Loading the model"
+        case .loadingModel: return "Loading model"
         case .thinking: return "Thinking"
         case .streaming: return "Writing"
         }

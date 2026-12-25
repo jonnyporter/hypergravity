@@ -75,7 +75,7 @@ struct AgentSetup: View {
             Button(Copy.Agents.get) { openURL(page) }.mainButton(isFilled: isFilled, size: .small)
         case nil:
             if !agent.looksByItself, agent.state != .checking {
-                Button(isBusy ? "Looking" : "Look again") {
+                Button(isBusy ? "Checking" : "Check again") {
                     act {
                         await lookAgain()
                         return nil

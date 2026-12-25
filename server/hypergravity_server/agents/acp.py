@@ -133,7 +133,7 @@ class AcpAgent:
             raise
         reason = str((answer or {}).get("stopReason") or "end_turn")
         if reason == "refusal":
-            return Ending("error", f"{self._name} did not want to go on with this.")
+            return Ending("error", f"{self._name} refused this request.")
         if outcome := _ENDINGS.get(reason):
             return Ending(outcome)  # type: ignore[arg-type]
         return Ending("completed" if self._turn.has_spoken else "empty")

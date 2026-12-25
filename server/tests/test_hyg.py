@@ -321,7 +321,7 @@ def test_ctrl_c_ends_the_work(home: Home) -> None:
     there = home.terminal(home.folder("stop"), "[run sleep 30]", "--mode", "auto")
     there.sees("Running sleep 30")
     there.type("\x03")
-    there.sees("You stopped it")
+    there.sees("Stopped by you")
     assert there.ends() == 130
     assert not home.last()["is_active"]
 
@@ -387,7 +387,7 @@ def test_puts_the_files_back(home: Home) -> None:
     there.sees("new.txt  goes away")
     there.sees("n no")
     there.press("y")
-    there.sees("The files are back")
+    there.sees("Files restored")
     assert there.ends() == 0
     assert not (folder / "new.txt").exists()
     assert home.hyg(folder, "back", "--undo").returncode == 0
@@ -433,7 +433,7 @@ def test_lists_and_state(home: Home) -> None:
     assert "name me" in listed and f"listed, {texts.ANSWERED_UNREAD}" in listed and listed.startswith(texts.STATES["ready"])
     assert json.loads(home.hyg(folder, "ls", "--here", "--json").stdout)[0]["title"] == "name me"
     state = home.hyg(folder, "status").stdout
-    assert "Muse Glimmer 1.5 30B is loaded" in state
+    assert "Muse Glimmer 1.5 30B loaded" in state
     assert "GB are free." in state
     models = home.hyg(folder, "models").stdout
     assert models.startswith("● Muse Glimmer 1.5 30B")
@@ -448,8 +448,8 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
         (programs / f"signed-out-{name}").touch()
     listed = home.hyg(here, "agents").stdout
     assert f"Claude Code  is not signed in. Run `{programs}/claude auth login` in Terminal" in listed
-    assert "Codex  is not signed in. To do that: hyg agents sign-in codex\n" in listed
-    assert "Antigravity  is not installed on this Mac. To get it: curl " in listed
+    assert "Codex  isn’t signed in. Run hyg agents sign-in codex.\n" in listed
+    assert "Antigravity  is not installed on this Mac. Install: curl " in listed
     refused = home.hyg(here, "-a", "codex", "hello")
     assert refused.returncode == 1 and "hyg agents sign-in codex" in refused.stderr
 
@@ -474,7 +474,7 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
         (programs / "person").write_text("signs in")
         terminal.sees("Codex  ready")
         assert terminal.ends() == 0
-    assert "Codex  ready, Plus plan, 84 percent of week used" in home.hyg(here, "agents").stdout
+    assert "Codex  ready, Plus plan, 84% of week used" in home.hyg(here, "agents").stdout
     assert (programs / "notes.jsonl").read_text().count('"page"') == 2, "with a code no page opens here"
     # Claude Code has no button, here neither.
     assert "in Terminal" in home.hyg(here, "agents", "sign-in", "claude").stderr
@@ -559,7 +559,7 @@ def test_the_code_for_a_phone_stays_in_the_terminal(home: Home) -> None:
 def test_a_failure_says_why(home: Home) -> None:
     done = home.hyg(home.folder("failure"), "[fail]")
     assert done.returncode == 1
-    assert "Something went wrong" in done.stderr
+    assert "Stopped with an error" in done.stderr
 
 
 def test_another_program_on_the_port_does_not_get_the_key(home: Home, tmp_path: Path) -> None:

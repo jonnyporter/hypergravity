@@ -75,7 +75,7 @@ struct MacView: View {
     private func loadingWords(_ loading: ModelLoading) -> some View {
         VStack(spacing: 6) {
             Text("Loading \(app.modelName(loading.modelID))").type(.macTitle).foregroundStyle(HG.ink)
-            Text(loading.progress > 0 ? "\(Int((loading.progress * 100).rounded())) percent" : "Making room first")
+            Text(loading.progress > 0 ? "\(Int((loading.progress * 100).rounded()))%" : "Preparing")
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
             Button("Cancel") { Task { await app.cancelLoading() } }
@@ -106,7 +106,7 @@ struct MacView: View {
                 ModelRow(model: model, context: context, canLoadAgain: isOtherAmount)
             }
             if !app.models.isEmpty, found.isEmpty {
-                Text("No model has this name.").type(.macRow).foregroundStyle(HG.muted).padding(.vertical, 12)
+                Text("No matching models.").type(.macRow).foregroundStyle(HG.muted).padding(.vertical, 12)
             }
         }
     }
@@ -119,7 +119,7 @@ private struct ModelRow: View {
     let canLoadAgain: Bool
 
     private var loadedNote: String {
-        app.memory?.isModelMostlyOnDisk == true ? "Loaded, mostly on the disk now" : "Loaded"
+        app.memory?.isModelMostlyOnDisk == true ? "Loaded, mostly moved to disk" : "Loaded"
     }
 
     var body: some View {
@@ -129,7 +129,7 @@ private struct ModelRow: View {
             if app.loading == nil {
                 if model.loaded {
                     if canLoadAgain {
-                        Button("Load with \(ContextLengthOption.nearest(to: context).label)") {
+                        Button("Reload with \(ContextLengthOption.nearest(to: context).label)") {
                             Task { await app.load(model.id, contextLength: context) }
                         }
                         .buttonStyle(.macQuiet(HG.accentText))

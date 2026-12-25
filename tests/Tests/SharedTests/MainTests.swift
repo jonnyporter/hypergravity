@@ -21,7 +21,7 @@ struct MainTests {
         func words(open: Int) throws -> MainWords {
             MainWords(try Made.work("working", "landing", "", [
                 "changes": ["files": 2, "open_files": open], "main": ["state": "open", "branch": "main"],
-                "landing": ["step": "compare", "line": "Compares it with main", "place": 1],
+                "landing": ["step": "compare", "line": "Comparing with main", "place": 1],
             ]))
         }
         #expect(marks(try words(open: 2))[.commit] == .working)
@@ -49,7 +49,7 @@ struct MainTests {
 
     @Test func whyItStoppedStandsOnce() {
         let words = MainWords(Made.work("not_landed"))
-        #expect(words.notes == ["Open changes in router.ts.", Copy.Main.unchangedNote("main")])
+        #expect(words.notes == ["Uncommitted changes in router.ts.", Copy.Main.unchangedNote("main")])
         #expect(MainWords.reason("Git said: no", after: Copy.Main.open("main")) == "Git said: no")
         #expect(MainWords.reason("\(Copy.Main.open("main")): a rule of `main` forbids it…", after: Copy.Main.open("main")) == "A rule of `main` forbids it…")
     }

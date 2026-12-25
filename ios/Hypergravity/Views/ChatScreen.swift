@@ -194,7 +194,7 @@ private struct Conversation: View {
                     .buttonStyle(.row)
                     .padding(.trailing, Space.side)
                     .padding(.bottom, 12)
-                    .accessibilityLabel("Go to the end")
+                    .accessibilityLabel("Go to end")
                 }
             }
             .onChange(of: chat.items.count, initial: true) { _, count in window.changed(count: count, isAtEnd: end.isAtEnd) }
@@ -219,11 +219,11 @@ private struct Conversation: View {
             } else {
                 SentMessage(
                     message: message,
-                    note: message.role == .steer ? "Sent while it worked, \(TimestampFormatter.short(message.createdAt))" : nil
+                    note: message.role == .steer ? "Sent while working, \(TimestampFormatter.short(message.createdAt))" : nil
                 )
                 .contextMenu {
                     Button("Copy") { UIPasteboard.general.string = message.content }
-                    Button("Put the files back to before this") { restoring = message }
+                    Button("Restore files to before this") { restoring = message }
                 }
             }
         case let .activity(activity):
@@ -245,7 +245,7 @@ private struct Conversation: View {
             QueuedMessage(
                 text: queued.content,
                 pictureCount: queued.imageDataURLs.count,
-                place: index == 0 ? "Next in line" : "Number \(index + 1) in line",
+                place: index == 0 ? "Next in queue" : "Number \(index + 1) in queue",
                 isBusy: chat.socket.cancellingSteerIDs.contains(queued.id),
                 onSendNow: { chat.sendNow(queued) },
                 onRemove: { Task { await chat.socket.cancelSteer(steerID: queued.id) } }
@@ -262,7 +262,7 @@ private struct Opening: View {
     var body: some View {
         VStack(spacing: 18) {
             if isInReach { OrbitRing(size: 44, dotSize: 12, lineWidth: 2) } else { QuietHole(size: 84) }
-            Text(isInReach ? "Opening the session" : "The session opens once your Mac answers")
+            Text(isInReach ? "Opening session" : "Waiting for your Mac to respond")
                 .type(.small)
                 .foregroundStyle(HG.muted)
                 .multilineTextAlignment(.center)
@@ -289,7 +289,7 @@ private struct BlankConversation: View {
                         state: .idle, size: size, framing: .open, touch: .turnAndRipple,
                         isCovered: navigator.path.last != .chat(chat)
                     )
-                    Text("What should it do?")
+                    Text("What’s the task?")
                         .type(.title)
                         .foregroundStyle(HG.ink)
                         .padding(.top, 14)
@@ -302,7 +302,7 @@ private struct BlankConversation: View {
                         .padding(.top, 8)
                         .padding(.bottom, 20)
                     VStack(spacing: 0) {
-                        ForEach(["Look around in this project", "Review the latest changes", "Find bugs and weak spots"], id: \.self) { words in
+                        ForEach(["Explore this project", "Review the latest changes", "Find bugs and issues"], id: \.self) { words in
                             Button { chat.start(with: words) } label: {
                                 LinkRowLabel(title: words, minHeight: 48)
                             }
@@ -340,7 +340,7 @@ struct ReachSheet: View {
                 asksForAuto = false
             }
         } else {
-            BottomSheet(title: "How far it may go alone") {
+            BottomSheet(title: "Mode and access") {
                 let session = chat.session
                 ReachPicker(mode: session.agentMode, asksForFiles: !session.autoApprove) { mode in
                     guard mode != session.agentMode else { return }
@@ -388,7 +388,7 @@ struct FreelyChoices: View {
             .padding(.vertical, 8)
             .frame(minHeight: 62)
             .overlay(alignment: .top) { Rule() }
-            SectionLabel("Where shell commands may write")
+            SectionLabel("Where commands can write")
                 .padding(.top, 18)
                 .padding(.bottom, 8)
                 .overlay(alignment: .top) { Rule() }

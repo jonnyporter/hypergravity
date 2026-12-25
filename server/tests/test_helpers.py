@@ -240,7 +240,7 @@ async def test_it_is_fetched_for_a_model_that_is_here(site: Site, desk: Desk, tm
         await here.get_helper(two)
     site.go_on.clear()
     download = await here.get_helper(one)
-    assert download.title == "Helper for One" and download.row()["helper_of"] == "one"
+    assert download.title == "Helper model for One" and download.row()["helper_of"] == "one"
     await here.downloads.cancel(download)
     assert not list(tmp_path.glob("settings/**/help")) and (lm(tmp_path) / "maker/one/one.gguf").exists()
     site.go_on.set()

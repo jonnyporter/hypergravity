@@ -301,7 +301,7 @@ async def test_brings_the_work_back(repo: Path) -> None:
     with pytest.raises(GitProblem, match="has everything"):
         await git_work.bring_back(copy, str(repo))
     (Path(copy) / "a.txt").write_text("from the copy\n")
-    with pytest.raises(GitProblem, match="Commit the changes"):
+    with pytest.raises(GitProblem, match="Commit changes"):
         await git_work.bring_back(copy, str(repo))
     await git_work.commit(copy, "In the copy")
     state = await git_work.state_of(copy, copy_of=str(repo))
@@ -672,6 +672,6 @@ async def test_keeps_a_copy_with_commits_whatever_the_branches_are_called(repo: 
     assert await git_work.why_keep_copy(copy) is None
     (Path(copy) / "c.txt").write_text("c\n")
     await git_work.commit(copy, "In the copy")
-    assert await git_work.why_keep_copy(copy) == "it has commits that are nowhere else"
+    assert await git_work.why_keep_copy(copy) == "it has commits that aren’t anywhere else"
     await git_work.bring_back(copy, str(repo))
     assert await git_work.remove_copy(copy)

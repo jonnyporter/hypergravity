@@ -47,8 +47,8 @@ final class LoginItem {
             // Refused, and yet macOS may only wait for a yes.
             if keeper.read() != .needsApproval {
                 problem = on
-                    ? "macOS did not take it. You can add Hypergravity in System Settings under Login Items."
-                    : "macOS did not take it. You can remove Hypergravity in System Settings under Login Items."
+                    ? "Couldn’t update Login Items. Add Hypergravity in System Settings under Login Items."
+                    : "Couldn’t update Login Items. Remove Hypergravity in System Settings under Login Items."
             }
         }
         state = keeper.read()

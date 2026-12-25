@@ -33,7 +33,7 @@ struct RunEndingTests {
 
         let open = RunEnding(run: run, steps: makeSteps(.done, .inProgress, .pending))
         #expect(open.kind == .unfinished)
-        #expect(open.title == "It stopped, 2 of 3 steps still open")
+        #expect(open.title == "Stopped, 2 of 3 steps remaining")
         #expect(open.offersToGoOn)
     }
 
@@ -54,7 +54,7 @@ struct RunEndingTests {
         let steps = makeSteps(.inProgress, .pending, .pending)
         #expect(RunEnding(run: nil, steps: [], messages: [makeMessage(.user, "Go"), makeMessage(.assistant, "Done.")]).kind == .done)
         #expect(RunEnding(run: nil, steps: steps, messages: [makeMessage(.user, "Go"), makeMessage(.assistant, " ")]).title
-            == "It stopped without an answer, 3 of 3 steps still open")
+            == "Stopped without an answer, 3 of 3 steps remaining")
         #expect(RunEnding(run: nil, steps: [], messages: [makeMessage(.user, "Go")]).kind == .unfinished)
     }
 
@@ -76,7 +76,7 @@ struct RunStateTests {
             Issue.record("Expected an ending")
             return
         }
-        #expect(ending.short == "you stopped it")
+        #expect(ending.short == "stopped by you")
     }
 
     @Test func anOpenSessionThatStandsStillNeverLooksBusy() {
@@ -148,14 +148,14 @@ struct MemoryShareTests {
         #expect(share.model == 2)
         #expect(share.modelOnDisk == 17)
         #expect(share.isModelMostlyOnDisk)
-        #expect(MemoryWords.note(status: measured, share: share)?.hasPrefix("The model is loaded, but 17 of its 19 GB") == true)
+        #expect(MemoryWords.note(status: measured, share: share)?.hasPrefix("The model is loaded, but macOS moved 17 of its 19 GB") == true)
     }
 
     @Test func aMeasureFarBelowTheFileIsNotTrusted() throws {
         let share = try #require(MemoryShare(status: try status(#","model_memory_gb":2,"model_moved_out_gb":0"#), models: [model(gigabytes: 16)]))
         #expect(share.model == 16)
         #expect(!share.isModelMostlyOnDisk)
-        #expect(MemoryWords.note(status: try status(), share: share) == "Memory is short. 25 GB of it is on the disk.")
+        #expect(MemoryWords.note(status: try status(), share: share) == "Low memory. macOS moved 25 GB to disk.")
     }
 
     @Test func thePartsAddUp() throws {
