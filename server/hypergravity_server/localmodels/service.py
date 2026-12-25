@@ -183,6 +183,7 @@ class LocalModels(LMStudioClient):
         super().__init__(base_url=base_url)
         self.library = library
         self.engines = engines
+        self._closed = False
         self._loaded: Loaded | None = None
         self._starting: Engine | None = None
         self._start_task: asyncio.Task[None] | None = None
@@ -203,17 +204,24 @@ class LocalModels(LMStudioClient):
         return int(self.library.settings["keep_read_gb"]) * 10**9
 
     async def start(self) -> None:
+        self._closed = False
         await asyncio.to_thread(self._tidy_up)
         self.look_in_the_background()
         self._watching = asyncio.create_task(self._watch())
 
     async def close(self) -> None:
-        for task in (self._watching, self._looking):
+        self._closed = True
+        self.cancel_load()
+        await _finish(self._close())
+
+    async def _close(self) -> None:
+        for task in (self._watching, self._looking, self._asking_lm_studio):
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         await self._lm_studio_memory.close()
-        await self._end_engine()
+        async with self._exclusive_model_op():
+            await self._end_engine()
 
     @property
     def _run_folder(self) -> Path:
@@ -421,6 +429,8 @@ class LocalModels(LMStudioClient):
     async def _load_unlocked(
         self, model_id: str, context_length: int, progress_cb: ProgressCallback
     ) -> None:
+        if self._closed:
+            raise LoadCancelled(words.LOAD_CANCELLED)
         entry = await self._find(model_id)
         if entry is None and is_local_lm_studio_url(self.base_url):
             raise EngineError(words.not_found(model_id))
@@ -465,6 +475,8 @@ class LocalModels(LMStudioClient):
             length = _length_for(entry, wished, room)
         # Only now, when it is sure that the new one can come.
         await self._end_engine()
+        if self._closed:
+            raise LoadCancelled(words.LOAD_CANCELLED)
         engine = self._make(entry, length, room)
         await self._start(engine, progress_cb)
         self._loaded, self._went = Loaded(entry, engine, wished), None

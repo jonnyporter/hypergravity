@@ -680,3 +680,21 @@ async def test_start_removes_a_fresh_partial_slot(make: Make) -> None:
     await models.start()
     await models.look()
     assert not half.exists()
+
+
+async def test_close_interrupts_a_load_and_its_waiters(make: Make) -> None:
+    models = make(one={"each_step": 0.3})
+    loading = asyncio.create_task(models.load_model("one"))
+    waiting = asyncio.create_task(models.load_model("two"))
+    try:
+        async with asyncio.timeout(3):
+            while models._starting is None:
+                await asyncio.sleep(0.001)
+            await models.close()
+            results = await asyncio.gather(loading, waiting, return_exceptions=True)
+        assert all(isinstance(result, LoadCancelled) for result in results)
+        assert models._loaded is models._starting is models.loading is None
+    finally:
+        for task in (loading, waiting):
+            task.cancel()
+        await asyncio.gather(loading, waiting, return_exceptions=True)
