@@ -47,7 +47,9 @@ def blocks(old: Sequence[str], new: Sequence[str]) -> list[Block]:
     return _joined(sorted(found))
 
 
-def _single_lines(old: Sequence[str], new: Sequence[str], a: int, a_end: int, b: int, b_end: int) -> list[tuple[int, int]]:
+def _single_lines(
+    old: Sequence[str], new: Sequence[str], a: int, a_end: int, b: int, b_end: int
+) -> list[tuple[int, int]]:
     """Lines that stand there only once in both, as many as are in the same order."""
     times = Counter(old[a:a_end])
     there = {new[at]: at for at in range(b, b_end)}
@@ -72,7 +74,9 @@ def _single_lines(old: Sequence[str], new: Sequence[str], a: int, a_end: int, b:
     return found[::-1]
 
 
-def _most_lines(old: Sequence[str], new: Sequence[str], a: int, a_end: int, b: int, b_end: int) -> list[tuple[int, int]]:
+def _most_lines(
+    old: Sequence[str], new: Sequence[str], a: int, a_end: int, b: int, b_end: int
+) -> list[tuple[int, int]]:
     """The longest row of lines that both have."""
     width = b_end - b
     rows = [[0] * (width + 1)]
@@ -179,7 +183,8 @@ def _finer(old: Sequence[str], new: Sequence[str]) -> list[Block]:
     for a, a_end, b, b_end in blocks(old, new):
         bare_old, bare_new = ([_letters([line]) for line in part] for part in (old[a:a_end], new[b:b_end]))
         at = at_new = 0
-        for start, end, new_start, new_end in [*blocks(bare_old, bare_new), (len(bare_old),) * 2 + (len(bare_new),) * 2]:
+        after = (len(bare_old), len(bare_old), len(bare_new), len(bare_new))
+        for start, end, new_start, new_end in [*blocks(bare_old, bare_new), after]:
             for line, place in zip(range(at, start), range(at_new, new_start), strict=True):
                 if old[a + line] != new[b + place]:
                     found.append((a + line, a + line + 1, b + place, b + place + 1))

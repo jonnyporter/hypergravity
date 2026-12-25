@@ -3307,6 +3307,46 @@ async def test_wormhole_host_bridge_end_to_end_http_ws_and_peer_cleanup(
                 }
                 assert len(app.state.broadcaster._subscribers.get(session_id, {})) == 1
 
+                # 6b. Open files have a channel of their own, and hear when somebody else changes one.
+                (workspace / "open.txt").write_text("one\n")
+                await send_from_ios(
+                    {"kind": "ws_open", "channel_id": "chan-files", "path": "/ws/files", "auth": f"Bearer {TEST_TOKEN}"}
+                )
+                assert (await recv_next())["kind"] == "ws_opened"
+                await send_from_ios(
+                    {
+                        "kind": "ws_send",
+                        "channel_id": "chan-files",
+                        "payload": {"watch": [{"session": session_id, "path": "open.txt", "version": "old"}]},
+                    }
+                )
+                first = await recv_next()
+                assert first["channel_id"] == "chan-files" and first["payload"]["from"] == "old"
+                (workspace / "open.txt").write_text("one\ntwo\n")
+                heard = (await recv_next())["payload"]
+                assert (heard["type"], heard["from"]) == ("changed", first["payload"]["version"])
+                assert heard["changes"] == [{"line": 2, "count": 0, "lines": ["two"]}]
+                save = json.dumps({"path": "open.txt", "text": "one\ntwo!\n", "based_on": heard["version"]}).encode()
+                await send_from_ios(
+                    {
+                        "kind": "http_req",
+                        "req_id": "req-save",
+                        "method": "PUT",
+                        "path": f"/api/files/save?session={session_id}",
+                        "headers": {"Authorization": f"Bearer {TEST_TOKEN}", "Content-Type": "application/json"},
+                        "body_b64": base64.b64encode(save).decode("ascii"),
+                    }
+                )
+                answers = {("ws" if one["kind"] == "ws_event" else "http"): one for one in [await recv_next(), await recv_next()]}
+                assert json.loads(base64.b64decode(answers["http"]["body_b64"]))["state"] == "saved"
+                assert answers["ws"]["payload"]["by"] == "person" and (workspace / "open.txt").read_text() == "one\ntwo!\n"
+                await send_from_ios({"kind": "ws_close", "channel_id": "chan-files"})
+                for _ in range(100):
+                    if not app.state.files._watched:
+                        break
+                    await asyncio.sleep(0.01)
+                assert not app.state.files._watched and app.state.files._watcher._queue is None
+
                 # 7. ws_send ping -> ws_event pong
                 await send_from_ios(
                     {

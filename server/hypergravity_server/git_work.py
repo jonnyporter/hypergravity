@@ -29,16 +29,23 @@ from .git_run import do as _do
 from .git_run import run as _run
 from .git_run import with_store
 
+# Names with values, one on each line, that programs read when they start. Examples are for everybody.
+_EXAMPLE = r"(?!([^/]*\.)?(example|sample|template|dist|defaults|schema)(\.|$))"
+_LOOKS_LIKE_ENV = re.compile(rf"(^|/)(\.envrc|\.env(\.{_EXAMPLE}[^/]*)?|{_EXAMPLE}[^/]+\.env)$", re.IGNORECASE)
 # Files that are nobody's business, unless the person has committed them before.
 _LOOKS_SECRET = re.compile(
-    r"(^|/)(\.env(\.(?!example|sample|template)[^/]*)?|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|p12|pfx|key|keystore)"
-    r"|\.netrc|\.npmrc|\.pypirc|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$",
+    r"(^|/)(id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|p12|pfx|key|keystore|jks|kdbx)"
+    r"|\.netrc|\.npmrc|\.pypirc|\.git-credentials|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$",
     re.IGNORECASE,
 )
 
 
+def looks_like_env(path: str) -> bool:
+    return _LOOKS_LIKE_ENV.search(path) is not None
+
+
 def looks_secret(path: str) -> bool:
-    return _LOOKS_SECRET.search(path) is not None
+    return looks_like_env(path) or _LOOKS_SECRET.search(path) is not None
 
 
 _SNAPSHOTS = "refs/hypergravity"
@@ -53,7 +60,7 @@ _MOST_KEPT_FILES, _MOST_KEPT_BYTES = 20_000, 500 * 1024 * 1024
 
 # What tools fill, and fill again when it is needed: packages, builds and caches. This is the one list of
 # it. It is not kept for the way back, and it is deleted with a copy that is taken away.
-_MADE_AGAIN = {
+TOOL_FOLDERS = {
     ".build", ".cache", ".dart_tool", ".gradle", ".mypy_cache", ".next", ".nox", ".nuxt", ".parcel-cache", ".pytest_cache",
     ".ruff_cache", ".svelte-kit", ".swiftpm", ".tox", ".turbo", ".venv", "DerivedData", "Pods", "__pycache__", "node_modules", "venv",
 }  # fmt: skip
@@ -64,8 +71,8 @@ _BUILT_FROM = {
     "out": ("package.json",),
     "target": ("Cargo.toml", "pom.xml"),
 }
-_FILES_MADE_AGAIN = re.compile(r"(\.DS_Store|\.coverage|\.eslintcache|.*\.(pyc|tsbuildinfo))")
-_NOT_KEPT = _MADE_AGAIN | {".DS_Store", ".hypergravity"}
+_FILESTOOL_FOLDERS = re.compile(r"(\.DS_Store|\.coverage|\.eslintcache|.*\.(pyc|tsbuildinfo))")
+_NOT_KEPT = TOOL_FOLDERS | {".DS_Store", ".hypergravity"}
 # So much is compared with the project before a copy is taken away. With more in it, it goes to the Trash.
 _MOST_COMPARED_FILES, _MOST_COMPARED_BYTES = 2_000, 16 * 1024 * 1024
 _TRASH = "/usr/bin/trash"
@@ -403,7 +410,7 @@ def _same_file(here: Path, there: Path) -> bool:
 
 
 def _is_made_again(folder: Path) -> bool:
-    if folder.name in _MADE_AGAIN or (folder / "CACHEDIR.TAG").is_file():
+    if folder.name in TOOL_FOLDERS or (folder / "CACHEDIR.TAG").is_file():
         return True
     if not any((folder.parent / file).is_file() for file in _BUILT_FROM.get(folder.name, ())):
         return False
@@ -421,7 +428,7 @@ def _only_here(root: Path, project: Path, ignored: list[str]) -> tuple[str | Non
     while left:
         place = left.pop()
         path = place.relative_to(root)
-        if any(part in _MADE_AGAIN for part in path.parts[:-1]):
+        if any(part in TOOL_FOLDERS for part in path.parts[:-1]):
             continue
         try:
             if place.is_dir() and not place.is_symlink():
@@ -431,7 +438,7 @@ def _only_here(root: Path, project: Path, ignored: list[str]) -> tuple[str | Non
                     left += sorted(place.iterdir(), reverse=True)
                 else:
                     found = found or str(path)
-            elif found is None and not _FILES_MADE_AGAIN.fullmatch(place.name):
+            elif found is None and not _FILESTOOL_FOLDERS.fullmatch(place.name):
                 files, size = files - 1, size - place.lstat().st_size
                 if files < 0 or size < 0 or not _same_file(place, project / path):
                     found = str(path)
@@ -453,7 +460,7 @@ async def holds_repositories(folder: str) -> bool:
     return False
 
 
-async def _to_trash(path: str) -> bool:
+async def to_trash(path: str) -> bool:
     """A person can take it out again there. Tests have a folder of their own for it."""
     if folder := os.environ.get("HYPERGRAVITY_TRASH"):
         await asyncio.to_thread(shutil.move, path, folder)
@@ -576,7 +583,7 @@ async def remove_copy(folder: str, *, has_landed: bool = False) -> Removed | Non
             return None
         for place in made:
             await asyncio.to_thread(shutil.rmtree, place, ignore_errors=True)
-        if not await _to_trash(root):
+        if not await to_trash(root):
             return None
     # Without force, so git itself refuses if something was written in the meantime. If the folder is in the
     # Trash already, this only takes the entry out of the list of folders.
