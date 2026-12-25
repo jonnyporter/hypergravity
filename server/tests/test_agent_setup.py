@@ -175,7 +175,7 @@ def test_whoever_closes_the_page_can_start_again(mac: Mac, monkeypatch: pytest.M
     monkeypatch.setattr(setup, "LONGEST_SECONDS", 0.6)
     assert mac.sign_in("codex").json()["sign_in"]["state"] == "waiting"
     ended = mac.until("codex", lambda a: a["sign_in"]["state"] == "failed")
-    assert ended["state"] == "signed_out" and "Nobody signed in" in ended["sign_in"]["line"]
+    assert ended["state"] == "signed_out" and "Sign-in timed out" in ended["sign_in"]["line"]
     assert not running(mac.folder), "it does not wait any longer"
     # Nor does it say so forever.
     mac.until("codex", lambda a: a["sign_in"] is None)
@@ -248,7 +248,7 @@ def test_takes_the_one_in_the_app_when_the_other_is_no_good(mac: Mac) -> None:
     assert mac.becomes("codex", "ready")["found_in"] == "ChatGPT"
     (mac.places["codex"] / "codex").unlink()
     codex = mac.becomes("codex", "problem")
-    assert codex["detail"] == "Codex does not start: Missing optional dependency."
+    assert codex["detail"] == "Codex couldn’t start: Missing optional dependency."
     broken.write_text("#!/nowhere/node\n")
     assert mac.until("codex", lambda a: "No such file" in (a["detail"] or ""), in_view=True)["state"] == "problem"
 

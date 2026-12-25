@@ -71,7 +71,7 @@ struct FileDiff: Equatable, Sendable {
             } else if !isInsidePlace, Self.isHeader(line) {
                 if line.hasPrefix("--- /dev/null") || line.hasPrefix("new file mode") { isNewFile = true }
             } else if line.hasPrefix("\\") {
-                append(.note, "No line break at the end of the file", nil)
+                append(.note, "No line break at end of file", nil)
             } else if line.hasPrefix("+") {
                 append(.added, line.dropFirst(), isInsidePlace ? newNumber : nil)
                 newNumber += 1

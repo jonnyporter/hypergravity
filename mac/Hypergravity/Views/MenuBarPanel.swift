@@ -14,8 +14,8 @@ struct MenuBarPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             if isIntroduction {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Hypergravity keeps working up here").type(.bar).foregroundStyle(HG.ink)
-                    Text("Your phone still reaches it. Only Quit ends it.").type(.macRow).foregroundStyle(HG.muted)
+                    Text("Hypergravity stays in the menu bar").type(.bar).foregroundStyle(HG.ink)
+                    Text("Your phone can still connect. Use Quit to stop.").type(.macRow).foregroundStyle(HG.muted)
                 }
                 .accessibilityElement(children: .combine)
                 .padding(.bottom, 16)
@@ -33,7 +33,7 @@ struct MenuBarPanel: View {
                         .overlay(alignment: .top) { Rule() }
                 }
                 if busy.isEmpty {
-                    Text(app.isConnected ? "No session is working." : HelperNotice(app.supervisor.state) == nil ? "Starting" : "Open the window to see what is wrong.")
+                    Text(app.isConnected ? "No sessions working" : HelperNotice(app.supervisor.state) == nil ? "Starting" : "Open the window to see what went wrong.")
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
@@ -47,7 +47,7 @@ struct MenuBarPanel: View {
             OpenAtStartRow()
             Rule()
             Toggle(isOn: $preferences.keepsAwake) {
-                Text("Keep the Mac awake while it works").type(.macRow).foregroundStyle(HG.ink)
+                Text("Keep Mac awake while working").type(.macRow).foregroundStyle(HG.ink)
             }
             .toggleStyle(MacSwitchStyle())
             .padding(.vertical, 12)
@@ -82,10 +82,10 @@ struct MenuBarPanel: View {
                 case _ where !app.isConnected:
                     EmptyView()
                 case .closed, .notInstalled:
-                    Button(app.modelServer == .closed ? "Start it" : "Get LM Studio") { Task { await app.startLMStudio() } }
+                    Button(app.modelServer == .closed ? "Start LM Studio" : "Get LM Studio") { Task { await app.startLMStudio() } }
                         .buttonStyle(.macQuiet(HG.accentText, .macRow))
                 default:
-                    Button(app.loadedModel == nil ? "Choose a model" : "Another model") { Desk.shared.showMac() }
+                    Button(app.loadedModel == nil ? "Choose model" : "Change model") { Desk.shared.showMac() }
                         .buttonStyle(.macQuiet(HG.accentText, .macRow))
                 }
             }
@@ -194,7 +194,7 @@ enum MenuBarMark {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = isWaiting ? "Hypergravity, a session waits for you" : "Hypergravity"
+        image.accessibilityDescription = isWaiting ? "Hypergravity, session waiting for you" : "Hypergravity"
         return image
     }
 }

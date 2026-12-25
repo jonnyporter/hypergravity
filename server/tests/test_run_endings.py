@@ -172,7 +172,7 @@ async def test_the_limit_of_turns_is_named(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(agent_module, "MAX_TOOL_TURNS", 3)
     status, run = await _run(tmp_path, ScriptedModel([_looks(1)]))
     assert (run["outcome"], run["detail"]) == ("turn_limit", "3")
-    assert status["detail"] == "Reached maximum tool turns"
+    assert status["detail"] == "Reached the turn limit"
 
 
 
@@ -436,9 +436,9 @@ async def test_an_error_without_words_still_says_what_happened(tmp_path: Path) -
     stored = await db.get_session(session_id)
     assert stored is not None and stored.last_run is not None
     assert stored.last_run.outcome == "error"
-    assert stored.last_run.detail == "LM Studio took too long to answer."
+    assert stored.last_run.detail == "LM Studio timed out. Try again."
     errors = [e["message"] for e in listener.events if e["type"] == "error"]
-    assert errors == ["LM Studio took too long to answer."]
+    assert errors == ["LM Studio timed out. Try again."]
 
 
 class SlowStudio:
@@ -492,7 +492,7 @@ async def test_it_waits_as_long_as_the_model_reads(monkeypatch: pytest.MonkeyPat
 
 async def test_it_does_not_wait_for_a_studio_that_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
     client = _client_for(SlowStudio(30, stays=False), monkeypatch)
-    with pytest.raises(RuntimeError, match="LM Studio stopped answering"):
+    with pytest.raises(RuntimeError, match="LM Studio stopped responding"):
         async with asyncio.timeout(5):
             _ = [e async for e in client.stream_chat_completion(model_id=MODEL, messages=[])]
 
@@ -536,11 +536,11 @@ def test_a_tool_call_that_is_held_back_says_so() -> None:
     assert agent_module.draft_words("write_file", "", 9) == "Writing a change"
     assert (
         agent_module.draft_words("write_file", "", 10)
-        == "Writing a file. LM Studio sends it when it is done"
+        == "Writing a file, LM Studio sends it when done"
     )
     assert (
         agent_module.draft_words("update_plan", "", 60)
-        == "Writing the next step. LM Studio sends it when it is done"
+        == "Writing the next step, LM Studio sends it when done"
     )
     # Where the text arrives while it is written, its name and its lines say more.
     assert agent_module.draft_words("write_file", '{"path": "a.py"', 60) == "Writing a.py"
@@ -576,6 +576,6 @@ async def test_the_words_for_a_held_back_file_are_sent(
         if e.get("type") == "status" and e.get("state") == "streaming"
     ]
     # The second name came right after the first one, and it is the one that counts.
-    assert told[:2] == ["Writing a change", "Writing a file. LM Studio sends it when it is done"]
-    assert told.count("Writing a file. LM Studio sends it when it is done") == 1
+    assert told[:2] == ["Writing a change", "Writing a file, LM Studio sends it when done"]
+    assert told.count("Writing a file, LM Studio sends it when done") == 1
     assert runner.get_runtime_status(session_id)[0] is False

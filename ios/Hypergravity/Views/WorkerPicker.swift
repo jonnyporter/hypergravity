@@ -22,7 +22,7 @@ struct WorkerPicker: View {
         VStack(alignment: .leading, spacing: 0) {
             if !appState.agents.isEmpty {
                 SegmentRow(
-                    label: "Who works",
+                    label: "Agent",
                     options: [Worker.local] + appState.agents.map(\.id),
                     selection: Binding(get: { place }, set: { shown = $0 })
                 ) { id in id == Worker.local ? "Your Mac" : AgentInfo.name(of: id, in: appState.agents) }
@@ -30,7 +30,7 @@ struct WorkerPicker: View {
                     .padding(.bottom, 14)
             }
             if isBlocked {
-                Text("Another agent can take over once the work that is under way has ended.")
+                Text("You can switch agents after this work finishes.")
                     .type(.small)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -38,8 +38,8 @@ struct WorkerPicker: View {
             }
             Group {
                 if agent?.problem == nil, takesEffort(in: place) {
-                    SectionLabel("How long it thinks").padding(.bottom, 6)
-                    SegmentRow(label: "How long it thinks", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
+                    SectionLabel("Thinking effort").padding(.bottom, 6)
+                    SegmentRow(label: "Thinking effort", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
                         .padding(.bottom, 14)
                 }
                 if let agent {
@@ -84,7 +84,7 @@ private struct AgentModelList: View {
                 ForEach(agent.models) { model in
                     ChoiceRow(
                         title: model.name,
-                        note: model.id == agent.defaultModel && model.id != Worker.anyModel ? "Its first choice" : nil,
+                        note: model.id == agent.defaultModel && model.id != Worker.anyModel ? "Default" : nil,
                         isOn: worker.map { agent.uses(model, for: $0) } ?? false,
                         hasRule: model.id != agent.models.first?.id
                     ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }

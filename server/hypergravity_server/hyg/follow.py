@@ -19,7 +19,7 @@ from .words import count, ending_of, lines_changed, moment, one_line, plain, ste
 
 DONE, FAILED, STOPPED = 0, 1, 130
 _LONGEST_DIFF = 80
-_ELSEWHERE = "It waits for you. Answer in the app or on your phone."
+_ELSEWHERE = "Waiting for you. Answer in the app or on your phone."
 # Steps that something else on the screen already shows.
 _SHOWN_ELSEWHERE = {"update_plan", "update_focus", "ask_user"}
 # What does the steps here that the apps have buttons for.
@@ -106,7 +106,7 @@ class Follower:
                 kind = {"type": "steer", "mode": "queue"} if detail["is_active"] else {"type": "send_message"}
                 await live.send(json.dumps({**kind, "content": words}))
                 if detail["is_active"]:
-                    self._note("It is still working on something. This comes next.")
+                    self._note("Still working. Your message will run next.")
             listening = asyncio.create_task(self._listen(live))
             ticking = asyncio.create_task(self._tick())
             try:
@@ -134,7 +134,7 @@ class Follower:
                     return await self._finish(live) if is_over else FAILED
         except ConnectionClosed:
             pass
-        raise HygProblem("Hypergravity closed while it was working.")
+        raise HygProblem("Lost connection to Hypergravity while working.")
 
     async def _tick(self) -> None:
         while True:
@@ -170,7 +170,7 @@ class Follower:
                 self._has_begun = True
                 self._state(event["state"], event.get("detail") or "")
             case "model_load_progress":
-                self._status(f"Loading the model, {round(event['progress'] * 100)} percent")
+                self._status(f"Loading model, {round(event['progress'] * 100)}%")
             case "message_created":
                 self._message(event["message"])
             case "steer_applied":
@@ -196,7 +196,7 @@ class Follower:
                 self._turn_over(event["message"])
             case "error":
                 if not self._has_begun:
-                    self._note(self._screen.bad(plain(event.get("message") or "It did not start.")))
+                    self._note(self._screen.bad(plain(event.get("message") or "Couldn’t start.")))
                     return False
         return None
 
@@ -217,7 +217,7 @@ class Follower:
         if state == "running_tool" and running:
             words = str(step_of(running[-1]))
         elif state == "loading_model":
-            words = "Loading the model"
+            words = "Loading model"
         elif detail and not detail.endswith("...") and state in ("thinking", "streaming"):
             words = one_line(detail)
         else:
@@ -362,9 +362,9 @@ class Follower:
         if self._keyboard is None:
             return self._note(_ELSEWHERE, "asked")
         while True:
-            keys = {"y": "yes", "n": "no", "r": "no, and say why"}
+            keys = {"y": "yes", "n": "no", "r": "no, say why"}
             if wish.is_file:
-                keys["a"] = "yes to all file edits in this session"
+                keys["a"] = "allow all file changes in this session"
             if rest:
                 keys["v"] = f"view {count(len(rest), 'more line')}"
             key = await self._key(keys)
@@ -383,7 +383,7 @@ class Follower:
     async def _reason(self) -> str:
         assert self._keyboard is not None
         self._screen.is_asking = True
-        self._note(self._screen.dim("What should it do instead? Return without a word goes back."), "asked")
+        self._note(self._screen.dim("What should the agent do instead? Leave blank and press Return to go back."), "asked")
         try:
             return await self._keyboard.line(or_empty=True)
         finally:
@@ -412,7 +412,7 @@ class Follower:
         self._note("\n".join(lines), "asked")
         if self._keyboard is None:
             return self._note(_ELSEWHERE, "asked")
-        hint = "A number, or your own words, then return." if options else "Your answer, then return."
+        hint = "Type a number or your own answer, then press Return." if options else "Type your answer, then press Return."
         screen.is_asking = True
         self._note(screen.dim(hint), "asked")
         try:
@@ -436,7 +436,7 @@ class Follower:
         self._interrupts += 1
         assert self._leave is not None
         if not self._stops:
-            self._note("It goes on without you. To end it: hyg stop")
+            self._note("Session keeps running. Stop it with hyg stop.")
             if not self._leave.done():
                 self._leave.set_result(DONE)
         elif self._interrupts > 1 or self._live is None:
@@ -458,7 +458,7 @@ class Follower:
         screen = self._screen
         if not self._as_json:
             screen.status(None)
-            line = words + (f" after {time_taken}" if (time_taken := took(session)) and is_good else "") + "."
+            line = words + (f" in {time_taken}" if (time_taken := took(session)) and is_good else "") + "."
             with contextlib.suppress(HygProblem):
                 line += await self._changes()
             self._note(line if is_good or code == STOPPED else screen.bad(line), "end")
@@ -507,8 +507,8 @@ class Follower:
         total = self._screen.counts(sum(c[0] for c in counts), sum(c[1] for c in counts))
         is_one = len(files) == 1
         return (
-            f" {count(len(files), 'file')} changed and not committed"
-            f"{', ' + total if total else ''}. To see {'it' if is_one else 'them'}: hyg diff"
+            f" Uncommitted changes in {count(len(files), 'file')}"
+            f"{', ' + total if total else ''}. View {'it' if is_one else 'them'} with hyg diff."
         )
 
 

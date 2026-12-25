@@ -151,7 +151,7 @@ struct ConversationView: View {
                     QueuedMessage(
                         text: steer.content,
                         pictureCount: steer.imageDataURLs.count,
-                        place: index == 0 ? "Next in line" : "Number \(index + 1) in line",
+                        place: index == 0 ? "Next in queue" : "Number \(index + 1) in queue",
                         isBusy: socket.cancellingSteerIDs.contains(steer.id),
                         onSendNow: { Task { await conversation.sendNow(steer) } },
                         onRemove: { Task { await socket.cancelSteer(steerID: steer.id) } }
@@ -171,7 +171,7 @@ struct ConversationView: View {
         .onChange(of: socket.queuedSteers.count) { old, new in if new > old { end.go(animated: false) } }
         .overlay(alignment: .bottom) {
             if !end.isAtEnd, !items.isEmpty {
-                Button("To the end") { end.go(animated: !reduceMotion) }
+                Button("Go to end") { end.go(animated: !reduceMotion) }
                     .buttonStyle(.macPill(isFilled: false, height: 28))
                     .background { Capsule(style: .circular).fill(HG.background) }
                     .padding(.bottom, 10)
@@ -214,7 +214,7 @@ struct ConversationView: View {
                 .padding(.bottom, -4)
             box(now)
             if isSteering {
-                Text("Return puts it in line. Steer now interrupts it.")
+                Text("Return queues this. Steer now interrupts the agent.")
                     .type(.macNote)
                     .foregroundStyle(HG.dim)
                     .padding(.horizontal, 4)
@@ -234,7 +234,7 @@ struct ConversationView: View {
         return AnyView(
             HStack(spacing: 12) {
                 StatusMark(kind: .working, size: 14)
-                Text("Hypergravity starts again. The conversation is safe.")
+                Text("Reconnecting to Hypergravity. Your conversation is safe.")
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
             }
@@ -249,7 +249,7 @@ struct ConversationView: View {
         // There is one filled button on the page, and the next step comes first.
         let isFilled = now.row?.filled == nil
         return MessageBox(
-            prompt: isWorking ? "Tell it something while it works" : "What should it do next?",
+            prompt: isWorking ? "Queue or steer while working" : "Message the agent",
             text: $conversation.draft,
             pictures: $conversation.pictures,
             folder: session.workspacePath,
@@ -347,7 +347,7 @@ struct OpeningSession: View {
     var body: some View {
         VStack(spacing: 14) {
             OrbitRing(size: 34, dotSize: 9, lineWidth: 1.5)
-            Text("Opening the session").type(.macBody).foregroundStyle(HG.muted)
+            Text("Opening session").type(.macBody).foregroundStyle(HG.muted)
         }
         .opacity(isSlow ? 1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -373,16 +373,16 @@ private struct TranscriptItemView: View {
         case let .message(message) where message.role == .assistant:
             MessageText(text: message.content)
                 .equatable()
-                .contextMenu { Button("Copy Answer") { Clipboard.copy(message.content) } }
+                .contextMenu { Button("Copy answer") { Clipboard.copy(message.content) } }
         case let .message(message):
             SentMessage(
                 message: message,
-                note: message.role == .steer ? "Sent while it worked" : nil,
+                note: message.role == .steer ? "Sent while working" : nil,
                 maxWidth: 480
             )
             .contextMenu {
-                Button("Copy Message") { Clipboard.copy(message.content) }
-                Button("Put the Files Back to Before This…") { window.ask = .restore(sessionID, before: message.id) }
+                Button("Copy message") { Clipboard.copy(message.content) }
+                Button("Restore files to before this…") { window.ask = .restore(sessionID, before: message.id) }
             }
         case let .activity(activity):
             StepList(steps: activity.steps, seconds: seconds)
@@ -396,9 +396,9 @@ private struct SessionFolder: View {
     let onChange: (String) -> Void
 
     var body: some View {
-        ChoiceButton(title: session.workspaceName + (session.isInCopy ? ", a copy" : ""), short: session.workspaceName, label: "Folder", width: 280) { close in
+        ChoiceButton(title: session.workspaceName + (session.isInCopy ? ", copy" : ""), short: session.workspaceName, label: "Folder", width: 280) { close in
             VStack(alignment: .leading, spacing: 4) {
-                MacLabel(session.isInCopy ? "Its own copy, on this Mac" : "Folder on this Mac")
+                MacLabel(session.isInCopy ? "Session copy on this Mac" : "Folder on this Mac")
                 Text(verbatim: PathWords.short(session.workspacePath))
                     .type(.macMono)
                     .foregroundStyle(HG.ink)
@@ -416,7 +416,7 @@ private struct SessionFolder: View {
                     }
                     // A copy belongs to its session, so that one stays where it is.
                     if session.copyOf == nil {
-                        Button("Work in another folder") {
+                        Button("Change folder") {
                             close()
                             FolderPanel.choose(from: session.workspacePath, onChange)
                         }
@@ -446,7 +446,7 @@ enum SlashCommand {
             Task { await conversation.steps.run(.stop, work: conversation.socket.work ?? session.work) }
         case "/mode" where parts.count == 2:
             guard let mode = AgentMode(rawValue: parts[1]) else {
-                app.problem = "There is no mode \"\(parts[1])\". There are ask, plan, agent and auto."
+                app.problem = "Unknown mode “\(parts[1])”. Use ask, plan, agent, or auto."
                 return true
             }
             if mode == .auto {

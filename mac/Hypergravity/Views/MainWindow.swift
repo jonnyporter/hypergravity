@@ -63,7 +63,7 @@ struct MainWindow: View {
                 ConversationView(conversation: conversation, socket: conversation.socket, session: session)
                     .id(id)
             } else if app.hasSessions {
-                PlainPage(title: "This session is gone", text: "It was deleted.")
+                PlainPage(title: "Session deleted", text: "Nothing to show.")
             } else {
                 VStack(spacing: 0) {
                     TopBar(hasRule: false) { Spacer() }

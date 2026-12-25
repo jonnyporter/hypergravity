@@ -88,7 +88,7 @@ struct NoticeLine: View {
                         .contentShape(Rectangle().inset(by: -6))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Put away")
+                .accessibilityLabel("Dismiss")
             }
             .accessibilityElement(children: .contain)
         }
@@ -154,7 +154,7 @@ private struct BusyHome: View {
         .contentMargins(.bottom, 24, for: .scrollContent)
         .pullForNews { await appState.refreshAll() }
         .confirmationDialog(
-            "Delete \(toDelete?.title ?? "this session")?",
+            "Delete “\(toDelete?.title ?? "this session")”?",
             isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
             titleVisibility: .visible,
             presenting: toDelete
@@ -164,7 +164,7 @@ private struct BusyHome: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("The conversation is removed from your Mac. Files it changed stay as they are.")
+            Text("Removes the conversation from your Mac. Changed files stay as they are.")
         }
     }
 
@@ -213,16 +213,16 @@ extension SessionSummary {
     }
 
     /// Where it worked and how it ended.
-    var doneNote: String { "\(workspaceName), \(ending?.short ?? "not started yet")" }
+    var doneNote: String { "\(workspaceName), \(ending?.short ?? "not started")" }
 
     var pastNote: String {
         if isWaiting { return "Was waiting for you" }
         guard isActive else { return doneNote }
         switch activeState {
-        case .loadingModel: return "Was loading its model"
+        case .loadingModel: return "Was loading a model"
         case .thinking: return "Was thinking"
         case .streaming: return "Was writing"
-        default: return "Was at work in \(workspaceName)"
+        default: return "Was working in \(workspaceName)"
         }
     }
 }
@@ -374,7 +374,7 @@ private struct MacHero: View {
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityHint("Opens your Mac and its models")
+            .accessibilityHint("Shows models and memory")
         }
     }
 
@@ -397,23 +397,23 @@ struct MacSentence {
     @MainActor
     init(_ appState: AppState) {
         guard let status = appState.serverStatus else {
-            (model, memory) = ("Looking for it.", "")
+            (model, memory) = ("Connecting", "")
             return
         }
         let free = status.hasMemoryTelemetry
-            ? "\(MemoryWords.number(status.memoryAvailableGB)) of \(MemoryWords.gigabytes(status.memoryTotalGB)) memory free."
+            ? "\(MemoryWords.number(status.memoryAvailableGB)) of \(MemoryWords.gigabytes(status.memoryTotalGB)) memory free"
             : ""
         if let load = appState.load, load.phase == .running {
             model = "Loading \(appState.displayName(for: load.modelID))"
             memory = "This can take a minute."
         } else if !status.lmStudioOnline {
-            model = "LM Studio is not open"
+            model = "LM Studio isn’t open"
             memory = Copy.List.opensLMStudio
         } else if let name = appState.loadedModelDisplayName {
             model = name
             let share = MemoryShare(status: status, models: appState.models)
             // In a line this short only the fact. The page says how much and why.
-            memory = share?.isModelMostlyOnDisk == true ? "Loaded, mostly on the disk now." : free.isEmpty ? "Loaded." : free
+            memory = share?.isModelMostlyOnDisk == true ? "Loaded, mostly moved to disk" : free.isEmpty ? "Loaded" : free
         } else {
             model = "No model loaded"
             memory = free.isEmpty ? Copy.List.loadsOne : free
@@ -454,24 +454,24 @@ private struct EmptyHome: View {
             .padding(.horizontal, 28)
             .padding(.top, 34)
         } bottom: {
-            Button("Start a session") { navigator.open(.newSession(NewSessionDraft())) }
+            Button("Start session") { navigator.open(.newSession(NewSessionDraft())) }
                 .buttonStyle(.pill())
                 .disabled(isLoading)
         }
     }
 
     private var title: String {
-        guard let status = appState.serverStatus else { return "Looking for your Mac" }
-        return status.lmStudioOnline ? "Your Mac is ready" : "LM Studio is not open"
+        guard let status = appState.serverStatus else { return "Connecting to your Mac" }
+        return status.lmStudioOnline ? "Your Mac is ready" : "LM Studio isn’t open"
     }
 
     private var note: String {
         guard let status = appState.serverStatus else { return "This takes a moment." }
-        guard status.lmStudioOnline else { return "Open it on your Mac. Your models live there." }
+        guard status.lmStudioOnline else { return "Open LM Studio on your Mac to use its models." }
         guard let name = appState.loadedModelDisplayName else {
-            return "Pick a folder and say what you need. The model loads when you start."
+            return "Choose a project and describe the task. A model loads when you start."
         }
-        return "\(name) is loaded. Pick a folder and say what you need."
+        return "\(name) is loaded. Choose a project and describe the task."
     }
 }
 
@@ -499,7 +499,7 @@ private struct OfflineHome: View {
                             .type(.heading)
                             .foregroundStyle(HG.ink)
                             .accessibilityAddTraits(.isHeader)
-                        Text([heard.map { "Last heard from at \($0)." }, issue.message].compactMap { $0 }.joined(separator: " "))
+                        Text([heard.map { "Last connected: \($0)." }, issue.message].compactMap { $0 }.joined(separator: " "))
                             .type(.small)
                             .foregroundStyle(HG.muted)
                     }
@@ -511,7 +511,7 @@ private struct OfflineHome: View {
                         Button(issue.pairingActionTitle) { navigator.open(.pairAgain) }
                             .buttonStyle(.pill(height: 48))
                     } else {
-                        Button(appState.isRefreshing ? "Trying" : "Try again") {
+                        Button(appState.isRefreshing ? "Retrying" : "Try again") {
                             Task { await appState.refreshAll() }
                         }
                         .buttonStyle(.pill(height: 48))
@@ -523,11 +523,11 @@ private struct OfflineHome: View {
                 .padding(.top, 22)
 
                 if appState.sessions.contains(where: \.isActive) {
-                    NoteBox(text: "Work that was running keeps going on the Mac. You will see it here once it answers.")
+                    NoteBox(text: "Sessions that were working continue on your Mac. Updates appear once reconnected.")
                         .padding(.top, 20)
                 }
                 if !appState.sessions.isEmpty {
-                    SectionLabel(heard.map { "As it was at \($0)" } ?? "As it was")
+                    SectionLabel(heard.map { "As of \($0)" } ?? "Last known")
                         .padding(.top, 28)
                         .padding(.bottom, 8)
                     ForEach(appState.sessions.sorted { $0.updatedAt > $1.updatedAt }) { session in

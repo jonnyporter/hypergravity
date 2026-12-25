@@ -79,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(item)
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        let new = NSMenuItem(title: "New Session", action: #selector(openFromDock(_:)), keyEquivalent: "")
+        let new = NSMenuItem(title: "New session", action: #selector(openFromDock(_:)), keyEquivalent: "")
         new.target = self
         menu.addItem(new)
         return menu
@@ -112,8 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
         #else
         let alert = NSAlert()
-        alert.messageText = busy.count == 1 ? "\"\(busy[0].title)\" is not done yet" : "\(busy.count) sessions are not done yet"
-        alert.informativeText = "Quitting stops the work, and your phone can't reach this Mac until you open Hypergravity again. What was said and changed so far is kept."
+        alert.messageText = busy.count == 1 ? "“\(busy[0].title)” isn’t done" : "\(busy.count) sessions aren’t done"
+        alert.informativeText = "Quitting stops ongoing work, and your phone can’t reach this Mac until you reopen Hypergravity. Messages and file changes so far are kept."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         NSApplication.shared.activate()

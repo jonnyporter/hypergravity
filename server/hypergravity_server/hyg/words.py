@@ -12,9 +12,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 MODES = {
-    "ask": "answers and changes nothing",
-    "plan": "makes a plan and changes nothing",
-    "agent": "asks before it changes a file or runs a command",
+    "ask": "answers without changing files",
+    "plan": "plans without changing files",
+    "agent": "asks before editing files or running commands",
     "auto": "works without asking",
 }
 
@@ -61,7 +61,7 @@ def span(seconds: float) -> str:
 
 
 def count(number: int, one: str, many: str | None = None) -> str:
-    return f"{number} {one if number == 1 else many or one + 's'}"
+    return f"{number:,} {one if number == 1 else many or one + 's'}"
 
 
 def moment(stamp: str | None) -> datetime | None:
@@ -78,7 +78,7 @@ def when(stamp: str | None, now: datetime | None = None) -> str:
     now = now or datetime.now().astimezone()
     days = (now.date() - at.date()).days
     if days == 0:
-        return at.strftime("%H:%M")
+        return f"{at:%I:%M %p}".removeprefix("0")
     if days == 1:
         return "yesterday"
     return at.strftime("%A") if 1 < days < 7 else at.strftime("%b %-d")
@@ -118,7 +118,13 @@ class Step:
 
 
 _FAILED = re.compile(r"\b(\d{1,6}) (?:failed|failures?|errors?)\b")
-_CUT = {"Interrupted": ", stopped", "Cancelled": ", stopped", "Skipped": ", skipped", "Blocked": ", held back"}
+# What was not done, for "Didn’t …".
+_TO_DO = {
+    "Ran": "run", "Wrote": "write", "Changed": "change", "Read": "read", "Looked in": "look in", "Looked for": "look for",
+    "Searched for": "search for", "Checked": "check", "Updated": "update", "Asked": "ask", "Used": "use",
+    "Searched the web for": "search the web for", "Used another agent for": "use another agent for",
+}  # fmt: skip
+_CUT = {"Interrupted": ", stopped", "Cancelled": ", stopped", "Skipped": ", skipped", "Blocked": ", not allowed"}
 
 
 def short_command(command: str) -> str:
@@ -169,46 +175,39 @@ def step_of(tool: dict[str, Any]) -> Step:
     elif name == "find_files":
         words, code = ("Looking for" if is_running else "Looked for"), value("pattern") or "files"
     elif name == "search_files":
-        words, code = ("Searching for" if is_running else "Searched for"), value("query") or "something"
+        words, code = ("Searching for" if is_running else "Searched for"), value("query") or "text"
     elif name in ("git_status", "git_diff"):
-        words, code = ("Looking at" if is_running else "Looked at"), "the changes"
+        words, code = ("Checking" if is_running else "Checked"), "changes"
     elif name in ("update_plan", "update_focus"):
-        words, code = ("Updating" if is_running else "Updated"), "the plan"
+        words, code = ("Updating" if is_running else "Updated"), "plan"
     elif name == "ask_user":
-        words, code = ("Asks" if is_running else "Asked"), "you a question"
+        words, code = ("Asking" if is_running else "Asked"), "you a question"
     elif name == "web_search":
         words = "Searching the web for" if is_running else "Searched the web for"
         code = value("query") or "something"
     elif name == "web_fetch":
         words, code = ("Reading" if is_running else "Read"), web_place(value("url")) or "a web page"
     elif name == "helper":
-        words = "A helper works on" if is_running else "A helper worked on"
-        code = one_line(value("task"), 80) or "a part"
+        words = "Using another agent for" if is_running else "Used another agent for"
+        code = one_line(value("task"), 80) or "a task"
     else:
         words = "Using" if is_running else "Used"
         code = value("tool") or plain(name).replace("_", " ")
 
     step = Step(words, code, added=added, removed=removed)
     if status == "error":
-        step.is_bad, step.rest, step.added, step.removed = True, ", did not work", 0, 0
+        step.is_bad, step.rest, step.added, step.removed = True, ", failed", 0, 0
         if output.startswith("Command timed out"):
-            step.rest = ", took too long"
+            step.rest = ", timed out"
         elif name == "run_command":
             failed = next((m[1] for m in _FAILED.finditer(output) if int(m[1])), None)
             step.rest = f", {failed} failed" if failed else ", failed"
     elif status == "rejected":
         cut = next((words for start, words in _CUT.items() if output.startswith(start)), None)
-        step.words, step.rest = _not_done(name, is_new=words == "Wrote"), cut or ", you said no"
+        done = "finish" if name == "run_command" and cut == ", stopped" else _TO_DO[words]
+        step.words, step.rest = f"Didn’t {done}", cut or ", denied"
         step.added = step.removed = 0
     return step
-
-
-def _not_done(name: str, *, is_new: bool) -> str:
-    if name == "run_command":
-        return "Did not run"
-    if name in ("write_file", "edit_file"):
-        return "Did not write" if is_new else "Did not change"
-    return "Left out"
 
 
 # -------------------------------------------------------------------- approvals
@@ -231,14 +230,14 @@ def wish_of(approval: dict[str, Any]) -> Wish:
     path = plain(str(args.get("path") or ""), strict=True)
     if name == "run_command":
         command = approval.get("command") or str(args.get("command") or "")
-        warning = "It can write anywhere on your Mac." if approval.get("sandboxed") is False else ""
+        warning = "This command can write anywhere on your Mac." if approval.get("sandboxed") is False else ""
         return Wish("Run this command?", command=plain(command.strip(), strict=True), warning=warning)
     if name in ("write_file", "edit_file"):
         diff = approval.get("diff_preview") or ""
         is_new = name == "write_file" and not lines_changed(diff)[1]
-        wish = Wish(f"{'Create' if is_new else 'Change'} {path or 'a file'}?", diff=diff, is_file=True)
+        wish = Wish(f"{'Create' if is_new else 'Edit'} {path or 'a file'}?", diff=diff, is_file=True)
     elif name == "web_fetch":
-        return Wish("Open this web page?", command=plain(str(args.get("url") or ""), strict=True))
+        return Wish("Read this web page?", command=plain(str(args.get("url") or ""), strict=True))
     elif name == "web_search":
         return Wish("Search the web?", command=plain(str(args.get("query") or ""), strict=True))
     else:
@@ -267,22 +266,22 @@ def ending_of(session: dict[str, Any]) -> tuple[str, bool]:
     run = session.get("last_run") or {}
     steps = session.get("plan_steps") or []
     still_open = sum(s.get("status") in ("pending", "in_progress") for s in steps)
-    left = f", {still_open} of {count(len(steps), 'step')} still open" if still_open else ""
+    left = f", {still_open} of {count(len(steps), 'step')} left" if still_open else ""
     outcome = run.get("outcome")
     if outcome == "error":
         detail = one_line(run.get("detail") or "", 400).rstrip(".")
-        return f"Something went wrong{': ' + detail if detail else ''}", False
+        return f"Stopped with an error{': ' + detail if detail else ''}", False
     if outcome == "cut_off":
-        return "Its answer got too long and was cut off", False
+        return "Answer cut off, too long", False
     if outcome == "turn_limit":
-        return f"It reached its limit of {run.get('detail') or 25} turns{left}", False
+        return f"Reached limit of {run.get('detail') or 25} turns{left}", False
     if outcome == "interrupted":
-        return f"It was cut off when Hypergravity closed{left}", False
+        return f"Cut off when Hypergravity closed on your Mac{left}", False
     if outcome == "stopped":
-        return f"You stopped it{left}", False
+        return f"Stopped by you{left}", False
     if outcome == "empty":
-        return f"It stopped without an answer{left}", False
-    return (f"It stopped{left}", False) if left else ("Done", True)
+        return f"Stopped without an answer{left}", False
+    return (f"Stopped{left}", False) if left else ("Done", True)
 
 
 def took(session: dict[str, Any]) -> str:
