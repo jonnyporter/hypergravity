@@ -351,10 +351,13 @@ def _reads_as_agent(template: str) -> tuple[bool, bool]:
 
 def describe_gguf(path: Path) -> Found | None:
     try:
-        keys = read_header(path)
-        size = path.stat().st_size
+        return describe_keys(read_header(path), path, path.stat().st_size)
     except (NotGguf, OSError):
         return None
+
+
+def describe_keys(keys: dict[str, Any], path: Path, size: int) -> Found:
+    """What the keys at the beginning of a GGUF file say about the model."""
     family = str(keys.get("general.architecture", ""))
     given = keys.get("general.name")
     stem = _SHARD_RE.sub("", path.name).removesuffix(".gguf")

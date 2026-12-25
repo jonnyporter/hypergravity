@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import os
 import struct
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -32,9 +34,9 @@ class _Reader:
     Not with a mapped file: a drive that is unplugged meanwhile would end the whole helper.
     """
 
-    def __init__(self, file: BinaryIO) -> None:
+    def __init__(self, file: BinaryIO, size: int) -> None:
         self.file = file
-        self.size = os.fstat(file.fileno()).st_size
+        self.size = size
         self.data = bytearray()
         self.at = 0
 
@@ -100,26 +102,40 @@ class _Reader:
         return None
 
 
+def _keys(reader: _Reader) -> Iterator[tuple[str, Any]]:
+    reader.skip(4)
+    if reader.data[:4] != _MAGIC:
+        raise NotGguf("not a GGUF file")
+    if reader.number("<I") not in (2, 3):
+        raise NotGguf("a version that is not known")
+    reader.skip(8)
+    keys = reader.number("<Q")
+    if keys > _MOST_KEYS:
+        raise NotGguf("too many keys")
+    for _ in range(keys):
+        name = reader.text()
+        value = reader.value(reader.number("<I"))
+        if value is not None:
+            yield name, value
+
+
 def read_header(path: Path) -> dict[str, Any]:
     """All keys with their values. Long lists are left out."""
     try:
         with open(path, "rb", buffering=0) as file:
-            reader = _Reader(file)
-            reader.skip(4)
-            if reader.data[:4] != _MAGIC:
-                raise NotGguf("not a GGUF file")
-            if reader.number("<I") not in (2, 3):
-                raise NotGguf("a version that is not known")
-            reader.skip(8)
-            keys = reader.number("<Q")
-            if keys > _MOST_KEYS:
-                raise NotGguf("too many keys")
-            found: dict[str, Any] = {}
-            for _ in range(keys):
-                name = reader.text()
-                value = reader.value(reader.number("<I"))
-                if value is not None:
-                    found[name] = value
-            return found
+            return dict(_keys(_Reader(file, os.fstat(file.fileno()).st_size)))
     except (OSError, ValueError, struct.error) as exc:
         raise exc if isinstance(exc, NotGguf) else NotGguf(str(exc)) from exc
+
+
+def read_beginning(data: bytes) -> dict[str, Any]:
+    """The same from the first bytes of a file: as many keys as are whole in them. The figures
+    about the model come first, the words of the tokenizer later."""
+    found: dict[str, Any] = {}
+    try:
+        for name, value in _keys(_Reader(io.BytesIO(data), len(data))):
+            found[name] = value
+    except (ValueError, struct.error) as exc:
+        if not found:
+            raise exc if isinstance(exc, NotGguf) else NotGguf(str(exc)) from exc
+    return found
