@@ -1,0 +1,443 @@
+"""Shows the work in a session as it happens, and asks what has to be asked."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import signal
+import time
+from datetime import datetime
+from typing import Any
+
+from websockets.exceptions import ConnectionClosed
+
+from .mac import HygProblem, Live, Mac
+from .screen import Keyboard, Screen
+from .words import count, ending_of, lines_changed, moment, one_line, plain, step_of, took, wish_of
+
+DONE, FAILED, STOPPED = 0, 1, 130
+_LONGEST_DIFF = 80
+_ELSEWHERE = "It waits for you. Answer in the app or on your phone."
+# Steps that something else on the screen already shows.
+_SHOWN_ELSEWHERE = {"update_plan", "update_focus", "ask_user"}
+
+
+class Follower:
+    def __init__(
+        self,
+        mac: Mac,
+        screen: Screen,
+        keyboard: Keyboard | None,
+        session_id: str,
+        *,
+        stops: bool = True,
+        as_json: bool = False,
+        thoughts: bool = False,
+    ) -> None:
+        self._mac, self._screen, self._keyboard = mac, screen, keyboard
+        self._id = session_id
+        # Whether Ctrl-C ends the work, or only this look at it.
+        self._stops = stops
+        self._as_json = as_json
+        self._thoughts = thoughts
+
+        self._live: Live | None = None
+        self._has_begun = False
+        self._own_words: str | None = None
+        self._known: set[str] = set()
+        self._shown: set[str] = set()
+        self._running: dict[str, dict[str, Any]] = {}
+        self._thought = ""
+        self._thought_since: float | None = None
+        self._since = time.monotonic()
+        self._plan: list[dict[str, Any]] = []
+        self._question: asyncio.Task[None] | None = None
+        self._asking: set[asyncio.Task[None]] = set()
+        self._asked_about = ""
+        self._answered = False
+        self._interrupts = 0
+        self._leave: asyncio.Future[int] | None = None
+
+    async def run(self, words: str | None = None) -> int:
+        """Sends `words`, if there are any, and stays until the work is over."""
+        loop = asyncio.get_running_loop()
+        self._leave = loop.create_future()
+        with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
+            loop.add_signal_handler(signal.SIGINT, self._interrupted)
+        async with self._mac.live(self._id) as live:
+            self._live = live
+            detail = await self._mac.get(f"/api/sessions/{self._id}")
+            if words is None and not detail["is_active"]:
+                return await self._finish()
+            self._join(detail)
+            if words is not None:
+                self._own_words = words
+                kind = {"type": "steer", "mode": "queue"} if detail["is_active"] else {"type": "send_message"}
+                await live.send(json.dumps({**kind, "content": words}))
+                if detail["is_active"]:
+                    self._note("It is still working on something. This comes next.")
+            listening = asyncio.create_task(self._listen(live))
+            ticking = asyncio.create_task(self._tick())
+            try:
+                await asyncio.wait({listening, self._leave}, return_when=asyncio.FIRST_COMPLETED)
+                if self._leave.done():
+                    return self._leave.result()
+                return listening.result()
+            finally:
+                await _end(listening, ticking, *self._asking)
+                with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
+                    loop.remove_signal_handler(signal.SIGINT)
+                self._screen.status(None)
+                self._screen.end_answer()
+
+    # ---------------------------------------------------------------- listening
+
+    async def _listen(self, live: Live) -> int:
+        try:
+            async for raw in live:
+                event = json.loads(raw)
+                if self._as_json:
+                    self._screen.tell(json.dumps(event, ensure_ascii=False))
+                is_over = self._take(event)
+                if is_over is not None:
+                    return await self._finish() if is_over else FAILED
+        except ConnectionClosed:
+            pass
+        raise HygProblem("Hypergravity closed while it was working.")
+
+    async def _tick(self) -> None:
+        while True:
+            await asyncio.sleep(0.25)
+            self._screen.draw()
+
+    def _join(self, detail: dict[str, Any]) -> None:
+        """What was there before this look at it."""
+        for message in detail["messages"]:
+            for tool in message["tool_calls"]:
+                if tool["status"] in _OPEN:
+                    self._running[tool["id"]] = tool
+                else:
+                    self._shown.add(tool["id"])
+        self._plan = detail["session"].get("plan_steps") or []
+        if not detail["is_active"]:
+            return
+        self._has_begun = True
+        if began := moment(detail.get("active_started_at")):
+            self._since -= max(0.0, (datetime.now().astimezone() - began).total_seconds())
+        self._state(detail["active_state"], detail.get("active_detail") or "")
+        if detail["pending_approvals"]:
+            self._ask_approval(detail["pending_approvals"][0])
+        elif detail["pending_questions"]:
+            self._ask_question(detail["pending_questions"][0])
+
+    def _take(self, event: dict[str, Any]) -> bool | None:
+        """`True` when the work is over, `False` when it never began."""
+        match event.get("type"):
+            case "status":
+                if event["state"] == "idle":
+                    return True if self._has_begun else None
+                self._has_begun = True
+                self._state(event["state"], event.get("detail") or "")
+            case "model_load_progress":
+                self._status(f"Loading the model, {round(event['progress'] * 100)} percent")
+            case "message_created":
+                self._message(event["message"])
+            case "steer_applied":
+                self._their_words(event.get("message", {}).get("content") or "")
+            case "reasoning_delta":
+                self._think(event["delta"])
+            case "content_delta":
+                self._end_thought()
+                if event["message_id"] in self._known and not self._as_json:
+                    self._screen.answer(event["delta"])
+            case "tool_call_started" | "tool_call_updated":
+                self._end_thought()
+                self._step(event["tool_call"])
+            case "approval_required":
+                self._ask_approval(event["approval"])
+            case "question_required":
+                self._ask_question(event["question"])
+            case "approval_cancelled" | "question_cancelled":
+                self._forget_question(event.get("approval_id") or event.get("question_id"))
+            case "plan_updated":
+                self._show_plan(event["steps"])
+            case "turn_completed":
+                self._turn_over(event["message"])
+            case "error":
+                if not self._has_begun:
+                    self._note(self._screen.bad(plain(event.get("message") or "It did not start.")))
+                    return False
+        return None
+
+    # -------------------------------------------------------------------- shown
+
+    def _note(self, text: str, kind: str = "note") -> None:
+        if not self._as_json:
+            self._screen.say(text, kind)
+
+    def _status(self, words: str) -> None:
+        if not self._as_json:
+            self._screen.status(words, self._since)
+
+    def _state(self, state: str, detail: str) -> None:
+        if state in ("waiting_approval", "waiting_answer"):
+            return self._screen.status(None)
+        running = list(self._running.values())
+        if state == "running_tool" and running:
+            words = str(step_of(running[-1]))
+        elif state == "loading_model":
+            words = "Loading the model"
+        elif detail and not detail.endswith("...") and state in ("thinking", "streaming"):
+            words = one_line(detail)
+        else:
+            words = {"thinking": "Thinking", "streaming": "Writing"}.get(state, "Working")
+        if words != "Writing" and not self._as_json:
+            self._screen.end_answer()
+        self._status(words)
+
+    def _message(self, message: dict[str, Any]) -> None:
+        if message["role"] == "assistant":
+            self._known.add(message["id"])
+        elif message["role"] in ("user", "steer"):
+            self._has_begun = True
+            self._their_words(message.get("content") or "")
+
+    def _their_words(self, words: str) -> None:
+        """What was said from somewhere else. What was typed here is on the screen already."""
+        if words == self._own_words:
+            self._own_words = None
+        elif words:
+            self._note(self._screen.accent("> ") + one_line(words, 200), "words")
+
+    def _think(self, piece: str) -> None:
+        if self._thought_since is None:
+            self._thought_since = time.monotonic()
+        self._thought += piece
+        lines = [line.strip() for line in self._thought[-600:].splitlines() if line.strip()]
+        self._status("Thinking\n" + plain(lines[-1]) if lines else "Thinking")
+
+    def _end_thought(self) -> None:
+        if self._thought_since is None:
+            return
+        seconds, thought = time.monotonic() - self._thought_since, self._thought.strip()
+        self._thought, self._thought_since = "", None
+        if self._thoughts and thought:
+            self._note("\n".join(self._screen.dim(line) for line in plain(thought).splitlines()), "thought")
+        elif seconds >= 3:
+            self._note(self._screen.dim(f"· Thought for {round(seconds)} s"), "step")
+
+    def _step(self, tool: dict[str, Any]) -> None:
+        if tool["id"] == self._asked_about and tool["status"] not in _OPEN:
+            self._forget_question(None)
+        if tool["status"] in _OPEN:
+            self._running[tool["id"]] = tool
+            if tool["status"] == "running" and tool["name"] not in _SHOWN_ELSEWHERE:
+                self._status(str(step_of(tool)))
+            return
+        self._running.pop(tool["id"], None)
+        if tool["id"] in self._shown or tool["name"] in _SHOWN_ELSEWHERE:
+            return
+        self._shown.add(tool["id"])
+        step, screen = step_of(tool), self._screen
+        line = f"{screen.bad('×') if step.is_bad else screen.dim('·')} {screen.dim(step.words)}"
+        if step.code:
+            line += f" {step.code}"
+        if step.rest:
+            line += screen.bad(step.rest) if step.is_bad else screen.dim(step.rest)
+        if counts := screen.counts(step.added, step.removed):
+            line += f" {counts}"
+        self._note(line, "step")
+
+    def _turn_over(self, message: dict[str, Any]) -> None:
+        self._end_thought()
+        if message["id"] not in self._known and not self._as_json and message.get("content"):
+            # It had begun before this look at it.
+            self._screen.answer(message["content"])
+        self._known.discard(message["id"])
+        for tool in message["tool_calls"]:
+            self._step(tool)
+        if not self._as_json:
+            self._screen.end_answer()
+
+    def _show_plan(self, steps: list[dict[str, Any]]) -> None:
+        before, self._plan = self._plan, steps
+        screen = self._screen
+        if [s["title"] for s in before] != [s["title"] for s in steps]:
+            marks = {"done": screen.good("●"), "in_progress": screen.accent("◐"), "failed": screen.bad("×")}
+            lines = [f"{marks.get(s['status'], screen.dim('○'))} {plain(s['title'])}" for s in steps]
+            if lines:
+                self._note("\n".join(lines), "plan")
+            return
+        for index, (old, new) in enumerate(zip(before, steps, strict=True), 1):
+            if new["status"] == "in_progress" and old["status"] != "in_progress":
+                self._note(f"{screen.accent('◐')} {screen.dim(f'{index} of {len(steps)}')} {plain(new['title'])}", "plan")
+
+    # -------------------------------------------------------------------- asked
+
+    def _ask(self, step: str, asking: Any) -> None:
+        self._forget_question(None, quietly=True)
+        self._asked_about, self._answered = step, False
+        self._question = asyncio.create_task(asking)
+        # Kept until it is over, also when nothing waits for it any more.
+        self._asking.add(self._question)
+        self._question.add_done_callback(self._asked)
+
+    def _asked(self, task: asyncio.Task[None]) -> None:
+        self._asking.discard(task)
+        if task.cancelled() or (problem := task.exception()) is None:
+            return
+        # Without the terminal nobody can answer here, but the work goes on.
+        self._screen.is_asking = False
+        if isinstance(problem, (OSError, EOFError)):
+            self._note(_ELSEWHERE, "asked")
+        elif self._leave is not None and not self._leave.done():
+            self._leave.set_exception(problem)
+
+    def _ask_approval(self, approval: dict[str, Any]) -> None:
+        if not self._as_json:
+            self._ask(approval["tool_call_id"], self._approve(approval))
+
+    def _ask_question(self, question: dict[str, Any]) -> None:
+        if not self._as_json:
+            self._ask(question["tool_call_id"], self._answer(question))
+
+    def _forget_question(self, id: str | None, *, quietly: bool = False) -> None:
+        """It was answered on another device, or is not needed any more."""
+        task, self._question, self._asked_about = self._question, None, ""
+        if task is None or task.done() or self._answered:
+            return
+        task.cancel()
+        self._screen.is_asking = False
+        if not quietly and id is None:
+            self._note(self._screen.dim("Answered on another device."), "asked")
+
+    async def _approve(self, approval: dict[str, Any]) -> None:
+        screen, wish = self._screen, wish_of(approval)
+        lines = [screen.bold(wish.question)]
+        rest: list[str] = []
+        if wish.command:
+            lines += ["  " + line for line in wish.command.splitlines()]
+        if wish.diff:
+            changed = screen.diff(wish.diff)
+            lines[0] += "  " + screen.counts(*lines_changed(wish.diff))
+            lines += changed[:_LONGEST_DIFF]
+            rest = changed[_LONGEST_DIFF:]
+        if wish.more:
+            lines += ["  " + line for line in wish.more.splitlines()]
+        if wish.warning:
+            lines.append(screen.bad(wish.warning))
+        screen.status(None)
+        self._note("\n".join(lines), "asked")
+        if self._keyboard is None:
+            return self._note(_ELSEWHERE, "asked")
+        while True:
+            keys = {"y": "yes", "n": "no"}
+            if wish.is_file:
+                keys["a"] = "yes to all file edits in this session"
+            if rest:
+                keys["v"] = f"view {count(len(rest), 'more line')}"
+            key = await self._key(keys)
+            if key != "v":
+                break
+            self._note("\n".join(rest), "asked")
+            rest = []
+        self._answered = True
+        decision = {"y": "approve", "n": "reject", "a": "approve_session"}[key]
+        await self._reply(f"/api/approvals/{approval['id']}", {"decision": decision})
+
+    async def _key(self, keys: dict[str, str]) -> str:
+        assert self._keyboard is not None
+        screen = self._screen
+        screen.is_asking = True
+        screen.say("  ".join(f"{screen.accent(key)} {screen.dim(words)}" for key, words in keys.items()), "asked")
+        try:
+            return await self._keyboard.key("".join(keys))
+        finally:
+            screen.is_asking = False
+
+    async def _answer(self, question: dict[str, Any]) -> None:
+        screen, options = self._screen, question.get("options") or []
+        lines = [screen.bold(plain(question["question"]))]
+        lines += [f"{screen.accent(str(n))} {plain(option)}" for n, option in enumerate(options, 1)]
+        screen.status(None)
+        self._note("\n".join(lines), "asked")
+        if self._keyboard is None:
+            return self._note(_ELSEWHERE, "asked")
+        hint = "A number, or your own words, then return." if options else "Your answer, then return."
+        screen.is_asking = True
+        self._note(screen.dim(hint), "asked")
+        try:
+            words = await self._keyboard.line()
+        finally:
+            screen.is_asking = False
+        if words.isdecimal() and 1 <= int(words) <= len(options):
+            words = options[int(words) - 1]
+        self._answered = True
+        await self._reply(f"/api/questions/{question['id']}", {"answer": words})
+
+    async def _reply(self, path: str, body: dict[str, Any]) -> None:
+        try:
+            await self._mac.post(path, body)
+        except HygProblem as exc:
+            self._note(str(exc), "asked")
+
+    # ---------------------------------------------------------------------- end
+
+    def _interrupted(self) -> None:
+        self._interrupts += 1
+        assert self._leave is not None
+        if not self._stops:
+            self._note("It goes on without you. To end it: hyg stop")
+            if not self._leave.done():
+                self._leave.set_result(DONE)
+        elif self._interrupts > 1 or self._live is None:
+            if not self._leave.done():
+                self._leave.set_result(STOPPED)
+        elif self._live is not None:
+            self._forget_question(None, quietly=True)
+            self._status("Stopping")
+            self._sending = asyncio.ensure_future(self._live.send(json.dumps({"type": "stop_generation"})))
+
+    async def _finish(self) -> int:
+        self._forget_question(None, quietly=True)
+        session = (await self._mac.get(f"/api/sessions/{self._id}"))["session"]
+        words, is_good = ending_of(session)
+        outcome = (session.get("last_run") or {}).get("outcome")
+        code = DONE if is_good else STOPPED if outcome == "stopped" else FAILED
+        if self._as_json:
+            over = {"type": "ended", "session_id": self._id, "outcome": outcome, "exit_code": code}
+            self._screen.tell(json.dumps(over))
+            return code
+        self._screen.status(None)
+        line = words + (f" after {time_taken}" if (time_taken := took(session)) and is_good else "") + "."
+        with contextlib.suppress(HygProblem):
+            line += await self._changes()
+        screen = self._screen
+        self._note(line if is_good or code == STOPPED else screen.bad(line), "end")
+        return code
+
+    async def _changes(self) -> str:
+        """What is not committed, and how to look at it."""
+        found = await self._mac.get(f"/api/sessions/{self._id}/changes")
+        files = found.get("files") or []
+        if not files:
+            return ""
+        counts = [lines_changed(file["diff"]) for file in files]
+        total = self._screen.counts(sum(c[0] for c in counts), sum(c[1] for c in counts))
+        is_one = len(files) == 1
+        return (
+            f" {count(len(files), 'file')} changed and not committed"
+            f"{', ' + total if total else ''}. To see {'it' if is_one else 'them'}: hyg diff"
+        )
+
+
+_OPEN = ("running", "pending_approval", "waiting_answer")
+
+
+async def _end(*tasks: asyncio.Task[Any]) -> None:
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task

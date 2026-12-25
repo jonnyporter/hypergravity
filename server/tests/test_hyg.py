@@ -1,0 +1,530 @@
+"""`hyg` in a terminal of its own, with a real helper and the fake model server."""
+
+from __future__ import annotations
+
+import json
+import os
+import pty
+import re
+import select
+import signal
+import socket
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from hypergravity_server.hyg import words
+from hypergravity_server.hyg.__main__ import read
+from hypergravity_server.hyg.commands import find_session, in_folder, with_piped
+from hypergravity_server.hyg.mac import HygProblem
+
+SUPPORT = Path(__file__).parent / "support"
+_CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def until(true: Callable[[], Any], seconds: float = 15) -> Any:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if found := true():
+            return found
+        time.sleep(0.03)
+    raise AssertionError("Timed out")
+
+
+def git(folder: Path, *args: str) -> str:
+    who = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com"]
+    return subprocess.run(["git", *who, *args], cwd=folder, check=True, capture_output=True, text=True).stdout
+
+
+class Home:
+    """A Mac of its own: settings, a helper, models, and a folder under Git."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.port, self.model_port = free_port(), free_port()
+        self.state = root / "models.json"
+        self.env = {
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": str(root),
+            "TERM": "xterm-256color",
+            "LANG": "en_US.UTF-8",
+            "HYPERGRAVITY_CONFIG": str(root / "config.json"),
+            "HYPERGRAVITY_DB": str(root / "helper.db"),
+            "HYPERGRAVITY_LMS_BIN": str(SUPPORT / "fake_lms.py"),
+            "FAKE_LMS_STATE": str(self.state),
+            "HYPERGRAVITY_HOST": "127.0.0.1",
+            "HYPERGRAVITY_DISABLE_WORMHOLE": "1",
+            "HYPERGRAVITY_DISABLE_MDNS": "1",
+            "HYPERGRAVITY_LM_STUDIO_URL": f"http://127.0.0.1:{self.model_port}",
+            "GIT_AUTHOR_NAME": "Sam",
+            "GIT_AUTHOR_EMAIL": "sam@example.com",
+            "GIT_COMMITTER_NAME": "Sam",
+            "GIT_COMMITTER_EMAIL": "sam@example.com",
+        }
+        fake = [str(SUPPORT / "fake_lmstudio.py"), "--port", str(self.model_port), "--state", str(self.state), "--delay", "0.002"]
+        self._running = [
+            subprocess.Popen([sys.executable, *fake], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+            subprocess.Popen(
+                [sys.executable, "-m", "hypergravity_server.cli", "--app-owned", "--no-lms-autostart", "--port", str(self.port)],
+                env=self.env, cwd=root, stdin=subprocess.PIPE, stdout=(root / "helper.log").open("wb"), stderr=subprocess.STDOUT,
+            ),
+        ]
+        until(lambda: self._answers(self.port, "/health") and self._answers(self.model_port, "/v1/models"))
+        self.token = json.loads((root / "config.json").read_text())["token"]
+
+    @staticmethod
+    def _answers(port: int, path: str) -> bool:
+        try:
+            return httpx.get(f"http://127.0.0.1:{port}{path}", timeout=1).status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    def close(self) -> None:
+        for process in self._running:
+            process.terminate()
+            process.wait(10)
+
+    def folder(self, name: str) -> Path:
+        folder = self.root / name
+        folder.mkdir()
+        git(folder, "init", "-q", "-b", "main")
+        (folder / "days.py").write_text('def day_of(row):\n    day = row["date"]\n    return day\n')
+        git(folder, "add", ".")
+        git(folder, "commit", "-qm", "Start")
+        return folder
+
+    def api(self, method: str, path: str, **more: Any) -> Any:
+        headers = {"Authorization": f"Bearer {self.token}"}
+        return httpx.request(method, f"http://127.0.0.1:{self.port}{path}", headers=headers, timeout=20, **more).json()
+
+    def last(self) -> dict[str, Any]:
+        return max(self.api("GET", "/api/sessions")["sessions"], key=lambda s: s["created_at"])
+
+    def hyg(self, folder: Path, *args: str, given: str | None = None) -> subprocess.CompletedProcess[str]:
+        """Without a terminal, as a script would start it."""
+        return subprocess.run(
+            [sys.executable, "-m", "hypergravity_server.hyg", *args], env=self.env, cwd=folder, text=True,
+            input=given, stdin=None if given is not None else subprocess.DEVNULL, capture_output=True, timeout=40, start_new_session=True,
+        )
+
+    def terminal(self, folder: Path, *args: str) -> Terminal:
+        return Terminal([sys.executable, "-m", "hypergravity_server.hyg", *args], self.env, folder)
+
+
+class Terminal:
+    def __init__(self, argv: list[str], env: dict[str, str], folder: Path) -> None:
+        self.pid, self._handle = pty.fork()
+        if self.pid == 0:
+            os.chdir(folder)
+            os.execve(argv[0], argv, env)
+        self.raw = ""
+        self.seen = 0
+
+    @property
+    def text(self) -> str:
+        return _CODES.sub("", self.raw).replace("\r\n", "\n")
+
+    def _read(self, wait: float) -> bool:
+        if not select.select([self._handle], [], [], wait)[0]:
+            return True
+        try:
+            data = os.read(self._handle, 65536)
+        except OSError:
+            return False
+        self.raw += data.decode("utf-8", "replace")
+        return bool(data)
+
+    def sees(self, words: str, seconds: float = 15) -> str:
+        """Waits for words that came after the last ones it waited for."""
+        end = time.monotonic() + seconds
+        while words not in self.text[self.seen :]:
+            if time.monotonic() > end or not self._read(0.1):
+                raise AssertionError(f"{words!r} did not come up in:\n{self.text[self.seen :]}")
+        self.seen = self.text.index(words, self.seen) + len(words)
+        return self.text
+
+    def look(self, seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0 and self._read(left):
+            pass
+
+    def press(self, key: str) -> None:
+        self.look(0.75)  # A key in the first moment does not count.
+        self.type(key)
+
+    def type(self, text: str) -> None:
+        os.write(self._handle, text.encode())
+
+    def ends(self, seconds: float = 15) -> int:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and self._read(0.05):
+            pass
+        for _ in range(100):
+            pid, code = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                os.close(self._handle)
+                return os.waitstatus_to_exitcode(code)
+            time.sleep(0.05)
+        os.kill(self.pid, signal.SIGKILL)
+        os.waitpid(self.pid, 0)
+        raise AssertionError(f"Still running:\n{self.text}")
+
+
+@pytest.fixture(scope="module")
+def home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Home]:
+    made = Home(tmp_path_factory.mktemp("home").resolve())
+    yield made
+    made.close()
+
+
+# ---------------------------------------------------------------- the whole way
+
+
+def test_the_answer_alone_goes_to_the_output(home: Home) -> None:
+    done = home.hyg(home.folder("answer"), "what is this")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "You wrote: what is this\n"
+    assert "Muse Glimmer 1.5 30B. Agent: asks before" in done.stderr
+    assert "Done" in done.stderr
+    assert "\x1b" not in done.stdout + done.stderr
+
+
+def test_what_is_piped_in_goes_along(home: Home) -> None:
+    done = home.hyg(home.folder("piped"), "look", given="one\ntwo\n")
+    assert done.returncode == 0, done.stderr
+    said = home.api("GET", f"/api/sessions/{home.last()['id']}")["messages"][0]["content"]
+    assert said == "look\n\n```\none\ntwo\n```"
+
+
+def test_approve_a_change_with_a_key(home: Home) -> None:
+    folder = home.folder("change")
+    there = home.terminal(folder, "[edit days.py]")
+    there.sees("Read target file")
+    there.sees("Change days.py?")
+    there.sees('+    day = row.get("date")')
+    there.sees("y yes  n no  a yes to all file edits")
+    there.press("y")
+    there.sees("Changed days.py +1 -1")
+    there.sees("Updated days.py")
+    there.sees("1 file changed and not committed, +1 -1. To see it: hyg diff")
+    assert there.ends() == 0
+    assert 'row.get("date")' in (folder / "days.py").read_text()
+
+    shown = home.hyg(folder, "diff").stdout
+    assert shown.splitlines()[0] == "days.py  +1 -1"
+    assert '-    day = row["date"]' in shown
+    assert home.hyg(folder, "diff", "--names").stdout == "days.py  +1 -1\n"
+    made = home.hyg(folder, "commit", "-m", "Rows without a date")
+    assert made.stdout == "Committed: Rows without a date\n", made.stderr
+    assert git(folder, "log", "-1", "--format=%s").strip() == "Rows without a date"
+    assert home.hyg(folder, "commit").returncode == 1
+
+
+def test_say_no_to_a_command(home: Home) -> None:
+    folder = home.folder("refuse")
+    there = home.terminal(folder, "[run touch made.txt]")
+    there.sees("Run this command?")
+    there.sees("touch made.txt")
+    there.press("a")  # Not offered for commands.
+    there.press("n")
+    there.sees("Did not run touch made.txt, you said no")
+    assert there.ends() == 0
+    assert not (folder / "made.txt").exists()
+
+
+def test_a_key_that_came_too_early_does_not_count(home: Home) -> None:
+    folder = home.folder("early")
+    there = home.terminal(folder, "[run touch made.txt]")
+    there.sees("Run this command?")
+    there.type("y")
+    there.look(1)
+    assert not (folder / "made.txt").exists()
+    there.type("yy")  # Two at once were not one key.
+    there.look(0.3)
+    assert not (folder / "made.txt").exists()
+    there.type("y")
+    there.sees("Ran touch made.txt")
+    assert there.ends() == 0
+    assert (folder / "made.txt").exists()
+
+
+def test_a_command_cannot_hide_behind_escape_codes(home: Home) -> None:
+    state = json.loads(home.state.read_text())
+    command = "echo safe\u202e\x1b[2K\x1b[1Atouch bad.txt"
+    state["scripts"] = {"hide it": [{"tools": [{"name": "run_command", "arguments": {"command": command}}]}]}
+    home.state.write_text(json.dumps(state))
+    there = home.terminal(home.folder("hidden"), "hide it")
+    there.sees("echo safe\\u202e\\u001b[2K\\u001b[1Atouch bad.txt")
+    there.press("n")
+    assert there.ends() == 0
+
+
+def test_an_answer_from_the_phone_ends_the_question(home: Home) -> None:
+    folder = home.folder("phone")
+    there = home.terminal(folder, "[run touch made.txt]")
+    there.sees("Run this command?")
+    waiting = home.api("GET", f"/api/sessions/{home.last()['id']}")["pending_approvals"][0]
+    home.api("POST", f"/api/approvals/{waiting['id']}", json={"decision": "approve"})
+    there.sees("Answered on another device.")
+    there.sees("Ran touch made.txt")
+    assert there.ends() == 0
+
+
+def test_answer_a_question_with_its_number(home: Home) -> None:
+    there = home.terminal(home.folder("question"), "[ask]")
+    there.sees("Which output format do you prefer?")
+    there.sees("2 CSV")
+    there.sees("then return.")
+    there.type("2\n")
+    there.sees("You answered: CSV.")
+    assert there.ends() == 0
+
+
+def test_ctrl_c_ends_the_work(home: Home) -> None:
+    there = home.terminal(home.folder("stop"), "[run sleep 30]", "--mode", "auto")
+    there.sees("Running sleep 30")
+    there.type("\x03")
+    there.sees("You stopped it")
+    assert there.ends() == 130
+    assert not home.last()["is_active"]
+
+
+def test_watching_only_looks_on(home: Home) -> None:
+    folder = home.folder("watch")
+    left = home.hyg(folder, "-d", "--mode", "auto", "[run sleep 2]")
+    assert left.returncode == 0, left.stderr
+    session = home.last()
+    assert left.stdout.strip() == session["id"][:4]
+    there = home.terminal(folder, "watch")
+    there.sees("sleep 2")
+    there.type("\x03")
+    there.sees("It goes on without you")
+    assert there.ends() == 0
+    assert home.api("GET", f"/api/sessions/{session['id']}")["is_active"]
+    again = home.terminal(folder, "watch", session["id"][:4])
+    again.sees("Ran sleep 2")
+    again.sees("The command finished with exit code 0.")
+    assert again.ends() == 0
+
+
+def test_stop_from_somewhere_else(home: Home) -> None:
+    folder = home.folder("elsewhere")
+    assert home.hyg(folder, "stop").returncode == 1
+    home.hyg(folder, "-d", "--mode", "auto", "[run sleep 30]")
+    until(lambda: home.last()["is_active"])
+    done = home.hyg(folder, "stop")
+    assert done.stdout == "Stopped [run sleep 30].\n", done.stderr
+
+
+def test_goes_on_in_the_same_session(home: Home) -> None:
+    folder = home.folder("again")
+    home.hyg(folder, "first")
+    first = home.last()["id"]
+    done = home.hyg(folder, "go", "second", "--mode", "plan")
+    assert done.stdout == "You wrote: second\n", done.stderr
+    session = home.api("GET", f"/api/sessions/{first}")
+    assert session["session"]["agent_mode"] == "plan"
+    assert [m["content"] for m in session["messages"] if m["role"] == "user"] == ["first", "second"]
+
+
+def test_a_copy_of_its_own_and_back(home: Home) -> None:
+    folder = home.folder("copied")
+    done = home.hyg(folder, "--copy", "--edits", "[edit days.py]")
+    assert done.returncode == 0, done.stderr
+    assert "in a copy of its own" in done.stderr
+    assert 'row["date"]' in (folder / "days.py").read_text()
+    # The folder it came from finds the session, although the work is somewhere else.
+    assert home.hyg(folder, "commit", "-m", "In the copy").returncode == 0
+    merged = home.hyg(folder, "merge")
+    assert merged.stdout.startswith("1 commit merged into main in "), merged.stderr
+    assert 'row.get("date")' in (folder / "days.py").read_text()
+
+
+def test_puts_the_files_back(home: Home) -> None:
+    folder = home.folder("undone")
+    home.hyg(folder, "--edits", "[write new.txt]")
+    assert (folder / "new.txt").exists()
+    there = home.terminal(folder, "back")
+    there.sees("1 [write new.txt]")
+    there.press("1")
+    there.sees("new.txt  goes away")
+    there.sees("n no")
+    there.press("y")
+    there.sees("The files are back")
+    assert there.ends() == 0
+    assert not (folder / "new.txt").exists()
+    assert home.hyg(folder, "back", "--undo").returncode == 0
+    assert (folder / "new.txt").exists()
+
+
+def test_events_for_scripts(home: Home) -> None:
+    done = home.hyg(home.folder("json"), "--json", "[run echo hi]", "--mode", "auto")
+    events = [json.loads(line) for line in done.stdout.splitlines()]
+    assert done.stderr == ""
+    assert {"message_created", "tool_call_updated", "content_delta", "turn_completed"} <= {e["type"] for e in events}
+    assert events[-1] == {"type": "ended", "session_id": home.last()["id"], "outcome": "completed", "exit_code": 0}
+
+
+def test_a_conversation(home: Home) -> None:
+    there = home.terminal(home.folder("talk"))
+    there.sees("Ctrl-D leaves.")
+    there.type("hello\n")
+    there.sees("You wrote: hello")
+    there.sees("Done")
+    there.type("/diff\n")
+    there.sees("Nothing has changed in talk")
+    there.type("and again\n")
+    there.sees("You wrote: and again")
+    there.sees("Done")
+    said = home.api("GET", f"/api/sessions/{home.last()['id']}")["messages"]
+    assert [m["content"] for m in said if m["role"] == "user"] == ["hello", "and again"]
+    there.type("one\ntwo\nthree")
+    there.look(0.5)
+    there.type("\n")
+    there.sees("You wrote: one")
+    there.sees("Done")
+    said = home.api("GET", f"/api/sessions/{home.last()['id']}")["messages"]
+    assert [m["content"] for m in said if m["role"] == "user"][-1] == "one\ntwo\nthree"
+    there.type("\x04")
+    assert there.ends() == 0
+
+
+def test_lists_and_state(home: Home) -> None:
+    folder = home.folder("listed")
+    home.hyg(folder, "name me")
+    listed = home.hyg(folder, "ls", "--here").stdout
+    assert "name me" in listed and "listed, done" in listed
+    assert json.loads(home.hyg(folder, "ls", "--here", "--json").stdout)[0]["title"] == "name me"
+    state = home.hyg(folder, "status").stdout
+    assert "Muse Glimmer 1.5 30B is loaded" in state
+    assert "GB are free." in state
+    models = home.hyg(folder, "models").stdout
+    assert models.startswith("● Muse Glimmer 1.5 30B")
+    assert "Coder Small 8B" in models
+
+
+def test_the_code_for_a_phone_stays_in_the_terminal(home: Home) -> None:
+    done = home.hyg(home.root, "pair")
+    assert done.returncode == 1
+    assert home.token not in done.stdout + done.stderr
+    there = home.terminal(home.root, "pair")
+    there.sees("Whoever has this code can use this Mac.")
+    assert there.ends() == 0
+
+
+def test_a_failure_says_why(home: Home) -> None:
+    done = home.hyg(home.folder("failure"), "[fail]")
+    assert done.returncode == 1
+    assert "Something went wrong" in done.stderr
+
+
+def test_another_program_on_the_port_does_not_get_the_key(home: Home, tmp_path: Path) -> None:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    seen: list[str] = []
+
+    class Other(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            seen.append(self.headers.get("Authorization") or "")
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"status": "ok", "server_id": "someone else"}')
+
+        def log_message(self, *_: Any) -> None: ...
+
+    other = HTTPServer(("127.0.0.1", 0), Other)
+    Thread(target=other.serve_forever, daemon=True).start()
+    settings = {"token": "t" * 32, "server_id": "mine", "port": other.server_port}
+    (tmp_path / "config.json").write_text(json.dumps(settings))
+    env = {**home.env, "HYPERGRAVITY_CONFIG": str(tmp_path / "config.json"), "HYPERGRAVITY_DB": str(tmp_path / "x.db"), "HYPERGRAVITY_APP": "/nowhere.app"}
+    done = subprocess.run([sys.executable, "-m", "hypergravity_server.hyg", "status"], env=env, capture_output=True, text=True, timeout=20)
+    other.shutdown()
+    assert done.returncode == 1
+    assert "app is not on this Mac" in done.stderr
+    assert seen == [""]
+
+
+# ------------------------------------------------------------------- small parts
+
+
+def test_words_that_begin_like_a_command() -> None:
+    assert read(["fix", "it"])[0] == "run"
+    assert read(["fix", "it"])[1].text == "fix it"
+    assert read(["run", "stop", "the", "timer"])[1].text == "stop the timer"
+    assert read(["--mode", "plan", "how", "-C", "/tmp"])[1].text == "how"
+    assert read(["stop", "the", "timer"])[1].session == ["the", "timer"]
+    with pytest.raises(HygProblem, match="Unrecognized arguments"):
+        read(["ls", "--what"])
+
+
+def test_finds_sessions() -> None:
+    def made(id: str, title: str, folder: str, copy_of: str | None = None) -> dict[str, Any]:
+        return {"id": id, "title": title, "workspace_path": folder, "copy_of": copy_of}
+
+    sessions = [
+        made("abcd1", "Fix the importer", "/w/copy", "/w/app"),
+        made("abce2", "Fix the export", "/w/app"),
+        made("f00d3", "Docs", "/w"),
+    ]
+    assert find_session(sessions, "abcd")["id"] == "abcd1"
+    assert find_session(sessions, "docs")["id"] == "f00d3"
+    with pytest.raises(HygProblem, match="2 sessions could be meant"):
+        find_session(sessions, "fix")
+    with pytest.raises(HygProblem, match="No session is called"):
+        find_session(sessions, "nothing")
+    assert [s["id"] for s in in_folder(sessions, Path("/w/app/src"))] == ["abcd1", "abce2"]
+    assert [s["id"] for s in in_folder(sessions, Path("/w/other"))] == ["f00d3"]
+    assert in_folder(sessions, Path("/elsewhere")) == []
+
+
+def test_piped_text_cannot_leave_its_fence() -> None:
+    assert with_piped("look", "") == "look"
+    assert with_piped("", "a") == "```\na\n```"
+    assert with_piped("look", "```\nx") == "look\n\n````\n```\nx\n````"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "said"),
+    [(0.4, "0 s"), (59, "59 s"), (60, "1 min"), (130, "2 min 10 s"), (3600, "1 h"), (3725, "1 h 2 min")],
+)
+def test_spans(seconds: float, said: str) -> None:
+    assert words.span(seconds) == said
+
+
+def test_steps_in_words() -> None:
+    def step(name: str, status: str = "completed", output: str = "", diff: str | None = None, **args: Any) -> str:
+        return str(words.step_of({"name": name, "status": status, "output": output, "diff_preview": diff, "arguments_json": json.dumps(args)}))
+
+    assert step("run_command", command="cd app && npm test") == "Ran npm test"
+    assert step("run_command", "running", command="npm test") == "Running npm test"
+    assert step("run_command", "error", "3 failed, 2 passed", command="npm test") == "Ran npm test, 3 failed"
+    assert step("run_command", "rejected", "Rejected by user", command="rm x") == "Did not run rm x, you said no"
+    assert step("run_command", "rejected", "Skipped due to user steering interrupt.", command="x") == "Did not run x, skipped"
+    assert step("write_file", path="a/new.py", diff="@@ -0,0 +1 @@\n+x") == "Wrote new.py"
+    assert step("edit_file", path="a/b.py", diff="@@ -1 +1 @@\n-x\n+y") == "Changed b.py"
+    assert step("other_tool", tool="Sheets") == "Used Sheets"
+    assert step("read_file") == "Read a file"
+
+
+def test_counts_lines_that_look_like_headers() -> None:
+    assert words.lines_changed("--- a\n+++ b\n@@ -1,2 +1,2 @@\n--- not a header\n+++ nor this\n x") == (1, 1)
+    assert words.lines_changed(None) == (0, 0)
+
+
+def test_nothing_moves_the_cursor() -> None:
+    assert words.plain("a\x1b[2Jb\r\n") == "a\\u001b[2Jb\n"
+    assert words.plain("naïve 日本\t🙂") == "naïve 日本\t🙂"
+    assert words.plain("a\u202eb", strict=True) == "a\\u202eb"
