@@ -36,7 +36,7 @@ from .process import Helper
 
 _FILE = "models.json"
 # Raise it when `Found` changes, so that everything is read again.
-_FORM = 6
+_FORM = 7
 DEFAULTS: dict[str, Any] = {
     "context_length": 0,
     "idle_minutes": 15,
@@ -94,7 +94,7 @@ class Engines:
 
 def tidy(name: str) -> str:
     """"muse-glimmer-1.5-30B-MLX-4bit" is "Muse Glimmer 1.5 30B" for people."""
-    name = name.rsplit("/", 1)[-1].removesuffix(".gguf")
+    name = families.shown(name.rsplit("/", 1)[-1]).removesuffix(".gguf")
     while (shorter := _TIDY_RE.sub("", name)) != name and shorter.strip("-_. "):
         name = shorter
     parts = [p for p in re.split(r"[-_ ]+", name) if p]
@@ -125,7 +125,7 @@ def lm_studio_names(home: Path) -> dict[str, tuple[str, list[str], str]]:
         value = (
             model["defaultIdentifier"],
             [n for n in also if isinstance(n, str)] if isinstance(also, list) else [],
-            str(model.get("displayName") or ""),
+            families.shown(str(model.get("displayName") or "")),
         )
         folder = model.get("concreteModelDirAbsolutePath")
         if str(model.get("format", "")).lower() == "gguf":

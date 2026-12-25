@@ -15,7 +15,7 @@ from hypergravity_server.localmodels.helpers import Known
 from hypergravity_server.localmodels.hub import HubError
 from support.fake_hub import Site
 from test_downloads import Desk, desk, model, site, until  # noqa: F401
-from test_local_models import lm, look, make_gguf
+from test_local_models import lm, look, make_gguf, make_mlx
 from test_local_service import Make, ask, make  # noqa: F401
 
 NAME = "One-DFlash2-Q4_K_M"
@@ -91,6 +91,25 @@ def test_one_that_its_maker_has_put_beside_the_model(
         assert what_goes(found, [], [], helper.found) == [folder]
         make_gguf(file.parent / "another.gguf", "gemma4")
         assert what_goes(found, [], [], helper.found) == [folder / "big-12B-Q4_K_M.gguf", file]
+
+
+def test_one_of_another_model_is_left_alone(tmp_path: Path) -> None:
+    folder = lm(tmp_path) / "me/all"
+    make_gguf(folder / "qwen3-8B-Q4_K_M.gguf", "qwen3")
+    ahead(folder / "dflash-llama-8B-Q4_K_M.gguf", "dflash")
+    library = look(tmp_path)
+    (entry,) = library.entries()
+    assert library.helper_for(entry.found) is None
+    # One for a model that this one was made from is right.
+    make_gguf(folder / "qwen3-8B-Q4_K_M.gguf", "qwen3", general__base_model__0__name="Llama 8B Instruct")
+    library.look()
+    assert library.helper_for(library.entries()[0].found)
+    # For MLX nobody puts them beside each other. There the model has to be known.
+    make_mlx(lm(tmp_path) / "me/qwen3-8B-4bit")
+    make_mlx(lm(tmp_path) / "me/mtp-qwen3-8B-4bit", architectures=["DraftModel"], block_size=4)
+    library.look()
+    entry_or_none = library.get("qwen3-8b-4bit")
+    assert entry_or_none and library.helper_for(entry_or_none.found) is None
 
 
 def test_a_part_of_a_model_needs_memory_for_that_part_only(tmp_path: Path) -> None:

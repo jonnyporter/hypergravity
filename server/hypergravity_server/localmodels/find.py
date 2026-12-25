@@ -7,6 +7,7 @@ them in known folders. Spotlight knows the rest. Of each file only the beginning
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -16,8 +17,20 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .families import AHEAD_RE, BY_DISTANCE, HELPER, SEARCH, bits_of, other_job, params_of, quant_of
+from .families import (
+    AHEAD_RE,
+    BY_DISTANCE,
+    HELPER,
+    SEARCH,
+    bits_of,
+    other_job,
+    params_of,
+    quant_of,
+    shown,
+)
 from .gguf import NotGguf, read_header
+
+logger = logging.getLogger(__name__)
 
 _SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 _SMALL_FILE = 8 * 1024 * 1024
@@ -30,6 +43,9 @@ _NO_PLACE_FOR_MODELS_RE = re.compile(
 _PART_RE = re.compile(r"^(?:downloading_)?(.+\.gguf)\.(?:part|partial|incomplete|download|crdownload)$", re.IGNORECASE)
 # Models that find texts are often made from chat models and keep their family and template.
 _SEARCH_NAME_RE = re.compile(r"(?:^|[-_. ])(?:embed(?:ding)?s?|rerank(?:er)?)(?=$|[-_. ])", re.IGNORECASE)
+_WORDS_RE = re.compile(r"[^\W_]+")
+# What stands in the name of a part and says nothing about the model it is for.
+_NO_NAME_RE = re.compile(r"mmproj|model|vision|gguf|ud|mtp|draft|d?flash\d*|dspark|eagle\d*")
 # Kinds of compression the MLX libraries can read, besides their own.
 _READABLE = frozenset(
     "mlx bitnet mxfp4 mxfp8 fp8 compressed-tensors modelopt awq gptq".split()
@@ -383,17 +399,18 @@ def describe_gguf(path: Path) -> Found | None:
 
 def describe_keys(keys: dict[str, Any], path: Path, size: int) -> Found:
     """What the keys at the beginning of a GGUF file say about the model."""
-    family = str(keys.get("general.architecture", ""))
+    family = shown(str(keys.get("general.architecture", "")), 60)
     given = keys.get("general.name")
     stem = _SHARD_RE.sub("", path.name).removesuffix(".gguf")
     found = Found(path=str(path), form="gguf", family=family, size=size, files=[str(path)])
-    found.name = given.strip() if isinstance(given, str) and given.strip() else stem
+    found.name = (shown(given) if isinstance(given, str) else "") or stem
     found.quant = quant_of(stem, keys.get("general.file_type"))
     found.bits = bits_of(found.quant)
     from_name = keys.get("general.base_model.0.name")
-    found.made_from = from_name.strip() if isinstance(from_name, str) else ""
+    found.made_from = shown(from_name) if isinstance(from_name, str) else ""
     label = keys.get("general.size_label")
-    found.params = params_of(stem) or params_of(found.name) or (label if isinstance(label, str) else "")
+    label = shown(label, 20) if isinstance(label, str) else ""
+    found.params = params_of(stem) or params_of(found.name) or label
     found.context = _number(keys.get(f"{family}.context_length"))
     found.shape = _gguf_shape(keys, family)
     if family == "clip":
@@ -460,7 +477,7 @@ def describe_folder(folder: Path) -> Found | None:
     except OSError:
         return None
     inner = _part(config.get("text_config"))
-    family = str(config.get("model_type") or inner.get("model_type") or "")
+    family = shown(str(config.get("model_type") or inner.get("model_type") or ""), 60)
     found = Found(
         path=str(folder), form="mlx", family=family, size=size, name=folder.name,
         files=[str(f) for f in weights],
@@ -505,7 +522,7 @@ def describe_folder(folder: Path) -> Found | None:
         found.job = HELPER
     elif not template and not found.missing:
         found.why = "no_words"
-    elif not quant and foreign and foreign.get("quant_method", "mlx") not in _READABLE:
+    elif not quant and foreign and str(foreign.get("quant_method", "mlx")) not in _READABLE:
         found.why = "foreign"
     if found.missing and found.job == CHAT:
         found.why = "incomplete"
@@ -574,7 +591,12 @@ class Notes:
         if before and before[0] == mark:
             found = before[1]
         else:
-            found = read(path)
+            try:
+                found = read(path)
+            except Exception:
+                # Anybody can write such a file. One of them never keeps the others from the list.
+                logger.exception("A model could not be described: %s", path)
+                found = None
             self.read_now += 1
             self.known[str(path)] = (mark, found)
         return Found.from_dict(found.as_dict()) if found else None
@@ -676,7 +698,8 @@ def find_models(
             continue
         if found.missing:
             # Files may have arrived since, which the description does not show.
-            found = describe_folder(folder) or found
+            notes.known.pop(str(folder), None)
+            found = notes.describe(folder, probe, describe_folder) or found
         found.publisher = _publisher_of(folder, places)
         found.name = _hub_name(folder) or found.name
         keep(found, Path(found.files[0]) if found.files else probe, owners)
@@ -696,20 +719,37 @@ def find_models(
     return sorted(listed, key=lambda m: (m.name.lower(), m.path))
 
 
+def goes_by_name(part: Found, model: Found, *, unnamed: bool = True) -> bool:
+    """Whether a part was made for this model, told by its name. Makers call it like the model, with
+    a word in front. `unnamed` is the answer for one that is only called "mmproj-F16"."""
+    stem = Path(part.path).name.lower().removesuffix(".gguf").replace(part.quant.lower(), "")
+    wanted = {w for w in _WORDS_RE.findall(stem) if not _NO_NAME_RE.fullmatch(w)}
+    if not wanted:
+        return unnamed
+    names = f"{Path(model.path).name} {model.name} {model.made_from} {model.family}".lower()
+    return wanted <= set(_WORDS_RE.findall(names))
+
+
 def _give_eyes(models: list[Found]) -> None:
     """The part of a GGUF model that sees pictures is a file of its own, next to the model."""
     beside: dict[Path, list[Found]] = {}
+    kinds: dict[Path, set[tuple[Any, ...]]] = {}
     for model in models:
         if model.form == "gguf" and model.job == HELPER and model.family == "clip":
             beside.setdefault(Path(model.path).parent, []).append(model)
+        elif model.form == "gguf" and model.job == CHAT:
+            kind = (model.family, model.shape.get("width"), model.params)
+            kinds.setdefault(Path(model.path).parent, set()).add(kind)
     for model in models:
         if model.form != "gguf" or model.job != CHAT:
             continue
         if not model.eyes:
             width = model.shape.get("width")
+            is_mixed = len(kinds.get(Path(model.path).parent, ())) > 1
             fitting = [
                 e for e in beside.get(Path(model.path).parent, [])
-                if not e.shape.get("for_width") or e.shape["for_width"] == width
+                if e.shape.get("for_width") in (None, 0, width)
+                and (not is_mixed or goes_by_name(e, model, unnamed=bool(e.shape.get("for_width"))))
             ]
             # In a folder with many models, the names have to go together as well.
             crowded = len(beside.get(Path(model.path).parent, [])) > 1

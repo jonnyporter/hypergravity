@@ -60,6 +60,13 @@ _OTHER_JOBS_RE = tuple((job, re.compile(words)) for job, words in _OTHER_JOBS)
 AHEAD_RE = re.compile(r"^(mtp|dflash|dspark|eagle3)-", re.IGNORECASE)
 
 
+def shown(text: str, most: int = 200) -> str:
+    """A text that came with a model, as it can be shown: in one line, and without signs that hide
+    something or turn the line around."""
+    line = "".join(sign if sign.isprintable() else " " for sign in text[: 4 * most])
+    return " ".join(line.split())[:most]
+
+
 def other_job(family: str) -> str:
     """What a family does where it is no chat model, otherwise nothing."""
     name = family.lower()
