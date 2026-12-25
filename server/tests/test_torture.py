@@ -255,6 +255,28 @@ class Day:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    async def queue(self) -> None:
+        models = self.models
+        await self.ask("drop")
+        stream = self.events("drop", "one", 0, "drop", "forever")
+        async with aclosing(stream) as events:  # type: ignore[type-var]
+            while (await anext(events)).kind != "content_delta":
+                pass
+            async with asyncio.TaskGroup() as group:
+                tasks = [group.create_task(self.ask(f"wait{i}")) for i in range(6)]
+                while len(models._turns._waiting) != len(tasks):
+                    await asyncio.sleep(0.002)
+                cancelled = self.random.sample(range(len(tasks)), 2)
+                self.trace.append(f"  cancel {cancelled}, delete drop")
+                for index in cancelled:
+                    tasks[index].cancel()
+                    tasks[index].cancel()
+                await models.forget("drop")
+            assert [task.cancelled() for task in tasks] == [i in cancelled for i in range(len(tasks))]
+            assert models._loaded and not models._loaded.engine.holds("drop")
+            assert not models.kept.find(models._loaded.engine.identity, "drop")
+            assert await anext(events, None) is None
+
     async def jump(self) -> None:
         await self.ask("asleep")
         models = self.models
@@ -267,6 +289,73 @@ class Day:
         line = words.UNLOADED_FOR_MEMORY if self.pressure else words.unloaded_after(1)
         assert models.went and models.went["line"] == line
         self.pressure = False
+
+    async def files(self) -> None:
+        models = self.models
+        await models.unload_all()
+        with self.patch.context() as patch:
+            patch.setattr(keep, "_DISK_RESERVE", 10**18)
+            await self.ask("full")
+            assert models._loaded
+            identity = models._loaded.engine.identity
+            await models.unload_all()
+            assert not models.kept.find(identity, "full")
+        await self.ask("bad")
+        await models.unload_all()
+        cached = models.kept.find(identity, "bad")
+        assert cached
+        cached.write_bytes(self.random.choice([b"", b"read:", b"read:somebody else"]))
+        await self.ask("bad")
+        assert not cached.exists()
+        await models.unload_all()
+        path = model_file(self.root, self.random.choice(MODEL))
+        original = path.read_bytes()
+        path.unlink()
+        with pytest.raises(EngineError):
+            await models.load_model(path.stem)
+        path.write_bytes(original)
+        await models.look()
+
+    async def studio(self) -> None:
+        models = self.models
+        await models.unload_all()
+        mode = self.random.choice(["busy", "idle", "queued", "silent", "new"])
+        self.trace.append(f"  LM Studio {mode}")
+        there = [{"identifier": "old", "status": "generating" if mode == "busy" else "idle",
+                  "queued": int(mode == "queued")}]
+
+        def room(given_back: int) -> fit.Room:
+            available = self.room(given_back)
+            return fit.Room(available.limit, 0) if there else available
+
+        async def memory(url: str, wait: float) -> dict[str, float]:
+            return {"model_memory_gb": 17.0}
+
+        async def cli(args: list[str], timeout: float) -> tuple[int, str, str]:
+            if mode == "silent":
+                raise TimeoutError
+            if args[0] == "unload":
+                assert mode == "idle" and args == ["unload", "old"]
+                there.clear()
+            return 0, json.dumps(there), ""
+
+        def progress(share: float, detail: str) -> None:
+            if mode == "new" and detail == words.MAKING_ROOM:
+                there.append({"identifier": "new", "status": "generating", "queued": 0})
+
+        with self.patch.context() as patch:
+            patch.setattr(fit, "room_now", room)
+            patch.setattr(models._lm_studio_memory, "read", memory)
+            patch.setattr(service, "find_lms_binary", lambda: "/usr/bin/true")
+            patch.setattr(models, "_run_lms", cli)
+            loading = models.load_model_streaming("one", 0, progress)
+            if mode == "idle":
+                await loading
+                assert not there
+            else:
+                with pytest.raises(EngineError, match=words.OTHER_APP_BUSY):
+                    await loading
+                assert there
 
     async def fault(self, stage: str, how: str) -> None:
         models = self.models
@@ -324,7 +413,7 @@ class Day:
 
     async def run(self) -> None:
         rng = self.random
-        actions = ["sessions", "interruption", "cancel", "jump", "restart"]
+        actions = ["sessions", "interruption", "cancel", "queue", "jump", "restart", "files", "studio"]
         actions += [stage + " " + rng.choice(("hang", "crash"))
                     for stage in ("load", "read", "write", "save", "restore")]
         rng.shuffle(actions)
