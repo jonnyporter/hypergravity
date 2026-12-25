@@ -216,6 +216,7 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
         raise GitProblem("Write a line about what has changed.")
     if await _ask(folder, "symbolic-ref", "--quiet", "HEAD") is None:
         raise GitProblem("This folder is on no branch, so the commit would get lost. Make a branch first.")
+    await check_repositories(folder, only)
     if only is not None:
         return await _commit_only(folder, message, only)
     new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
@@ -237,6 +238,22 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
 def refuse_secrets(new: list[str]) -> None:
     if secret := [path for path in new if _LOOKS_SECRET.search(path)]:
         raise LooksSecret(secret[0])
+
+
+async def check_repositories(folder: str, only: list[str] | None = None) -> None:
+    """Git adds just a commit number for another repository, even if files there are open."""
+    told = await _do(
+        folder, "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"
+    )
+    for entry in told.split("\0"):
+        if entry.startswith("? ") and entry.endswith("/"):
+            path = entry[2:-1]
+        elif entry.startswith("1 ") and entry.split(" ", 3)[2].startswith("S"):
+            path = entry.split(" ", 8)[-1]
+        else:
+            continue
+        if only is None or any(file == path or file.startswith(path + "/") for file in only):
+            raise GitProblem(f"{path} is a repository of its own. Save its changes there first.")
 
 
 async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
@@ -453,6 +470,13 @@ async def remove_copy(folder: str, *, has_landed: bool = False) -> bool:
     root = await _do(folder, "rev-parse", "--show-toplevel")
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    # Even a clean repository can hold local branches and ignored files.
+    entries = await _do(root, "ls-files", "--stage", "-z")
+    for entry in entries.split("\0"):
+        if entry.startswith("160000 "):
+            place = Path(root) / entry.split("\t", 1)[1]
+            if place.is_symlink() or (place.is_dir() and any(place.iterdir())):
+                return False
     if await only_in_copy(root, str(Path(common).parent)):
         return False
     # Without force, so git itself refuses if something was written in the meantime.

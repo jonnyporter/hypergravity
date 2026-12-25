@@ -151,6 +151,8 @@ class WorkLander:
         for _ in range(_TRIES):
             facts = await self._look(id)
             branch = facts.target or branch
+            if not facts.open_files:
+                await git_work.check_repositories(root, None if record.is_copy else record.touched)
             if facts.open_files:
                 self._say(entry, "commit", words.commits_files(facts.open_files))
                 try:

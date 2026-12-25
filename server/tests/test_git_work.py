@@ -78,6 +78,37 @@ async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
     assert await git_work.remove_copy(str(copy))
 
 
+async def test_nested_repository_is_not_just_a_pointer(repo: Path) -> None:
+    copy = Path(await git_work.make_copy(str(repo), "nested"))
+    inner = copy / "inner"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    (inner / "work").write_text("the only copy\n")
+    git(inner, "add", "work")
+    git(inner, "commit", "-qm", "Inner")
+    with pytest.raises(GitProblem, match="inner"):
+        await git_work.commit(str(copy), "Outer")
+    assert not git(copy, "diff", "--cached", "--name-only")
+    git(copy, "add", "inner")
+    git(copy, "commit", "-qm", "A pointer")
+    assert not await git_work.remove_copy(str(copy), has_landed=True)
+    assert (inner / "work").read_text() == "the only copy\n"
+
+
+async def test_dirty_submodule_is_not_committed_or_removed(repo: Path) -> None:
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(repo), "lib")
+    git(repo, "commit", "-qm", "Module")
+    copy = Path(await git_work.make_copy(str(repo), "module"))
+    git(copy, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+    git(copy, "config", "submodule.lib.ignore", "all")
+    (copy / "lib" / "a.txt").write_text("inside\n")
+    (copy / "a.txt").write_text("outside\n")
+    with pytest.raises(GitProblem, match="lib"):
+        await git_work.commit(str(copy), "Both")
+    assert not await git_work.remove_copy(str(copy), has_landed=True)
+    assert (copy / "lib" / "a.txt").read_text() == "inside\n"
+
+
 async def test_commits_everything_and_pushes(repo: Path) -> None:
     (repo / "a.txt").write_text("two\n")
     (repo / "new.txt").write_text("new\n")
