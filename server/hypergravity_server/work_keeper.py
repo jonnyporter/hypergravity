@@ -570,6 +570,9 @@ class WorkKeeper:
                 self._look_later(session_id)
             live.unseen -= seen
             _remember_proof(record, facts)
+            if facts.is_in_main and live.landing is None:
+                # The helper ended after the merge and before it could say so.
+                record.landing_pending = False
             before, record.facts = record.facts, facts
             record.project = answer.get("project") or record.project
             if before is not None and record.request is not None:
@@ -723,7 +726,7 @@ def _remember_proof(record: WorkRecord, facts: Facts) -> None:
         record.proven = facts.tip
     elif facts.tip and facts.tip == record.proven and facts.landed.state == "open" and facts.landed.is_complete and not facts.open_files:
         # Main does not even have the merge any more.
-        facts.landed.state, facts.landed.missing = "lost", max(1, facts.landed.lines)
+        facts.landed.state, facts.landed.missing, facts.landed.is_replaced = "lost", max(1, facts.landed.lines), True
 
 
 def _needs_a_person(facts: Facts | None) -> bool:
