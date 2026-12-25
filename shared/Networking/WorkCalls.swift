@@ -291,16 +291,24 @@ struct WorkPiece: Decodable, Equatable, Sendable {
         let path: String
         var lines: [String] = []
         var line: Int?
+        /// How many more there are at this place than `lines` has.
+        var more = 0
+        /// The other way round: the work took these lines out, and they are there again.
+        var isBack = false
         var by: Commit?
 
         var id: String { "\(path) \(line ?? 0) \(lines.first ?? "")" }
 
         enum CodingKeys: String, CodingKey {
             case path, lines, line
+            case more = "more_lines"
+            case isBack = "is_back"
             case by = "lost_in"
         }
 
-        init(path: String, lines: [String], line: Int? = nil, by: Commit? = nil) {
+        init(path: String, lines: [String], line: Int? = nil, more: Int = 0, isBack: Bool = false, by: Commit? = nil) {
+            self.more = more
+            self.isBack = isBack
             self.path = path
             self.lines = lines
             self.line = line
@@ -312,6 +320,8 @@ struct WorkPiece: Decodable, Equatable, Sendable {
             path = try c.decode(String.self, forKey: .path)
             lines = c.kindly(.lines) ?? []
             line = c.kindly(.line)
+            more = c.kindly(.more) ?? 0
+            isBack = c.kindly(.isBack) ?? false
             by = c.kindly(.by)
         }
     }

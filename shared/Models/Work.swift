@@ -214,6 +214,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         var behind = 0
         var lines = 0
         var missing = 0
+        /// How many of its lines someone has changed there since then, on purpose.
+        var changed = 0
         /// When it arrived.
         var at: String?
         /// What to ask the project for to see it in full.
@@ -360,7 +362,7 @@ extension Work.Clash.Other {
 }
 
 extension Work.Main {
-    enum CodingKeys: CodingKey { case state, branch, ahead, behind, lines, missing, at, piece }
+    enum CodingKeys: CodingKey { case state, branch, ahead, behind, lines, missing, changed, at, piece }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -370,6 +372,7 @@ extension Work.Main {
         behind = c.kindly(.behind) ?? 0
         lines = c.kindly(.lines) ?? 0
         missing = c.kindly(.missing) ?? 0
+        changed = c.kindly(.changed) ?? 0
         at = c.kindly(.at)
         piece = c.kindly(.piece)
     }
