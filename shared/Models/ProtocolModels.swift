@@ -410,7 +410,7 @@ enum ConnectionStoreError: LocalizedError, Sendable {
         case .encodingFailed:
             return "Failed to encode Mac pairing metadata."
         case let .keychainWriteFailed(status):
-            return "Could not securely store bearer token in Keychain (status \(status))."
+            return "The key could not be saved on this device (\(status))."
         }
     }
 }

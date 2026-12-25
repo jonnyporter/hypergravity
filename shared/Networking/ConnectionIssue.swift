@@ -95,27 +95,6 @@ enum ConnectionIssue: Equatable, Sendable {
         }
     }
 
-    /// Short form for tight spaces, such as beneath the Mac's name.
-    var statusLabel: String {
-        switch self {
-        case .offline: return "Offline"
-        case .needsLocalNetwork: return "Only on your Wi-Fi"
-        case .macUnreachable: return "Out of reach"
-        case .identityMismatch: return "Not your Mac"
-        case .unauthorized: return "Pair again"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .offline: return "wifi.slash"
-        case .needsLocalNetwork: return "wifi.router"
-        case .macUnreachable: return "desktopcomputer.trianglebadge.exclamationmark"
-        case .identityMismatch: return "lock.trianglebadge.exclamationmark"
-        case .unauthorized: return "key.slash"
-        }
-    }
-
     /// Whether opening the pairing screen could fix this. Otherwise, trying again might.
     var isFixedByPairing: Bool {
         switch self {

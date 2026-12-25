@@ -37,21 +37,22 @@ enum APIError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return "Not paired with a Mac yet."
+            return "This device is not paired with a Mac yet."
         case let .invalidURL(raw):
-            return "Invalid server URL: \(raw)"
+            return "This address does not work: \(raw)"
         case .unauthorized:
-            return "Invalid or expired token. Re-scan the Mac QR code or verify your bearer token."
+            return "Your Mac does not accept the key any more. Scan the code on it to pair again."
         case let .forbidden(message):
-            return message.isEmpty ? "Access denied by Mac server (403)." : message
-        case let .untrustedServer(message):
-            return message
+            return message.isEmpty ? "Your Mac did not allow that." : message
+        // The words inside some of these are for a developer, not for the screen.
+        case .untrustedServer:
+            return "Something else answered in place of your Mac."
         case let .serverError(statusCode, message):
-            return "Server error (\(statusCode)): \(message)"
-        case let .networkError(message):
-            return "Connection failed: \(message)"
-        case let .decodingError(message):
-            return "Unexpected response from server: \(message)"
+            return message.isEmpty ? "Your Mac could not do that (\(statusCode))." : message
+        case .networkError:
+            return "Your Mac did not answer."
+        case .decodingError:
+            return "Your Mac sent something this app does not know. Update Hypergravity on both."
         }
     }
 }
@@ -971,9 +972,7 @@ actor APIClient {
             if let error = parsed.error, !error.isEmpty { return error }
             if let message = parsed.message, !message.isEmpty { return message }
         }
-        if let raw = String(data: data, encoding: .utf8), !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return String(raw.prefix(240))
-        }
-        return "Request failed."
+        // Anything else is a page or a trace, which says nothing to the person reading it.
+        return ""
     }
 }
