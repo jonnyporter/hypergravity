@@ -99,7 +99,7 @@ async def test_everything_in_a_project(office: Office) -> None:  # noqa: F811
     await office.until(limits, lambda work: work.why == "in_main")
     picture = await looked(office, has=lambda picture: any(piece.stage == "landed" and piece.session == limits.id for piece in picture.pieces))
     done = next(piece for piece in picture.pieces if piece.session == limits.id)
-    assert (done.stage, done.note, done.lies_around, bool(done.landed_at)) == ("landed", words.PIECE_ARRIVED, True, True)
+    assert (done.stage, done.note, done.lies_around, bool(done.landed_at)) == ("landed", words.piece_arrived("main"), True, True)
     await office.do(limits, "clean_up")
     picture = await looked(office, has=lambda picture: not any(piece.folder == limits.workspace_path for piece in picture.pieces))
     done = next(piece for piece in picture.pieces if piece.session == limits.id)

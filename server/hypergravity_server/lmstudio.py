@@ -20,6 +20,7 @@ from typing import Any, Literal, TypeVar
 import httpx
 
 from .config import get_total_memory_bytes, is_local_lm_studio_url
+from .hyg.words import span
 from .localmodels import words
 from .models import ModelInfo
 
@@ -603,7 +604,7 @@ class LMStudioClient:
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
-            raise TimeoutError(f"`lms {' '.join(args)}` timed out after {timeout} s.")
+            raise TimeoutError(f"`lms {' '.join(args)}` timed out after {span(timeout)}.")
         except asyncio.CancelledError:
             proc.kill()
             await proc.wait()
@@ -943,7 +944,7 @@ class LMStudioClient:
             raise RuntimeError("Loading was stopped.")
         if (proc.returncode or 0) != 0:
             detail = " ".join(collected_lines[-5:]).strip()
-            raise RuntimeError(f"Failed to load {model_id}: {detail}")
+            raise RuntimeError(f"Failed to load {model_id}: {detail}" if detail else f"Failed to load {model_id}.")
 
         self._tracked_contexts = {model_id: int(context_length)}
         await invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")

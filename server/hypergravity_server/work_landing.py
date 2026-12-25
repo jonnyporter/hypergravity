@@ -109,7 +109,7 @@ class WorkLander:
         await self._agent.closed()
         removed = await git_work.remove_copy(root, has_landed=True)
         if removed is None:
-            raise GitProblem(words.COPY_STAYS)
+            raise GitProblem(words.copy_stays(facts.target or "main"))
         await git_work.forget_snapshots(session.copy_of, session.id)
         await self._agent.db.update_session(session.id, workspace_path=session.copy_of)
         await self._keeper.has_no_copy(session.id, session.copy_of, in_trash=removed.only_there is not None)

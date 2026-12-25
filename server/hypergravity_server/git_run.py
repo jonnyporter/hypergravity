@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents.programs import search_path
+from .hyg.words import span
 
 
 class GitProblem(RuntimeError):
@@ -77,7 +78,7 @@ async def run(
             except TimeoutError:
                 continue
         if isinstance(exc, TimeoutError):
-            raise GitProblem(f"{argv[0]} timed out after {limit:.0f} seconds.") from exc
+            raise GitProblem(f"{Path(argv[0]).name} timed out after {span(limit)}.") from exc
         raise
     return process.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 

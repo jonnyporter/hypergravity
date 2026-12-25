@@ -22,6 +22,8 @@ from .words import (
     MODES,
     count,
     folder_of,
+    gigabytes,
+    number_of_gigabytes,
     one_line,
     plain,
     short_path,
@@ -534,14 +536,6 @@ async def back(desk: Desk) -> int:
 # ------------------------------------------------------------------ this Mac
 
 
-def number_of_gigabytes(value: float) -> str:
-    return f"{value:.0f}" if value >= 99.95 else f"{value:.1f}".removesuffix(".0")
-
-
-def gigabytes(value: float) -> str:
-    return f"{number_of_gigabytes(value)} GB"
-
-
 async def status(desk: Desk) -> int:
     mac, tell = desk.mac, desk.screen.tell
     state = await mac.get("/api/status")
@@ -694,7 +688,11 @@ async def _ticks(screen: Screen) -> None:
 async def _spare_the_work(desk: Desk) -> None:
     """A model that goes ends the work that uses it."""
     busy = [s for s in await desk.sessions() if s["is_active"] and s["agent_id"] == "local"]
-    if busy and not await desk.confirm(f"{one_line(busy[0]['title'], 60)} is using the loaded model and will stop. Continue?"):
+    if not busy:
+        return
+    # words: draft
+    who = f"“{one_line(busy[0]['title'], 60)}”" + (f" and {len(busy) - 1} more are" if len(busy) > 1 else " is")
+    if not await desk.confirm(f"{who} using the loaded model and will stop. Continue?"):
         raise HygProblem("Nothing changed.")
 
 

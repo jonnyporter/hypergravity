@@ -533,15 +533,15 @@ def test_what_it_does() -> None:
 
     plan = step_of_plan(PLAN)
     assert plan == words.step_of_plan(3, 5)
-    thinks = f"{words.DOES['Thinking']}, 12K tokens so far"
+    thinks = "Thinking, 12K tokens so far"
     assert doing("thinking", "Thinking, 12K tokens so far", None, plan) == words.with_step(thinks, plan)
-    assert doing("loading_model", "Loading a-model...", None, None) == f"{words.DOES['Loading']} a-model"
+    assert doing("loading_model", "Loading a-model...", None, None) == "Loading a-model"
     assert doing("streaming", "Writing", None, None) == words.WRITES_ANSWER
     command = tool("run_command", '{"command": "cd /x && npm test"}')
     assert doing("running_tool", "", command, None) == words.runs("npm test")
     assert doing("running_tool", "", tool("read_file"), None) == words.reads(None)
     assert doing("running_tool", "Running write_file...", None, None) == words.writes(None)
-    assert doing("running_tool", "Running npm test...", None, None) == f"{words.DOES['Running']} npm test"
+    assert doing("running_tool", "Running npm test...", None, None) == "Running npm test"
     assert doing("running_tool", "", tool("other", '{"tool": "Notebook"}'), None) == words.uses("Notebook")
     long = doing("running_tool", "", tool("run_command", '{"command": "npm run ' + "very-" * 20 + 'long"}'), plan)
     # What is cut still ends as code, and how far it is stays.

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .hyg.words import count
+from .hyg.words import count, number_of_gigabytes
 
 Line = Button = Note = Part = Sentence = Question = Message = str
 
@@ -394,23 +394,6 @@ def step_of_plan(number: int, of: int) -> Part:
     return f"step {number} of {of}"
 
 
-# The chat says what an agent does with one of the words on the left, sometimes with more after it,
-# such as "Thinking, 12K tokens so far", "Reading 42K tokens", "Starting Claude Code", "Loading
-# (name of a model)", "Trying again, number 2", "Shortening what was said so far", "Choosing the next
-# step" or "Writing importer.py, 40 lines". In the list the word on the right stands for it.
-DOES: dict[str, Part] = {
-    "Choosing": "Choosing",
-    "Loading": "Loading",
-    "Reading": "Reading",
-    "Running": "Running",
-    "Shortening": "Shortening",
-    "Starting": "Starting",
-    "Thinking": "Thinking",
-    "Trying": "Trying",
-    "Writing": "Writing",
-}
-
-
 # The agent is done, and the checks of the project run. `check` is the name of the one that runs,
 # usually the command. `others` is how many have not ended besides it.
 def runs_checks(check: str, others: int) -> Line:
@@ -493,9 +476,9 @@ LOOKS_AT_CHANGES: Line = "Checking changes"
 UPDATES_PLAN: Line = "Updating plan"
 
 
-# It searches the web.
+# It searches the web. `what` is None when it did not say for what.
 def searches_web(what: str | None) -> Line:
-    return f"Searching the web for {what or 'something'}"
+    return f"Searching the web for {what}" if what else "Searching the web"
 
 
 # It opens a web page. `page` is the address without https://.
@@ -595,11 +578,15 @@ ONLY_IN_STASH: Note = "Only in stash"
 # Main differs from it, and nobody can say whether that was meant.
 PIECE_IS_UNCLEAR: Note = "Unverified, needs review"
 
-# All of it is in main.
-PIECE_ARRIVED: Note = "In main"
+# All of it is in main. `branch` is the real name of that.
+def piece_arrived(branch: str) -> Note:
+    return f"In {branch}"
+
 
 # All of it was in main, and someone changed the lines later.
-PIECE_CHANGED_LATER: Note = "In main, changed later"
+def piece_changed_later(branch: str) -> Note:
+    return f"In {branch}, changed later"
+
 
 # There was no time to compare it.
 NOT_COMPARED: Note = "Comparison timed out"
@@ -611,7 +598,7 @@ LEFT_OVER: Note = "Parent process ended"
 
 # Next to a program that uses a lot. `cores` of the processor and `gigabytes` of memory.
 def uses_much(cores: float, gigabytes: float) -> Note:
-    return f"{cores:g} cores, {gigabytes:g} GB memory"
+    return f"{cores:g} {'core' if cores == 1 else 'cores'}, {number_of_gigabytes(gigabytes)} GB memory"
 
 
 # After "Stop" at such a program. `ports` are the ones it used, if any.
@@ -723,9 +710,9 @@ def wants_to_open(page: str | None) -> Line:
     return f"Waiting to read {page or 'a web page'}"
 
 
-# It wants to search the web.
+# It wants to search the web. `what` is None when it did not say for what.
 def wants_to_search_web(what: str | None) -> Line:
-    return f"Waiting to search the web for {what or 'something'}"
+    return f"Waiting to search the web for {what}" if what else "Waiting to search the web"
 
 
 # It wants to use a tool that Hypergravity does not know.
@@ -963,7 +950,7 @@ def type_the_code(maker: str) -> Sentence:
 # Nobody signed in for `minutes`, for example because the page was closed. The button is "Sign in"
 # again.
 def nobody_signed_in(minutes: int) -> Sentence:
-    return f"Sign-in timed out after {minutes} minutes. Try signing in again."
+    return f"Sign-in timed out after {count(minutes, 'minute')}. Try signing in again."
 
 
 # The maker did not let the person in, or the person said no there. The button is "Sign in" again.
@@ -1068,8 +1055,10 @@ NOT_OFFERED: Sentence = "Session state changed, so nothing was done. Review the 
 NEEDS_THE_APP: Sentence = "Open Hypergravity to review this."
 
 
-# The person pressed "Remove copy", and something was changed there at the last moment.
-COPY_STAYS: Sentence = "Copy wasn’t removed. It has changes not in main."
+# The person pressed "Remove copy", and something was changed there at the last moment. `branch` is the
+# one it was to be in.
+def copy_stays(branch: str) -> Sentence:
+    return f"Copy wasn’t removed. It has changes not in {branch}."
 
 # The same, when there is another Git repository inside of the copy, for example a submodule. It can
 # have work of its own that nobody else has.
@@ -1179,7 +1168,9 @@ WHOLE_FILE: Note = "non-text or deleted on one side"
 LIES_AROUND: Part = "To clean up"
 
 # Work that reached main, the newest first.
-HAS_ARRIVED: Part = "In main"
+def has_arrived(branch: str) -> Part:
+    return f"In {branch}"
+
 
 # Programs in the folders of the project.
 RUNS_NOW: Part = "Running"

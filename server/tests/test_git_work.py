@@ -145,12 +145,14 @@ async def test_nested_repository_is_not_just_a_pointer(repo: Path) -> None:
     (inner / "work").write_text("the only copy\n")
     git(inner, "add", "work")
     git(inner, "commit", "-qm", "Inner")
-    with pytest.raises(GitProblem, match="inner"):
+    # A commit in there would not help, there is nothing to commit.
+    with pytest.raises(GitProblem, match="^inner .* Move it out"):
         await git_work.commit(str(copy), "Outer")
     assert not git(copy, "diff", "--cached", "--name-only")
     git(copy, "add", "inner")
     git(copy, "commit", "-qm", "A pointer")
     assert not await git_work.remove_copy(str(copy), has_landed=True)
+    assert await git_work.why_keep_copy(str(copy)) == "it contains another Git repository"
     assert (inner / "work").read_text() == "the only copy\n"
 
 
@@ -162,10 +164,17 @@ async def test_dirty_submodule_is_not_committed_or_removed(repo: Path) -> None:
     git(copy, "config", "submodule.lib.ignore", "all")
     (copy / "lib" / "a.txt").write_text("inside\n")
     (copy / "a.txt").write_text("outside\n")
-    with pytest.raises(GitProblem, match="lib"):
+    with pytest.raises(GitProblem, match="^lib .* Commit changes there first"):
         await git_work.commit(str(copy), "Both")
     assert not await git_work.remove_copy(str(copy), has_landed=True)
     assert (copy / "lib" / "a.txt").read_text() == "inside\n"
+    # Then it works.
+    git(copy / "lib", "switch", "-qc", "inside")
+    git(copy / "lib", "commit", "-qam", "Inside")
+    git(copy, "config", "submodule.lib.ignore", "none")
+    await git_work.commit(str(copy), "Both")
+    assert git(copy, "rev-parse", "HEAD:lib") == git(copy / "lib", "rev-parse", "HEAD")
+    assert not await git_work.remove_copy(str(copy), has_landed=True)
 
 
 async def test_commits_everything_and_pushes(repo: Path) -> None:
@@ -211,6 +220,28 @@ async def test_pull_requests_need_a_branch_and_github(repo: Path) -> None:
     assert await git_work.new_branch(str(repo), "Fix the plums!") == "fix-the-plums"
     with pytest.raises(GitProblem, match="GitHub"):
         await git_work.open_pull_request(str(repo), "Title", "", draft=False)
+    git(repo, "switch", "-q", "--detach")
+    with pytest.raises(GitProblem, match="isn’t on a branch"):
+        await git_work.open_pull_request(str(repo), "Title", "", draft=False)
+
+
+def test_what_github_says_is_not_what_git_says() -> None:
+    said = "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN"
+    assert "`gh auth login`" in git_work._said_by_gh(said) and "`git push`" not in git_work._said_by_gh(said)
+    assert git_work._said_by_gh("a pull request already exists\n") == "a pull request already exists"
+    assert git_work._said_by_gh("\n")
+
+
+async def test_says_how_long_it_waited(tmp_path: Path) -> None:
+    with pytest.raises(GitProblem, match=r"^sleep timed out after 1 s\.$"):
+        await git_run.run(["/bin/sleep", "9"], tmp_path, limit=1)
+    program = tmp_path / "lms"
+    program.write_text("#!/bin/sh\nsleep 9\n")
+    program.chmod(0o755)
+    client = LMStudioClient("http://127.0.0.1:9")
+    client._require_local_cli = lambda: str(program)  # type: ignore[method-assign]
+    with pytest.raises(TimeoutError, match=r"^`lms ps` timed out after 1 s\.$"):
+        await client._run_lms(["ps"], timeout=1.0)
 
 
 async def test_pull_request(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -326,6 +357,15 @@ async def test_brings_the_work_back(repo: Path) -> None:
     assert (repo / "a.txt").read_text() == "from the copy\n"
     assert (repo / "mine.txt").read_text() == "stays\n"
     assert (await git_work.state_of(copy, copy_of=str(repo))).ahead_of_original == 0
+
+    # Which of the two has no branch decides where the person has to go.
+    git(repo, "switch", "-q", "--detach")
+    with pytest.raises(GitProblem, match=f"^{repo.name} isn’t on a branch"):
+        await git_work.bring_back(copy, str(repo))
+    git(repo, "switch", "-q", "main")
+    git(Path(copy), "switch", "-q", "--detach")
+    with pytest.raises(GitProblem, match="^The copy isn’t on a branch"):
+        await git_work.bring_back(copy, str(repo))
 
 
 async def test_puts_the_files_back(repo: Path) -> None:
@@ -474,6 +514,17 @@ def test_over_the_api(client: TestClient, repo: Path) -> None:
     made = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
     assert client.delete(f"/api/sessions/{made['id']}").json() == {"deleted": True}
     assert not Path(made["workspace_path"]).exists()
+
+
+def test_says_that_a_copy_is_still_there(client: TestClient, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    made = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
+
+    async def nothing(*args: object) -> None:
+        return None
+
+    monkeypatch.setattr("hypergravity_server.main.remove_copy", nothing)
+    gone = client.delete(f"/api/sessions/{made['id']}").json()
+    assert gone == {"deleted": True, "kept": f"The copy couldn’t be removed. It’s still at {made['workspace_path']}."}
 
 
 def test_a_copy_needs_git(client: TestClient, tmp_path: Path) -> None:

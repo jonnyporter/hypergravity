@@ -24,7 +24,7 @@ from hypergravity_server import words as texts
 from hypergravity_server.engine import find_engine
 from hypergravity_server.hyg import words
 from hypergravity_server.hyg.__main__ import read
-from hypergravity_server.hyg.commands import find_session, in_folder, with_piped
+from hypergravity_server.hyg.commands import _spare_the_work, find_session, in_folder, with_piped
 from hypergravity_server.hyg.mac import HygProblem
 
 SUPPORT = Path(__file__).parent / "support"
@@ -306,6 +306,41 @@ def test_an_answer_from_the_phone_ends_the_question(home: Home) -> None:
     there.sees("Ran touch made.txt")
     assert there.ends() == 0
 
+    # Also while the command still runs.
+    there = home.terminal(folder, "[run sleep 4]")
+    there.sees("Run this command?")
+    waiting = home.api("GET", f"/api/sessions/{home.last()['id']}")["pending_approvals"][0]
+    home.api("POST", f"/api/approvals/{waiting['id']}", json={"decision": "approve"})
+    there.sees("Answered on another device.", seconds=3)
+    there.sees("Ran sleep 4")
+    assert there.ends() == 0
+
+
+def test_a_stop_from_the_phone_is_no_answer(home: Home) -> None:
+    folder = home.folder("phone-stops")
+    there = home.terminal(folder, "[run touch made.txt]")
+    there.sees("Run this command?")
+    assert home.hyg(folder, "stop").returncode == 0
+    there.sees("touch made.txt, stopped")
+    there.ends()
+    assert "Answered on another device" not in there.text
+
+
+async def test_names_everyone_whose_model_goes() -> None:
+    asked = []
+
+    class Desk:
+        async def sessions(self) -> list[dict[str, Any]]:
+            return [{"title": title, "is_active": True, "agent_id": "local"} for title in ("Plums", "Pears", "Figs")]
+
+        async def confirm(self, question: str) -> bool:
+            asked.append(question)
+            return False
+
+    with pytest.raises(HygProblem):
+        await _spare_the_work(Desk())  # type: ignore[arg-type]
+    assert asked == ["“Plums” and 2 more are using the loaded model and will stop. Continue?"]
+
 
 def test_answer_a_question_with_its_number(home: Home) -> None:
     there = home.terminal(home.folder("question"), "[ask]")
@@ -533,7 +568,7 @@ def test_the_project_and_what_runs(home: Home) -> None:
     assert sides.returncode == 1 and '<     day = row.get("date")' in sides.stdout and '>     day = row["day"]' in sides.stdout, sides.stdout
     shown = home.hyg(folder, "project")
     assert shown.returncode == 0 and texts.on_their_way(1, 0, "main") in shown.stdout, shown.stdout + shown.stderr
-    assert "Another name" in shown.stdout and texts.HAS_ARRIVED in shown.stdout
+    assert "Another name" in shown.stdout and texts.has_arrived("main") in shown.stdout
     assert json.loads(home.hyg(folder, "project", "--json").stdout)["name"] == "whole"
 
     server = subprocess.Popen(["/usr/bin/python3", "-m", "http.server", str(port := free_port()), "--bind", "127.0.0.1"], cwd=copy, stderr=subprocess.DEVNULL)
@@ -608,7 +643,7 @@ def test_words_that_begin_like_a_command() -> None:
     assert (asked.mode, asked.text) == ("ask", "why is it slow?")
     assert read(["plan", "-m", "small", "the week"])[1].mode == "plan"
     assert read(["hello"])[1].text == "hello"
-    with pytest.raises(HygProblem, match="Was it hyg status"):
+    with pytest.raises(HygProblem, match="Did you mean hyg status"):
         read(["statsu"])
     assert read(["run", "statsu"])[1].text == "statsu"
 

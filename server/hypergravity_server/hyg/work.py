@@ -312,7 +312,7 @@ async def project(desk: Desk) -> int:
     for piece in lost[:_FEW]:
         await _lost_lines(desk, params, piece, with_title=len(lost) > 1)
     _pieces(desk, words.LIES_AROUND, idle)
-    _pieces(desk, words.HAS_ARRIVED, landed, more=picture["more_landed"])
+    _pieces(desk, words.has_arrived(picture["target"] or "main"), landed, more=picture["more_landed"])
     if picture["programs"]:
         screen.tell(f"\n{screen.bold(words.RUNS_NOW)}")
         for line in _program_lines(desk, picture["programs"]):
