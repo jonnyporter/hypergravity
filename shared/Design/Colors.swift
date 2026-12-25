@@ -1,0 +1,401 @@
+import Observation
+import SwiftUI
+
+// MARK: - One colour
+
+/// An opaque sRGB colour that can be measured, mixed and stored.
+struct RGB: Hashable, Sendable {
+    var red: Double
+    var green: Double
+    var blue: Double
+
+    init(red: Double, green: Double, blue: Double) {
+        self.red = min(max(red, 0), 1)
+        self.green = min(max(green, 0), 1)
+        self.blue = min(max(blue, 0), 1)
+    }
+
+    init(_ hex: UInt32) {
+        self.init(
+            red: Double((hex >> 16) & 0xff) / 255,
+            green: Double((hex >> 8) & 0xff) / 255,
+            blue: Double(hex & 0xff) / 255
+        )
+    }
+
+    init(_ color: Color) {
+        let resolved = color.resolve(in: EnvironmentValues())
+        self.init(red: Double(resolved.red), green: Double(resolved.green), blue: Double(resolved.blue))
+    }
+
+    var hex: UInt32 {
+        let parts = [red, green, blue].map { UInt32(($0 * 255).rounded()) }
+        return parts[0] << 16 | parts[1] << 8 | parts[2]
+    }
+
+    var color: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: 1) }
+
+    private var linear: SIMD3<Double> {
+        func open(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return SIMD3(open(red), open(green), open(blue))
+    }
+
+    var luminance: Double {
+        let l = linear
+        return 0.2126 * l.x + 0.7152 * l.y + 0.0722 * l.z
+    }
+
+    /// The WCAG contrast ratio, 1...21.
+    func contrast(with other: RGB) -> Double {
+        let a = luminance, b = other.luminance
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    func mixed(with other: RGB, _ amount: Double) -> RGB {
+        RGB(
+            red: red + (other.red - red) * amount,
+            green: green + (other.green - green) * amount,
+            blue: blue + (other.blue - blue) * amount
+        )
+    }
+
+    /// This colour, moved as little as possible toward white or black until it reads on all of
+    /// the given backgrounds.
+    func readable(on backgrounds: [RGB], ratio: Double = 4.5) -> RGB {
+        func passes(_ c: RGB) -> Bool { backgrounds.allSatisfy { c.contrast(with: $0) >= ratio } }
+        if passes(self) { return self }
+        for step in 1...50 {
+            let amount = Double(step) / 50
+            for end in [RGB(0xffffff), RGB(0x000000)] {
+                // Rounded to what a screen shows, so the measured value is the shown one.
+                let moved = RGB(mixed(with: end, amount).hex)
+                if passes(moved) { return moved }
+            }
+        }
+        return luminanceIsHigh(backgrounds) ? RGB(0x000000) : RGB(0xffffff)
+    }
+
+    private func luminanceIsHigh(_ backgrounds: [RGB]) -> Bool {
+        (backgrounds.map(\.luminance).max() ?? 0) > 0.18
+    }
+
+    /// How different two colours look, in OKLab. Around 0.02 is just visible.
+    func distance(to other: RGB) -> Double {
+        let d = oklab - other.oklab
+        return (d * d).sum().squareRoot()
+    }
+
+    private var oklab: SIMD3<Double> {
+        let c = linear
+        let l = cbrt(0.4122214708 * c.x + 0.5363325363 * c.y + 0.0514459929 * c.z)
+        let m = cbrt(0.2119034982 * c.x + 0.6806995451 * c.y + 0.1073969566 * c.z)
+        let s = cbrt(0.0883024619 * c.x + 0.2817188376 * c.y + 0.6299787005 * c.z)
+        return SIMD3(
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+        )
+    }
+}
+
+extension RGB: Codable {
+    init(from decoder: Decoder) throws {
+        self.init(try decoder.singleValueContainer().decode(UInt32.self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(hex)
+    }
+}
+
+// MARK: - What the person chose
+
+/// The choices on the Colors screen. Everything else is worked out from them.
+struct ColorSettings: Codable, Equatable, Sendable {
+    enum Accent: String, Codable, CaseIterable, Identifiable, Sendable {
+        case indigo, blue, teal, green, amber, rose, own
+
+        var id: String { rawValue }
+
+        var name: String {
+            switch self {
+            case .indigo: return "Indigo"
+            case .blue: return "Blue"
+            case .teal: return "Teal"
+            case .green: return "Green"
+            case .amber: return "Amber"
+            case .rose: return "Rose"
+            case .own: return "Your own"
+            }
+        }
+
+        /// `nil` for a colour of one's own.
+        var preset: RGB? {
+            switch self {
+            case .indigo: return RGB(0x9297ff)
+            case .blue: return RGB(0x6fb1ff)
+            case .teal: return RGB(0x4cc4b0)
+            case .green: return RGB(0x7ccf7a)
+            case .amber: return RGB(0xe6b155)
+            case .rose: return RGB(0xf08bb0)
+            case .own: return nil
+            }
+        }
+    }
+
+    enum Background: String, Codable, CaseIterable, Identifiable, Sendable {
+        case night, black, slate
+
+        var id: String { rawValue }
+
+        var name: String {
+            switch self {
+            case .night: return "Night"
+            case .black: return "Black"
+            case .slate: return "Slate"
+            }
+        }
+    }
+
+    enum ChangedLines: String, Codable, CaseIterable, Identifiable, Sendable {
+        case greenAndRed, blueAndOrange, app, own
+
+        var id: String { rawValue }
+
+        var name: String {
+            switch self {
+            case .greenAndRed: return "Green and red"
+            case .blueAndOrange: return "Blue and orange"
+            case .app: return "App colors"
+            case .own: return "Your own"
+            }
+        }
+
+        var note: String? {
+            switch self {
+            case .blueAndOrange: return "Easier with red-green color blindness"
+            case .greenAndRed, .app, .own: return nil
+            }
+        }
+    }
+
+    var accent: Accent = .indigo
+    var ownAccent = RGB(0x9297ff)
+    var background: Background = .night
+    /// 0 is warm, about a half is white, 1 is blue.
+    var holeBlueness: Double = 0
+    var changedLines: ChangedLines = .greenAndRed
+    var ownAdded = RGB(0x6fd394)
+    var ownRemoved = RGB(0xff8a87)
+
+    static let original = ColorSettings()
+
+    init() {}
+
+    /// A value this version does not know falls back on its own, so the other choices stay.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback
+        }
+        accent = value(.accent, accent)
+        ownAccent = value(.ownAccent, ownAccent)
+        background = value(.background, background)
+        holeBlueness = min(max(value(.holeBlueness, holeBlueness), 0), 1)
+        changedLines = value(.changedLines, changedLines)
+        ownAdded = value(.ownAdded, ownAdded)
+        ownRemoved = value(.ownRemoved, ownRemoved)
+    }
+
+    var chosenAccent: RGB { accent.preset ?? ownAccent }
+}
+
+// MARK: - The colours in use
+
+/// Every colour the app draws with, worked out from the choices. Text colours reach 4.5:1 on
+/// the surfaces they stand on, for every choice.
+struct Palette: Equatable, Sendable {
+    /// The colours of one kind of changed line.
+    struct Line: Equatable, Sendable {
+        /// Behind the line.
+        let back: RGB
+        /// The + or - sign, and counts like +12.
+        let sign: RGB
+    }
+
+    let background: RGB
+    let raised: RGB
+    let rule: RGB
+    let code: RGB
+
+    let ink: RGB
+    let muted: RGB
+    let dim: RGB
+
+    /// Fills: the main button, a chosen mark, the model's part of the memory ring.
+    let accent: RGB
+    /// The accent as text or a thin line.
+    let accentText: RGB
+    /// A chosen segment, your own messages.
+    let accentSoft: RGB
+    /// Text on the accent.
+    let onAccent: RGB
+
+    /// The dot that goes round while something works.
+    let dot: RGB
+    /// Stop, a failure, a warning.
+    let bad: RGB
+    let badSoft: RGB
+
+    let added: Line
+    let removed: Line
+
+    /// The black hole's temperature.
+    let kelvin: Double
+
+    init(_ settings: ColorSettings = .original) {
+        let night = RGB(0x0a0a0e)
+        switch settings.background {
+        case .night:
+            background = night
+            raised = RGB(0x15151b)
+            rule = RGB(0x26262d)
+            code = RGB(0x101015)
+        case .black:
+            background = RGB(0x000000)
+            raised = RGB(0x111116)
+            rule = RGB(0x232329)
+            code = RGB(0x0a0a0d)
+        case .slate:
+            background = RGB(0x14171c)
+            raised = RGB(0x1f232a)
+            rule = RGB(0x30353e)
+            code = RGB(0x1a1e24)
+        }
+
+        ink = RGB(0xeceae3)
+        muted = RGB(0xaba9b0).readable(on: [background, raised, code])
+        dim = RGB(0x87858f).readable(on: [background, raised, code])
+
+        // A very dark colour would vanish on the background, so it is lifted until the button
+        // stands out. The label on it is whichever of dark and light reads better.
+        let accent = settings.chosenAccent.readable(on: [background, raised], ratio: 3)
+        self.accent = accent
+        accentText = accent.readable(on: [background, raised])
+        onAccent = [night, RGB(0xffffff), RGB(0x000000)].first { $0.contrast(with: accent) >= 4.5 } ?? night
+        let isOriginal = settings.accent == .indigo && settings.background == .night
+        let accentSoft = isOriginal ? RGB(0x1f2040) : background.mixed(with: accent, 0.17)
+        self.accentSoft = accentSoft
+
+        // Stop and Approve must never look alike, so the warning colour gives way to an accent
+        // that comes too close to it.
+        func apart(_ candidates: [RGB]) -> RGB {
+            candidates.first { $0.distance(to: accent) >= Self.apart } ?? candidates.max {
+                $0.distance(to: accent) < $1.distance(to: accent)
+            } ?? candidates[0]
+        }
+        let coral = RGB(0xff7a60)
+        let bad = apart([coral, RGB(0xffb545), RGB(0xff86c8)]).readable(on: [background, raised, code])
+        self.bad = bad
+        badSoft = bad == coral && settings.background == .night ? RGB(0x38201d) : code.mixed(with: bad, 0.17)
+        dot = apart([RGB(0xff5a3c), RGB(0xffc53d), RGB(0xeceae3)])
+
+        let surfaces = [background, raised, code]
+        func line(from color: RGB) -> Line {
+            let back = RGB(surfaces[2].mixed(with: color, 0.2).hex)
+            return Line(back: back, sign: color.readable(on: surfaces + [back]))
+        }
+        switch settings.changedLines {
+        case .greenAndRed:
+            added = Line(back: RGB(0x11301f), sign: RGB(0x6fd394))
+            removed = Line(back: RGB(0x3b191b), sign: RGB(0xff8a87))
+        case .blueAndOrange:
+            added = line(from: RGB(0x7db4ff))
+            removed = line(from: RGB(0xffb067))
+        case .app:
+            added = Line(back: accentSoft, sign: accentText.readable(on: surfaces + [accentSoft]))
+            removed = Line(back: badSoft, sign: bad.readable(on: surfaces + [badSoft]))
+        case .own:
+            added = line(from: settings.ownAdded)
+            removed = line(from: settings.ownRemoved)
+        }
+
+        // Even steps to the eye are even steps in the logarithm of the temperature.
+        kelvin = Self.warmest * pow(Self.bluest / Self.warmest, settings.holeBlueness)
+    }
+
+    static let apart = 0.1
+    static let warmest = 5600.0
+    static let bluest = 26000.0
+}
+
+// MARK: - Keeping them
+
+/// Holds the choices, keeps them on this device and hands out the colours. A view that reads
+/// a colour through `HG` is drawn again when the choice changes.
+@Observable
+final class ColorStore {
+    nonisolated(unsafe) static let shared = ColorStore()
+
+    var settings: ColorSettings {
+        didSet {
+            guard settings != oldValue else { return }
+            palette = Palette(settings)
+            save()
+        }
+    }
+    private(set) var palette: Palette
+
+    @ObservationIgnored private let defaults: UserDefaults
+    static let key = "HypergravityColors"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let stored = defaults.data(forKey: Self.key)
+            .flatMap { try? JSONDecoder().decode(ColorSettings.self, from: $0) } ?? .original
+        settings = stored
+        palette = Palette(stored)
+    }
+
+    func reset() { settings = .original }
+
+    private func save() {
+        if settings == .original {
+            defaults.removeObject(forKey: Self.key)
+        } else if let data = try? JSONEncoder().encode(settings) {
+            defaults.set(data, forKey: Self.key)
+        }
+    }
+}
+
+/// The colours, by the names the screens use.
+enum HG {
+    private static var palette: Palette { ColorStore.shared.palette }
+
+    static var background: Color { palette.background.color }
+    /// A card, the message box, a sheet.
+    static var raised: Color { palette.raised.color }
+    static var rule: Color { palette.rule.color }
+    static var code: Color { palette.code.color }
+
+    static var ink: Color { palette.ink.color }
+    static var muted: Color { palette.muted.color }
+    static var dim: Color { palette.dim.color }
+
+    static var accent: Color { palette.accent.color }
+    static var accentText: Color { palette.accentText.color }
+    static var accentSoft: Color { palette.accentSoft.color }
+    static var onAccent: Color { palette.onAccent.color }
+
+    static var dot: Color { palette.dot.color }
+    static var bad: Color { palette.bad.color }
+    static var badSoft: Color { palette.badSoft.color }
+
+    static var added: Color { palette.added.sign.color }
+    static var addedBack: Color { palette.added.back.color }
+    static var removed: Color { palette.removed.sign.color }
+    static var removedBack: Color { palette.removed.back.color }
+
+    static var holeKelvin: Double { palette.kelvin }
+}
