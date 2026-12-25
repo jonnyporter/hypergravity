@@ -27,6 +27,7 @@ from .process import (
     Helper,
     ProgressCallback,
     copy_file,
+    reading,
     tokens_about,
 )
 
@@ -64,15 +65,6 @@ class _Reader(AnswerReader):
                 "guessed": int(speed.get("draft_n_accepted") or 0),
             }))
         return events
-
-
-def reading(kept: int, done: int, total: int, seconds: float) -> StreamEvent:
-    """How far it is with reading what is new. `kept` was read earlier."""
-    new, read = max(1, total - kept), max(0, done - kept)
-    left = seconds / read * (total - done) if read and seconds else None
-    return StreamEvent(kind="reading", figures={
-        "progress": min(1.0, read / new), "tokens": read, "total": new, "seconds_left": left,
-    })
 
 
 class LlamaEngine(Engine):
@@ -405,14 +397,6 @@ class LlamaEngine(Engine):
         # A model that can't go back needs a copy of the beginning, and that is kept only where
         # there is room for more than two.
         return self._next_place(coming) in self._left and (self._copies > 2 or not self._each_copy)
-
-    async def _settle(self) -> None:
-        """After a broken connection: waits a moment, to see whether the program has ended."""
-        try:
-            assert self.child
-            await asyncio.wait_for(asyncio.shield(self.child.wait()), 2.0)
-        except TimeoutError:
-            return
 
     def _refused(self, raw: bytes) -> EngineError:
         try:

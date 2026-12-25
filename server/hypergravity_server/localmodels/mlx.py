@@ -24,7 +24,6 @@ from ..conversation import beginnings
 from ..lmstudio import StreamEvent, assemble_tool_calls
 from . import fit, thinking, words
 from .find import Found
-from .llama import reading
 from .process import (
     Child,
     ConversationTooLong,
@@ -33,6 +32,7 @@ from .process import (
     Helper,
     ProgressCallback,
     copy_file,
+    reading,
     tokens_about,
 )
 
@@ -183,12 +183,6 @@ class MlxEngine(Engine):
         if not self.alive:
             raise self.why_ended()
         await self.child.write(json.dumps(order) + "\n")
-
-    async def _settle(self) -> None:
-        """After its last word: waits a moment for its end, which tells the reason."""
-        assert self.child
-        with suppress(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(self.child.wait()), 2.0)
 
     async def _do(self, do: str, conversation: str, **more: Any) -> bool:
         """An order that has only one result: whether it was done."""

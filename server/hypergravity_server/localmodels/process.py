@@ -351,9 +351,24 @@ class Engine:
         if self.child is not None:
             self.child.kill()
 
+    async def _settle(self) -> None:
+        """After its last word or a broken connection: waits a moment for its end, which tells the reason."""
+        if self.child is not None:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(self.child.wait()), 2.0)
+
     def why_ended(self) -> EngineError:
         out = self.child is not None and self.child.ran_out_of_memory()
         return EngineError(words.OUT_OF_MEMORY if out else words.ENGINE_STOPPED)
+
+
+def reading(kept: int, done: int, total: int, seconds: float) -> StreamEvent:
+    """How far it is with reading what is new. `kept` was read earlier."""
+    new, read = max(1, total - kept), max(0, done - kept)
+    left = seconds / read * (total - done) if read and seconds else None
+    return StreamEvent(kind="reading", figures={
+        "progress": min(1.0, read / new), "tokens": read, "total": new, "seconds_left": left,
+    })
 
 
 def tokens_about(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
