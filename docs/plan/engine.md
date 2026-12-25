@@ -12,7 +12,7 @@ hyg     --+
 
 - The **engine** answers questions about folders. It knows Git, checks, saved states and running programs. It knows nothing about sessions, agents or phones, and it never talks to a network.
 - The **helper** knows sessions and people. It asks the engine, puts the facts together into one state for each session, and does what was decided.
-- The **apps and `hyg`** show what the helper says. The sentences come from the helper too, so all three say the same.
+- The **apps and `hyg`** show what the helper says. The sentences come from the helper too, so all three say the same. Every text a person reads is in one file, `server/hypergravity_server/words.py`, with a comment that says when it is shown. The words in this plan are only examples, and an app never looks into them: it goes by `state`, `why` and `do`.
 
 ## Where the code comes from
 
@@ -45,19 +45,24 @@ Questions run side by side. A line that cannot be read gets an error and does no
 
 | `do` | Asks for | Answer |
 | --- | --- | --- |
-| `facts` | `path`, and if wanted `target`, `from`, `tip`, `files` | One folder: `is_repo`, `root`, `branch`, `target`, `target_tip`, `tip`, `tree` (a mark for the exact content, also of what is not committed), `base` (where the work starts), `files` with `path`, `old_path`, `kind`, `added`, `removed`, `committed`, `ahead`, `behind`, `remote`, `unpushed`, `clash` with the target (`files`, or none), `landed` (`state`, `lines`, `missing`, `lost_in`, `at`, `is_complete`). A folder without Git answers with `is_repo: false` and nothing else. `files` limits it to these, for a folder that several share. `from` says where the work started, for work that went into the target without a merge |
+| `facts` | `path`, and if wanted `target`, `from`, `tip`, `files` | One folder: `is_repo`, `root`, `project` (the main folder of the repository), `branch`, `is_own_folder` (a second folder of the repository, not the main one), `target`, `target_tip`, `tip`, `tree` (a mark for the exact content, also of what is not committed), `base` (where the work starts), `files` with `path`, `old_path`, `kind`, `added`, `removed`, `committed` (2,000 at most, `more_files` counts the rest), `added` and `removed` of all, `open_files`, `commits`, `ahead`, `behind`, `remote`, `unpushed`, `clash` (the files that clash with the target, an empty list for none, left out when Git could not try it), `same_files` (changed on both sides, but not in the same lines), `landed` (`state`: `nothing`, `open`, `arrived`, `lost` or `unclear`, `lines`, `missing`, `lost_in`, `at`, `is_complete`), `left_out` (see below). A folder without Git answers with `is_repo: false` and nothing else. `files` limits it to these, for a folder that several share. `from` says where the work started, for work that went into the target without a merge |
+| `touched` | `path`, and if wanted `since`, `until` (seconds since 1970), `from` | What changed in a folder in that time: `files` that Git does not have like this yet, `committed` (files of the commits that were made then, after `from`), `gone` (files that are missing now), `tip`, `root`. This is how a session gets what its commands changed. Without a time it only says how the folder is, before a command runs |
 | `clashes` | `paths` | Which of these folders change the same lines: `id`, `a`, `b`, `files`, `kind` (`lines` or `same_file`) |
 | `clash` | `path`, `other` (a folder or a branch) | Every place with both sides and what they came from |
 | `project` | `path` | The whole picture: `target`, `pieces` (see below), `headline`, `last_merge` |
-| `piece` | `path`, `id` | One piece: its commits, what merging it would do, lost lines with the commit that dropped them |
+| `piece` | `path`, `piece` | One piece: its commits, what merging it would do, lost lines with the commit that dropped them |
 | `checks` | `path` | What can be run here: `id`, `name`, `command`, `folder`, `is_ours` (written by a person), `last` run and whether it is still true for the files |
 | `run_check` | `path`, `check` or `name`, `command` and `folder`, `sandbox` | Runs it for exactly this content. Events while it waits and runs, then `passed`, `failed`, `skipped`, `seconds`, `first_failure`, `where` |
 | `save_check`, `forget_check` | `path`, `name`, `command`, `folder` | |
 | `running` | `paths` | Programs and ports that belong to these folders: `pid`, `started_at`, `name`, `command`, `folder`, `ports`, `cpu`, `memory`, `is_left_over`, `runs_away` |
 | `stop` | `paths`, `pid`, `started_at`, `force` | Stops it with everything it started, and says whether the port is free |
-| `saved`, `save`, `look_back`, `go_back` | `path`, `id`, `files` | Saved states: list, make, see what going back would change, go back. A copy is always made first |
-| `watch` | `paths` | Says when files or branches there change. A new list takes the place of the one before |
+| `saved`, `save`, `look_back`, `go_back` | `path`, `state`, `files` | Saved states: list, make, see what going back would change, go back. A copy is always made first |
+| `watch` | `paths` | Says when files or branches there change. A new list takes the place of the one before. That a branch moved is only seen in the main folder of the project, so the helper watches that one too |
 | *step 3:* `parts`, `include`, `leave_out`, `undo_part`, `mark_fine` | `path`, `file`, `part` | Changes part by part |
+
+`id` is always the number of the question. What a question is about has a name of its own: `piece`, `state`, `check`.
+
+**Folders with thousands of new files.** When Git does not know more than 500 files, or more than 100 MB of them, they are counted and not read, so that `facts` stays quick. First those in folders that tools fill (`.build`, `node_modules` and so on), then the folder with the most of them, then single large ones. `left_out` has `files` and `places`. They are never committed by themselves, and in the copy for a check they are there as a clone.
 
 A **piece** is anything on its way into the target: `id`, `kind` (`branch`, `folder`, `stash`, `saved`, `dropped`, `direct`), `title`, `branch`, `folder`, `stage` (`lost`, `committed`, `working`, `unclear`, `landed`), `note` in words, `clash`, `commits`, `open_files`, `lost_lines`, `landed_at`, `tip`.
 
@@ -82,7 +87,7 @@ A **piece** is anything on its way into the target: `id`, `kind` (`branch`, `fol
   "order": 98237441512034,
   "seen": false,
   "asks": null,
-  "changes": {"files": 4, "added": 55, "removed": 3, "open_files": 4, "commits": 0},
+  "changes": {"files": 4, "added": 55, "removed": 3, "open_files": 4, "commits": 0, "left_out": null},
   "checks": {"state": "passed", "name": "pytest", "passed": 34, "failed": 0, "seconds": 12.1, "at": "2026-12-25T17:40:02Z", "first_failure": null, "where": "copy"},
   "clash": {"state": "none", "with": []},
   "main": {"state": "open", "branch": "main", "ahead": 1, "behind": 2, "lines": 55, "missing": 0, "at": null, "piece": "worktree:/…/harbor-api-3f2a1c"},
@@ -102,7 +107,7 @@ A **piece** is anything on its way into the target: `id`, `kind` (`branch`, `fol
 | | `writing` | Writes importer.py, step 3 of 5 | `stop` "Stop" | |
 | | `checking` | Runs pytest | `stop` "Stop" | |
 | | `waiting` | Waits for other checks | `stop` "Stop" | |
-| `needs_you` | `lost` | 12 lines are missing from main | `show_lost` "Show them" | |
+| `needs_you` | `lost` | 12 lines did not arrive in main | `show_lost` "Show them" | |
 | | `not_landed` | Not in main yet: open changes in router.ts | `land` "Try again" | |
 | | `limit` | Claude Code starts again at 4:00 PM. Codex has 71% left | `switch` "Use Codex" | `wait` "Go on at 4:00 PM" |
 | | `clash` | Main changed the same lines, in router.ts | `fix_clash` "Sort it out" | `show_clash` "Show both" |
@@ -128,11 +133,12 @@ Where the table says main, the words have the real name of the branch: "Merge in
 ### Rules
 
 - **A question stays a question.** Only a session that changed files gets `changes`, `checks`, `clash` and `main`.
-- **Only its own changes.** In its own copy everything counts, since nobody else is there. In a folder that is shared, a file counts when one of its tools named it, or when it changed while one of its commands ran. What a person, a build or another session changes there does not. `GET /api/sessions/{id}/changes` says it for each file: `is_own`.
+- **Only its own changes.** In its own copy everything counts, since nobody else is there. In a folder that is shared, a file counts when one of its tools named it, or when it changed while one of its commands ran. What a person, a build or another session changes there does not. `GET /api/sessions/{id}/changes` says it for each file: `is_own`, or `null` for a session from before this version, where nobody took notes.
+- **A piece of work ends when it is in main.** The next message then begins a new one, and only what it changes counts.
 - **A clash needs a person only when it is with main**, and only when Git really cannot join the lines (`kind: "lines"`). A clash with other work that is not in main yet holds nobody up, because whoever goes first has no problem: the state stays as it is, `line` says it ("34 checks passed. Clashes with Rate limits"), and the note at `land` says what follows ("Rate limits then has to take it in"). `same_file` is only a fact.
 - **A result of a check counts only for exactly the content it ran on.** After any change it is `old`, and the session is `unchecked` again. A merge of main into it is a change as well.
 - **What is not known yet is said**, but only inside of `checks`, `clash` and `main`: `"state": "looking"`. Nothing is guessed, and `state` itself is never "looking".
-- **An answer that nobody has read is not done.** `answered` and `changed` are `ready` until a person has looked, on any device, and `done` after that. Sessions from before this version count as read.
+- **An answer that nobody has read is not done.** `answered` and `changed` are `ready` until a person has looked, on any device, and `done` after that. Sessions from before this version count as read. `seen` turns to false when a run ends, when a question comes up, and when a clash or lost lines turn up later. An app that has the session open sends `seen` after each `work_updated` with `seen: false`. Whoever writes a message has seen what was there.
 - For work in the folder itself on the main branch, `next` is `commit`. It is in main once it is committed there, and `committed` until it is pushed, if there is a server.
 - **A folder without Git gets no word about Git.** No commits, no main, no branches: `changed`, and `clash` and `main` are `null`. How the files were before is kept in a hidden store next to the helper's database, so "Undo changes" works there too. A folder that is too large for that (more than 20,000 files or 1 GB) has no "Undo changes".
 
@@ -143,10 +149,10 @@ Where the table says main, the words have the real name of the branch: "Merge in
 - `line`: 60 characters at most, no period at the end, the important words first, because the iPhone cuts the end. Code stands between backticks.
 - `order`: a whole number, smaller is higher in the list. First what needs a person, the quick ones on top (`approval`, `question`, `limit`, `lost`, `not_landed`, `clash`, `checks_failed`, `failed`, `stopped`), then `ready`, `working`, `done`. Within each, the newest first.
 - `asks`: what an open question is about: `kind` (`approval` or `question`) and its `id`.
-- `changes`: `files`, `added`, `removed`, `open_files` (not committed), `commits`.
+- `changes`: `files`, `added`, `removed` (both `null` when nobody knows them), `open_files` (not committed), `commits`, `left_out` (`files` and `places`, or `null`).
 - `checks.state`: `none` (no checks chosen for this project), `looking`, `waiting`, `running`, `passed`, `failed`, `old`, `stopped`. `passed` and `failed` count single tests where the output tells them, and one for each check where it does not. `at` is when it ended, or when it started while it runs. `first_failure` is text, three lines at most.
 - `clash`: `state` is `none`, `lines`, `same_file` or `looking`. `with` has `id` (a session, or `null`), `title`, `files`, `kind` and `is_main`.
-- `main.state`: `open`, `in_main`, `lost`, `unclear` (it cannot be proven, the line then says "12 lines could not be found in main") or `looking`. `at` is when it arrived. `piece` is the id for `GET /api/project/piece`.
+- `main.state`: `open`, `in_main`, `lost`, `unclear` (it was merged, but the files were changed so much since that it cannot be proven. The session is `done`, `in_main`, and the line says so) or `looking`. `at` is when it arrived. `piece` is the id for `GET /api/project/piece`.
 - `request`: a pull request that belongs to it: `number`, `url`, `state` (`open`, `merged`, `closed`), `failed` (checks on GitHub), `waits_for` (`checks`, `review`, `changes` or `null`).
 - `limit`: `agent`, `name`, `until` (or `null` when nobody said when), `goes_on` (true while it waits for that time).
 - `landing`: `step`, `line`, `place` (1 is its turn), `at`.

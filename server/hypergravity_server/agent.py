@@ -8,9 +8,9 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from typing import Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import httpx
 from fastapi import WebSocket
@@ -45,6 +45,9 @@ from .tools import (
     starts_programs,
     validate_tool_arguments,
 )
+
+if TYPE_CHECKING:
+    from .work_keeper import WorkKeeper
 
 logger = logging.getLogger(__name__)
 
@@ -318,6 +321,11 @@ class SessionBroadcaster:
 
     def __init__(self) -> None:
         self._subscribers: dict[str, dict[WebSocket, _Subscriber]] = {}
+        # Hears every event before the clients do, also when there are none.
+        self.on_event: Callable[[str, dict[str, Any]], None] = lambda session_id, event: None
+
+    def has_listeners(self, session_id: str) -> bool:
+        return bool(self._subscribers.get(session_id))
 
     def connect(self, session_id: str, ws: WebSocket) -> None:
         subs = self._subscribers.setdefault(session_id, {})
@@ -337,6 +345,7 @@ class SessionBroadcaster:
             self._subscribers.pop(session_id, None)
 
     async def broadcast(self, session_id: str, event: dict[str, Any]) -> None:
+        self.on_event(session_id, event)
         subs = list(self._subscribers.get(session_id, {}).values())
         if not subs:
             return
@@ -508,6 +517,8 @@ class AgentRunner:
         self._load_tasks: dict[str, asyncio.Task[None]] = {}
         self._vision_cache: dict[str, bool] = {}
         self._closing: set[asyncio.Task[None]] = set()
+        # Takes notes on what each session changes, when there is one.
+        self.keeper: WorkKeeper | None = None
 
     def _rt(self, session_id: str) -> _SessionRuntime:
         rt = self._runtimes.get(session_id)
@@ -552,6 +563,16 @@ class AgentRunner:
             return None
         rt = self._runtimes.get(session_id)
         return rt.active_started_at if rt is not None else None
+
+    def with_status(self, session: SessionSummary) -> SessionSummary:
+        is_active, active_state = self.get_runtime_status(session.id)
+        return session.model_copy(
+            update={
+                "is_active": is_active,
+                "active_state": active_state,
+                "active_started_at": self.get_runtime_started_at(session.id),
+            }
+        )
 
     def get_queued_steers(self, session_id: str) -> list[QueuedSteer]:
         rt = self._runtimes.get(session_id)
@@ -1095,17 +1116,24 @@ class AgentRunner:
             )
             applied.append(steer_msg)
         if session := await self.db.get_session(session_id):
-            await self._note_files(session.workspace_path, session_id, applied[-1].id)
+            await self._note_files(session, applied[-1].id, begins_run=False)
         return applied
 
-    async def _note_files(self, folder: str, session_id: str, message_id: str) -> None:
-        """So that the files can be put back to how they were before a message."""
-        try:
+    async def _note_files(self, session: SessionSummary, message_id: str, *, begins_run: bool) -> None:
+        """So that the files can be put back to how they were before a message, and that its own
+        changes can be told from others."""
+
+        async def snapshot() -> None:
             async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
-                await take_snapshot(folder, session_id, message_id)
-        except Exception as exc:
-            # Work goes on without it. Going back then says that it is not possible.
-            logger.info("No snapshot of the files: %s", exc)
+                await take_snapshot(session.workspace_path, session.id, message_id)
+
+        notes = [snapshot()]
+        if self.keeper is not None:
+            notes.append(self.keeper.before_message(session, begins_run=begins_run))
+        for problem in await asyncio.gather(*notes, return_exceptions=True):
+            if isinstance(problem, Exception):
+                # Work goes on without it. Going back then says that it is not possible.
+                logger.info("The files as they are were not noted: %s", problem)
 
     async def handle_user_message(
         self,
@@ -1183,7 +1211,7 @@ class AgentRunner:
                 session_id,
                 {"type": "message_created", "message": user_msg.model_dump()},
             )
-            await self._note_files(session.workspace_path, session_id, user_msg.id)
+            await self._note_files(session, user_msg.id, begins_run=True)
 
             async with rt.lock:
                 if rt.active_run_id != run_id or rt.stopping_run_id == run_id:

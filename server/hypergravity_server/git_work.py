@@ -180,6 +180,14 @@ async def _main_branch(folder: str | Path) -> str | None:
     return None
 
 
+async def current_branch(folder: str | Path) -> str | None:
+    return await _ask(folder, "symbolic-ref", "--short", "HEAD")
+
+
+async def tip_of(folder: str | Path, branch: str) -> str | None:
+    return await _ask(folder, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}")
+
+
 async def _count(folder: str | Path, commits: str) -> int:
     return int(await _ask(folder, "rev-list", "--count", commits) or 0)
 
