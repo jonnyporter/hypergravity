@@ -670,11 +670,14 @@ async def test_phone_guard_allows_copy_path_and_blocks_unknown(tmp_path: Path) -
 
             blocked_init = await phone.request("POST", f"/api/project/init?path={quote(str(unknown), safe='')}", json={})
             assert blocked_init.status == 403
-            assert blocked_init.json()["detail"] == words.NO_KNOWN_PROJECT
+            assert blocked_init.json()["detail"] == words.MAC_ONLY
 
             allowed_init = await phone.request("POST", f"/api/project/init?path={quote(str(plain_known), safe='')}", json={})
-            assert allowed_init.status == 200
-            assert allowed_init.json()["has_git"] is True
+            assert allowed_init.status == 403
+            assert allowed_init.json()["detail"] == words.MAC_ONLY
+            assert not (plain_known / ".git").exists()
+            local = await mac.post("/api/project/init", params={"path": str(plain_known)}, headers=bearer)
+            assert local.status_code == 200 and local.json()["has_git"] is True
 
             mac_unknown = await mac.get("/api/project", params={"path": str(unknown)}, headers=bearer)
             assert mac_unknown.status_code == 200

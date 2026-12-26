@@ -85,6 +85,9 @@ class FakeRelay:
                     await socket.send('{"type":"wormhole_pong"}')
                     continue
                 told = json.loads(raw)
+                if told.get("type") == "wormhole_hooks":
+                    assert isinstance(told["hook_ids"], list) and isinstance(told["paused"], bool)
+                    continue
                 self.seen.append(("phone", told["envelope"]))
                 for phone, text in self.lie("phone", told["peer_id"], told["envelope"]):
                     if phone in self.phones:

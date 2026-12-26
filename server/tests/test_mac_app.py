@@ -26,11 +26,13 @@ from fastapi.testclient import TestClient
 from hypergravity_server import lmstudio
 from hypergravity_server.callers import FROM_AN_AGENT
 from hypergravity_server.clients import is_this_mac, route_of
+from tests.phone import DoorPhone, Keys
+from tests.test_channel import free_socket
 from hypergravity_server.config import (
+    decode_key,
     DEFAULT_WORKSPACE,
     DEFAULT_WORMHOLE_URL,
     ConfigError,
-    ServerConfig,
     load_or_create_config,
     rotate_pairing_secrets,
     update_saved_config,
@@ -301,14 +303,18 @@ def test_where_somebody_comes_from() -> None:
 
 
 def test_pending_starts_empty(helper: Any) -> None:
-    answer = helper.phone.get("/api/pending", headers=helper.headers())
-    assert answer.json() == {"approvals": [], "questions": []}
+    assert helper.phone.get("/api/pending", headers=helper.headers()).status_code == 403
+    answer = helper.mac.get("/api/pending", headers=helper.headers())
+    assert answer.json() == {"approvals": [], "questions": [], "same_in_project": {}, "external_requests": []}
 
 
 async def test_pending_covers_every_session(tmp_path: Path) -> None:
     db = Database(tmp_path / "helper.db")
-    cfg = ServerConfig(token="t" * 40, default_workspace=str(tmp_path))
-    app = create_app(config=cfg, db=db, enable_mdns=False, enable_wormhole=False)
+    cfg = load_or_create_config()
+    cfg.default_workspace = str(tmp_path)
+    listener = free_socket()
+    port = listener.getsockname()[1]
+    app = create_app(config=cfg, db=db, network=listener, enable_mdns=False, enable_wormhole=False)
     async with app.router.lifespan_context(app):
         first = await db.create_session(
             title="One", workspace_path=str(tmp_path), model_id="model"
@@ -339,11 +345,19 @@ async def test_pending_covers_every_session(tmp_path: Path) -> None:
                 created_at=utc_now(),
             )
         )
-        transport = httpx.ASGITransport(app=app, client=A_PHONE)
-        async with httpx.AsyncClient(transport=transport, base_url="http://h") as phone:
-            answer = await phone.get(
-                "/api/pending", headers={"Authorization": f"Bearer {cfg.token}"}
-            )
+        transport = httpx.ASGITransport(app=app, client=THIS_MAC)
+        async with httpx.AsyncClient(transport=transport, base_url="http://h") as mac:
+            pending = await mac.get("/api/pending", headers={"Authorization": f"Bearer {cfg.token}"})
+            assert pending.status_code == 200
+        book = app.state.devices
+        phone = await DoorPhone.connect(Keys(decode_key(book.public_key), decode_key(book.invite())), port)
+        try:
+            answer = await phone.get("/api/pending")
+            assert answer.status == 200
+            made = await phone.request("POST", "/api/sessions", json={"model_id": "model"})
+            assert made.json()["title"] == "New session"
+        finally:
+            await phone.leave()
     body = answer.json()
     assert [a["id"] for a in body["approvals"]] == ["a1"]
     # The warning that a command can write anywhere must not get lost on the way.
@@ -798,7 +812,7 @@ async def test_commands_stay_in_the_project_folder(
 
 
 def test_a_new_session_has_a_plain_name(helper: Any, tmp_path: Path) -> None:
-    answer = helper.phone.post(
+    answer = helper.mac.post(
         "/api/sessions",
         headers=helper.headers(),
         json={"workspace_path": str(tmp_path), "model_id": "model"},

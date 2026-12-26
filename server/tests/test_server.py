@@ -323,8 +323,9 @@ def test_memory_telemetry_parsers_and_status(tmp_path: Path, workspace: Path) ->
         assert "swap_used_gb" in body
 
         # Only for programs on this Mac, even with the right key.
-        assert client.get("/api/pairing", headers=_auth_headers()).status_code == 403
-        assert client.post("/api/pairing", headers=_auth_headers()).status_code == 403
+        remote = TestClient(app, client=("192.0.2.1", 50000))
+        assert remote.get("/api/pairing", headers=_auth_headers()).status_code == 403
+        assert remote.post("/api/pairing", headers=_auth_headers()).status_code == 403
 
 
 # ---------------------------------------------------------------------------
@@ -1567,7 +1568,10 @@ def test_ask_mode_blocks_mutating_tools_and_interrupt_kills_running_command(
 
         # Non-git workspace returns is_git_repo=False
         ch = client.get(f"/api/sessions/{sid}/changes", headers=_auth_headers()).json()
-        assert ch == {"is_git_repo": False, "branch": None, "files": []}
+        assert ch == {
+            "is_git_repo": False, "branch": None, "files": [], "comments": [],
+            "guard_findings": [], "read_first": None, "review": None, "tree": None,
+        }
 
         with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Run a shell command"})
