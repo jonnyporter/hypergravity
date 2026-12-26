@@ -82,6 +82,21 @@ struct MCPAppHost {
     var loadDescriptor: ((_ serverID: String, _ uri: String) async throws -> MCPAppDescriptor)? = nil
 }
 
+extension MCPAppHost {
+    /// What the app of a tool may do in a conversation. Calls of tools have no way to the helper yet, so the default refuses them.
+    static func conversation(
+        client: APIClient?, sessionID: String, mode: AgentMode,
+        draft: @escaping () -> String, setDraft: @escaping (String) -> Void
+    ) -> MCPAppHost {
+        var host = MCPAppHost()
+        host.agentMode = { mode }
+        host.currentDraft = draft
+        host.setDraft = setDraft
+        if let client { host.loadDescriptor = { try await client.mcpApp(serverID: $0, uri: $1, sessionID: sessionID) } }
+        return host
+    }
+}
+
 extension EnvironmentValues {
     @Entry var mcpAppHost: MCPAppHost? = nil
 }

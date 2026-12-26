@@ -960,6 +960,9 @@ private struct OpenFile: View {
             if !reviewNotes.isEmpty {
                 notesList
             }
+            if !file.docLines.isEmpty {
+                documentLines
+            }
             if usesStep3Diff {
                 step3Diff(bindings: bindings)
             } else {
@@ -1091,12 +1094,31 @@ private struct OpenFile: View {
         }
     }
 
+    private var documentLines: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(file.docLines.enumerated()), id: \.offset) { _, line in
+                Text(verbatim: line)
+                    .type(.small)
+                    .foregroundStyle(HG.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, Space.side)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
     private var emptyDiffText: some View {
-        Text("No line changes to show for this file.")
-            .type(.small)
-            .foregroundStyle(HG.muted)
-            .padding(.horizontal, Space.side)
-            .padding(.bottom, 14)
+        // The sentences of a document say what changed.
+        if file.docLines.isEmpty {
+            Text("No line changes to show for this file.")
+                .type(.small)
+                .foregroundStyle(HG.muted)
+                .padding(.horizontal, Space.side)
+                .padding(.bottom, 14)
+        }
     }
 
     @ViewBuilder

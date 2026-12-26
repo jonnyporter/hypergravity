@@ -29,15 +29,9 @@ struct ConversationView: View {
 
     private var isWorking: Bool { socket.agentState.isActive }
 
-    /// What the app of a tool may do in this conversation. Calls of tools have no way to the helper yet, so the default refuses them.
     private var appHost: MCPAppHost {
-        let conversation = conversation, client = app.client, id = session.id, mode = session.agentMode
-        var host = MCPAppHost()
-        host.agentMode = { mode }
-        host.currentDraft = { conversation.draft }
-        host.setDraft = { conversation.draft = $0 }
-        if let client { host.loadDescriptor = { try await client.mcpApp(serverID: $0, uri: $1, sessionID: id) } }
-        return host
+        let conversation = conversation
+        return .conversation(client: app.client, sessionID: session.id, mode: session.agentMode, draft: { conversation.draft }, setDraft: { conversation.draft = $0 })
     }
 
     var body: some View {

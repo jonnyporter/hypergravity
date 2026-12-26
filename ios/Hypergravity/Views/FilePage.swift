@@ -23,12 +23,27 @@ struct FileScreen: View {
     /// A file with keys as it is. Somebody has looked into the phone for that.
     var isAsText = false
 
+    /// A table that is typed in as text. It has no keys, so it stays where it is.
+    @State private var isTableText = false
+
+    var body: some View {
+        OneFile(chat: chat, path: path, target: target, isAsText: isAsText, isTableText: $isTableText).id(isTableText)
+    }
+}
+
+private struct OneFile: View {
+    @ObservedObject var chat: ChatModel
+    let path: String
+    let target: FileTarget?
+    let isAsText: Bool
+    @Binding var isTableText: Bool
+
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
     @State private var isTyping = false
 
     var body: some View {
-        let files = PhoneFiles.of(chat.client), work = files.work(FileKey(place: .session(chat.session.id), path: path), asText: isAsText)
+        let files = PhoneFiles.of(chat.client), work = files.work(FileKey(place: .session(chat.session.id), path: path), asText: isAsText || isTableText)
         VStack(spacing: 0) {
             ScreenHead(title: work.key.name) {
                 HStack(spacing: 14) {
@@ -40,7 +55,7 @@ struct FileScreen: View {
             }
             .overlay(alignment: .bottom) { Rule() }
             FileNotices(work: work) { navigator.back() }
-            FileContent(chat: chat, work: work, files: files, isTyping: $isTyping)
+            FileContent(chat: chat, work: work, files: files, isTyping: $isTyping) { isTableText = true }
         }
         .screen()
         .hiddenInPictures(isAsText)
@@ -65,6 +80,7 @@ private struct FileContent: View {
     let work: FileWork
     let files: OpenFiles
     @Binding var isTyping: Bool
+    let onTableText: () -> Void
 
     @EnvironmentObject private var navigator: Navigator
     // The letters of the code grow with those of the phone.
@@ -113,6 +129,11 @@ private struct FileContent: View {
                     }
                     .buttonStyle(.pill(.outlined, height: 48))
                 }
+            } else if work.file?.kind == .picture {
+                PhonePicture(load: WorkspaceImages.loader(files.service, sessionID: chat.session.id), path: work.key.path)
+                    .id(work.file?.version)
+            } else if let file = work.file, let preview = FilePreview(file.kind) {
+                FilePreviewView(preview: preview, file: work.key, opened: file, service: files.service, onEditAsText: onTableText)
             } else {
                 words(work.file?.kind == .large ? Copy.Files.tooLarge : Copy.Files.noText) {}
             }
@@ -126,6 +147,32 @@ private struct FileContent: View {
         }
         .padding(Space.side)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// A picture of the folder, as large as there is room.
+private struct PhonePicture: View {
+    let load: InlineImageLoader
+    let path: String
+    @State private var picture: UIImage?
+    @State private var isRead = false
+
+    var body: some View {
+        Group {
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFit()
+                    .frame(maxWidth: picture.size.width, maxHeight: picture.size.height)
+                    .accessibilityLabel(PathWords.name(path))
+            } else if isRead {
+                Text(Copy.Files.noPicture).type(.small).foregroundStyle(HG.muted)
+            }
+        }
+        .padding(Space.side)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            picture = (try? await load(path)).flatMap(UIImage.init(data:))
+            isRead = true
+        }
     }
 }
 

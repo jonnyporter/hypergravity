@@ -1090,7 +1090,7 @@ final class ChatModel: ObservableObject, Hashable {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             guard socket.returnedSteerIDs.contains(queued.id) else { return }
-            let arrived = await socket.sendSteer(content: queued.content, mode: .interrupt, images: queued.imageDataURLs)
+            let arrived = await socket.sendSteer(content: queued.content, mode: .interrupt, images: queued.imageDataURLs, attachments: queued.attachments)
             if !arrived, draft.isEmpty {
                 draft = queued.content
                 pictures = queued.imageDataURLs

@@ -1209,6 +1209,11 @@ private struct Conversation: View {
         chat.items.isEmpty && chat.need?.approval == nil && chat.socket.queuedSteers.isEmpty
     }
 
+    private var appHost: MCPAppHost {
+        let chat = chat
+        return .conversation(client: chat.client, sessionID: chat.session.id, mode: chat.session.agentMode, draft: { chat.draft }, setDraft: { chat.draft = $0 })
+    }
+
     var body: some View {
         if isEmpty {
             if chat.isBlank {
@@ -1250,6 +1255,8 @@ private struct Conversation: View {
                     .standsAt(end)
                 }
                 .keeps(end)
+                .environment(\.inlineImageLoader, WorkspaceImages.loader(PhoneFiles.of(chat.client).service, sessionID: chat.session.id))
+                .environment(\.mcpAppHost, appHost)
                 .scrollDismissesKeyboard(.interactively)
                 .pullForNews { await chat.socket.refreshNow() }
                 .overlay(alignment: .bottomTrailing) {
