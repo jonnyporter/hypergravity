@@ -252,15 +252,17 @@ class State:
 
 
 def _shorten(cache: Any, length: int) -> None:
+    """Back to so many tokens. The helper model may not have taken up all of them yet. Then there is nothing to do."""
     back = cache.offset - length
-    if isinstance(cache, Window) and (back < 0 or not cache.can_go_back(back)):
+    if back <= 0:
+        return
+    if isinstance(cache, Window) and not cache.can_go_back(back):
         cache.clear(length)
     else:
         cache.trim(back)
 
 
 def _copy(a: mx.array) -> mx.array:
-    """In a buffer of its own. A part of the old one would keep all of that in memory."""
-    room = mx.zeros(a.shape, a.dtype)
-    room[...] = a
-    return room
+    """In a buffer of its own. A part of the old one would keep all of that in memory, and MLX gives back
+    just that when all of a new array is set to it."""
+    return a + 0

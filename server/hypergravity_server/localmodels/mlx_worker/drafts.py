@@ -11,8 +11,9 @@ small helper model that was trained to guess for the large one.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+import math
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
 
 # The most guesses in one step. More rows than 32 cost the graphics chip too much.
 MOST = 31
@@ -116,18 +117,21 @@ class Costs:
     """How long a step takes, by the number of tokens in it.
 
     One token is bound by how fast the weights come from memory. Up to eight share that and cost
-    little more. Then the chip has to compute, and takes them eight by eight. Begins with what was
-    measured on an M4 Max for a dense model of 30 billion weights in 4 bits, and learns from the
-    steps that are made: a warm chip computes slower, but gets the weights as fast as before.
+    little more. Then the chip has to compute, and takes them eight by eight. The shape of that was
+    measured on an M4 Max for a dense model of 30 billion weights in 4 bits.
+
+    How fast the Mac is just now is learned from every step, whatever was in it. So a hot chip, or
+    somebody else who works with it, does not look like guesses that cost too much.
     """
 
     # Up to so many tokens, and how much longer than for one.
-    _USUAL = ((1, 1.0), (2, 1.05), (4, 1.23), (8, 1.42), (16, 2.6), (24, 4.5), (32, 4.6))
+    _USUAL = ((1, 1.0), (2, 1.05), (3, 1.14), (4, 1.23), (8, 1.5), (16, 2.6), (24, 4.5), (32, 4.6))
     # What it takes besides when the helper makes the guesses.
     _HELPER = 0.25
 
     def __init__(self) -> None:
         self.one = 0.05
+        self._steps = 0
         self._share = dict(self._USUAL)
         self._helped = {size: share + self._HELPER for size, share in self._USUAL}
 
@@ -138,29 +142,61 @@ class Costs:
         return next((size for size in self._share if rows <= size), 32)
 
     def learn(self, rows: int, seconds: float, helped: bool = False) -> None:
-        if rows == 1:
-            self.one += (seconds - self.one) * 0.1
-            return
-        shares, size = self._helped if helped else self._share, self._size(rows)
-        shares[size] += (min(8.0, max(1.0, seconds / self.one)) - shares[size]) * 0.1
+        self._steps += 1
+        # The first ones are believed. Later a single one says little: something else may have run.
+        off = seconds / self.of(rows, helped)
+        off = off if self._steps < 4 else min(2.0, max(0.5, off))
+        self.one *= off ** max(0.15, 1 / self._steps)
+        if rows > 1:
+            shares, size = self._helped if helped else self._share, self._size(rows)
+            shares[size] = min(8.0, max(1.0, shares[size] * off**0.03))
 
 
-@dataclass
-class Odds:
-    """How often the first guess is right, the second after a right first one, and so on."""
+class Luck:
+    """How likely guesses are right just now.
 
-    begin: float
-    right: list[float] = field(default_factory=list)
-    pace: float = 0.08
+    That chance is not known. So there are several, with how much speaks for each. Every guess moves
+    that, and what was long ago counts less and less, because a text changes: now the model explains
+    something, now it writes code.
+    """
 
-    def of(self, number: int) -> float:
-        return self.right[number] if number < len(self.right) else self.right[-1] if self.right else self.begin
+    _CHANCES = (0.02, 0.08, 0.18, 0.3, 0.42, 0.54, 0.65, 0.74, 0.81, 0.87, 0.915, 0.95, 0.975, 0.99)
+    _FORGET = 0.04
 
-    def learn(self, made: int, right: int) -> None:
-        while len(self.right) < min(made, right + 1):
-            self.right.append(self.of(len(self.right)))
-        for number in range(min(made, right + 1)):
-            self.right[number] += ((number < right) - self.right[number]) * self.pace
+    def __init__(self, usual: float) -> None:
+        self._usual = _whole([math.exp(-0.35 * (_odds(chance) - _odds(usual)) ** 2) for chance in self._CHANCES])
+        self._now = self._usual
+
+    def alive(self, signs: Sequence[float]) -> Iterator[float]:
+        """How likely the first guess is right, the first two, and so on. A sign says for each how many
+        times better than usual it looks."""
+        left = self._now
+        for sign in signs:
+            left = [weight * _with(chance, sign) for weight, chance in zip(left, self._CHANCES, strict=True)]
+            yield sum(left)
+
+    def learn(self, signs: Sequence[float], right: int) -> None:
+        now = self._now
+        for number, sign in enumerate(signs[: right + 1]):
+            chances = [_with(chance, sign) for chance in self._CHANCES]
+            now = [w * (c if number < right else 1 - c) for w, c in zip(now, chances, strict=True)]
+        self._now = _whole([
+            (1 - self._FORGET) * weight + self._FORGET * usual
+            for weight, usual in zip(_whole(now), self._usual, strict=True)
+        ])
+
+
+def _odds(chance: float) -> float:
+    return math.log(chance / (1 - chance))
+
+
+def _with(chance: float, sign: float) -> float:
+    return chance * sign / (1 - chance + chance * sign)
+
+
+def _whole(weights: list[float]) -> list[float]:
+    total = sum(weights)
+    return [weight / total for weight in weights]
 
 
 @dataclass(frozen=True)
@@ -170,7 +206,8 @@ class Plan:
     source: str = ""
     tokens: tuple[int, ...] = ()
     count: int = 0
-    odds: Odds | None = None
+    # How good each guess looked, for those whose luck is learned.
+    signs: tuple[float, ...] = ()
 
 
 NOTHING = Plan()
@@ -179,58 +216,78 @@ NOTHING = Plan()
 class Guesser:
     """Decides before every step whether to guess, from where, and how many tokens."""
 
+    # The longest pause of the helper, in steps, where it does not pay.
+    _PAUSE = 32
+
     def __init__(self, lookup: Lookup, costs: Costs, helper_most: int = 0, *, on: bool = True) -> None:
         self.lookup, self.costs, self._on = lookup, costs, on
         self._helper_most = helper_most
-        self._helper = Odds(0.7)
-        # By how many tokens before the guess agreed.
-        self._found = [Odds(0.4), Odds(0.7), Odds(0.85), Odds(0.96)]
-        self._quiet = 0
+        self._luck = {"helper": Luck(0.85), "text": Luck(0.85)}
+        # Steps without the helper that are still to come, how many it will be the next time, and
+        # whether it has been tried since.
+        self._rest, self._pause, self._tried = 0, 2, False
 
     def plan(self, room: int, sure: Sequence[int] = ()) -> Plan:
         """`room` is how many tokens may still be written after the next one, and `sure` are those
         that have to come next in any case."""
         if sure:
             return self._after(tuple(sure[:MOST]), room)
-        if not self._on:
+        if not self._on or room <= 0:
             return NOTHING
         # A little more than without guesses, or it is not worth the trouble.
-        needed = 1.03 / self.costs.of(1)
-        best, best_speed = NOTHING, needed
+        best, best_speed = NOTHING, 1.03 / self.costs.of(1)
+        if self._helper_most:
+            signs = (1.0,) * min(self._helper_most, room)
+            count, speed = self._most_worth("helper", signs)
+            if speed > best_speed:
+                best, best_speed = Plan("helper", (), count, signs[:count]), speed
+            elif self._resting():
+                self._rest -= 1
+            else:
+                best = Plan("helper", (), min(3, len(signs)), signs[:3])
         found, length = self.lookup.guess(min(MOST, room))
         if found:
-            odds = self._found[0 if length < 5 else 1 if length < 9 else 2 if length < 17 else 3]
-            count, speed = self._most_worth(odds, len(found))
+            signs = (_agreeing(length),) * len(found)
+            count, speed = self._most_worth("text", signs)
             if speed > best_speed:
-                best, best_speed = Plan("text", tuple(found[:count]), count, odds), speed
-        if self._helper_most and room > 0:
-            count, speed = self._most_worth(self._helper, min(self._helper_most, room), helped=True)
-            # Where it did not pay it is tried again once in a while: the text may have changed.
-            self._quiet = 0 if speed > needed else self._quiet + 1
-            if speed > best_speed or best is NOTHING and self._quiet % 48 == 47:
-                best = Plan("helper", (), max(count, 3 if self._quiet else 1), self._helper)
+                best = Plan("text", tuple(found[:count]), count, signs[:count])
         return best
+
+    def _resting(self) -> bool:
+        """The helper does not pay just now. It is tried again after a pause, because the text may have
+        changed, and each time that this was for nothing the pause is longer."""
+        if self._tried:
+            self._rest, self._pause, self._tried = self._pause, min(2 * self._pause, self._PAUSE), False
+        return self._rest > 0
 
     def _after(self, sure: tuple[int, ...], room: int) -> Plan:
         """These, and more where the text went on like that before."""
         found = tuple(self.lookup.guess(min(MOST, room))[0]) if self._on else ()
         if found[: len(sure)] != sure:
             return Plan("sure", sure, len(sure))
-        count = max(len(sure), self._most_worth(self._found[-1], len(found))[0])
+        count = max(len(sure), self._most_worth("text", (_agreeing(32),) * len(found))[0])
         return Plan("sure", found[:count], count)
 
-    def _most_worth(self, odds: Odds, most: int, helped: bool = False) -> tuple[int, float]:
-        best, best_speed = 0, 0.0
-        expected, still_right = 1.0, 1.0
-        for count in range(1, most + 1):
-            still_right *= odds.of(count - 1)
-            expected += still_right
-            speed = expected / self.costs.of(count + 1, helped)
+    def _most_worth(self, source: str, signs: Sequence[float]) -> tuple[int, float]:
+        best, best_speed, hope = 0, 0.0, 1.0
+        for count, alive in enumerate(self._luck[source].alive(signs), 1):
+            hope += alive
+            speed = hope / self.costs.of(count + 1, source == "helper")
             if speed > best_speed:
                 best, best_speed = count, speed
         return best, best_speed
 
     def learn(self, plan: Plan, right: int, seconds: float) -> None:
-        if plan.odds is not None:
-            plan.odds.learn(plan.count, right)
+        if plan.signs:
+            self._luck[plan.source].learn(plan.signs, right)
+        if plan.source == "helper":
+            self._tried = True
+            if right > 1:
+                self._pause = 2
         self.costs.learn(plan.count + 1, seconds, helped=plan.source == "helper")
+
+
+def _agreeing(length: int) -> float:
+    """What it says for a copy that so many tokens before it agree. After three, half of them are right,
+    and after twelve nine of ten."""
+    return min(3.0, 0.2 * 1.3 ** (length - 3))
