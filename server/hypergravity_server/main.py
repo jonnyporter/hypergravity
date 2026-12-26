@@ -151,7 +151,7 @@ from .rights import (
     verify_route_scopes,
 )
 from .rule_learn import scan_and_offer
-from .rules_api import held_rule_decisions, register_rules_routes, visible_suggestions
+from .rules_api import held_rule_decisions, record_agent_suggestion, register_rules_routes, visible_suggestions
 from .rules_runner import RulesRunner
 from .rules_store import RulesStore
 from .rules_triggers import RulesTriggers
@@ -1234,6 +1234,13 @@ def create_app(
         rules_store = RulesStore(database)
         rules_store.on_rule_run = work.note_rule_run
         await rules_store.start()
+
+        async def propose_rule(project: str, arguments: dict[str, Any]) -> str:
+            offer = await record_agent_suggestion(rules_store, project, arguments, emit=events.broadcast)
+            # The preview may include existing project files. Only the person needs it.
+            return json.dumps({"id": offer["id"], "status": offer["status"]})
+
+        agent.propose_rule = propose_rule
         rules_runner = RulesRunner(
             rules_store,
             agent=agent,

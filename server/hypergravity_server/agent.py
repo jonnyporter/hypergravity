@@ -174,7 +174,7 @@ _ATEM_PARAM_RE = re.compile(
 
 _INT_PARAM_NAMES = {"start_line", "end_line", "timeout_seconds", "page_start", "page_end", "row_start", "row_end"}
 _JSON_PARAM_NAMES = {"steps", "options", "allow_custom", "arguments", "spec", "ocr"}
-_META_TOOLS = frozenset({"web_search", "web_fetch", "describe_tool", "call_tool", "use_skill"})
+_META_TOOLS = frozenset({"web_search", "web_fetch", "describe_tool", "call_tool", "use_skill", "suggest_rule"})
 _MAX_DESCRIBE_RESULTS = 40
 
 
@@ -1223,6 +1223,7 @@ class AgentRunner:
         self.asked: secret_asked.Asked | None = None
         # Web settings, MCP servers, and skills registry, when there is one.
         self.tools: ToolsStore | None = None
+        self.propose_rule: Callable[[str, dict[str, Any]], Awaitable[str]] | None = None
         # Pinned (server_fingerprint, client) for pending call_tool approvals.
         self._mcp_approval_pins: dict[str, tuple[str, Any]] = {}
         # No value of a file with keys gets to the apps or into the database, whoever has said it.
@@ -5582,6 +5583,20 @@ class AgentRunner:
             lines.append(f"... ({len(matches) - _MAX_DESCRIBE_RESULTS} more tools)")
         return ToolExecutionResult(output=truncate_output("\n".join(lines)), is_error=False)
 
+    async def suggest_rule(
+        self, session: SessionSummary, arguments: dict[str, Any], scrub: Callable[[str], str]
+    ) -> ToolExecutionResult:
+        if self.propose_rule is None or not self.nets.knows(session.id):
+            return ToolExecutionResult(output=app_words.RULE_AGENT_REFUSED, is_error=True)
+        try:
+            args = validate_tool_arguments("suggest_rule", arguments)
+            if any(self._scrub_known_secrets(session.id, value, scrub) != value for value in args.values()):
+                return ToolExecutionResult(output=app_words.RULE_SECRET_FOUND, is_error=True)
+            result = await self.propose_rule(self._project_path_of(session), args)
+        except ValueError as exc:
+            return ToolExecutionResult(output=self._scrub_for_session(session.id, str(exc), scrub), is_error=True)
+        return ToolExecutionResult(output=result, is_error=False)
+
     async def _execute_meta_tool(
         self,
         session: SessionSummary,
@@ -5592,6 +5607,8 @@ class AgentRunner:
         mcp_client_obj: Any = None,
         scrub: Callable[[str], str],
     ) -> ToolExecutionResult:
+        if tool_name == "suggest_rule":
+            return await self.suggest_rule(session, arguments, scrub)
         if tool_name == "describe_tool":
             return self._describe_mcp_tools(session, arguments)
 

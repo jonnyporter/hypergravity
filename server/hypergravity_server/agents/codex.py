@@ -24,6 +24,9 @@ from .bridge import (
     DESCRIBE_TOOL_NAME,
     KEY_TOOL_NAME,
     SERVER_NAME,
+    READ_ONLY_PROXIES,
+    READ_DOCUMENT_TOOL_NAME,
+    SUGGEST_RULE_TOOL_NAME,
     USE_SKILL_TOOL_NAME,
     WEB_FETCH_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
@@ -45,7 +48,7 @@ _KEY_TIMEOUT_SECONDS = 3600
 
 _PLAN_STATUS = {"pending": "pending", "inProgress": "in_progress", "completed": "done"}
 _GATED_PROXY_TOOLS = frozenset({WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME})
-_CODEX_AUTO_MCP_TOOLS = frozenset({KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME})
+_CODEX_AUTO_MCP_TOOLS = frozenset({KEY_TOOL_NAME, *READ_ONLY_PROXIES})
 _ELICIT_MESSAGE_RE = re.compile(rf"Allow\s+{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)\??")
 _ELICIT_REF_RE = re.compile(rf"{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)")
 _LOOK_ONLY = {
@@ -256,7 +259,7 @@ class Codex:
                         "tool_timeout_sec": _KEY_TIMEOUT_SECONDS,
                         "tools": {
                             name: {"approval_mode": "approve"}
-                            for name in (KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME,
+                            for name in (KEY_TOOL_NAME, *READ_ONLY_PROXIES,
                                          *sorted(COMPUTER_TOOLS if self._bridge.apps_on() else ()))
                         },
                     }
@@ -482,7 +485,7 @@ class Codex:
             return None
         place = item.get("server") or item.get("namespace") or ""
         tool = item.get("tool")
-        if place != SERVER_NAME or not isinstance(tool, str) or tool not in _GATED_PROXY_TOOLS | COMPUTER_TOOLS:
+        if place != SERVER_NAME or not isinstance(tool, str) or tool not in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME}:
             return None
         if tool in COMPUTER_TOOLS and any(item.get(k) not in (None, SERVER_NAME) for k in ("server", "namespace")):
             return None
@@ -624,6 +627,8 @@ class Codex:
                         "tool": given.get("tool") or "",
                         "arguments": given.get("arguments") if isinstance(given.get("arguments"), dict) else {},
                     }
+                if tool == SUGGEST_RULE_TOOL_NAME:
+                    return SUGGEST_RULE_TOOL_NAME, {"target": given.get("target") or "rule"}
                 if tool == USE_SKILL_TOOL_NAME:
                     return USE_SKILL_TOOL_NAME, {
                         k: given.get(k) for k in ("name", "path", "query") if given.get(k) is not None

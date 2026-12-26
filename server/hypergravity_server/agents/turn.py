@@ -67,7 +67,7 @@ _MAC_COMMAND = re.compile(
 )
 _ONLY_LOOKS = frozenset({
     "ask_for_key", "ask_user", "describe_tool", "find_files", "git_diff", "git_status", "list_dir",
-    "read_document", "read_file", "search_files", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
+    "read_document", "suggest_rule", "read_file", "search_files", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
 })
 _SAVE_EVERY_SECONDS = 2.0
 _PROXY_APPROVAL_TTL_SECONDS = 60.0
@@ -1874,6 +1874,10 @@ class AgentTurn:
 
     async def call_proxy_tool(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
         """Execute a PermissionBridge tool with taint tracking and secret scrubbing."""
+        if name == "suggest_rule":
+            await self._ensure_nets()
+            result = await self._runner.suggest_rule(await self.session_now(), arguments, self.scrub_text)
+            return result.output, result.is_error
         if name == "read_document":
             return await self._proxy_read_document(arguments)
         if name == "describe_tool":

@@ -686,6 +686,8 @@ async def test_claude_disallows_web_and_wires_bridge(rig: Rig) -> None:
         assert f"mcp__{SERVER_NAME}__{CALL_TOOL_NAME}" not in allowed
         assert f"mcp__{SERVER_NAME}__{DESCRIBE_TOOL_NAME}" in allowed
         assert f"mcp__{SERVER_NAME}__{USE_SKILL_TOOL_NAME}" in allowed
+        assert f"mcp__{SERVER_NAME}__read_document" in allowed
+        assert f"mcp__{SERVER_NAME}__suggest_rule" in allowed
 
     agent_args = claude._arguments(session.model_copy(update={"agent_mode": "agent"}))
     agent_disallowed = (
@@ -736,7 +738,7 @@ async def test_codex_narrows_elicitation_auto_accept_and_maps_proxy_tools(rig: R
         assert [t["name"] for t in listed["result"]["tools"]] == [KEY_TOOL_NAME, *PROXY_TOOL_NAMES]
 
         tools_cfg = codex._mcp_configs()[0]["mcp_servers"][SERVER_NAME]["tools"]
-        assert set(tools_cfg) == {KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME}
+        assert set(tools_cfg) == {KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME, "read_document", "suggest_rule"}
 
         assert codex._in_our_words(
             {"type": "mcpToolCall", "server": SERVER_NAME, "tool": CALL_TOOL_NAME, "arguments": {"server": "L", "tool": "t"}}
@@ -749,7 +751,7 @@ async def test_codex_narrows_elicitation_auto_accept_and_maps_proxy_tools(rig: R
                 **more,
             }
 
-        # Strict auto-accept applies only to ask_for_key, describe_tool, and use_skill.
+        # Only explicitly listed helper tools can skip an outer prompt.
         assert await codex._answer(
             "mcpServer/elicitation/request", elicit(message="Allow hypergravity/ask_for_key?")
         ) == {"action": "accept"}
@@ -824,6 +826,8 @@ async def test_acp_maps_verified_proxy_tools_and_blocks_spoofing(rig: Rig, tmp_p
         for tool_name, raw_input in (
             (DESCRIBE_TOOL_NAME, {"query": "issues"}),
             (USE_SKILL_TOOL_NAME, {"name": "deploy"}),
+            ("read_document", {"path": "prices.csv"}),
+            ("suggest_rule", {"sentence": "Use plain words."}),
         ):
             step = {
                 "toolCallId": f"ok_{tool_name}",

@@ -27,6 +27,9 @@ from .bridge import (
     DESCRIBE_TOOL_NAME,
     KEY_TOOL_NAME,
     SERVER_NAME,
+    READ_ONLY_PROXIES,
+    READ_DOCUMENT_TOOL_NAME,
+    SUGGEST_RULE_TOOL_NAME,
     TOOL_NAME,
     USE_SKILL_TOOL_NAME,
     WEB_FETCH_TOOL_NAME,
@@ -46,10 +49,9 @@ from .turn import (
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _HIDDEN = {"ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
            "EnterPlanMode", "ExitPlanMode", "AskUserQuestion"}
-_READ_ONLY_PROXY_TOOLS = (DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME)
 _GATED_PROXY_TOOLS = (WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME)
 _MCP_COMPUTER = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in COMPUTER_TOOLS)
-_MCP_READ_ONLY_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in _READ_ONLY_PROXY_TOOLS)
+_MCP_READ_ONLY_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in READ_ONLY_PROXIES)
 _MCP_GATED_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS)
 _LOOK_ONLY = "This session may only look at things. Say what you would do instead."
 # So many seconds a question waits for the words before it.
@@ -148,7 +150,7 @@ class ClaudeCode:
         deny_paths = list(dict.fromkeys((key, mcp_token, mcp_json, private)))
         allow_mcp = [
             f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}",
-            *(f"mcp__{SERVER_NAME}__{name}" for name in _READ_ONLY_PROXY_TOOLS),
+            *(f"mcp__{SERVER_NAME}__{name}" for name in READ_ONLY_PROXIES),
         ]
         if self._bridge.apps_on():
             allow_mcp.extend(sorted(_MCP_COMPUTER))
@@ -552,7 +554,7 @@ class ClaudeCode:
                 return
         if name in _HIDDEN:
             return
-        if name in _MCP_GATED_PROXY or name in _MCP_COMPUTER:
+        if name in _MCP_GATED_PROXY or name in _MCP_COMPUTER or name == f"mcp__{SERVER_NAME}__{READ_DOCUMENT_TOOL_NAME}":
             self._proxy_steps.add(id)
             return
         if self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
@@ -617,6 +619,8 @@ class ClaudeCode:
                 "tool": given.get("tool") or "",
                 "arguments": given.get("arguments") if isinstance(given.get("arguments"), dict) else {},
             }
+        if name == f"mcp__{SERVER_NAME}__{SUGGEST_RULE_TOOL_NAME}":
+            return SUGGEST_RULE_TOOL_NAME, {"target": given.get("target") or "rule"}
         if name == f"mcp__{SERVER_NAME}__{USE_SKILL_TOOL_NAME}":
             return USE_SKILL_TOOL_NAME, {
                 k: given.get(k) for k in ("name", "path", "query") if given.get(k) is not None

@@ -1446,3 +1446,44 @@ def test_waiting_rule_is_visible_in_the_session_list_until_stopped(tmp_path: Pat
         assert mac.get("/api/decisions").json()["count"] == 0
         assert mac.get("/api/rules").json()["waiting"] == []
         assert mac.get(f"/api/sessions/{sid}").json()["session"]["work"]["why"] != "rule_step"
+
+
+@pytest.mark.parametrize("external", [False, True])
+async def test_agent_proposes_pending_rule_without_changing_files(tmp_path: Path, external: bool):
+    from hypergravity_server.agents.turn import AgentTurn
+    from hypergravity_server.db import utc_now
+    from hypergravity_server.models import ChatMessage, ToolCallItem
+
+    repo = make_repo(tmp_path / "project")
+    (repo / ".env").write_text(f"PROJECT_KEY={ENV_SECRET}\n")
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        agent = app.state.agent
+        session = await agent.db.create_session(
+            title="Ideas", workspace_path=str(repo), agent_id="claude" if external else "local",
+            agent_mode="ask", model_id="default",
+        )
+        await agent.keeper.created(session)
+        await agent.nets.begin(session.id, str(repo))
+
+        async def propose(sentence):
+            args = {"sentence": sentence, "target": "agents_md", "draft_content": sentence}
+            if external:
+                turn = AgentTurn(agent, session, "proposal")
+                return await turn.call_proxy_tool("suggest_rule", args)
+            call = ToolCallItem(id=secrets.token_hex(6), name="suggest_rule", arguments_json=json.dumps(args))
+            msg = ChatMessage(id=secrets.token_hex(6), session_id=session.id, role="assistant",
+                              created_at=utc_now(), tool_calls=[call])
+            await agent.db.add_message(msg)
+            await agent._execute_single_tool_call(
+                session_id=session.id, run_id="proposal", assistant_msg=msg, tc=call
+            )
+            return call.output, call.status != "completed"
+
+        result, failed = await propose("Run checks before merging.")
+        assert not failed, result
+        assert (await propose(f"Remember {ENV_SECRET}"))[1]
+        rows = await app.state.rules_store.list_suggestions(project_path=str(repo.resolve()))
+        assert [r["sentence"] for r in rows] == ["Run checks before merging."]
+        assert rows[0]["status"] == "pending"
+        assert not (repo / "AGENTS.md").exists()
