@@ -1013,12 +1013,58 @@ def _prefixed_files(rel_path: str, files: Sequence[RestoredFile]) -> list[Restor
     return [RestoredFile(path=f"{rel_path}/{item.path}", change=item.change) for item in files]
 
 
+async def _unfinished_undo(repos: Sequence[Any], session_id: str) -> tuple[dict[str, str], dict[str, str]]:
+    ref = f"{_SNAPSHOTS}/{session_id}/undo"
+    staged: dict[str, str] = {}
+    started: dict[str, str] = {}
+    for repo in repos:
+        folder = _repo_folder(repo)
+        try:
+            async with git_work._going_back(folder):
+                lines = await do(
+                    folder, "for-each-ref", "--format=%(refname) %(objectname)", f"{ref}.staged", f"{ref}.started"
+                )
+        except (GitProblem, OSError) as exc:
+            raise GitProblem(f"Couldn’t restore {_repo_name(repo)}: {exc}") from exc
+        for line in lines.splitlines():
+            name, commit = line.split()
+            (staged if name == f"{ref}.staged" else started)[folder] = commit
+    return staged, started
+
+
+async def _finish_undo(repos: Sequence[Any], session_id: str) -> None:
+    """Finish switching to a new Undo, including after an interruption.
+
+    When no checkout started, the old Undo is still the right one. Once any member started,
+    untouched members must have an empty Undo. Keep the evidence until all of them agree.
+    """
+    ref = f"{_SNAPSHOTS}/{session_id}/undo"
+    staged, started = await _unfinished_undo(repos, session_id)
+    for folder, before in staged.items():
+        record = f"delete {ref}.staged {before}\n"
+        if started:
+            record += (
+                f"update {ref} {before}\nupdate {ref}.base {before}\n"
+                f"update {ref}.written {before}\ndelete {ref}.pending\n"
+            )
+        async with git_work._going_back(folder):
+            await do(folder, *_NO_HOOKS, "update-ref", "--stdin", given=record)
+    for folder, before in started.items():
+        async with git_work._going_back(folder):
+            await do(folder, *_NO_HOOKS, "update-ref", "-d", f"{ref}.started", before)
+
+
 async def look_back_multi(
     repos: Sequence[Any],
     session_id: str,
     name: str,
 ) -> MultiRestore:
     """Previews what restoring snapshot `name` would change in every writable repository."""
+    untouched: set[str] = set()
+    if name == "undo":
+        staged, started = await _unfinished_undo([repo for repo in repos if not _repo_read_only(repo)], session_id)
+        if started:
+            untouched.update(staged)
     grouped: list[RepoRestore] = []
     combined: list[RestoredFile] = []
     for repo in _sort_parents_first(repos):
@@ -1028,7 +1074,7 @@ async def look_back_multi(
         rel = _repo_rel(repo)
         folder = _repo_folder(repo)
         try:
-            found = await git_work.look_back(folder, session_id, name)
+            found = git_work.Restore() if folder in untouched else await git_work.look_back(folder, session_id, name)
             grouped.append(RepoRestore(repo_id=rid, name=_repo_name(repo), rel_path=rel, kind=_repo_kind(repo), files=found.files))
             combined.extend(_prefixed_files(rel, found.files))
         except (GitProblem, OSError) as exc:
@@ -1041,11 +1087,12 @@ async def go_back_multi(
     session_id: str,
     name: str,
 ) -> MultiRestore:
-    """Saves `undo` in every writable repository first, then restores all of them.
+    """Stages Undo in every writable repository first, then restores all of them.
 
     On a partial restore failure, keeps all `undo` refs for manual retry and names failing repos.
     """
     writable = [repo for repo in _sort_submodules_first(repos) if not _repo_read_only(repo)]
+    await _finish_undo(writable, session_id)
     prepared: list[tuple[Any, git_work.Restore, str, str]] = []
     for repo in writable:
         folder = _repo_folder(repo)
@@ -1056,15 +1103,15 @@ async def go_back_multi(
             raise GitProblem(f"Couldn’t restore {_repo_name(repo)}: {exc}") from exc
         prepared.append((repo, found, then, now))
 
-    # Write every undo ref before restoring any files so partial failures can always be undone.
+    # Stage all members before changing any files.
     if any(found.files for _, found, _, _ in prepared):
-        for repo, found, then, now in prepared:
+        for repo, found, _, now in prepared:
             if name == "undo" and not found.files:
                 continue
             folder = _repo_folder(repo)
             try:
                 async with git_work._going_back(folder):
-                    await git_work._save_undo(folder, session_id, name, found, now, group_target=then)
+                    await git_work._save_undo(folder, session_id, name, found, now, grouped=True)
             except (GitProblem, OSError) as exc:
                 raise GitProblem(f"Couldn’t save undo state for {_repo_name(repo)}: {exc}") from exc
 
@@ -1081,10 +1128,18 @@ async def go_back_multi(
             combined.extend(_prefixed_files(rel, found.files))
         except (GitProblem, OSError) as exc:
             grouped.append(RepoRestore(repo_id=rid, name=_repo_name(repo), rel_path=rel, kind=_repo_kind(repo), error=str(exc)))
-    if name != "undo" and not any(row.error for row in grouped):
+    failed = any(row.error for row in grouped)
+    if any(found._staged_against for _, found, _, _ in prepared):
+        try:
+            await _finish_undo(writable, session_id)
+        except (GitProblem, OSError) as exc:
+            # A drive may still be missing. Return the partial result and finish on the next try.
+            if not failed:
+                raise GitProblem(str(exc)) from exc
+    if name != "undo" and not failed:
         # Only a failed or interrupted group should reuse its Undo on a later restore.
         for (repo, found, then, _), row in zip(prepared, grouped, strict=True):
-            if not combined and not found._resume:
+            if not found.files and not found._resume:
                 continue
             folder = _repo_folder(repo)
             try:

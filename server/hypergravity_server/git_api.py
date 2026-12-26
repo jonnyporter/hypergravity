@@ -214,7 +214,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         session: Session, request: Request, message_id: Annotated[str, Query(pattern=r"^[A-Za-z0-9-]{1,64}$")]
     ) -> Restore | git_multi.MultiRestore:
         if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
-            return await tried(git_multi.look_back_multi(record.repos, session.id, message_id))
+            async with _session_lock(request, session.id):
+                return await tried(git_multi.look_back_multi(record.repos, session.id, message_id))
         return await tried(git_work.look_back(session.workspace_path, session.id, message_id))
 
     @app.post("/api/sessions/{session_id}/restore", dependencies=all_guards)

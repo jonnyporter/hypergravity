@@ -1734,12 +1734,17 @@ async def test_remove_multi_copy_checks_every_index_before_removing_the_first_fo
     assert (web / "README.md").read_text() == "local edits\n"
 
 
-async def test_retry_of_partial_undo_keeps_the_note_already_recovered(tmp_path: Path) -> None:
+def _restore_pair(tmp_path: Path) -> tuple[Path, Path, list[SimpleNamespace]]:
     api, app = (_make_repo(tmp_path / name) for name in ("api", "app"))
     repos = [
         _repo_record(ProjectRepo(id=p.name, name=p.name, rel_path=p.name, path=str(p), kind="git"), p)
         for p in (api, app)
     ]
+    return api, app, repos
+
+
+async def test_retry_of_partial_undo_keeps_the_note_already_recovered(tmp_path: Path) -> None:
+    api, app, repos = _restore_pair(tmp_path)
     await git_multi.take_multi_snapshot(repos, "s", "start")
     for p in (api, app):
         (p / "note").write_text(p.name)
@@ -1762,11 +1767,7 @@ async def test_retry_of_partial_undo_keeps_the_note_already_recovered(tmp_path: 
 
 
 async def test_undo_leaves_a_repository_that_restore_never_changed_alone(tmp_path: Path) -> None:
-    api, app = (_make_repo(tmp_path / name) for name in ("api", "app"))
-    repos = [
-        _repo_record(ProjectRepo(id=p.name, name=p.name, rel_path=p.name, path=str(p), kind="git"), p)
-        for p in (api, app)
-    ]
+    api, app, repos = _restore_pair(tmp_path)
     await git_multi.take_multi_snapshot(repos, "s", "start")
     (api / "note").write_text("keep")
     await git_multi.go_back_multi(repos, "s", "start")
@@ -1779,11 +1780,7 @@ async def test_undo_leaves_a_repository_that_restore_never_changed_alone(tmp_pat
 async def test_retry_of_partial_restore_keeps_the_first_copy_in_undo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    api, app = (_make_repo(tmp_path / name) for name in ("api", "app"))
-    repos = [
-        _repo_record(ProjectRepo(id=p.name, name=p.name, rel_path=p.name, path=str(p), kind="git"), p)
-        for p in (api, app)
-    ]
+    api, app, repos = _restore_pair(tmp_path)
     await git_multi.take_multi_snapshot(repos, "s", "start")
     for p in (api, app):
         (p / "note").write_text(p.name)
@@ -1813,11 +1810,7 @@ async def test_retry_of_partial_restore_keeps_the_first_copy_in_undo(
 
 
 async def test_a_new_restore_to_the_same_message_gets_its_own_undo(tmp_path: Path) -> None:
-    api, app = (_make_repo(tmp_path / name) for name in ("api", "app"))
-    repos = [
-        _repo_record(ProjectRepo(id=p.name, name=p.name, rel_path=p.name, path=str(p), kind="git"), p)
-        for p in (api, app)
-    ]
+    api, app, repos = _restore_pair(tmp_path)
     await git_multi.take_multi_snapshot(repos, "s", "start")
     (api / "first").write_text("first")
     assert not any(r.error for r in (await git_multi.go_back_multi(repos, "s", "start")).repos)
@@ -1826,3 +1819,70 @@ async def test_a_new_restore_to_the_same_message_gets_its_own_undo(tmp_path: Pat
     undone = await git_multi.go_back_multi(repos, "s", "undo")
     assert [f.path for f in undone.files] == ["app/second"]
     assert not (api / "first").exists() and (app / "second").read_text() == "second"
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+async def test_refused_group_restore_keeps_the_last_real_undo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupted: bool
+) -> None:
+    api, app, repos = _restore_pair(tmp_path)
+    await git_multi.take_multi_snapshot(repos, "s", "start")
+    blocked = app / "draft"
+    blocked.write_text("in snapshot")
+    await git_multi.take_multi_snapshot(repos, "s", "next")
+    blocked.unlink()
+
+    note = api / "saved"
+    note.write_text("only in undo")
+    restored = await git_multi.go_back_multi(repos, "s", "start")
+    assert [item.path for item in restored.files] == ["api/saved"] and not note.exists()
+    (app / ".git/info/exclude").write_text("draft\n")
+    blocked.write_text("my draft")
+
+    async def stop(folder: str, found: git_work.Restore, then: str) -> None:
+        raise asyncio.CancelledError
+
+    if interrupted:
+        with monkeypatch.context() as patch:
+            patch.setattr(git_work, "_apply_restore", stop)
+            with pytest.raises(asyncio.CancelledError):
+                await git_multi.go_back_multi(repos, "s", "next")
+    else:
+        refused = await git_multi.go_back_multi(repos, "s", "next")
+        assert [row.name for row in refused.repos if row.error] == ["app"]
+        assert not refused.files and blocked.read_text() == "my draft"
+
+    preview = await git_multi.look_back_multi(repos, "s", "undo")
+    assert [r.path for r in preview.files] == ["api/saved"]
+    assert (await git_multi.go_back_multi(repos, "s", "undo")).files == preview.files
+    assert blocked.read_text() == "my draft"
+    assert note.read_text() == "only in undo"
+
+
+async def test_drive_removed_during_group_restore_can_return_for_undo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, app, repos = _restore_pair(tmp_path)
+    await git_multi.take_multi_snapshot(repos, "s", "start")
+    for p in (api, app):
+        (p / "note").write_text(p.name)
+    detached = tmp_path / "detached"
+    apply = git_work._apply_restore
+
+    async def detach(folder: str, found: git_work.Restore, then: str) -> None:
+        await apply(folder, found, then)
+        if folder == str(api):
+            app.rename(detached)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(git_work, "_apply_restore", detach)
+        partial = await git_multi.go_back_multi(repos, "s", "start")
+    assert [r.name for r in partial.repos if r.error] == ["app"]
+    assert [r.path for r in partial.files] == ["api/note"]
+    assert not (api / "note").exists() and (detached / "note").read_text() == "app"
+    detached.rename(app)
+    (app / "note").write_text("by hand")
+    preview = await git_multi.look_back_multi(repos, "s", "undo")
+    assert [r.path for r in preview.files] == ["api/note"]
+    assert (await git_multi.go_back_multi(repos, "s", "undo")).files == preview.files
+    assert (api / "note").read_text() == "api" and (app / "note").read_text() == "by hand"

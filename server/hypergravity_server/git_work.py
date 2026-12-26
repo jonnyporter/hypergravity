@@ -188,6 +188,7 @@ class RestoredFile(BaseModel):
 class Restore(BaseModel):
     _undo: tuple[str, str, str | None]
     _resume: str | None = None
+    _staged_against: str | None = None
     files: list[RestoredFile] = Field(default_factory=list)
 
 
@@ -2243,7 +2244,7 @@ async def look_back(folder: str, session_id: str, name: str) -> Restore:
 
 
 async def _save_undo(
-    folder: str, session_id: str, name: str, found: Restore, now: str, *, group_target: str | None = None
+    folder: str, session_id: str, name: str, found: Restore, now: str, *, grouped: bool = False
 ) -> None:
     # Keep Undo stable across a lost reply, an interrupted checkout or a partial retry.
     save = "before-undo" if name == "undo" else "undo"
@@ -2252,18 +2253,20 @@ async def _save_undo(
         found._undo = ref, now, None
         return
     previous = await _ask(folder, "rev-parse", "--verify", "--quiet", ref)
-    if group_target:
-        # A skipped or failed member of this group has nothing to reverse.
+    if grouped and name != "undo":
+        # Keep the last real Undo until a member passes its checks for checkout.
+        await _do(folder, *_NO_HOOKS, "update-ref", f"{ref}.staged", now, "")
+        found._staged_against = previous or "0" * len(now)
+    elif grouped:
         expected = previous or "0" * len(now)
         marker = f"{_SNAPSHOTS}/{session_id}/undo.pending"
-        pending = f"delete {marker}" if name == "undo" else f"update {marker} {group_target}"
         await _do(
             folder, *_NO_HOOKS, "update-ref", "--stdin",
-            given=f"update {ref} {now} {expected}\nupdate {ref}.base {now}\nupdate {ref}.written {now}\n{pending}\n",
+            given=f"update {ref} {now} {expected}\nupdate {ref}.base {now}\nupdate {ref}.written {now}\ndelete {marker}\n",
         )
     else:
         await _do(folder, "update-ref", ref, now, previous or "")
-    found._undo = ref, now, None if group_target else previous
+    found._undo = ref, now, None if grouped else previous
 
 
 def _would_overwrite(back: list[str], others: bytes) -> bool:
@@ -2315,7 +2318,12 @@ async def _apply_restore(folder: str, found: Restore, then: str) -> None:
                 await _do(folder, "update-ref", ref, previous, before)
             raise GitProblem("A file changed or was left out of Undo. Move it aside and try again.")  # words: draft
         # Record what may need undoing even if the checkout stops halfway.
-        if found._resume:
+        if found._staged_against:
+            record = (
+                f"delete {ref}.staged {before}\nupdate {ref}.started {before}\nupdate {ref}.pending {then}\n"
+                f"update {ref} {before} {found._staged_against}\nupdate {ref}.base {before}\nupdate {ref}.written {target}\n"
+            )
+        elif found._resume:
             record = f"verify {ref} {found._resume}\nverify {ref}.pending {then}\n"
         else:
             record = f"verify {ref} {before}\nupdate {ref}.base {before}\nupdate {ref}.written {target}\n"
