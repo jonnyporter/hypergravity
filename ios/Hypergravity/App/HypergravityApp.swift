@@ -194,6 +194,8 @@ struct RouteScreen: View {
         case .pairAgain: PairByCamera()
         case .byHand: ManualScreen()
         case .colors: ColorsScreen()
+        case .trackers: TrackersScreen()
+        case .imports: ImportScreen()
         case .tip: TipScreen()
         case .projects: ProjectsScreen()
         case let .project(path): ProjectScreen(path: path)

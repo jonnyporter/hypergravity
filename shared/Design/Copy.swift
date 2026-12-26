@@ -5820,6 +5820,65 @@ enum Copy {
         }
         // words: draft
         static let trackersLinkPRFailed = "Couldn’t link pull request to this issue."
+        // words: draft
+        /// Where: ConnectionScreen row title leading to ImportScreen. Longest: 24.
+        static let importPhoneRowTitle = "Past conversations"
+        // words: draft
+        /// Where: ConnectionScreen and HomeScreen subtitle once scanned. Longest: 36.
+        static func importRowCount(_ count: Int) -> String {
+            "\(CountWords.number(count)) found on your Mac"
+        }
+        // words: draft
+        /// Where: ConnectionScreen subtitle when supported but not scanned yet. Longest: 24.
+        static let importRowNotScanned = "Not scanned yet"
+        // words: draft
+        /// Where: ImportScreen loading line before cached items arrive. Longest: 32.
+        static let importLoading = "Loading conversations"
+        // words: draft
+        /// Where: ImportScreen error when loading fails. Longest: 80.
+        static let importLoadFailed = "Couldn’t load past conversations. Original tool files stayed unchanged."
+        // words: draft
+        /// Where: ImportScreen error when continuing fails. Longest: 60.
+        static let importContinueFailed = "Couldn’t continue this conversation. Try again."
+        // words: draft
+        /// Where: ImportScreen error when original file is gone and no summary exists. Longest: 90.
+        static let importMissingFileNoSummary = "The original file was removed and no summary is cached. Original tool files stayed unchanged."
+        // words: draft
+        /// Where: ImportScreen note when Mac is unreachable and cached rows are shown. Longest: 80.
+        static let importOfflineCached = "Showing cached conversations while your Mac is unreachable."
+        // words: draft
+        /// Where: ImportScreen Mac-only row title for scan and clear actions. Longest: 32.
+        static let importScanClearTitle = "Scan again or clear index"
+        // words: draft
+        /// Where: TrackersScreen error when loading fails. Longest: 80.
+        static let trackersLoadFailed = "Couldn’t load trackers. Try again when your Mac answers."
+        // words: draft
+        /// Where: TrackersScreen when a filter excludes existing adapters. Longest: 32.
+        static let trackersNoMatch = "No matching trackers."
+        // words: draft
+        /// Where: TrackersScreen note when Mac is unreachable and cached rows are shown. Longest: 80.
+        static let trackersOfflineCached = "Showing cached tracker status while your Mac is unreachable."
+        // words: draft
+        /// Where: TrackersScreen filter segment labels. Longest: 14.
+        static let trackersFilterAll = "All"
+        // words: draft
+        static let trackersFilterConnected = "Connected"
+        // words: draft
+        static let trackersFilterIssues = "Issues"
+        // words: draft
+        static let trackersFilterPRs = "PRs"
+        // words: draft
+        /// Where: ConnectionScreen Trackers row summary parts. Longest: 36.
+        static let trackersNoneConnected = "No trackers connected"
+        // words: draft
+        static func trackersRowReady(_ name: String) -> String { "\(name) ready" }
+        // words: draft
+        static func trackersRowNotSignedIn(_ name: String) -> String { "\(name) not signed in" }
+        // words: draft
+        static func trackersRowProblem(_ name: String) -> String { "\(name) needs sign-in" }
+        // words: draft
+        /// Where: ConnectionScreen heading above Colors, Trackers, Past conversations, and Support. Longest: 20.
+        static let preferencesHeading = "Preferences"
     }
 }
 
@@ -8967,5 +9026,468 @@ struct ProjectActionsSpaceState: Equatable, Sendable {
 enum SetupRetryDecision {
     static func requestBody() -> SetupRetryRequest {
         SetupRetryRequest(trustHashes: nil)
+    }
+}
+
+// MARK: - View-free iPhone imports and trackers decisions
+
+/// Route availability, offline fallbacks, and row copy for iPhone imports and read-only trackers.
+enum MovingInPhoneEntry {
+    struct ImportsSupportState: Equatable, Sendable {
+        var snapshot: ImportsSnapshot?
+        var isSupported = false
+        var hasChecked = false
+
+        var hasCachedItems: Bool {
+            guard let snapshot else { return false }
+            return !snapshot.items.isEmpty
+        }
+
+        mutating func apply(_ result: ImportsSnapshotResult) {
+            hasChecked = true
+            if result.isSupported {
+                isSupported = true
+                if let snapshot = result.snapshot {
+                    self.snapshot = snapshot
+                }
+            } else {
+                snapshot = nil
+                isSupported = false
+            }
+        }
+
+        mutating func takeSnapshot(_ snapshot: ImportsSnapshot) {
+            self.snapshot = snapshot
+            isSupported = true
+            hasChecked = true
+        }
+
+        mutating func markUnsupported() {
+            snapshot = nil
+            isSupported = false
+            hasChecked = true
+        }
+
+        mutating func markDisconnectedForReconnect() {
+            hasChecked = false
+        }
+
+        mutating func reset() {
+            snapshot = nil
+            isSupported = false
+            hasChecked = false
+        }
+    }
+
+    struct TrackersSupportState: Equatable, Sendable {
+        var snapshot: HostsSnapshot?
+        var isSupported = false
+        var hasChecked = false
+
+        var hasCachedAdapters: Bool {
+            guard let snapshot else { return false }
+            return !snapshot.hosts.isEmpty
+        }
+
+        mutating func apply(_ result: HostsSnapshotResult) {
+            hasChecked = true
+            if result.isSupported {
+                isSupported = true
+                if let snapshot = result.snapshot {
+                    self.snapshot = snapshot
+                }
+            } else {
+                snapshot = nil
+                isSupported = false
+            }
+        }
+
+        mutating func takeSnapshot(_ snapshot: HostsSnapshot) {
+            self.snapshot = snapshot
+            isSupported = true
+            hasChecked = true
+        }
+
+        mutating func markUnsupported() {
+            snapshot = nil
+            isSupported = false
+            hasChecked = true
+        }
+
+        mutating func markDisconnectedForReconnect() {
+            hasChecked = false
+        }
+
+        mutating func reset() {
+            snapshot = nil
+            isSupported = false
+            hasChecked = false
+        }
+    }
+
+    enum ImportScreenMode: Equatable, Sendable {
+        case unsupported
+        case outOfReach
+        case loading
+        case failed
+        case scanning
+        case empty
+        case noMatch
+        case ready
+    }
+
+    enum TrackersScreenMode: Equatable, Sendable {
+        case unsupported
+        case outOfReach
+        case loading
+        case failed
+        case empty
+        case noMatch
+        case ready
+    }
+
+    static func isOfflineReadOnly(isConnected: Bool, hasConnectionIssue: Bool) -> Bool {
+        !isConnected && hasConnectionIssue
+    }
+
+    static func showsImportsEntry(support: ImportsSupportState, isOffline: Bool) -> Bool {
+        if isOffline { return support.hasCachedItems }
+        return support.isSupported
+    }
+
+    static func showsImportsInHome(support: ImportsSupportState, isOffline: Bool) -> Bool {
+        if isOffline { return support.hasCachedItems }
+        return support.isSupported && (support.hasCachedItems || (support.snapshot?.total ?? 0) > 0)
+    }
+
+    static func showsTrackersEntry(support: TrackersSupportState, isOffline: Bool) -> Bool {
+        if isOffline { return support.hasCachedAdapters }
+        return support.isSupported
+    }
+
+    static func importsRowNote(snapshot: ImportsSnapshot?) -> String? {
+        guard let snapshot else { return nil }
+        let count = max(snapshot.total, snapshot.items.count)
+        return count > 0 ? Copy.MovingIn.importRowCount(count) : Copy.MovingIn.importRowNotScanned
+    }
+
+    static func trackersRowNote(snapshot: HostsSnapshot?) -> String? {
+        guard let snapshot else { return nil }
+        let ranked = TrackerListModel(adapters: snapshot.hosts).filteredAdapters
+        guard !ranked.isEmpty else { return Copy.MovingIn.trackersNoneConnected }
+        let parts = ranked.prefix(2).map { adapter -> String in
+            switch adapter.authState {
+            case .error:
+                return Copy.MovingIn.trackersRowProblem(adapter.name)
+            case .waiting:
+                return "\(adapter.name) \(Copy.MovingIn.trackersWaitingSignIn.lowercased())"
+            case .signedIn:
+                return Copy.MovingIn.trackersRowReady(adapter.name)
+            case .signedOut, .unavailable:
+                return Copy.MovingIn.trackersRowNotSignedIn(adapter.name)
+            case .unknown:
+                return adapter.isConnected
+                    ? Copy.MovingIn.trackersRowReady(adapter.name)
+                    : Copy.MovingIn.trackersRowNotSignedIn(adapter.name)
+            }
+        }
+        if ranked.count > 2 {
+            return (parts + [CountWords.more(ranked.count - 2)]).joined(separator: ", ")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    static func importScreenMode(
+        isSupported: Bool,
+        hasChecked: Bool,
+        isOffline: Bool,
+        hasLoaded: Bool,
+        isLoading: Bool,
+        loadFailed: Bool,
+        list: ImportListModel,
+        isFiltering: Bool? = nil
+    ) -> ImportScreenMode {
+        if hasChecked && !isSupported { return .unsupported }
+        if isOffline && list.items.isEmpty { return .outOfReach }
+        if !hasLoaded && !loadFailed && list.items.isEmpty { return .loading }
+        if !hasLoaded && loadFailed && list.items.isEmpty { return .failed }
+        if list.items.isEmpty && (isFiltering ?? list.isFiltering) { return .noMatch }
+        switch list.state(isReachable: !isOffline) {
+        case .unreachable: return .outOfReach
+        case .scanning: return .scanning
+        case .empty: return .empty
+        case .noMatch: return .noMatch
+        case .ready: return .ready
+        }
+    }
+
+    static func importRowSubtitle(_ item: ImportedConversation, now: Date = Date()) -> String {
+        if item.isAlreadyImported { return Copy.MovingIn.importAlreadyImported }
+        var parts = [item.sourceDisplayName]
+        if let rawDate = item.updatedAt {
+            let short = TimestampFormatter.short(rawDate, now: now)
+            if !short.isEmpty { parts.append(short) }
+        }
+        if item.messageCount > 0 {
+            parts.append(Copy.MovingIn.importMessageCount(item.messageCount))
+        }
+        if !item.canNativeResume {
+            parts.append(Copy.MovingIn.importSummaryOnly.lowercased())
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    static func canStartWithSummary(item: ImportedConversation?, fileMissingID: String?) -> Bool {
+        guard let item, fileMissingID == item.id else { return false }
+        return !item.summary.isEmpty
+    }
+
+    static func importFooterActionTitle(for item: ImportedConversation?, fileMissingID: String?) -> String {
+        guard let item else { return Copy.MovingIn.importContinue }
+        if canStartWithSummary(item: item, fileMissingID: fileMissingID) {
+            return Copy.MovingIn.importStartWithSummary
+        }
+        return item.actionTitle
+    }
+
+    static func importFooterNote(for item: ImportedConversation?, fileMissingID: String?) -> String? {
+        guard let item else { return nil }
+        if fileMissingID == item.id {
+            return item.summary.isEmpty
+                ? Copy.MovingIn.importMissingFileNoSummary
+                : Copy.MovingIn.importFooterSummary
+        }
+        return item.footerNote()
+    }
+
+    /// Returns a top banner only when the footer switches to summary fallback; otherwise the footer carries the error alone.
+    static func importFileMissingBanner(for item: ImportedConversation, fileMissingID: String?) -> String? {
+        guard fileMissingID == item.id, !item.summary.isEmpty else { return nil }
+        return Copy.MovingIn.importFileMissing
+    }
+
+    /// View-free paging, server-search, and load-flag state for `ImportScreen`.
+    struct ImportPageState: Equatable, Sendable {
+        let pageSize: Int
+        var list: ImportListModel
+        var searchText = ""
+        var sourceFilter: ImportSource?
+        var serverQuery = ""
+        var serverSource: ImportSource?
+        var serverTotal = 0
+        var serverHasMore = false
+        var hasLoaded = false
+        var isLoading = false
+        var isLoadingMore = false
+        var loadFailed = false
+        private(set) var loadGeneration: UInt64 = 0
+
+        init(pageSize: Int = 50) {
+            let clamped = max(1, pageSize)
+            self.pageSize = clamped
+            self.list = ImportListModel(snapshot: ImportsSnapshot(), pageSize: clamped)
+        }
+
+        var trimmedSearch: String {
+            searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        var isFiltering: Bool {
+            !trimmedSearch.isEmpty || sourceFilter != nil || !serverQuery.isEmpty || serverSource != nil
+        }
+
+        var displayTotal: Int {
+            max(serverTotal, list.total, list.items.count)
+        }
+
+        var needsServerSearch: Bool {
+            trimmedSearch != serverQuery || sourceFilter != serverSource || !hasLoaded
+        }
+
+        func showsShowMore(isOffline: Bool) -> Bool {
+            if list.hasMoreLocal { return true }
+            return !isOffline && serverHasMore && trimmedSearch == serverQuery && sourceFilter == serverSource
+        }
+
+        func mode(isSupported: Bool, hasChecked: Bool, isOffline: Bool) -> ImportScreenMode {
+            MovingInPhoneEntry.importScreenMode(
+                isSupported: isSupported,
+                hasChecked: hasChecked,
+                isOffline: isOffline,
+                hasLoaded: hasLoaded,
+                isLoading: isLoading,
+                loadFailed: loadFailed,
+                list: list,
+                isFiltering: isFiltering
+            )
+        }
+
+        mutating func seed(_ snapshot: ImportsSnapshot) {
+            list = ImportListModel(snapshot: snapshot, query: "", sourceFilter: nil, pageSize: pageSize)
+            serverQuery = ""
+            serverSource = nil
+            serverTotal = max(snapshot.total, list.items.count)
+            serverHasMore = Self.nextHasMore(
+                snapshot: snapshot,
+                offset: 0,
+                pageSize: pageSize,
+                addedCount: list.items.count
+            )
+            hasLoaded = true
+            loadFailed = false
+        }
+
+        /// Returns whether the selected item changed so the caller can clear per-row error state.
+        @discardableResult
+        mutating func updateSearch(_ value: String) -> Bool {
+            let previousID = list.selectedID
+            searchText = value
+            list.setQuery(value)
+            return list.selectedID != previousID
+        }
+
+        @discardableResult
+        mutating func updateSource(_ filter: ImportSource?) -> Bool {
+            let previousID = list.selectedID
+            sourceFilter = filter
+            list.setSourceFilter(filter)
+            return list.selectedID != previousID
+        }
+
+        mutating func beginLoad(replacing: Bool) -> UInt64 {
+            loadGeneration &+= 1
+            isLoading = replacing
+            isLoadingMore = !replacing
+            if replacing {
+                loadFailed = false
+            }
+            return loadGeneration
+        }
+
+        mutating func finishLoad(token: UInt64) {
+            guard loadGeneration == token else { return }
+            isLoading = false
+            isLoadingMore = false
+        }
+
+        /// Applies a server page with empty local filters so FTS5 `excerpt`-only hits stay visible.
+        mutating func applyPage(
+            _ snapshot: ImportsSnapshot,
+            replacing: Bool,
+            query: String,
+            source: ImportSource?,
+            offset: Int
+        ) {
+            hasLoaded = true
+            loadFailed = false
+            let previousSelected = list.selectedID
+            if replacing {
+                list = ImportListModel(
+                    snapshot: snapshot,
+                    query: "",
+                    sourceFilter: nil,
+                    selectedID: previousSelected,
+                    pageSize: pageSize
+                )
+                serverQuery = query
+                serverSource = source
+                serverTotal = max(snapshot.total, list.items.count)
+                serverHasMore = Self.nextHasMore(
+                    snapshot: snapshot,
+                    offset: offset,
+                    pageSize: pageSize,
+                    addedCount: list.items.count
+                )
+            } else {
+                let countBefore = list.items.count
+                list.mergePage(snapshot, replacing: false, query: "", sourceFilter: .some(nil))
+                let added = list.items.count - countBefore
+                if !snapshot.items.isEmpty && added > 0 {
+                    list.showMore()
+                }
+                serverTotal = max(snapshot.total, list.items.count)
+                serverHasMore = Self.nextHasMore(
+                    snapshot: snapshot,
+                    offset: offset,
+                    pageSize: pageSize,
+                    addedCount: added
+                )
+            }
+        }
+
+        mutating func recordLoadFailure(replacing: Bool) {
+            if replacing && list.items.isEmpty {
+                loadFailed = true
+            }
+        }
+
+        mutating func markContinued(importID: String, sessionID: String) {
+            list.markContinued(importID: importID, sessionID: sessionID)
+        }
+
+        mutating func reset() {
+            loadGeneration &+= 1
+            list = ImportListModel(snapshot: ImportsSnapshot(), pageSize: pageSize)
+            searchText = ""
+            sourceFilter = nil
+            serverQuery = ""
+            serverSource = nil
+            serverTotal = 0
+            serverHasMore = false
+            hasLoaded = false
+            isLoading = false
+            isLoadingMore = false
+            loadFailed = false
+        }
+
+        private static func nextHasMore(
+            snapshot: ImportsSnapshot,
+            offset: Int,
+            pageSize: Int,
+            addedCount: Int
+        ) -> Bool {
+            if snapshot.items.isEmpty || addedCount <= 0 { return false }
+            if let explicit = snapshot.explicitHasMore { return explicit }
+            return snapshot.items.count >= pageSize && (offset + snapshot.items.count < snapshot.total)
+        }
+    }
+
+    static func trackersScreenMode(
+        isSupported: Bool,
+        hasChecked: Bool,
+        isOffline: Bool,
+        hasLoaded: Bool,
+        isLoading: Bool,
+        loadFailed: Bool,
+        adapters: [TrackerAdapter],
+        filtered: [TrackerAdapter]
+    ) -> TrackersScreenMode {
+        if hasChecked && !isSupported { return .unsupported }
+        if isOffline && adapters.isEmpty { return .outOfReach }
+        if !hasLoaded && !loadFailed && adapters.isEmpty { return .loading }
+        if !hasLoaded && loadFailed && adapters.isEmpty { return .failed }
+        if adapters.isEmpty { return .empty }
+        if filtered.isEmpty { return .noMatch }
+        return .ready
+    }
+
+    static func trackerFilterTitle(_ filter: TrackerListModel.Filter) -> String {
+        switch filter {
+        case .all: return Copy.MovingIn.trackersFilterAll
+        case .connected: return Copy.MovingIn.trackersFilterConnected
+        case .issues: return Copy.MovingIn.trackersFilterIssues
+        case .pullRequests: return Copy.MovingIn.trackersFilterPRs
+        }
+    }
+
+    static func isSourceFileMissing(_ message: String) -> Bool {
+        let lowered = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lowered == "source_file_missing"
+            || lowered.contains("source file")
+            || lowered.contains("original file")
+            || lowered.contains("original conversation file")
+            || lowered.contains("file removed")
+            || lowered.contains("file missing")
+            || lowered.contains("no longer on this mac")
     }
 }

@@ -1025,3 +1025,261 @@ struct MovingInCopyTests {
         }
     }
 }
+
+struct MovingInPhoneEntryTests {
+    @Test func supportStateGuardsOlderHelpersReconnectAndReset() {
+        var imports = MovingInPhoneEntry.ImportsSupportState()
+        #expect(!MovingInPhoneEntry.showsImportsEntry(support: imports, isOffline: false))
+        #expect(!MovingInPhoneEntry.showsImportsInHome(support: imports, isOffline: false))
+
+        imports.apply(ImportsSnapshotResult(snapshot: nil, isSupported: false))
+        #expect(imports.hasChecked)
+        #expect(!imports.isSupported)
+        #expect(!MovingInPhoneEntry.showsImportsEntry(support: imports, isOffline: false))
+        #expect(!MovingInPhoneEntry.showsImportsInHome(support: imports, isOffline: false))
+
+        let summaryOnly = ImportsSnapshot(total: 1482, scannedAt: "2026-12-26T02:10:00Z", groups: [])
+        imports.apply(ImportsSnapshotResult(snapshot: summaryOnly, isSupported: true))
+        #expect(MovingInPhoneEntry.showsImportsInHome(support: imports, isOffline: false))
+        #expect(!MovingInPhoneEntry.showsImportsInHome(support: imports, isOffline: true))
+        #expect(!MovingInPhoneEntry.showsImportsEntry(support: imports, isOffline: true))
+
+        let cachedImports = ImportsSnapshot(
+            total: 1482,
+            scannedAt: "2026-12-26T02:10:00Z",
+            groups: [ImportedProjectGroup(project: "/Users/sam/Developer/harbor-api", items: [
+                ImportedConversation(id: "imp_1", source: .claude, title: "Fix retry", project: "/Users/sam/Developer/harbor-api"),
+            ])]
+        )
+        imports.apply(ImportsSnapshotResult(snapshot: cachedImports, isSupported: true))
+        #expect(imports.isSupported)
+        #expect(imports.hasCachedItems)
+        #expect(MovingInPhoneEntry.showsImportsEntry(support: imports, isOffline: false))
+        #expect(MovingInPhoneEntry.showsImportsInHome(support: imports, isOffline: false))
+        #expect(MovingInPhoneEntry.importsRowNote(snapshot: cachedImports) == "1,482 found on your Mac")
+
+        imports.markDisconnectedForReconnect()
+        #expect(imports.hasCachedItems)
+        #expect(MovingInPhoneEntry.showsImportsEntry(support: imports, isOffline: true))
+        #expect(MovingInPhoneEntry.showsImportsInHome(support: imports, isOffline: true))
+
+        // Older helper on reconnect clears stale cached entries.
+        imports.apply(ImportsSnapshotResult(snapshot: nil, isSupported: false))
+        #expect(!imports.hasCachedItems)
+        #expect(!MovingInPhoneEntry.showsImportsEntry(support: imports, isOffline: true))
+
+        let emptySupported = ImportsSnapshot(total: 0, scannedAt: nil, groups: [])
+        imports.apply(ImportsSnapshotResult(snapshot: emptySupported, isSupported: true))
+        #expect(MovingInPhoneEntry.showsImportsEntry(support: imports, isOffline: false))
+        #expect(!MovingInPhoneEntry.showsImportsInHome(support: imports, isOffline: false))
+        #expect(MovingInPhoneEntry.importsRowNote(snapshot: emptySupported) == Copy.MovingIn.importRowNotScanned)
+
+        imports.reset()
+        #expect(imports.snapshot == nil && !imports.isSupported && !imports.hasChecked)
+
+        var trackers = MovingInPhoneEntry.TrackersSupportState()
+        #expect(!MovingInPhoneEntry.showsTrackersEntry(support: trackers, isOffline: false))
+        trackers.apply(HostsSnapshotResult(snapshot: nil, isSupported: false))
+        #expect(!MovingInPhoneEntry.showsTrackersEntry(support: trackers, isOffline: false))
+
+        let cachedHosts = HostsSnapshot(hosts: [
+            TrackerAdapter(id: "gitlab", name: "GitLab", priority: 2, supportsIssues: true, supportsPullRequests: true, authKind: .cli, signedIn: true, account: "sam"),
+            TrackerAdapter(id: "linear", name: "Linear", priority: 3, supportsIssues: true, supportsPullRequests: false, authKind: .oauth, authState: .signedOut),
+            TrackerAdapter(id: "jira", name: "Jira", priority: 4, supportsIssues: true, supportsPullRequests: false, authKind: .token, authState: .error),
+        ])
+        trackers.apply(HostsSnapshotResult(snapshot: cachedHosts, isSupported: true))
+        #expect(MovingInPhoneEntry.showsTrackersEntry(support: trackers, isOffline: false))
+        #expect(MovingInPhoneEntry.trackersRowNote(snapshot: cachedHosts) == "Jira needs sign-in, GitLab ready, and 1 more")
+
+        trackers.markDisconnectedForReconnect()
+        #expect(MovingInPhoneEntry.showsTrackersEntry(support: trackers, isOffline: true))
+        trackers.reset()
+        #expect(trackers.snapshot == nil && !trackers.hasChecked && !trackers.isSupported)
+    }
+
+    @Test func importPageStateKeepsExcerptHitsAndClearsOverlappingLoadFlags() {
+        var page = MovingInPhoneEntry.ImportPageState(pageSize: 2)
+        #expect(page.mode(isSupported: true, hasChecked: true, isOffline: false) == .loading)
+
+        page.updateSearch("webhook")
+        #expect(page.needsServerSearch)
+        let excerptHit = ImportedConversation(
+            id: "imp_excerpt",
+            source: .claude,
+            sourceID: "u9",
+            title: "Retry client cleanup",
+            project: "/Users/sam/Developer/harbor-api",
+            summary: "Adjusted timeout."
+        )
+        let searchPage = ImportsSnapshot(
+            total: 3,
+            scannedAt: "2026-12-26T02:10:00Z",
+            groups: [ImportedProjectGroup(project: "/Users/sam/Developer/harbor-api", items: [
+                excerptHit,
+                ImportedConversation(id: "imp_2", source: .codex, title: "Docs cleanup", project: "/Users/sam/Developer/harbor-api"),
+            ])]
+        )
+        page.applyPage(searchPage, replacing: true, query: "webhook", source: nil, offset: 0)
+        #expect(page.list.filteredItems.map(\.id).contains("imp_excerpt"))
+        #expect(page.mode(isSupported: true, hasChecked: true, isOffline: false) == .ready)
+        #expect(page.serverQuery == "webhook")
+        #expect(page.showsShowMore(isOffline: false))
+        #expect(!page.showsShowMore(isOffline: true))
+        #expect(!page.needsServerSearch)
+
+        // Empty server reply for a search query shows `.noMatch`, not `.empty`.
+        page.applyPage(ImportsSnapshot(total: 0, scannedAt: "2026-12-26T02:10:00Z", groups: []), replacing: true, query: "zzz", source: nil, offset: 0)
+        #expect(page.mode(isSupported: true, hasChecked: true, isOffline: false) == .noMatch)
+
+        // Overlapping paging and replacing requests never leave either spinner flag stuck.
+        let loadMoreToken = page.beginLoad(replacing: false)
+        #expect(!page.isLoading && page.isLoadingMore)
+        let refreshToken = page.beginLoad(replacing: true)
+        #expect(page.isLoading && !page.isLoadingMore)
+        page.finishLoad(token: loadMoreToken)
+        #expect(page.isLoading && !page.isLoadingMore)
+        page.finishLoad(token: refreshToken)
+        #expect(!page.isLoading && !page.isLoadingMore)
+
+        // Reverse overlap: replacing superseded by loadMore.
+        let firstRefresh = page.beginLoad(replacing: true)
+        #expect(page.isLoading && !page.isLoadingMore)
+        let secondMore = page.beginLoad(replacing: false)
+        #expect(!page.isLoading && page.isLoadingMore)
+        page.finishLoad(token: firstRefresh)
+        #expect(!page.isLoading && page.isLoadingMore)
+        page.finishLoad(token: secondMore)
+        #expect(!page.isLoading && !page.isLoadingMore)
+    }
+
+    @Test func computesImportAndTrackerModesSubtitlesAndSummaryFallback() {
+        let emptyList = ImportListModel()
+        #expect(MovingInPhoneEntry.importScreenMode(
+            isSupported: false, hasChecked: true, isOffline: false, hasLoaded: true, isLoading: false, loadFailed: false, list: emptyList
+        ) == .unsupported)
+        #expect(MovingInPhoneEntry.importScreenMode(
+            isSupported: true, hasChecked: true, isOffline: true, hasLoaded: false, isLoading: false, loadFailed: false, list: emptyList
+        ) == .outOfReach)
+        #expect(MovingInPhoneEntry.importScreenMode(
+            isSupported: true, hasChecked: false, isOffline: false, hasLoaded: false, isLoading: false, loadFailed: false, list: emptyList
+        ) == .loading)
+        #expect(MovingInPhoneEntry.importScreenMode(
+            isSupported: true, hasChecked: true, isOffline: false, hasLoaded: false, isLoading: true, loadFailed: false, list: emptyList
+        ) == .loading)
+        #expect(MovingInPhoneEntry.importScreenMode(
+            isSupported: true, hasChecked: true, isOffline: false, hasLoaded: false, isLoading: false, loadFailed: true, list: emptyList
+        ) == .failed)
+        #expect(MovingInPhoneEntry.importScreenMode(
+            isSupported: true, hasChecked: true, isOffline: false, hasLoaded: true, isLoading: false, loadFailed: false, list: emptyList
+        ) == .empty)
+
+        var filteredEmpty = ImportListModel()
+        filteredEmpty.setQuery("missing")
+        #expect(MovingInPhoneEntry.importScreenMode(
+            isSupported: true, hasChecked: true, isOffline: false, hasLoaded: true, isLoading: false, loadFailed: false, list: filteredEmpty
+        ) == .noMatch)
+
+        let nativeItem = ImportedConversation(
+            id: "imp_1",
+            source: .claude,
+            sourceID: "u1",
+            title: "Fix retry",
+            project: "/Users/sam/Developer/harbor-api",
+            updatedAt: "2026-12-24T19:02:00Z",
+            messageCount: 48,
+            resumeKind: .native,
+            summary: "Fixed backoff loop."
+        )
+        let summaryItem = ImportedConversation(
+            id: "imp_2",
+            source: .pi,
+            sourceID: "p1",
+            title: "Notes",
+            project: "/Users/sam/Developer/harbor-api",
+            messageCount: 12,
+            resumeKind: .summary
+        )
+        let importedItem = ImportedConversation(
+            id: "imp_3",
+            source: .codex,
+            title: "Done",
+            project: "/Users/sam/Developer/harbor-api",
+            existingSessionID: "sess-1"
+        )
+        let listWithItems = ImportListModel(items: [nativeItem, summaryItem], total: 2)
+        #expect(MovingInPhoneEntry.importScreenMode(
+            isSupported: true, hasChecked: true, isOffline: true, hasLoaded: true, isLoading: false, loadFailed: false, list: listWithItems
+        ) == .ready)
+
+        let nativeSubtitle = MovingInPhoneEntry.importRowSubtitle(nativeItem, now: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(nativeSubtitle.contains("Claude Code"))
+        #expect(nativeSubtitle.contains("48 msgs"))
+        #expect(!nativeSubtitle.contains("summary only"))
+        #expect(MovingInPhoneEntry.importRowSubtitle(summaryItem) == "Pi, 12 msgs, summary only")
+        #expect(MovingInPhoneEntry.importRowSubtitle(importedItem) == Copy.MovingIn.importAlreadyImported)
+
+        #expect(MovingInPhoneEntry.canStartWithSummary(item: nativeItem, fileMissingID: "imp_1"))
+        #expect(MovingInPhoneEntry.importFooterActionTitle(for: nativeItem, fileMissingID: "imp_1") == Copy.MovingIn.importStartWithSummary)
+        #expect(MovingInPhoneEntry.importFooterNote(for: nativeItem, fileMissingID: "imp_1") == Copy.MovingIn.importFooterSummary)
+        #expect(MovingInPhoneEntry.importFileMissingBanner(for: nativeItem, fileMissingID: "imp_1") == Copy.MovingIn.importFileMissing)
+        #expect(!MovingInPhoneEntry.canStartWithSummary(item: summaryItem, fileMissingID: "imp_2"))
+        #expect(MovingInPhoneEntry.importFooterNote(for: summaryItem, fileMissingID: "imp_2") == Copy.MovingIn.importMissingFileNoSummary)
+        #expect(MovingInPhoneEntry.importFileMissingBanner(for: summaryItem, fileMissingID: "imp_2") == nil)
+        #expect(MovingInPhoneEntry.isSourceFileMissing("Original file removed."))
+        #expect(!MovingInPhoneEntry.isSourceFileMissing("Not Found"))
+
+        let gitlab = TrackerAdapter(id: "gitlab", name: "GitLab", supportsIssues: true, supportsPullRequests: true, authKind: .cli, signedIn: true)
+        #expect(MovingInPhoneEntry.trackersScreenMode(
+            isSupported: false, hasChecked: true, isOffline: false, hasLoaded: true, isLoading: false, loadFailed: false, adapters: [], filtered: []
+        ) == .unsupported)
+        #expect(MovingInPhoneEntry.trackersScreenMode(
+            isSupported: true, hasChecked: true, isOffline: true, hasLoaded: false, isLoading: false, loadFailed: false, adapters: [], filtered: []
+        ) == .outOfReach)
+        #expect(MovingInPhoneEntry.trackersScreenMode(
+            isSupported: true, hasChecked: false, isOffline: false, hasLoaded: false, isLoading: false, loadFailed: false, adapters: [], filtered: []
+        ) == .loading)
+        #expect(MovingInPhoneEntry.trackersScreenMode(
+            isSupported: true, hasChecked: true, isOffline: true, hasLoaded: true, isLoading: false, loadFailed: false, adapters: [gitlab], filtered: [gitlab]
+        ) == .ready)
+        #expect(MovingInPhoneEntry.trackersScreenMode(
+            isSupported: true, hasChecked: true, isOffline: false, hasLoaded: true, isLoading: false, loadFailed: false, adapters: [gitlab], filtered: []
+        ) == .noMatch)
+        #expect(MovingInPhoneEntry.trackerFilterTitle(.pullRequests) == "PRs")
+
+        let phoneSamples = [
+            Copy.MovingIn.importPhoneRowTitle,
+            Copy.MovingIn.importRowCount(1482),
+            Copy.MovingIn.importRowNotScanned,
+            Copy.MovingIn.importLoading,
+            Copy.MovingIn.importLoadFailed,
+            Copy.MovingIn.importContinueFailed,
+            Copy.MovingIn.importMissingFileNoSummary,
+            Copy.MovingIn.importOfflineCached,
+            Copy.MovingIn.importScanClearTitle,
+            Copy.MovingIn.trackersLoadFailed,
+            Copy.MovingIn.trackersNoMatch,
+            Copy.MovingIn.trackersOfflineCached,
+            Copy.MovingIn.trackersFilterAll,
+            Copy.MovingIn.trackersFilterConnected,
+            Copy.MovingIn.trackersFilterIssues,
+            Copy.MovingIn.trackersFilterPRs,
+            Copy.MovingIn.trackersNoneConnected,
+            Copy.MovingIn.trackersRowReady("GitLab"),
+            Copy.MovingIn.trackersRowNotSignedIn("Linear"),
+            Copy.MovingIn.trackersRowProblem("Jira"),
+            Copy.MovingIn.preferencesHeading,
+        ]
+        for text in phoneSamples {
+            #expect(!text.isEmpty)
+            #expect(!text.contains("\u{2014}"))
+            #expect(!text.contains("!"))
+            #expect(!text.contains("'"))
+            #expect(!text.contains("\u{00B7}"))
+            #expect(!text.contains("|"))
+            #expect(!text.localizedCaseInsensitiveContains("token"))
+            #expect(!text.localizedCaseInsensitiveContains("context"))
+            #expect(!text.localizedCaseInsensitiveContains("please"))
+            #expect(!text.localizedCaseInsensitiveContains("successfully"))
+        }
+    }
+}

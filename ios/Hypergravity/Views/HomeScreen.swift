@@ -293,6 +293,10 @@ private struct BusyHome: View {
         if appState.supportsRules {
             rulesRow
         }
+
+        if MovingInPhoneEntry.showsImportsInHome(support: appState.importsSupport, isOffline: false) {
+            importsRow
+        }
     }
 
     @ViewBuilder
@@ -771,6 +775,15 @@ private struct BusyHome: View {
             hasTopPadding: appState.projects.isEmpty && appState.supportsProjects
         ) {
             navigator.open(.rules)
+        }
+    }
+
+    private var importsRow: some View {
+        HomeImportsRow(
+            note: MovingInPhoneEntry.importsRowNote(snapshot: appState.importsSnapshot),
+            hasTopPadding: appState.projects.isEmpty && appState.supportsProjects && !appState.supportsRules
+        ) {
+            navigator.open(.imports)
         }
     }
 
@@ -2311,6 +2324,16 @@ private struct EmptyHome: View {
                     .padding(.top, 4)
                     .padding(.bottom, 12)
                 }
+                if MovingInPhoneEntry.showsImportsInHome(support: appState.importsSupport, isOffline: false) {
+                    HomeImportsRow(
+                        note: MovingInPhoneEntry.importsRowNote(snapshot: appState.importsSnapshot),
+                        hasBottomRule: true
+                    ) {
+                        navigator.open(.imports)
+                    }
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
+                }
                 whoSection
                     .padding(.top, 12)
                 whereSection
@@ -3552,6 +3575,16 @@ private struct OfflineHome: View {
                     }
                     .padding(.top, 20)
                 }
+                if MovingInPhoneEntry.showsImportsInHome(support: appState.importsSupport, isOffline: true) {
+                    HomeImportsRow(
+                        note: MovingInPhoneEntry.importsRowNote(snapshot: appState.importsSnapshot),
+                        isReadOnly: true,
+                        hasBottomRule: true
+                    ) {
+                        navigator.open(.imports)
+                    }
+                    .padding(.top, 20)
+                }
                 if !appState.sessions.filter({ !$0.isArchived }).isEmpty {
                     SectionLabel(heard.map { "As of \($0)" } ?? "Last known")
                         .padding(.top, 28)
@@ -3601,6 +3634,30 @@ private struct HomeRulesRow: View {
             LinkRowLabel(
                 title: Copy.Rules.title,
                 note: summary,
+                minHeight: 48,
+                titleColor: isReadOnly ? HG.muted : HG.ink
+            )
+        }
+        .buttonStyle(.row)
+        .overlay(alignment: .bottom) { if hasBottomRule { Rule() } }
+        .padding(.top, hasTopPadding ? 8 : 0)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+private struct HomeImportsRow: View {
+    let note: String?
+    var hasTopPadding = false
+    var isReadOnly = false
+    var hasBottomRule = false
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            LinkRowLabel(
+                title: Copy.MovingIn.importLink,
+                note: note,
                 minHeight: 48,
                 titleColor: isReadOnly ? HG.muted : HG.ink
             )

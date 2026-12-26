@@ -62,6 +62,13 @@ final class AppState: ObservableObject {
 
     /// Availability of `/api/terminals` discovered for this paired Mac helper.
     @Published private(set) var terminalSupport: TerminalRouteSupport = .unknown
+    /// Cached redacted past conversations and host/tracker status (read-only on iPhone).
+    @Published private(set) var importsSupport = MovingInPhoneEntry.ImportsSupportState()
+    var importsSnapshot: ImportsSnapshot? { importsSupport.snapshot }
+    var supportsImports: Bool { importsSupport.isSupported }
+    @Published private(set) var trackersSupport = MovingInPhoneEntry.TrackersSupportState()
+    var trackersSnapshot: HostsSnapshot? { trackersSupport.snapshot }
+    var supportsTrackers: Bool { trackersSupport.isSupported }
     @Published private(set) var isConnected: Bool = false
     @Published private(set) var isRefreshing: Bool = false
     @Published private(set) var isSwitchingModel: Bool = false
@@ -108,6 +115,8 @@ final class AppState: ObservableObject {
     private var projectActionsModels: [String: ProjectActionsSpaceModel] = [:]
     private var shouldResetProjectCapabilities = false
     private var rulesGeneration: UInt64 = 0
+    private var importsGeneration: UInt64 = 0
+    private var trackersGeneration: UInt64 = 0
     private var refreshTask: Task<Void, Never>?
     private var refreshID = 0
     private var deepLinkTask: Task<Void, Never>?
@@ -288,6 +297,10 @@ final class AppState: ObservableObject {
         rulesSupport.markDisconnectedForReconnect()
         rulesGeneration &+= 1
         terminalSupport = .unknown
+        importsSupport.markDisconnectedForReconnect()
+        importsGeneration &+= 1
+        trackersSupport.markDisconnectedForReconnect()
+        trackersGeneration &+= 1
         pushUnsupported = false
         presenceTask?.cancel()
         presenceTask = nil
@@ -736,6 +749,10 @@ final class AppState: ObservableObject {
         self.shouldResetProjectCapabilities = false
         self.rulesSupport.reset()
         self.rulesGeneration &+= 1
+        self.importsSupport.reset()
+        self.importsGeneration &+= 1
+        self.trackersSupport.reset()
+        self.trackersGeneration &+= 1
         forgetLoad()
         defaults.set(Date(), forKey: Key.pairedAt)
         connectionSucceeded()
@@ -859,6 +876,10 @@ final class AppState: ObservableObject {
         shouldResetProjectCapabilities = false
         rulesSupport.reset()
         rulesGeneration &+= 1
+        importsSupport.reset()
+        importsGeneration &+= 1
+        trackersSupport.reset()
+        trackersGeneration &+= 1
         forgetLoad()
         lastHeardAt = nil
         defaults.removeObject(forKey: Key.lastHeard)
@@ -966,7 +987,9 @@ final class AppState: ObservableObject {
                 async let identityTask: Void = self.refreshDeviceIdentity()
                 async let placesTask: Void = self.refreshPlaces()
                 async let guestsTask: Void = self.refreshGuestLinks()
-                _ = await (needsTask, projectsTask, rulesTask, identityTask, placesTask, guestsTask)
+                async let importsTask: Void = self.refreshImports()
+                async let trackersTask: Void = self.refreshTrackers()
+                _ = await (needsTask, projectsTask, rulesTask, identityTask, placesTask, guestsTask, importsTask, trackersTask)
                 if (self.pushStatus == nil || (self.apnsToken != nil && self.registeredAPNSToken != self.apnsToken)),
                    !self.pushUnsupported,
                    self.notificationChoice != .off {
@@ -1657,6 +1680,72 @@ final class AppState: ObservableObject {
             var next = rulesSupport
             next.apply(result)
             if rulesSupport != next { rulesSupport = next }
+        } catch {
+            return
+        }
+    }
+
+    // MARK: - Past conversations and trackers
+
+    func takeImportsSnapshot(_ snapshot: ImportsSnapshot) {
+        importsGeneration &+= 1
+        var next = importsSupport
+        next.takeSnapshot(snapshot)
+        if importsSupport != next { importsSupport = next }
+    }
+
+    func markImportsUnsupported() {
+        importsGeneration &+= 1
+        var next = importsSupport
+        next.markUnsupported()
+        if importsSupport != next { importsSupport = next }
+    }
+
+    func refreshImports() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        let requestGeneration = importsGeneration
+        do {
+            let result = try await client.fetchImportsStatus(query: "", source: nil, offset: 0, limit: 50)
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == importsGeneration else { return }
+            var next = importsSupport
+            next.apply(result)
+            if importsSupport != next { importsSupport = next }
+        } catch {
+            return
+        }
+    }
+
+    func takeTrackersSnapshot(_ snapshot: HostsSnapshot) {
+        trackersGeneration &+= 1
+        var next = trackersSupport
+        next.takeSnapshot(snapshot)
+        if trackersSupport != next { trackersSupport = next }
+    }
+
+    func markTrackersUnsupported() {
+        trackersGeneration &+= 1
+        var next = trackersSupport
+        next.markUnsupported()
+        if trackersSupport != next { trackersSupport = next }
+    }
+
+    func refreshTrackers() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        let requestGeneration = trackersGeneration
+        do {
+            let result = try await client.fetchHostsStatus()
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == trackersGeneration else { return }
+            var next = trackersSupport
+            next.apply(result)
+            if trackersSupport != next { trackersSupport = next }
         } catch {
             return
         }

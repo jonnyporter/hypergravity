@@ -12,6 +12,12 @@ struct ConnectionScreen: View {
 
     private var config: ConnectionConfig? { appState.connectionConfig }
     private var route: ActiveRoute { config?.activeRoute ?? .lan }
+    private var isOffline: Bool {
+        MovingInPhoneEntry.isOfflineReadOnly(
+            isConnected: appState.isConnected,
+            hasConnectionIssue: appState.connectionIssue != nil
+        )
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,7 +46,22 @@ struct ConnectionScreen: View {
                     }
                     link("Address and keys", address, to: .byHand)
                     link(NotificationCopy.title, notificationsNote, to: .notifications)
+                    SectionLabel(Copy.MovingIn.preferencesHeading).padding(.top, 20).padding(.bottom, 8)
                     link("Colors", "Accent, black hole, changed lines", to: .colors)
+                    if MovingInPhoneEntry.showsTrackersEntry(support: appState.trackersSupport, isOffline: isOffline) {
+                        link(
+                            Copy.MovingIn.trackersTitle,
+                            MovingInPhoneEntry.trackersRowNote(snapshot: appState.trackersSnapshot) ?? "",
+                            to: .trackers
+                        )
+                    }
+                    if MovingInPhoneEntry.showsImportsEntry(support: appState.importsSupport, isOffline: isOffline) {
+                        link(
+                            Copy.MovingIn.importPhoneRowTitle,
+                            MovingInPhoneEntry.importsRowNote(snapshot: appState.importsSnapshot) ?? "",
+                            to: .imports
+                        )
+                    }
                     link("Support Hypergravity", "One-time tip", to: .tip)
                     if let file = Bundle.main.url(forResource: "ghostty", withExtension: "txt"),
                        let notice = try? String(contentsOf: file, encoding: .utf8) {
@@ -62,6 +83,11 @@ struct ConnectionScreen: View {
         .task {
             await appState.refreshNotificationPermission()
             await appState.refreshDeviceIdentity()
+            if appState.isConnected {
+                async let importsTask: Void = appState.refreshImports()
+                async let trackersTask: Void = appState.refreshTrackers()
+                _ = await (importsTask, trackersTask)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
