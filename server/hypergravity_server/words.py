@@ -2314,6 +2314,95 @@ ARCHIVE_ENTRY_BINARY: Sentence = "This item isn’t text and can’t be previewe
 # words: draft
 TABLE_BAD_SHEET: Sentence = "This sheet wasn’t found."
 
+# A PDF cannot be read because it requires a password.
+# words: draft
+DOC_ENCRYPTED: Sentence = "This PDF is password-protected."
+
+# An Office or OpenDocument file cannot be read because it requires a password.
+# words: draft
+DOC_FILE_ENCRYPTED: Sentence = "This file is password-protected."
+
+# A PDF page contains no embedded or recognized text.
+# words: draft
+DOC_NO_TEXT: Sentence = "No readable text on this page."
+
+# The document helper binary is missing or cannot start.
+# words: draft
+NO_DOCS_HELPER: Sentence = "Can’t read PDFs. A required component is missing or damaged."
+
+# The document helper binary stopped or returned an invalid reply.
+# words: draft
+DOC_HELPER_FAILED: Sentence = "Couldn’t read this PDF. It stayed unchanged on disk."
+
+# The document helper binary exceeded its timeout.
+# words: draft
+DOC_HELPER_TIMEOUT: Sentence = "Reading this PDF timed out."
+
+# A document uses a format that reading, creating, or diffing does not support.
+# words: draft
+DOC_UNSUPPORTED: Sentence = "This document format isn’t supported."
+
+# A changed document could not be parsed for a structural comparison.
+# words: draft
+DOC_DIFF_UNCOMPARABLE: Line = "Changed, couldn’t compare contents"
+
+
+# Structural document diff lines shown in Changes.
+# words: draft
+def doc_diff_unit_added(label: str) -> Line:
+    return f"{label}: added"
+
+
+# words: draft
+def doc_diff_unit_removed(label: str) -> Line:
+    return f"{label}: removed"
+
+
+# words: draft
+def doc_diff_unit_changed(label: str) -> Line:
+    return f"{label}: changed"
+
+
+# words: draft
+def doc_diff_changed_text(label: str, before: str, after: str) -> Line:
+    return f"{label}: changed “{before}” to “{after}”"
+
+
+# words: draft
+def doc_diff_added_text(label: str, text: str) -> Line:
+    return f"{label}: added “{text}”"
+
+
+# words: draft
+def doc_diff_removed_text(label: str, text: str) -> Line:
+    return f"{label}: removed “{text}”"
+
+
+# words: draft
+def doc_diff_title_changed(label: str) -> Line:
+    return f"{label}: title changed"
+
+
+# words: draft
+def doc_diff_notes_changed(label: str) -> Line:
+    return f"{label}: speaker notes changed"
+
+
+# words: draft
+def doc_diff_table_changed(label: str) -> Line:
+    return f"{label}: table changed"
+
+
+# words: draft
+def doc_diff_cell_changed(where: str, ref: str, before: str | None, after: str | None) -> Line:
+    if before is None and after is None:
+        return f"{where}: {ref} changed"
+    if not before:
+        return f"{where}: {ref} added “{after}”"
+    if not after:
+        return f"{where}: {ref} removed “{before}”"
+    return f"{where}: {ref} changed “{before}” to “{after}”"
+
 # Sparse checkout patterns require Git 2.35 or newer.
 # words: draft
 SPARSE_NEEDS_NEWER_GIT: Part = "Sparse patterns need Git 2.35 or newer"
