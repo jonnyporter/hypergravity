@@ -130,6 +130,9 @@ private struct MacOverview: View {
             TopBar(hasRule: false) {
                 Text(Copy.Places.title).type(.macBar).foregroundStyle(HG.ink)
                 Spacer()
+                if app.supportsWeek {
+                    Button(Copy.Week.title) { window.showRules(tab: .week) }.buttonStyle(.macQuiet())
+                }
                 MorningReportReadAloudButton(model: morningReportAudio)
             }
             ScrollView {

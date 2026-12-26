@@ -16,6 +16,18 @@ struct RulesView: View {
             if let problem {
                 Text(problem).type(.macNote).foregroundStyle(HG.bad).padding()
             }
+            if editor == nil && detail == nil {
+                TopBar(hasRule: true) {
+                    Button(Copy.Rules.title) { window.rulesTab = .active }
+                    if app.night != nil || window.rulesTab == .night {
+                        Button(Copy.Night.title) { window.rulesTab = .night }
+                    }
+                    if app.supportsWeek {
+                        Button(Copy.Week.title) { window.rulesTab = .week }
+                    }
+                    Spacer()
+                }.buttonStyle(.macQuiet())
+            }
             if let editor {
                 if !editor.isEditing {
                     TopBar(hasRule: true) {
@@ -47,6 +59,11 @@ struct RulesView: View {
                     onDeleted: back
                 ).id(ObjectIdentifier(detail))
             } else {
+                if window.rulesTab == .night {
+                    NightShiftView(client: client, list: list)
+                } else if window.rulesTab == .week {
+                    WeekView(client: client)
+                } else {
                 RulesListView(
                     model: list, onNewRule: newRule, onSelectRule: show,
                     onReviewWaiting: { show($0.ruleID) }, onCancelWaiting: cancel,
@@ -56,6 +73,7 @@ struct RulesView: View {
                         openFile(path, project: projects.count == 1 ? projects.first : nil)
                     }
                 ).disabled(cancelling)
+                }
             }
         }
         .frame(maxWidth: 720)
@@ -95,6 +113,7 @@ struct RulesView: View {
     }
 
     private func saved(_ response: RuleMutationResponse) {
+        window.rulesTab = .active
         window.selectedRule = response.rule.id
         detail = RuleDetailModel(
             client: client, ruleID: response.rule.id, device: .mac, initialDetail: response.rule,
@@ -158,14 +177,17 @@ struct RuleSuggestionReview: View {
     let item: RuleSuggestion
     let list: RulesListModel
     @Environment(\.dismiss) private var dismiss
+    @State private var sentence = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(item.displayTitle).type(.macBar)
             Text(Copy.Rules.addToFile(item.projectName + " " + item.displayTargetFile)).type(.macRow)
             if let sources = item.sourcesLine() { Text(sources).type(.macNote).foregroundStyle(HG.muted) }
+            TextField(Copy.Rules.editorPrompt, text: $sentence)
+                .onAppear { sentence = item.draftContent.isEmpty ? item.sentence : item.draftContent }
             ScrollView {
-                Text(verbatim: item.diffPreview ?? item.draftContent)
+                Text(verbatim: sentence == item.draftContent ? item.diffPreview ?? sentence : "+ " + sentence)
                     .type(.macMonoSmall).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -181,13 +203,13 @@ struct RuleSuggestionReview: View {
                 }
                 Button(Copy.Places.accept) {
                     Task {
-                        if await list.acceptSuggestion(id: item.id, expectedHash: item.currentHash) != nil {
+                        if await list.acceptSuggestion(id: item.id, expectedHash: item.currentHash, sentence: sentence) != nil {
                             dismiss()
                         }
                     }
                 }
                 .buttonStyle(.pill(.filled, height: 36, fillsWidth: false))
-                .disabled(item.target == .unknown || (item.diffPreview ?? item.draftContent).isEmpty)
+                .disabled(item.target == .unknown || sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.buttonStyle(.macQuiet())
         }
         .disabled(list.busySuggestionIDs.contains(item.id))

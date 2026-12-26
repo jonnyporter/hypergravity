@@ -84,6 +84,12 @@ struct MainWindow: View {
             }
             ProjectSidePanel.close(work: work, side: side, window: window)
         }
+        .overlay(alignment: .bottom) {
+            if let notice = window.nightNotice {
+                Button(notice) { window.nightNotice = nil }.buttonStyle(.macPill(isFilled: false))
+                    .padding().background(HG.background)
+            }
+        }
         .windowLife()
         .macLook()
         .opensFiles(window.door)

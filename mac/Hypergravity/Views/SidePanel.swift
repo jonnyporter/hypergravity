@@ -1429,6 +1429,8 @@ struct ChangedFile: View {
 // MARK: - Plan
 
 private struct PlanPage: View {
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
     let session: SessionSummary
     let steps: [PlanStep]
     let isWorking: Bool
@@ -1449,7 +1451,16 @@ private struct PlanPage: View {
                         Text("Step \(count)").type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(steps.enumerated()), id: \.offset) { _, step in PlanRow(step: step, isWorking: isWorking) }
+                        ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                            PlanRow(step: step, isWorking: isWorking)
+                                .contextMenu {
+                                    if app.night != nil, !isWorking, isGitRepo, step.status == .pending {
+                                        Button(Copy.Night.queueForTonight) {
+                                            window.queuePoint(step.title, session: session, index: index, app: app)
+                                        }
+                                    }
+                                }
+                        }
                     }
                     .padding(.top, 16)
                 } else if groupRef == nil {

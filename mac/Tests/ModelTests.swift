@@ -885,7 +885,7 @@ final class ModelTests: XCTestCase {
     }
 
     func testKeepingAwakeCanBeTakenBack() {
-        let awake = KeepAwake()
+        let awake = KeepAwake(onAC: { true })
         awake.update(true)
         XCTAssertTrue(awake.isHeld)
         awake.update(false)

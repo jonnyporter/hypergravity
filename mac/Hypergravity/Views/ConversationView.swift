@@ -812,6 +812,11 @@ struct ConversationView: View {
             } else {
                 // Without anything to send it stays an outline.
                 Button("Send") { send(now: false) }
+                    .contextMenu {
+                        if app.night != nil {
+                            Button(Copy.Night.queueForTonight) { window.queueTonight(app) }
+                        }
+                    }
                     .buttonStyle(.macPill(isFilled: isFilled && canSendNow))
                     .disabled(!canSendNow)
             }

@@ -118,6 +118,19 @@ struct WeekWaitInsight: Codable, Equatable, Sendable {
     }
 }
 
+private struct WeekHelperBlocker: Decodable {
+    let command: String?
+    let project: String?
+    let project_name: String?
+    let wait_seconds: Double?
+    let can_always_allow: Bool?
+
+    var insight: WeekWaitInsight {
+        WeekWaitInsight(command: command, project: project_name,
+                        projectPath: can_always_allow == true ? project : nil, seconds: wait_seconds ?? 0)
+    }
+}
+
 struct WeekWaiting: Codable, Equatable, Sendable {
     var sessionsWaitedSeconds: Double
     var userWaitedSeconds: Double
@@ -149,11 +162,16 @@ struct WeekWaiting: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        enum Fields: String, CodingKey {
+            case for_you_seconds, for_agents_seconds, for_agents_median_seconds, top_blocker
+        }
+        let fields = try decoder.container(keyedBy: Fields.self)
+        let blocker: WeekHelperBlocker? = fields.kindly(.top_blocker)
         self.init(
-            sessionsWaitedSeconds: c.kindly(.sessionsWaitedSeconds) ?? 0,
-            userWaitedSeconds: c.kindly(.userWaitedSeconds) ?? 0,
-            userMedianWaitSeconds: c.kindly(.userMedianWaitSeconds),
-            topInsight: c.kindly(.topInsight),
+            sessionsWaitedSeconds: c.kindly(.sessionsWaitedSeconds) ?? fields.kindly(.for_you_seconds) ?? 0,
+            userWaitedSeconds: c.kindly(.userWaitedSeconds) ?? fields.kindly(.for_agents_seconds) ?? 0,
+            userMedianWaitSeconds: c.kindly(.userMedianWaitSeconds) ?? fields.kindly(.for_agents_median_seconds),
+            topInsight: c.kindly(.topInsight) ?? blocker?.insight,
             sessionIDs: c.kindly(all: .sessionIDs)
         )
     }
@@ -270,11 +288,13 @@ struct WeekReworkItem: Codable, Equatable, Hashable, Identifiable, Sendable {
         guard let rawID = nonEmptyTrimmed(c.kindly(.agentID)) else {
             throw DecodingError.dataCorruptedError(forKey: .agentID, in: c, debugDescription: "Missing agent_id.")
         }
+        enum Fields: String, CodingKey { case needed_fixes }
+        let helper = try decoder.container(keyedBy: Fields.self)
         self.init(
             agentID: rawID,
             agentName: c.kindly(.agentName),
             inMain: c.kindly(.inMain) ?? 0,
-            followUpFixes: c.kindly(.followUpFixes) ?? 0,
+            followUpFixes: c.kindly(.followUpFixes) ?? helper.kindly(.needed_fixes) ?? 0,
             undone: c.kindly(.undone) ?? 0,
             sessionIDs: c.kindly(all: .sessionIDs)
         )
@@ -375,6 +395,7 @@ struct WeekReportResponse: Codable, Equatable, Sendable {
     var until: String?
     var inMain: WeekInMain
     var waiting: WeekWaiting
+    var guardLines: [String] = []
     var caughtByChecks: [WeekCaughtItem]
     var reworkByAgent: [WeekReworkItem]
     var spent: [WeekSpentItem]
@@ -383,6 +404,7 @@ struct WeekReportResponse: Codable, Equatable, Sendable {
         case days, since, until, waiting, spent
         case projectPath = "project_path"
         case inMain = "in_main"
+        case guardLines = "guard_lines"
         case caughtByChecks = "caught_by_checks"
         case reworkByAgent = "rework_by_agent"
     }
@@ -422,13 +444,30 @@ struct WeekReportResponse: Codable, Equatable, Sendable {
             reworkByAgent: c.kindly(all: .reworkByAgent),
             spent: c.kindly(all: .spent)
         )
+        // Current helpers group the rows by section. Earlier replies used flat arrays.
+        enum Fields: String, CodingKey { case caught, rework, spend, checks, agents, guards, project }
+        struct Finding: Decodable { let line: String }
+        let sections = try decoder.container(keyedBy: Fields.self)
+        projectPath = projectPath ?? sections.kindly(.project)
+        guardLines = c.kindly(all: .guardLines)
+        if let caught = try? sections.nestedContainer(keyedBy: Fields.self, forKey: .caught) {
+            caughtByChecks = caught.kindly(all: .checks)
+            let findings: [Finding] = caught.kindly(all: .guards)
+            guardLines = findings.map(\.line)
+        }
+        if let rework = try? sections.nestedContainer(keyedBy: Fields.self, forKey: .rework) {
+            reworkByAgent = rework.kindly(all: .agents)
+        }
+        if let spend = try? sections.nestedContainer(keyedBy: Fields.self, forKey: .spend) {
+            spent = spend.kindly(all: .agents)
+        }
     }
 
     var isEmpty: Bool {
         inMain.sessions == 0
             && waiting.sessionsWaitedSeconds == 0
             && waiting.userWaitedSeconds == 0
-            && caughtByChecks.isEmpty
+            && caughtByChecks.isEmpty && guardLines.isEmpty
             && reworkByAgent.isEmpty
             && spent.isEmpty
     }

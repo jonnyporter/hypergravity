@@ -649,6 +649,11 @@ struct StartView: View {
                 }
             } actions: {
                 Button(buttonTitle) { window.send(now: false, app) }
+                    .contextMenu {
+                        if app.night != nil {
+                            Button(Copy.Night.queueForTonight) { window.queueTonight(app) }
+                        }
+                    }
                     .buttonStyle(.macPill())
                     .disabled(!canSend)
             }

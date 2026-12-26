@@ -9,6 +9,29 @@ final class AppModel {
     let supervisor: HelperSupervisor
     let preferences: Preferences
     let keepAwake = KeepAwake()
+    private(set) var night: NightOverviewResponse?
+    private(set) var supportsWeek = true
+    private var nightGeneration = 0
+    private var nextNightCheck = Date.distantPast
+
+    func weekUnavailable() { supportsWeek = false }
+
+    func refreshNight() async {
+        guard let client, isConnected else { return }
+        nightGeneration += 1
+        let token = nightGeneration
+        let generation = connectionGeneration
+        let response = try? await client.fetchNightOverviewIfSupported()
+        guard token == nightGeneration, generation == connectionGeneration, isConnected else { return }
+        night = response
+        updateKeepAwake()
+    }
+
+    func releaseNight() {
+        nightGeneration += 1
+        night?.nightKeepAwake = false
+        updateKeepAwake()
+    }
     let login: LoginItem
 
     private struct LoadedContext: Equatable {
@@ -154,7 +177,9 @@ final class AppModel {
     /// Tracks whether `GET /api/models/downloads` succeeded at least once for first-start cleanup.
     private(set) var hasLoadedDownloads = false
     /// The helper answers.
-    private(set) var isConnected = false
+    private(set) var isConnected = false {
+        didSet { if !isConnected { night = nil; keepAwake.update(false) } }
+    }
     /// It is one from before the Mac app, so some things have to be done in Terminal.
     private(set) var isOldHelper = false
     private(set) var isStartingLMStudio = false
@@ -431,6 +456,10 @@ final class AppModel {
             lost(error)
             return
         }
+        if Date() >= nextNightCheck {
+            nextNightCheck = Date().addingTimeInterval(20)
+            Task { await refreshNight() }
+        }
         scheduleProjectsRefresh(client, running: running)
         await lookAtModels(client)
         // Its person stands there with the phone.
@@ -455,6 +484,19 @@ final class AppModel {
             rulesList = RulesListModel(client: client, device: .mac)
             events = EventsSocket(client: client)
             events?.onSessionPurged = { [weak self] in self?.receivePurge($0) }
+            nextNightCheck = .distantPast
+            supportsWeek = true
+            night = nil
+            events?.onNightChange = { [weak self] event, shift in
+                guard let self else { return }
+                switch event {
+                case .nightUpdated:
+                    if shift?.state != .running { self.releaseNight() }
+                    Task { await self.refreshNight() }
+                case .ruleOfferUpdated: Task { await self.rulesList?.load() }
+                case .unknown: break
+                }
+            }
             events?.start()
         }
         if files == nil, let client { files = .onMac(client) }
@@ -713,7 +755,8 @@ final class AppModel {
 
     func updateKeepAwake() {
         // One that waits for you does nothing meanwhile, so the Mac may sleep.
-        keepAwake.update(preferences.keepsAwake && sessions.contains { $0.isActive && !$0.isWaiting })
+        guard preferences.keepsAwake && isConnected else { keepAwake.update(false); return }
+        keepAwake.update(sessions.contains { $0.isActive && !$0.isWaiting }, night: night)
     }
 
     func setNotificationPermission(_ permission: NotificationPermission) {

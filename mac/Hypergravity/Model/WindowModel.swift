@@ -315,16 +315,22 @@ final class WindowModel {
     @ObservationIgnored weak var decisionModel: DecisionsModel?
     private var beforeDecisions: Place = .start
 
+    enum RulesTab { case active, night, week }
+    var rulesTab: RulesTab = .active
+    var stopNightRequest = 0
+    var nightNotice: String?
+    var queuingNight = false
     var selectedRule: String?
     var newRuleRequest = 0
 
-    func showRules(_ id: String? = nil) {
+    func showRules(_ id: String? = nil, tab: RulesTab = .active) {
         guard !isSingle else { return }
         isSearching = false
         isImporting = false
         finding = nil
         openApproval = nil
         projectSide = nil
+        rulesTab = tab
         selectedRule = id
         place = .rules
     }

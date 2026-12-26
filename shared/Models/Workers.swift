@@ -1052,11 +1052,13 @@ enum GlobalEvent: Decodable, Equatable, Sendable {
     case sessionPurged(SessionPurged)
     case groupUpdated(GroupSummary)
     case raceUpdated(RaceComparison)
+    case nightUpdated(NightShift?)
+    case ruleOfferUpdated(RuleSuggestion?, id: String?, status: String?)
     case pong
     case unknown(String)
 
     private enum CodingKeys: String, CodingKey {
-        case type, group, race
+        case type, group, race, shift, suggestion, id, status
     }
 
     init(from decoder: Decoder) throws {
@@ -1069,6 +1071,12 @@ enum GlobalEvent: Decodable, Equatable, Sendable {
             self = .groupUpdated(try c.decode(GroupSummary.self, forKey: .group))
         case "race_updated":
             self = .raceUpdated(try c.decode(RaceComparison.self, forKey: .race))
+        case "night_updated":
+            self = .nightUpdated(try? c.decode(NightShift.self, forKey: .shift))
+        case "rule_offer_updated":
+            let suggestion = try? c.decode(RuleSuggestion.self, forKey: .suggestion)
+            self = .ruleOfferUpdated(suggestion, id: try? c.decode(String.self, forKey: .id),
+                                    status: try? c.decode(String.self, forKey: .status))
         case "pong":
             self = .pong
         default:

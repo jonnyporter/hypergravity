@@ -58,6 +58,8 @@ extension Desk {
         case .checks: return standing?.work?.checks != nil || standing?.work?.proof?.hasProof == true || current?.side == .checks
         case .plan: return session != nil
         case .copyDiff: return conversation?.changes?.files.isEmpty == false
+        case .stop where current?.place == .rules && current?.rulesTab == .night:
+            return app.night?.shift?.state == .running || app.night?.shift?.state == .paused
         case .stop: return conversation?.socket.agentState.isActive == true || standing?.work?.offers(.stop) != nil
         case .approve, .reject: return standing?.approval != nil
         case .send, .steerNow:
@@ -137,6 +139,8 @@ extension Desk {
         case .goToLine, .save: if let action = command.action { NSApplication.shared.sendAction(action, to: nil, from: nil) }
         case .copyDiff:
             if let files = conversation?.changes?.files { Clipboard.copy(files.map(\.diff).joined(separator: "\n")) }
+        case .stop where current?.place == .rules && current?.rulesTab == .night:
+            current?.stopNightRequest += 1
         case .stop:
             if let conversation, let work = standing.map(\.work) { Task { await conversation.steps.run(.stop, work: work) } }
         case .send: current?.send(now: false, app)
@@ -294,6 +298,7 @@ extension WindowModel {
         // While a download is selected, `armQueuedStart` owns the key and Auto checks in order.
         case .start:
             guard queuedStart == nil, !startVoice.isBusy else { return }
+            if Self.isTonight(new.text) { queueTonight(app); return }
             if let download = selectedDownload(in: app) {
                 guard startVoice.state.attachedClip == nil else { return }
                 start(app, download: download)
@@ -306,6 +311,7 @@ extension WindowModel {
                   !conversation.voice.isBusy, !conversation.sendingDraft else { return }
             guard !session.isImportedPhone else { return }
             let audio = conversation.voice.state.attachedClip
+            if Self.isTonight(conversation.draft) { queueTonight(app); return }
             if SlashCommand.run(conversation.draft, session: session, window: self, app: app) {
                 conversation.draft = ""
             } else if terminal.pick(conversation.draft) {

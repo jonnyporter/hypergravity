@@ -2228,6 +2228,7 @@ final class EventsSocket: ObservableObject {
     @Published private(set) var isUnsupported = false
 
     var openRaceID: String?
+    var onNightChange: ((NightEvent, NightShift?) -> Void)?
     var onGroupUpdated: ((GroupSummary) -> Void)?
     var onRaceUpdated: ((RaceComparison) -> Void)?
     var onSessionPurged: ((SessionPurged) -> Void)?
@@ -2295,6 +2296,7 @@ final class EventsSocket: ObservableObject {
     }
 
     func clearCallbacks() {
+        onNightChange = nil
         onGroupUpdated = nil
         onRaceUpdated = nil
         onSessionPurged = nil
@@ -2365,6 +2367,8 @@ final class EventsSocket: ObservableObject {
             onRaceUpdated?(merged)
         case let .sessionPurged(notice):
             onSessionPurged?(notice)
+        case let .nightUpdated(shift): onNightChange?(.nightUpdated, shift)
+        case .ruleOfferUpdated: onNightChange?(.ruleOfferUpdated, nil)
         case .pong, .unknown:
             break
         }
