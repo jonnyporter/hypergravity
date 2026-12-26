@@ -161,6 +161,8 @@ class Live:
     checks_follow: bool = False
     # Eligible to start an automatic check fix round after this check run finishes.
     auto_fix_eligible: bool = False
+    # True while `_settle` awaits `_look_now` and `checker.go_on` (before auto-fix starts or clears).
+    settling_checks: bool = False
     # The `Asked` metadata and outcome marker for an in-flight `handle_user_message` call.
     pending_asked: Asked | None = None
     pending_send: _SendStatus | None = None
@@ -218,6 +220,7 @@ class WorkKeeper:
         # Files that a person changes by hand. They come by themselves when they are there.
         self.files: Files | None = None
         self.notifications: Notifications | None = None
+        self.night: Any | None = None
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -2011,8 +2014,12 @@ class WorkKeeper:
             self._look(session_id)
         else:
             if record.run_files:
-                await self._look_now(session_id)
-                await self.checker.go_on(session_id, checking)
+                live.settling_checks = True
+                try:
+                    await self._look_now(session_id)
+                    await self.checker.go_on(session_id, checking)
+                finally:
+                    live.settling_checks = False
             elif live.checking is checking:
                 live.checking = None
                 live.auto_fix_eligible = False
@@ -2196,16 +2203,24 @@ class WorkKeeper:
                 live.is_stale = live.is_stale or not facts.landed.is_complete
                 if 0 < live.too_short <= _LONG_LOOKS:
                     self._look_later(session_id)
-                live.unseen -= seen
                 prev_proven = record.proven
                 was_in_main = record.facts is not None and record.facts.is_in_main
-                _remember_proof(record, facts)
                 if (
                     facts.is_in_main
                     and not was_in_main
                     and (facts.landed.tip or facts.tip) != prev_proven
                 ):
                     await self._record_landed(session_id)
+                    if session_id in self._paused or self._records.get(session_id) is not record:
+                        if session_id in self._paused:
+                            live.is_stale = True
+                        return None
+                    if record.start != asked["from"]:
+                        # A new piece of work started while recording the merge outcome.
+                        self._look_later(session_id)
+                        return None
+                live.unseen -= seen
+                _remember_proof(record, facts)
                 if facts.is_in_main and live.landing is None:
                     # The helper ended after the merge and before it could say so.
                     record.landing_pending = False
@@ -2388,9 +2403,16 @@ class WorkKeeper:
     def _should_track(self) -> bool:
         return self.notifications is not None and self.notifications.should_track()
 
+    def _is_night_tracked(self, session_id: str) -> bool:
+        return self.night is not None and bool(self.night.tracks(session_id))
+
     def _is_stale(self, session_id: str) -> None:
         self.live(session_id).is_stale = True
-        if self._agent.broadcaster.has_listeners(session_id) or self._should_track():
+        if (
+            self._agent.broadcaster.has_listeners(session_id)
+            or self._should_track()
+            or self._is_night_tracked(session_id)
+        ):
             self._look_later(session_id)
 
     async def _look_if_main_moved(self, project: str, session_ids: list[str]) -> None:
@@ -2445,6 +2467,7 @@ class WorkKeeper:
             session_id not in self._later_sessions
             and not self._agent.broadcaster.has_listeners(session_id)
             and not self._should_track()
+            and not self._is_night_tracked(session_id)
         ):
             return
         live.is_telling = True
@@ -2487,6 +2510,8 @@ class WorkKeeper:
                     await self._agent.broadcaster.broadcast(session_id, {"type": "work_updated", "work": work.model_dump()})
                 if self.notifications is not None:
                     await self.notifications.on_work(session, work)
+                if self.night is not None and self.night.tracks(session_id):
+                    await self.night.on_work(session, work)
 
         self.in_background(tell())
 

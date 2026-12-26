@@ -2509,6 +2509,108 @@ def night_wait_reset(agent_name: str, when: str | None) -> Part:
 def night_wait_time(morning_label: str) -> Part:
     return f"Not enough time before {morning_label}"
 
+
+# words: draft
+NIGHT_RESUMED_AFTER_RESTART: Sentence = "Resumed after restart, kept saved changes in copy."
+
+# words: draft
+NIGHT_NO_CHANGES: Part = "Answered, no file changes"
+
+# words: draft
+NIGHT_NO_CHECKS_CHOSEN: Part = "no checks chosen"
+
+# words: draft
+NIGHT_CHECKS_NOT_RUN: Part = "checks not run"
+
+# words: draft
+NIGHT_NO_CLASH: Part = "no clash"
+
+# words: draft
+NIGHT_HAS_CLASH: Part = "clashes with main"
+
+# words: draft
+NIGHT_CLASH_UNKNOWN: Part = "clash not checked"
+
+# words: draft
+NIGHT_CHECKS_UNVERIFIED: Sentence = "Checks couldn’t finish after restart. Review the copy before continuing."
+
+# words: draft
+NIGHT_STOPPED_BY_USER: Sentence = "Night shift stopped by you. Changes stayed in each copy."
+
+# words: draft
+NIGHT_DISK_FULL_PAUSE: Sentence = "Not saved, the disk is full. Night shift paused and saved work stayed in each copy."
+
+# words: draft
+NIGHT_MISSING_SESSION: Sentence = "Session or copy wasn’t found after restart."
+
+# words: draft
+NIGHT_NOT_STARTED: Sentence = "Shift paused before this task started."
+
+# words: draft
+NIGHT_UNCOMMITTED_SAVED: Sentence = "Stopped with uncommitted changes saved in its copy."
+
+# words: draft
+NIGHT_NEEDS_REVIEW: Sentence = "Review this task’s copy before continuing."
+
+# words: draft
+NIGHT_RESTRICTED_SANDBOX: Sentence = "Night shift doesn’t allow unrestricted sandbox mode."
+
+
+# words: draft
+def night_diff_counts(added: int, removed: int) -> Part:
+    return f"+{max(0, added)} -{max(0, removed)}"
+
+
+# words: draft
+def night_report_alert(
+    ready: int,
+    needs_you: int,
+    not_done: int,
+    *,
+    stop_reason: str | None = None,
+) -> str:
+    parts: list[str] = []
+    if ready:
+        parts.append(f"{ready} ready")
+    if needs_you:
+        parts.append(f"{needs_you} {'needs' if needs_you == 1 else 'need'} you")
+    if not_done:
+        parts.append(f"{not_done} not done")
+    body = "Last night: " + (", ".join(parts) if parts else "nothing finished")
+    if stop_reason:
+        cleaned = _trim_sentence_words(clean_said(stop_reason), 80).rstrip(".")
+        if cleaned:
+            body = f"{body}. {cleaned}."
+    return body
+
+
+# words: draft
+def night_task_stopped(
+    outcome: str,
+    detail: str | None = None,
+    *,
+    has_uncommitted: bool = False,
+) -> Sentence:
+    if has_uncommitted:
+        if outcome == "stopped":
+            return NIGHT_UNCOMMITTED_SAVED
+        if outcome == "interrupted":
+            return "Interrupted with uncommitted changes saved in its copy."
+    cleaned = clean_error(detail or "", 100).rstrip(".")
+    if outcome == "turn_limit":
+        return f"Reached {cleaned}-turn limit." if cleaned else "Reached turn limit."
+    if outcome == "cut_off":
+        return "Answer cut off because it was too long."
+    if outcome == "stopped":
+        return "Stopped before finishing."
+    if outcome == "interrupted":
+        return "Cut off when Hypergravity closed on your Mac."
+    if outcome == "empty":
+        return "Stopped without an answer."
+    if cleaned:
+        return _fit_sentence(f"Stopped: {cleaned}")
+    return "Stopped with an error."
+
 # ------------------------------------------------------------- races
 
 # Tried to start a race in a folder without Git.

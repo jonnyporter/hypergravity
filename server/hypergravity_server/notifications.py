@@ -8,13 +8,14 @@ Direct `liveactivity` updates carry counts and phase only.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -27,7 +28,8 @@ from . import words
 from .config import ServerConfig, decode_key
 from .db import Database, utc_now
 from .devices import Devices
-from .files.hiding import without_secrets
+from .files.hiding import Values, without_secrets
+from .files.net import combine_values, get_global_values
 from .glance import (
     MAX_PUSH_LIMITS,
     WidgetScrubber,
@@ -37,6 +39,7 @@ from .glance import (
     scrub_text,
 )
 from .models import SessionSummary, Work
+from .night_store import _scrub_text_with, load_project_values
 from .push_crypto import collapse_id, seal_box
 from .relay import HEALTH_PROBE_TIMEOUT, resolve_push_url
 from .work_details import folder_name, line_of
@@ -524,6 +527,159 @@ class Notifications:
             return without_secrets(str(self._agent.nets.out_of(session_id, text)))
         values = await self._scrubber.values_for(session_id=session.id)
         return scrub_text(values, text)
+
+    async def _scrub_night_text(
+        self,
+        text: str,
+        *,
+        project_folders: Sequence[str],
+        session_ids: Sequence[str],
+        scrub: Callable[[str], str] | None = None,
+    ) -> str:
+        if not text:
+            return text
+        clean_folders = list(dict.fromkeys(os.path.realpath(p) for p in project_folders if p and os.path.isdir(p)))
+        clean_sids = list(dict.fromkeys(str(s) for s in session_ids if s))
+        if clean_folders:
+            for sid in clean_sids:
+                await self._agent.nets.begin(sid, *clean_folders)
+        project_values = await load_project_values(*clean_folders) if clean_folders else None
+        net_values: list[Values] = []
+        net_map = getattr(self._agent.nets, "_of", None)
+        if isinstance(net_map, Mapping):
+            for sid in clean_sids:
+                net = net_map.get(sid)
+                if net is None:
+                    continue
+                look = getattr(net, "look", None)
+                if callable(look):
+                    look()
+                vals = getattr(net, "values", None)
+                if isinstance(vals, Values):
+                    net_values.append(vals)
+        combined = combine_values(project_values, *net_values, get_global_values())
+        cleaned = _scrub_text_with(text, combined, nets=self._agent.nets, session_ids=clean_sids)
+        if scrub is not None:
+            cleaned = _scrub_text_with(scrub(cleaned), combined, nets=self._agent.nets, session_ids=clean_sids)
+        return cleaned
+
+    async def notify_night_report(
+        self,
+        *,
+        shift_id: str,
+        ready_count: int,
+        needs_you_count: int,
+        not_done_count: int,
+        stop_reason: str | None = None,
+        paused: bool = False,
+        event_key: str | None = None,
+        project_folders: Sequence[str] = (),
+        session_ids: Sequence[str] = (),
+        scrub: Callable[[str], str] | None = None,
+    ) -> bool:
+        """Send one scrubbed, deduplicated `night_report` alert on shift end or disk/battery pause."""
+        if self._closed or self.is_mac_active():
+            return False
+        if event_key:
+            event_id = event_key
+        elif paused:
+            pause_sig = f"{stop_reason or ''}|{int(ready_count)}|{int(needs_you_count)}|{int(not_done_count)}"
+            digest = hashlib.sha256(pause_sig.encode("utf-8")).hexdigest()[:12]
+            event_id = f"night_report:{shift_id}:paused:{digest}"
+        else:
+            event_id = f"night_report:{shift_id}:done"
+        if event_id in self._in_flight_events:
+            return False
+        self._in_flight_events.add(event_id)
+        try:
+            eligible = self._eligible_alert_devices("needs_you")
+            if not eligible or not await self._ensure_push_ready():
+                return False
+            now = self._clock()
+            if (now - self._last_prune) >= _PRUNE_INTERVAL_SECONDS:
+                await self._prune_events()
+                self._last_prune = now
+            is_new = await self._db.record_notification_event(
+                event_id, f"night:{shift_id}", "night_report", utc_now()
+            )
+            if not is_new:
+                return False
+            any_sent = False
+            try:
+                clean_reason = (
+                    await self._scrub_night_text(
+                        stop_reason,
+                        project_folders=project_folders,
+                        session_ids=session_ids,
+                        scrub=scrub,
+                    )
+                    if stop_reason
+                    else None
+                )
+                body = await self._scrub_night_text(
+                    words.night_report_alert(
+                        ready_count,
+                        needs_you_count,
+                        not_done_count,
+                        stop_reason=clean_reason,
+                    ),
+                    project_folders=project_folders,
+                    session_ids=session_ids,
+                    scrub=scrub,
+                )
+                snapshot = await self._snapshot()
+                live_dict = _alert_live(snapshot)
+                send_now = self._clock()
+                for row in eligible:
+                    dev_id = str(row["device_id"])
+                    if self.is_mac_active() or self.is_device_active(dev_id):
+                        continue
+                    slot = self._reserve_device_alert(dev_id, send_now)
+                    if slot is None:
+                        continue
+                    payload: dict[str, Any] = {
+                        "v": 1,
+                        "kind": "night_report",
+                        "event_id": event_id,
+                        "shift_id": shift_id,
+                        "session_id": f"night:{shift_id}",
+                        "title": "Hypergravity",
+                        "project": "",
+                        "body": body,
+                        "why": "night_report",
+                        "asks_id": None,
+                        "at_stake": bool(needs_you_count > 0 or paused),
+                        "fits_banner": False,
+                        "may_always": False,
+                        "badge": snapshot.needs_you,
+                        "quiet": False,
+                        "dismiss_ids": [],
+                        "live": live_dict,
+                    }
+                    dismiss_ids = _pack_dismiss_ids(
+                        payload, list(self._pending_dismiss.get(dev_id, ())), "alert"
+                    )
+                    ok = await self._send_box(
+                        row,
+                        payload,
+                        push_type="alert",
+                        priority=10,
+                        collapse_scope=event_id,
+                        ttl=_ALERT_TTL_SECONDS,
+                    )
+                    if ok:
+                        any_sent = True
+                        self._clear_sent_dismiss(dev_id, dismiss_ids)
+                        if self._pending_dismiss.get(dev_id):
+                            self._schedule_clear(dev_id)
+                    else:
+                        self._refund_device_alert(dev_id, slot)
+            finally:
+                if not any_sent:
+                    await self._db.delete_notification_event(event_id)
+            return any_sent
+        finally:
+            self._in_flight_events.discard(event_id)
 
     # ------------------------------------------------------------ work hooks
 

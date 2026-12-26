@@ -1074,7 +1074,7 @@ async def test_failed_or_unready_send_preserves_dedup_slots_and_dismiss_ids(
             payload = _decrypt_box(fake.requests[0]["body"]["box"], cfg, phone_priv, dev_id)
             assert payload["event_id"] == "approval:u1"
             assert "approval:old" in payload["dismiss_ids"]
-            assert not notif._pending_dismiss.get(dev_id)
+            await _until(lambda: not notif._pending_dismiss.get(dev_id))
             f1.cancel()
 
             # _flush_overflow with only resolved items consumes no rate-cap slot.
