@@ -44,6 +44,7 @@ class Brain(Protocol):
     def read(self, state: Any, tokens: list[int], told: Callable[[int], None]) -> Any: ...
     def write(self, state: Any, first: Any, how: How) -> Writing: ...
     def measure(self, state: Any, tokens: list[int], halt: Callable[[], bool]) -> list[tuple[int, float, float]]: ...
+    def rest(self) -> None: ...
 
 
 class Rules(Protocol):
@@ -117,7 +118,7 @@ class Worker:
         }
 
     def run(self) -> None:
-        while (order := self._wire.next()) is not None:
+        while (order := self._wire.next(self._brain.rest)) is not None:
             self.do(order)
             if order["do"] == "answer" and not self._costs.measured and not self._wire.waiting():
                 self._measure(order)

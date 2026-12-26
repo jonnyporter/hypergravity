@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import random
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +15,7 @@ from typing import Any
 import pytest
 
 from hypergravity_server.conversation import as_told, beginnings
+from hypergravity_server.localmodels.mlx_worker import wire as wires
 from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING, Costs, Guesser, Lookup
 from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
@@ -203,7 +206,7 @@ def test_steps_are_measured_when_nobody_waits(tmp_path: Path) -> None:
     def run(bench: Bench, *orders: dict[str, Any]) -> Costs:
         """All of these, one after the other, and nothing after them."""
         coming = [*({"id": n, "conversation": "one", **order} for n, order in enumerate(orders)), None]
-        bench.wire.next = lambda: coming.pop(0)  # type: ignore[method-assign]
+        bench.wire.next = lambda _: coming.pop(0)  # type: ignore[method-assign]
         bench.wire.waiting = lambda: len(coming) > 1  # type: ignore[method-assign]
         bench.worker.run()
         return bench.worker._costs
@@ -401,3 +404,19 @@ def test_orders_and_stops() -> None:
     order = wire.next()
     assert order and order["id"] == 1 and wire.next() is None
     assert wire.stopped(order) and wire.hints == {"a": ("x.py", "x = 1\n")}
+
+
+def test_memory_goes_back_when_nobody_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once, after a while without work. The next order comes as always."""
+    monkeypatch.setattr(wires, "SILENCE", 0.01)
+    given, orders = os.pipe()
+    wire, rested = Wire(os.fdopen(given), io.StringIO()), threading.Event()
+
+    def ask() -> None:
+        assert rested.wait(5)
+        with os.fdopen(orders, "w") as line:
+            line.write('{"id": 1, "do": "answer"}\n')
+
+    threading.Thread(target=ask).start()
+    order = wire.next(rested.set)
+    assert rested.is_set() and order and order["id"] == 1 and wire.next() is None

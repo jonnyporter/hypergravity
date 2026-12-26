@@ -7,7 +7,11 @@ import os
 import queue
 import sys
 import threading
+from collections.abc import Callable
 from typing import Any, TextIO
+
+# After so many seconds without work, memory that is only needed for speed goes back.
+SILENCE = 20.0
 
 
 class Wire:
@@ -42,9 +46,13 @@ class Wire:
             os._exit(0)
         self._orders.put(None)
 
-    def next(self) -> dict[str, Any] | None:
-        """Waits for work. Nothing when there will be no more."""
-        return self._orders.get()
+    def next(self, meanwhile: Callable[[], None] = lambda: None) -> dict[str, Any] | None:
+        """Waits for work, and does `meanwhile` once when none comes for a while. Nothing when there will be no more."""
+        try:
+            return self._orders.get(timeout=SILENCE)
+        except queue.Empty:
+            meanwhile()
+            return self._orders.get()
 
     def stopped(self, order: dict[str, Any]) -> bool:
         return order.get("id") in self._stopped

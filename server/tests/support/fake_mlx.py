@@ -166,6 +166,9 @@ class Rule:
         return Writing()
 
 
+    def rest(self) -> None:
+        pass
+
     def measure(self, state: State, tokens: list[int], halt: Callable[[], bool]) -> list[tuple[int, float, float]]:
         assert tokens == state.tokens
         self.measured += 1
