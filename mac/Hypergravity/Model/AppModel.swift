@@ -73,6 +73,8 @@ final class AppModel {
     private(set) var settings: HelperSettings?
     /// Every phone that may come in, connected or not.
     private(set) var phones: [PairedPhone] = []
+    private(set) var updatingPhoneTerminalIDs: Set<String> = []
+    private(set) var phoneTerminalProblem: String?
     /// After the update to version 3, until a phone is paired. The old key of a phone opens nothing any
     /// more, so its person has to scan a code once.
     private(set) var hadPhonesBefore = false
@@ -138,6 +140,7 @@ final class AppModel {
     @ObservationIgnored private var connected: HelperSupervisor.Running?
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
     @ObservationIgnored private var projectWorks: [String: ProjectWork] = [:]
+    @ObservationIgnored private var projectExtrasByPath: [String: ProjectExtrasWork] = [:]
     @ObservationIgnored private var projectsEpoch = 0
     @ObservationIgnored private var projectsTask: Task<Void, Never>?
     @ObservationIgnored private var projectsNextAt: ContinuousClock.Instant?
@@ -172,6 +175,10 @@ final class AppModel {
     @ObservationIgnored private var archivedGeneration = 0
     @ObservationIgnored private var undoExpiryTask: Task<Void, Never>?
     @ObservationIgnored private var undoingSessionIDs: [String: Int] = [:]
+    @ObservationIgnored private var phoneTerminalSeq = 0
+    @ObservationIgnored private var phoneTerminalTokens: [String: Int] = [:]
+    @ObservationIgnored private var phonesFetchSeq = 0
+    @ObservationIgnored private var phoneMutationSeqByID: [String: Int] = [:]
 
     init(supervisor: HelperSupervisor? = nil, preferences: Preferences? = nil, login: LoginItem? = nil) {
         self.supervisor = supervisor ?? HelperSupervisor()
@@ -183,7 +190,24 @@ final class AppModel {
     func setClientForTesting(_ client: APIClient?) {
         self.client = client
         projectWorks = [:]
+        projectExtrasByPath = [:]
+        updatingPhoneTerminalIDs = []
+        phoneTerminalTokens = [:]
+        phoneMutationSeqByID = [:]
+        phoneTerminalProblem = nil
         connectionGeneration += 1
+    }
+
+    func setPhonesForTesting(_ phones: [PairedPhone]) {
+        self.phones = phones
+    }
+
+    func setOldHelperForTesting(_ isOld: Bool) {
+        isOldHelper = isOld
+    }
+
+    func currentPhonesFetchSeqForTesting() -> Int {
+        phonesFetchSeq
     }
 
     func setHolderForTesting(_ id: String, count: Int) {
@@ -239,6 +263,7 @@ final class AppModel {
         events = nil
         conversations = [:]
         projectWorks = [:]
+        projectExtrasByPath = [:]
         await supervisor.stop()
     }
 
@@ -345,9 +370,14 @@ final class AppModel {
         hasLoadedProjects = false
         projects = []
         projectWorks = [:]
+        projectExtrasByPath = [:]
         sameInProject = [:]
         externalRequests = []
         connectionGeneration += 1
+        updatingPhoneTerminalIDs = []
+        phoneTerminalTokens = [:]
+        phoneMutationSeqByID = [:]
+        phoneTerminalProblem = nil
         externalMCP = nil
         isLoadingExternalMCP = false
         isExternalMCPBusy = false
@@ -655,11 +685,13 @@ final class AppModel {
         if let new = try? await agents { take(new) }
         if !hasOverview { hasOverview = true }
         guard !isOldHelper else { return }
+        let phonesGeneration = connectionGeneration
+        let phonesSeq = phonesFetchSeq
         async let settings = client.fetchHelperSettings()
         async let phones = client.fetchPhones()
         async let loading = client.fetchLoading()
         if let new = try? await settings, new != self.settings { self.settings = new }
-        if let new = try? await phones { take(new) }
+        if let new = try? await phones { take(new, startedAt: phonesSeq, generation: phonesGeneration) }
         if let new = try? await loading, (new != nil || !isLoadingHere), new != self.loading {
             self.loading = new
             modelsWork?.take(loading: self.loading.map { LoadingModel(modelID: $0.modelID, progress: $0.progress) })
@@ -1003,20 +1035,138 @@ final class AppModel {
     }
 
     func lookForPhones() async {
-        guard let client, !isOldHelper, let new = try? await client.fetchPhones() else { return }
-        take(new)
+        guard let client, !isOldHelper else { return }
+        let generation = connectionGeneration
+        let fetchSeq = phonesFetchSeq
+        guard let new = try? await client.fetchPhones() else { return }
+        take(new, startedAt: fetchSeq, generation: generation)
     }
 
-    private func take(_ new: PairedPhones) {
-        if new.phones != phones { phones = new.phones }
+    func take(_ new: PairedPhones, startedAt fetchSeq: Int? = nil, generation: Int? = nil) {
+        if let generation, generation != connectionGeneration { return }
+        let mergedPhones: [PairedPhone]
+        if let fetchSeq {
+            let localByID = Dictionary(phones.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            mergedPhones = new.phones.map { incoming in
+                if let local = localByID[incoming.id],
+                   phoneMutationSeqByID[incoming.id, default: 0] > fetchSeq {
+                    return local
+                }
+                return incoming
+            }
+            let survivingIDs = Set(mergedPhones.map(\.id))
+            phoneMutationSeqByID = phoneMutationSeqByID.filter { survivingIDs.contains($0.key) }
+        } else {
+            mergedPhones = new.phones
+        }
+        if mergedPhones != phones { phones = mergedPhones }
         if new.hadPhonesBefore != hadPhonesBefore { hadPhonesBefore = new.hadPhonesBefore }
         if new.isOldPhoneHere { onOldPhone() }
     }
 
     /// Takes a phone back. Its connections end at once.
     func remove(_ phone: PairedPhone) async {
-        await attempt { try await $0.removePhone(id: phone.id) }
+        guard let client else { return }
+        let generation = connectionGeneration
+        do {
+            try await client.removePhone(id: phone.id)
+            guard connectionGeneration == generation else { return }
+            clearRequestProblem()
+            phoneTerminalTokens[phone.id] = nil
+            updatingPhoneTerminalIDs.remove(phone.id)
+            phoneMutationSeqByID.removeValue(forKey: phone.id)
+        } catch {
+            guard connectionGeneration == generation else { return }
+            say(error)
+        }
         await lookForPhones()
+    }
+
+    func dismissPhoneTerminalProblem() {
+        phoneTerminalProblem = nil
+    }
+
+    static func phoneTerminalGuardError(
+        existing: PairedPhone?,
+        isOldHelper: Bool,
+        hasClient: Bool,
+        allowed: Bool
+    ) -> String? {
+        guard hasClient else { return Copy.Actions.notConnected }
+        guard !isOldHelper else { return Copy.Terminal.updateMac }
+        guard let existing else { return Copy.Terminal.phoneNotPaired }
+        if !existing.supportsTerminal {
+            return Copy.Terminal.updateMac
+        }
+        if allowed && !existing.hasFullRights {
+            return Copy.Terminal.phoneNeedsFullAccess
+        }
+        return nil
+    }
+
+    static func phoneTerminalError(for error: Error) -> String {
+        if let apiError = error as? APIError {
+            if apiError.isMissingRoute || apiError.statusCode == 501 {
+                return Copy.Terminal.updateMac
+            }
+            if case let .serverError(422, message) = apiError,
+               message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return Copy.Terminal.updateMac
+            }
+        }
+        return AgentManagementSupport.errorMessage(for: error)
+    }
+
+    func applyPhoneTerminalUpdate(_ updated: PairedPhone, requested allowed: Bool, generation: Int) {
+        guard connectionGeneration == generation else { return }
+        guard let index = phones.firstIndex(where: { $0.id == updated.id }) else { return }
+        phonesFetchSeq += 1
+        phoneMutationSeqByID[updated.id] = phonesFetchSeq
+        phones[index] = updated
+        if updated.allowTerminal != allowed {
+            if allowed {
+                phoneTerminalProblem = updated.hasFullRights ? Copy.Terminal.updateMac : Copy.Terminal.phoneNeedsFullAccess
+            } else {
+                phoneTerminalProblem = Copy.Terminal.couldNotTurnOff
+            }
+        } else {
+            phoneTerminalProblem = nil
+        }
+    }
+
+    func setPhoneTerminal(id: String, allowed: Bool) async {
+        guard !updatingPhoneTerminalIDs.contains(id) else { return }
+        let existing = phones.first(where: { $0.id == id })
+        if let guardError = Self.phoneTerminalGuardError(
+            existing: existing,
+            isOldHelper: isOldHelper,
+            hasClient: client != nil,
+            allowed: allowed
+        ) {
+            phoneTerminalProblem = guardError
+            return
+        }
+        guard let client else { return }
+        let generation = connectionGeneration
+        phoneTerminalSeq += 1
+        let token = phoneTerminalSeq
+        phoneTerminalTokens[id] = token
+        phoneTerminalProblem = nil
+        updatingPhoneTerminalIDs.insert(id)
+        defer {
+            if self.connectionGeneration == generation, self.phoneTerminalTokens[id] == token {
+                self.phoneTerminalTokens[id] = nil
+                self.updatingPhoneTerminalIDs.remove(id)
+            }
+        }
+        do {
+            let updated = try await client.setPhoneTerminal(id: id, allowed: allowed)
+            applyPhoneTerminalUpdate(updated, requested: allowed, generation: generation)
+        } catch {
+            guard connectionGeneration == generation, !error.isCancellation else { return }
+            phoneTerminalProblem = Self.phoneTerminalError(for: error)
+            await lookForPhones()
+        }
     }
 
     // MARK: - Words and values for the views
@@ -1442,6 +1592,19 @@ final class AppModel {
         let work = ProjectWork(path: key, client: client)
         projectWorks[key] = work
         return work
+    }
+
+    func projectExtras(for path: String) -> ProjectExtrasWork? {
+        let key = WindowModel.normalizedProjectPath(path)
+        if let existing = projectExtrasByPath[key] { return existing }
+        guard let client else { return nil }
+        let extras = ProjectExtrasWork(path: key, terminal: client, project: client)
+        extras.onProgramsChanged = { [weak self] in
+            guard let work = self?.projectWorks[key] else { return }
+            Task { await work.refresh() }
+        }
+        projectExtrasByPath[key] = extras
+        return extras
     }
 
     func loadProjects() async {
@@ -2471,6 +2634,11 @@ final class AppModel {
             return false
         }
         phones = []
+        updatingPhoneTerminalIDs = []
+        phoneTerminalTokens = [:]
+        phoneMutationSeqByID = [:]
+        phoneTerminalProblem = nil
+        connectionGeneration += 1
         connected = nil
         isConnected = false
         refresh()

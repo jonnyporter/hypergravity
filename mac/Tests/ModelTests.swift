@@ -3393,6 +3393,468 @@ final class ModelTests: XCTestCase {
             XCTAssertNil(lower.range(of: #"\b(repo|head|land)\b"#, options: .regularExpression), "Banned term in \(line)")
         }
     }
+
+    // MARK: - Paired phone terminal permission and project extras
+
+    func testPairedPhoneDecodesAllowTerminalAndGuardsOlderHelpers() throws {
+        func decodePhone(_ json: [String: Any]) throws -> PairedPhone {
+            var payload: [String: Any] = [
+                "id": "p1",
+                "name": "iPhone",
+                "model": "iPhone17,1",
+                "app": "3.0",
+                "paired_at": "2026-12-25T10:00:00Z",
+                "last_seen": "2026-12-26T04:00:00Z",
+                "connected": true,
+            ]
+            for (key, value) in json { payload[key] = value }
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            return try JSONDecoder().decode(PairedPhone.self, from: data)
+        }
+
+        // Older helper without allow_terminal defaults to false and marks terminal unsupported.
+        let older = try decodePhone(["rights": "all"])
+        XCTAssertFalse(older.allowTerminal)
+        XCTAssertFalse(older.supportsTerminal)
+        XCTAssertTrue(older.hasFullRights)
+        XCTAssertFalse(older.canToggleTerminal)
+        XCTAssertEqual(older.terminalNote, Copy.Terminal.updateMac)
+        XCTAssertThrowsError(try APIClient.validatedPhoneTerminalReply(older)) { error in
+            XCTAssertEqual((error as? APIError)?.statusCode, 501)
+        }
+
+        let olderNoRights = try decodePhone([:])
+        XCTAssertFalse(olderNoRights.supportsTerminal)
+        XCTAssertFalse(olderNoRights.hasFullRights)
+        XCTAssertEqual(olderNoRights.terminalNote, Copy.Terminal.updateMac)
+
+        let nullFlag = try decodePhone(["allow_terminal": NSNull()])
+        XCTAssertFalse(nullFlag.allowTerminal)
+        XCTAssertFalse(nullFlag.supportsTerminal)
+
+        let wrongType = try decodePhone(["allow_terminal": "yes"])
+        XCTAssertFalse(wrongType.allowTerminal)
+        XCTAssertFalse(wrongType.supportsTerminal)
+
+        let disabled = try decodePhone(["rights": "all", "allow_terminal": false])
+        XCTAssertFalse(disabled.allowTerminal)
+        XCTAssertTrue(disabled.supportsTerminal)
+        XCTAssertTrue(disabled.canToggleTerminal)
+        XCTAssertEqual(disabled.terminalNote, Copy.Terminal.allowPhoneNote)
+        XCTAssertEqual(try APIClient.validatedPhoneTerminalReply(disabled).allowTerminal, false)
+
+        let enabled = try decodePhone(["rights": "all", "allow_terminal": true])
+        XCTAssertTrue(enabled.allowTerminal)
+        XCTAssertTrue(enabled.supportsTerminal)
+        XCTAssertTrue(enabled.canToggleTerminal)
+        XCTAssertEqual(try APIClient.validatedPhoneTerminalReply(enabled).allowTerminal, true)
+
+        // Turning on requires rights == "all" (null, invalid, and missing fail closed),
+        // while an already-enabled toggle can always be turned off.
+        let nullRights = try decodePhone(["rights": NSNull(), "allow_terminal": false])
+        XCTAssertFalse(nullRights.hasFullRights)
+        XCTAssertFalse(nullRights.canToggleTerminal)
+        XCTAssertEqual(nullRights.terminalNote, Copy.Terminal.phoneNeedsFullAccess)
+
+        let missingRights = try decodePhone(["allow_terminal": false])
+        XCTAssertFalse(missingRights.hasFullRights)
+        XCTAssertFalse(missingRights.canToggleTerminal)
+        XCTAssertEqual(missingRights.terminalNote, Copy.Terminal.phoneNeedsFullAccess)
+
+        let invalidRights = try decodePhone(["rights": "invalid", "allow_terminal": false])
+        XCTAssertFalse(invalidRights.hasFullRights)
+        XCTAssertFalse(invalidRights.canToggleTerminal)
+        XCTAssertEqual(invalidRights.terminalNote, Copy.Terminal.phoneNeedsFullAccess)
+
+        let lookOnly = try decodePhone(["rights": "look", "allow_terminal": false])
+        XCTAssertFalse(lookOnly.hasFullRights)
+        XCTAssertFalse(lookOnly.canToggleTerminal)
+        XCTAssertEqual(lookOnly.terminalNote, Copy.Terminal.phoneNeedsFullAccess)
+
+        let lookOnlyEnabled = try decodePhone(["rights": "look", "allow_terminal": true])
+        XCTAssertTrue(lookOnlyEnabled.canToggleTerminal)
+
+        let missingRightsEnabled = try decodePhone(["allow_terminal": true])
+        XCTAssertTrue(missingRightsEnabled.canToggleTerminal)
+
+        let changeData = try JSONEncoder().encode(PhoneTerminalChange(allowTerminal: true))
+        let changeJSON = try JSONSerialization.jsonObject(with: changeData) as? [String: Any]
+        XCTAssertEqual(changeJSON?["allow_terminal"] as? Bool, true)
+        XCTAssertNil(changeJSON?["rights"])
+    }
+
+    func testAppModelGuardsPhoneTerminalBeforeLiveRouteExists() async throws {
+        let app = try makeApp()
+
+        let oldPhone = PairedPhone(id: "p1", name: "iPhone", rights: "all", allowTerminal: false, supportsTerminal: false)
+        let lookPhone = PairedPhone(id: "p2", name: "iPad", rights: "look", allowTerminal: false, supportsTerminal: true)
+        let nullRightsPhone = PairedPhone(id: "p4", name: "iPhone", rights: nil, allowTerminal: false, supportsTerminal: true)
+        let readyPhone = PairedPhone(id: "p3", name: "iPhone", rights: "all", allowTerminal: false, supportsTerminal: true)
+
+        app.setPhonesForTesting([oldPhone])
+        await app.setPhoneTerminal(id: "p1", allowed: true)
+        XCTAssertEqual(app.phoneTerminalProblem, Copy.Actions.notConnected)
+        XCTAssertFalse(app.phones[0].allowTerminal)
+
+        XCTAssertEqual(
+            AppModel.phoneTerminalGuardError(existing: oldPhone, isOldHelper: false, hasClient: false, allowed: true),
+            Copy.Actions.notConnected
+        )
+        XCTAssertEqual(
+            AppModel.phoneTerminalGuardError(existing: readyPhone, isOldHelper: true, hasClient: true, allowed: true),
+            Copy.Terminal.updateMac
+        )
+        XCTAssertEqual(
+            AppModel.phoneTerminalGuardError(existing: nil, isOldHelper: false, hasClient: true, allowed: true),
+            Copy.Terminal.phoneNotPaired
+        )
+        XCTAssertEqual(
+            AppModel.phoneTerminalGuardError(existing: oldPhone, isOldHelper: false, hasClient: true, allowed: true),
+            Copy.Terminal.updateMac
+        )
+        XCTAssertEqual(
+            AppModel.phoneTerminalGuardError(existing: lookPhone, isOldHelper: false, hasClient: true, allowed: true),
+            Copy.Terminal.phoneNeedsFullAccess
+        )
+        XCTAssertEqual(
+            AppModel.phoneTerminalGuardError(existing: nullRightsPhone, isOldHelper: false, hasClient: true, allowed: true),
+            Copy.Terminal.phoneNeedsFullAccess
+        )
+        XCTAssertNil(
+            AppModel.phoneTerminalGuardError(existing: lookPhone, isOldHelper: false, hasClient: true, allowed: false)
+        )
+        XCTAssertNil(
+            AppModel.phoneTerminalGuardError(existing: readyPhone, isOldHelper: false, hasClient: true, allowed: true)
+        )
+
+        // Applying updates requires matching generation and existing phone (never resurrects removed phones).
+        app.setPhonesForTesting([oldPhone, lookPhone])
+        let currentGen = app.connectionGeneration
+        let fetchBeforeMutation = app.currentPhonesFetchSeqForTesting()
+        let updatedP2 = PairedPhone(id: "p2", name: "iPad", rights: "all", allowTerminal: true, supportsTerminal: true)
+        app.applyPhoneTerminalUpdate(updatedP2, requested: true, generation: currentGen - 1)
+        XCTAssertFalse(app.phones[1].allowTerminal)
+
+        app.applyPhoneTerminalUpdate(
+            PairedPhone(id: "removed", name: "Old", rights: "all", allowTerminal: true, supportsTerminal: true),
+            requested: true,
+            generation: currentGen
+        )
+        XCTAssertEqual(app.phones.map(\.id), ["p1", "p2"])
+
+        app.applyPhoneTerminalUpdate(updatedP2, requested: true, generation: currentGen)
+        XCTAssertEqual(app.phones.map(\.id), ["p1", "p2"])
+        XCTAssertTrue(app.phones[1].allowTerminal)
+        XCTAssertNil(app.phoneTerminalProblem)
+
+        // A stale fetch started before the mutation must not revert the saved toggle.
+        let staleFetch = try JSONDecoder().decode(
+            PairedPhones.self,
+            from: JSONSerialization.data(withJSONObject: [
+                "devices": [
+                    [
+                        "id": "p1", "name": "iPhone", "model": "", "app": "",
+                        "paired_at": "", "last_seen": "", "connected": false,
+                        "rights": "all",
+                    ],
+                    [
+                        "id": "p2", "name": "iPad", "model": "", "app": "",
+                        "paired_at": "", "last_seen": "", "connected": false,
+                        "rights": "all", "allow_terminal": false,
+                    ],
+                ],
+                "paired_before": false,
+                "old_phone_here": false,
+            ])
+        )
+        app.take(staleFetch, startedAt: fetchBeforeMutation, generation: currentGen)
+        XCTAssertTrue(app.phones[1].allowTerminal)
+
+        // A fetch started after the mutation accepts newer server state and drops removed phones.
+        let freshFetchSeq = app.currentPhonesFetchSeqForTesting()
+        let freshFetch = try JSONDecoder().decode(
+            PairedPhones.self,
+            from: JSONSerialization.data(withJSONObject: [
+                "devices": [
+                    [
+                        "id": "p2", "name": "iPad", "model": "", "app": "",
+                        "paired_at": "", "last_seen": "", "connected": false,
+                        "rights": "all", "allow_terminal": false,
+                    ],
+                ],
+                "paired_before": false,
+                "old_phone_here": false,
+            ])
+        )
+        app.take(freshFetch, startedAt: freshFetchSeq, generation: currentGen)
+        XCTAssertEqual(app.phones.map(\.id), ["p2"])
+        XCTAssertFalse(app.phones[0].allowTerminal)
+
+        // A failed disable reports couldNotTurnOff rather than updateMac or phoneNeedsFullAccess.
+        app.applyPhoneTerminalUpdate(
+            PairedPhone(id: "p2", name: "iPad", rights: "all", allowTerminal: true, supportsTerminal: true),
+            requested: false,
+            generation: currentGen
+        )
+        XCTAssertEqual(app.phoneTerminalProblem, Copy.Terminal.couldNotTurnOff)
+
+        // A stale generation poll is ignored completely.
+        app.dismissPhoneTerminalProblem()
+        app.take(staleFetch, startedAt: freshFetchSeq, generation: currentGen - 1)
+        XCTAssertEqual(app.phones.map(\.id), ["p2"])
+
+        XCTAssertEqual(
+            AppModel.phoneTerminalError(for: APIError.serverError(statusCode: 404, message: "Not Found")),
+            Copy.Terminal.updateMac
+        )
+        XCTAssertEqual(
+            AppModel.phoneTerminalError(for: APIError.serverError(statusCode: 422, message: "")),
+            Copy.Terminal.updateMac
+        )
+        XCTAssertEqual(
+            AppModel.phoneTerminalError(for: APIError.serverError(statusCode: 501, message: Copy.Terminal.updateMac)),
+            Copy.Terminal.updateMac
+        )
+        XCTAssertEqual(
+            AppModel.phoneTerminalError(for: APIError.forbidden("Not allowed")),
+            "Not allowed"
+        )
+    }
+
+    func testProjectActionDraftValidatesFieldsAndOmitsTrust() throws {
+        var draft = ProjectActionDraft()
+        if case .failure(.nameRequired) = draft.makeRequest(path: "/work/app") {} else {
+            XCTFail("Expected nameRequired")
+        }
+
+        draft.name = "  Dev  "
+        if case .failure(.commandRequired) = draft.makeRequest(path: "/work/app") {} else {
+            XCTFail("Expected commandRequired")
+        }
+
+        draft.command = "  pnpm dev  "
+        draft.previewURL = "javascript:alert(1)"
+        if case .failure(.invalidPreviewURL) = draft.makeRequest(path: "/work/app") {} else {
+            XCTFail("Expected invalidPreviewURL")
+        }
+
+        draft.previewURL = "http://localhost:5173"
+        draft.isAsync = true
+        draft.stopOnSettle = true
+        guard case let .success(request) = draft.makeRequest(path: "/work/app") else {
+            return XCTFail("Expected valid request")
+        }
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any]
+        XCTAssertEqual(encoded?["path"] as? String, "/work/app")
+        XCTAssertEqual(encoded?["name"] as? String, "Dev")
+        XCTAssertEqual(encoded?["command"] as? String, "pnpm dev")
+        XCTAssertEqual(encoded?["preview_url"] as? String, "http://localhost:5173")
+        XCTAssertEqual(encoded?["async"] as? Bool, true)
+        XCTAssertEqual(encoded?["stop_on_settle"] as? Bool, true)
+        XCTAssertNil(encoded?["trusted"])
+        XCTAssertNil(encoded?["trust_hash"])
+    }
+
+    func testProjectExtrasWorkShowsMeasuringThenHidesMissingRoutesWithoutError() async {
+        let terminal = FakeProjectTerminalHelper()
+        let project = FakeProjectStopHelper()
+        await terminal.setActionsError(APIError.serverError(statusCode: 404, message: "Not Found"))
+        await terminal.setSpaceError(APIError.serverError(statusCode: 404, message: "Not Found"))
+        await terminal.setHoldSpace(true)
+
+        let extras = ProjectExtrasWork(path: "/work/app", terminal: terminal, project: project)
+        let loadTask = Task { await extras.load() }
+        for _ in 0..<50 {
+            if await terminal.spaceFetchCount > 0 { break }
+            await Task.yield()
+        }
+        XCTAssertTrue(extras.isLoadingSpace)
+        XCTAssertTrue(extras.showsSpaceSection)
+        XCTAssertTrue(extras.spaceSectionState.showsMeasuring)
+
+        await terminal.releaseSpace()
+        await loadTask.value
+
+        XCTAssertFalse(extras.actionsSupported)
+        XCTAssertFalse(extras.spaceSupported)
+        XCTAssertFalse(extras.showsActionsSection)
+        XCTAssertFalse(extras.showsSpaceSection)
+        XCTAssertFalse(extras.hasVisibleContent)
+        XCTAssertNil(extras.actionsProblem)
+        XCTAssertNil(extras.spaceProblem)
+        XCTAssertFalse(extras.needsReloadOnReconnect)
+    }
+
+    func testProjectExtrasWorkAddTrustRunStopAndClearConfirmation() async {
+        let terminal = FakeProjectTerminalHelper()
+        let project = FakeProjectStopHelper()
+        let untrusted = ProjectAction(
+            id: "dev",
+            name: "Dev",
+            command: "pnpm dev",
+            source: .t3JSON,
+            trusted: false,
+            trustHash: "hash-1",
+            previewURL: "http://localhost:5173"
+        )
+        let running = ProjectAction(
+            id: "dev",
+            name: "Dev",
+            command: "pnpm dev",
+            source: .t3JSON,
+            trusted: true,
+            trustHash: "hash-1",
+            previewURL: "http://localhost:5173",
+            running: ProjectAction.Running(pid: 42, startedAt: "2026-12-26T01:40:12Z", ports: [5173], seconds: 120)
+        )
+        let restarted = ProjectAction(
+            id: "dev",
+            name: "Dev",
+            command: "pnpm dev",
+            source: .t3JSON,
+            trusted: true,
+            trustHash: "hash-1",
+            previewURL: "http://localhost:5173",
+            running: ProjectAction.Running(pid: 99, startedAt: "2026-12-26T02:00:00Z", ports: [5173], seconds: 5)
+        )
+        let space = ProjectSpace(
+            copyCount: 2,
+            totalBytes: 4_000_000_000,
+            clearableBytes: 2_000_000_000,
+            folders: [
+                ProjectSpaceFolder(copy: "copy-1", path: "node_modules", bytes: 1_500_000_000, safe: true),
+                ProjectSpaceFolder(copy: "copy-2", path: "dist", bytes: 500_000_000, safe: false),
+            ]
+        )
+        await terminal.setActions(ProjectActionsResponse(source: .t3JSON, actions: [untrusted]))
+        await terminal.setSpace(space)
+
+        var programRefreshCount = 0
+        let extras = ProjectExtrasWork(path: "/work/app", terminal: terminal, project: project)
+        extras.onProgramsChanged = { programRefreshCount += 1 }
+        await extras.load()
+        XCTAssertTrue(extras.showsActionsSection)
+        XCTAssertTrue(extras.showsSpaceSection)
+
+        // 409 on malformed t3.json keeps form open and preserves draft.
+        extras.openAddForm()
+        extras.actionDraft.name = "Test"
+        extras.actionDraft.command = "pytest"
+        await terminal.setAddError(APIError.serverError(statusCode: 409, message: ""))
+        let failedSave = await extras.saveAction()
+        XCTAssertFalse(failedSave)
+        XCTAssertTrue(extras.isAddFormOpen)
+        XCTAssertEqual(extras.actionDraft.name, "Test")
+        XCTAssertEqual(extras.actionDraft.command, "pytest")
+        XCTAssertEqual(extras.addActionProblem, Copy.Actions.badT3JSON)
+
+        await terminal.setAddError(nil)
+        let okSave = await extras.saveAction()
+        XCTAssertTrue(okSave)
+        XCTAssertFalse(extras.isAddFormOpen)
+        XCTAssertEqual(extras.actionDraft, ProjectActionDraft())
+
+        // Untrusted action captures pending trust synchronously so sheet dismissal cannot drop the run.
+        extras.requestRun(untrusted)
+        XCTAssertEqual(extras.pendingTrust?.trustHash, "hash-1")
+        let runsBeforeConfirm = await terminal.recordedRuns
+        XCTAssertTrue(runsBeforeConfirm.isEmpty)
+
+        await terminal.setActions(ProjectActionsResponse(source: .t3JSON, actions: [running]))
+        await terminal.setRunResponse(ProjectActionRunResponse(action: running, running: running.running, line: "Started"))
+        let confirmRunTask = extras.triggerTrustAndRun()
+        extras.cancelTrust()
+        await confirmRunTask?.value
+        let runsAfterConfirm = await terminal.recordedRuns
+        XCTAssertEqual(runsAfterConfirm.count, 1)
+        XCTAssertEqual(runsAfterConfirm[0].trustHash, "hash-1")
+        XCTAssertEqual(programRefreshCount, 1)
+
+        // 403 refusal during run refreshes actions while keeping the error message visible.
+        let refreshedUntrusted = ProjectAction(
+            id: "dev",
+            name: "Dev",
+            command: "pnpm dev --strict",
+            source: .t3JSON,
+            trusted: false,
+            trustHash: "hash-2"
+        )
+        await terminal.setRunError(APIError.forbidden("Trust hash expired."))
+        await terminal.setActions(ProjectActionsResponse(source: .t3JSON, actions: [refreshedUntrusted]))
+        extras.requestRun(untrusted)
+        await extras.confirmTrustAndRun()
+        XCTAssertEqual(extras.actionsProblem, "Trust hash expired.")
+        XCTAssertEqual(extras.actionsResponse?.actions.first?.trustHash, "hash-2")
+        await terminal.setRunError(nil)
+
+        // Double-clicking Run on a trusted action sends only one request.
+        await terminal.setHoldRun(true)
+        await terminal.setRunResponse(ProjectActionRunResponse(action: running, running: running.running, line: "Started"))
+        let firstRun = extras.triggerRun(running)
+        let secondRun = extras.triggerRun(running)
+        XCTAssertNotNil(firstRun)
+        XCTAssertNil(secondRun)
+        for _ in 0..<50 {
+            if await terminal.recordedRuns.count == 3 { break }
+            await Task.yield()
+        }
+        await terminal.releaseRun()
+        await firstRun?.value
+        let runsAfterDoubleClick = await terminal.recordedRuns
+        XCTAssertEqual(runsAfterDoubleClick.count, 3)
+
+        // Force stop and notice stay tied to running.id; restarting as a new PID resets both.
+        await terminal.setActions(ProjectActionsResponse(source: .t3JSON, actions: [running]))
+        await extras.loadActions()
+        await project.setStopAnswers([
+            StoppedProgram(hasEnded: false, line: "Still running"),
+            StoppedProgram(hasEnded: true, line: "Stopped"),
+        ])
+        await project.setHoldStop(true)
+        let firstStop = extras.triggerStop(running, force: false)
+        let secondStop = extras.triggerStop(running, force: false)
+        XCTAssertNotNil(firstStop)
+        XCTAssertNil(secondStop)
+        for _ in 0..<50 {
+            if await project.stopCallCount == 1 { break }
+            await Task.yield()
+        }
+        await project.releaseStop()
+        await firstStop?.value
+        let stopCallsAfterDoubleClick = await project.stopCallCount
+        XCTAssertEqual(stopCallsAfterDoubleClick, 1)
+        XCTAssertTrue(extras.forceStopActionIDs.contains("dev"))
+        XCTAssertEqual(extras.actionNotices["dev"], "Still running")
+
+        await terminal.setActions(ProjectActionsResponse(source: .t3JSON, actions: [restarted]))
+        await extras.loadActions()
+        XCTAssertFalse(extras.forceStopActionIDs.contains("dev"))
+        XCTAssertNil(extras.actionNotices["dev"])
+
+        await terminal.setActions(ProjectActionsResponse(source: .t3JSON, actions: [untrusted]))
+        await extras.stopAction(restarted, force: false)
+        XCTAssertFalse(extras.forceStopActionIDs.contains("dev"))
+        XCTAssertEqual(extras.actionNotices["dev"], "Stopped")
+        XCTAssertEqual(programRefreshCount, 3)
+
+        await terminal.setActions(ProjectActionsResponse(source: .t3JSON, actions: [restarted]))
+        await extras.loadActions()
+        XCTAssertNil(extras.actionNotices["dev"])
+
+        // Clear caches captures pending space synchronously so sheet dismissal cannot drop the clear.
+        extras.requestClearCaches()
+        XCTAssertEqual(extras.pendingClearSpace?.copyCount, 2)
+        let clearsBeforeConfirm = await terminal.recordedClears
+        XCTAssertTrue(clearsBeforeConfirm.isEmpty)
+
+        let confirmClearTask = extras.triggerClearCaches()
+        extras.cancelClearCaches()
+        await confirmClearTask?.value
+        let clearsAfterConfirm = await terminal.recordedClears
+        XCTAssertEqual(clearsAfterConfirm.count, 1)
+        XCTAssertEqual(clearsAfterConfirm[0].confirm, true)
+        XCTAssertEqual(clearsAfterConfirm[0].folders, ["copy-1/node_modules"])
+    }
 }
 
 private actor AsyncGate {
@@ -3844,6 +4306,133 @@ private actor FakeToolsHelper: ToolsHelper {
         if let resetCareError { throw resetCareError }
         return resetCareWork
     }
+}
+
+private actor FakeProjectTerminalHelper: TerminalHelper {
+    private var actionsResponse = ProjectActionsResponse(source: .suggested, actions: [])
+    private var actionsError: Error?
+    private var spaceResponse = ProjectSpace()
+    private var spaceError: Error?
+    private var addError: Error?
+    private var runError: Error?
+    private var runResponse = ProjectActionRunResponse()
+    private var holdSpace = false
+    private var spaceWaiter: CheckedContinuation<Void, Never>?
+    private var holdRun = false
+    private var runWaiter: CheckedContinuation<Void, Never>?
+    private(set) var spaceFetchCount = 0
+    private(set) var recordedRuns: [ProjectActionRunRequest] = []
+    private(set) var recordedClears: [ProjectSpaceClearRequest] = []
+
+    func setActions(_ response: ProjectActionsResponse) { actionsResponse = response }
+    func setActionsError(_ error: Error?) { actionsError = error }
+    func setSpace(_ response: ProjectSpace) { spaceResponse = response }
+    func setSpaceError(_ error: Error?) { spaceError = error }
+    func setAddError(_ error: Error?) { addError = error }
+    func setRunError(_ error: Error?) { runError = error }
+    func setRunResponse(_ response: ProjectActionRunResponse) { runResponse = response }
+    func setHoldSpace(_ hold: Bool) { holdSpace = hold }
+    func setHoldRun(_ hold: Bool) { holdRun = hold }
+
+    func releaseSpace() {
+        holdSpace = false
+        spaceWaiter?.resume()
+        spaceWaiter = nil
+    }
+
+    func releaseRun() {
+        holdRun = false
+        runWaiter?.resume()
+        runWaiter = nil
+    }
+
+    func fetchTerminals(sessionID: String) async throws -> [TerminalTab] { [] }
+    func createTerminal(_ request: TerminalCreateRequest) async throws -> TerminalTab { TerminalTab(id: "t1") }
+    func fetchTerminalLog(id: String, tailBytes: Int) async throws -> TerminalLogResponse { TerminalLogResponse() }
+    func makeTerminalExcerpt(id: String, request: TerminalExcerptRequest) async throws -> String { "" }
+    func closeTerminal(id: String, keepLog: Bool) async throws {}
+    func fetchProjectEnvDefaults(path: String) async throws -> ProjectEnvDefaults { ProjectEnvDefaults() }
+    func fetchSessionSetup(sessionID: String) async throws -> SetupStatus { SetupStatus() }
+    func retrySessionSetup(sessionID: String, trustHashes: [String]?) async throws -> SetupStatus { SetupStatus() }
+
+    func fetchProjectActions(path: String) async throws -> ProjectActionsResponse {
+        if let actionsError { throw actionsError }
+        return actionsResponse
+    }
+
+    func addProjectAction(_ request: ProjectActionCreateRequest) async throws -> ProjectAction {
+        if let addError { throw addError }
+        return ProjectAction(id: request.name.lowercased(), name: request.name, command: request.command, trusted: false)
+    }
+
+    func runProjectAction(id: String, _ request: ProjectActionRunRequest) async throws -> ProjectActionRunResponse {
+        recordedRuns.append(request)
+        if holdRun {
+            await withCheckedContinuation { continuation in
+                runWaiter = continuation
+            }
+        }
+        if let runError { throw runError }
+        return runResponse
+    }
+
+    func fetchProjectSpace(path: String) async throws -> ProjectSpace {
+        spaceFetchCount += 1
+        if holdSpace {
+            await withCheckedContinuation { continuation in
+                spaceWaiter = continuation
+            }
+        }
+        if let spaceError { throw spaceError }
+        return spaceResponse
+    }
+
+    func clearProjectSpace(_ request: ProjectSpaceClearRequest) async throws -> ProjectSpaceClearResponse {
+        recordedClears.append(request)
+        return ProjectSpaceClearResponse(freedBytes: 1_500_000_000, cleared: request.folders, skipped: [], line: "Cleared 1.5 GB")
+    }
+}
+
+private actor FakeProjectStopHelper: ProjectHelper {
+    private var stopAnswers: [StoppedProgram] = []
+    private var holdStop = false
+    private var stopWaiter: CheckedContinuation<Void, Never>?
+    private(set) var stopCallCount = 0
+
+    func setStopAnswers(_ answers: [StoppedProgram]) {
+        stopAnswers = answers
+    }
+
+    func setHoldStop(_ hold: Bool) { holdStop = hold }
+
+    func releaseStop() {
+        holdStop = false
+        stopWaiter?.resume()
+        stopWaiter = nil
+    }
+
+    func fetchProjects() async throws -> [ProjectRow] { [] }
+    func fetchProject(path: String) async throws -> ProjectPicture { ProjectPicture(path: path) }
+    func changeProject(_ change: ProjectChange, path: String) async throws -> ProjectPicture { ProjectPicture(path: path) }
+    func fetchPiece(_ id: String, project path: String) async throws -> WorkPiece { fatalError("unused") }
+    func setChecksByItself(_ isOn: Bool, project path: String) async throws {}
+    func initProjectGit(path: String) async throws -> ProjectPicture { ProjectPicture(path: path) }
+    func fetchRunning() async throws -> [ProjectProgram] { [] }
+    func stopProgram(pid: Int, startedAt: String, force: Bool) async throws -> StoppedProgram {
+        stopCallCount += 1
+        if holdStop {
+            await withCheckedContinuation { continuation in
+                stopWaiter = continuation
+            }
+        }
+        return stopAnswers.isEmpty ? StoppedProgram(hasEnded: true, line: "Stopped") : stopAnswers.removeFirst()
+    }
+    func fetchCheckpoints(path: String) async throws -> [ProjectCheckpoint] { [] }
+    func saveCheckpoint(label: String?, path: String) async throws -> ProjectCheckpoint { fatalError("unused") }
+    func previewCheckpoint(id: String, files: [String]?, path: String) async throws -> ProjectCheckpointPreview { ProjectCheckpointPreview() }
+    func restoreCheckpoint(id: String, files: [String]?, isUndo: Bool, path: String) async throws -> ProjectCheckpointRestore { ProjectCheckpointRestore() }
+    func carryOut(_ step: Work.Action, sessionID: String, shown work: Work?, message: String?) async throws -> Work? { nil }
+    func cleanUpSession(id: String) async throws -> Work? { nil }
 }
 
 private actor FakeModelsHelper: ModelsHelper {

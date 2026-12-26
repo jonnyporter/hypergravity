@@ -45,12 +45,47 @@ struct PairedPhone: Decodable, Equatable, Identifiable, Sendable {
     let route: String?
     /// Whether this phone has push notifications registered.
     let hasPush: Bool
+    /// Access level reported by the helper (`look`, `answer`, or `all`). Nil on older helpers.
+    let rights: String?
+    /// Whether this phone may open terminals on this Mac. Defaults to false when omitted.
+    let allowTerminal: Bool
+    /// True only when the helper explicitly included a boolean `allow_terminal` field.
+    let supportsTerminal: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, name, model, app, connected, route
+        case id, name, model, app, connected, route, rights
         case pairedAt = "paired_at"
         case lastSeen = "last_seen"
         case hasPush = "has_push"
+        case allowTerminal = "allow_terminal"
+    }
+
+    init(
+        id: String,
+        name: String,
+        model: String = "",
+        app: String = "",
+        pairedAt: String = "",
+        lastSeen: String = "",
+        connected: Bool = false,
+        route: String? = nil,
+        hasPush: Bool = false,
+        rights: String? = nil,
+        allowTerminal: Bool = false,
+        supportsTerminal: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.model = model
+        self.app = app
+        self.pairedAt = pairedAt
+        self.lastSeen = lastSeen
+        self.connected = connected
+        self.route = route
+        self.hasPush = hasPush
+        self.rights = rights
+        self.allowTerminal = allowTerminal
+        self.supportsTerminal = supportsTerminal
     }
 
     init(from decoder: Decoder) throws {
@@ -64,6 +99,37 @@ struct PairedPhone: Decodable, Equatable, Identifiable, Sendable {
         connected = try c.decode(Bool.self, forKey: .connected)
         route = try c.decodeIfPresent(String.self, forKey: .route)
         hasPush = c.kindly(.hasPush) ?? false
+        rights = c.kindly(.rights)
+        let rawAllowTerminal: Bool? = c.kindly(.allowTerminal)
+        supportsTerminal = rawAllowTerminal != nil
+        allowTerminal = rawAllowTerminal ?? false
+    }
+
+    var hasFullRights: Bool {
+        rights == "all"
+    }
+
+    /// Always allows turning off an already-enabled toggle; enabling requires helper support and full rights.
+    var canToggleTerminal: Bool {
+        supportsTerminal && (allowTerminal || hasFullRights)
+    }
+
+    var terminalNote: String {
+        if !supportsTerminal {
+            return Copy.Terminal.updateMac
+        }
+        if !allowTerminal && !hasFullRights {
+            return Copy.Terminal.phoneNeedsFullAccess
+        }
+        return Copy.Terminal.allowPhoneNote
+    }
+
+    var statusNote: String {
+        if connected {
+            return place
+        }
+        let shortTime = lastSeen.isEmpty ? "" : TimestampFormatter.short(lastSeen)
+        return shortTime.isEmpty ? Copy.Terminal.notConnected : Copy.Terminal.lastSeen(shortTime)
     }
 
     var place: String {

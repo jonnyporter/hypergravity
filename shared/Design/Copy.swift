@@ -4032,6 +4032,16 @@ enum Copy {
         static let openTermNote = "Open terminal"
         // words: draft
         static let sessionMenu = "Session actions"
+        // words: draft
+        static let phoneNeedsFullAccess = "Requires full access on this phone."
+        // words: draft
+        static let phoneNotPaired = "That phone isn’t paired anymore."
+        // words: draft
+        static let couldNotTurnOff = "Couldn’t turn off terminal access for this phone."
+        // words: draft
+        static let notConnected = "Not connected"
+        // words: draft
+        static func lastSeen(_ time: String) -> String { "Last seen \(time)" }
     }
 
     enum Actions {
@@ -4087,6 +4097,35 @@ enum Copy {
         static let previewURLLabel = "Preview URL"
         // words: draft
         static func exited(code: Int) -> String { "Action exited with code \(code)." }
+
+        // words: draft
+        static let nameField = "Name"
+        // words: draft
+        static let commandField = "Command"
+        // words: draft
+        static let previewURLField = "Preview URL"
+        // words: draft
+        static let previewURLPlaceholder = "http://localhost:5173"
+        // words: draft
+        static let runOnCreate = "Run on new copy"
+        // words: draft
+        static let runAsync = "Run in background"
+        // words: draft
+        static let stopOnSettle = "Stop when merged"
+        // words: draft
+        static let runOnSettle = "Run when merged"
+        // words: draft
+        static let nameRequired = "Enter a name for this action."
+        // words: draft
+        static let commandRequired = "Enter a command to run."
+        // words: draft
+        static let invalidPreviewURL = "Preview URL must start with http:// or https://."
+        // words: draft
+        static let notConnected = "Hypergravity isn’t connected right now."
+        // words: draft
+        static let badT3JSON = "t3.json couldn’t be read. Fix it before adding an action."
+        // words: draft
+        static let cancel = "Cancel"
     }
 
     enum Setup {
@@ -4133,6 +4172,8 @@ enum Copy {
         static let measuring = "Measuring copies"
         // words: draft
         static let clearing = "Clearing caches"
+        // words: draft
+        static let reinstallNote = "Packages must be reinstalled when a copy is reopened."
     }
 
     // MARK: - Places, device rights, and guest links

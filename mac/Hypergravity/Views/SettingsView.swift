@@ -1371,8 +1371,10 @@ private struct ConnectionPage: View {
     var body: some View {
         PageScroll {
             helper
-            if let settings = app.settings {
+            if !app.isOldHelper {
                 MacLabel("Phones").padding(.top, 24).padding(.bottom, 6)
+            }
+            if let settings = app.settings {
                 SwitchRow(
                     title: "Reach this Mac from anywhere",
                     note: "Uses an end-to-end encrypted relay that only forwards sealed messages and can’t read them. When off, phones connect only on the same network.",
@@ -1388,9 +1390,20 @@ private struct ConnectionPage: View {
                     .padding(.vertical, 16)
             }
             PhonesRow()
+            if let problem = app.phoneTerminalProblem {
+                ProblemLine(text: problem) { app.dismissPhoneTerminalProblem() }.padding(.top, 12)
+            }
             if let problem = app.problem { ProblemLine(text: problem) { app.problem = nil }.padding(.top, 16) }
         }
-        .onAppear { app.refresh(all: true) }
+        .onAppear {
+            app.refresh(all: true)
+            Task { await app.lookForPhones() }
+        }
+        .onChange(of: app.isConnected) { wasConnected, nowConnected in
+            if !wasConnected && nowConnected {
+                Task { await app.lookForPhones() }
+            }
+        }
     }
 
     @ViewBuilder
@@ -1422,11 +1435,49 @@ private struct PhonesRow: View {
 
     var body: some View {
         let phone = app.phones.first(where: \.connected)
-        HStack(spacing: 12) {
-            MacRowText(title: phone == nil ? "No phone connected" : "Phone connected", note: phone?.place)
-            Button("Pair a phone") { Desk.shared.openPairing() }.buttonStyle(.macPill(isFilled: false, height: 28))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                MacRowText(title: phone == nil ? "No phone connected" : "Phone connected", note: phone?.place)
+                Button("Pair a phone") { Desk.shared.openPairing() }.buttonStyle(.macPill(isFilled: false, height: 28))
+            }
+            .frame(minHeight: 50)
+            .overlay(alignment: .top) { Rule() }
+
+            ForEach(app.phones) { paired in
+                PairedPhoneRow(phone: paired)
+            }
+            if !app.phones.isEmpty {
+                Rule()
+            }
         }
-        .frame(minHeight: 50)
+    }
+}
+
+private struct PairedPhoneRow: View {
+    @Environment(AppModel.self) private var app
+
+    let phone: PairedPhone
+
+    var body: some View {
+        let isBusy = app.updatingPhoneTerminalIDs.contains(phone.id)
+        VStack(alignment: .leading, spacing: 8) {
+            MacRowText(title: phone.name, note: phone.statusNote, isStrong: true, noteLines: nil)
+            Toggle(
+                isOn: Binding(
+                    get: { phone.allowTerminal },
+                    set: { next in
+                        Task { await app.setPhoneTerminal(id: phone.id, allowed: next) }
+                    }
+                )
+            ) {
+                MacRowText(title: Copy.Terminal.allowPhone, note: phone.terminalNote, noteLines: nil)
+            }
+            .toggleStyle(MacSwitchStyle())
+            .disabled(app.isOldHelper || !phone.canToggleTerminal || isBusy)
+            .accessibilityLabel("\(Copy.Terminal.allowPhone), \(phone.name)")
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .top) { Rule() }
     }
 }
