@@ -2279,3 +2279,11 @@ ARCHIVE_ENTRY_BINARY: Sentence = "This item isn’t text and can’t be previewe
 # The requested sheet does not exist in this table.
 # words: draft
 TABLE_BAD_SHEET: Sentence = "This sheet wasn’t found."
+
+# Sparse checkout patterns require Git 2.35 or newer.
+# words: draft
+SPARSE_NEEDS_NEWER_GIT: Part = "Sparse patterns need Git 2.35 or newer"
+
+# Strict running-program check could not reach the engine.
+# words: draft
+ENGINE_UNAVAILABLE: Sentence = "Can’t check running programs right now. Try again shortly."
