@@ -188,7 +188,9 @@ def _serve(
             # Whoever calls is known by their address, so nobody may claim another one.
             proxy_headers=False,
             timeout_graceful_shutdown=3,
-            access_log=not args.app_owned,
+            # Both HTTP access logs and WebSocket info logs include the whole address.
+            access_log=False,
+            log_level="warning",
         )
     )
 

@@ -430,7 +430,7 @@ def create_app(
                     except ProcessLookupError:
                         pass
 
-    app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan, openapi_url=None)
 
     app.state.devices, app.state.before = devices, before
 
