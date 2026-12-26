@@ -6,7 +6,7 @@
 #
 #   build.sh [llama] [mlx]   both, if none is named
 #
-# The first needs git, cmake and Xcode, the second uv. The internet is needed the first time: the
+# The first needs git, cmake and Xcode, the second uv and Xcode. The internet is needed the first time: the
 # source of llama.cpp from github.com, checked by its commit, and packages from pypi.org, checked
 # by the sums in mlx-packages.txt.
 set -euo pipefail
@@ -76,6 +76,14 @@ build_mlx() {
     --python-platform aarch64-apple-darwin --target "$all" -r mlx-packages.txt
   say "Of these only what our program uses"
   "$python" -I -B pick-mlx.py pick "$all" "$WORKER" "$all/picked"
+  # Our own small library for the Neural Engine. Without it the program does everything on the graphics chip.
+  if [[ -e "$HERE/neural/neural.m" ]]; then
+    say "The part for the Neural Engine"
+    xcrun clang -O3 -fobjc-arc -fvisibility=hidden -ffile-prefix-map="$HERE=engines" -arch arm64 \
+      -mmacosx-version-min=$MLX_MACOS -dynamiclib -install_name @rpath/libneural.dylib \
+      -framework CoreML -framework CoreVideo -framework Foundation "$HERE/neural/neural.m" -o "$all/picked/libneural.dylib"
+    "$python" -I -B -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$all/picked/libneural.dylib"
+  fi
   "$python" -I -B pick-mlx.py check "$all/picked" "$WORKER"
   rm -rf "$READY/mlx"
   mv "$all/picked" "$READY/mlx"

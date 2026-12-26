@@ -102,14 +102,15 @@ class Child:
         folders: Iterable[Path] = (),
         files: Iterable[Path] = (),
         env: dict[str, str] | None = None,
-        cache_name: str = "",
+        user_folders: str = "",
     ) -> None:
+        """`user_folders` names folders of its own among the user's caches and temporary files."""
         self.program = program
         self.own = private_folder(base)
         self._arguments = arguments
         self._folders, self._files = list(folders), list(files)
         self._env = env or {}
-        self._cache_name = cache_name or program.name
+        self._user_folders = user_folders
         self._process: asyncio.subprocess.Process | None = None
         self._reading_errors: asyncio.Task[None] | None = None
         # The last things it complained about, for finding out why it ended. Never shown.
@@ -128,17 +129,27 @@ class Child:
         return self._process.returncode if self._process else None
 
     async def start(self) -> None:
+        built = sandbox.built_by_macos(self.program, self._user_folders)
         rules = sandbox.profile(
-            self.program, folders=self._folders, files=self._files, own=self.own,
-            cache_name=self._cache_name,
+            self.program, folders=self._folders, files=self._files, own=self.own, built=built
         )
+        if self._user_folders:
+            # macOS makes them itself when they are missing, but in a way that nobody can delete them.
+            for folder in built:
+                with suppress(OSError):
+                    folder.mkdir(mode=0o700, exist_ok=True)
+        # This variable of macOS moves both folders of the user for the program, also for what macOS
+        # itself does there on its behalf.
+        moved = {"DIRHELPER_USER_DIR_SUFFIX": self._user_folders} if self._user_folders else {}
         self._process = await asyncio.create_subprocess_exec(
             sandbox.SANDBOX_EXEC, "-p", rules, str(self.program), *self._arguments(self.own),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=self.own,
-            env={"PATH": "/usr/bin:/bin", "TMPDIR": str(self.own), "LANG": "en_US.UTF-8", **self._env},
+            env={
+                "PATH": "/usr/bin:/bin", "TMPDIR": str(self.own), "LANG": "en_US.UTF-8", **moved, **self._env,
+            },
             # Ctrl-C in a terminal goes to the helper, which then ends this in order.
             start_new_session=True,
             limit=_LINE_LIMIT,
