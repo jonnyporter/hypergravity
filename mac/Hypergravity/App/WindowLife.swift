@@ -36,6 +36,7 @@ private struct WindowLife: ViewModifier {
 
     @State private var window: NSWindow?
     @State private var isVisible = false
+    @State private var isDisplayAwake = true
     @State private var isInFront = NSApplication.shared.isActive
     /// A panel is in use whenever it is open, even while another app is in front.
     let isPanel: Bool
@@ -61,9 +62,28 @@ private struct WindowLife: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
                 if note.object as? NSWindow === window { set(false) }
             }
+            .onReceive(Self.sight) { note in
+                switch note.name {
+                case NSWorkspace.screensDidSleepNotification:
+                    isDisplayAwake = false
+                    set(false)
+                case NSWorkspace.screensDidWakeNotification:
+                    isDisplayAwake = true
+                    set(canBeSeen)
+                default: look()
+                }
+            }
             .onReceive(Self.front) { _ in lookInFront() }
             .onDisappear { set(false) }
     }
+
+    /// Everything after which a window may be seen or not, besides what the window says itself.
+    private static let sight = Publishers.MergeMany([
+        (NotificationCenter.default, NSApplication.didHideNotification),
+        (NotificationCenter.default, NSApplication.didUnhideNotification),
+        (NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidSleepNotification),
+        (NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidWakeNotification),
+    ].map { $0.0.publisher(for: $0.1) })
 
     /// Everything after which another window may be the one in use.
     private static let front = Publishers.MergeMany([
@@ -72,7 +92,12 @@ private struct WindowLife: ViewModifier {
         NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
     ].map { NotificationCenter.default.publisher(for: $0) })
 
-    private func look() { set(window?.occlusionState.contains(.visible) == true) }
+    /// Not covered, not minimized, and on the space that is shown.
+    private var canBeSeen: Bool {
+        !NSApplication.shared.isHidden && window?.occlusionState.contains(.visible) == true
+    }
+
+    private func look() { set(isDisplayAwake && canBeSeen) }
 
     private func lookInFront() {
         var isNow = NSApplication.shared.isActive && window.map { $0.isKeyWindow || $0.isMainWindow } == true

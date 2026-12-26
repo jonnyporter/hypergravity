@@ -175,8 +175,7 @@ enum StepWords {
 
     private static func question(_ tool: ToolCallItem, _ ending: Ending?) -> StepText {
         switch ending {
-        // words: draft for "Asking a question" and "Couldn’t ask a question"
-        case nil: return StepText(words: tool.status == .completed ? "Question answered" : "Asking a question")
+        case nil: return StepText(words: tool.status == .completed ? "Question answered" : "Waiting for your answer")
         case .denied?: return StepText(words: "Question unanswered")
         case let ending? where ending.isNotDone:
             return StepText(words: "Question unanswered", rest: ", \(ending.rawValue)", isBad: tool.status == .error)
@@ -518,6 +517,23 @@ extension EnvironmentValues {
     @Entry var isMacInReach = true
 }
 
+/// Once a second from the start on, or only once while nobody can see it.
+struct TickingSchedule: TimelineSchedule {
+    let start: Date
+    let isPaused: Bool
+
+    func entries(from now: Date, mode: Mode) -> AnyIterator<Date> {
+        // The last full second, so that the first entry is not in the future.
+        let first = start.addingTimeInterval(max(0, now.timeIntervalSince(start).rounded(.down)))
+        var count = 0
+        return AnyIterator {
+            guard count == 0 || !isPaused else { return nil }
+            defer { count += 1 }
+            return first.addingTimeInterval(Double(count))
+        }
+    }
+}
+
 /// Counts up once a second.
 ///
 /// It disappears while the Mac is out of reach: nobody knows then whether the work still runs.
@@ -526,19 +542,19 @@ struct RunningClock: View {
     var color: Color = HG.dim
 
     @Environment(\.isMacInReach) private var isMacInReach
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        if isMacInReach { clock }
-    }
-
-    private var clock: some View {
-        TimelineView(.periodic(from: since, by: 1)) { context in
-            let seconds = context.date.timeIntervalSince(since)
-            Text(DurationFormatter.clock(seconds: seconds))
-                .type(.monoSmall)
-                .foregroundStyle(color)
-                .fixedSize()
-                .accessibilityLabel("for \(DurationFormatter.spoken(seconds: seconds))")
+        if isMacInReach {
+            // In a window that is covered it does not tick.
+            TimelineView(TickingSchedule(start: since, isPaused: scenePhase == .background)) { context in
+                let seconds = context.date.timeIntervalSince(since)
+                Text(DurationFormatter.clock(seconds: seconds))
+                    .type(.monoSmall)
+                    .foregroundStyle(color)
+                    .fixedSize()
+                    .accessibilityLabel("for \(DurationFormatter.spoken(seconds: seconds))")
+            }
         }
     }
 }

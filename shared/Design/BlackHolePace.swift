@@ -1,0 +1,50 @@
+import CoreGraphics
+
+/// How many pictures a second a black hole draws. What it shows is the same at every pace.
+///
+/// The app stays open all day while models and agents need the Mac, so every picture that
+/// nobody needs is left out.
+struct BlackHolePace: Equatable, Sendable {
+    /// 0 is a still picture without a clock.
+    let perSecond: Double
+
+    static let still = BlackHolePace(perSecond: 0)
+    /// It is seen, and nothing happens.
+    static let resting = BlackHolePace(perSecond: 12)
+    static let working = BlackHolePace(perSecond: 30)
+    static let touched = BlackHolePace(perSecond: 60)
+
+    /// Below this many points it is a small copy in a list or beside a title, and never moves.
+    static let smallest: CGFloat = 72
+    /// So many seconds without news it goes on moving, and in so many it comes to a stand.
+    static let restsAfter = 120.0, stopsIn = 5.0
+    /// Without a finger it swings back and loses its speed, for so many seconds.
+    static let settlesIn = 2.5
+
+    var interval: Double { perSecond > 0 ? 1 / perSecond : 1 }
+
+    /// Everything that counts for the pace.
+    struct Situation {
+        var size: CGFloat = 250
+        /// In a window that nothing covers, on a display that is awake.
+        var isSeen = true
+        var isInFront = true
+        /// A model loads, or an agent does something.
+        var isWorking = false
+        /// A finger or the pointer plays with it, or did a moment ago.
+        var isTouched = false
+        /// Nothing has happened for a while.
+        var isAsleep = false
+        var reducesMotion = false
+        var savesPower = false
+        var isHot = false
+    }
+
+    static func fitting(_ now: Situation) -> BlackHolePace {
+        guard now.isSeen, !now.reducesMotion, now.size >= smallest else { return .still }
+        if now.isTouched { return now.isHot || now.savesPower ? .working : .touched }
+        if now.savesPower { return .still }
+        if now.isWorking { return now.isInFront && !now.isHot ? .working : .resting }
+        return now.isAsleep ? .still : .resting
+    }
+}

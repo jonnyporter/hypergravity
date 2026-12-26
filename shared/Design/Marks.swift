@@ -10,31 +10,12 @@ struct OrbitRing: View {
     /// Seconds for one turn: 3 for a mark, 14 for the large ring of the first screens.
     var period: Double = 3
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-
-    private static let stillAngle = 45.0
-
     var body: some View {
-        let dotColor = HG.dot
         ZStack {
             Circle().strokeBorder(color, lineWidth: lineWidth)
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || scenePhase != .active)) { context in
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: dotSize, height: dotSize)
-                    .offset(y: -(size - lineWidth) / 2)
-                    .frame(width: size, height: size)
-                    .rotationEffect(.degrees(angle(at: context.date)))
-            }
+            Turning(part: .dot(dotSize), size: size, lineWidth: lineWidth, color: HG.dot, period: period, stillAngle: 45)
         }
         .frame(width: size, height: size)
-    }
-
-    private func angle(at date: Date) -> Double {
-        guard !reduceMotion else { return Self.stillAngle }
-        let turn = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
-        return turn * 360
     }
 }
 
@@ -135,26 +116,12 @@ struct TurningArc: View {
     let size: CGFloat
     let lineWidth: CGFloat
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-
     var body: some View {
         ZStack {
             Circle().strokeBorder(HG.dim.opacity(0.4), lineWidth: lineWidth)
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || scenePhase != .active)) { context in
-                Circle()
-                    .trim(from: 0, to: 0.25)
-                    .stroke(HG.ink, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                    .padding(lineWidth / 2)
-                    .rotationEffect(.degrees(angle(at: context.date)))
-            }
+            Turning(part: .arc, size: size, lineWidth: lineWidth, color: HG.ink, period: 1.6)
         }
         .frame(width: size, height: size)
-    }
-
-    private func angle(at date: Date) -> Double {
-        guard !reduceMotion else { return -90 }
-        return date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6 * 360 - 90
     }
 }
 

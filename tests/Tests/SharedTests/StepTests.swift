@@ -215,7 +215,7 @@ struct StepWordsTests {
         ("helper", #"{"task":"Look for it"}"#, "Using another agent for Look for it", "Used another agent for Look for it", "Didn’t use another agent for Look for it, denied", "Couldn’t use another agent for Look for it"),
         ("helper", "{}", "Using another agent", "Used another agent", "Didn’t use another agent, denied", "Couldn’t use another agent"),
         ("mcp_tool", #"{"tool":"linear"}"#, "Using linear", "Used linear", "Didn’t use linear, denied", "Couldn’t use linear"),
-        ("ask_user", "{}", "Asking a question", "Question answered", "Question unanswered", "Couldn’t ask a question"),
+        ("ask_user", "{}", "Waiting for your answer", "Question answered", "Question unanswered", "Couldn’t ask a question"),
     ])
     func everyKindOfStepSaysWhatHappened(name: String, arguments: String, now: String, past: String, denied: String, failed: String) {
         func words(_ status: ToolCallStatus) -> String { StepWords.describe(makeTool(name: name, argumentsJSON: arguments, status: status)).plain }

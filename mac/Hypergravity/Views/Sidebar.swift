@@ -275,10 +275,12 @@ struct SessionTime: View {
     let session: SessionSummary
     var color = HG.dim
 
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
         Group {
             if let start = session.runsSince {
-                TimelineView(.periodic(from: start, by: 1)) { context in
+                TimelineView(TickingSchedule(start: start, isPaused: scenePhase == .background)) { context in
                     Text(DurationFormatter.clock(since: start, now: context.date))
                 }
             } else {

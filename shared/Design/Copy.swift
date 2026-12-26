@@ -674,7 +674,6 @@ enum Copy {
         static let code = "Sign-in code"
         /// Where: under the name of the agent, above "Cancel". When: someone is signing in on the
         /// other device, which shows the page or the code. Longest: 90.
-        // words: draft
         static func elsewhere(from device: AgentInfo.Device) -> String {
             "Signing in on your \(device == .mac ? "iPhone" : "Mac"). Finish there, or cancel and start here."
         }

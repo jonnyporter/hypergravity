@@ -38,6 +38,14 @@ enum BlackHoleState: Equatable, Sendable {
         }
     }
 
+    /// A model loads, or an agent does something.
+    fileprivate var isWorking: Bool {
+        switch self {
+        case .idle, .opening, .waiting: return false
+        case .loading, .thinking, .streaming, .running: return true
+        }
+    }
+
     fileprivate var brightness: Double {
         switch self {
         case .idle, .waiting: return 0.96
@@ -73,25 +81,36 @@ enum BlackHoleTouch: Equatable, Sendable {
 /// What happens on the screen around a black hole: a finger that moves anywhere on it, and the
 /// page being pulled down for news. The holes on that screen follow.
 ///
-/// Not observable on purpose. A hole asks once per frame, and nothing else has to be drawn.
+/// Only its beginning and its end can be observed. In between a hole asks once per picture, and
+/// nothing else has to be drawn.
 @MainActor
+@Observable
 final class ScreenPull {
     /// How far the finger has gone since it came down.
-    fileprivate(set) var drag: CGSize?
+    @ObservationIgnored fileprivate(set) var drag: CGSize?
     /// How fast it goes, in points per second.
-    fileprivate(set) var pace = 0.0
-    fileprivate(set) var rippleStart: Date?
-    fileprivate var refreshes = 0
+    @ObservationIgnored fileprivate(set) var pace = 0.0
+    @ObservationIgnored fileprivate(set) var rippleStart: Date?
+    @ObservationIgnored fileprivate var refreshes = 0
+    /// A finger is down, or the news are on their way.
+    private(set) var isBusy = false
 
     func move(to translation: CGSize?, pace: Double = 0) {
         drag = translation
         self.pace = translation == nil ? 0 : pace
+        look()
+    }
+
+    private func look() {
+        let isNow = drag != nil || refreshes > 0
+        if isNow != isBusy { isBusy = isNow }
     }
 
     /// The disk turns faster until the news is there, and a ripple goes through it first.
     func whileRefreshing(_ work: @escaping @MainActor () async -> Void) async {
         refreshes += 1
         rippleStart = Date()
+        look()
         let start = ContinuousClock.now
         // In a task of its own: SwiftUI cancels the one it pulls with as soon as the page
         // changes, and the answer would be lost.
@@ -99,6 +118,7 @@ final class ScreenPull {
         // An answer that comes at once would look as if nothing had happened.
         try? await Task.sleep(until: start + .milliseconds(450), clock: .continuous)
         refreshes -= 1
+        look()
     }
 
     fileprivate var push: Double {
@@ -108,9 +128,8 @@ final class ScreenPull {
 
 extension EnvironmentValues {
     @Entry var screenPull: ScreenPull?
-    /// Off in a window that is not the one in use. The holes there draw fewer pictures a second,
-    /// so that the graphics chip is free for the model. Where nobody can see them they stand
-    /// still, which the scene's phase tells.
+    /// Off in a window that is not the one in use. Where nobody can see a window at all, the
+    /// scene's phase tells it.
     @Entry var isInFront = true
 }
 
@@ -149,25 +168,21 @@ private struct BlackHoleQuality {
     let maxSteps: Double
     let stepScale: Double
     let octaves: Double
-    let frameInterval: Double
 
-    init(size: CGFloat, state: BlackHoleState, isHot: Bool) {
+    init(size: CGFloat, isHot: Bool) {
         switch size {
         case ..<72:
             maxSteps = isHot ? 30 : 44
             stepScale = isHot ? 0.24 : 0.18
             octaves = isHot ? 1 : 2
-            frameInterval = state == .idle ? 1.0 / 20.0 : 1.0 / 30.0
         case ..<180:
             maxSteps = isHot ? 44 : 72
             stepScale = isHot ? 0.19 : 0.135
             octaves = isHot ? 2 : 3
-            frameInterval = isHot ? 1.0 / 30.0 : 1.0 / 60.0
         default:
             maxSteps = isHot ? 60 : 110
             stepScale = isHot ? 0.16 : 0.10
             octaves = isHot ? 2 : 4
-            frameInterval = isHot ? 1.0 / 30.0 : 1.0 / 60.0
         }
     }
 }
@@ -221,11 +236,12 @@ private final class BlackHoleDynamics {
         orbitTarget: SIMD2<Double>,
         isDragging: Bool,
         push targetPush: Double,
+        isStopping: Bool,
         shockStart: Date?,
         framing: BlackHoleFraming
     ) -> Frame {
         // Clamped so that returning from a pause resumes smoothly instead of leaping ahead.
-        let dt = min(max(lastDate.map { date.timeIntervalSince($0) } ?? 0, 0), 0.1)
+        let dt = min(max(lastDate.map { date.timeIntervalSince($0) } ?? 0, 0), 0.2)
 
         if lastDate == nil, speed == nil {
             speed = state.speed
@@ -234,7 +250,8 @@ private final class BlackHoleDynamics {
         }
         lastDate = date
         let ease = 1 - exp(-3.2 * dt)
-        let current = (speed ?? state.speed) + (state.speed - (speed ?? state.speed)) * ease
+        var current = speed ?? state.speed
+        current += ((isStopping ? 0 : state.speed) - current) * (isStopping ? 1 - exp(-1.1 * dt) : ease)
         speed = current
         brightness += (state.brightness - brightness) * ease
         kelvin += (targetKelvin - kelvin) * (1 - exp(-9 * dt))
@@ -308,32 +325,40 @@ struct BlackHoleView: View {
     @Environment(\.screenPull) private var pull
     @Environment(\.isInFront) private var isInFront
 
+    private enum Rest { case awake, stopping, asleep }
+
+    /// After each of these it moves for a while before it comes to rest.
+    private struct Stir: Equatable {
+        let state: BlackHoleState
+        let isTouched, isPointed, isSeen, isInFront: Bool
+    }
+
     @State private var dynamics = BlackHoleDynamics()
     @State private var isVisible = false
     @State private var shockStart: Date?
     @State private var tapCount = 0
     @State private var drag: CGSize?
     @State private var thermalState = ProcessInfo.processInfo.thermalState
+    @State private var savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// A finger was here a moment ago.
+    @State private var isLively = false
+    @State private var isPointed = false
+    @State private var rest = Rest.awake
 
     private var isHot: Bool {
         thermalState == .serious || thermalState == .critical
     }
 
-    private var isPaused: Bool {
-        scenePhase != .active || reduceMotion || !isVisible || isCovered
-    }
+    private var isSeen: Bool { scenePhase == .active && isVisible && !isCovered }
 
-    /// 60 Hz while it is touched, 30 Hz under Low Power Mode or when the device is hot, 15 Hz in
-    /// a window nobody works in.
-    private func frameInterval(for quality: BlackHoleQuality) -> Double {
-        if !isInFront { return 1.0 / 15.0 }
-        if ProcessInfo.processInfo.isLowPowerModeEnabled || isHot {
-            return max(quality.frameInterval, 1.0 / 30.0)
-        }
-        if drag != nil || shockStart != nil {
-            return 1.0 / 60.0
-        }
-        return quality.frameInterval
+    private var isTouched: Bool { drag != nil || shockStart != nil || pull?.isBusy == true }
+
+    private var pace: BlackHolePace {
+        .fitting(.init(
+            size: size, isSeen: isSeen, isInFront: isInFront, isWorking: state.isWorking,
+            isTouched: isTouched || isLively, isAsleep: rest == .asleep,
+            reducesMotion: reduceMotion, savesPower: savesPower, isHot: isHot
+        ))
     }
 
     /// Azimuth and elevation offsets, saturating so the camera never flips over the pole.
@@ -343,15 +368,21 @@ struct BlackHoleView: View {
     }
 
     var body: some View {
-        let quality = BlackHoleQuality(size: size, state: state, isHot: isHot)
+        let quality = BlackHoleQuality(size: size, isHot: isHot)
         let kelvin = HG.holeKelvin
-        TimelineView(.animation(minimumInterval: frameInterval(for: quality), paused: isPaused)) { timeline in
-            Rectangle()
-                .fill(.black)
-                .colorEffect(shader(for: frame(at: timeline.date, kelvin: kelvin), quality: quality))
+        let tempo = pace
+        Group {
+            if size < BlackHolePace.smallest {
+                // One picture, always the same.
+                picture(dynamics.still(state: .idle, kelvin: kelvin, orbit: .zero, framing: framing), quality)
+            } else {
+                TimelineView(.animation(minimumInterval: tempo.interval, paused: tempo == .still)) { timeline in
+                    picture(frame(at: timeline.date, kelvin: kelvin), quality)
+                }
+            }
         }
         .frame(width: size, height: size)
-        .clipShape(framing == .ring ? AnyShape(Circle()) : AnyShape(Rectangle()))
+        .modifier(HoleEdge(isRound: framing == .ring))
         .overlay {
             if touch != .none {
                 BlackHoleTouchArea(
@@ -372,6 +403,30 @@ struct BlackHoleView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification).receive(on: RunLoop.main)) { _ in
             thermalState = ProcessInfo.processInfo.thermalState
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+            savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        #if os(macOS)
+        .onHover { isPointed = $0 }
+        #endif
+        .task(id: isTouched) {
+            if isTouched {
+                isLively = true
+            } else if isLively {
+                try? await Task.sleep(for: .seconds(BlackHolePace.settlesIn))
+                if !Task.isCancelled { isLively = false }
+            }
+        }
+        .task(id: Stir(state: state, isTouched: isTouched, isPointed: isPointed, isSeen: isSeen, isInFront: isInFront)) {
+            if rest != .awake { rest = .awake }
+            guard isSeen, !isTouched, !state.isWorking, size >= BlackHolePace.smallest else { return }
+            do {
+                try await Task.sleep(for: .seconds(BlackHolePace.restsAfter))
+                rest = .stopping
+                try await Task.sleep(for: .seconds(BlackHolePace.stopsIn))
+                rest = .asleep
+            } catch {}
         }
         .task(id: shockStart) {
             guard shockStart != nil else { return }
@@ -402,9 +457,16 @@ struct BlackHoleView: View {
             orbitTarget: orbitTarget(drag),
             isDragging: drag != nil,
             push: pull?.push ?? 0,
+            isStopping: rest != .awake,
             shockStart: shockStart ?? pull?.rippleStart,
             framing: framing
         )
+    }
+
+    private func picture(_ frame: BlackHoleDynamics.Frame, _ quality: BlackHoleQuality) -> some View {
+        Rectangle()
+            .fill(.black)
+            .colorEffect(shader(for: frame, quality: quality))
     }
 
     private func shader(for frame: BlackHoleDynamics.Frame, quality: BlackHoleQuality) -> Shader {
@@ -415,6 +477,15 @@ struct BlackHoleView: View {
             .vector(frame.effects),
             .float4(quality.maxSteps, quality.stepScale, quality.octaves, displayScale)
         )
+    }
+}
+
+/// A free standing hole ends by itself, and cutting it would cost something with every picture.
+private struct HoleEdge: ViewModifier {
+    let isRound: Bool
+
+    func body(content: Content) -> some View {
+        if isRound { content.clipShape(Circle()) } else { content }
     }
 }
 
