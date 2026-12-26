@@ -15,7 +15,12 @@ def test_delayed_notice_without_an_open_session(
 ) -> None:
     monkeypatch.setattr(main, "UNDO_DELETE_SECONDS", 0.05)
 
-    async def kept(*args: object) -> tuple[str, str]:
+    async def kept(
+        session: main.SessionSummary, agent: main.AgentRunner, *, project_root: str | None,
+        projects: main.Projects, repos: list[main.RepoRecord] | None,
+    ) -> tuple[str, str]:
+        assert session.id == sid
+        assert projects is client.app.state.projects
         return "Kept the copy", "See the folder"
 
     monkeypatch.setattr(main, "_remove_session_files", kept)
