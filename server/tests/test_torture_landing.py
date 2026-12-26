@@ -598,7 +598,12 @@ class Story:
         files = shown(piece.files)
         named: set[str] = set()
         for lost in detail["lost"]:
-            text = "\n".join(lost["lines"]) if lost["lines"] else files[lost["path"]].data.decode("latin-1") if lost["path"] in files else ""
+            if lost["lines"]:
+                text = "\n".join(lost["lines"])
+            elif lost.get("kind") not in ("mode", "rename") and lost["path"] in files:
+                text = files[lost["path"]].data.decode("latin-1")
+            else:
+                text = ""
             if not lost["is_back"]:
                 named |= set(_MARK.findall(text)) & piece.marks
         said = [(lost["path"], lost["lines"], (lost.get("lost_in") or {}).get("title")) for lost in detail["lost"]]

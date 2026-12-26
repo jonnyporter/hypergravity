@@ -16,6 +16,11 @@ public struct FolderFacts: Sendable {
         public var added: Int?
         public var removed: Int?
         public var isCommitted: Bool
+
+        public init(path: String, oldPath: String? = nil, kind: FileKind, added: Int? = nil, removed: Int? = nil, isCommitted: Bool) {
+            (self.path, self.oldPath, self.kind) = (path, oldPath, kind)
+            (self.added, self.removed, self.isCommitted) = (added, removed, isCommitted)
+        }
     }
 
     public var root: String
@@ -61,9 +66,9 @@ public struct FolderFacts: Sendable {
         /// Whether what was made here after this belongs to the same work, so that it could change its own lines again.
         var goesOn = true
         /// The commit of the target that already had this when the folder took it in, without a merge that names it.
-        var heldBy: String?
+        public var heldBy: String?
         /// Whether a newer stretch has the same commits. They are counted there.
-        var isWithin = false
+        public var isWithin = false
         /// Whether the folder was put somewhere else after this, so that its history does not have it any more.
         var isLeftBehind = false
     }
@@ -83,6 +88,9 @@ public struct Arrival: Sendable {
         /// The history does not say, or there was no time to find out.
         case unclear
     }
+
+    /// Nothing was made, so nothing had to arrive.
+    public static var none: Arrival { Arrival() }
 
     public var state = State.nothing
     /// Lines that the work added.
@@ -198,7 +206,7 @@ extension LandedWorkService {
         var stretches: [FolderFacts.Stretch] = []
         if !isContained { stretches.append(FolderFacts.Stretch(base: fork, tip: point, isContained: false)) }
         // Most of the time a folder has nothing in the target yet, and then this does not have to be looked for.
-        let hasLanded = isInside || (range.start != nil && range.start != fork && (isContained || (fork != nil && range.tip == nil)))
+        let hasLanded = isInside || (range.start != nil && range.start != fork && (isContained || fork != nil))
         let moments = hasLanded || hasTakenIn ? try await moments(of: range, git: git) : []
         if hasLanded {
             try await survey.prepare(target: target.commit, name: target.name, emptyTree: emptyTree)
@@ -215,15 +223,19 @@ extension LandedWorkService {
             from: (isNewest ? facts.base : point) ?? emptyTree, to: tree, openPaths: hasOpenFiles || isMerging ? openPaths : [], isMerging: isMerging, git: git
         )
         // The target can have all that is here. Then only what came before says anything.
-        let isOpen = isContained ? hasOpenFiles : facts.files.contains(where: range.includes)
-        var known = Set(facts.files.map(\.path))
+        let newestPaths = Set(facts.files.map(\.path))
+        var known = newestPaths
+        var chainPaths = Dictionary(facts.files.map { file in
+            (file.path, Set([file.path] + (file.oldPath.map { [$0] } ?? [])))
+        }, uniquingKeysWith: { $0.union($1) })
         for stretch in stretches.dropFirst(isNewest ? 1 : 0) {
             let older = try await files(from: stretch.base ?? emptyTree, to: "\(stretch.tip)^{tree}", openPaths: [], git: git)
             if stretch.heldBy == nil { known.formUnion(older.map(\.path)) }
-            facts.files = Self.joined(facts.files, after: older)
+            facts.files = Self.joined(facts.files, after: older, known: &known, chainPaths: &chainPaths)
         }
         if let first = stretches.last, !first.goesOn { facts.base = first.base }
         facts.files = facts.files.filter(range.includes)
+        let isOpen = isContained ? hasOpenFiles : facts.files.contains { !newestPaths.isDisjoint(with: chainPaths[$0.path] ?? [$0.path]) }
         facts.arrival.lines = facts.files.reduce(0) { $0 + ($1.added ?? 0) }
         (facts.remote, facts.unpushed) = try await server
         for stretch in stretches where stretch.base != stretch.tip && !stretch.isWithin {
@@ -288,7 +300,9 @@ extension LandedWorkService {
         }
         if hasOpenFiles { segments.append(Segment(sourceID: "work", base: point, tip: tree, relation: .uncommitted, fork: fork)) }
         if range.paths != nil {
-            let paths = facts.files.flatMap { [$0.path] + ($0.oldPath.map { [$0] } ?? []) }
+            let paths = Array(Set(facts.files.flatMap {
+                (chainPaths[$0.path] ?? [$0.path]).union($0.oldPath.map { [$0] } ?? [])
+            })).sorted()
             for index in segments.indices { segments[index].paths = paths }
         }
         let source = LandedSource(id: "work", name: worktree.displayBranch, kind: .branch, worktreePath: worktree.rootPath, tipOID: point)
@@ -310,7 +324,7 @@ extension LandedWorkService {
     }
 
     /// The parts of the work that the target contains, the newest first. What the folder had taken in in between, by a merge
-    /// or a rebase, is the work of others. Without a start only the newest part is known, and only when a merge brought it in.
+    /// or a rebase, is the work of others. Without a start, only merged stretches off the target line are followed.
     private func landed(
         before fork: String?, point: String, range: WorkRange, branch: String?, moments: [Moment], survey: LandedSurvey, git: GitReader
     ) async throws -> [FolderFacts.Stretch] {
@@ -318,9 +332,15 @@ extension LandedWorkService {
         var result: [FolderFacts.Stretch] = [], current = point
         /// The newest commit that was made here before this one, but after the start.
         func next(before base: String) async throws -> String? {
-            guard let start, start != base, !moments.isEmpty else { return nil }
+            guard let start, start != base else { return nil }
             let own = Set(try await git.lines(["rev-list", base] + (start.isEmpty ? [] : ["^\(start)"]) + ["--"]))
-            return moments.first { $0.isMadeHere && own.contains($0.commit) }?.commit
+            if !moments.isEmpty {
+                return moments.first { $0.isMadeHere && own.contains($0.commit) }?.commit
+            }
+            // Without a reflog, follow this commit's first-parent line for earlier merged stretches off mainline.
+            let chain = try await git.lines(["rev-list", "--first-parent", "--max-count=1000", point] + (start.isEmpty ? [] : ["^\(start)"]) + ["--"])
+            let mainline = Set(survey.mainline.map(\.oid))
+            return chain.first { own.contains($0) && !mainline.contains($0) }
         }
         // The folder can also have been put where the target is. Then only what was made here before that is its work.
         let times = moments.filter { $0.commit == point }
@@ -334,7 +354,15 @@ extension LandedWorkService {
         }
         for _ in 0..<20 {
             let merge = try await survey.mergeThatBrought(current)
-            guard let start, start != current else {
+            guard let start else {
+                guard let merge else { return result }
+                let base = try await git.line(["merge-base", merge.parents[0], current])
+                if base != current { result.append(FolderFacts.Stretch(base: base, tip: current, merge: merge)) }
+                guard let base, base != current else { return result }
+                current = base
+                continue
+            }
+            if start == current {
                 guard let merge else { return result }
                 return result + [FolderFacts.Stretch(base: try await git.line(["merge-base", merge.parents[0], current]), tip: current, merge: merge)]
             }
@@ -363,7 +391,7 @@ extension LandedWorkService {
             } else if base != current {
                 result.append(FolderFacts.Stretch(base: base, tip: current, merge: merge))
             }
-            guard let base, let before = try await next(before: base) else { return result }
+            guard let base, let before = try await next(before: base), before != current else { return result }
             current = before
         }
         return result
@@ -467,22 +495,85 @@ extension LandedWorkService {
     }
 
     /// Two stretches of the same work as one, by file.
-    private static func joined(_ newer: [FolderFacts.File], after older: [FolderFacts.File]) -> [FolderFacts.File] {
-        var result = Dictionary(older.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+    private static func joined(
+        _ newer: [FolderFacts.File], after older: [FolderFacts.File],
+        known: inout Set<String>, chainPaths: inout [String: Set<String>]
+    ) -> [FolderFacts.File] {
+        // Keep older entries separate from joined output so chained renames in newer cannot overwrite or consume each other.
+        var olderByPath = Dictionary(older.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        var olderChains = Dictionary(older.map { file in
+            (file.path, Set([file.path] + (file.oldPath.map { [$0] } ?? [])))
+        }, uniquingKeysWith: { $0.union($1) })
+        var nextResult: [String: FolderFacts.File] = [:]
+        var nextChains: [String: Set<String>] = [:]
         func sum(_ first: Int?, _ second: Int?) -> Int? { first == nil && second == nil ? nil : (first ?? 0) + (second ?? 0) }
-        for file in newer {
-            guard let before = result.removeValue(forKey: file.oldPath ?? file.path) else {
-                result[file.path] = file
+        func put(_ entry: FolderFacts.File, chain: Set<String>, preferEntry: Bool) {
+            guard let existing = nextResult[entry.path] else {
+                nextResult[entry.path] = entry
+                nextChains[entry.path] = chain
+                return
+            }
+            var combined = existing
+            if existing.kind == .deleted, entry.kind == .added {
+                combined = entry
+                (combined.kind, combined.oldPath) = (.changed, nil)
+                (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
+                combined.isCommitted = existing.isCommitted && entry.isCommitted
+            } else if existing.kind == .added, entry.kind == .deleted {
+                (combined.kind, combined.oldPath) = (.changed, nil)
+                (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
+                combined.isCommitted = existing.isCommitted && entry.isCommitted
+            } else if existing.kind == .deleted, entry.kind == .renamed {
+                combined = entry
+                (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
+                combined.isCommitted = existing.isCommitted && entry.isCommitted
+            } else if existing.kind == .renamed, entry.kind == .deleted {
+                (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
+                combined.isCommitted = existing.isCommitted && entry.isCommitted
+            } else if preferEntry {
+                combined = entry
+            }
+            nextResult[entry.path] = combined
+            nextChains[entry.path] = (nextChains[entry.path] ?? []).union(chain)
+        }
+        // Process non-added entries first so a rename or delete out of a path consumes older's entry before a new file takes its place.
+        let ordered = newer.filter { $0.kind != .added } + newer.filter { $0.kind == .added }
+        for file in ordered {
+            let newerChain = chainPaths[file.path] ?? Set([file.path] + (file.oldPath.map { [$0] } ?? []))
+            let lookupKey = file.oldPath ?? file.path
+            guard let candidate = olderByPath[lookupKey], file.kind != .added || candidate.kind == .deleted,
+                  let before = olderByPath.removeValue(forKey: lookupKey) else {
+                put(file, chain: newerChain, preferEntry: true)
                 continue
             }
+            let olderChain = olderChains.removeValue(forKey: lookupKey) ?? Set([before.path] + (before.oldPath.map { [$0] } ?? []))
+            let mergedChain = olderChain.union(newerChain)
             // What came and went within the work is nothing.
             if before.kind == .added, file.kind == .deleted { continue }
             var both = file
             (both.added, both.removed) = (sum(before.added, file.added), sum(before.removed, file.removed))
-            if before.kind == .added { (both.kind, both.oldPath) = (.added, nil) }
-            result[file.path] = both
+            if before.kind == .added {
+                (both.kind, both.oldPath) = (.added, nil)
+            } else if before.kind == .renamed, let old = before.oldPath {
+                if file.kind == .deleted {
+                    if known.contains(file.path) { known.insert(old) }
+                    (both.path, both.oldPath, both.kind) = (old, nil, .deleted)
+                } else if file.path == old {
+                    (both.kind, both.oldPath) = (.changed, nil)
+                } else {
+                    (both.kind, both.oldPath) = (.renamed, old)
+                }
+            } else if before.kind == .deleted, file.kind == .added {
+                (both.kind, both.oldPath) = (.changed, nil)
+            }
+            put(both, chain: mergedChain, preferEntry: true)
         }
-        return result.values.sorted { $0.path < $1.path }
+        for (path, leftover) in olderByPath {
+            let chain = olderChains[path] ?? Set([leftover.path] + (leftover.oldPath.map { [$0] } ?? []))
+            put(leftover, chain: chain, preferEntry: false)
+        }
+        chainPaths = nextChains
+        return nextResult.values.sorted { $0.path < $1.path }
     }
 
     /// Whether an entry of the reflog says that a commit was made in this folder, and did not just come there.
@@ -515,7 +606,7 @@ extension LandedWorkService {
     private func files(
         from base: String, to tree: String, openPaths: Set<String>, isMerging: Bool = false, git: GitReader
     ) async throws -> [FolderFacts.File] {
-        let options = ["diff-tree", "-r", "-M", "-z"]
+        let options = ["diff-tree", "-r", "-B", "-M", "-z"]
         async let raw = git.data(options + ["--raw", base, tree])
         async let stat = git.data(options + ["--numstat", base, tree])
         var counts: [String: (added: Int?, removed: Int?)] = [:]
@@ -529,12 +620,79 @@ extension LandedWorkService {
             counts[isPair ? fields[index + 2] : columns[2]] = (Int(columns[0]), Int(columns[1]))
             index += isPair ? 3 : 1
         }
-        var result = RawChange.parse(try await raw).map { change in
+        let parsed = RawChange.parse(try await raw)
+        var result = parsed.map { change in
             let isOpen = openPaths.contains(change.path) || change.oldPath.map(openPaths.contains) == true
             return FolderFacts.File(
                 path: change.path, oldPath: change.oldPath, kind: change.isAdded ? .added : change.isDeleted ? .deleted : change.isRenamed ? .renamed : .changed,
                 added: counts[change.path]?.added, removed: counts[change.path]?.removed, isCommitted: !isOpen
             )
+        }
+        // Git's -B skips files under 400 bytes, so moving a small file and placing another file at its path stays M + A (or D + M + A).
+        var addedByOID: [String: [(idx: Int, lines: Int)]] = [:]
+        var deletedByOID: [String: [Int]] = [:]
+        var brokenAdded: [(idx: Int, oid: String)] = []
+        for idx in parsed.indices where !parsed[idx].isSubmodule {
+            if parsed[idx].isAdded, let lines = result[idx].added, lines > 0 {
+                addedByOID[parsed[idx].newOID, default: []].append((idx, lines))
+            } else if parsed[idx].isDeleted {
+                deletedByOID[parsed[idx].oldOID, default: []].append(idx)
+            }
+        }
+        var modifiedIndices = parsed.indices.filter {
+            !parsed[$0].isAdded && !parsed[$0].isDeleted && !parsed[$0].isRenamed && !parsed[$0].isSubmodule
+                && parsed[$0].oldOID != parsed[$0].newOID
+        }
+        var madeProgress = true
+        while madeProgress {
+            madeProgress = false
+            var remaining: [Int] = []
+            for idx in modifiedIndices {
+                let change = parsed[idx]
+                guard var candidates = addedByOID[change.oldOID], !candidates.isEmpty,
+                      let removed = result[idx].removed else {
+                    remaining.append(idx)
+                    continue
+                }
+                let match = candidates.removeFirst()
+                guard removed * 2 >= match.lines else {
+                    remaining.append(idx)
+                    continue
+                }
+                addedByOID[change.oldOID] = candidates
+                let movedOpen = openPaths.contains(result[match.idx].path) || openPaths.contains(change.path)
+                result[match.idx] = FolderFacts.File(
+                    path: result[match.idx].path, oldPath: change.path, kind: .renamed,
+                    added: 0, removed: 0, isCommitted: !movedOpen
+                )
+                let newLines = result[idx].added
+                result[idx] = FolderFacts.File(
+                    path: change.path, oldPath: nil, kind: .added,
+                    added: newLines, removed: 0, isCommitted: !openPaths.contains(change.path)
+                )
+                if let newLines, newLines > 0 {
+                    addedByOID[change.newOID, default: []].append((idx, newLines))
+                }
+                brokenAdded.append((idx, change.newOID))
+                madeProgress = true
+            }
+            modifiedIndices = remaining
+        }
+        var droppedDeleted: Set<Int> = []
+        for item in brokenAdded where result[item.idx].kind == .added {
+            guard var deletions = deletedByOID[item.oid], !deletions.isEmpty else { continue }
+            let delIdx = deletions.removeFirst()
+            deletedByOID[item.oid] = deletions
+            let oldPath = parsed[delIdx].path
+            let movedOpen = openPaths.contains(result[item.idx].path) || openPaths.contains(oldPath)
+            result[item.idx] = FolderFacts.File(
+                path: result[item.idx].path, oldPath: oldPath, kind: .renamed,
+                added: 0, removed: 0, isCommitted: !movedOpen
+            )
+            droppedDeleted.insert(delIdx)
+        }
+        if !droppedDeleted.isEmpty {
+            result = result.enumerated().filter { !droppedDeleted.contains($0.offset) }.map(\.element)
         }
         // A file can be back at the text it started from, and still be open because a commit in between says otherwise.
         // In a merge it is one that came from the other side.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 from office import needs_engine, own_surroundings  # noqa: F401
 
-from hypergravity_server.engine import Engine
+from hypergravity_server.engine import Engine, EngineProblem
 from hypergravity_server.git_run import GitProblem, do, run
 
 pytestmark = needs_engine
@@ -324,3 +325,909 @@ async def test_every_kind_of_change(way: str, tmp_path: Path) -> None:
     finally:
         await engine.close()
     assert not wrong, f"{way} should be {expected}:\n" + "\n".join(sorted(wrong))
+
+
+async def test_renames_across_stretches_keep_only_first_and_last_name(tmp_path: Path) -> None:
+    """Renames across merged and squashed stretches keep old_path, drop middle names, preserve new files, and cancel add-rename-delete."""
+    engine = Engine()
+    try:
+        # Rename followed by an edit across merged stretches.
+        one = tmp_path.resolve() / "once"
+        repo, copy = one / "repo", one / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/cart.py", [f"line {n}" for n in range(1, 20)])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        (copy / "lib").mkdir()
+        (copy / "src/cart.py").rename(copy / "lib/cart-1.py")
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Rename")
+        _write(repo / "meanwhile.txt", ["main 1"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main 1")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge rename", "work")
+        _write(copy / "lib/cart-1.py", [f"line {n}" for n in range(1, 20)] + ["added = 1"])
+        await do(copy, "commit", "-qam", "Edit")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge edit", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [("lib/cart-1.py", "src/cart.py", "renamed")]
+
+        # Rename squashed onto main, then main taken in and file edited.
+        squashed = tmp_path.resolve() / "squashed"
+        repo, copy = squashed / "repo", squashed / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/cart.py", [f"line {n}" for n in range(1, 20)])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        (copy / "lib").mkdir()
+        (copy / "src/cart.py").rename(copy / "lib/cart-1.py")
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Rename")
+        _write(repo / "meanwhile.txt", ["main 1"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main 1")
+        await do(repo, "merge", "-q", "--squash", "work")
+        await do(repo, "commit", "-qm", "Squash rename")
+        await do(copy, "merge", "-q", "--no-edit", "main")
+        _write(copy / "lib/cart-1.py", [f"line {n}" for n in range(1, 20)] + ["added = 1"])
+        await do(copy, "commit", "-qam", "Edit after squash")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge edit", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [("lib/cart-1.py", "src/cart.py", "renamed")]
+
+        # Double rename across stretches, including open files and a shared-folder files filter on the old name.
+        two = tmp_path.resolve() / "twice"
+        repo, copy = two / "repo", two / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/cart.py", [f"line {n}" for n in range(1, 20)])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        (copy / "lib").mkdir()
+        (copy / "src/cart.py").rename(copy / "lib/cart-1.py")
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "First rename")
+        _write(repo / "meanwhile.txt", ["main 1"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main 1")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge first", "work")
+        (copy / "x").mkdir()
+        (copy / "lib/cart-1.py").rename(copy / "x/cart-2.py")
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Second rename")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge second", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [("x/cart-2.py", "src/cart.py", "renamed")]
+        filtered = await engine.ask("facts", limit=300, path=str(copy), target="main", files=["src/cart.py"], **{"from": start})
+        assert [(f["path"], f.get("old_path"), f["kind"]) for f in filtered["files"]] == [("x/cart-2.py", "src/cart.py", "renamed")]
+        assert filtered["landed"]["state"] == "arrived"
+        _write(copy / "notes.txt", ["uncommitted note"])
+        with_open = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert [(f["path"], f.get("old_path"), f["kind"]) for f in with_open["files"]] == [
+            ("notes.txt", None, "added"),
+            ("x/cart-2.py", "src/cart.py", "renamed"),
+        ]
+        tip = await do(copy, "rev-parse", "HEAD")
+        by_tip = await engine.ask("facts", limit=300, path=str(copy), target="main", tip=tip, **{"from": start})
+        assert [(f["path"], f.get("old_path"), f["kind"]) for f in by_tip["files"]] == [("x/cart-2.py", "src/cart.py", "renamed")]
+
+        # Rename A -> B in stretch 1, then rename B -> C and create a brand-new B in stretch 2.
+        vacated = tmp_path.resolve() / "vacated"
+        repo, copy = vacated / "repo", vacated / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/a.py", [f"line {n}" for n in range(1, 20)])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        (copy / "src/a.py").rename(copy / "src/b.py")
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Rename a to b")
+        _write(repo / "meanwhile.txt", ["main 1"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main 1")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge first", "work")
+        (copy / "src/b.py").rename(copy / "src/c.py")
+        _write(copy / "src/b.py", ["brand new file"])
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Rename b to c and add new b")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge second", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [
+            ("src/b.py", None, "added"),
+            ("src/c.py", "src/a.py", "renamed"),
+        ]
+
+        # Add a.py, rename to b.py, then delete b.py across three stretches cancels cleanly in both facts and piece.
+        cancelled = tmp_path.resolve() / "cancelled"
+        repo, copy = cancelled / "repo", cancelled / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "base.txt", ["start"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "a.py", [f"temp {n}" for n in range(1, 15)])
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Add a")
+        _write(repo / "m1.txt", ["main 1"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main 1")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge 1", "work")
+        (copy / "a.py").rename(copy / "b.py")
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Rename a to b")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge 2", "work")
+        (copy / "b.py").unlink()
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Delete b")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge 3", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["files"] == [] and facts["landed"]["state"] == "nothing" and facts["landed"]["lines"] == 0
+        assert detail["files"] == 0 and detail["state"] == "nothing"
+    finally:
+        await engine.close()
+
+
+async def test_merge_by_hand_reordering_indented_line_is_no_false_alarm(tmp_path: Path) -> None:
+    """A hand merge keeping a novel indented line after a top-level line from main arrives, while real losses stay lost."""
+    engine = Engine()
+    try:
+        # Novel indented line kept verbatim below main's top-level line: facts, piece, and project all agree.
+        root = tmp_path.resolve() / "kept"
+        repo, copy = root / "repo", root / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "footer"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/cart.py", ["header", "    branch_work_line()", "    existing_line()", "footer"])
+        await do(copy, "commit", "-qam", "Branch work")
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "main_top_level_line()", "footer"])
+        await do(repo, "commit", "-qam", "Main work")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "main_top_level_line()", "    branch_work_line()", "footer"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        picture = await engine.ask("project", limit=300, path=str(repo), target="main")
+        work_pieces = [p for p in picture["pieces"] if p.get("branch") == "work"]
+        assert facts["landed"]["state"] == "arrived"
+        assert len(work_pieces) == 1 and work_pieces[0]["stage"] == "landed" and work_pieces[0]["lost_files"] == 0
+
+        # Independent identical line in another function dropped by merge -s ours must stay lost.
+        ours = tmp_path.resolve() / "ours"
+        repo, copy = ours / "repo", ours / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/auth.py", ["def admin_login(user):", "    return True", "", "def guest_login(user):", "    return False"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/auth.py", ["def admin_login(user):", "    require_mfa_token(user)", "    return True", "", "def guest_login(user):", "    return False"])
+        await do(copy, "commit", "-qam", "Require MFA for admin")
+        _write(repo / "src/auth.py", ["def admin_login(user):", "    return True", "", "def guest_login(user):", "    require_mfa_token(user)", "    return False"])
+        await do(repo, "commit", "-qam", "Require MFA for guest")
+        await do(repo, "merge", "-q", "-s", "ours", "-m", "Merge work", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert any("require_mfa_token(user)" in "\n".join(lost["lines"]) for lost in detail["lost"])
+
+        # Punctuation change in the merge is never cleared to arrived.
+        punct = tmp_path.resolve() / "punct"
+        repo, copy = punct / "repo", punct / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "footer"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/cart.py", ["header", "    total_pair = (1, 2)", "    existing_line()", "footer"])
+        await do(copy, "commit", "-qam", "Add pair")
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "main_top_level_line()", "footer"])
+        await do(repo, "commit", "-qam", "Main work")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "main_top_level_line()", "    total_pair = (12)", "footer"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge with broken punctuation")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert facts["landed"]["state"] != "arrived"
+
+        # Moved line kept in hand merge, then overwritten by a later ordinary commit restoring the pre-work copy.
+        overwrite = tmp_path.resolve() / "overwrite"
+        repo, copy = overwrite / "repo", overwrite / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "footer"])
+        _write(repo / "other.txt", ["one"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/cart.py", ["header", "    branch_work_line()", "    existing_line()", "footer"])
+        await do(copy, "commit", "-qam", "Branch work")
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "main_top_level_line()", "footer"])
+        await do(repo, "commit", "-qam", "Main work")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "main_top_level_line()", "    branch_work_line()", "footer"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge work")
+        _write(repo / "src/cart.py", ["header", "    existing_line()", "footer"])
+        _write(repo / "other.txt", ["two"])
+        await do(repo, "commit", "-qam", "Update files")
+        overwrite_oid = await do(repo, "rev-parse", "HEAD")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert facts["landed"]["lost_in"]["commit"] == overwrite_oid
+    finally:
+        await engine.close()
+
+
+async def test_merge_by_hand_left_out_changes_are_named(tmp_path: Path) -> None:
+    """A hand merge leaving out a deleted import, blank-line change, multiple silent hunks, or squashed-then-overrun work names them."""
+    engine = Engine()
+    try:
+        for name, before_auth, work_auth in [
+            ("import", ["start", "import os", "end"], ["start", "end"]),
+            ("blank_swap", ["start", "", "only_line()", "end"], ["start", "only_line()", "", "end"]),
+            ("dup_blank", ["start", "", "end"], ["start", "", "", "end"]),
+        ]:
+            root = tmp_path.resolve() / name
+            repo, copy = root / "repo", root / "copy"
+            repo.mkdir(parents=True)
+            await do(repo, "init", "-q")
+            _write(repo / "src/auth.py", before_auth)
+            _write(repo / "src/cart.py", ["start", "end"])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Start")
+            start = await do(repo, "rev-parse", "HEAD")
+            await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+            _write(copy / "src/auth.py", work_auth)
+            _write(copy / "src/cart.py", ["start", "added_cart_line()", "end"])
+            await do(copy, "commit", "-qam", "Work")
+            _write(repo / "meanwhile.txt", ["main"])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Main")
+            await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+            _write(repo / "src/auth.py", before_auth)
+            _write(repo / "src/cart.py", ["start", "end"])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Merge work")
+            facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+            detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+            assert facts["landed"]["state"] == "lost", name
+            assert sorted({lost["path"] for lost in detail["lost"]}) == ["src/auth.py", "src/cart.py"], name
+
+        # Two separate silent blank-line hunks in the same file are both reported.
+        two_silent = tmp_path.resolve() / "two_silent"
+        repo, copy = two_silent / "repo", two_silent / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        base_lines = [f"line_{n}()" for n in range(1, 50)]
+        base_lines[35] = ""
+        _write(repo / "src/auth.py", base_lines)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        work_lines = base_lines[:3] + ["added_top_line()", ""] + base_lines[3:35] + ["", ""] + base_lines[36:]
+        _write(copy / "src/auth.py", work_lines)
+        await do(copy, "commit", "-qam", "Two hunks")
+        _write(repo / "meanwhile.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/auth.py", base_lines)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge work")
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert len([lost for lost in detail["lost"] if lost["path"] == "src/auth.py"]) == 2
+
+        # Squashed deleted import and mode change, branch takes main in, then overrun by an ignorant merge.
+        overrun = tmp_path.resolve() / "squashed_overrun"
+        repo, copy = overrun / "repo", overrun / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/auth.py", ["start", "import os", "end"])
+        _write(repo / "run.sh", ["echo hi"])
+        (repo / "run.sh").chmod(0o644)
+        _write(repo / "other.txt", ["other"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "side", "../side")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/auth.py", ["start", "end"])
+        (copy / "run.sh").chmod(0o755)
+        _write(copy / "other.txt", ["other", "work arrived"])
+        await do(copy, "commit", "-qam", "Work")
+        _write(overrun / "side/side.txt", ["side"])
+        await do(overrun / "side", "add", "-A")
+        await do(overrun / "side", "commit", "-qm", "Side")
+        await do(repo, "merge", "-q", "--squash", "work")
+        await do(repo, "commit", "-qm", "Squash work")
+        await do(copy, "merge", "-q", "--no-edit", "main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "side"], repo)
+        _write(repo / "src/auth.py", ["start", "import os", "end"])
+        (repo / "run.sh").chmod(0o644)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge side")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert sorted({lost["path"] for lost in detail["lost"]}) == ["run.sh", "src/auth.py"]
+    finally:
+        await engine.close()
+
+
+async def test_merge_by_hand_left_out_mode_after_main_rename_is_named(tmp_path: Path) -> None:
+    """A mode change left out by a hand merge is reported as kind 'mode' in facts, piece, and project even when main renamed the file."""
+    engine = Engine()
+    try:
+        root = tmp_path.resolve()
+        repo, copy = root / "repo", root / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/auth.py", [f"auth line {n}" for n in range(1, 15)])
+        (repo / "src/auth.py").chmod(0o644)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/auth.py", [f"auth line {n}" for n in range(1, 15)] + ["branch_auth_line()"])
+        (copy / "src/auth.py").chmod(0o755)
+        await do(copy, "commit", "-qam", "Auth text and mode")
+        (repo / "lib").mkdir()
+        (repo / "src/auth.py").rename(repo / "lib/auth-moved.py")
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Rename auth on main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "lib/auth-moved.py", [f"auth line {n}" for n in range(1, 15)] + ["branch_auth_line()"])
+        (repo / "lib/auth-moved.py").chmod(0o644)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        picture = await engine.ask("project", limit=300, path=str(repo), target="main")
+        work_pieces = [p for p in picture["pieces"] if p.get("branch") == "work"]
+        assert facts["landed"]["state"] == "lost"
+        assert [(lost["path"], lost["kind"], lost["lines"]) for lost in detail["lost"]] == [("src/auth.py", "mode", [])]
+        assert len(work_pieces) == 1 and work_pieces[0]["stage"] == "lost" and work_pieces[0]["lost_files"] == 1
+    finally:
+        await engine.close()
+
+
+async def test_left_out_losses_respect_repairs_own_undos_reordered_short_lines_and_lockfiles(tmp_path: Path) -> None:
+    """Repaired merges, later stretches undoing earlier ones, reordered short lines, and lockfiles do not raise false lost alarms."""
+    engine = Engine()
+    try:
+        # Repaired merge followed by an intentional change stays arrived.
+        repaired = tmp_path.resolve() / "repaired"
+        repo, copy = repaired / "repo", repaired / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/a.py", ["top", "x = 1", "bottom"])
+        _write(repo / "run.sh", ["echo hi"])
+        (repo / "run.sh").chmod(0o644)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/a.py", ["top", "x = 2", "bottom"])
+        (copy / "run.sh").chmod(0o755)
+        await do(copy, "commit", "-qam", "Work")
+        _write(repo / "m.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/a.py", ["top", "x = 1", "bottom"])
+        (repo / "run.sh").chmod(0o644)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge work")
+        _write(repo / "src/a.py", ["top", "x = 2", "bottom"])
+        (repo / "run.sh").chmod(0o755)
+        await do(repo, "commit", "-qam", "Restore work")
+        _write(repo / "src/a.py", ["top", "x = 1", "bottom"])
+        (repo / "run.sh").chmod(0o644)
+        await do(repo, "commit", "-qam", "Remove x = 2 and execute bit")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert facts["landed"]["state"] == "arrived"
+
+        # Earlier stretch undone by a later stretch of the same branch stays arrived.
+        own_undo = tmp_path.resolve() / "own_undo"
+        repo, copy = own_undo / "repo", own_undo / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/a.py", ["top", "x = 1", "mid", "bottom"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/a.py", ["top", "x = 2", "mid", "bottom"])
+        await do(copy, "commit", "-qam", "Stretch 1")
+        _write(repo / "m.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/a.py", ["top", "x = 1", "mid", "bottom"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge 1")
+        _write(copy / "src/a.py", ["top", "x = 1", "mid", "y = 3", "bottom"])
+        await do(copy, "commit", "-qam", "Stretch 2")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/a.py", ["top", "x = 1", "mid", "y = 3", "bottom"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge 2")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert facts["landed"]["state"] == "arrived"
+
+        # Hand merge reorders short lines verbatim: stays arrived.
+        short = tmp_path.resolve() / "short"
+        repo, copy = short / "repo", short / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/a.py", ["def f():", "    a = 1", "    b = 2", "    return a + b"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/a.py", ["def f():", "    a = 1", "    c = 3", "    e = 5", "    b = 2", "    return a + b"])
+        await do(copy, "commit", "-qam", "Add short lines")
+        _write(repo / "m.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/a.py", ["def f():", "    a = 1", "    b = 2", "    c = 3", "    e = 5", "    return a + b"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge reordered short lines")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert facts["landed"]["state"] == "arrived"
+
+        # Lockfile hunk left out by a merge stays unclear, never lost.
+        lock = tmp_path.resolve() / "lock"
+        repo, copy = lock / "repo", lock / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "package-lock.json", ["{", '  "lockfileVersion": 3,', '  "name": "app"', "}"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "package-lock.json", ["{", '  "lockfileVersion": 3,', '  "name": "app",', '  "version": "1.0.0"', "}"])
+        await do(copy, "commit", "-qam", "Update lockfile")
+        _write(repo / "m.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "package-lock.json", ["{", '  "lockfileVersion": 3,', '  "name": "app"', "}"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge leaving lockfile out")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert facts["landed"]["state"] == "unclear"
+    finally:
+        await engine.close()
+
+
+async def test_rename_conflict_merge_keeps_changed_zero_and_follows_earlier_renames(tmp_path: Path) -> None:
+    """A renamed file whose line is dropped in a later merge reports lost with changed == 0 even after an earlier rename on route."""
+    engine = Engine()
+    try:
+        root = tmp_path.resolve()
+        repo, copy = root / "repo", root / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        base_auth = [f"auth_line_{n} = {n}" for n in range(1, 20)]
+        _write(repo / "src/auth.py", base_auth)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "side", "../side")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+
+        work_auth = list(base_auth)
+        work_auth[9] = "work_auth_line_10 = 100"
+        (copy / "lib").mkdir()
+        (copy / "src/auth.py").unlink()
+        _write(copy / "lib/auth.py", work_auth)
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Rename and edit auth")
+
+        side_auth = list(base_auth)
+        side_auth[9] = "side_auth_line_10 = 200"
+        _write(root / "side/src/auth.py", side_auth)
+        await do(root / "side", "commit", "-qam", "Side edits auth")
+
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge work", "work")
+        (repo / "x").mkdir()
+        (repo / "lib/auth.py").rename(repo / "x/auth.py")
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Move auth to x")
+
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "side"], repo)
+        if (repo / "src/auth.py").exists():
+            (repo / "src/auth.py").unlink()
+        _write(repo / "x/auth.py", side_auth)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge side keeping side line")
+
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert facts["landed"]["missing"] == 1
+        assert facts["landed"]["changed"] == 0
+        assert any("work_auth_line_10 = 100" in "\n".join(lost["lines"]) for lost in detail["lost"])
+    finally:
+        await engine.close()
+
+
+async def test_project_keeps_earlier_merged_stretch_lost(tmp_path: Path) -> None:
+    """Project reconciliation keeps an earlier dropped stretch lost after a later clean merge on the same branch."""
+    engine = Engine()
+    try:
+        root = tmp_path.resolve()
+        repo, copy = root / "repo", root / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/auth.py", ["def login(user):", "    return True"])
+        _write(repo / "src/cart.py", ["def total(items):", "    return sum(items)"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+
+        _write(copy / "src/auth.py", ["def login(user):", "    require_mfa_token(user)", "    return True"])
+        await do(copy, "commit", "-qam", "Require MFA")
+        _write(repo / "m1.txt", ["main 1"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main 1")
+        await do(repo, "merge", "-q", "-s", "ours", "-m", "Merge work 1", "work")
+
+        _write(copy / "src/cart.py", ["def total(items):", "    apply_cart_discount()", "    return sum(items)"])
+        await do(copy, "commit", "-qam", "Add cart discount")
+        _write(repo / "m2.txt", ["main 2"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main 2")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge work 2", "work")
+
+        picture = await engine.ask("project", limit=300, path=str(repo), target="main")
+        work_pieces = [p for p in picture["pieces"] if p.get("branch") == "work"]
+        assert len(work_pieces) == 1
+        assert (work_pieces[0]["stage"], work_pieces[0]["lost_lines"], work_pieces[0]["lost_files"]) == ("lost", 1, 1)
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main")
+        assert detail["state"] == "lost"
+        assert [lost["path"] for lost in detail["lost"]] == ["src/auth.py"]
+    finally:
+        await engine.close()
+
+
+async def test_reordered_indented_line_catches_side_revert_ignorant_merge_and_binary(tmp_path: Path) -> None:
+    """After a hand merge keeps a novel indented line, a side-branch revert, ignorant merge, or binary rewrite is never arrived."""
+    engine = Engine()
+    try:
+        async def setup_hand_merge(name: str) -> tuple[Path, Path, str, str]:
+            root = tmp_path.resolve() / name
+            repo, copy = root / "repo", root / "copy"
+            repo.mkdir(parents=True)
+            await do(repo, "init", "-q")
+            _write(repo / "src/cart.py", ["header", "    existing_line()", "footer"])
+            _write(repo / "other.txt", ["one"])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Start")
+            start = await do(repo, "rev-parse", "HEAD")
+            await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+            _write(copy / "src/cart.py", ["header", "    branch_work_line()", "    existing_line()", "footer"])
+            await do(copy, "commit", "-qam", "Branch work")
+            _write(repo / "src/cart.py", ["header", "    existing_line()", "main_top_level_line()", "footer"])
+            await do(repo, "commit", "-qam", "Main work")
+            await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+            _write(repo / "src/cart.py", ["header", "    existing_line()", "main_top_level_line()", "    branch_work_line()", "footer"])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Merge work")
+            merge_oid = await do(repo, "rev-parse", "HEAD")
+            return repo, copy, start, merge_oid
+
+        # Side branch reverts M1 and is merged into main.
+        repo, copy, start, m1 = await setup_hand_merge("side_revert")
+        await do(repo, "worktree", "add", "-q", "-b", "side", "../side", m1)
+        side = repo.parent / "side"
+        await do(side, "revert", "--no-edit", "-m", "1", m1)
+        revert_oid = await do(side, "rev-parse", "HEAD")
+        _write(repo / "other.txt", ["two"])
+        await do(repo, "commit", "-qam", "Main moves on")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge side revert", "side")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert facts["landed"]["lost_in"]["commit"] == revert_oid
+        assert any("branch_work_line()" in "\n".join(lost["lines"]) for lost in detail["lost"])
+
+        # Side branch merges an older branch from Start dropping branch_work_line() and is merged into main.
+        repo, copy, start, m1 = await setup_hand_merge("side_ignorant")
+        await do(repo, "worktree", "add", "-q", "-b", "old", "../old", start)
+        old = repo.parent / "old"
+        _write(old / "old.txt", ["from old"])
+        await do(old, "add", "-A")
+        await do(old, "commit", "-qm", "Old branch")
+        await do(repo, "worktree", "add", "-q", "-b", "side", "../side", m1)
+        side = repo.parent / "side"
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "old"], side)
+        _write(side / "src/cart.py", ["header", "    existing_line()", "main_top_level_line()", "footer"])
+        await do(side, "add", "-A")
+        await do(side, "commit", "-qm", "Side merges old")
+        side_merge_oid = await do(side, "rev-parse", "HEAD")
+        _write(repo / "other.txt", ["two"])
+        await do(repo, "commit", "-qam", "Main moves on")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge side", "side")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert facts["landed"]["lost_in"]["commit"] == side_merge_oid
+        assert any("branch_work_line()" in "\n".join(lost["lines"]) for lost in detail["lost"])
+
+        # Later commit after M1 turns src/cart.py into a binary file.
+        repo, copy, start, _ = await setup_hand_merge("binary_later")
+        (repo / "src/cart.py").write_bytes(b"\x00\x01\x02binary payload\x00")
+        await do(repo, "commit", "-qam", "Replace cart with binary")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert facts["landed"]["state"] == "unclear"
+    finally:
+        await engine.close()
+
+
+async def test_dropped_work_stays_lost_after_branch_takes_main_in(tmp_path: Path) -> None:
+    """Taking main in after a hand merge dropped a deleted import or mode change does not hide the loss as an own undo."""
+    engine = Engine()
+    try:
+        # Dropped deleted import followed by taking main in and merging an unrelated commit.
+        imp = tmp_path.resolve() / "import_take_in"
+        repo, copy = imp / "repo", imp / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/auth.py", ["start", "import os", "end"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/auth.py", ["start", "end"])
+        await do(copy, "commit", "-qam", "Remove unused import")
+        _write(repo / "m.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/auth.py", ["start", "import os", "end"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge work leaving import")
+        m1 = await do(repo, "rev-parse", "HEAD")
+        await do(copy, "merge", "-q", "--no-edit", "main")
+        _write(copy / "extra.txt", ["more work"])
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Extra")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge extra", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert facts["landed"]["lost_in"]["commit"] == m1
+        assert [lost["path"] for lost in detail["lost"]] == ["src/auth.py"]
+
+        # Dropped mode change on a file renamed on main, followed by taking main in and merging an unrelated commit.
+        mode = tmp_path.resolve() / "mode_take_in"
+        repo, copy = mode / "repo", mode / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/auth.py", [f"auth line {n}" for n in range(1, 15)])
+        (repo / "src/auth.py").chmod(0o644)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/auth.py", [f"auth line {n}" for n in range(1, 15)] + ["branch_auth_line()"])
+        (copy / "src/auth.py").chmod(0o755)
+        await do(copy, "commit", "-qam", "Auth text and mode")
+        (repo / "lib").mkdir()
+        (repo / "src/auth.py").rename(repo / "lib/auth-moved.py")
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Rename auth on main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "lib/auth-moved.py", [f"auth line {n}" for n in range(1, 15)] + ["branch_auth_line()"])
+        (repo / "lib/auth-moved.py").chmod(0o644)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge work dropping mode")
+        m1 = await do(repo, "rev-parse", "HEAD")
+        await do(copy, "merge", "-q", "--no-edit", "main")
+        _write(copy / "extra.txt", ["more work"])
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Extra")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge extra", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert facts["landed"]["lost_in"]["commit"] == m1
+        assert [(lost["path"], lost["kind"]) for lost in detail["lost"]] == [("src/auth.py", "mode")]
+    finally:
+        await engine.close()
+
+
+async def test_chained_renames_within_a_stretch_keep_all_files(tmp_path: Path) -> None:
+    """Chained renames inside one stretch (a -> b and b -> c) keep both entries and line counts intact."""
+    engine = Engine()
+    try:
+        # Stretch 1 edits a and b; stretch 2 renames b -> c and a -> b (both under and over Git's 400-byte -B cutoff).
+        for variant, padding in [("chain_small", ""), ("chain_large", " " + "x" * 30)]:
+            chain = tmp_path.resolve() / variant
+            repo, copy = chain / "repo", chain / "copy"
+            repo.mkdir(parents=True)
+            await do(repo, "init", "-q")
+            _write(repo / "src/a.py", [f"a line {n}{padding}" for n in range(1, 21)])
+            _write(repo / "src/b.py", [f"b line {n}{padding}" for n in range(1, 21)])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Start")
+            start = await do(repo, "rev-parse", "HEAD")
+            await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+            _write(copy / "src/a.py", [f"a line {n}{padding}" for n in range(1, 21)] + ["a_added = 1"])
+            _write(copy / "src/b.py", [f"b line {n}{padding}" for n in range(1, 21)] + ["b_added = 1"])
+            await do(copy, "commit", "-qam", "Edit a and b")
+            _write(repo / "m1.txt", ["main 1"])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Main 1")
+            await do(repo, "merge", "-q", "--no-ff", "-m", "Merge edits", "work")
+            (copy / "src/b.py").rename(copy / "src/c.py")
+            (copy / "src/a.py").rename(copy / "src/b.py")
+            await do(copy, "add", "-A")
+            await do(copy, "commit", "-qm", "Shift b to c and a to b")
+            await do(repo, "merge", "-q", "--no-ff", "-m", "Merge shift", "work")
+            facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+            assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [
+                ("src/b.py", "src/a.py", "renamed"),
+                ("src/c.py", "src/b.py", "renamed"),
+            ], variant
+            assert facts["added"] == 2, variant
+
+        # Stretch 1 renames a -> b and adds new a; stretch 2 renames b -> c and a -> b.
+        replaced = tmp_path.resolve() / "replaced"
+        repo, copy = replaced / "repo", replaced / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/a.py", [f"orig a line {n}" for n in range(1, 21)])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        (copy / "src/a.py").rename(copy / "src/b.py")
+        _write(copy / "src/a.py", [f"fresh a line {n}" for n in range(1, 21)])
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Move a to b and add new a")
+        _write(repo / "m1.txt", ["main 1"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main 1")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge 1", "work")
+        (copy / "src/b.py").rename(copy / "src/c.py")
+        (copy / "src/a.py").rename(copy / "src/b.py")
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Move b to c and new a to b")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge 2", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [
+            ("src/b.py", None, "added"),
+            ("src/c.py", "src/a.py", "renamed"),
+        ]
+    finally:
+        await engine.close()
+
+
+async def test_dropped_deleted_import_stays_lost_next_to_other_edits(tmp_path: Path) -> None:
+    """A deleted import left behind by a hand merge stays lost even if a neighbour line changes later or in the same hunk."""
+    engine = Engine()
+    try:
+        # Later commit edits the neighbouring line after M1 left import os in place.
+        later = tmp_path.resolve() / "later_neighbour"
+        repo, copy = later / "repo", later / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/auth.py", ["line1", "import os", "line3"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/auth.py", ["line1", "line3"])
+        await do(copy, "commit", "-qam", "Delete import")
+        _write(repo / "m.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/auth.py", ["line1", "import os", "line3"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge leaving import")
+        m1 = await do(repo, "rev-parse", "HEAD")
+        _write(repo / "src/auth.py", ["line1", "import os", "line3_edited"])
+        await do(repo, "commit", "-qam", "Edit neighbour")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert facts["landed"]["lost_in"]["commit"] == m1
+        assert [(lost["path"], lost["lines"], lost["is_back"], lost["lost_in"]["commit"]) for lost in detail["lost"]] == [
+            ("src/auth.py", ["import os"], True, m1)
+        ]
+
+        # Same hunk deletes import os and edits line3; M1 keeps line3_work while leaving import os in place.
+        same_hunk = tmp_path.resolve() / "same_hunk"
+        repo, copy = same_hunk / "repo", same_hunk / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/auth.py", ["line1", "import os", "line3"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/auth.py", ["line1", "line3_work"])
+        await do(copy, "commit", "-qam", "Delete import and edit line3")
+        _write(repo / "m.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "src/auth.py", ["line1", "import os", "line3_work"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge keeping edit but leaving import")
+        m1 = await do(repo, "rev-parse", "HEAD")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert facts["landed"]["state"] == "lost"
+        assert facts["landed"]["lost_in"]["commit"] == m1
+        assert [(lost["path"], lost["lines"], lost["is_back"], lost["lost_in"]["commit"]) for lost in detail["lost"]] == [
+            ("src/auth.py", ["import os"], True, m1)
+        ]
+    finally:
+        await engine.close()
+
+
+async def test_project_and_piece_respect_seconds_limit(tmp_path: Path) -> None:
+    """Project and piece honor a tight seconds limit and never report top-level is_complete when a piece is incomplete."""
+    engine = Engine()
+    try:
+        root = tmp_path.resolve()
+        repo, copy = root / "repo", root / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/auth.py", ["line1", "import os", "line3"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "src/auth.py", ["line1", "line3"])
+        await do(copy, "commit", "-qam", "Delete import")
+        _write(repo / "m.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await do(repo, "merge", "-q", "--no-ff", "-m", "Merge work", "work")
+
+        started = time.monotonic()
+        try:
+            picture = await engine.ask("project", limit=30, path=str(repo), target="main", seconds=0.001)
+            if any(not piece["is_complete"] for piece in picture["pieces"]):
+                assert not picture["is_complete"]
+        except EngineProblem:
+            pass
+        assert time.monotonic() - started < 10.0
+
+        started = time.monotonic()
+        try:
+            detail = await engine.ask("piece", limit=30, path=str(repo), piece=f"worktree:{copy}", target="main", seconds=0.001)
+            assert not detail["is_complete"]
+        except EngineProblem:
+            pass
+        assert time.monotonic() - started < 10.0
+    finally:
+        await engine.close()

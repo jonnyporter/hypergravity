@@ -155,6 +155,7 @@ struct ClashAnswer: Encodable, Sendable {
 
 extension Engine {
     func facts(_ question: Question) async throws -> Answer {
+        let deadline = Date().addingTimeInterval(question.seconds ?? 30)
         let path = try question.place()
         let folder: FolderReading
         do {
@@ -162,11 +163,19 @@ extension Engine {
         } catch DeckelError.notAGitRepository {
             return FactsAnswer(isRepo: false)
         }
-        let range = WorkRange(tip: question.tip, start: question.from, paths: question.files.map(Set.init)), facts: FolderFacts
+        let range = WorkRange(tip: question.tip, start: question.from, paths: question.files.map(Set.init))
+        var facts: FolderFacts
         do {
-            facts = try await core.landed.facts(of: folder, target: question.target, range: range, timeLimitSeconds: question.seconds ?? 30)
+            facts = try await core.landed.facts(of: folder, target: question.target, range: range, timeLimitSeconds: max(0.2, deadline.timeIntervalSinceNow))
         } catch DeckelError.invalidPath where question.tip != nil {
             throw Trouble("Git does not have this commit any more.", .noCommit)
+        }
+
+        let isMerging = range.tip == nil && !folder.merging.isEmpty
+        let openPaths = range.paths.map(folder.openPaths.intersection) ?? folder.openPaths
+        let hasOpenFiles = range.tip == nil && !openPaths.isEmpty
+        if !isMerging, !hasOpenFiles {
+            try await reconcileArrival(&facts, rangePaths: range.paths, deadline: deadline)
         }
         var answer = FactsAnswer(facts, of: folder.worktree)
         answer.results = try await core.gates.results(in: folder.worktree, for: facts.tree).map { ResultAnswer($0, withOutput: false) }

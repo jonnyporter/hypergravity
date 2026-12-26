@@ -77,6 +77,7 @@ struct PieceAnswer: Encodable, Sendable {
     /// Lines of one place in a file that are not in the target any more.
     struct Lost: Encodable, Sendable {
         var path: String
+        var kind: LandedChangeKind
         /// Where they were, in the file as this work had it.
         var line: Int?
         var lines: [String]
@@ -126,7 +127,7 @@ private extension PieceAnswer.Lost {
         self.isBack = isBack
         lines = missing.filter { isBack || $0.kind != .removed }.map(\.text)
         moreLines = finding.count > lines.count ? finding.count - lines.count : nil
-        (path, lostIn) = (finding.path, finding.laterCommit.map { CommitAnswer($0) })
+        (path, kind, lostIn) = (finding.path, finding.kind, finding.laterCommit.map { CommitAnswer($0) })
         // @@ -12,7 +12,9 @@ counts the lines before and after. The deleted ones are only in the first.
         let starts = finding.header.firstMatch(of: /^@@ -(\d+)(?:,\d+)? \+(\d+)/)
         if let start = starts.flatMap({ Int(isBack ? $0.1 : $0.2) }), let first = finding.lines.firstIndex(where: \.isMissing) {
@@ -138,13 +139,133 @@ private extension PieceAnswer.Lost {
 
 extension Engine {
     func project(_ question: Question) async throws -> Answer {
+        let deadline = Date().addingTimeInterval(question.seconds ?? 60)
         let path = try question.place()
-        let picture = try await core.picture(of: path, target: question.target, timeLimitSeconds: question.seconds ?? 60)
-        return ProjectAnswer(picture, root: try await core.git.places(of: path).root)
+        var picture = try await core.picture(of: path, target: question.target, timeLimitSeconds: max(0.0, deadline.timeIntervalSinceNow))
+        let (root, gitDir, commonDir) = try await core.git.places(of: path)
+
+        // Reconcile pieces whose commits crossed an ignorant merge so `project` agrees with `facts` and `piece`.
+        var didChange = false
+        for index in picture.pieces.indices {
+            try Task.checkCancellation()
+            guard Date() < deadline else {
+                picture.isComplete = false
+                break
+            }
+            let item = picture.pieces[index]
+            guard item.kind == .folder || item.kind == .branch,
+                  item.openFiles == 0,
+                  item.stage == .lost || item.stage == .unclear || item.stage == .landed,
+                  let tip = item.tip else { continue }
+            let needsCheck: Bool
+            do {
+                needsCheck = try await hasIgnorantMerge(in: root, from: tip, to: picture.targetCommit.oid, deadline: deadline)
+            } catch CheckStop.timeLimit {
+                picture.isComplete = false
+                break
+            } catch CheckStop.tooLarge {
+                continue
+            }
+            guard needsCheck else { continue }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else {
+                picture.isComplete = false
+                break
+            }
+            // Query landed facts directly by tip under the remaining deadline to avoid unbudgeted git status work.
+            let worktree = Worktree(
+                id: root, repoID: commonDir, name: URL(fileURLWithPath: root).lastPathComponent,
+                rootPath: root, gitDir: gitDir, commonDir: commonDir,
+                branch: item.branch, headOID: tip, isMain: gitDir == commonDir
+            )
+            var facts: FolderFacts
+            do {
+                facts = try await core.landed.facts(
+                    of: FolderReading(worktree: worktree), target: question.target,
+                    range: WorkRange(tip: tip), isThorough: true, timeLimitSeconds: remaining
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch DeckelError.commandTimedOut {
+                picture.isComplete = false
+                break
+            } catch {
+                continue
+            }
+            if facts.arrival.isComplete {
+                try await reconcileArrival(&facts, rangePaths: nil, deadline: deadline)
+            }
+
+            let arrival = facts.arrival
+            if !arrival.isComplete {
+                var updated = item
+                updated.isComplete = false
+                if updated.stage == .landed {
+                    updated.stage = .unclear
+                    updated.landedAt = nil
+                    updated.changedLater = false
+                }
+                if updated != item {
+                    picture.pieces[index] = updated
+                    didChange = true
+                }
+                picture.isComplete = false
+                if Date() >= deadline { break }
+                continue
+            }
+            let missing = arrival.findings.filter(\.isGone)
+            var updated = item
+            switch arrival.state {
+            case .lost:
+                updated.stage = .lost
+                updated.landedAt = nil
+            case .unclear:
+                updated.stage = .unclear
+                updated.landedAt = nil
+            case .arrived:
+                updated.stage = .landed
+                if updated.landedAt == nil { updated.landedAt = arrival.arrivedWith?.date }
+            case .open, .nothing:
+                continue
+            }
+            updated.lostLines = missing.reduce(0) { $0 + $1.count }
+            updated.lostFiles = Set(missing.map(\.path)).count
+            updated.changedLater = updated.stage == .landed && arrival.changed > 0
+            updated.isComplete = updated.isComplete && arrival.isComplete
+            if updated != item {
+                picture.pieces[index] = updated
+                didChange = true
+            }
+        }
+        if didChange {
+            picture.pieces = picture.pieces.enumerated().sorted { first, second in
+                let (a, b) = (first.element, second.element)
+                if a.stage != b.stage { return a.stage < b.stage }
+                if a.stage == .landed, a.landedAt != b.landedAt { return (a.landedAt ?? .distantPast) > (b.landedAt ?? .distantPast) }
+                return first.offset < second.offset
+            }.map(\.element)
+        }
+        return ProjectAnswer(picture, root: root)
     }
 
     func piece(_ question: Question) async throws -> Answer {
+        let deadline = Date().addingTimeInterval(question.seconds ?? 60)
         let id = try question.needed(question.piece, "a piece of work")
-        return PieceAnswer(try await core.piece(id, of: question.place(), target: question.target, start: question.from))
+        let place = try question.place()
+        let git = await core.git
+        let landed = await core.landed
+        let workspace = try await git.resolveWorktree(at: place).workspace
+        var detail = try await landed.piece(
+            id, workspace: workspace, target: question.target, start: question.from,
+            timeLimitSeconds: max(0.0, deadline.timeIntervalSinceNow)
+        ) { try await git.folder(at: $0.rootPath) }
+        if var facts = detail.facts {
+            if facts.openFiles == 0 {
+                try await reconcileArrival(&facts, rangePaths: nil, deadline: deadline)
+            }
+            detail.facts = facts
+            detail.arrival = facts.arrival
+        }
+        return PieceAnswer(detail)
     }
 }
