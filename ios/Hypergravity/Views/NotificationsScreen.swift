@@ -1,10 +1,13 @@
 import SwiftUI
 import UIKit
+import WidgetKit
 
 /// Notification preference, closed-app relay status, and Lock Screen Live Activity note.
 struct NotificationsScreen: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
+    @State private var showsWidgets = false
 
     private var choiceBinding: Binding<NotificationChoice> {
         Binding(
@@ -60,6 +63,29 @@ struct NotificationsScreen: View {
                         .type(.small)
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    Rule().padding(.vertical, 20)
+
+                    SectionLabel(GlanceCopy.privacyHeading)
+                        .padding(.bottom, 8)
+                    Toggle(isOn: privacyBinding) {
+                        RowText(title: GlanceCopy.privacyToggle, note: GlanceCopy.privacyNote)
+                    }
+                    .toggleStyle(SwitchStyle())
+                    .padding(.vertical, 6)
+                    if !appState.widgetsUnsupported {
+                        Button { showsWidgets = true } label: {
+                            LinkRowLabel(
+                                title: GlanceCopy.customTitle,
+                                note: GlanceCopy.customCount(appState.agentWidgets.count),
+                                minHeight: 54
+                            )
+                        }
+                        .buttonStyle(.row)
+                        .padding(.top, 8)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                    }
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {
@@ -68,16 +94,41 @@ struct NotificationsScreen: View {
         }
         .screen()
         .task {
+            showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
             await appState.refreshNotificationPermission()
-            if appState.isPaired, appState.notificationChoice != .off {
-                await appState.syncPushRegistration(fullSnapshot: true)
+            if appState.isPaired {
+                await appState.refreshAgentWidgets()
+                if appState.notificationChoice != .off {
+                    await appState.syncPushRegistration(fullSnapshot: true)
+                }
             }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
                 Task { await appState.refreshNotificationPermission() }
             }
         }
+        .onChange(of: showsWidgets) { _, isShowing in
+            if !isShowing {
+                showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
+            }
+        }
+        .fullScreenCover(isPresented: $showsWidgets) {
+            GlanceWidgetsScreen(showsPrivacyToggle: false)
+                .environmentObject(appState)
+        }
+    }
+
+    private var privacyBinding: Binding<Bool> {
+        Binding(
+            get: { showTitlesLocked },
+            set: { next in
+                showTitlesLocked = next
+                GlanceSnapshotStore().showTitlesLocked = next
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        )
     }
 
     private var isFailed: Bool {

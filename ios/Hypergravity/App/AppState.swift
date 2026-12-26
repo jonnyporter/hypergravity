@@ -5,6 +5,7 @@ import Observation
 #if os(iOS)
 import UIKit
 import UserNotifications
+import WidgetKit
 #endif
 
 @MainActor
@@ -105,6 +106,11 @@ final class AppState: ObservableObject {
     @Published private(set) var pushUnsupported = false
     @Published private(set) var pushError: String?
     @Published private(set) var isSyncingPush = false
+    @Published private(set) var glanceUnsupported = false
+    @Published private(set) var widgetsUnsupported = false
+    @Published private(set) var agentWidgets: [AgentWidget] = []
+    /// Buffered rule detail route requested by `OpenHypergravityReviewIntent` until `RootView` opens it.
+    @Published var pendingRuleDetailID: String?
 
     #if os(iOS)
     let liveActivity = LiveActivityController()
@@ -153,6 +159,8 @@ final class AppState: ObservableObject {
     private var presenceTask: Task<Void, Never>?
     private var presenceSequencer = PhonePresenceSequencer()
     private var activeSessionID: String?
+    private var lastSupportsPinLater = false
+    private var glanceRefreshTask: Task<Void, Never>?
     private let defaults: UserDefaults
     private var confirmedSessions: [SessionSummary] = []
     private var pendingOrgChanges: [String: PendingChanges] = [:]
@@ -193,6 +201,7 @@ final class AppState: ObservableObject {
                 if let keys = saved.keys {
                     try? PushKeyStore.save(keys)
                 }
+                try? WidgetConnectionStore.save(saved.widgetCredentials)
                 #endif
                 let client = APIClient(config: saved)
                 let work = ModelsWork(client, device: .phone)
@@ -203,9 +212,16 @@ final class AppState: ObservableObject {
             } else {
                 #if os(iOS)
                 try? PushKeyStore.clear()
+                try? WidgetConnectionStore.clear()
+                GlanceSnapshotCoordinator.clear()
+                SpotlightIndex.clear()
                 #endif
                 self.macBefore = MacBefore(name: saved.macName, address: saved.normalizedLANURL, token: saved.token)
             }
+        } else {
+            #if os(iOS)
+            try? WidgetConnectionStore.clear()
+            #endif
         }
         #if os(iOS)
         liveActivity.onPushToken = { [weak self] token in
@@ -261,8 +277,16 @@ final class AppState: ObservableObject {
     func sceneDidBecomeActive() {
         isAppActive = true
         #if os(iOS)
-        if let keys = connectionConfig?.keys, PushKeyStore.load() != keys {
-            try? PushKeyStore.save(keys)
+        if let config = connectionConfig, config.isConfigured {
+            if let keys = config.keys, PushKeyStore.load() != keys {
+                try? PushKeyStore.save(keys)
+            }
+            let creds = config.widgetCredentials
+            if WidgetConnectionStore.load() != creds {
+                try? WidgetConnectionStore.save(creds)
+            }
+        } else {
+            try? WidgetConnectionStore.clear()
         }
         #endif
         needsReconcileDelivered = true
@@ -302,6 +326,8 @@ final class AppState: ObservableObject {
         trackersSupport.markDisconnectedForReconnect()
         trackersGeneration &+= 1
         pushUnsupported = false
+        glanceUnsupported = false
+        widgetsUnsupported = false
         presenceTask?.cancel()
         presenceTask = nil
         presenceSequencer.reset()
@@ -664,6 +690,7 @@ final class AppState: ObservableObject {
             if let keys = updated.keys {
                 try? PushKeyStore.save(keys)
             }
+            try? WidgetConnectionStore.save(updated.widgetCredentials)
             #endif
             status = fetchedStatus
         } catch {
@@ -703,6 +730,13 @@ final class AppState: ObservableObject {
         self.registeredAPNSToken = nil
         self.pushUnsupported = false
         self.pushError = nil
+        self.glanceUnsupported = false
+        self.widgetsUnsupported = false
+        self.agentWidgets = []
+        self.pendingRuleDetailID = nil
+        self.lastSupportsPinLater = false
+        self.glanceRefreshTask?.cancel()
+        self.glanceRefreshTask = nil
         self.notificationChoiceGeneration &+= 1
         self.notificationChoiceTask?.cancel()
         self.notificationChoiceTask = nil
@@ -791,6 +825,10 @@ final class AppState: ObservableObject {
         ConnectionConfigStore.clear()
         #if os(iOS)
         try? PushKeyStore.clear()
+        try? WidgetConnectionStore.clear()
+        GlanceSnapshotCoordinator.clear()
+        SpotlightIndex.clear()
+        WidgetCenter.shared.reloadAllTimelines()
         #endif
         apiClient = nil
         modelsWorkObservationID &+= 1
@@ -815,6 +853,13 @@ final class AppState: ObservableObject {
         pushUnsupported = false
         pushError = nil
         isSyncingPush = false
+        glanceUnsupported = false
+        widgetsUnsupported = false
+        agentWidgets = []
+        pendingRuleDetailID = nil
+        lastSupportsPinLater = false
+        glanceRefreshTask?.cancel()
+        glanceRefreshTask = nil
         activeSessionID = nil
         lastLiveState = nil
         needsReconcileDelivered = false
@@ -939,6 +984,9 @@ final class AppState: ObservableObject {
                         }
                         self.connectionConfig = cfg
                         try? ConnectionConfigStore.save(cfg)
+                        #if os(iOS)
+                        try? WidgetConnectionStore.save(cfg.widgetCredentials)
+                        #endif
                     }
                 }
 
@@ -974,6 +1022,9 @@ final class AppState: ObservableObject {
                 self.applySessionsSnapshot(fetchedSessions, startedSavedCount: startedSavedCount)
                 self.syncProjectMerges()
                 self.syncNotificationsFromSessions(reconcileDelivered: true)
+                #if os(iOS)
+                self.syncGlanceAndSpotlight()
+                #endif
                 self.connectionSucceeded()
                 if self.shouldResetProjectCapabilities {
                     self.resetDegradedProjectWorks()
@@ -1026,6 +1077,9 @@ final class AppState: ObservableObject {
                         }
                         self.connectionConfig = cfg
                         try? ConnectionConfigStore.save(cfg)
+                        #if os(iOS)
+                        try? WidgetConnectionStore.save(cfg.widgetCredentials)
+                        #endif
                     }
                 }
             } catch {
@@ -1098,6 +1152,9 @@ final class AppState: ObservableObject {
 
             syncProjectMerges()
             syncNotificationsFromSessions(reconcileDelivered: true)
+            #if os(iOS)
+            syncGlanceAndSpotlight()
+            #endif
             connectionSucceeded()
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
@@ -1140,6 +1197,9 @@ final class AppState: ObservableObject {
                         }
                         connectionConfig = cfg
                         try? ConnectionConfigStore.save(cfg)
+                        #if os(iOS)
+                        try? WidgetConnectionStore.save(cfg.widgetCredentials)
+                        #endif
                     }
                 }
             }
@@ -1199,6 +1259,11 @@ final class AppState: ObservableObject {
             if didChangeSessions || needsReconcileDelivered {
                 syncNotificationsFromSessions(reconcileDelivered: true)
             }
+            #if os(iOS)
+            if didChangeSessions {
+                syncGlanceAndSpotlight()
+            }
+            #endif
             connectionSucceeded()
             async let needsTask: Void = refreshNeeds()
             if supportsProjects {
@@ -3296,12 +3361,22 @@ final class AppState: ObservableObject {
 
     func handleSilentPush(_ payload: PushPayload) async {
         #if os(iOS)
+        let updatedSnapshot = NotificationDecrypter.updateGlanceSnapshot(
+            for: NotificationDecrypter.makeResult(from: payload)
+        )
         if let badge = payload.badge {
             let applied = notificationChoice == .off ? 0 : NotificationPolicy.badgeCount(needsYou: badge)
             try? await UNUserNotificationCenter.current().setBadgeCount(applied)
         }
         if !payload.dismissIDs.isEmpty {
             await PushDelegate.sweepDelivered(matching: payload.dismissIDs)
+        }
+        var refreshedLive = false
+        if payload.kind == .clear {
+            refreshedLive = await refreshGlanceFromMacForSilentPush()
+        }
+        if updatedSnapshot != nil || refreshedLive {
+            WidgetCenter.shared.reloadAllTimelines()
         }
         #endif
         guard notificationChoice != .off else { return }
@@ -3315,6 +3390,139 @@ final class AppState: ObservableObject {
         lastLiveState = next
         await scheduleLiveActivitySync(with: next, expectedChoiceGeneration: notificationChoiceGeneration)
     }
+
+    #if os(iOS)
+    private func syncGlanceAndSpotlight() {
+        SpotlightIndex.update(sessions: sessions)
+        if glanceUnsupported {
+            saveFallbackGlanceSnapshot(supportsPinLater: lastSupportsPinLater)
+            return
+        }
+        guard glanceRefreshTask == nil else { return }
+        glanceRefreshTask = Task { [weak self] in
+            defer { self?.glanceRefreshTask = nil }
+            await self?.refreshGlanceSnapshot()
+        }
+    }
+
+    private func saveFallbackGlanceSnapshot(supportsPinLater: Bool) {
+        let store = GlanceSnapshotStore()
+        let next = GlanceSnapshotBuilder.fromSessions(sessions, supportsPinLater: supportsPinLater)
+        let didChange = GlanceSnapshotCoordinator.withLock { () -> Bool in
+            let changed = GlanceSnapshotCoordinator.hasVisibleChange(from: store.load(), to: next)
+            store.save(next)
+            return changed
+        }
+        if didChange {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    func refreshGlanceSnapshot() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        do {
+            let result = try await client.fetchGlanceExact()
+            guard !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client else { return }
+            let snapshot: GlanceSnapshot
+            switch result {
+            case let .loaded(live):
+                glanceUnsupported = false
+                lastSupportsPinLater = live.supportsPinLater
+                agentWidgets = live.widgets
+                snapshot = live
+            case let .unsupported(fallback):
+                glanceUnsupported = true
+                lastSupportsPinLater = fallback.supportsPinLater
+                snapshot = fallback
+            }
+            let store = GlanceSnapshotStore()
+            let didChange = GlanceSnapshotCoordinator.withLock { () -> Bool in
+                let changed = GlanceSnapshotCoordinator.hasVisibleChange(from: store.load(), to: snapshot)
+                store.save(snapshot)
+                return changed
+            }
+            if didChange {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        } catch {
+            // Keep the previous snapshot timestamp intact when /api/glance fails transiently.
+            return
+        }
+    }
+
+    private func refreshGlanceFromMacForSilentPush() async -> Bool {
+        if let client = apiClient {
+            let expectedGeneration = pairingGeneration
+            if let live = try? await client.fetchGlanceSnapshot(timeout: 5),
+               !Task.isCancelled,
+               pairingGeneration == expectedGeneration,
+               apiClient === client {
+                GlanceSnapshotCoordinator.save(live)
+                return true
+            }
+        }
+        let widgetClient = WidgetClient(
+            credentialsStore: WidgetConnectionStore.shared,
+            snapshotStore: nil,
+            timeout: 5
+        )
+        guard let live = try? await widgetClient.fetchGlance() else {
+            return false
+        }
+        GlanceSnapshotCoordinator.save(live)
+        return true
+    }
+
+    func refreshAgentWidgets() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        do {
+            let result = try await client.fetchWidgetsExact()
+            guard !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client else { return }
+            switch result {
+            case let .loaded(widgets):
+                widgetsUnsupported = false
+                agentWidgets = widgets
+                let store = GlanceSnapshotStore()
+                GlanceSnapshotCoordinator.withLock {
+                    guard var snapshot = store.load() else { return }
+                    snapshot.widgets = widgets
+                    store.save(snapshot)
+                }
+                WidgetCenter.shared.reloadAllTimelines()
+            case .unsupported:
+                widgetsUnsupported = true
+                agentWidgets = []
+            }
+        } catch {
+            return
+        }
+    }
+
+    func removeAgentWidget(slot: String) async -> String? {
+        guard let client = apiClient else { return GlanceCopy.removeFailed }
+        let expectedGeneration = pairingGeneration
+        do {
+            _ = try await client.deleteAgentWidget(slot: slot)
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            agentWidgets.removeAll { $0.slot == slot }
+            let store = GlanceSnapshotStore()
+            GlanceSnapshotCoordinator.withLock {
+                guard var snapshot = store.load() else { return }
+                snapshot.widgets.removeAll { $0.slot == slot }
+                store.save(snapshot)
+            }
+            WidgetCenter.shared.reloadAllTimelines()
+            return nil
+        } catch {
+            guard !error.isCancellation, pairingGeneration == expectedGeneration, apiClient === client else {
+                return nil
+            }
+            return GlanceCopy.removeFailed
+        }
+    }
+    #endif
 
     private func scheduleLiveActivitySync(with state: LiveState, expectedChoiceGeneration: UInt64) async {
         #if os(iOS)

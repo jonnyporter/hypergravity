@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 
 @main
@@ -25,6 +26,10 @@ struct HypergravityApp: App {
                     case .ignore:
                         break
                     }
+                }
+                // A tap on a session in the iPhone's own search.
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    openSessionDeepLink(activity.userInfo?[CSSearchableItemActivityIdentifier] as? String)
                 }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -146,6 +151,11 @@ private struct RootView: View {
         }
         .onChange(of: navigator.path.last?.chat?.session.id, initial: true) { _, sessionID in
             appState.setActiveSessionID(sessionID)
+        }
+        .onChange(of: appState.pendingRuleDetailID, initial: true) { _, ruleID in
+            guard let ruleID else { return }
+            appState.pendingRuleDetailID = nil
+            navigator.open(.ruleDetail(ruleID))
         }
         // Another Mac, or none: whatever is open belongs to the old one.
         .onChange(of: appState.pairingGeneration) { _, _ in navigator.home() }

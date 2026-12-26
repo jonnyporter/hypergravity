@@ -9,6 +9,8 @@ struct ConnectionScreen: View {
 
     @State private var milliseconds: Int?
     @State private var asksToUnpair = false
+    @State private var showsWidgets = false
+    @State private var showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
 
     private var config: ConnectionConfig? { appState.connectionConfig }
     private var route: ActiveRoute { config?.activeRoute ?? .lan }
@@ -46,6 +48,12 @@ struct ConnectionScreen: View {
                     }
                     link("Address and keys", address, to: .byHand)
                     link(NotificationCopy.title, notificationsNote, to: .notifications)
+                    Button { showsWidgets = true } label: {
+                        LinkRowLabel(title: GlanceCopy.privacyHeading, note: widgetsNote)
+                    }
+                    .buttonStyle(.row)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
                     SectionLabel(Copy.MovingIn.preferencesHeading).padding(.top, 20).padding(.bottom, 8)
                     link("Colors", "Accent, black hole, changed lines", to: .colors)
                     if MovingInPhoneEntry.showsTrackersEntry(support: appState.trackersSupport, isOffline: isOffline) {
@@ -81,7 +89,11 @@ struct ConnectionScreen: View {
         .screen()
         .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration)") { await measure() }
         .task {
+            showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
             await appState.refreshNotificationPermission()
+            if appState.isPaired {
+                await appState.refreshAgentWidgets()
+            }
             await appState.refreshDeviceIdentity()
             if appState.isConnected {
                 async let importsTask: Void = appState.refreshImports()
@@ -91,8 +103,18 @@ struct ConnectionScreen: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
                 Task { await appState.refreshNotificationPermission() }
             }
+        }
+        .onChange(of: showsWidgets) { _, isShowing in
+            if !isShowing {
+                showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
+            }
+        }
+        .fullScreenCover(isPresented: $showsWidgets) {
+            GlanceWidgetsScreen(showsPrivacyToggle: true)
+                .environmentObject(appState)
         }
         .confirmationDialog(
             "Unpair \(config?.macName ?? "your Mac")?", isPresented: $asksToUnpair, titleVisibility: .visible
@@ -194,6 +216,15 @@ struct ConnectionScreen: View {
             return NotificationCopy.osOff
         }
         return NotificationPolicy.title(for: appState.notificationChoice)
+    }
+
+    private var widgetsNote: String {
+        if !appState.widgetsUnsupported, !appState.agentWidgets.isEmpty {
+            return GlanceCopy.customCount(appState.agentWidgets.count)
+        }
+        return showTitlesLocked
+            ? "Titles shown on Lock Screen" // words: draft
+            : "Titles hidden on Lock Screen" // words: draft
     }
 
     private func link(_ title: String, _ note: String, to route: Route) -> some View {

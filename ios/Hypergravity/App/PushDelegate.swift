@@ -2,6 +2,7 @@ import ActivityKit
 import Foundation
 import UIKit
 import UserNotifications
+import WidgetKit
 
 /// Bridges APNs registration, silent pushes, notification categories, and banner actions.
 final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -15,19 +16,25 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
 
     private let actionCoordinator = NotificationActionCoordinator()
 
+    @MainActor private static weak var shared: PushDelegate?
     @MainActor private var onDeviceToken: ((String) -> Void)?
     @MainActor private var onSilentPush: ((PushPayload) async -> Void)?
     @MainActor private var onNavigate: ((NotificationNavigationTarget) -> Void)?
+    @MainActor private var onRuleDetail: ((String) -> Void)?
     @MainActor private var onDecisionCompleted: (() -> Void)?
     @MainActor private var clientProvider: (() -> APIClient?)?
     @MainActor private var activeSessionIDProvider: (() -> String?)?
     @MainActor private var bufferedToken: String?
     @MainActor private var pendingNavigation: NotificationNavigationTarget?
+    @MainActor private var pendingRuleDetailID: String?
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        Task { @MainActor [weak self] in
+            Self.shared = self
+        }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.setNotificationCategories(Self.categories())
@@ -39,6 +46,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         appState: AppState,
         openTarget: @escaping (NotificationNavigationTarget) -> Void
     ) {
+        Self.shared = self
         onDeviceToken = { [weak appState] token in
             appState?.didReceiveAPNsToken(token)
         }
@@ -46,6 +54,9 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
             await appState?.handleSilentPush(payload)
         }
         onNavigate = openTarget
+        onRuleDetail = { [weak appState] ruleID in
+            appState?.pendingRuleDetailID = ruleID
+        }
         onDecisionCompleted = { [weak appState] in
             Task { await appState?.refreshLiveSilently() }
         }
@@ -63,6 +74,25 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         if let pendingNavigation {
             self.pendingNavigation = nil
             openTarget(pendingNavigation)
+        }
+        if let pendingRuleDetailID {
+            self.pendingRuleDetailID = nil
+            appState.pendingRuleDetailID = pendingRuleDetailID
+        }
+    }
+
+    @MainActor
+    static func deliverFromIntent(_ target: NotificationNavigationTarget) {
+        shared?.deliverNavigation(target)
+    }
+
+    @MainActor
+    static func deliverRuleDetailFromIntent(_ ruleID: String) {
+        guard let shared else { return }
+        if let onRuleDetail = shared.onRuleDetail {
+            onRuleDetail(ruleID)
+        } else {
+            shared.pendingRuleDetailID = ruleID
         }
     }
 
@@ -106,6 +136,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
             if let onSilentPush = self.onSilentPush, let payload = decrypted.payload {
                 await onSilentPush(payload)
             } else {
+                let updatedSnapshot = NotificationDecrypter.updateGlanceSnapshot(for: decrypted)
                 if let badge = decrypted.badge {
                     let applied = NotificationPreferenceStore().choice == .off
                         ? 0
@@ -115,12 +146,35 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
                 if !decrypted.dismissIDs.isEmpty {
                     await Self.sweepDelivered(matching: decrypted.dismissIDs)
                 }
+                var refreshedLive = false
                 if let payload = decrypted.payload {
                     await self.updateLiveActivityFromPayload(payload)
+                    if payload.kind == .clear {
+                        refreshedLive = await Self.refreshGlanceInBackground()
+                    }
+                }
+                if updatedSnapshot != nil || refreshedLive {
+                    WidgetCenter.shared.reloadAllTimelines()
                 }
             }
             completionHandler(.newData)
         }
+    }
+
+    @MainActor
+    private static func refreshGlanceInBackground() async -> Bool {
+        let assertion = BackgroundAssertion(name: "net.oovra.hypergravity.glanceClear")
+        defer { assertion.end() }
+        let client = WidgetClient(
+            credentialsStore: WidgetConnectionStore.shared,
+            snapshotStore: nil,
+            timeout: 5
+        )
+        guard let live = try? await client.fetchGlance() else {
+            return false
+        }
+        GlanceSnapshotCoordinator.save(live)
+        return true
     }
 
     func userNotificationCenter(
