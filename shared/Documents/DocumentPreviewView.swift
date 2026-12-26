@@ -607,3 +607,57 @@ private struct QuickLookPreviewView: UIViewControllerRepresentable {
     }
 }
 #endif
+
+// MARK: - A file that is shown and not typed in
+
+/// Which viewer a file gets that is not typed in.
+enum FilePreview: Equatable, Sendable {
+    case document, table, archive
+    case media(isVideo: Bool)
+
+    init?(_ kind: OpenedFile.Kind) {
+        switch kind {
+        case .pdf, .document: self = .document
+        case .table: self = .table
+        case .archive: self = .archive
+        case .audio: self = .media(isVideo: false)
+        case .video: self = .media(isVideo: true)
+        case .text, .env, .secret, .picture, .binary, .large: return nil
+        }
+    }
+}
+
+/// The viewer for one opened file, the same on the Mac and the iPhone.
+struct FilePreviewView: View {
+    let preview: FilePreview
+    let file: FileKey
+    let opened: OpenedFile
+    let service: any FilesService
+    /// The file itself, when it lies on this device.
+    var localURL: URL?
+    var onOpenOutside: (() -> Void)?
+    var onEditAsText: (() -> Void)?
+
+    var body: some View {
+        Group {
+            switch preview {
+            case .document:
+                DocumentPreviewView(
+                    file: file, kind: opened.kind, service: service, localURL: localURL,
+                    fileSize: Int64(opened.size), pageCount: opened.docMeta?.pages, onOpenOutside: onOpenOutside
+                )
+            case .table:
+                TablePreviewView(file: file, service: service, docMeta: opened.docMeta, fileSize: opened.size, onEditAsText: onEditAsText)
+            case .archive:
+                ArchivePreviewView(file: file, service: service, onOpenOutside: onOpenOutside)
+            case .media(let isVideo):
+                MediaPreviewView(
+                    file: file, isVideo: isVideo, service: service, localURL: localURL, fileSize: Int64(opened.size),
+                    durationSeconds: opened.docMeta?.durationSeconds, onOpenOutside: onOpenOutside
+                )
+            }
+        }
+        // A file that was written anew is read anew.
+        .id(file.path + "\n" + opened.version)
+    }
+}

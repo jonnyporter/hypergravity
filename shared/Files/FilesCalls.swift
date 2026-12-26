@@ -239,3 +239,13 @@ final class FilesCalls: FilesService, EnvService {
     func watch(_ files: [FileKey: String]) async { await socket.watch(files) }
     func news() async -> AsyncStream<FilesNews> { await socket.news() }
 }
+
+extension APIClient {
+    /// The page of a tool's app, checked by the helper.
+    func mcpApp(serverID: String, uri: String, sessionID: String) async throws -> MCPAppDescriptor {
+        try await send(
+            method: "GET", path: "/api/tools/mcp-app",
+            queryItems: [URLQueryItem(name: "server", value: serverID), URLQueryItem(name: "uri", value: uri), URLQueryItem(name: "session", value: sessionID)]
+        )
+    }
+}

@@ -1217,13 +1217,29 @@ struct ChangedFile: View {
                     .overlay(alignment: .top) { Rule() }
                 }
 
-                if diff.isEmpty {
+                if !file.docLines.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(file.docLines.enumerated()), id: \.offset) { _, line in
+                            Text(verbatim: line)
+                                .type(.macRow)
+                                .foregroundStyle(HG.ink)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+                }
+
+                if diff.isEmpty, file.docLines.isEmpty {
                     Text("No line changes to show for this file.")
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                         .padding(.horizontal, 20)
                         .padding(.bottom, 12)
-                } else {
+                } else if !diff.isEmpty {
                     Group {
                         if supportsStep3 {
                             if isSplit, !diff.isNewFile {

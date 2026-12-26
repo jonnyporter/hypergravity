@@ -656,6 +656,15 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(opened.count, 1)
     }
 
+    func testOpeningAFileLeavesTheTextOfATableBehind() {
+        let window = WindowModel(session: "s")
+        window.openFile("prices.csv")
+        window.isTableText = true
+        window.openFile("notes.txt")
+        XCTAssertFalse(window.isTableText)
+        XCTAssertFalse(window.isAsText)
+    }
+
     func testAFileChangeOpensOnceAndACommandDoesNot() {
         let window = WindowModel()
         window.show("s")

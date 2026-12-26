@@ -10,13 +10,18 @@ struct FilesPage: View {
     var body: some View {
         if let files = app.files {
             if let path = window.file {
-                FilePage(work: files.work(FileKey(place: .session(session.id), path: path), asText: window.isAsText), files: files, folder: session.workspacePath) {
-                    // From the text of a file with keys back to its names, from there to the list.
-                    if window.isAsText { window.isAsText = false } else { window.file = nil }
+                let isAsText = window.isAsText || window.isTableText
+                FilePage(work: files.work(FileKey(place: .session(session.id), path: path), asText: isAsText), files: files, folder: session.workspacePath) {
+                    // From the text of a file with keys or of a table back to what was shown, from there to the list.
+                    if window.isTableText { window.isTableText = false }
+                    else if window.isAsText { window.isAsText = false }
+                    else { window.file = nil }
                 } onText: { line in
                     window.openFile(path, FileTarget(line: line), isAsText: true)
+                } onTableText: {
+                    window.isTableText = true
                 }
-                .id(window.isAsText ? path + "\n" : path)
+                .id(isAsText ? path + "\n" : path)
             } else {
                 FileList(files: files, place: .session(session.id), folder: session.workspacePath)
             }
@@ -39,6 +44,8 @@ struct FilePage: View {
     var onBack: (() -> Void)?
     /// Shows a file with keys as it is.
     var onText: (Int?) -> Void = { _ in }
+    /// Shows a table as text to type in.
+    var onTableText: () -> Void = {}
 
     private func showHistory(_ line: Int) {
         guard !work.hasUnsaved, !work.isAsText else { return }
@@ -59,7 +66,7 @@ struct FilePage: View {
             FileHead(work: work, folder: folder, onBack: onBack)
             if work.asksForLine, let text = work.text { LineField(work: work, count: text.lines.count) }
             FileNotices(work: work, onClose: onBack)
-            FileText.Page(work: work, files: files, folder: folder, palette: ColorStore.shared.palette, onText: onText)
+            FileText.Page(work: work, files: files, folder: folder, palette: ColorStore.shared.palette, onText: onText, onTableText: onTableText)
                 .lineHistory(enabled: app.isConnected && !historyUnsupported && !work.isAsText) { showHistory($0) }
                 .popover(item: $history) { target in
                     if let client = app.client {
@@ -119,6 +126,8 @@ struct FileWindow: View {
     var body: some View {
         FilePage(work: isAsText ? files.work(work.key, asText: true) : work, files: files, folder: folder, onBack: isAsText ? { isAsText = false } : nil) { line in
             files.work(work.key, asText: true).target = FileTarget(line: line)
+            isAsText = true
+        } onTableText: {
             isAsText = true
         }
             .id(isAsText)
@@ -272,6 +281,7 @@ extension FileText {
         let palette: Palette
         /// Shows a file with keys as it is.
         let onText: (Int?) -> Void
+        let onTableText: () -> Void
 
         var body: some View {
             switch work.phase {
@@ -292,6 +302,13 @@ extension FileText {
                     Words(text: Copy.Env.secretFile) { Button(Copy.Env.showText) { onText(nil) } }
                 } else if work.file?.kind == .picture {
                     Picture(path: (folder as NSString).appendingPathComponent(work.key.path))
+                } else if let file = work.file, let preview = FilePreview(file.kind) {
+                    let path = (folder as NSString).appendingPathComponent(work.key.path)
+                    FilePreviewView(
+                        preview: preview, file: work.key, opened: file, service: files.service,
+                        localURL: FileManager.default.fileExists(atPath: path) ? URL(fileURLWithPath: path) : nil,
+                        onOpenOutside: { Outside.openInEditor(path) }, onEditAsText: onTableText
+                    )
                 } else {
                     let path = (folder as NSString).appendingPathComponent(work.key.path)
                     Words(text: work.file?.kind == .large ? Copy.Files.tooLarge : Copy.Files.noText) {

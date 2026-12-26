@@ -1256,6 +1256,11 @@ struct ChangedFileItem: Codable, Identifiable, Equatable, Sendable {
     /// Additional document diff lines beyond `docDiff`.
     var docDiffMore: Int
 
+    /// What changed in a document, one sentence a line, and how much more there is.
+    var docLines: [String] {
+        docDiffMore > 0 && !docDiff.isEmpty ? docDiff + [Copy.Docs.moreDiffLines(docDiffMore)] : docDiff
+    }
+
     enum CodingKeys: String, CodingKey {
         case path, status, diff, parts
         case isOwn = "is_own"

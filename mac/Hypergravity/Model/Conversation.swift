@@ -113,7 +113,7 @@ final class Conversation: Identifiable {
     /// Moves a message that waits in line to the front.
     func sendNow(_ steer: QueuedSteer) async {
         await socket.cancelSteer(steerID: steer.id)
-        let didSend = await socket.sendSteer(content: steer.content, mode: .interrupt, images: steer.imageDataURLs)
+        let didSend = await socket.sendSteer(content: steer.content, mode: .interrupt, images: steer.imageDataURLs, attachments: steer.attachments)
         if !didSend {
             if draft.isEmpty { draft = steer.content }
             return

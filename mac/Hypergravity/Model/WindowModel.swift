@@ -396,6 +396,8 @@ final class WindowModel {
     var words = WordSearch()
     /// The open file has keys, and they are shown.
     var isAsText = false
+    /// The open file is a table that is typed in as text.
+    var isTableText = false
     /// As wide as the lines of the open file need, until somebody chooses a width.
     var wantedWidth: CGFloat?
     private(set) var hasChosenWidth = false
@@ -415,6 +417,7 @@ final class WindowModel {
         }
         file = path
         self.isAsText = isAsText
+        isTableText = false
         self.target = target ?? FileTarget()
         open(.files)
     }

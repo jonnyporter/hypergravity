@@ -26,6 +26,17 @@ struct ConversationView: View {
 
     private var isWorking: Bool { socket.agentState.isActive }
 
+    /// What the app of a tool may do in this conversation. Calls of tools have no way to the helper yet, so the default refuses them.
+    private var appHost: MCPAppHost {
+        let conversation = conversation, client = app.client, id = session.id, mode = session.agentMode
+        var host = MCPAppHost()
+        host.agentMode = { mode }
+        host.currentDraft = { conversation.draft }
+        host.setDraft = { conversation.draft = $0 }
+        if let client { host.loadDescriptor = { try await client.mcpApp(serverID: $0, uri: $1, sessionID: id) } }
+        return host
+    }
+
     var body: some View {
         let now = Standing(session, socket, window, app)
         let look = WorkSteps.Look(now.work, isHere: isInFront && scenePhase == .active)
@@ -452,6 +463,8 @@ struct ConversationView: View {
                 .standsAt(end)
             }
             .keeps(end)
+            .environment(\.inlineImageLoader, app.files.map { WorkspaceImages.loader($0.service, sessionID: session.id) })
+            .environment(\.mcpAppHost, appHost)
             .onChange(of: items.count, initial: true) { _, count in earlier.changed(count: count, isAtEnd: end.isAtEnd) }
             .onChange(of: socket.messages.count) { old, new in
                 if Self.shouldJumpToEndOnMessagesChange(

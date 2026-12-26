@@ -110,6 +110,23 @@ private final class SyncLog: @unchecked Sendable {
 }
 
 @Suite(.serialized) struct DocumentTableTests {
+    @Test func onlyFilesThatAreNotTypedInGetAViewer() {
+        #expect(FilePreview(.pdf) == .document)
+        #expect(FilePreview(.document) == .document)
+        #expect(FilePreview(.table) == .table)
+        #expect(FilePreview(.archive) == .archive)
+        #expect(FilePreview(.audio) == .media(isVideo: false))
+        #expect(FilePreview(.video) == .media(isVideo: true))
+        for kind in [OpenedFile.Kind.text, .env, .secret, .picture, .binary, .large] { #expect(FilePreview(kind) == nil) }
+    }
+
+    @Test func aPictureOfTheFolderIsReadWholeOrNotAtAll() async throws {
+        let whole = FakePreviewFiles(rawRange: { _, _, _ in RawByteRange(data: Data([1, 2, 3]), start: 0, totalSize: 3, contentType: nil) })
+        #expect(try await WorkspaceImages.loader(whole, sessionID: "s")("a.png") == Data([1, 2, 3]))
+        let part = FakePreviewFiles(rawRange: { _, _, _ in RawByteRange(data: Data([1]), start: 0, totalSize: 50_000_000, contentType: nil) })
+        await #expect(throws: WorkspaceImages.TooLarge.self) { try await WorkspaceImages.loader(part, sessionID: "s")("a.png") }
+    }
+
     private let sampleKey = FileKey(place: .session("s1"), path: "pricing.xlsx")
 
     // MARK: - OpenedFile.Kind and doc_meta

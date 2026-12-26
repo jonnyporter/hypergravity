@@ -10,6 +10,20 @@ import UIKit
 /// Optional loader wired by Mac and iPhone screens to read workspace images via `/api/files/raw`.
 typealias InlineImageLoader = @Sendable (_ relativePath: String) async throws -> Data
 
+enum WorkspaceImages {
+    struct TooLarge: Error {}
+
+    /// Reads a picture of a session's folder through the helper, and never more than a picture may have.
+    static func loader(_ service: any FilesService, sessionID: String) -> InlineImageLoader {
+        { path in
+            let limit = InlineImageSource.maxRasterBytes
+            let range = try await service.rawRange(FileKey(place: .session(sessionID), path: path), start: 0, length: limit)
+            guard range.data.count <= limit, (range.totalSize ?? Int64(range.data.count)) <= Int64(range.data.count) else { throw TooLarge() }
+            return range.data
+        }
+    }
+}
+
 extension EnvironmentValues {
     @Entry var inlineImageLoader: InlineImageLoader? = nil
 }

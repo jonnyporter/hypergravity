@@ -3,6 +3,15 @@ import Testing
 @testable import Shared
 
 struct DocumentWorkTests {
+    @Test func theSentencesOfADocumentSayHowManyMoreThereAre() {
+        var file = ChangedFileItem(path: "report.pdf", status: "modified")
+        #expect(file.docLines.isEmpty)
+        file.docDiff = ["Page 3: changed"]
+        #expect(file.docLines == ["Page 3: changed"])
+        file.docDiffMore = 4
+        #expect(file.docLines == ["Page 3: changed", Copy.Docs.moreDiffLines(4)])
+    }
+
     // MARK: - DocumentMeta
 
     @Test func decodesDocumentMetaAndRoundTrips() throws {
