@@ -41,6 +41,7 @@ class View:
     # Only a digest of these values survives the request.
     seen: list[Any] = field(default_factory=list)
     targets: list[Any] = field(default_factory=list)
+    checkpoint_tree: str | None = None
     approved: dict[str, tuple[str | None, ...]] = field(default_factory=dict)
     push: dict[str, str | None] = field(default_factory=dict)
 
@@ -398,6 +399,7 @@ async def look(
                 from ..work_checkpoints import RestoreCheckpointRequest
                 selected = RestoreCheckpointRequest.model_validate(body)
                 preview = await state.work.checkpoints.preview(root, path["id"], selected.files)
+                view.checkpoint_tree = preview.tree
                 view.seen.append(preview)
                 view.facts.extend(_short(change.path) for change in preview.changes)
                 if preview.branch_moved:

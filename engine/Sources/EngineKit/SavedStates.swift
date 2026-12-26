@@ -43,6 +43,7 @@ struct LookBackAnswer: Encodable, Sendable {
     var changes: [Change]
     /// There are other commits now. They stay, only the files change.
     var branchMoved: Bool
+    var tree: String?
 }
 
 struct GoBackAnswer: Encodable, Sendable {
@@ -77,19 +78,25 @@ extension Engine {
                 }
                 return LookBackAnswer.Change(path: change.path, kind: kind)
             },
-            branchMoved: preview.headChangedSinceCheckpoint
+            branchMoved: preview.headChangedSinceCheckpoint, tree: preview.liveTree
         )
     }
 
     func goBack(_ question: Question) async throws -> Answer {
         let (folder, state) = try await savedState(question)
-        let result = try await core.checkpoints.restore(
-            worktree: folder,
-            target: state,
-            paths: question.files,
-            backupIgnoredPatterns: [],
-            isUndo: question.isUndo == true
-        )
+        let result: RestoreResult
+        do {
+            result = try await core.checkpoints.restore(
+                worktree: folder,
+                target: state,
+                paths: question.files,
+                backupIgnoredPatterns: [],
+                isUndo: question.isUndo == true,
+                expectedTree: question.tree
+            )
+        } catch is RestoreTreeChanged {
+            throw Trouble("Files changed after review.", .treeChanged) // words: draft
+        }
         return GoBackAnswer(
             files: result.restoredPaths, movedAside: result.quarantinedPaths, movedTo: result.quarantineDirectory,
             before: SavedStateAnswer(result.safetyCheckpoint)

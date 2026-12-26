@@ -465,6 +465,7 @@ public struct RestoreFileChange: Identifiable, Codable, Sendable, Hashable {
 }
 
 public struct RestorePreview: Identifiable, Sendable, Equatable {
+    public let liveTree: String?
     public var id: String {
         "\(targetCheckpoint.id.uuidString):\(selectedPaths?.joined(separator: ",") ?? "all")"
     }
@@ -482,6 +483,7 @@ public struct RestorePreview: Identifiable, Sendable, Equatable {
 
     public init(
         targetCheckpoint: Checkpoint,
+        liveTree: String? = nil,
         selectedPaths: [String]? = nil,
         changes: [RestoreFileChange],
         headChangedSinceCheckpoint: Bool,
@@ -489,6 +491,7 @@ public struct RestorePreview: Identifiable, Sendable, Equatable {
         notes: [String] = []
     ) {
         self.targetCheckpoint = targetCheckpoint
+        self.liveTree = liveTree
         self.selectedPaths = selectedPaths
         self.changes = changes
         self.headChangedSinceCheckpoint = headChangedSinceCheckpoint

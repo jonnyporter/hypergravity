@@ -5,6 +5,8 @@ import Foundation
 import LocalStore
 import DeckelModel
 
+public struct RestoreTreeChanged: Error {}
+
 public actor CheckpointService {
     let runner: CommandRunner
     private let store: LocalStore
@@ -434,6 +436,7 @@ public actor CheckpointService {
         }
         return RestorePreview(
             targetCheckpoint: target,
+            liveTree: live.treeOID,
             selectedPaths: paths,
             changes: changes.sorted { $0.path < $1.path },
             headChangedSinceCheckpoint: liveHead != target.headOID,
@@ -496,7 +499,8 @@ public actor CheckpointService {
         useTrashForRemovals: Bool = false,
         simulateSafetyFailure: Bool = false,
         backupIgnoredPatterns: [String] = [],
-        isUndo: Bool = false
+        isUndo: Bool = false,
+        expectedTree: String? = nil
     ) async throws -> RestoreResult {
         try await performRestore(
             worktree: worktree,
@@ -507,7 +511,8 @@ public actor CheckpointService {
             useTrashForRemovals: useTrashForRemovals,
             simulateSafetyFailure: simulateSafetyFailure,
             backupIgnoredPatterns: backupIgnoredPatterns,
-            isUndo: isUndo
+            isUndo: isUndo,
+            expectedTree: expectedTree
         )
     }
 
@@ -536,7 +541,8 @@ public actor CheckpointService {
         useTrashForRemovals: Bool,
         simulateSafetyFailure: Bool,
         backupIgnoredPatterns: [String] = [],
-        isUndo: Bool = false
+        isUndo: Bool = false,
+        expectedTree: String? = nil
     ) async throws -> RestoreResult {
         try requireSameWorktree(worktree, target)
         // Another Git command is writing right now. Wait for it instead of racing it.
@@ -581,6 +587,7 @@ public actor CheckpointService {
                 throw DeckelError.safetyCheckpointFailed(error.localizedDescription)
             }
             do {
+                if let expectedTree, sealed.snapshot.treeOID != expectedTree { throw RestoreTreeChanged() }
                 plan = try await makePlan(from: sealed.snapshot, to: loaded, selection: selection, snapshotter: snapshotter)
                 if let selection, !isUndo {
                     try await requireKnownPaths(selection, checkpoint: target, live: sealed.snapshot, snapshotter: snapshotter)

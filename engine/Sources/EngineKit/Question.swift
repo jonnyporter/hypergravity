@@ -51,6 +51,7 @@ struct Trouble: LocalizedError {
         case notComparable = "not_comparable"
         case notRunning = "not_running"
         case noState = "no_state"
+        case treeChanged = "tree_changed"
     }
 
     var why: Why?

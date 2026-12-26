@@ -147,6 +147,7 @@ class Confirmations:
         if previous and previous.until > now:
             if (previous.request, previous.facts, previous.targets) == (identity, facts, targets):
                 request.state.receipt = previous
+                request.state.checkpoint_tree = view.checkpoint_tree
                 request.state.confirmed = view.approved
                 request.state.push = view.push
                 return shown

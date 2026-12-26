@@ -628,7 +628,20 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         body: RestoreCheckpointRequest,
         request: Request,
     ) -> CheckpointRestore:
-        return await tried(request.app.state.work.checkpoints.restore(path, id, body.files, is_undo=body.is_undo))
+        async def restore() -> CheckpointRestore:
+            try:
+                return await request.app.state.work.checkpoints.restore(
+                    path, id, body.files, is_undo=body.is_undo,
+                    expected_tree=getattr(request.state, "checkpoint_tree", None),
+                    review_again=lambda: request.app.state.sure.guard(request, again=True),
+                )
+            except EngineProblem as exc:
+                if exc.why == "tree_changed":
+                    # The code was consumed before entering the project lock. Offer fresh facts.
+                    await request.app.state.sure.guard(request)
+                raise
+
+        return await tried(restore())
 
     @app.get("/api/running", dependencies=look_guards)
     async def get_running(request: Request) -> dict[str, list[Program]]:

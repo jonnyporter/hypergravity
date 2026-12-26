@@ -653,7 +653,7 @@ def _format_change(screen: Screen, change: dict[str, Any]) -> str:
     return f"  {plain(path, strict=True)}  {fate}"
 
 
-def _preview_signature(preview: dict[str, Any]) -> tuple[bool, tuple[tuple[str, str], ...]]:
+def _preview_signature(preview: dict[str, Any]) -> tuple[bool, str, tuple[tuple[str, str], ...]]:
     items = tuple(
         sorted(
             (str(change.get("path") or ""), str(change.get("kind") or ""))
@@ -661,7 +661,7 @@ def _preview_signature(preview: dict[str, Any]) -> tuple[bool, tuple[tuple[str, 
             if isinstance(change, dict)
         )
     )
-    return bool(preview.get("branch_moved")), items
+    return bool(preview.get("branch_moved")), str(preview.get("tree") or ""), items
 
 
 def _undo_command(before_id: str, undo_paths: list[str], display_root: Path, *, include_folder: bool) -> str:

@@ -1482,6 +1482,17 @@ def test_project_restore_subdir_expand_and_drift(home: Home) -> None:
     assert (many_repo / "a01.txt").read_text() == "v2\n"
     assert (many_repo / "z01.txt").exists()
 
+    # Same path and change kind, but the content changed while the question was visible.
+    (sub / "same.txt").write_text("sub v3\n")
+    changed = home.terminal(sub, "project", "restore", sub_cp, "--file", "same.txt")
+    changed.sees("n no")
+    (sub / "same.txt").write_text("sub v4\n")
+    changed.press("y")
+    changed.sees(words.PROJECT_PREVIEW_CHANGED)
+    changed.press("n")
+    assert changed.ends() == 1
+    assert (sub / "same.txt").read_text() == "sub v4\n"
+
     # Changes made while waiting at the prompt trigger a re-preview before restoring.
     drift_repo = home.folder("cp_drift")
     (drift_repo / "a.txt").write_text("v1\n")

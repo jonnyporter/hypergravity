@@ -431,6 +431,30 @@ struct SavedStatesTests {
         }
     }
 
+    @Test("Reviewed content must still match when a restore seals the worktree")
+    func changedAfterReview() async throws {
+        let harness = try Harness()
+        do {
+            try harness.write("a.txt", "initial")
+            try Harness.git(["add", "a.txt"], in: harness.repo)
+            try Harness.git(["commit", "-q", "-m", "initial"], in: harness.repo)
+            let saved = try await harness.ask(["do": "save", "path": harness.repo.path])
+            let id = try #require(saved["id"] as? String)
+            try harness.write("a.txt", "first")
+            let preview = try await harness.ask(["do": "look_back", "path": harness.repo.path, "state": id])
+            let tree = try #require(preview["tree"] as? String)
+            try harness.write("a.txt", "other")
+            await #expect(throws: NSError.self) {
+                _ = try await harness.ask(["do": "go_back", "path": harness.repo.path, "state": id, "tree": tree])
+            }
+            #expect(try harness.read("a.txt") == "other")
+            await harness.finish()
+        } catch {
+            await harness.finish()
+            throw error
+        }
+    }
+
     @Test("is_undo scopes restore to passed paths and skips missing paths")
     func isUndoScopesAndSkipsMissing() async throws {
         let harness = try Harness()

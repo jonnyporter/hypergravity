@@ -731,3 +731,34 @@ async def test_restore_stays_busy_until_the_engine_acknowledges_cancel(tmp_path,
         assert not checkpoints.is_restoring(str(tmp_path))
         assert not engine._open
         await engine.close()
+
+
+def test_restore_receipt_binds_live_bytes_even_after_final_guard(tmp_path, monkeypatch):
+    from urllib.parse import urlencode
+    from test_sure import see, yes
+
+    repo = make_repo(tmp_path / "repo")
+    file = repo / "a.txt"
+    with _mac_client(tmp_path) as client:
+        client.post("/api/sessions", json={"workspace_path": str(repo)})
+        query = urlencode({"path": str(repo)})
+        saved = client.post(f"/api/project/checkpoints?{query}", json={}).json()
+        path = f"/api/project/checkpoints/{saved['id']}/restore?{query}"
+        body = {"files": ["a.txt"]}
+        file.write_text("first")
+        review = see(client, "POST", path, body)
+        manager = client.app.state.work.checkpoints
+        original = manager._ensure_idle
+
+        async def edit_after_guard(root):
+            await original(root)
+            file.write_text("other")
+
+        monkeypatch.setattr(manager, "_ensure_idle", edit_after_guard)
+        reply = client.post(path, json=body, headers=yes(review))
+        assert reply.status_code == 409, reply.text
+        assert file.read_text() == "other"
+        fresh = reply.json()["sure"]
+        assert fresh["code"] != review["code"]
+        monkeypatch.setattr(manager, "_ensure_idle", original)
+        assert client.post(path, json=body, headers=yes(fresh)).status_code == 200

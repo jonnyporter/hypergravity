@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -49,6 +50,7 @@ class CheckpointChange(BaseModel):
 
 
 class CheckpointPreview(BaseModel):
+    tree: str | None = None
     changes: list[CheckpointChange]
     branch_moved: bool
 
@@ -141,7 +143,9 @@ class WorkCheckpoints:
         return CheckpointPreview(**answer)
 
     async def restore(
-        self, path: str, checkpoint_id: str, files: list[str] | None = None, *, is_undo: bool = False
+        self, path: str, checkpoint_id: str, files: list[str] | None = None, *, is_undo: bool = False,
+        expected_tree: str | None = None,
+        review_again: Callable[[], Awaitable[None]] | None = None,
     ) -> CheckpointRestore:
         root = await project_of(path)
         pending = False
@@ -165,11 +169,15 @@ class WorkCheckpoints:
             if self.is_restoring(root):
                 raise CheckpointConflict(words.RESTORE_IN_PROGRESS)
             await self._ensure_idle(root)
+            if not expected_tree and review_again:
+                # Older engines lack the sealed tree comparison. Recheck under the project lock.
+                await review_again()
             self._restoring.add(root)
             try:
                 answer = await self._ask(
                     "go_back", path=root, state=checkpoint_id, files=files, is_undo=is_undo,
                     limit=120, on_cancel_pending=cancelled,
+                    **({"tree": expected_tree} if expected_tree else {}),
                 )
             finally:
                 if not pending:
