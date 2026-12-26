@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from office import Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
+from office import Asks, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
 from hypergravity_server import git_work, words, work_review
 from hypergravity_server.db import Database, utc_now
@@ -31,7 +31,7 @@ from hypergravity_server.work import ChangeReview, Facts, GuardFinding, Landed, 
 from hypergravity_server.work_keeper import WorkKeeper
 
 
-class _StubAgent:
+class _StubAgent(Asks):
     def __init__(self, db: Database, nets: Nets | None = None) -> None:
         self.db = db
         self.nets = nets or Nets()

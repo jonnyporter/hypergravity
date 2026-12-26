@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from office import git, make_repo, own_surroundings  # noqa: F401
+from office import Asks, git, make_repo, own_surroundings  # noqa: F401
 from pydantic import ValidationError
 
 from hypergravity_server import words, work_agreed
@@ -483,7 +483,7 @@ async def test_work_agreed_calls_nets_begin_and_loads_files_with_keys_to_scrub(
     real_nets.begin = spy_begin  # type: ignore[method-assign]
     real_nets.out_of = spy_out_of  # type: ignore[method-assign]
 
-    class _FakeAgent:
+    class _FakeAgent(Asks):
         def __init__(self) -> None:
             self.db = db
             self.nets = real_nets
@@ -599,7 +599,7 @@ async def test_work_agreed_handles_record_rotation_deletion_and_save_failure(
     projects = Projects(db)
     await projects.start()
 
-    class _FakeAgent:
+    class _FakeAgent(Asks):
         def __init__(self) -> None:
             self.db = db
             self.nets = Nets()
@@ -711,7 +711,7 @@ async def test_patch_agreed_keeps_project_checks_unchanged_on_failure_or_conflic
     projects = Projects(db)
     await projects.start()
 
-    class _FakeAgent:
+    class _FakeAgent(Asks):
         def __init__(self) -> None:
             self.db = db
             self.nets = Nets()
@@ -837,7 +837,7 @@ async def test_scrubber_finds_non_env_secrets_in_copy_of_and_new_subdirs(tmp_pat
     await projects.start()
     real_nets = Nets()
 
-    class _FakeAgent:
+    class _FakeAgent(Asks):
         def __init__(self) -> None:
             self.db = db
             self.nets = real_nets
@@ -907,7 +907,7 @@ async def test_ensure_record_preserves_concurrent_work_record(
     projects = Projects(db)
     await projects.start()
 
-    class _FakeAgent:
+    class _FakeAgent(Asks):
         def __init__(self) -> None:
             self.db = db
             self.nets = Nets()
@@ -1055,7 +1055,7 @@ async def test_scrubber_finds_non_env_secrets_in_dirs_without_env(tmp_path: Path
     projects = Projects(db)
     await projects.start()
 
-    class _FakeAgent:
+    class _FakeAgent(Asks):
         def __init__(self) -> None:
             self.db = db
             self.nets = Nets()
@@ -1106,7 +1106,7 @@ async def test_agreed_get_waits_for_commit_cancel_reconciles_and_delete_before_s
     projects = Projects(db)
     await projects.start()
 
-    class _FakeAgent:
+    class _FakeAgent(Asks):
         def __init__(self) -> None:
             self.db = db
             self.nets = Nets()
@@ -1256,7 +1256,7 @@ async def test_missing_copy_of_skipped_by_checker_and_scrubber(tmp_path: Path) -
 
     real_nets.begin = spy_begin  # type: ignore[method-assign]
 
-    class _FakeAgent:
+    class _FakeAgent(Asks):
         def __init__(self) -> None:
             self.db = db
             self.nets = real_nets

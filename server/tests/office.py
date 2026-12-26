@@ -9,7 +9,9 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -67,6 +69,16 @@ def put(folder: Path, number: int, text: str) -> None:
 
 async def default_model(agent: str) -> str:
     return "default"
+
+
+class Asks:
+    """What the keeper of the work needs of every agent: where questions are put, and where they are answered."""
+
+    def __new__(cls, *_: Any, **__: Any) -> Any:
+        made = super().__new__(cls)
+        made.approvals = SimpleNamespace(register=Mock())
+        made.resolve_approval = AsyncMock()
+        return made
 
 
 class Office:

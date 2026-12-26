@@ -10,6 +10,12 @@ from pathlib import Path
 
 import pytest
 import uvloop
+from starlette.testclient import TestClient
+
+# Every test calls from this Mac, as the app does: the key of the Mac counts from nowhere else. One that plays a stranger gives an address.
+_USUAL = TestClient.__init__.__defaults__
+assert _USUAL and _USUAL[-1] == ("testclient", 50000)
+TestClient.__init__.__defaults__ = (*_USUAL[:-1], ("127.0.0.1", 50000))
 
 # These work with sockets themselves, so they run on the loop that the real helper has.
 _ON_THE_REAL_LOOP = {"test_attacks", "test_before", "test_channel", "test_relay"}
