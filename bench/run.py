@@ -55,14 +55,18 @@ async def measure(choice: argparse.Namespace) -> None:
         clock = GPUWatch()
         for turn in range(choice.first, choice.first + choice.turns):
             for wanted in choice.tests.split(","):
+                # What the screen and other programs ask of the graphics chip while the engine rests.
+                clock.begin()
+                await asyncio.sleep(2)
+                rest = clock.end()
                 clock.begin()
                 heat = mac.heat()
                 async for name, answer, more in all_tests()[wanted](engine, f"{run}{turn}", turn):
-                    figures = {"when": time.strftime("%Y-%m-%d %H:%M"), "turn": turn, "gpu": clock.end(), "heat": [heat, heat := mac.heat()]}
-                    figures |= answer.figures() | more
+                    figures = {"when": time.strftime("%Y-%m-%d %H:%M"), "turn": turn, "gpu": clock.end(), "at_rest": rest, "heat": [heat, heat := mac.heat()]}
+                    figures |= answer.figures() | more | {"begins": (answer.thinking + answer.text)[:200]}
                     numbers["tests"].setdefault(name, []).append(figures)
                     choice.out.write_text(json.dumps(numbers, indent=1), "utf-8")
-                    shown = {k: v for k, v in figures.items() if k not in ("when", "turn", "steps", "calls")}
+                    shown = {k: v for k, v in figures.items() if k not in ("when", "turn", "steps", "calls", "begins", "at_rest")}
                     print(f"{name}: {shown}", flush=True)
                     if choice.show:
                         print(f"--- thinking\n{answer.thinking}\n--- text\n{answer.text}\n--- calls\n{answer.calls}", flush=True)
