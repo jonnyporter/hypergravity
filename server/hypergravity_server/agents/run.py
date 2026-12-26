@@ -10,7 +10,14 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from ..conversation import AGREED_MAX_CHARS, told_agreed, told_by_hand, told_comments
+from ..conversation import (
+    AGREED_MAX_CHARS,
+    pin_images,
+    told_agreed,
+    told_by_hand,
+    told_comments,
+    told_pins,
+)
 from ..models import ChatMessage, PlanStep, SessionSummary
 from .catalog import AGENT_NAMES, Driver
 from .process import SessionGone
@@ -221,7 +228,9 @@ def catching_up(
     size = 0
     for message in reversed(messages[start:]):
         words = "\n\n".join(
-            part for part in (told_comments(message), message.content.strip()) if part
+            part
+            for part in (told_comments(message), told_pins(message), message.content.strip())
+            if part
         )
         done = [
             f"{tool.name} {tool.arguments_json[:200]}"
@@ -367,7 +376,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         body = "\n\n".join(
             part
             for m in new
-            for part in (told_by_hand(m), told_comments(m), m.content)
+            for part in (told_by_hand(m), told_comments(m), told_pins(m), m.content)
             if part
         )
         if is_handover_turn:
@@ -376,7 +385,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         def _full(earlier: str) -> str:
             return "\n\n".join(part for part in (agreed_text, earlier + body) if part)
 
-        images = [url for m in new for url in m.image_data_urls]
+        images = [url for m in new for url in (*m.image_data_urls, *pin_images(m))]
         try:
             earlier = catching_up(
                 [] if is_clean_turn else before,

@@ -18,7 +18,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .files.hiding import looks_secret
-from .models import CatalogSnapshot, ChatMessage, Instructions, SessionSummary
+from .models import CatalogSnapshot, ChatMessage, Instructions, PreviewPin, SessionSummary
+from .preview.store import _is_valid_image_data_url
 
 if TYPE_CHECKING:
     from .work import Agreed
@@ -380,6 +381,47 @@ def told_comments(msg: ChatMessage) -> str:
     return "Line comments from the person on the changes:\n" + "\n".join(items)
 
 
+def _pin_line(pin: PreviewPin) -> str:
+    head = quoted(pin.label.strip()) if pin.label.strip() else (
+        "Simulator point" if pin.kind == "simulator" else "Page element"
+    )
+    details: list[str] = []
+    if pin.kind == "simulator":
+        details.append("simulator")
+    if pin.source_file and pin.source_file.strip():
+        where = quoted(pin.source_file.strip())
+        if pin.source_line is not None:
+            where = f"{where}:{pin.source_line}"
+        details.append(where)
+    if pin.role and pin.role.strip():
+        details.append(f"role={quoted(pin.role.strip())}")
+    if pin.text and pin.text.strip():
+        details.append(f"text={quoted(pin.text.strip())}")
+    if pin.selector and pin.selector.strip():
+        details.append(f"selector={quoted(pin.selector.strip())}")
+    if pin.rect is not None and len(pin.rect) == 4:
+        nums = ", ".join(str(int(v)) if v.is_integer() else f"{v:g}" for v in pin.rect)
+        details.append(f"rect=[{nums}]")
+    suffix = f" ({', '.join(details)})" if details else ""
+    return f"- {head}{suffix}"
+
+
+def told_pins(msg: ChatMessage) -> str:
+    """Pointed elements from Preview sent with this message, for every kind of agent."""
+    if not msg.pins:
+        return ""
+    return "Pointed items from Preview:\n" + "\n".join(_pin_line(pin) for pin in msg.pins)
+
+
+def pin_images(msg: ChatMessage) -> list[str]:
+    """Valid crop image data URLs attached to preview pins on this message."""
+    return [
+        pin.image_data_url
+        for pin in msg.pins
+        if isinstance(pin.image_data_url, str) and _is_valid_image_data_url(pin.image_data_url)
+    ]
+
+
 def _some(paths: list[str]) -> str:
     more = f" and {left} more" if (left := len(paths) - _MOST_NAMES) > 0 else ""
     return ", ".join(quoted(path) for path in paths[:_MOST_NAMES]) + more
@@ -422,18 +464,19 @@ def _said(msg: ChatMessage, is_vision: bool) -> str | list[dict[str, Any]]:
     text = msg.content
     if msg.role == "steer":
         text = f"[User steering update]: {text}" if text else "[User steering update]"
-    text = _below_each_other(told_by_hand(msg), told_comments(msg), text)
+    text = _below_each_other(told_by_hand(msg), told_comments(msg), told_pins(msg), text)
     if msg.catalog is not None:
         text = _below_each_other(catalog_as_told(msg.catalog), text)
     if msg.instructions is not None:
         text = _below_each_other(as_told(msg.instructions), text)
-    if not msg.image_data_urls:
+    images = [*msg.image_data_urls, *pin_images(msg)]
+    if not images:
         return text
     if not is_vision:
-        note = f"[Omitted {len(msg.image_data_urls)} image(s): active model does not support vision]"
+        note = f"[Omitted {len(images)} image(s): active model does not support vision]"
         return f"{text}\n{note}".strip()
     parts: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
-    return [*parts, *({"type": "image_url", "image_url": {"url": u}} for u in msg.image_data_urls)]
+    return [*parts, *({"type": "image_url", "image_url": {"url": u}} for u in images)]
 
 
 def estimate(group: Group) -> int:

@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..git_run import ask
+from ..preview.store import _is_valid_image_data_url
 from . import text as texts
 from .hiding import Stream, Values, looks_secret
 from .where import LARGEST, files_with_keys, keep_out_of_git
@@ -66,7 +67,86 @@ def _snapshot_values(values: Values) -> tuple[tuple[int, int], dict[str, str]]:
     return (id(values), len(values._names)), dict(values._names)
 
 
+def scrub_image_data_url(values: Values, url: str) -> str:
+    """Scrub non-image URLs fully and redact exact known secrets inside valid-header payloads."""
+    if not url:
+        return url
+    if not _is_valid_image_data_url(url):
+        return values.out_of(url)
+    header, sep, payload = url.partition(",")
+    if not sep:
+        return values.out_of(url)
+    compact = payload.replace("\r", "").replace("\n", "")
+    # Match whole known secrets only so partial fragments do not alter real image bytes.
+    cleaned = values.out_of(compact, only_whole=True)
+    return url if cleaned == compact else f"{header},{cleaned}"
+
+
+def _scrub_pin_node(values: Values, node: Any) -> Any:
+    if isinstance(node, str):
+        return values.out_of(node)
+    if isinstance(node, list):
+        cleaned = [_scrub_pin_node(values, item) for item in node]
+        return node if all(a is b for a, b in zip(cleaned, node, strict=True)) else cleaned
+    if isinstance(node, dict):
+        updated: dict[Any, Any] | None = None
+        for k, v in node.items():
+            if k == "image_data_url" and isinstance(v, str):
+                new_v = scrub_image_data_url(values, v)
+            else:
+                new_v = _scrub_pin_node(values, v)
+            if new_v is not v:
+                if updated is None:
+                    updated = dict(node)
+                updated[k] = new_v
+        return node if updated is None else updated
+    return node
+
+
+def _scrub_pins_value(values: Values, raw: Any) -> Any:
+    if isinstance(raw, str):
+        if not raw:
+            return raw
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return values.out_of(raw)
+        cleaned = _scrub_pin_node(values, parsed)
+        return raw if cleaned is parsed else json.dumps(cleaned, ensure_ascii=False)
+    if isinstance(raw, (list, dict)):
+        return _scrub_pin_node(values, raw)
+    return raw
+
+
+def _scrub_pins_container(values: Values, container: dict[str, Any]) -> dict[str, Any]:
+    updated: dict[str, Any] | None = None
+    for key in ("pins", "pins_json"):
+        if key in container:
+            old_val = container[key]
+            new_val = _scrub_pins_value(values, old_val)
+            if new_val is not old_val:
+                if updated is None:
+                    updated = dict(container)
+                updated[key] = new_val
+    return container if updated is None else updated
+
+
+def _scrub_event_pins(values: Values, event: dict[str, Any]) -> dict[str, Any]:
+    updated = _scrub_pins_container(values, event)
+    for nested_key in ("message", "steer"):
+        nested = event.get(nested_key)
+        if isinstance(nested, dict):
+            cleaned_nested = _scrub_pins_container(values, nested)
+            if cleaned_nested is not nested:
+                if updated is event:
+                    updated = dict(event)
+                updated[nested_key] = cleaned_nested
+    return updated
+
+
 def _out_of(values: Values, thing: Any, key: str = "") -> Any:
+    if key in ("pins", "pins_json"):
+        return _scrub_pins_value(values, thing)
     if isinstance(thing, str):
         if key == "type" or key.endswith("id") or (clean := values.out_of(thing)) == thing:
             return thing
@@ -246,6 +326,19 @@ class Nets:
         net.sync(shared)
         return net.out_of(thing, key)
 
+    def out_of_image_data_url(self, session_id: str, url: str) -> str:
+        """Scrub a pin crop data URL against session and shared secret values."""
+        if not url:
+            return url
+        net, shared = self._of.get(session_id), self._shared_values()
+        if net is None:
+            if shared is None or not _has_entries(shared):
+                return url
+            return scrub_image_data_url(shared, url)
+        net.look()
+        net.sync(shared)
+        return scrub_image_data_url(net.values, url)
+
     def events(self, session_id: str, event: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """What the apps hear instead. The end of a text may wait for the next piece, when a value could begin there."""
         net, message = self._of.get(session_id), event.get("message")
@@ -254,10 +347,18 @@ class Nets:
         is_from_a_person = (
             isinstance(message, dict) and message.get("role") == "user" and not is_handover
         )
-        if is_from_a_person or "steer" in str(event["type"]):
-            yield event
-            return
         shared = self._shared_values()
+        if is_from_a_person or "steer" in str(event["type"]):
+            # User and steer prose stays untouched, but pin metadata is always scrubbed.
+            if net is not None:
+                net.look()
+                net.sync(shared)
+                yield _scrub_event_pins(net.values, event)
+            elif shared is not None and _has_entries(shared):
+                yield _scrub_event_pins(shared, event)
+            else:
+                yield event
+            return
         if net is None:
             if shared is None or not _has_entries(shared):
                 yield event

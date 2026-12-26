@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import httpx
 from fastapi import WebSocket
+from pydantic import ValidationError
 
 from . import conversation, instructions, mcp_client, skills, tools_web
 from . import words as app_words
@@ -31,7 +32,7 @@ from .db import Database, utc_now
 from .drafts import DraftFollower
 from .files import env
 from .files.hiding import Values, without_secrets
-from .files.net import Nets
+from .files.net import Nets, scrub_image_data_url
 from .work_agreed import _fresh_values, _merge_net_values
 from .git_work import GitProblem, name_copy, take_snapshot
 from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, LMStudioError, StreamEvent
@@ -51,6 +52,7 @@ from .models import (
     LoadModelRequest,
     PlanStep,
     PlanStepStatus,
+    PreviewPin,
     QueuedSteer,
     RunOutcome,
     SessionSummary,
@@ -58,6 +60,7 @@ from .models import (
     UserQuestion,
 )
 from .projects import AllowedTool, Project
+from .preview.store import normalize_pins, scrub_pins
 from .tools import (
     ALL_TOOLS,
     APPROVAL_REQUIRED_TOOLS,
@@ -742,12 +745,30 @@ class _SessionRuntime:
     session_policy_revision: int = 0
     in_flight_commit: asyncio.Task[Any] | None = None
     steer_queue: list[QueuedSteer] = field(default_factory=list)
+    # Held beside steer_queue because QueuedSteer has no pins field in models.py.
+    steer_pins: dict[str, list[PreviewPin]] = field(default_factory=dict)
     # How many tokens its conversation really has for each one that is estimated.
     stretch: float = 1.0
     run_tokens_in: int = 0
     run_tokens_cached: int = 0
     run_tokens_out: int = 0
     run_saw_usage: bool = False
+
+
+def _invalid_pin_message(exc: ValidationError) -> str:
+    """Describe a rejected pin without echoing raw input values."""
+    first = exc.errors()[0] if exc.errors() else None
+    if first is None:
+        return "Invalid preview pin."
+    parts = [
+        str(part)
+        for part in first.get("loc", ())
+        if isinstance(part, int) or part in PreviewPin.model_fields
+    ]
+    return f"Invalid preview pin field: {'.'.join(parts)}." if parts else "Invalid preview pin."
+
+
+_PINS_SCAN_FAILED_ERROR = "Couldn’t check preview pins for secrets. Try again."  # words: draft
 
 
 class AgentRunner:
@@ -1130,6 +1151,7 @@ class AgentRunner:
 
             cancelled_steers = list(rt.steer_queue)
             rt.steer_queue.clear()
+            rt.steer_pins.clear()
 
             fut_app_ids = self.approvals.cancel_for_session(session_id)
             fut_q_ids = self.questions.cancel_for_session(session_id)
@@ -1671,12 +1693,45 @@ class AgentRunner:
             else None
         )
 
+    def _scrub_session_pins(
+        self,
+        session_id: str,
+        pins: list[PreviewPin],
+        *,
+        extra_values: Values | None = None,
+    ) -> list[PreviewPin]:
+        if not pins:
+            return []
+
+        def _scrub_text(text: str) -> str:
+            if extra_values is not None:
+                text = extra_values.out_of(text)
+            return self.nets.out_of(session_id, text)
+
+        scrubbed = scrub_pins(pins, _scrub_text)
+        out: list[PreviewPin] = []
+        for pin in scrubbed:
+            image = pin.image_data_url
+            if isinstance(image, str) and image:
+                clean_image = (
+                    scrub_image_data_url(extra_values, image)
+                    if extra_values is not None
+                    else image
+                )
+                clean_image = self.nets.out_of_image_data_url(session_id, clean_image)
+                if clean_image != image:
+                    pin = pin.model_copy(update={"image_data_url": clean_image})
+            out.append(pin)
+        return out
+
     async def handle_steer(
         self,
         session_id: str,
         content: str,
         mode: str = "queue",
         images: list[str] | None = None,
+        *,
+        pins: list[PreviewPin | dict[str, Any]] | None = None,
     ) -> None:
         session = await self.db.get_session(session_id)
         if session is None:
@@ -1687,12 +1742,40 @@ class AgentRunner:
 
         cleaned = content.strip()
         cleaned_images = [img for img in (images or []) if isinstance(img, str) and img]
-        if not cleaned and not cleaned_images:
+        try:
+            normalized_pins = normalize_pins(pins)
+        except ValidationError as exc:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": _invalid_pin_message(exc)},
+            )
+            return
+        if not cleaned and not cleaned_images and not normalized_pins:
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "error", "message": "Message can’t be empty."},
             )
             return
+
+        scrubbed_pins: list[PreviewPin] = []
+        if normalized_pins:
+            keys_learned = await self._learn_keys(session)
+            if await self.db.get_session(session_id) is None:
+                self.nets.forget(session_id)
+                await self.broadcaster.broadcast(
+                    session_id, {"type": "error", "message": "Session not found."}
+                )
+                return
+            if keys_learned:
+                scrubbed_pins = self._scrub_session_pins(session_id, normalized_pins)
+            else:
+                logger.info("Omitting preview pins from steer because secret scan failed.")
+                if not cleaned and not cleaned_images:
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {"type": "error", "message": _PINS_SCAN_FAILED_ERROR},
+                    )
+                    return
 
         rt = self._rt(session_id)
         steer_mode = "interrupt" if mode == "interrupt" else "queue"
@@ -1723,6 +1806,8 @@ class AgentRunner:
                     created_at=utc_now(),
                 )
                 rt.steer_queue.append(steer)
+                if scrubbed_pins:
+                    rt.steer_pins[steer.id] = list(scrubbed_pins)
 
                 if steer_mode == "interrupt":
                     # Capture exact active step task & mark generation BEFORE any await (H06).
@@ -1735,12 +1820,17 @@ class AgentRunner:
                     fut_secret_ids = self.asked.cancel_for_session(session_id) if self.asked is not None else []
 
         if start_fresh:
-            await self.handle_user_message(session_id, cleaned, images=cleaned_images)
+            await self.handle_user_message(
+                session_id, cleaned, images=cleaned_images, pins=scrubbed_pins
+            )
             return
 
+        steer_payload = steer.model_dump()
+        if scrubbed_pins:
+            steer_payload["pins"] = [pin.model_dump() for pin in scrubbed_pins]
         await self.broadcaster.broadcast(
             session_id,
-            {"type": "steer_queued", "steer": steer.model_dump()},
+            {"type": "steer_queued", "steer": steer_payload},
         )
 
         if steer_mode == "interrupt":
@@ -1769,6 +1859,7 @@ class AgentRunner:
             for idx, item in enumerate(rt.steer_queue):
                 if item.id == steer_id:
                     rt.steer_queue.pop(idx)
+                    rt.steer_pins.pop(steer_id, None)
                     removed = True
                     break
         if removed:
@@ -1783,10 +1874,13 @@ class AgentRunner:
         async with rt.lock:
             if not rt.steer_queue:
                 return []
+            has_pins = any(rt.steer_pins.get(item.id) for item in rt.steer_queue)
 
         session = await self.db.get_session(session_id)
         attach_comments = False
+        fresh_values: Values | None = None
         scrub_comment: Callable[[str], str] | None = None
+        pins_scan_failed = False
         # Refresh before clearing `rt.steer_queue` so Stop or cancellation never drops queued steers.
         if session is not None and await self.db.list_line_comments(session_id):
             fresh_values = await self._refresh_comment_nets(session)
@@ -1794,20 +1888,68 @@ class AgentRunner:
                 self.nets.forget(session_id)
                 async with rt.lock:
                     rt.steer_queue.clear()
+                    rt.steer_pins.clear()
                 return []
             if fresh_values is not None:
                 attach_comments = True
                 scrub_comment = lambda text: self.nets.out_of(session_id, fresh_values.out_of(text))
+            else:
+                pins_scan_failed = True
+        elif session is not None and has_pins:
+            if not await self._learn_keys(session):
+                pins_scan_failed = True
+            if await self.db.get_session(session_id) is None:
+                self.nets.forget(session_id)
+                async with rt.lock:
+                    rt.steer_queue.clear()
+                    rt.steer_pins.clear()
+                return []
 
         async with rt.lock:
             if not rt.steer_queue:
                 return []
             pending = list(rt.steer_queue)
+            pending_pins = {item.id: rt.steer_pins.pop(item.id, []) for item in pending}
             rt.steer_queue.clear()
+            rt.steer_pins.clear()
 
         applied: list[ChatMessage] = []
-        by_hand = self.keeper.take_by_hand(session_id) if self.keeper is not None else []
+        took_by_hand = False
+        has_pending_comments = attach_comments
         for steer in pending:
+            raw_pins = pending_pins.get(steer.id) or []
+            pins_dropped = False
+            if raw_pins and (pins_scan_failed or not self.nets.knows(session_id)):
+                logger.info("Omitting preview pins from steer because secret scan failed.")
+                scrubbed_pins: list[PreviewPin] = []
+                pins_dropped = True
+            elif raw_pins:
+                scrubbed_pins = self._scrub_session_pins(
+                    session_id, raw_pins, extra_values=fresh_values
+                )
+            else:
+                scrubbed_pins = []
+            if (
+                pins_dropped
+                and not steer.content.strip()
+                and not steer.image_data_urls
+                and not scrubbed_pins
+                and not has_pending_comments
+            ):
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "steer_cancelled", "steer_id": steer.id},
+                )
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "error", "message": _PINS_SCAN_FAILED_ERROR},
+                )
+                continue
+            by_hand = (
+                self.keeper.take_by_hand(session_id)
+                if not took_by_hand and self.keeper is not None
+                else []
+            )
             steer_msg = ChatMessage(
                 id=str(uuid.uuid4()),
                 session_id=session_id,
@@ -1816,15 +1958,18 @@ class AgentRunner:
                 image_data_urls=list(steer.image_data_urls),
                 agent_mode=session.agent_mode if session else None,
                 created_at=utc_now(),
-                by_hand=by_hand if steer is pending[0] else [],
+                by_hand=by_hand,
+                pins=scrubbed_pins,
             )
             saved = await self.db.add_message(
                 steer_msg,
-                attach_comments=attach_comments and steer is pending[0],
+                attach_comments=has_pending_comments,
                 scrub=scrub_comment,
             )
             if saved is None:
                 break
+            took_by_hand = True
+            has_pending_comments = False
             await self.broadcaster.broadcast(
                 session_id,
                 {
@@ -1841,7 +1986,19 @@ class AgentRunner:
     async def _learn_keys(self, session: SessionSummary) -> bool:
         try:
             async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
-                folders = [folder for folder in (session.workspace_path, session.copy_of) if folder]
+                record = self.keeper.record_of(session.id) if self.keeper is not None else None
+                candidates = (
+                    session.workspace_path,
+                    session.copy_of,
+                    record.project if record is not None else None,
+                )
+                folders = tuple(
+                    dict.fromkeys(
+                        folder for folder in candidates if folder and os.path.isdir(folder)
+                    )
+                )
+                if not folders:
+                    return False
                 await self.nets.begin(session.id, *folders)
             return True
         except Exception as exc:
@@ -1965,7 +2122,17 @@ class AgentRunner:
         images: list[str] | None = None,
         *,
         asked: Asked | None = None,
+        pins: list[PreviewPin | dict[str, Any]] | None = None,
     ) -> None:
+        try:
+            normalized_pins = normalize_pins(pins)
+        except ValidationError as exc:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": _invalid_pin_message(exc)},
+            )
+            return
+
         rt = self._rt(session_id)
         run_id = str(uuid.uuid4())
 
@@ -2020,6 +2187,8 @@ class AgentRunner:
 
             # Learn `.env` values before db.add_message so search indexing and session titles scrub them.
             keys_learned = await self._learn_keys(session)
+            fresh_values: Values | None = None
+            pins_scan_failed = not keys_learned
             attach_comments = False
             scrub_comment: Callable[[str], str] | None = None
             if asked is None and await self.db.list_line_comments(session_id):
@@ -2040,8 +2209,31 @@ class AgentRunner:
                 if fresh_values is not None:
                     attach_comments = True
                     scrub_comment = lambda text: self.nets.out_of(session_id, fresh_values.out_of(text))
+                else:
+                    pins_scan_failed = True
 
             cleaned_images = [img for img in (images or []) if isinstance(img, str) and img]
+            pins_dropped = False
+            if normalized_pins and (pins_scan_failed or not self.nets.knows(session_id)):
+                logger.info("Omitting preview pins from message because secret scan failed.")
+                scrubbed_pins: list[PreviewPin] = []
+                pins_dropped = True
+            elif normalized_pins:
+                scrubbed_pins = self._scrub_session_pins(
+                    session_id, normalized_pins, extra_values=fresh_values
+                )
+            else:
+                scrubbed_pins = []
+            if (
+                pins_dropped
+                and not content.strip()
+                and not cleaned_images
+                and not scrubbed_pins
+                and not attach_comments
+                and asked is None
+            ):
+                await self.finish_run(session_id, run_id, "error", _PINS_SCAN_FAILED_ERROR)
+                return
             user_msg = ChatMessage(
                 id=str(uuid.uuid4()),
                 session_id=session_id,
@@ -2053,6 +2245,7 @@ class AgentRunner:
                 asked=asked,
                 instructions=await self._new_instructions(session),
                 by_hand=self.keeper.take_by_hand(session_id) if self.keeper is not None else [],
+                pins=scrubbed_pins,
             )
             saved = await self.db.add_message(
                 user_msg, attach_comments=attach_comments, scrub=scrub_comment
@@ -2876,6 +3069,7 @@ class AgentRunner:
                         else:
                             leftover_steers = list(rt.steer_queue)
                             rt.steer_queue.clear()
+                            rt.steer_pins.clear()
                             run, active_run_id, usage = await self._close_run(
                                 session_id, "turn_limit", str(turn + 1), run_id=run_id
                             )
