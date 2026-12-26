@@ -188,27 +188,33 @@ class WorkClashes:
                 cleaned.append(value)
         return cleaned
 
-    async def fix(self, session: SessionSummary, goals: Sequence[str] | None = None) -> None:
+    async def fix(
+        self, session: SessionSummary, goals: Sequence[str] | None = None, *, interactive: bool = False
+    ) -> None:
         """Takes main in, so that the agent sees both sides in its files, and tells it what main
         wanted there. One round, and the checks run after it."""
         record = self._keeper.record_of(session.id)
         if record is None or record.facts is None or record.facts.target is None:
             raise GitProblem(words.NOT_OFFERED)
         root, branch = _root(record), record.facts.target
-        approved = self._keeper._chosen.of(self._keeper.project_of(session)).approved_hooks
-        hook_kwargs = {"approved_hooks": approved} if approved else {}
+        if interactive or record.resolving_clash:
+            hook_kwargs = await self._keeper.git_options(session.id, root, git_merge._ALL_MERGE_HOOKS)
+        else:
+            approved = self._keeper._chosen.of(self._keeper.project_of(session)).approved_hooks
+            hook_kwargs = {"approved_hooks": approved} if approved else {}
         excluded = {path: ids for path, ids in record.excluded_parts.items() if ids}
         if excluded:
             total = sum(len(ids) for ids in excluded.values())
             raise GitProblem(words.part_excluded_reason(total, list(excluded)))
         if not await git_merge.is_merging(root):
             try:
-                await git_work.commit(
+                sha = await git_work.commit(
                     root,
                     session.title,
                     only=None if record.is_copy else record.touched,
                     **hook_kwargs,
                 )
+                await self._keeper.committed(session, sha)
             except git_work.NothingToCommit:
                 pass
         disputed = await git_merge.begin_merge(root, branch, **hook_kwargs)
@@ -240,9 +246,8 @@ class WorkClashes:
         record = self._keeper.record_of(session_id)
         if record is None or not record.sorted_out or any(record.excluded_parts.values()):
             return
-        approved = self._keeper._chosen.of(record.project or os.path.realpath(_root(record))).approved_hooks
-        hook_kwargs = {"approved_hooks": approved} if approved else {}
         try:
+            hook_kwargs = await self._keeper.git_options(session_id, _root(record), (*git_work.COMMIT_HOOKS, *git_work.MERGE_HOOKS))
             await git_merge.conclude_merge(
                 _root(record),
                 None if record.is_copy else record.touched,

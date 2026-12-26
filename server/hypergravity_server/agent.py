@@ -2116,8 +2116,9 @@ class AgentRunner:
         decision: str,
         *,
         expected_session_id: str | None = None,
+        hook_sha256: str | None = None,
     ) -> ResolveOutcome:
-        if decision not in ("approve", "reject", "approve_session", "approve_always"):
+        if decision not in ("approve", "reject", "approve_session", "approve_always", "approve_hook"):
             return ResolveOutcome("invalid", f"Invalid approval decision: {decision}.")
 
         record = await self.db.get_approval(approval_id)
@@ -2133,7 +2134,12 @@ class AgentRunner:
         if lock_reason := self._move_lock_reason(session_id):
             return ResolveOutcome("conflict", lock_reason)
 
-        if decision == "approve_always":
+        is_hook = record["tool_name"] == "git_hook"
+        if is_hook and decision not in ("approve", "approve_hook", "reject"):
+            return ResolveOutcome("invalid", app_words.NOT_OFFERED)
+        if not is_hook and (decision == "approve_hook" or hook_sha256):
+            return ResolveOutcome("invalid", app_words.NOT_OFFERED)
+        if decision in ("approve_always", "approve_hook"):
             await self._wait_pending_taint(session_id)
         always_cmd = record["command"] if record["tool_name"] == "run_command" else None
         always_tool = (
@@ -2204,12 +2210,24 @@ class AgentRunner:
                     ):
                         return ResolveOutcome("conflict", problem)
 
+            if is_hook and decision != "reject" and (
+                not self.keeper or not await self.keeper.hook_matches(record, hook_sha256, decision == "approve_hook")
+            ):
+                return ResolveOutcome("conflict", app_words.NOT_OFFERED)
             won = await self.db.claim_approval(approval_id, session_id, decision)
             if not won:
                 return ResolveOutcome(
                     "conflict",
                     f"Approval {approval_id} was already decided or canceled.",
                 )
+
+            if decision == "approve_hook":
+                assert self.keeper is not None
+                try:
+                    await self.keeper.trust_hook(record)
+                except Exception:
+                    self.approvals.resolve_future(approval_id, _APPROVAL_INVALIDATED)
+                    return ResolveOutcome("conflict", app_words.NOT_OFFERED)
 
             # Persist call_tool grants before unblocking so a fast completion taint cannot drop them.
             if decision == "approve_always" and always_tool is not None:
@@ -6283,6 +6301,9 @@ class AgentRunner:
                 finally:
                     if rt.in_flight_commit is commit_task:
                         rt.in_flight_commit = None
+                if self.keeper and not exec_res.is_error and tc.name in ("edit_file", "write_file"):
+                    await self.keeper.wrote(session, tc.id, mutation_plan.rel_path,
+                                            mutation_plan.before, mutation_plan.proposed_bytes)
             else:
                 exec_res = await execute_tool_detailed(
                     pinned_workspace,

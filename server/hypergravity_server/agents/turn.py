@@ -42,7 +42,7 @@ from ..models import (
     UserQuestion,
 )
 from ..skills import SkillSecurityError, SkillSummary, discover_skills, use_skill
-from ..tools import MAX_OUTPUT_CHARS, is_rule_protected_path, SKIP_DIRS, find_git_binary, starts_programs, truncate_output
+from ..tools import origin_bytes, MAX_OUTPUT_CHARS, is_rule_protected_path, SKIP_DIRS, find_git_binary, starts_programs, truncate_output
 from ..work_agreed import AgreedMissing, WorkAgreed
 from ..work import clean_taint_source
 from ..work_details import Guard
@@ -874,6 +874,7 @@ class AgentTurn:
         # Agents tell their thoughts in short once they had them, so the time counts from here.
         self._quiet_since = time.monotonic()
         self._steps: dict[str, tuple[ChatMessage, ToolCallItem]] = {}
+        self._before: dict[str, dict[str, bytes]] = {}
         self._status = ("", "")
         self._has_spoken = False
         self._prompt_open = True
@@ -1083,6 +1084,15 @@ class AgentTurn:
         written = json.dumps(arguments, ensure_ascii=False)
         parent = parent_call_id if parent_call_id and parent_call_id != id else None
         helper = helper_name.strip() or None if isinstance(helper_name, str) else None
+        if name in _CHANGES and getattr(self._runner, "keeper", None):
+            before = self._before.setdefault(id, {})
+            others = arguments.get("others")
+            paths = [arguments.get("path"), *(others if isinstance(others, list) else [])]
+            for path in paths[:32]:
+                if isinstance(path, str) and path and path not in before:
+                    raw = await asyncio.to_thread(origin_bytes, self.session.workspace_path, path)
+                    if raw is not None:
+                        before[path] = raw
         if known := self._steps.get(id):
             message, tool = known
             # What someone is being asked about stays what it is.
@@ -1156,6 +1166,12 @@ class AgentTurn:
         tool.diff_preview = diff or tool.diff_preview
         self._note_activity()
         await self._changed(message, tool)
+        before = self._before.pop(id, {})
+        if worked and before and (keeper := getattr(self._runner, "keeper", None)):
+            for path, raw in before.items():
+                after = await asyncio.to_thread(origin_bytes, self.session.workspace_path, path)
+                if after is not None:
+                    await keeper.wrote(self.session, id, path, raw, after)
         if not worked:
             await self._record_failed_try(tool)
         if tool.name not in _ONLY_LOOKS:

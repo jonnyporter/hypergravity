@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -472,7 +473,8 @@ async def test_multi_host_takes_and_opens_pull_request(
     (programs / cli).chmod(0o755)
 
     async def path() -> str:
-        return f"{programs}:/usr/bin:/bin"
+        git_bin = Path(shutil.which("git") or "/usr/bin/git").parent
+        return f"{programs}:{git_bin}:/usr/bin:/bin"
 
     for place in (git_work, git_run):
         monkeypatch.setattr(place, "search_path", path)

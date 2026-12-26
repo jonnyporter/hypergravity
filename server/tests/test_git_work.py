@@ -257,7 +257,8 @@ async def test_pull_request(repo: Path, tmp_path: Path, monkeypatch: pytest.Monk
     (programs / "gh").chmod(0o755)
 
     async def path() -> str:
-        return f"{programs}:/usr/bin:/bin"
+        git_bin = Path(shutil.which("git") or "/usr/bin/git").parent
+        return f"{programs}:{git_bin}:/usr/bin:/bin"
 
     for place in (git_work, git_run):
         monkeypatch.setattr(place, "search_path", path)

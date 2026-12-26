@@ -19,7 +19,7 @@ import sys
 import threading
 import unicodedata
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -190,6 +190,7 @@ class FileMutationPlan:
     summary: str
     diff_preview: str
     operation: str  # "edit_file" | "write_file"
+    before: bytes = field(default=b"", repr=False)
 
 
 @dataclass
@@ -1197,6 +1198,21 @@ def text_of_file(workspace_path: str | Path, path: str, max_bytes: int) -> str:
     return _as_seen(raw, rel, path) if _holding_keys(rel, path) else raw.decode("utf-8")
 
 
+def origin_bytes(workspace: str, path: str) -> bytes | None:
+    """Only bounded, ordinary files inside the workspace may go into line history."""
+    if not path or looks_secret(path):
+        return None
+    try:
+        raw, rel = _read_bounded_workspace_file(
+            workspace, path, max_bytes=MAX_FILE_READ_BYTES, reject_binary=True
+        )
+        return None if looks_secret(rel) else raw
+    except FileNotFoundError:
+        return b""
+    except (OSError, ValueError):
+        return None
+
+
 def read_workspace_file_raw(
     workspace_path: str | Path, path: str
 ) -> dict[str, Any]:
@@ -1932,7 +1948,7 @@ def preview_edit_file(
         proposed_bytes=proposed_bytes,
         summary=summary,
         diff_preview=diff,
-        operation="edit_file",
+        operation="edit_file", before=raw_bytes,
     )
     return ToolPreview(summary=summary, diff_preview=diff, mutation_plan=plan)
 
@@ -1985,7 +2001,7 @@ def preview_write_file(
         proposed_bytes=proposed_bytes,
         summary=summary,
         diff_preview=diff,
-        operation="write_file",
+        operation="write_file", before=raw_bytes if expected_existed else b"",
     )
     return ToolPreview(summary=summary, diff_preview=diff, mutation_plan=plan)
 

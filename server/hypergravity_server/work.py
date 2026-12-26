@@ -459,6 +459,7 @@ class Now:
     asks: WorkAsks | None = None
     asks_line: str = ""
     may_always: bool = False
+    is_hook: bool = False
     may_allow_site: bool = False
     allow_once: bool = False
     same_count: int | None = None
@@ -737,7 +738,7 @@ def _asking(record: WorkRecord, now: Now) -> Work:
             next=WorkStep(do="allow", title=words.ALLOW_ONCE), also=also, **facts,
         )  # fmt: skip
     if now.may_always and not record.tainted_by:
-        also.append(OtherStep(do="always_allow", title=words.ALWAYS_ALLOW))
+        also.append(OtherStep(do="always_allow", title=words.TRUST_HOOK if now.is_hook else words.ALWAYS_ALLOW))
     return Work(
         state="needs_you", why="approval", line=now.asks_line, asks=asks,
         next=WorkStep(do="allow", title=words.ALLOW), also=also, **facts,

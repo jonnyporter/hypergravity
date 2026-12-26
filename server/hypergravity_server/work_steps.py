@@ -49,6 +49,7 @@ class StepRequest(BaseModel):
     agent: AgentID | None = None
     # For `switch`: keeps agreed state and progress while dropping failed tries and earlier thread.
     clean: StrictBool = False
+    hook_sha256: str | None = Field(default=None, max_length=64)
 
 
 class StepRefused(RuntimeError):
@@ -87,7 +88,6 @@ class WorkSteps:
         self._agent = agent
         self._keeper = keeper
         self._default_model_of = default_model_of
-        self._locks: dict[str, asyncio.Lock] = {}
         self._clock: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
@@ -102,7 +102,7 @@ class WorkSteps:
             await asyncio.gather(self._clock, return_exceptions=True)
 
     def lock_for(self, session_id: str) -> asyncio.Lock:
-        return self._locks.setdefault(session_id, asyncio.Lock())
+        return self._keeper.step_lock(session_id)
 
     async def land_external(self, session_id: str, message: str | None) -> None:
         """Starts a landing approved via external MCP under the session's lock."""
@@ -133,6 +133,22 @@ class WorkSteps:
             raise StepRefused(words.INSUFFICIENT_RIGHTS)
         if reason := self._keeper.move_lock_reason(session.id):
             raise StepRefused(reason)
+        # A foreground commit may hold the step lock while waiting for this exact hook.
+        if wanted.asks in self._keeper._hook_folders and wanted.do in ("allow", "refuse", "always_allow"):
+            fresh = await self._agent.db.get_session(session.id)
+            if not fresh or wanted.also_asks or self._keeper.is_paused(session.id):
+                raise StepRefused(words.NOT_OFFERED)
+            work = self._work(fresh)
+            if not _is_offered(wanted, work) or not work.asks or work.asks.id != wanted.asks:
+                raise StepRefused(words.NOT_OFFERED)
+            decision = {"allow": "approve", "refuse": "reject", "always_allow": "approve_hook"}[wanted.do]
+            result = await self._agent.resolve_approval(
+                wanted.asks, decision, expected_session_id=session.id, hook_sha256=wanted.hook_sha256
+            )
+            if not result.ok:
+                raise StepRefused(words.NOT_OFFERED)
+            self._keeper.clear_approval(session.id, wanted.asks)
+            return
         also: tuple[str, str, str, str, list[str]] | None = None
         async with self.lock_for(session.id):
             if reason := self._keeper.move_lock_reason(session.id):
@@ -260,7 +276,7 @@ class WorkSteps:
             case "fix_checks":
                 await self._keeper.checker.fix(session)
             case "fix_clash":
-                await self._keeper.clashes.fix(session)
+                await self._keeper.clashes.fix(session, interactive=True)
             case "land":
                 await self._keeper.lander.start(session, wanted.message)
             case "clean_up":
@@ -269,7 +285,8 @@ class WorkSteps:
                 await self._commit(session, wanted.message)
             case "push":
                 # Work that is in main is pushed with main.
-                await git_work.push(session.workspace_path, work.main.branch if work.main else None)
+                opts = await self._keeper.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS)
+                await git_work.push(session.workspace_path, work.main.branch if work.main else None, **opts)
                 await self._keeper.look(session.id)
             case _:
                 raise StepRefused(words.NEEDS_THE_APP)
@@ -570,7 +587,15 @@ class WorkSteps:
     async def _commit(self, session: SessionSummary, message: str | None) -> None:
         """In a folder that others share, only what the session itself changed."""
         own = None if session.is_in_copy else self._keeper.own_files(session.id)
-        await git_work.commit(session.workspace_path, (message or "").strip() or session.title, only=own)
+        opts = await self._keeper.git_options(session.id, session.workspace_path, git_work.COMMIT_HOOKS)
+        cfg = self._keeper._chosen.of(self._keeper.project_of(session))
+        record = self._keeper.record_of(session.id)
+        if cfg.strip_agent_names:
+            opts["strip_agent_names"] = True
+        if record and record.excluded_parts:
+            opts["excluded_parts"] = record.excluded_parts
+        sha = await git_work.commit(session.workspace_path, (message or "").strip() or session.title, only=own, **opts)
+        await self._keeper.committed(session, sha)
         await self._keeper.look(session.id)
 
     # Going on by itself when a limit starts over

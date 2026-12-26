@@ -344,7 +344,7 @@ async def make_multi_copy(
                     saved_worktrees[rid] = (module_dir, saved_worktree, sub_name, parent_id)
                     try:
                         await do(
-                            real_project, f"--git-dir={module_dir}", "worktree", "add", "--quiet", "-b",
+                            real_project, *_NO_HOOKS, f"--git-dir={module_dir}", "worktree", "add", "--quiet", "-b",
                             branch, str(dest), commit_ref, limit=300,
                         )
                     finally:
@@ -356,7 +356,7 @@ async def make_multi_copy(
                     raise GitProblem(f"Creating a copy of {_repo_name(repo)} requires at least 1 commit.")  # words: draft
                 branch = await _pick_branch(repo_abs, None, short)
                 await asyncio.to_thread(dest.parent.mkdir, parents=True, exist_ok=True)
-                await do(repo_abs, "worktree", "add", "--quiet", "-b", branch, str(dest), commit_ref, limit=300)
+                await do(repo_abs, *_NO_HOOKS, "worktree", "add", "--quiet", "-b", branch, str(dest), commit_ref, limit=300)
                 created.append(("", repo_abs, str(dest), branch))
             folders[rid] = str(dest)
             branches[rid] = branch

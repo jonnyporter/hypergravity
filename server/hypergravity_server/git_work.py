@@ -1736,7 +1736,7 @@ async def make_copy(
         branch, number = f"{_BRANCHES}/{short}", 2
         while await tip_of(root, f"refs/heads/{branch}") is not None:
             branch, number = f"{_BRANCHES}/{short}-{number}", number + 1
-    await _do(root, "worktree", "add", "--quiet", "-b", branch, str(place), commit_ref, limit=300)
+    await _do(root, *_NO_HOOKS, "worktree", "add", "--quiet", "-b", branch, str(place), commit_ref, limit=300)
     return str((place / inside).resolve())
 
 

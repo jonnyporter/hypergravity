@@ -817,7 +817,7 @@ class WorkLander:
         check_path = os.path.join(check_temp.name, "tree")
         try:
             await git_run.do(
-                project, "worktree", "add", "--quiet", "--detach", check_path, source_tip, limit=300
+                project, *git_work._NO_HOOKS, "worktree", "add", "--quiet", "--detach", check_path, source_tip, limit=300
             )
             await bring_keys(project, check_path)
             for check in chosen:
@@ -876,7 +876,7 @@ class WorkLander:
                 if merge_root is None:
                     temp_dir = tempfile.TemporaryDirectory(prefix="hg-land-")
                     temp_path = os.path.join(temp_dir.name, "tree")
-                    await git_run.do(canonical, "worktree", "add", "--quiet", temp_path, branch, limit=300)
+                    await git_run.do(canonical, *git_work._NO_HOOKS, "worktree", "add", "--quiet", temp_path, branch, limit=300)
                     merge_root = temp_path
 
                 for _ in range(_TRIES):
@@ -1313,8 +1313,12 @@ class WorkLander:
                 }
                 if project_cfg.strip_agent_names:
                     commit_kwargs["strip_agent_names"] = True
-                if project_cfg.approved_hooks:
-                    commit_kwargs["approved_hooks"] = project_cfg.approved_hooks
+                commit_kwargs.update(await self._keeper.git_options(id, root, git_work.COMMIT_HOOKS))
+                if batch and entry.approved:
+                    current = await self._look(id)
+                    if (current.tip, current.tree) != entry.approved:
+                        raise _NotLanded(words.BATCH_FILES_CHANGED)
+                abort_if_excluded()
                 try:
                     committed_sha = await git_work.commit(root, message, **commit_kwargs)
                 except git_work.NothingToCommit:
@@ -1336,7 +1340,7 @@ class WorkLander:
                 if committed_sha is None and pre_take_in_tip is None and facts.tip:
                     pre_take_in_tip = facts.tip
                 self._say(entry, "take_in", words.takes_in(facts.behind, branch))
-                take_kwargs = {"approved_hooks": project_cfg.approved_hooks} if project_cfg.approved_hooks else {}
+                take_kwargs = await self._keeper.git_options(id, root, git_merge._ALL_MERGE_HOOKS)
                 try:
                     await git_merge.take_in(root, branch, **take_kwargs)
                 except git_merge.Moved:
@@ -1364,8 +1368,9 @@ class WorkLander:
             if not checked.tip or not facts.target_tip:
                 raise _NotLanded(words.COULD_NOT_LOOK)
             abort_if_excluded()
+            place = await self._worktree_on(project, branch)
+            put_kwargs = await self._keeper.git_options(id, place, git_work.MERGE_HOOKS) if place else {}
             self._say(entry, "merge", words.merges_into(branch))
-            put_kwargs = {"approved_hooks": project_cfg.approved_hooks} if project_cfg.approved_hooks else {}
             try:
                 await git_merge.put_into(root, branch, facts.target_tip, checked.tip, **put_kwargs)
             except git_merge.Moved:

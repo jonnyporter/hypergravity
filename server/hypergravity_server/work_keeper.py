@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import time
 import unicodedata
+import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
@@ -24,7 +25,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from . import copy_setup, git_run, words
+from . import copy_setup, git_run, git_work, words
+from .work_cleaner import WorkCleaner
+from .work_why import WorkWhy
 from .agents import LOCAL_AGENT
 from .agents.catalog import AGENT_NAMES
 from .agents.external_mcp import ExternalMcpServer
@@ -201,6 +204,7 @@ class Live:
     auto_fix_eligible: bool = False
     # True while `_settle` awaits `_look_now` and `checker.go_on` (before auto-fix starts or clears).
     settling_checks: bool = False
+    prompt: str = ""
     # The `Asked` metadata and outcome marker for an in-flight `handle_user_message` call.
     pending_asked: Asked | None = None
     pending_send: _SendStatus | None = None
@@ -263,6 +267,10 @@ class WorkKeeper:
         self.checker = WorkChecker(agent, engine, projects, self, agreed=self.agreed)
         self.checkpoints = WorkCheckpoints(agent, engine, self)
         self.clashes = WorkClashes(agent, engine, self)
+        self.origins = WorkWhy(self._db, nets=agent.nets)
+        self._steps: dict[str, asyncio.Lock] = {}
+        self.cleaner = WorkCleaner(agent, projects, self, lock_for=self.step_lock)
+        self._hook_folders: dict[str, tuple[str, str]] = {}
         self.lander = WorkLander(agent, projects, self)
         self.projects = WorkProjects(agent, engine, projects, self)
         self.requests = WorkRequests(agent, self)
@@ -307,6 +315,7 @@ class WorkKeeper:
             decision: str,
             *,
             expected_session_id: str | None = None,
+            hook_sha256: str | None = None,
         ) -> ResolveOutcome:
             if agent.keeper is not None:
                 if problem := await agent.keeper.approval_block_reason(
@@ -320,7 +329,8 @@ class WorkKeeper:
                         expected_session_id=expected_session_id,
                     )
             outcome = await base_resolve(
-                approval_id, decision, expected_session_id=expected_session_id
+                approval_id, decision, expected_session_id=expected_session_id,
+                **({"hook_sha256": hook_sha256} if hook_sha256 is not None else {}),
             )
             if outcome.ok and agent.keeper is not None:
                 agent.keeper._end_ask_wait_globally(f"approval:{approval_id}", expected_session_id)
@@ -386,7 +396,7 @@ class WorkKeeper:
         now = Now(
             has_engine=self._engine.is_there, is_looking=live.is_looking, unseen=len(live.unseen), detail=live.detail,
             step=next((step for step, _ in reversed(live.steps.values())), None),
-            asks=asks, asks_line=line,
+            asks=asks, asks_line=line, is_hook=bool(asks and asks.id in self._hook_folders),
             may_always=may_always and session.agent_mode not in ("ask", "plan") and not (record is not None and record.tainted_by) and not self.is_rule_session(session.id),
             may_allow_site=may_allow_site and session.agent_mode not in ("ask", "plan") and not (record is not None and record.tainted_by) and not self.is_rule_session(session.id),
             allow_once=allow_once,
@@ -1231,9 +1241,96 @@ class WorkKeeper:
             return words.NOT_OFFERED
         return None
 
+    def step_lock(self, session_id: str) -> asyncio.Lock:
+        return self._steps.setdefault(session_id, asyncio.Lock())
+
+    async def wrote(self, session: SessionSummary, step: str, path: str, before: bytes, after: bytes) -> None:
+        if before == after:
+            return
+        try:
+            await self.origins.wrote(session.id, self.live(session.id).prompt, step, session.agent_id,
+                                     path, before, after, folder=session.workspace_path, project=self.project_of(session))
+        except Exception as exc:
+            logger.warning("Could not record a line origin (%s)", type(exc).__name__)
+
+    async def committed(self, session: SessionSummary, sha: str) -> None:
+        from .work_landing import _checks_payload
+
+        facts = self.facts_of(session.id)
+        project = self.project_of(session)
+        checks = _checks_payload(facts, self._chosen.of(project).checks) if facts else None
+        await self.lander._record_origin_landed(session.id, sha, checks, project, session.workspace_path)
+
+    async def git_options(self, sid: str, folder: str, names: tuple[str, ...]) -> dict[str, Any]:
+        project = self._project_of_id(sid)
+        if not project:
+            raise GitProblem(words.NOT_OFFERED)
+        once: dict[str, str] = {}
+        while True:
+            approved = {**self._chosen.of(project).approved_hooks, **once}
+            try:
+                await git_work.check_hooks(folder, names, approved_hooks=approved)
+                return {"approved_hooks": approved} if approved else {}
+            except git_work.HookApprovalNeeded as hook:
+                if sid in self._paused:
+                    raise GitProblem(words.NOT_OFFERED) from None
+                await self._agent.nets.begin(sid, folder, project)
+                aid = uuid.uuid4().hex
+                approval = ApprovalRequest(
+                    id=aid, session_id=sid, tool_call_id=aid, tool_name="git_hook", arguments_json="{}",
+                    summary=self._scrub_text(sid, str(hook)), hook_name=hook.hook_name,
+                    hook_summary=self._scrub_text(sid, hook.hook_summary), hook_sha256=hook.hook_sha256,
+                    created_at=utc_now(),
+                )
+                waiter = await self._agent.wait_for_approval(approval, aid)
+                self._hook_folders[aid] = folder, project
+                try:
+                    await self._db.create_approval(approval)
+                    await self._agent.broadcaster.broadcast(
+                        sid, {"type": "approval_required", "approval": approval.model_dump()}
+                    )
+                    if await waiter not in ("approve", "approve_hook") or self._project_of_id(sid) != project:
+                        raise GitProblem(words.NOT_OFFERED)
+                    once[hook.hook_name] = hook.hook_sha256
+                finally:
+                    self._hook_folders.pop(aid, None)
+                    self._agent.approvals.cleanup(aid)
+                    if await self._db.cancel_approval(aid):
+                        await self._agent.broadcaster.broadcast(sid, {"type": "approval_cancelled", "approval_id": aid})
+                    self.clear_approval(sid, aid)
+
+    async def hook_matches(self, approval: dict[str, Any], digest: str | None, remember: bool) -> bool:
+        location = self._hook_folders.get(approval["id"])
+        sid = approval["session_id"]
+        if not location or self._project_of_id(sid) != location[1] or not digest or digest != approval["hook_sha256"]:
+            return False
+        if remember:
+            session = await self._db.get_session(sid)
+            if (not session or session.agent_mode in ("ask", "plan") or self.is_tainted(sid)
+                    or await self.is_rule_session_async(sid)):
+                return False
+        try:
+            await git_work.check_hooks(location[0], (approval["hook_name"],))
+        except git_work.HookApprovalNeeded as hook:
+            return hook.hook_sha256 == digest
+        except GitProblem:
+            pass
+        return False
+
+    async def trust_hook(self, approval: dict[str, Any]) -> None:
+        def trust(cfg: Project) -> Project:
+            if self.is_tainted(approval["session_id"]) or approval["id"] not in self._hook_folders:
+                raise GitProblem(words.NOT_OFFERED)
+            hooks = {**cfg.approved_hooks, approval["hook_name"]: approval["hook_sha256"]}
+            return cfg.model_copy(update={"approved_hooks": hooks})
+
+        await self._chosen.update(self._hook_folders[approval["id"]][1], trust)
+
     def _may_always(self, session_id: str, approval: ApprovalRequest) -> bool:
         if self.is_tainted(session_id) or self.is_rule_session(session_id):
             return False
+        if approval.tool_name == "git_hook":
+            return approval.id in self._hook_folders and bool(approval.hook_sha256)
         # Only run_command is offered until agent.py:resolve_approval supports call_tool schema binding in 3a.
         return approval.tool_name == "run_command" and bool(approval.command)
 
@@ -1662,13 +1759,16 @@ class WorkKeeper:
         await self.lander.load_batches()
         self.requests.begin()
         await self.external_mcp.start()
+        self.cleaner.start()
 
     async def close(self) -> None:
+        await self.cleaner.close()
         self.browser_commands.close()
         await self.external_mcp.close()
         for task in list(self._work):
             task.cancel()
         await asyncio.gather(*self._work, return_exceptions=True)
+        await self.origins.close()
         await self._engine.close()
 
     async def created(self, session: SessionSummary) -> None:
@@ -1746,6 +1846,7 @@ class WorkKeeper:
         self._paused.discard(session_id)
         self._rule_sessions.discard(session_id)
         self._later_sessions.discard(session_id)
+        self.in_background(self.origins.forget(session_id, project=project))
         self.browser_commands.detach(session_id)
         self.lander.drop(session_id)
         self.checker.drop(session_id)
@@ -1997,6 +2098,7 @@ class WorkKeeper:
                 message = event.get("message")
                 if isinstance(message, dict) and message.get("role") == "user":
                     live = self.live(session_id)
+                    live.prompt = str(message.get("content") or "")
                     raw_asked = message.get("asked")
                     if raw_asked:
                         try:
@@ -2094,7 +2196,9 @@ class WorkKeeper:
                 continue
             if not has_line or tainted != line_tainted:
                 line_tainted = list(tainted)
-                if is_preview and approval.tool_name in SIGN_IN_GATED_TOOL_NAMES and sign_in_active:
+                if approval.tool_name == "git_hook":
+                    line = approval.summary
+                elif is_preview and approval.tool_name in SIGN_IN_GATED_TOOL_NAMES and sign_in_active:
                     line = words.signed_in_look(preview_origin)
                     if line_tainted:
                         line = words.after_reading(line_tainted[0], line)
