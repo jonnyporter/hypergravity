@@ -3,6 +3,11 @@ import AppKit
 /// What the keys and the menus do. They act on the window in front.
 extension Desk {
     private var session: SessionSummary? { current?.sessionID.flatMap(app.session) }
+    private var targetProjectPath: String? {
+        if let session { return session.effectiveProjectPath }
+        if let projectPath = current?.projectPath { return projectPath }
+        return app.newestProjectPath
+    }
     private var conversation: Conversation? { session.flatMap { app.conversation($0.id) } }
     private var standing: Standing? {
         guard let session, let conversation, let current else { return nil }
@@ -17,6 +22,7 @@ extension Desk {
         case .findFile, .findWords: return session != nil && app.files != nil
         case .goToLine, .save: return command.action.map { NSApplication.shared.target(forAction: $0) != nil } ?? false
         case .newSession, .openFolder, .search, .listOrder, .thisMac, .pair, .keyboard: return true
+        case .project: return app.supportsProjects && targetProjectPath != nil
         case .nextWaiting: return !app.groups.waiting.isEmpty
         case .previousSession, .nextSession:
             guard let first = app.groups.all.first else { return false }
@@ -72,6 +78,7 @@ extension Desk {
         case .nextWaiting: if let next = app.groups.nextWaiting(after: current?.sessionID) { show(next.id) }
         case .previousSession: if let target = adjacentSession(offset: -1) { show(target.id) }
         case .nextSession: if let target = adjacentSession(offset: 1) { show(target.id) }
+        case .project: if let path = targetProjectPath { showProject(path) }
         case .thisMac: showMac()
         case .pair: openPairing()
         case .keyboard: openSettings(.keyboard)
@@ -224,7 +231,7 @@ extension WindowModel {
             } else if keys.maySend(new.text) {
                 start(app)
             }
-        case .mac: break
+        case .mac, .project: break
         case let .session(id):
             guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft else { return }
             if SlashCommand.run(conversation.draft, session: session, window: self, app: app) {

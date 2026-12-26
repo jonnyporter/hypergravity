@@ -30,6 +30,13 @@ final class AppModel {
     private var reading: ReadingProgress?
     /// Claude Code, Codex and Antigravity, whether they can work here or not.
     private(set) var agents: [AgentInfo] = []
+    /// Project folders with session counts from `GET /api/projects`.
+    private(set) var projects: [ProjectRow] = []
+    /// False when `/api/projects` returned 404 on an older helper.
+    private(set) var supportsProjects = true
+    private(set) var hasLoadedProjects = false
+    /// Incremented whenever `client` is created or reconnected so views drop stale per-project state.
+    private(set) var connectionGeneration = 0
     /// With the choices just made, whether the helper has confirmed them or not.
     private(set) var sessions: [SessionSummary] = []
     private(set) var groups = SessionGroups([])
@@ -101,7 +108,14 @@ final class AppModel {
     @ObservationIgnored var onOldPhone: () -> Void = {}
 
     /// Counts windows that are on screen. Without any, the helper is asked less often.
-    @ObservationIgnored var visibleWindows = 0 { didSet { if visibleWindows > oldValue { refresh() } } }
+    @ObservationIgnored var visibleWindows = 0 {
+        didSet {
+            if visibleWindows > oldValue {
+                if projectsFailureCount == 0 { projectsNextAt = nil }
+                refresh()
+            }
+        }
+    }
 
     @ObservationIgnored private(set) var client: APIClient?
     /// The files that people have open, in all windows.
@@ -110,6 +124,11 @@ final class AppModel {
     private(set) var modelsWork: ModelsWork?
     @ObservationIgnored private var connected: HelperSupervisor.Running?
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
+    @ObservationIgnored private var projectWorks: [String: ProjectWork] = [:]
+    @ObservationIgnored private var projectsEpoch = 0
+    @ObservationIgnored private var projectsTask: Task<Void, Never>?
+    @ObservationIgnored private var projectsNextAt: ContinuousClock.Instant?
+    @ObservationIgnored private var projectsFailureCount = 0
     @ObservationIgnored private var statusDetailWatches: [String: AnyCancellable] = [:]
     @ObservationIgnored private var socketErrorWatches: [String: AnyCancellable] = [:]
     @ObservationIgnored private var holders: [String: Int] = [:]
@@ -150,6 +169,8 @@ final class AppModel {
     #if HG_TESTING
     func setClientForTesting(_ client: APIClient?) {
         self.client = client
+        projectWorks = [:]
+        connectionGeneration += 1
     }
 
     func setHolderForTesting(_ id: String, count: Int) {
@@ -198,8 +219,11 @@ final class AppModel {
         socketErrorWatches.removeAll()
         verifyingDropped.removeAll()
         reading = nil
+        projectsTask?.cancel()
+        projectsTask = nil
         for conversation in conversations.values { conversation.socket.disconnect() }
         conversations = [:]
+        projectWorks = [:]
         await supervisor.stop()
     }
 
@@ -207,6 +231,7 @@ final class AppModel {
     func refresh(all: Bool = false) {
         if all {
             overviewAt = nil
+            projectsNextAt = nil
             needsModelSettingsRefresh = true
         }
         pause?.cancel()
@@ -253,6 +278,7 @@ final class AppModel {
             lost(error)
             return
         }
+        scheduleProjectsRefresh(client, running: running)
         await lookAtModels(client)
         // Its person stands there with the phone.
         if hadPhonesBefore { await lookForPhones() }
@@ -289,7 +315,17 @@ final class AppModel {
         isLoadingArchived = false
         archivedError = nil
         archivedGeneration += 1
+        projectsTask?.cancel()
+        projectsTask = nil
+        projectsEpoch += 1
+        projectsNextAt = nil
+        projectsFailureCount = 0
+        supportsProjects = true
+        hasLoadedProjects = false
+        projects = []
+        projectWorks = [:]
         sameInProject = [:]
+        connectionGeneration += 1
     }
 
     private func lost(_ error: Error) {
@@ -375,6 +411,9 @@ final class AppModel {
             if archivedHasMore { archivedHasMore = false }
         }
         if self.archivedCount != archivedCount { self.archivedCount = archivedCount }
+        if confirmed.count != new.count || Set(confirmed.map(\.effectiveProjectPath)) != Set(new.map(\.effectiveProjectPath)) {
+            if projectsFailureCount == 0 { projectsNextAt = nil }
+        }
         confirmed = new
         showSessions()
         if !hasSessions { hasSessions = true }
@@ -399,6 +438,10 @@ final class AppModel {
         keepPlaces(shown)
         let sorted = SessionGroups(shown, kept: kept, order: preferences.listOrder)
         if groups != sorted { groups = sorted }
+        // Reconcile queued merges even when neither ProjectView nor ProjectSidePanel is mounted.
+        for work in projectWorks.values where work.isMerging {
+            work.syncSessions(shown)
+        }
     }
 
     func setListOrder(_ order: ListOrder) {
@@ -1052,6 +1095,87 @@ final class AppModel {
 
     /// Which sessions work on something, for the question before quitting.
     var busySessions: [SessionSummary] { sessions.filter { $0.isActive || $0.isWaiting } }
+
+    var newestProjectPath: String? {
+        projects.max(by: { a, b in
+            switch (TimestampFormatter.parse(a.updatedAt), TimestampFormatter.parse(b.updatedAt)) {
+            case let (da?, db?): return da < db
+            case (nil, _?): return true
+            case (_?, nil): return false
+            default: return a.updatedAt < b.updatedAt
+            }
+        })?.path
+    }
+
+    func projectWork(for path: String) -> ProjectWork? {
+        let key = WindowModel.normalizedProjectPath(path)
+        if let existing = projectWorks[key] { return existing }
+        guard let client else { return nil }
+        let work = ProjectWork(path: key, client: client)
+        projectWorks[key] = work
+        return work
+    }
+
+    func loadProjects() async {
+        guard let client, supportsProjects else { return }
+        let epoch = projectsEpoch
+        do {
+            let result = try await client.fetchProjectList()
+            guard epoch == projectsEpoch else { return }
+            applyProjects(result)
+        } catch {
+            // Keep the last known project list across transient failures.
+        }
+    }
+
+    func applyProjects(_ result: ProjectListResult) {
+        if supportsProjects != result.isSupported { supportsProjects = result.isSupported }
+        if result.isSupported {
+            if projects != result.projects { projects = result.projects }
+        } else if !projects.isEmpty {
+            projects = []
+        }
+        if !hasLoadedProjects { hasLoadedProjects = true }
+    }
+
+    static func projectsBackoffSeconds(failures: Int) -> Double {
+        min(pow(2.0, Double(max(0, failures - 1))) * 5.0, 60.0)
+    }
+
+    private func scheduleProjectsRefresh(_ client: APIClient, running: HelperSupervisor.Running) {
+        guard supportsProjects, projectsTask == nil else { return }
+        if let projectsNextAt, ContinuousClock.now < projectsNextAt { return }
+        let epoch = projectsEpoch
+        projectsTask = Task { [weak self] in
+            defer {
+                if let self, self.projectsEpoch == epoch {
+                    self.projectsTask = nil
+                }
+            }
+            do {
+                let result = try await client.fetchProjectList()
+                guard let self,
+                      !Task.isCancelled,
+                      self.supervisor.running == running,
+                      self.projectsEpoch == epoch else {
+                    return
+                }
+                self.projectsFailureCount = 0
+                let interval: Double = self.visibleWindows > 0 ? 5 : 60
+                self.projectsNextAt = .now + .seconds(interval)
+                self.applyProjects(result)
+            } catch {
+                guard let self,
+                      !error.isCancellation,
+                      self.supervisor.running == running,
+                      self.projectsEpoch == epoch else {
+                    return
+                }
+                self.projectsFailureCount += 1
+                self.projectsNextAt = .now + .seconds(Self.projectsBackoffSeconds(failures: self.projectsFailureCount))
+            }
+        }
+    }
 
     // MARK: - Open conversations
 

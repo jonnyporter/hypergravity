@@ -76,18 +76,41 @@ struct ConversationView: View {
 
     private func header(_ now: Standing) -> some View {
         let facts = now.work.map(WorkFact.all) ?? []
-        let place = "\(session.workspaceName), \(app.name(session.worker))"
+        let workerName = app.name(session.worker)
+        let suffix = session.isInCopy ? Copy.Head.inOwnCopy(", \(workerName)") : ", \(workerName)"
         return TopBar(height: facts.isEmpty ? 52 : 76) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(session.title).type(.macBar).foregroundStyle(HG.ink)
-                    Text(session.isInCopy ? Copy.Head.inOwnCopy(place) : place)
-                        .type(.macNote)
-                        .foregroundStyle(HG.muted)
+                    HStack(spacing: 0) {
+                        if app.supportsProjects {
+                            Button {
+                                let path = session.effectiveProjectPath
+                                if window.isSingle { Desk.shared.showProject(path) } else { window.showProject(path) }
+                            } label: {
+                                Text(session.workspaceName)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .buttonStyle(.macQuiet(HG.muted, .macNote, height: 18))
+                            .help(Copy.Project.openProject)
+                            .accessibilityHint(Copy.Project.openProject)
+                            Text(suffix)
+                                .type(.macNote)
+                                .foregroundStyle(HG.muted)
+                                .lineLimit(1)
+                        } else {
+                            let place = "\(session.workspaceName), \(workerName)"
+                            Text(session.isInCopy ? Copy.Head.inOwnCopy(place) : place)
+                                .type(.macNote)
+                                .foregroundStyle(HG.muted)
+                                .lineLimit(1)
+                        }
+                    }
                 }
                 .lineLimit(1)
                 .contextMenu { SessionMenu(session: session) }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: app.supportsProjects ? .contain : .combine)
                 if !facts.isEmpty { FactLine(facts: facts) { window.toggle(WindowModel.Side($0)) } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

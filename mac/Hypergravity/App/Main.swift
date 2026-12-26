@@ -81,8 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool { false }
     func applicationSupportsSecureRestorableState(_ application: NSApplication) -> Bool { true }
 
-    /// A folder that was dropped on the icon in the Dock.
+    /// Opens a `hypergravity://project?path=` link, or starts a session in a dropped folder.
     func application(_ application: NSApplication, open urls: [URL]) {
+        if let projectPath = urls.lazy.compactMap(ProjectURL.path(from:)).first {
+            desk.showProject(projectPath)
+            return
+        }
         if let folder = urls.first(where: DroppedFiles.isFolder) { desk.startNew(folder: folder.path) }
     }
 

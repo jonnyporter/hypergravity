@@ -2253,6 +2253,11 @@ enum Copy {
         static let restoreBusyTitle = "Restore in progress"
         // words: draft
         static let anotherRestoreRunning = "Another restore is in progress. Wait for it to finish and try again."
+        // words: draft
+        /// Where: Mac search panel placeholder and empty-match line when projects are included. Longest: 40.
+        static let searchPlaceholder = "Search sessions or projects"
+        // words: draft
+        static let searchNoMatch = "No matching sessions or projects."
     }
 
     // MARK: - First start

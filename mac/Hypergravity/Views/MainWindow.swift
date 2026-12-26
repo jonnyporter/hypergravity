@@ -13,10 +13,23 @@ struct MainWindow: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let _ = app.connectionGeneration
+            let activeSessionSide: (SessionSummary, Conversation)? = window.hasSide
+                ? window.sessionID.flatMap { id in
+                    guard let session = app.session(id), let conversation = app.conversation(id) else { return nil }
+                    return (session, conversation)
+                }
+                : nil
+            let activeProjectSide: (ProjectWork, WindowModel.ProjectSide)? = window.hasSide
+                ? window.projectPath.flatMap { path in
+                    guard let side = window.projectSide, let work = app.projectWork(for: path) else { return nil }
+                    return (work, side)
+                }
+                : nil
             let space = WindowSpace(
                 width: proxy.size.width,
                 showsSidebar: window.showsSidebar && !window.isSingle,
-                hasSide: window.hasSide,
+                hasSide: activeSessionSide != nil || activeProjectSide != nil,
                 wanted: max(sideWidth, window.wantedWidth ?? 0)
             )
             HStack(spacing: 0) {
@@ -27,8 +40,15 @@ struct MainWindow: View {
                 if !space.sideCovers {
                     middle.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                if window.hasSide, let id = window.sessionID, let session = app.session(id), let conversation = app.conversation(id) {
+                if let (session, conversation) = activeSessionSide {
                     SidePanel(conversation: conversation, socket: conversation.socket, steps: conversation.steps, session: session, covers: space.sideCovers, width: space.side, widest: space.widestSide) { choose($0) }
+                        .frame(width: space.side)
+                        .overlay(alignment: .leading) {
+                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side) }
+                        }
+                } else if let (work, side) = activeProjectSide {
+                    ProjectSidePanel(work: work, side: side, covers: space.sideCovers)
+                        .id(ObjectIdentifier(work))
                         .frame(width: space.side)
                         .overlay(alignment: .leading) {
                             if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side) }
@@ -47,6 +67,15 @@ struct MainWindow: View {
         }
         .sheet(item: $window.ask) { AskView(ask: $0) }
         .onDrop(of: [.fileURL], isTargeted: nil) { drop($0) }
+        .onExitCommand {
+            guard !window.isSearching, window.finding == nil, window.ask == nil,
+                  let path = window.projectPath,
+                  let side = window.projectSide,
+                  let work = app.projectWork(for: path) else {
+                return
+            }
+            ProjectSidePanel.close(work: work, side: side, window: window)
+        }
         .windowLife()
         .macLook()
         .opensFiles(window.door)
@@ -80,6 +109,9 @@ struct MainWindow: View {
                     OpeningSession()
                 }
             }
+        case let .project(path):
+            ProjectView(path: path)
+                .id(path)
         case .mac:
             MacView()
         }

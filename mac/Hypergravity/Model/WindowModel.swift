@@ -9,8 +9,15 @@ final class WindowModel {
         /// The black hole and one message box.
         case start
         case session(String)
+        case project(String)
         /// This Mac: memory and models.
         case mac
+    }
+
+    /// Which detail panel is open beside a project page.
+    enum ProjectSide: Equatable, Sendable {
+        case piece(String)
+        case checkpoint(ProjectCheckpoint)
     }
 
     /// Which page is open inside "This Mac".
@@ -91,6 +98,7 @@ final class WindowModel {
     var macPage: MacPage = .overview
     /// The panel that was asked for.
     var side: Side?
+    var projectSide: ProjectSide?
     var gitForm: GitForm = .commit
     /// The approval that is open in the side panel.
     private(set) var openApproval: String?
@@ -151,6 +159,19 @@ final class WindowModel {
         return nil
     }
 
+    var projectPath: String? {
+        if case let .project(path) = place { return path }
+        return nil
+    }
+
+    static func normalizedProjectPath(_ raw: String) -> String {
+        var value = raw
+        while value.count > 1, value.hasSuffix("/") {
+            value.removeLast()
+        }
+        return value
+    }
+
     func show(_ id: String) {
         isSearching = false
         guard !isSingle else { return }
@@ -165,8 +186,20 @@ final class WindowModel {
             // These are about something that the other session may not have.
             if side == .clash || side == .main { side = nil }
         }
+        projectSide = nil
         place = .session(id)
         focus()
+    }
+
+    func showProject(_ path: String) {
+        isSearching = false
+        guard !isSingle else { return }
+        let normalized = Self.normalizedProjectPath(path)
+        if projectPath != normalized {
+            projectSide = nil
+        }
+        openApproval = nil
+        place = .project(normalized)
     }
 
     func startNew(folder: String? = nil, mode: AgentMode = .agent) {
@@ -175,6 +208,7 @@ final class WindowModel {
         if let folder { new.folder = folder }
         if new.text.isEmpty, new.pictures.isEmpty { new.mode = mode }
         openApproval = nil
+        projectSide = nil
         place = .start
         focus()
     }
@@ -182,6 +216,7 @@ final class WindowModel {
     func showMac(_ page: MacPage = .overview) {
         isSearching = false
         guard !isSingle else { return }
+        projectSide = nil
         macPage = page
         place = .mac
     }
@@ -288,7 +323,9 @@ final class WindowModel {
     }
 
     func closeSide() {
-        if let openApproval {
+        if projectPath != nil {
+            projectSide = nil
+        } else if let openApproval {
             closedApproval = openApproval
             self.openApproval = nil
             // What stays is the box in the conversation, which may not show all of it.
@@ -298,7 +335,10 @@ final class WindowModel {
         }
     }
 
-    var hasSide: Bool { sessionID != nil && (side != nil || openApproval != nil) }
+    var hasSide: Bool {
+        (sessionID != nil && (side != nil || openApproval != nil)) ||
+            (projectPath != nil && projectSide != nil)
+    }
 
     // MARK: - First start and queued start
 

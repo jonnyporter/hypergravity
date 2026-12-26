@@ -7,7 +7,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
     case send, steerNow, stop, approve, reject
     case rename, delete, pin, later, archive, copyDiff, showInFinder, openTerminal
     case findFile, findWords, goToLine, save
-    case search, nextWaiting, previousSession, nextSession, thisMac
+    case search, nextWaiting, previousSession, nextSession, project, thisMac
     case sidebar, listOrder, changes, checks, files, env, plan
     case pair, keyboard
 
@@ -28,7 +28,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
             case .message: return [.send, .steerNow, .stop, .approve, .reject]
             case .files: return [.findFile, .findWords, .goToLine, .save]
             case .window: return [.sidebar, .listOrder, .changes, .checks, .files, .env, .plan, .copyDiff]
-            case .more: return [.showInFinder, .openTerminal, .thisMac, .pair, .keyboard]
+            case .more: return [.showInFinder, .openTerminal, .project, .thisMac, .pair, .keyboard]
             }
         }
     }
@@ -59,6 +59,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .nextWaiting: return "Next waiting session"
         case .previousSession: return "Previous session" // words: draft
         case .nextSession: return "Next session" // words: draft
+        case .project: return Copy.Project.openProject
         case .thisMac: return "Models and memory"
         case .sidebar: return "Sessions list"
         case .listOrder: return "Switch list order" // words: draft
@@ -99,6 +100,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .nextWaiting: return "Next session waiting for you"
         case .previousSession: return "Previous session in list" // words: draft
         case .nextSession: return "Next session in list" // words: draft
+        case .project: return Copy.Project.openProject
         case .thisMac: return "Models and memory"
         case .sidebar: return "Show or hide sessions"
         case .listOrder: return "Switch between By state and By project" // words: draft
@@ -124,7 +126,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .reject: return .init("r", modifiers: [.command, .shift])
         case .rename: return .init("r")
         case .delete: return .init(.delete)
-        case .pin: return .init("p", modifiers: [.command, .option])
+        case .pin: return .init("p", modifiers: [.command, .control])
         case .later: return .init("l", modifiers: [.command, .shift])
         case .archive: return .init("e", modifiers: [.command, .shift])
         case .copyDiff: return .init("c", modifiers: [.command, .shift])
@@ -138,6 +140,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .nextWaiting: return .init("j")
         case .previousSession: return .init(.upArrow, modifiers: [.command, .option])
         case .nextSession: return .init(.downArrow, modifiers: [.command, .option])
+        case .project: return .init("p", modifiers: [.command, .option])
         case .thisMac: return .init("0")
         case .sidebar: return .init("s", modifiers: [.command, .control])
         case .listOrder: return .init("g", modifiers: [.command, .option])

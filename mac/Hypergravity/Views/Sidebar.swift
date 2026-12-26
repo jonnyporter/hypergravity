@@ -7,6 +7,9 @@ struct Sidebar: View {
 
     /// Of what is done, only the newest few are shown at first.
     @State private var showsAllDone = false
+    @State private var showsAllProjects = false
+
+    static let fewProjects = 4
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -28,6 +31,9 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     mac.padding(.horizontal, 20).padding(.top, 14)
+                    if app.supportsProjects, !app.projects.isEmpty {
+                        projects.padding(.top, 20)
+                    }
                     lists.padding(.top, 22)
                 }
                 .padding(.bottom, 16)
@@ -53,6 +59,42 @@ struct Sidebar: View {
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows models and memory")
         .help("Models and memory")
+    }
+
+    // MARK: - Projects
+
+    private var projects: some View {
+        let shown = visibleProjects
+        return VStack(alignment: .leading, spacing: 0) {
+            MacLabel(Copy.Project.name).padding(.horizontal, 20).padding(.bottom, 4)
+            ForEach(shown) { project in
+                SidebarProjectRow(
+                    project: project,
+                    isOpen: window.projectPath == WindowModel.normalizedProjectPath(project.path)
+                ) {
+                    window.showProject(project.path)
+                }
+                .padding(.horizontal, 10)
+            }
+            if showsAllProjects ? app.projects.count > Self.fewProjects : shown.count < app.projects.count {
+                Button(showsAllProjects ? Copy.List.fewer : Copy.List.all(app.projects.count)) {
+                    showsAllProjects.toggle()
+                }
+                .buttonStyle(.macQuiet())
+                .padding(.leading, 20)
+            }
+        }
+    }
+
+    private var visibleProjects: [ProjectRow] {
+        guard !showsAllProjects, app.projects.count > Self.fewProjects else { return app.projects }
+        let top = Array(app.projects.prefix(Self.fewProjects))
+        guard let openPath = window.projectPath,
+              !top.contains(where: { WindowModel.normalizedProjectPath($0.path) == openPath }),
+              let open = app.projects.first(where: { WindowModel.normalizedProjectPath($0.path) == openPath }) else {
+            return top
+        }
+        return top + [open]
     }
 
     // MARK: - Sessions
@@ -261,14 +303,69 @@ struct SessionTime: View {
     }
 }
 
+/// A quiet project entry reused by the sidebar and search panel.
+struct SidebarProjectRow: View {
+    let project: ProjectRow
+    let isOpen: Bool
+    var showsPath = false
+    let onOpen: () -> Void
+
+    @State private var isOver = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(alignment: .center, spacing: 8) {
+                if isOpen && !showsPath {
+                    Chevron(direction: .forward, width: 4.5, lineWidth: 1.4)
+                        .foregroundStyle(HG.muted)
+                        .frame(width: 6)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: project.name)
+                        .type(isOpen && !showsPath ? .macRowStrong : .macRow)
+                        .foregroundStyle(isOpen || isOver || showsPath ? HG.ink : HG.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if showsPath {
+                        Text(verbatim: PathWords.short(project.path))
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, showsPath ? 6 : 4)
+            .frame(minHeight: showsPath ? 48 : 30)
+            .background { RoundedRectangle(cornerRadius: 9).fill(isOpen ? HG.accentSoft : isOver ? HG.raised : .clear) }
+        }
+        .buttonStyle(.row)
+        .onHover { isOver = $0 }
+        .help(PathWords.short(project.path))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(project.name)
+        .accessibilityValue(PathWords.short(project.path))
+        .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
 /// What can be done with a session, for the right mouse button.
 struct SessionMenu: View {
+    @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
 
     let session: SessionSummary
 
     var body: some View {
         Button("Open in separate window") { Desk.shared.openAlone(session.id) }
+        if app.supportsProjects {
+            Button(Copy.Project.openProject) {
+                let path = session.effectiveProjectPath
+                if window.isSingle { Desk.shared.showProject(path) } else { window.showProject(path) }
+            }
+        }
         Divider()
         Button("Show folder in Finder") { Outside.showInFinder(session.workspacePath) }
         Button("Open Terminal in folder") { Outside.openTerminal(in: session.workspacePath) }

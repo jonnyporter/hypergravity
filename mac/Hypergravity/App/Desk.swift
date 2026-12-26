@@ -116,6 +116,8 @@ final class Desk: NSObject {
 
     func showMac() { openMain().showMac() }
 
+    func showProject(_ path: String) { openMain().showProject(path) }
+
     func openPairing() { openFixed(.pair, "Pair a phone", PairView()) }
 
     /// By itself, so it comes in front and leaves the keyboard where it is.
