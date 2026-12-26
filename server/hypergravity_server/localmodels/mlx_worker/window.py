@@ -38,6 +38,18 @@ def _attention(q: mx.array, k: Any, v: Any, *, scale: float, mask: Any = None, *
     return _usual(q, k, v, scale=scale, mask=mask, **more)
 
 
+def causal(q: mx.array, k: mx.array, v: mx.array, *, scale: float, window: int) -> mx.array:
+    """Each token looks at itself and at those before it, but only at the last `window` of them. The last keys
+    belong to these tokens."""
+    if k.shape[2] <= window:
+        window = 0
+    if fits(q, k, v, window=window > 0):
+        return few_rows(q, k, v, scale, causal=True, window=window)
+    if window:
+        return _usual(q, k, v, scale=scale, mask="causal", window_size=window)
+    return _usual(q, k, v, scale=scale, mask="causal" if q.shape[2] > 1 else None)
+
+
 def teach_attention() -> None:
     """The families hand a window to MLX as an array of yes and no, and that takes the long way.
     There is a quicker one for whoever knows that it is a window."""

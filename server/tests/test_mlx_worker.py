@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import random
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +15,7 @@ from typing import Any
 import pytest
 
 from hypergravity_server.conversation import as_told, beginnings
+from hypergravity_server.localmodels.mlx_worker import wire as wires
 from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING, Costs, Guesser, Lookup
 from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
@@ -199,6 +202,30 @@ def test_the_shared_beginning_from_the_disk(tmp_path: Path) -> None:
     assert second.do({"do": "restore", "file": str(tmp_path / "bad")})[-1]["why"] == "missing"
 
 
+def test_steps_are_measured_when_nobody_waits(tmp_path: Path) -> None:
+    def run(bench: Bench, *orders: dict[str, Any]) -> Costs:
+        """All of these, one after the other, and nothing after them."""
+        coming = [*({"id": n, "conversation": "one", **order} for n, order in enumerate(orders)), None]
+        bench.wire.next = lambda _: coming.pop(0)  # type: ignore[method-assign]
+        bench.wire.waiting = lambda: len(coming) > 1  # type: ignore[method-assign]
+        bench.worker.run()
+        return bench.worker._costs
+
+    ask = {"do": "answer", "messages": [SYSTEM, {"role": "user", "content": "Is all well?"}], "tools": TOOLS}
+    first, file = Bench(helpful), str(tmp_path / "kept")
+    costs = run(first, ask, ask)
+    assert first.brain.measured == 1 and costs.of(5) == 0.04 and costs.of(5, helped=True) == 0.045
+    run(first, ask, {"do": "save", "file": file})
+    assert first.brain.measured == 1
+
+    # It is the same model on the same Mac after a pause.
+    second = Bench(helpful)
+    second.words = second.brain.words = second.worker._tokens = first.words
+    second.worker._kept._encode = first.words.encode
+    costs = run(second, {"do": "restore", "file": file}, ask)
+    assert second.brain.measured == 0 and costs.of(8) == 0.04
+
+
 def test_stopping() -> None:
     bench = Bench(helpful)
     messages = [SYSTEM, {"role": "user", "content": "Is all well? " * 40}]
@@ -377,3 +404,19 @@ def test_orders_and_stops() -> None:
     order = wire.next()
     assert order and order["id"] == 1 and wire.next() is None
     assert wire.stopped(order) and wire.hints == {"a": ("x.py", "x = 1\n")}
+
+
+def test_memory_goes_back_when_nobody_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once, after a while without work. The next order comes as always."""
+    monkeypatch.setattr(wires, "SILENCE", 0.01)
+    given, orders = os.pipe()
+    wire, rested = Wire(os.fdopen(given), io.StringIO()), threading.Event()
+
+    def ask() -> None:
+        assert rested.wait(5)
+        with os.fdopen(orders, "w") as line:
+            line.write('{"id": 1, "do": "answer"}\n')
+
+    threading.Thread(target=ask).start()
+    order = wire.next(rested.set)
+    assert rested.is_set() and order and order["id"] == 1 and wire.next() is None

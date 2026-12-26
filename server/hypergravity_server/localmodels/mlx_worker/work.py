@@ -43,6 +43,8 @@ class Brain(Protocol):
     def fresh(self) -> Any: ...
     def read(self, state: Any, tokens: list[int], told: Callable[[int], None]) -> Any: ...
     def write(self, state: Any, first: Any, how: How) -> Writing: ...
+    def measure(self, state: Any, tokens: list[int], halt: Callable[[], bool]) -> list[tuple[int, float, float]]: ...
+    def rest(self) -> None: ...
 
 
 class Rules(Protocol):
@@ -116,8 +118,10 @@ class Worker:
         }
 
     def run(self) -> None:
-        while (order := self._wire.next()) is not None:
+        while (order := self._wire.next(self._brain.rest)) is not None:
             self.do(order)
+            if order["do"] == "answer" and not self._costs.measured and not self._wire.waiting():
+                self._measure(order)
 
     def do(self, order: Order) -> None:
         try:
@@ -134,6 +138,12 @@ class Worker:
         except Refused as why:
             end = {"why": "refused", "text": str(why)}
         self._wire.say(order, event="end", held=self._kept.sizes(), **end)
+
+    def _measure(self, order: Order) -> None:
+        """How long steps take with this model on this Mac. A matter of seconds, and any order comes first."""
+        talk = self._kept.talks.get(order["conversation"])
+        if talk is not None:
+            self._costs.take(self._brain.measure(talk.state, talk.tokens[: talk.state.length], self._wire.waiting))
 
     # --- Orders ---
 
@@ -205,7 +215,8 @@ class Worker:
         talk.remember(self._marks)
         marks = [m for m in talk.marks if m.length == talk.turn or m in talk.marks[-2:]] or [talk.state.mark()]
         pieces = [[piece.tokens, piece.text, piece.said and vars(piece.said)] for piece in talk.pieces]
-        talk.state.write(Path(order["file"]), {"pieces": json.dumps(pieces), "turn": str(talk.turn)}, marks)
+        notes = {"pieces": json.dumps(pieces), "turn": str(talk.turn), "costs": json.dumps(self._costs.measured)}
+        talk.state.write(Path(order["file"]), notes, marks)
         return {"why": "stop"}
 
     def _restore(self, order: Order) -> dict[str, Any]:
@@ -217,6 +228,8 @@ class Worker:
                 for tokens, text, said in json.loads(notes["pieces"])
             ]
             turn = int(notes["turn"])
+            if not self._costs.measured:
+                self._costs.take(json.loads(notes.get("costs", "[]")))
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             return {"why": "missing"}
         self._kept.talks[name] = Talk(name, state, pieces, marks if state.needs_marks else [], turn)

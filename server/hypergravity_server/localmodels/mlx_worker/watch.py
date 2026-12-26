@@ -41,6 +41,11 @@ class Watch:
             self._tell(index / self.count)
         self._before = hidden
 
+    def tell(self, share: float) -> None:
+        """For whoever takes the layers in another order."""
+        if self._tell is not None:
+            self._tell(share)
+
     def taken(self) -> list[mx.array]:
         """What the helper model needs from the last pass."""
         seen, self.seen = self.seen, {}

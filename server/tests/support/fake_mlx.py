@@ -133,6 +133,7 @@ class Rule:
         self.words, self.rule, self.sums_up = words, rule, sums_up
         # How many tokens it had to read, for each answer or each look ahead.
         self.reads: list[int] = [0]
+        self.measured = 0
         self.each: Callable[[], None] = lambda: None
 
     def fresh(self) -> State:
@@ -163,6 +164,15 @@ class Rule:
                     yield [token]
 
         return Writing()
+
+
+    def rest(self) -> None:
+        pass
+
+    def measure(self, state: State, tokens: list[int], halt: Callable[[], bool]) -> list[tuple[int, float, float]]:
+        assert tokens == state.tokens
+        self.measured += 1
+        return [] if halt() else [(1, 0.01, 0.0), (8, 0.04, 0.005), (32, 0.09, 0.0)]
 
 
 def acting(acts: dict[str, Any]) -> Callable[[str], str]:
