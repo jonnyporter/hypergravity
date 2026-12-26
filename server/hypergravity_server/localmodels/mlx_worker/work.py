@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -215,14 +216,49 @@ class Worker:
         talk.remember(self._marks)
         marks = [m for m in talk.marks if m.length == talk.turn or m in talk.marks[-2:]] or [talk.state.mark()]
         pieces = [[piece.tokens, piece.text, piece.said and vars(piece.said)] for piece in talk.pieces]
-        notes = {"pieces": json.dumps(pieces), "turn": str(talk.turn), "costs": json.dumps(self._costs.measured)}
-        talk.state.write(Path(order["file"]), notes, marks)
+        notes = {
+            "pieces": json.dumps(pieces, separators=(",", ":"), ensure_ascii=False),
+            "turn": str(talk.turn), "costs": json.dumps(self._costs.measured),
+        }
+        file = Path(order["file"])
+        parts = Path(order["parts"]) if "parts" in order else None
+
+        def check() -> None:
+            if self._wire.stopped(order):
+                raise Stopped
+
+        try:
+            if parts is not None and getattr(talk.state, "supports_parts", False):
+                talk.state.write(file, notes, marks, parts=parts, have=order.get("have") or (), check=check)
+            else:
+                check()
+                talk.state.write(file, notes, marks)
+        except Stopped:
+            file.unlink(missing_ok=True)
+            if parts is not None:
+                shutil.rmtree(parts, ignore_errors=True)
+            raise
+        except (OSError, RuntimeError):
+            file.unlink(missing_ok=True)
+            if parts is not None:
+                shutil.rmtree(parts, ignore_errors=True)
+            return {"why": "missing"}
         return {"why": "stop"}
 
     def _restore(self, order: Order) -> dict[str, Any]:
         name, state = order["conversation"], self._brain.fresh()
+
+        def check() -> None:
+            if self._wire.stopped(order):
+                raise Stopped
+
         try:
-            notes, marks = state.read(Path(order["file"]))
+            if "parts" in order and getattr(state, "supports_parts", False):
+                notes, marks = state.read(Path(order["file"]), parts=Path(order["parts"]), check=check)
+            else:
+                check()
+                notes, marks = state.read(Path(order["file"]))
+            check()
             pieces = [
                 Piece(tokens, text, Said(**said) if said else None)
                 for tokens, text, said in json.loads(notes["pieces"])

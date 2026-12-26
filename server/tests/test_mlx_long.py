@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -11,18 +13,23 @@ import pytest
 
 mx = pytest.importorskip("mlx.core")
 
+from hypergravity_server.localmodels import fit  # noqa: E402
+from hypergravity_server.localmodels.kept import Kept  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.networks import open_networks  # noqa: E402
 
 open_networks()
 
-from hypergravity_server.localmodels.mlx_worker import attention, long, machine as machines  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker import attention, long, machine as machines, model as models  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.drafts import Costs, Guesser, Lookup  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.long import Long, pack  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.state import State  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.window import Window  # noqa: E402
-from hypergravity_server.localmodels.mlx_worker.work import How  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.wire import Wire  # noqa: E402
+from hypergravity_server.localmodels.mlx_worker.work import How, Known, Worker  # noqa: E402
 
-from test_mlx_machine import TINY, cheap, words  # noqa: E402
+from test_mlx_machine import TINY, WORDS, cheap, words  # noqa: E402
+
+_REAL_PART, _REAL_LATE = long.PART, long.LATE
 
 
 @pytest.fixture(autouse=True)
@@ -454,3 +461,365 @@ def test_tiny_muse_with_long(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     unpacked_words, _, unpacked_state = write(long_machine, Guesser(Lookup(), Costs(), on=False))
     assert all(len(c._parts) == 0 for c in unpacked_state.caches if isinstance(c, Long))
     assert unpacked_words == plain_words
+
+
+def _make_tiny_muse(folder: Path) -> Path:
+    from mlx.utils import tree_flatten
+    from mlx_vlm.models.muse_glimmer import Model, ModelConfig
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+
+    settings = {**TINY, "text_config": {**TINY["text_config"], "layer_types": ["sliding_attention", "full_attention"] * 3}}
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "config.json").write_text(json.dumps(settings))
+    mx.random.seed(7)
+    network = Model(ModelConfig.from_dict(settings))
+    named = {
+        name: mx.random.normal(a.shape) * (0.3 if a.ndim > 1 else 0.05)
+        for name, a in tree_flatten(network.parameters())
+    }
+    mx.save_safetensors(str(folder / "model.safetensors"), named, {"format": "mlx"})
+    vocab = {f"w{i}": i for i in range(WORDS)}
+    Tokenizer(WordLevel(vocab, unk_token="w0")).save(str(folder / "tokenizer.json"))
+    (folder / "chat_template.jinja").write_text("{% for m in messages %}{{ m.content }}{% endfor %}")
+    return folder
+
+
+def test_fit_constants_match_long_and_machine() -> None:
+    assert fit.PACK_AFTER == machines._LONG
+    assert fit.PACK_OPEN == _REAL_PART + _REAL_LATE + long._EXTRA
+    row = mx.zeros((1, 1, 1, 128), mx.bfloat16)
+    codes, factors = pack(row)
+    assert codes.nbytes + factors.nbytes == fit.PACK_BYTES
+    assert row.nbytes == fit.UNPACKED_BYTES
+
+
+def test_model_load_hands_length_to_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mx.fast, "scaled_dot_product_attention", mx.fast.scaled_dot_product_attention)
+    folder = _make_tiny_muse(tmp_path / "muse")
+
+    short_machine, _, _ = models.load({"model": str(folder), "context": 131_072}, lambda _: None)
+    assert short_machine._length == 131_072
+    assert not any(isinstance(c, Long) for c in short_machine.fresh().caches)
+
+    long_machine, _, _ = models.load({"model": str(folder), "context": 262_144}, lambda _: None)
+    assert long_machine._length == 262_144
+    assert [isinstance(c, Long) for c in long_machine.fresh().caches] == [False, True, False, True, False, True]
+
+
+def test_growing_saves_write_each_part_once_and_going_back_rewrites_tail(tmp_path: Path) -> None:
+    heads, shared, size = 32, 2, 128
+    mx.random.seed(43)
+    k = mx.random.normal((1, shared, 2400, size)).astype(mx.bfloat16)
+    v = mx.random.normal((1, shared, 2400, size)).astype(mx.bfloat16)
+    k_alt = mx.random.normal((1, shared, 1300, size)).astype(mx.bfloat16)
+    v_alt = mx.random.normal((1, shared, 1300, size)).astype(mx.bfloat16)
+    q = (mx.random.normal((1, heads, 8, size)) * 2).astype(mx.bfloat16)
+    scale = size**-0.5
+
+    kept = Kept(tmp_path / "read")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    model_id = "muse-packed"
+    parts_dir = kept._model(model_id) / "parts"
+
+    def save(state: State, name: str) -> Path:
+        file = stage / f"{name}.safetensors"
+        have = kept.parts_of(model_id)
+        state.write(file, {"tag": name}, [state.mark()], parts=file.with_suffix(".parts"), have=have)
+        assert kept.take(file, model_id, name, 200_000_000)
+        found = kept.find(model_id, name)
+        assert found is not None
+        return found
+
+    state = State(lambda: [Long(), Window(64)])
+    # Save 1: 700 tokens -> 1 closed part (p0).
+    state.caches[0].add(k[:, :, :700], v[:, :, :700])
+    state.caches[1].update_and_fetch(k[:, :, :700], v[:, :, :700])
+    state.length = 700
+    mx.eval(state.arrays())
+    save(state, "conv")
+    pid0 = state.caches[0]._ids[0]
+    p0_file = next(parts_dir.glob(f"{pid0}.*.part"))
+    t0 = p0_file.stat().st_mtime_ns - 5_000_000_000
+    os.utime(p0_file, ns=(t0, t0))
+
+    # Save 2: 1,300 tokens -> 2 closed parts (p0, p1); p0 is not rewritten.
+    state.caches[0].add(k[:, :, 700:1300], v[:, :, 700:1300])
+    state.caches[1].update_and_fetch(k[:, :, 700:1300], v[:, :, 700:1300])
+    state.length = 1300
+    mx.eval(state.arrays())
+    save(state, "conv")
+    pid1 = state.caches[0]._ids[1]
+    assert p0_file.stat().st_mtime_ns == t0
+    p1_file = next(parts_dir.glob(f"{pid1}.*.part"))
+    t1 = p1_file.stat().st_mtime_ns - 3_000_000_000
+    os.utime(p1_file, ns=(t1, t1))
+
+    # Save 3: 1,800 tokens -> 3 closed parts (p0, p1, p2); p0 and p1 are untouched.
+    state.caches[0].add(k[:, :, 1300:1800], v[:, :, 1300:1800])
+    state.caches[1].update_and_fetch(k[:, :, 1300:1800], v[:, :, 1300:1800])
+    state.length = 1800
+    mx.eval(state.arrays())
+    conv_file = save(state, "conv")
+    pid2 = state.caches[0]._ids[2]
+    assert p0_file.stat().st_mtime_ns == t0 and p1_file.stat().st_mtime_ns == t1
+    assert kept.parts_of(model_id) == {pid0, pid1, pid2}
+    # The conversation file holds only open rows and marks, no packed part tensors.
+    raw = mx.load(str(conv_file), format="safetensors")
+    assert "all.0.p.0.k" not in raw and "all.0.open.0" in raw
+
+    # A branched conversation shares closed parts on disk without rewriting them.
+    branch = state.branch(state.mark(), 1700)
+    branch.caches[0].add(k[:, :, 1700:2300], v[:, :, 1700:2300])
+    branch.caches[1].update_and_fetch(k[:, :, 1700:2300], v[:, :, 1700:2300])
+    branch.length = 2300
+    mx.eval(branch.arrays())
+    save(branch, "branch")
+    assert p0_file.stat().st_mtime_ns == t0 and p1_file.stat().st_mtime_ns == t1
+    pid3_b = branch.caches[0]._ids[3]
+    assert kept.parts_of(model_id) == {pid0, pid1, pid2, pid3_b}
+
+    # Forget the branch: shared parts stay, exclusive part goes.
+    kept.forget("branch")
+    kept.forgotten("branch")
+    assert kept.parts_of(model_id) == {pid0, pid1, pid2}
+
+    # Going back into closed part 1 and continuing writes new parts behind the cut, keeping p0.
+    state.caches[0].trim(state.length - 700)
+    state.caches[1].clear(700)
+    state.length = 700
+    state.caches[0].add(k_alt, v_alt)
+    state.caches[1].update_and_fetch(k_alt, v_alt)
+    state.length = 2000
+    mx.eval(state.arrays())
+    rewritten = save(state, "conv")
+    new_ids = list(state.caches[0]._ids)
+    assert new_ids[0] == pid0 and len(new_ids) == 3
+    assert new_ids[1] != pid1 and new_ids[2] != pid2
+    assert p0_file.stat().st_mtime_ns == t0
+    assert kept.parts_of(model_id) == set(new_ids)
+
+    restored = State(lambda: [Long(), Window(64)])
+    restored.read(rewritten, parts=parts_dir)
+    assert off(state.caches[0].find(q, scale), restored.caches[0].find(q, scale)) == 0
+
+    # Missing or broken part fails restore.
+    broken = State(lambda: [Long(), Window(64)])
+    with pytest.raises(FileNotFoundError):
+        broken.read(rewritten, parts=tmp_path / "empty_parts")
+    bad_dir = tmp_path / "bad_parts"
+    bad_dir.mkdir()
+    (bad_dir / f"{new_ids[0]}.safetensors").write_bytes(b"broken")
+    with pytest.raises((OSError, ValueError, RuntimeError)):
+        State(lambda: [Long(), Window(64)]).read(rewritten, parts=bad_dir)
+
+
+def test_restart_restores_parts_and_gives_same_next_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mx.fast, "scaled_dot_product_attention", mx.fast.scaled_dot_product_attention)
+    folder = _make_tiny_muse(tmp_path / "muse")
+    kept = Kept(tmp_path / "read")
+    model_id = "tiny-muse-packed"
+
+    first_machine = machines.Machine(folder, lambda _: None, length=200_000)
+    prompt = words(1720, seed=13)
+    tail = words(20, seed=17)
+
+    # Read up to 1,720 tokens (3 closed parts + 184 open tokens) and save through Worker + Kept.
+    class FakeTokens:
+        def encode(self, text: str) -> list[int]:
+            return [int(w[1:]) for w in text.split()]
+
+        def reader(self) -> Any:
+            return lambda token: f"w{token} "
+
+    class PlainTemplate:
+        source = ""
+
+        def text(self, messages: list[dict[str, Any]], tools: Any, settings: dict[str, Any], answer: bool = True) -> str:
+            return " ".join(m["content"] for m in messages)
+
+    tokens_helper = FakeTokens()
+    known = Known(PlainTemplate(), "plain", frozenset())  # type: ignore[arg-type]
+
+    def make_worker(machine: machines.Machine) -> Worker:
+        wire = Wire(io.StringIO(""), io.StringIO())
+        assert wire.next() is None
+        return Worker(machine, tokens_helper, known, wire, context=200_000, marks=4)
+
+    w1 = make_worker(first_machine)
+    state1 = first_machine.fresh()
+    first_machine.read(state1, prompt, lambda _: None)
+    assert all(len(c._parts) == 3 and c._open == 184 for c in state1.caches if isinstance(c, Long))
+
+    # Save via Worker._save with external parts and store into Kept.
+    from hypergravity_server.localmodels.mlx_worker.kept import Talk
+    from hypergravity_server.localmodels.mlx_worker.prompt import Piece
+
+    w1._kept.talks["c1"] = Talk("c1", state1, [Piece(list(prompt), " ".join(f"w{t}" for t in prompt))])
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    save_file = stage / "c1.safetensors"
+    res = w1._save({
+        "conversation": "c1", "file": str(save_file), "parts": str(save_file.with_suffix(".parts")),
+        "have": list(kept.parts_of(model_id)),
+    })
+    assert res["why"] == "stop"
+    assert kept.take(save_file, model_id, "c1", 200_000_000)
+
+    parts_dir = kept._model(model_id) / "parts"
+    part_files = sorted(parts_dir.glob("*.part"))
+    assert len(part_files) == 3
+    mtimes_before = {p: p.stat().st_mtime_ns - 5_000_000_000 for p in part_files}
+    for p, ns in mtimes_before.items():
+        os.utime(p, ns=(ns, ns))
+
+    # Compute reference next 50 words without restarting.
+    ref_logits = first_machine.read(state1, tail, lambda _: None)
+    assert ref_logits is not None
+    ref_writer = first_machine.write(state1, ref_logits, How(Guesser(Lookup(), Costs(), on=False), frozenset(), 50, lambda: False))
+    expected_words = [token for some in ref_writer.run() for token in some]
+    assert len(expected_words) == 50
+
+    # Simulate a full restart: fresh Kept, fresh Machine, fresh Worker.
+    kept_after = Kept(kept.folder)
+    second_machine = machines.Machine(folder, lambda _: None, length=200_000)
+    w2 = make_worker(second_machine)
+    stored = kept_after.find(model_id, "c1")
+    assert stored is not None
+    res = w2._restore({"conversation": "c1", "file": str(stored), "parts": str(parts_dir)})
+    assert res["why"] == "stop"
+    state2 = w2._kept.talks["c1"].state
+    assert all(len(c._parts) == 3 and c._open == 184 for c in state2.caches if isinstance(c, Long))
+
+    # Continuing after restart gives the exact same next words.
+    got_logits = second_machine.read(state2, tail, lambda _: None)
+    assert got_logits is not None
+    got_writer = second_machine.write(state2, got_logits, How(Guesser(Lookup(), Costs(), on=False), frozenset(), 50, lambda: False))
+    actual_words = [token for some in got_writer.run() for token in some]
+    assert actual_words == expected_words
+
+    # Saving again after restart still does not rewrite the 3 restored parts.
+    save_file2 = stage / "c1_again.safetensors"
+    res = w2._save({
+        "conversation": "c1", "file": str(save_file2), "parts": str(save_file2.with_suffix(".parts")),
+        "have": list(kept_after.parts_of(model_id)),
+    })
+    assert res["why"] == "stop"
+    assert not save_file2.with_suffix(".parts").exists()
+    assert kept_after.take(save_file2, model_id, "c1", 200_000_000)
+    for p, ns in mtimes_before.items():
+        assert p.stat().st_mtime_ns == ns
+
+
+def test_save_open_spanning_closed_part_and_open_buffer() -> None:
+    cache, _, _ = _fill(1224, shared=2, size=128, seed=53)
+    assert len(cache._parts) == 2 and cache._open == 200
+    full_k, full_v = cache.keys, cache.values
+    assert full_k is not None and full_v is not None
+
+    for start, end in ((512, 1224), (0, 1224), (200, 900)):
+        out = cache.save_open("all.0", start, end)
+        assert out["all.0.open.0"].shape == (1, 2, end - start, 128)
+        assert out["all.0.open.1"].shape == (1, 2, end - start, 128)
+        assert off(out["all.0.open.0"], full_k[:, :, start:end, :]) == 0
+        assert off(out["all.0.open.1"], full_v[:, :, start:end, :]) == 0
+
+
+def test_worker_save_and_restore_stop_cleanly_and_keep_unicode_compact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hypergravity_server.localmodels.mlx_worker.kept import Talk
+    from hypergravity_server.localmodels.mlx_worker.prompt import Piece
+
+    mx.random.seed(61)
+    k = mx.random.normal((1, 2, 1800, 128)).astype(mx.bfloat16)
+    v = mx.random.normal((1, 2, 1800, 128)).astype(mx.bfloat16)
+
+    class TinyBrain:
+        helper_most = 0
+        eyes = None
+
+        def fresh(self) -> State:
+            return State(lambda: [Long(), Window(64)])
+
+    class FakeTokens:
+        def encode(self, text: str) -> list[int]:
+            return [0]
+
+        def reader(self) -> Any:
+            return lambda _: ""
+
+    class PlainTemplate:
+        source = ""
+
+        def text(self, *_: Any) -> str:
+            return ""
+
+    said = io.StringIO()
+    wire = Wire(io.StringIO(""), said)
+    assert wire.next() is None
+    worker = Worker(TinyBrain(), FakeTokens(), Known(PlainTemplate(), "plain", frozenset()), wire, context=4096)  # type: ignore[arg-type]
+
+    state = worker._brain.fresh()
+    state.caches[0].add(k, v)
+    state.caches[1].update_and_fetch(k, v)
+    state.length = 1800
+    mx.eval(state.arrays())
+    worker._kept.talks["c1"] = Talk("c1", state, [Piece(list(range(1800)), "caf\u00e9 \u2603")])
+
+    # Stopping mid-save removes partial files without crashing the worker.
+    save_file = tmp_path / "stop.safetensors"
+    parts_dir = save_file.with_suffix(".parts")
+    real_save = mx.save_safetensors
+    calls = 0
+
+    def stop_after_first(path: str, *args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        out = real_save(path, *args, **kwargs)
+        if calls == 1:
+            wire._stopped.add(1)
+        return out
+
+    monkeypatch.setattr(mx, "save_safetensors", stop_after_first)
+    worker.do({"id": 1, "do": "save", "conversation": "c1", "file": str(save_file), "parts": str(parts_dir)})
+    monkeypatch.undo()
+    assert json.loads(said.getvalue().splitlines()[-1])["why"] == "stopped"
+    assert not save_file.exists() and not parts_dir.exists()
+
+    # An I/O error during save returns missing and cleans up instead of crashing the worker.
+    def fail_io(path: str, *args: Any, **kwargs: Any) -> Any:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(mx, "save_safetensors", fail_io)
+    worker.do({"id": 2, "do": "save", "conversation": "c1", "file": str(save_file), "parts": str(parts_dir)})
+    monkeypatch.undo()
+    assert json.loads(said.getvalue().splitlines()[-1])["why"] == "missing"
+    assert not save_file.exists() and not parts_dir.exists()
+
+    # Normal save writes compact UTF-8 JSON for pieces and restores cleanly.
+    worker.do({"id": 3, "do": "save", "conversation": "c1", "file": str(save_file), "parts": str(parts_dir)})
+    assert json.loads(said.getvalue().splitlines()[-1])["why"] == "stop"
+    _, meta = mx.load(str(save_file), format="safetensors", return_metadata=True)
+    assert "caf\u00e9" in meta["pieces"] and ", " not in meta["pieces"]
+
+    # Stopping mid-restore does not insert the conversation into `_kept.talks`.
+    real_load = mx.load
+    loads = 0
+
+    def stop_during_restore(path: str, *args: Any, **kwargs: Any) -> Any:
+        nonlocal loads
+        loads += 1
+        out = real_load(path, *args, **kwargs)
+        if loads == 2:
+            wire._stopped.add(4)
+        return out
+
+    monkeypatch.setattr(mx, "load", stop_during_restore)
+    worker.do({"id": 4, "do": "restore", "conversation": "c2", "file": str(save_file), "parts": str(parts_dir)})
+    monkeypatch.undo()
+    assert json.loads(said.getvalue().splitlines()[-1])["why"] == "stopped"
+    assert "c2" not in worker._kept.talks

@@ -27,7 +27,7 @@ def load(options: dict[str, Any], progress: Callable[[float], None]) -> tuple[Ma
     learning.start()
     # The weights stay in memory while they are used. Else the system takes them apart between steps.
     mx.set_wired_limit(int(mx.device_info()["max_recommended_working_set_size"]))
-    machine = Machine(folder, progress)
+    machine = Machine(folder, progress, length=int(options.get("context") or 0))
     if options.get("helper"):
         machine.add_helper(Path(options["helper"]))
     settings = _read(folder / "processor_config.json") or _read(folder / "preprocessor_config.json")

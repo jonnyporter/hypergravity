@@ -7,6 +7,7 @@ Closed parts never change or move, so branches share them without copying. Newes
 
 from __future__ import annotations
 
+import secrets
 from typing import NamedTuple
 
 import mlx.core as mx
@@ -56,6 +57,7 @@ class Long(KVCache):
     def __init__(self) -> None:
         self.offset = 0
         self._parts: list[_Part] = []
+        self._ids: list[str] = []
         self._open_k: mx.array | None = None
         self._open_v: mx.array | None = None
         self._open = 0
@@ -100,6 +102,7 @@ class Long(KVCache):
             k, ks = pack(self._open_k[..., first:end, :])
             v, vs = pack(self._open_v[..., first:end, :])
             self._parts.append(_Part(k, ks, v, vs))
+            self._ids.append(secrets.token_hex(16))
         moved = count * PART
         rest = self._open - moved
         if rest:
@@ -137,16 +140,18 @@ class Long(KVCache):
             self._open = target - closed
             self.offset = target
             return n
-        pos, keep_parts, cut, kept = 0, [], None, 0
-        for part in self._parts:
+        pos, keep_parts, keep_ids, cut, kept = 0, [], [], None, 0
+        for part, pid in zip(self._parts, self._ids, strict=True):
             length = part.k.shape[2]
             if pos + length <= target:
                 keep_parts.append(part)
+                keep_ids.append(pid)
                 pos += length
             else:
                 cut, kept = part, target - pos
                 break
         self._parts = keep_parts
+        self._ids = keep_ids
         self._open = kept
         self.offset = target
         if cut is not None and kept > 0:
@@ -189,6 +194,7 @@ class Long(KVCache):
     @state.setter
     def state(self, pair: tuple[mx.array | None, mx.array | None]) -> None:
         self._parts = []
+        self._ids = []
         self._open_k = self._open_v = None
         self._open = self.offset = 0
         self._dtype = None
@@ -208,6 +214,7 @@ class Long(KVCache):
         """Fills `into` (or a new `Long`) up to `at` tokens, sharing closed parts without copying."""
         other = Long() if into is None else into
         other._parts = []
+        other._ids = []
         other._open_k = other._open_v = None
         other._open = other.offset = 0
         other._dtype = self._dtype
@@ -215,10 +222,11 @@ class Long(KVCache):
         if at <= 0:
             return other
         pos = 0
-        for part in self._parts:
+        for part, pid in zip(self._parts, self._ids, strict=True):
             length = part.k.shape[2]
             if pos + length <= at:
                 other._parts.append(part)
+                other._ids.append(pid)
                 pos += length
             else:
                 kept = at - pos
@@ -273,9 +281,81 @@ class Long(KVCache):
             out[f"{prefix}.open.1"] = self._open_v[..., :kept, :]
         return out
 
+    def closed_before(self, end: int) -> list[tuple[str, _Part]]:
+        """Closed parts wholly within `end`."""
+        end = min(end, self.offset)
+        found: list[tuple[str, _Part]] = []
+        pos = 0
+        for part, pid in zip(self._parts, self._ids, strict=True):
+            length = part.k.shape[2]
+            if pos + length <= end:
+                found.append((pid, part))
+                pos += length
+            else:
+                break
+        return found
+
+    def save_open(self, prefix: str, start: int, end: int) -> dict[str, mx.array]:
+        """Rows in `[start, end)` in 16 bits, after the closed parts up to `start`."""
+        end = min(end, self.offset)
+        if end <= start:
+            return {}
+        ks: list[mx.array] = []
+        vs: list[mx.array] = []
+        pos = 0
+        for part in self._parts:
+            part_end = pos + part.k.shape[2]
+            if part_end > start and pos < end:
+                first, stop = max(start, pos) - pos, min(end, part_end) - pos
+                dtype = self._dtype or part.ks.dtype
+                ks.append(unpack(part.k[..., first:stop, :], part.ks[..., first:stop, :], dtype))
+                vs.append(unpack(part.v[..., first:stop, :], part.vs[..., first:stop, :], dtype))
+            pos = part_end
+        if pos < end:
+            assert self._open_k is not None and self._open_v is not None
+            first, stop = max(start, pos) - pos, end - pos
+            ks.append(self._open_k[..., first:stop, :])
+            vs.append(self._open_v[..., first:stop, :])
+        k = ks[0] if len(ks) == 1 else mx.concatenate(ks, axis=2)
+        v = vs[0] if len(vs) == 1 else mx.concatenate(vs, axis=2)
+        return {f"{prefix}.open.0": k, f"{prefix}.open.1": v}
+
+    def load_parts(self, parts: list[tuple[str, _Part]], named: dict[str, mx.array], prefix: str) -> None:
+        """Loads closed parts from separate files and any trailing open rows from `named`."""
+        self._parts = []
+        self._ids = []
+        self._open_k = self._open_v = None
+        self._open = self.offset = 0
+        self._dtype = None
+        expected = None
+        for pid, part in parts:
+            if (
+                part.k.dtype != mx.int8 or part.v.dtype != mx.int8
+                or part.ks.dtype not in (mx.float16, mx.bfloat16) or part.vs.dtype != part.ks.dtype
+                or part.k.ndim != 4 or part.v.shape != part.k.shape or part.k.shape[2] <= 0
+                or part.ks.shape != (*part.k.shape[:3], 1) or part.vs.shape != part.ks.shape
+            ):
+                raise ValueError("broken packed part")
+            shape = (part.k.shape[0], part.k.shape[1], part.k.shape[3])
+            if expected is not None and shape != expected:
+                raise ValueError("part shape changed")
+            expected = shape
+            self._parts.append(part)
+            self._ids.append(pid)
+            self.offset += part.k.shape[2]
+            self._dtype = part.ks.dtype
+        if (open_k := named.get(f"{prefix}.open.0")) is not None:
+            open_v = named[f"{prefix}.open.1"]
+            if open_k.ndim != 4 or open_v.shape != open_k.shape:
+                raise ValueError("broken open buffer")
+            if expected is not None and (open_k.shape[0], open_k.shape[1], open_k.shape[3]) != expected:
+                raise ValueError("open buffer shape does not match parts")
+            self.add(open_k, open_v)
+
     def load(self, named: dict[str, mx.array], prefix: str) -> None:
         """Loads closed parts as int8 and any trailing open rows from `named`."""
         self._parts = []
+        self._ids = []
         self._open_k = self._open_v = None
         self._open = self.offset = 0
         self._dtype = None
@@ -283,6 +363,7 @@ class Long(KVCache):
         while (k := named.get(f"{prefix}.p.{number}.k")) is not None:
             part = _Part(k, named[f"{prefix}.p.{number}.ks"], named[f"{prefix}.p.{number}.v"], named[f"{prefix}.p.{number}.vs"])
             self._parts.append(part)
+            self._ids.append(secrets.token_hex(16))
             self.offset += k.shape[2]
             self._dtype = part.ks.dtype
             number += 1

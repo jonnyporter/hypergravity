@@ -12,9 +12,10 @@ import itertools
 import json
 import os
 import secrets
+import shutil
 import sys
 import time
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Collection
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -22,8 +23,9 @@ from typing import Any
 from ..config import GIB
 from ..conversation import beginnings
 from ..lmstudio import StreamEvent, assemble_tool_calls
-from . import fit, thinking, words
+from . import fit, kept, thinking, words
 from .find import Found
+from .finish import finish
 from .process import (
     Child,
     ConversationTooLong,
@@ -83,6 +85,9 @@ class MlxEngine(Engine):
             user_folders="net.oovra.hypergravity.engine",
         )
 
+    def _layout(self) -> str:
+        return "packed" if fit.can_pack(self.found) and self.context_length > fit.PACK_AFTER else ""
+
     def _arguments(self, own: Path) -> list[str]:
         options = {
             "packages": [str(self._packages)], "model": self.found.path, "context": self.context_length,
@@ -141,7 +146,9 @@ class MlxEngine(Engine):
     # --- Orders ---
 
     @asynccontextmanager
-    async def _order(self, do: str, conversation: str, **more: Any) -> AsyncIterator[AsyncIterator[Event]]:
+    async def _order(
+        self, do: str, conversation: str, *, wait_stop: bool = False, **more: Any
+    ) -> AsyncIterator[AsyncIterator[Event]]:
         """Gives an order, and all events up to its end. Leaving early stops the work."""
         assert self.child
         number, queue = next(self._numbers), asyncio.Queue[Event | None]()
@@ -163,10 +170,25 @@ class MlxEngine(Engine):
             await self._send(do=do, id=number, conversation=conversation, **more)
             yield events()
         finally:
-            del self._orders[number]
-            if not has_ended and self.alive:
-                with suppress(EngineError):
-                    await self._send(do="stop", id=number)
+            try:
+                if not has_ended and self.alive:
+                    await finish(self._stop_order(number, queue, wait_stop))
+            finally:
+                del self._orders[number]
+
+    async def _stop_order(self, number: int, queue: asyncio.Queue[Event | None], wait: bool) -> None:
+        with suppress(EngineError):
+            await self._send(do="stop", id=number)
+        if not wait:
+            return
+        deadline = time.monotonic() + 5.0
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                event = await asyncio.wait_for(queue.get(), left)
+            except TimeoutError:
+                return
+            if event is None or event.get("event") == "end":
+                return
 
     async def _next(self, queue: asyncio.Queue[Event | None]) -> Event | None:
         while True:
@@ -185,9 +207,9 @@ class MlxEngine(Engine):
             raise self.why_ended()
         await self.child.write(json.dumps(order) + "\n")
 
-    async def _do(self, do: str, conversation: str, **more: Any) -> bool:
+    async def _do(self, do: str, conversation: str, *, wait_stop: bool = False, **more: Any) -> bool:
         """An order that has only one result: whether it was done."""
-        async with self._order(do, conversation, **more) as events:
+        async with self._order(do, conversation, wait_stop=wait_stop, **more) as events:
             async for event in events:
                 if event["event"] == "end":
                     return bool(event["why"] == "stop")
@@ -266,26 +288,28 @@ class MlxEngine(Engine):
 
     # --- What it holds ---
 
-    async def _make_room(self, coming: str, tokens: int) -> None:
+    async def _make_room(self, coming: str, tokens: int = 0, *, need_bytes: int = 0) -> None:
         """What nobody needs goes when its room is needed, and the longest unused goes first."""
         self._left.discard(coming)
-        self._left.update(self.gives_up_for(coming, tokens))
-        room = self._room_beside(coming, tokens)
+        self._left.update(self.gives_up_for(coming, tokens, need_bytes=need_bytes))
+        room = self._room_beside(coming, tokens, need_bytes=need_bytes)
         for name in [name for name in self._held if name in self._left]:
             if sum(size for other, size in self._held.items() if other != coming) <= room:
                 return
             await self._do("forget", name)
             self._left.discard(name)
 
-    def _room_beside(self, coming: str, tokens: int) -> int:
-        return self._room - max(fit.file_bytes(self.found, tokens), self._held.get(coming, 0))
+    def _room_beside(self, coming: str, tokens: int = 0, *, need_bytes: int = 0) -> int:
+        needed = max(need_bytes, fit.file_bytes(self.found, tokens), self._held.get(coming, 0))
+        return self._room - needed
 
     def holds(self, conversation: str) -> bool:
         return conversation in self._held and conversation not in self._left
 
-    def gives_up_for(self, coming: str, tokens: int = 0) -> list[str]:
+    def gives_up_for(self, coming: str, tokens: int = 0, *, need_bytes: int = 0) -> list[str]:
         others = [name for name in self._held if name != coming and name not in self._left]
-        taken, room = sum(self._held[name] for name in others), self._room_beside(coming, tokens)
+        taken = sum(self._held[name] for name in others)
+        room = self._room_beside(coming, tokens, need_bytes=need_bytes)
         going: list[str] = []
         for name in others:
             if taken <= room:
@@ -308,23 +332,84 @@ class MlxEngine(Engine):
         `read_ahead` have nothing to do when it is in memory."""
         return False
 
-    async def save(self, conversation: str) -> Path | None:
+    async def save(self, conversation: str, *, have: Collection[str] = ()) -> Path | None:
         assert self.child
         file = self.child.own / f"{secrets.token_hex(4)}.safetensors"
-        return file if await self._do("save", conversation, file=str(file)) else None
+        parts = file.with_suffix(".parts")
+        try:
+            if await self._do(
+                "save", conversation, wait_stop=True, file=str(file), parts=str(parts), have=list(have)
+            ):
+                return file
+        except BaseException:
+            file.unlink(missing_ok=True)
+            shutil.rmtree(parts, ignore_errors=True)
+            raise
+        file.unlink(missing_ok=True)
+        shutil.rmtree(parts, ignore_errors=True)
+        return None
 
     async def restore(self, conversation: str, file: Path) -> bool:
         assert self.child
         self._left.discard(conversation)
         if conversation in self._held:
             return True
-        await self._make_room(conversation, 0)
         # It can only open files in its own folder.
         here = self.child.own / f"{secrets.token_hex(4)}.safetensors"
+        parts_here = here.with_suffix(".parts")
         try:
-            await asyncio.to_thread(copy_file, file, here)
-            return await self._do("restore", conversation, file=str(here))
+            plan = await asyncio.to_thread(_restore_plan, file)
+            if plan is None:
+                return False
+            sources, need_bytes = plan
+            await self._make_room(conversation, 0, need_bytes=need_bytes)
+            await finish(asyncio.to_thread(copy_file, file, here))
+            order: dict[str, Any] = {"file": str(here)}
+            if sources:
+                await finish(asyncio.to_thread(_clone_parts, sources, parts_here))
+                order["parts"] = str(parts_here)
+            return await self._do("restore", conversation, wait_stop=True, **order)
         except OSError:
             return False
         finally:
             here.unlink(missing_ok=True)
+            shutil.rmtree(parts_here, ignore_errors=True)
+
+
+def _restore_plan(file: Path) -> tuple[list[tuple[str, Path]], int] | None:
+    """Locates the part files named by `file` and counts total bytes needed in memory."""
+    need_bytes = file.stat().st_size
+    part_ids = kept.parts_in(file)
+    if part_ids is None:
+        return None
+    if not part_ids:
+        return [], need_bytes
+    folders = (file.parent / "parts", file.with_suffix(".parts"))
+    sources: list[tuple[str, Path]] = []
+    for pid in dict.fromkeys(part_ids):
+        source = _locate_part(folders, pid)
+        if source is None:
+            return None
+        need_bytes += source.stat().st_size
+        sources.append((pid, source))
+    return sources, need_bytes
+
+
+def _clone_parts(sources: list[tuple[str, Path]], target: Path) -> None:
+    """Clones the located part files into `target` for the sandboxed worker."""
+    target.mkdir(exist_ok=True, mode=0o700)
+    for pid, source in sources:
+        copy_file(source, target / f"{pid}.safetensors")
+
+
+def _locate_part(folders: tuple[Path, ...], pid: str) -> Path | None:
+    for folder in folders:
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        direct = folder / f"{pid}.safetensors"
+        if direct.is_file() and not direct.is_symlink():
+            return direct
+        for candidate in folder.glob(f"{pid}.*.part"):
+            if not candidate.is_symlink() and kept.is_part_file(candidate.name, pid):
+                return candidate
+    return None

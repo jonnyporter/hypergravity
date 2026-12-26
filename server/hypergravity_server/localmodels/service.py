@@ -43,7 +43,7 @@ from ..model_memory import ModelMemory
 from ..models import ModelInfo
 from . import drives, families, fit, words
 from .getting import Getting
-from .keep import Kept
+from .kept import Kept
 from .find import Found, file_size, read_json
 from .finish import finish
 from .library import Engines, Entry, Library
@@ -893,12 +893,12 @@ class LocalModels(LMStudioClient):
         if engine.holds(conversation):
             return
         if file := await asyncio.to_thread(self.kept.find, engine.identity, conversation):
-            if file_size(file) > A_MOMENT:
+            if await asyncio.to_thread(self.kept.bytes_of, file) > A_MOMENT:
                 yield StreamEvent(kind="remembering")
             if await engine.restore(conversation, file):
                 loaded.read[conversation] = Read()
                 return
-            file.unlink(missing_ok=True)
+            await asyncio.to_thread(self.kept.discard, file)
         if messages[0]["role"] == "system" and not engine.knows_beginning(conversation):
             async with aclosing(self._read_beginnings(engine, messages, tools, effort, first)) as steps:
                 async for event in steps:
@@ -915,9 +915,11 @@ class LocalModels(LMStudioClient):
             same = json.dumps([beginning, tools, effort], sort_keys=True).encode()
             name = "beginning-" + hashlib.sha256(same).hexdigest()[:16]
             file = await asyncio.to_thread(self.kept.find, engine.identity, name)
-            if file is not None and await engine.restore(name, file):
-                engine.let_go(name)
-                break
+            if file is not None:
+                if await engine.restore(name, file):
+                    engine.let_go(name)
+                    break
+                await asyncio.to_thread(self.kept.discard, file)
             missing.append((name, beginning))
         if missing:
             yield StreamEvent(kind="reading", figures={
@@ -950,15 +952,33 @@ class LocalModels(LMStudioClient):
     async def _write_down(self, engine: Engine, conversation: str, size: int) -> bool:
         """`size` is about how large the file will be. Without room for it nothing is written."""
         limit = self._room_for_reading
-        if not engine.alive or not await asyncio.to_thread(self.kept.has_room, size, limit):
+        if not engine.alive:
             return False
+        already = await asyncio.to_thread(self.kept.kept_parts_bytes, engine.identity, conversation)
+        if already:
+            writing = max(min(size, 1), size - already)
+            fits = await asyncio.to_thread(self.kept.has_room, size, limit, new=writing)
+        else:
+            fits = await asyncio.to_thread(self.kept.has_room, size, limit)
+        if not fits:
+            return False
+        pinned: set[str] = set()
         try:
-            file = await engine.save(conversation)
+            if isinstance(engine, MlxEngine):
+                pinned = await asyncio.to_thread(self.kept.pin_parts, engine.identity)
+                file = await engine.save(conversation, have=pinned)
+            else:
+                file = await engine.save(conversation)
+            if file is None:
+                return False
+            return await finish(asyncio.to_thread(
+                self.kept.take, file, engine.identity, conversation, limit
+            ))
         except EngineError:
             return False
-        return file is not None and await finish(asyncio.to_thread(
-            self.kept.take, file, engine.identity, conversation, limit
-        ))
+        finally:
+            if pinned:
+                await finish(asyncio.to_thread(self.kept.unpin_parts, engine.identity, pinned))
 
     def prepare(
         self, *, model_id: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,

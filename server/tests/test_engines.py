@@ -7,18 +7,24 @@ import fcntl
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hypergravity_server.localmodels import llama, process, sandbox, thinking, words
+from hypergravity_server.localmodels import fit, keep, kept as kept_mod, llama, mlx, process, sandbox, service, thinking, words
 from hypergravity_server.localmodels.find import Found
+from hypergravity_server.localmodels.kept import Kept
+from hypergravity_server.localmodels.library import Engines, Library
 from hypergravity_server.localmodels.mac import in_memory
+from hypergravity_server.localmodels.mlx import MlxEngine
 from hypergravity_server.localmodels.process import Child, EngineError
+from hypergravity_server.localmodels.service import Installed, LocalModels
 
 SUPPORT = Path(__file__).parent / "support"
 
@@ -490,3 +496,595 @@ async def test_rubbish_is_never_a_finished_answer(run: Any) -> None:
     file = await engine.save("one")
     assert file and not await engine.restore("two", file)
     assert not engine.holds("two")
+
+
+# --- MLX long context and kept parts -----------------------------------------------------------
+
+
+def _safetensors(meta: dict[str, str], payload: bytes = b"\x00" * 64) -> bytes:
+    header = json.dumps({
+        "__metadata__": meta,
+        "t": {"dtype": "U8", "shape": [len(payload)], "data_offsets": [0, len(payload)]},
+    }).encode("utf-8")
+    return struct.pack("<Q", len(header)) + header + payload
+
+
+def _staged(folder: Path, name: str, parts: list[str], new_parts: dict[str, bytes], tail: bytes = b"open") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / f"{name}.safetensors"
+    file.write_bytes(_safetensors({"parts": json.dumps(parts)} if parts else {}, tail))
+    if new_parts:
+        parts_dir = file.with_suffix(".parts")
+        parts_dir.mkdir(exist_ok=True)
+        for pid, body in new_parts.items():
+            (parts_dir / f"{pid}.safetensors").write_bytes(body)
+    return file
+
+
+def test_mlx_engine_hands_context_length_to_worker(tmp_path: Path) -> None:
+    model = tmp_path / "muse"
+    model.mkdir()
+    found = Found(
+        path=str(model), form="mlx", family="muse_glimmer", name="Muse",
+        shape={"per_token": 13_312, "windows": {"2048": 39_936}},
+    )
+    short = MlxEngine(tmp_path, found, 131_072, base=tmp_path / "run")
+    long_256 = MlxEngine(tmp_path, found, 262_144, base=tmp_path / "run")
+    long_1m = MlxEngine(tmp_path, found, 1_048_576, base=tmp_path / "run")
+    try:
+        for engine, expected in ((short, 131_072), (long_256, 262_144), (long_1m, 1_048_576)):
+            assert engine.child
+            options = json.loads(engine._arguments(engine.child.own)[-1])
+            assert options["context"] == expected
+        assert short.identity != long_256.identity
+        assert long_256.identity == long_1m.identity
+    finally:
+        for engine in (short, long_256, long_1m):
+            if engine.child and engine.child.own.exists():
+                engine.child.own.rmdir()
+
+
+def test_kept_parts_growth_crash_limit_and_corruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = Kept(tmp_path / "read")
+    stage = tmp_path / "stage"
+    model = "muse-packed"
+    p0, p1, p2, p3 = ("0" * 32, "1" * 32, "2" * 32, "3" * 32)
+    body = b"p" * 2000
+
+    # Three saves of a growing conversation write each part once and keep its mtime.
+    assert kept.take(_staged(stage, "s1", [p0], {p0: body}), model, "a", 20_000)
+    parts_dir = kept._model(model) / "parts"
+    part0 = next(parts_dir.glob(f"{p0}.*.part"))
+    old_t0 = part0.stat().st_mtime_ns - 5_000_000_000
+    os.utime(part0, ns=(old_t0, old_t0))
+    written_1 = sum(kept._written.values())
+
+    assert kept.parts_of(model) == {p0}
+    assert kept.take(_staged(stage, "s2", [p0, p1], {p1: body}), model, "a", 20_000)
+    assert part0.stat().st_mtime_ns == old_t0
+    part1 = next(parts_dir.glob(f"{p1}.*.part"))
+    old_t1 = part1.stat().st_mtime_ns - 3_000_000_000
+    os.utime(part1, ns=(old_t1, old_t1))
+    written_2 = sum(kept._written.values())
+    # Only the new part and the small conversation file counted as written.
+    assert written_2 - written_1 < 2 * len(body)
+
+    assert kept.parts_of(model) == {p0, p1}
+    assert kept.take(_staged(stage, "s3", [p0, p1, p2], {p2: body}), model, "a", 20_000)
+    assert part0.stat().st_mtime_ns == old_t0 and part1.stat().st_mtime_ns == old_t1
+    assert kept.parts_of(model) == {p0, p1, p2}
+    conv_a = kept.find(model, "a")
+    assert conv_a and kept.size() == kept.bytes_of(conv_a) > 3 * len(body)
+
+    # A second conversation that shares p0 reuses it without rewriting or double-counting.
+    size_before_b = kept.size()
+    assert kept.take(_staged(stage, "sb", [p0, p3], {p3: body}), model, "b", 20_000)
+    assert part0.stat().st_mtime_ns == old_t0
+    assert kept.size() < size_before_b + len(body) + 500
+
+    # A crash between writing a part and writing its conversation file leaves an orphan;
+    # restart cleanup removes the orphan and any half-written file while keeping intact ones.
+    orphan = parts_dir / f"{'f' * 32}.deadbeef.part"
+    half = parts_dir / f"{'e' * 32}.deadbeef.half"
+    orphan.write_bytes(b"orphan")
+    half.write_bytes(b"half")
+    Kept(kept.folder).clean(20_000, restarting=True)
+    assert not orphan.exists() and not half.exists()
+    assert kept.find(model, "a") is not None and kept.find(model, "b") is not None
+
+    # A crash during `take` (replacing the conversation file fails) leaves no new orphan parts.
+    p4 = "4" * 32
+    real_replace = os.replace
+
+    def fail_read(src: Path, dst: Path) -> None:
+        if dst.suffix == ".read":
+            raise OSError(28, "disk full")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_read)
+    assert not kept.take(_staged(stage, "sc", [p4], {p4: body}), model, "c", 20_000)
+    monkeypatch.undo()
+    assert not list(parts_dir.glob(f"{p4}.*"))
+
+    # Deletion by the limit removes the oldest unused conversation as a whole, keeping shared parts.
+    conv_a, conv_b = kept.find(model, "a"), kept.find(model, "b")
+    assert conv_a and conv_b
+    os.utime(conv_a, (0, time.time() - 1000))
+    os.utime(conv_b, (0, time.time() - 500))
+    limit_for_b = kept.bytes_of(conv_b) + 100
+    kept.clean(limit_for_b)
+    assert kept.find(model, "a") is None and kept.find(model, "b") is not None
+    assert kept.parts_of(model) == {p0, p3}
+    assert kept.size() <= limit_for_b
+
+    # Corrupting a part counts the conversation as missing on restart and deletes both.
+    part3 = next(parts_dir.glob(f"{p3}.*.part"))
+    part3.write_bytes(b"broken")
+    restarted = Kept(kept.folder)
+    assert restarted.find(model, "b") is None
+    assert restarted.size() == 0
+
+    # Missing a part also counts as missing and cleans up the rest of the conversation.
+    assert restarted.take(_staged(stage, "sd", [p0, p1], {p0: body, p1: body}), model, "d", 20_000)
+    next(parts_dir.glob(f"{p1}.*.part")).unlink()
+    assert restarted.find(model, "d") is None
+    assert restarted.size() == 0
+
+
+async def test_mlx_engine_saves_and_restores_parts_inside_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    worker_script = tmp_path / "parts_worker.py"
+    worker_script.write_text(
+        "import json, struct, sys\n"
+        "from pathlib import Path\n"
+        "opts = json.loads(sys.argv[1])\n"
+        "print(json.dumps({'event': 'ready', 'template': ''}), flush=True)\n"
+        "talks = {}\n"
+        "def st(meta, body):\n"
+        "    h = json.dumps({'__metadata__': meta, 't': {'dtype': 'U8', 'shape': [len(body)], 'data_offsets': [0, len(body)]}}).encode()\n"
+        "    return struct.pack('<Q', len(h)) + h + body\n"
+        "def read_st(p):\n"
+        "    raw = Path(p).read_bytes()\n"
+        "    n = struct.unpack('<Q', raw[:8])[0]\n"
+        "    return json.loads(raw[8:8+n])['__metadata__'], raw[8+n:]\n"
+        "for line in sys.stdin:\n"
+        "    o = json.loads(line)\n"
+        "    do, cid = o['do'], o.get('conversation', '')\n"
+        "    if do == 'answer':\n"
+        "        msg = o['messages'][-1]['content']\n"
+        "        parts = talks.get(cid, ([], b''))[0]\n"
+        "        parts = parts + [f'{len(parts):032x}']\n"
+        "        talks[cid] = (parts, msg.encode())\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'text', 'text': f'ctx={opts[\"context\"]} parts={len(parts)}'}), flush=True)\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': 'stop', 'held': {k: 100 for k in talks}}), flush=True)\n"
+        "    elif do == 'save':\n"
+        "        parts, tail = talks[cid]\n"
+        "        have = set(o.get('have') or ())\n"
+        "        pdir = Path(o['parts'])\n"
+        "        for pid in parts:\n"
+        "            if pid not in have:\n"
+        "                pdir.mkdir(exist_ok=True)\n"
+        "                (pdir / f'{pid}.safetensors').write_bytes(st({'pid': pid}, f'data:{pid}'.encode()))\n"
+        "        Path(o['file']).write_bytes(st({'parts': json.dumps(parts)}, tail))\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': 'stop', 'held': {k: 100 for k in talks}}), flush=True)\n"
+        "    elif do == 'restore':\n"
+        "        try:\n"
+        "            meta, tail = read_st(o['file'])\n"
+        "            parts = json.loads(meta.get('parts', '[]'))\n"
+        "            pdir = Path(o['parts'])\n"
+        "            for pid in parts:\n"
+        "                pm, pb = read_st(pdir / f'{pid}.safetensors')\n"
+        "                assert pm['pid'] == pid and pb == f'data:{pid}'.encode()\n"
+        "            talks[cid] = (parts, tail)\n"
+        "            why = 'stop'\n"
+        "        except Exception:\n"
+        "            why = 'missing'\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': why, 'held': {k: 100 for k in talks}}), flush=True)\n"
+        "    elif do == 'forget':\n"
+        "        talks.pop(cid, None)\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': 'stop', 'held': {k: 100 for k in talks}}), flush=True)\n"
+    )
+    monkeypatch.setattr(mlx, "_PROGRAM", worker_script)
+    model = tmp_path / "muse"
+    model.mkdir()
+    found = Found(
+        path=str(model), form="mlx", family="muse_glimmer", name="Muse",
+        shape={"per_token": 13_312, "windows": {"2048": 39_936}},
+    )
+    kept = Kept(tmp_path / "read")
+    engine = MlxEngine(tmp_path, found, 262_144, base=tmp_path / "run")
+    try:
+        await engine.start(nothing)
+        events = [e async for e in engine.answer([{"role": "user", "content": "one"}], None, 0.0, "c1")]
+        assert any(e.kind == "content_delta" and e.text == "ctx=262144 parts=1" for e in events)
+        saved1 = await engine.save("c1", have=kept.parts_of(engine.identity))
+        assert saved1 and kept.take(saved1, engine.identity, "c1", 100_000)
+
+        parts_dir = kept._model(engine.identity) / "parts"
+        p0 = next(parts_dir.glob(f"{0:032x}.*.part"))
+        t0 = p0.stat().st_mtime_ns - 5_000_000_000
+        os.utime(p0, ns=(t0, t0))
+
+        events = [e async for e in engine.answer([{"role": "user", "content": "two"}], None, 0.0, "c1")]
+        assert any(e.kind == "content_delta" and e.text == "ctx=262144 parts=2" for e in events)
+        saved2 = await engine.save("c1", have=kept.parts_of(engine.identity))
+        assert saved2 and not (saved2.with_suffix(".parts") / f"{0:032x}.safetensors").exists()
+        assert kept.take(saved2, engine.identity, "c1", 100_000)
+        assert p0.stat().st_mtime_ns == t0
+    finally:
+        await engine.stop()
+
+    # After a restart, a new engine restores straight from the kept part files inside its sandbox.
+    again = MlxEngine(tmp_path, found, 262_144, base=tmp_path / "run")
+    try:
+        await again.start(nothing)
+        stored = kept.find(again.identity, "c1")
+        assert stored and await again.restore("c1", stored)
+        events = [e async for e in again.answer([{"role": "user", "content": "three"}], None, 0.0, "c1")]
+        assert any(e.kind == "content_delta" and e.text == "ctx=262144 parts=3" for e in events)
+    finally:
+        await again.stop()
+
+
+def test_kept_parts_handles_large_and_oversized_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = Kept(tmp_path / "read")
+    stage = tmp_path / "stage"
+    model = "muse-1m"
+    p0 = "a" * 32
+    body = b"p" * 1024
+
+    # A 17 MiB safetensors header (above the old 16 MiB cap) still parses its part list.
+    big_file = stage / "big.safetensors"
+    stage.mkdir(parents=True, exist_ok=True)
+    big_file.write_bytes(_safetensors({"parts": json.dumps([p0]), "pieces": "x" * (17 * 1024 * 1024)}, b"open"))
+    parts_src = big_file.with_suffix(".parts")
+    parts_src.mkdir()
+    (parts_src / f"{p0}.safetensors").write_bytes(body)
+    assert kept_mod.parts_in(big_file) == [p0]
+    assert kept.take(big_file, model, "long", 30 * 1024 * 1024)
+    assert kept.parts_of(model) == {p0}
+    assert kept.find(model, "long") is not None
+
+    # An oversized safetensors header returns None and never deletes already-kept parts.
+    p1 = "b" * 32
+    small = _staged(stage, "small", [p1], {p1: body})
+    assert kept.take(small, model, "keepme", 30 * 1024 * 1024)
+    monkeypatch.setattr(kept_mod, "_MAX_HEADER", 512)
+    too_big = stage / "too_big.safetensors"
+    too_big.write_bytes(_safetensors({"parts": json.dumps([p1]), "pieces": "y" * 1024}, b"open"))
+    too_big_parts = too_big.with_suffix(".parts")
+    too_big_parts.mkdir()
+    (too_big_parts / f"{p1}.safetensors").write_bytes(body)
+    written_before = sum(kept._written.values())
+    assert kept_mod.parts_in(too_big) is None
+    assert not kept.take(too_big, model, "keepme", 30 * 1024 * 1024)
+    assert sum(kept._written.values()) > written_before
+    monkeypatch.undo()
+    assert kept.parts_of(model) == {p0, p1}
+    assert kept.find(model, "keepme") is not None
+
+    # Plain non-safetensors files still report no parts.
+    plain = stage / "plain.bin"
+    plain.write_bytes(b"read:correct")
+    assert kept_mod.parts_in(plain) == []
+
+
+def test_kept_pinned_parts_survive_concurrent_forget(tmp_path: Path) -> None:
+    kept = Kept(tmp_path / "read")
+    stage = tmp_path / "stage"
+    model = "muse-packed"
+    p0, p1, p_only_a, p2 = ("0" * 32, "1" * 32, "a" * 32, "2" * 32)
+    body = b"p" * 1000
+
+    assert kept.take(_staged(stage, "a", [p0, p1, p_only_a], {p0: body, p1: body, p_only_a: body}), model, "a", 50_000)
+
+    # B pins existing parts before A is deleted mid-save.
+    pinned = kept.pin_parts(model)
+    assert pinned == {p0, p1, p_only_a}
+    kept.forget("a")
+    kept.forgotten("a")
+    assert kept.find(model, "a") is None
+    assert kept.parts_of(model) == {p0, p1, p_only_a}
+
+    # B finishes saving with shared [p0, p1] and new p2; unpinning sweeps only p_only_a.
+    assert kept.take(_staged(stage, "b", [p0, p1, p2], {p2: body}), model, "b", 50_000)
+    kept.unpin_parts(model, pinned)
+    assert kept.parts_of(model) == {p0, p1, p2}
+    assert kept.find(model, "b") is not None
+
+    # If a save fails after pinning and the original is deleted, unpinning sweeps everything.
+    pinned2 = kept.pin_parts(model)
+    kept.forget("b")
+    kept.forgotten("b")
+    assert kept.parts_of(model) == {p0, p1, p2}
+    kept.unpin_parts(model, pinned2)
+    assert kept.size() == 0
+
+    # A failed `take` with a missing part still records the staged bytes in `_written`.
+    written_before = sum(kept._written.values())
+    missing_part = _staged(stage, "bad", [p0, p1], {p0: body})
+    assert not kept.take(missing_part, model, "c", 50_000)
+    assert sum(kept._written.values()) >= written_before + len(body)
+
+
+def test_kept_invariants_and_broken_symlinks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept = Kept(tmp_path / "read")
+    stage = tmp_path / "stage"
+    model = "one"
+    p0 = "0" * 32
+    body = b"p" * 1000
+
+    # Permissions, Time Machine exclusion, path traversal safety, and cross-model isolation.
+    assert kept.take(_staged(stage, "s", [p0], {p0: body}), model, "../../../evil", 50_000)
+    place = kept.find(model, "../../../evil")
+    assert place and place.resolve().is_relative_to(kept.folder.resolve())
+    assert place.stat().st_mode & 0o777 == 0o600
+    assert kept.folder.stat().st_mode & 0o777 == 0o700
+    parts_dir = kept._model(model) / "parts"
+    part0 = next(parts_dir.glob(f"{p0}.*.part"))
+    assert part0.stat().st_mode & 0o777 == 0o600
+    marked = subprocess.run(["/usr/bin/xattr", str(kept.folder)], capture_output=True, text=True)
+    assert "com_apple_backup_excludeItem" in marked.stdout
+
+    # Moving a slot to another model fails CRC check.
+    assert kept.take(_staged(stage, "s2", [p0], {p0: body}), "two", "conv", 50_000)
+    other = kept.find("two", "conv")
+    assert other
+    other.unlink()
+    place.rename(other.parent / place.name)
+    assert kept.find("two", "../../../evil") is None
+
+    # Broken symlinks inside the model folder and parts/ are unlinked by clean() so empty dirs go.
+    kept.clean(0)
+    assert kept.size() == 0
+    model_dir = kept._model("broken")
+    (model_dir / "parts").mkdir(parents=True)
+    (model_dir / "parts" / "dangling.part").symlink_to(tmp_path / "nowhere")
+    (model_dir / "dangling.read").symlink_to(tmp_path / "nowhere")
+    kept.clean(50_000)
+    assert not model_dir.exists()
+
+    # 14-day expiry removes old conversations and their parts.
+    assert kept.take(_staged(stage, "old", [p0], {p0: body}), model, "old", 50_000)
+    old_file = kept.find(model, "old")
+    assert old_file
+    os.utime(old_file, (0, time.time() - 15 * 24 * 3600))
+    kept.clean(50_000)
+    assert kept.size() == 0
+
+    # Daily write limit holds through kept.Kept too.
+    monkeypatch.setattr(keep, "_A_DAY", 1500)
+    assert kept.has_room(1000, 50_000)
+    assert not kept.has_room(2000, 50_000)
+
+
+async def test_mlx_engine_cancel_save_and_restore_eviction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker_script = tmp_path / "cancel_evict_worker.py"
+    worker_script.write_text(
+        "import json, shutil, struct, sys, threading, time\n"
+        "from pathlib import Path\n"
+        "opts = json.loads(sys.argv[1])\n"
+        "print(json.dumps({'event': 'ready', 'template': ''}), flush=True)\n"
+        "stopped = set()\n"
+        "orders = []\n"
+        "cond = threading.Condition()\n"
+        "def reader():\n"
+        "    for line in sys.stdin:\n"
+        "        o = json.loads(line)\n"
+        "        with cond:\n"
+        "            if o.get('do') == 'stop':\n"
+        "                stopped.add(o['id'])\n"
+        "            else:\n"
+        "                orders.append(o)\n"
+        "            cond.notify_all()\n"
+        "    with cond:\n"
+        "        orders.append(None)\n"
+        "        cond.notify_all()\n"
+        "threading.Thread(target=reader, daemon=True).start()\n"
+        "def st(meta, body):\n"
+        "    h = json.dumps({'__metadata__': meta, 't': {'dtype': 'U8', 'shape': [len(body)], 'data_offsets': [0, len(body)]}}).encode()\n"
+        "    return struct.pack('<Q', len(h)) + h + body\n"
+        "held = {}\n"
+        "ops = []\n"
+        "while True:\n"
+        "    with cond:\n"
+        "        while not orders:\n"
+        "            cond.wait()\n"
+        "        o = orders.pop(0)\n"
+        "    if o is None:\n"
+        "        break\n"
+        "    do, cid = o['do'], o.get('conversation', '')\n"
+        "    ops.append(f'{do}:{cid}')\n"
+        "    if do == 'answer':\n"
+        "        held[cid] = 2_000_000\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'text', 'text': ','.join(ops)}), flush=True)\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': 'stop', 'held': dict(held)}), flush=True)\n"
+        "    elif do == 'save':\n"
+        "        f, pdir = Path(o['file']), Path(o['parts'])\n"
+        "        pdir.mkdir(exist_ok=True)\n"
+        "        (pdir / f'{0:032x}.safetensors').write_bytes(b'p' * 1000)\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'reading', 'kept': 0, 'done': 1, 'total': 2, 'seconds': 0.1}), flush=True)\n"
+        "        deadline = time.monotonic() + 2.0\n"
+        "        while o['id'] not in stopped and time.monotonic() < deadline:\n"
+        "            time.sleep(0.01)\n"
+        "        if o['id'] in stopped:\n"
+        "            f.unlink(missing_ok=True)\n"
+        "            shutil.rmtree(pdir, ignore_errors=True)\n"
+        "            why = 'stopped'\n"
+        "        else:\n"
+        "            f.write_bytes(st({'parts': json.dumps([f'{0:032x}'])}, b'open'))\n"
+        "            why = 'stop'\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': why, 'held': dict(held)}), flush=True)\n"
+        "    elif do == 'restore':\n"
+        "        held[cid] = 2_000_000\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': 'stop', 'held': dict(held)}), flush=True)\n"
+        "    elif do == 'forget':\n"
+        "        held.pop(cid, None)\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': 'stop', 'held': dict(held)}), flush=True)\n"
+    )
+    monkeypatch.setattr(mlx, "_PROGRAM", worker_script)
+    model = tmp_path / "muse"
+    model.mkdir()
+    found = Found(
+        path=str(model), form="mlx", family="muse_glimmer", name="Muse",
+        shape={"per_token": 13_312, "windows": {"2048": 100}},
+    )
+    engine = MlxEngine(tmp_path, found, 1_048_576, base=tmp_path / "run")
+    try:
+        await engine.start(nothing)
+        assert engine.child
+        _ = [e async for e in engine.answer([{"role": "user", "content": "hi"}], None, 0.0, "a")]
+
+        # Cancelling save mid-write waits for stop, keeps engine alive, and leaks no files.
+        saving = asyncio.create_task(engine.save("a"))
+        async with asyncio.timeout(3):
+            while not list(engine.child.own.glob("*.parts")):
+                await asyncio.sleep(0.01)
+        saving.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await saving
+        assert engine.alive
+        assert list(engine.child.own.iterdir()) == []
+
+        # Restoring a large conversation evicts an idle conversation in `_left` before restore.
+        engine._room = 3_000_000
+        engine.let_go("a")
+        kept = Kept(tmp_path / "read")
+        p0, p1 = "0" * 32, "1" * 32
+        part_body = b"z" * 1_000_000
+        assert kept.take(_staged(tmp_path / "stage", "b", [p0, p1], {p0: part_body, p1: part_body}), engine.identity, "b", 10_000_000)
+        file_b = kept.find(engine.identity, "b")
+        assert file_b is not None
+        assert await engine.restore("b", file_b)
+        assert not engine.holds("a") and "a" not in engine._held and engine.holds("b")
+        events = [e async for e in engine.answer([{"role": "user", "content": "next"}], None, 0.0, "b")]
+        ops = "".join(e.text for e in events if e.kind == "content_delta").split(",")
+        assert ops.index("forget:a") < ops.index("restore:b")
+    finally:
+        await engine.stop()
+
+
+async def test_local_models_mlx_parts_lifecycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker_script = tmp_path / "service_mlx_worker.py"
+    worker_script.write_text(
+        "import json, struct, sys\n"
+        "from pathlib import Path\n"
+        "opts = json.loads(sys.argv[1])\n"
+        "print(json.dumps({'event': 'ready', 'template': ''}), flush=True)\n"
+        "talks = {}\n"
+        "def st(meta, body):\n"
+        "    h = json.dumps({'__metadata__': meta, 't': {'dtype': 'U8', 'shape': [len(body)], 'data_offsets': [0, len(body)]}}).encode()\n"
+        "    return struct.pack('<Q', len(h)) + h + body\n"
+        "def read_st(p):\n"
+        "    raw = Path(p).read_bytes()\n"
+        "    n = struct.unpack('<Q', raw[:8])[0]\n"
+        "    return json.loads(raw[8:8+n])['__metadata__'], raw[8+n:]\n"
+        "for line in sys.stdin:\n"
+        "    o = json.loads(line)\n"
+        "    do, cid = o['do'], o.get('conversation', '')\n"
+        "    if do == 'answer':\n"
+        "        parts = talks.get(cid, ([], 0))[0]\n"
+        "        kept_n = len(parts) * 500\n"
+        "        parts = parts + [f'{len(parts):032x}']\n"
+        "        talks[cid] = (parts, len(parts) * 500)\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'text', 'text': f'parts={len(parts)}'}), flush=True)\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': 'stop', 'kept': kept_n, 'read': 500, 'read_seconds': 1.0, 'written': 10, 'write_seconds': 0.5, 'guessed': 0, 'held': {k: 100 for k in talks}}), flush=True)\n"
+        "    elif do == 'save':\n"
+        "        parts, _ = talks[cid]\n"
+        "        have = set(o.get('have') or ())\n"
+        "        pdir = Path(o['parts'])\n"
+        "        for pid in parts:\n"
+        "            if pid not in have:\n"
+        "                pdir.mkdir(exist_ok=True)\n"
+        "                (pdir / f'{pid}.safetensors').write_bytes(st({'pid': pid}, b'x' * 4000))\n"
+        "        Path(o['file']).write_bytes(st({'parts': json.dumps(parts)}, b'open'))\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': 'stop', 'held': {k: 100 for k in talks}}), flush=True)\n"
+        "    elif do == 'restore':\n"
+        "        try:\n"
+        "            meta, _ = read_st(o['file'])\n"
+        "            parts = json.loads(meta.get('parts', '[]'))\n"
+        "            pdir = Path(o['parts'])\n"
+        "            for pid in parts:\n"
+        "                pm, pb = read_st(pdir / f'{pid}.safetensors')\n"
+        "                assert pm['pid'] == pid and pb == b'x' * 4000\n"
+        "            if (Path(opts['model']) / 'fail_restore').exists():\n"
+        "                raise ValueError('fail')\n"
+        "            talks[cid] = (parts, len(parts) * 500)\n"
+        "            why = 'stop'\n"
+        "        except Exception:\n"
+        "            why = 'missing'\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': why, 'held': {k: 100 for k in talks}}), flush=True)\n"
+        "    elif do == 'forget':\n"
+        "        talks.pop(cid, None)\n"
+        "        print(json.dumps({'id': o['id'], 'event': 'end', 'why': 'stop', 'held': {k: 100 for k in talks}}), flush=True)\n"
+    )
+    monkeypatch.setattr(mlx, "_PROGRAM", worker_script)
+    monkeypatch.setenv("HYPERGRAVITY_LMS_BIN", "none")
+    monkeypatch.setattr(service, "WORTH_SECONDS", 0.0)
+    monkeypatch.setattr(fit, "graphics_limit", lambda: 64 * 1024**3)
+    monkeypatch.setattr(fit, "room_now", lambda given_back=0: fit.Room(64 * 1024**3, 60 * 1024**3))
+
+    model_dir = tmp_path / "home/.lmstudio/models/maker/Muse-Glimmer-1.5-30B-MLX-4bit"
+    model_dir.mkdir(parents=True)
+    (model_dir / "config.json").write_text(json.dumps({
+        "model_type": "muse_glimmer", "num_hidden_layers": 2, "hidden_size": 64, "head_dim": 8,
+        "num_attention_heads": 8, "num_key_value_heads": 4, "max_position_embeddings": 1_048_576,
+        "quantization": {"bits": 4, "group_size": 64},
+    }))
+    (model_dir / "tokenizer.json").write_text("{}")
+    (model_dir / "chat_template.jinja").write_text("{{ messages }}")
+    (model_dir / "model.safetensors").write_bytes(b"\0" * 1000)
+
+    mlx_pkg = tmp_path / "mlx_pkg"
+    (mlx_pkg / "mlx_vlm/models/muse_glimmer").mkdir(parents=True)
+    (mlx_pkg / "mlx_vlm/models/muse_glimmer/__init__.py").write_text("")
+
+    engines = Installed(mlx=mlx_pkg)
+    lib = Library(
+        tmp_path / "settings", home=tmp_path / "home", env={}, use_spotlight=False,
+        engines=Engines(mlx_families=frozenset({"muse_glimmer"})),
+    )
+    models = LocalModels(lib, engines, base_url="http://127.0.0.1:9")
+    try:
+        await models.look()
+        model_id = lib.entries()[0].id
+
+        async def say(text: str, conv: str = "c1") -> list[Any]:
+            return [e async for e in models.stream_chat_completion(
+                model_id=model_id, messages=[{"role": "user", "content": text}],
+                conversation=conv, context_length=262_144,
+            )]
+
+        events1 = await say("first")
+        assert any(e.kind == "content_delta" and e.text == "parts=1" for e in events1)
+        assert models._loaded
+        identity = models._loaded.engine.identity
+        await models.unload_all()
+
+        parts_dir = models.kept._model(identity) / "parts"
+        p0 = next(parts_dir.glob(f"{0:032x}.*.part"))
+        t0 = p0.stat().st_mtime_ns - 5_000_000_000
+        os.utime(p0, ns=(t0, t0))
+        assert models.kept.kept_parts_bytes(identity, "c1") > 0
+
+        # Restore, grow, and unload: exercises `already > 0`, `pin_parts`, and preserves p0 mtime.
+        events2 = await say("second")
+        assert any(e.kind == "content_delta" and e.text == "parts=2" for e in events2)
+        await models.unload_all()
+        assert p0.stat().st_mtime_ns == t0
+        assert models.kept.parts_of(identity) == {f"{0:032x}", f"{1:032x}"}
+
+        # If worker refuses restore, `_turn_to` discards the conversation file and its parts.
+        (model_dir / "fail_restore").write_text("1")
+        events3 = await say("third")
+        assert any(e.kind == "content_delta" and e.text == "parts=1" for e in events3)
+        assert models.kept.size() == 0
+    finally:
+        await models.close()

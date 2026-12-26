@@ -466,3 +466,42 @@ def test_places_that_were_never_there_are_not_listed(tmp_path: Path) -> None:
     (tmp_path / "hub").mkdir()
     place = find.known_places(tmp_path, {"HF_HOME": str(tmp_path)})
     assert place == [Place("Hugging Face", tmp_path / "hub")]
+
+
+def test_long_muse_glimmer_counts_packed_memory() -> None:
+    shape = {"per_token": 13_312, "windows": {"2048": 39_936}, "fixed": 0}
+    muse = Found("muse", "mlx", family="muse_glimmer", size=17_376_502_160, context=1_048_576, shape=shape)
+    plain = Found("muse", "gguf", family="muse-glimmer", size=muse.size, context=1_048_576, shape=shape)
+    other = Found("qwen", "mlx", family="qwen3", size=muse.size, context=1_048_576, shape=shape)
+
+    assert fit.can_pack(muse)
+    assert not fit.can_pack(plain) and not fit.can_pack(other)
+    assert not fit.can_pack(replace(muse, form="gguf"))
+
+    windows = 39_936 * (2048 + 2048)
+    at_128k = 13_312 * 131_072 + windows
+    assert fit.conversation_bytes(muse, 131_072) == at_128k
+    assert fit.conversation_bytes(muse, 131_072) == fit.conversation_bytes(other, 131_072)
+
+    for tokens in (262_144, 524_288, 1_048_576):
+        expected = fit.PACK_OPEN * 13_312 + (tokens - fit.PACK_OPEN) * 13_312 * 130 // 256 + windows
+        assert fit.conversation_bytes(muse, tokens) == expected
+        assert fit.conversation_bytes(muse, tokens) < fit.conversation_bytes(other, tokens)
+
+    # Longer conversations never count as smaller, including past 131,072 before packing pays off.
+    points = [
+        0, 1024, 4096, 65_536, 131_071, 131_072, 131_073, 132_096,
+        163_840, 196_608, 216_178, 216_179, 262_144, 524_288, 1_048_576,
+    ]
+    for fn in (fit.conversation_bytes, fit.needed, fit.file_bytes):
+        values = [fn(muse, tokens) for tokens in points]
+        assert values == sorted(values)
+    assert fit.conversation_bytes(muse, 131_073) == fit.conversation_bytes(muse, 216_178) == at_128k
+    assert fit.conversation_bytes(muse, 216_179) > at_128k
+
+    # On a 36 GB Mac (27 GiB limit) 1M fits packed for MLX Muse Glimmer, not unpacked.
+    room = fit.Room(limit=27 * GIB, free=27 * GIB)
+    assert fit.fits(muse, 1_048_576, room) == "yes"
+    assert fit.most_possible(muse, room) == 1_048_576
+    assert fit.fits(other, 1_048_576, room) == "no"
+    assert fit.most_possible(other, room) < 1_048_576

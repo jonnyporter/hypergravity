@@ -7,8 +7,10 @@ those there are marks: copies, taken at places a conversation is likely to go on
 
 from __future__ import annotations
 
+import hashlib
 import json
-from collections.abc import Callable, Iterator
+import re
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -17,8 +19,11 @@ import mlx.core as mx
 import numpy as np
 from mlx_vlm.models.cache import ArraysCache, AttentionSinkKVCache, CacheList, KVCache, RotatingKVCache
 
+from .long import _Part
 from .mixture import Kept, Summary
 from .window import BACK, SinkWindow, Window
+
+_PART_ID_RE = re.compile(r"^[a-f0-9]{1,64}$")
 
 
 class Spot(NamedTuple):
@@ -233,25 +238,108 @@ class State:
 
     # --- On the disk ---
 
-    def write(self, file: Path, notes: dict[str, str], marks: list[Mark]) -> None:
-        """What was read up to the last of these marks, as one file of tensors with `notes`."""
+    supports_parts = True
+
+    def write(
+        self, file: Path, notes: dict[str, str], marks: list[Mark], *,
+        parts: Path | None = None, have: Collection[str] = (),
+        check: Callable[[], None] = lambda: None,
+    ) -> None:
+        """What was read up to the last of these marks, as a file of tensors with `notes`.
+
+        With `parts`, closed 8-bit parts go into files of their own there, skipping any in `have`.
+        """
         end = marks[-1].length
         named: dict[str, mx.array] = {}
-        for index, cache in enumerate(self._all()):
-            if hasattr(cache, "save"):
-                named |= cache.save(f"all.{index}", end)
-            elif _keeps_all(cache) and cache.keys is not None:
-                named |= {f"all.{index}.{n}": a[..., :end, :] for n, a in enumerate((cache.keys, cache.values))}
+        caches = self._all()
+        part_ids: list[str] = []
+        if parts is not None:
+            longs = [(index, cache) for index, cache in enumerate(caches) if hasattr(cache, "closed_before")]
+            if longs:
+                part_ids = self._write_parts(longs, end, parts, set(have), named, check)
+            for index, cache in enumerate(caches):
+                if hasattr(cache, "closed_before"):
+                    continue
+                if hasattr(cache, "save"):
+                    named |= cache.save(f"all.{index}", end)
+                elif _keeps_all(cache) and cache.keys is not None:
+                    named |= {f"all.{index}.{n}": a[..., :end, :] for n, a in enumerate((cache.keys, cache.values))}
+        else:
+            for index, cache in enumerate(caches):
+                if hasattr(cache, "save"):
+                    named |= cache.save(f"all.{index}", end)
+                elif _keeps_all(cache) and cache.keys is not None:
+                    named |= {f"all.{index}.{n}": a[..., :end, :] for n, a in enumerate((cache.keys, cache.values))}
         for number, mark in enumerate(marks):
             for index, part in enumerate(mark.parts):
                 named |= {f"{number}.{index}.{n}": a for n, a in enumerate(part or ()) if a is not None}
         places = json.dumps([(mark.length, mark.back) for mark in marks])
-        mx.save_safetensors(str(file), named, {**notes, "marks": places, "spots": json.dumps(self.spots)})
+        meta = {**notes, "marks": places, "spots": json.dumps(self.spots)}
+        if part_ids:
+            meta["parts"] = json.dumps(part_ids)
+        if not named:
+            named["_empty"] = mx.zeros((1,), mx.uint8)
+        check()
+        mx.save_safetensors(str(file), named, meta)
 
-    def read(self, file: Path) -> tuple[dict[str, str], list[Mark]]:
+    def _write_parts(
+        self, longs: list[tuple[int, Any]], end: int, folder: Path, have: set[str],
+        named: dict[str, mx.array], check: Callable[[], None],
+    ) -> list[str]:
+        by_layer = [(index, cache, cache.closed_before(end)) for index, cache in longs]
+        count = min(len(closed) for _, _, closed in by_layer)
+        part_ids: list[str] = []
+        for number in range(count):
+            pid = _combined_id([closed[number][0] for _, _, closed in by_layer])
+            part_ids.append(pid)
+            if pid not in have:
+                check()
+                folder.mkdir(parents=True, exist_ok=True)
+                tensors: dict[str, mx.array] = {}
+                for index, _, closed in by_layer:
+                    part = closed[number][1]
+                    tensors |= {
+                        f"all.{index}.k": part.k, f"all.{index}.ks": part.ks,
+                        f"all.{index}.v": part.v, f"all.{index}.vs": part.vs,
+                    }
+                mx.save_safetensors(str(folder / f"{pid}.safetensors"), tensors)
+        for index, cache, closed in by_layer:
+            covered = sum(part.k.shape[2] for _, part in closed[:count])
+            named |= cache.save_open(f"all.{index}", covered, end)
+        return part_ids
+
+    def read(
+        self, file: Path, *, parts: Path | None = None,
+        check: Callable[[], None] = lambda: None,
+    ) -> tuple[dict[str, str], list[Mark]]:
         """Fills these empty caches from such a file. Gives back the notes and the marks."""
-        named, notes = mx.load(str(file), return_metadata=True)
+        check()
+        named, notes = mx.load(str(file), format="safetensors", return_metadata=True)
         caches = self._all()
+        part_ids = _parse_part_ids(notes.get("parts"))
+        loaded_parts: dict[int, list[tuple[str, _Part]]] = {}
+        if part_ids:
+            longs = [index for index, cache in enumerate(caches) if hasattr(cache, "load_parts")]
+            if not longs:
+                raise ValueError("packed cache cannot be loaded into a plain cache")
+            folder = parts if parts is not None else file.with_suffix(".parts")
+            loaded_parts = {index: [] for index in longs}
+            for pid in part_ids:
+                check()
+                part_file = _part_file(folder, pid)
+                if part_file is None:
+                    raise FileNotFoundError(f"missing part {pid}")
+                raw = mx.load(str(part_file), format="safetensors")
+                arrays: list[mx.array] = []
+                for index in longs:
+                    part = _Part(
+                        raw[f"all.{index}.k"], raw[f"all.{index}.ks"],
+                        raw[f"all.{index}.v"], raw[f"all.{index}.vs"],
+                    )
+                    loaded_parts[index].append((pid, part))
+                    arrays.extend(part)
+                mx.eval(arrays)
+        check()
         marks = [Mark(length, [None] * len(caches), back) for length, back in json.loads(notes["marks"])]
         for index, cache in enumerate(caches):
             slots = len(cache.cache) if isinstance(cache, ArraysCache) else 2
@@ -259,7 +347,9 @@ class State:
                 part = [named.get(f"{number}.{index}.{n}") for n in range(slots)]
                 if isinstance(cache, ArraysCache) or part[0] is not None:
                     mark.parts[index] = tuple(part)
-            if hasattr(cache, "load"):
+            if index in loaded_parts:
+                cache.load_parts(loaded_parts[index], named, f"all.{index}")
+            elif hasattr(cache, "load"):
                 cache.load(named, f"all.{index}")
             elif f"all.{index}.p.0.k" in named:
                 raise ValueError("packed cache cannot be loaded into a plain cache")
@@ -271,6 +361,33 @@ class State:
         self.spots = [Spot(*spot) for spot in json.loads(notes["spots"])]
         self.return_to(marks[-1])
         return notes, marks
+
+
+def _combined_id(ids: list[str]) -> str:
+    """One stable ID for a closed part across all full-attention layers."""
+    if len(set(ids)) == 1:
+        return ids[0]
+    return hashlib.sha256("\0".join(ids).encode()).hexdigest()[:32]
+
+
+def _parse_part_ids(raw: str | None) -> list[str]:
+    if raw is None:
+        return []
+    listed = json.loads(raw)
+    if not isinstance(listed, list) or not all(isinstance(pid, str) and _PART_ID_RE.fullmatch(pid) for pid in listed):
+        raise ValueError("invalid parts list")
+    return listed
+
+
+def _part_file(folder: Path, pid: str) -> Path | None:
+    direct = folder / f"{pid}.safetensors"
+    if direct.is_file():
+        return direct
+    if folder.is_dir():
+        for candidate in folder.glob(f"{pid}.*.part"):
+            if candidate.is_file():
+                return candidate
+    return None
 
 
 def _shorten(cache: Any, length: int) -> None:

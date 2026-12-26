@@ -39,6 +39,12 @@ _RESERVE = int(1.5 * GIB)
 # compressed or goes to the disk. On a Mac with 36 GB, 18 of them in use, a model of 22 GB got its room.
 # One of 28 GB did not, and read its files from the drive for ten minutes without an answer.
 _GIVEN_BACK = 0.5
+# Conversations longer than this pack older tokens in 8 bits with one 16-bit factor per row.
+# The numbers match `mlx_worker/machine.py` and `mlx_worker/long.py`, which the helper cannot import.
+PACK_AFTER = 131072
+PACK_OPEN = 32768 + 8192 + 2048 + 256
+PACK_BYTES = 130
+UNPACKED_BYTES = 256
 
 
 @dataclass(frozen=True)
@@ -51,6 +57,11 @@ class Room:
     from_others: int = 0
 
 
+def can_pack(found: Found) -> bool:
+    """Whether this model packs older tokens of a very long conversation in 8 bits."""
+    return found.form == "mlx" and found.family == "muse_glimmer"
+
+
 def conversation_bytes(found: Found, tokens: int) -> int:
     """Memory for a conversation of this length."""
     shape = found.shape
@@ -58,7 +69,13 @@ def conversation_bytes(found: Found, tokens: int) -> int:
     if not per_token and not windows and not shape.get("fixed"):
         # Nothing is known about it. A generous guess by size.
         return tokens * found.size // 60_000
-    total = per_token * tokens + int(shape.get("fixed") or 0)
+    if can_pack(found) and tokens > PACK_AFTER:
+        # Stays flat until packing pays off, so a longer conversation never counts as smaller.
+        packed = PACK_OPEN * per_token + (tokens - PACK_OPEN) * per_token * PACK_BYTES // UNPACKED_BYTES
+        full = max(PACK_AFTER * per_token, packed)
+    else:
+        full = per_token * tokens
+    total = full + int(shape.get("fixed") or 0)
     for window, each in windows.items():
         total += each * min(tokens, int(window) + _AT_ONCE.get(found.form, 512))
     return total
