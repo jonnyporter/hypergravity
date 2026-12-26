@@ -1722,7 +1722,7 @@ struct ModelListRow: View {
             .plainButton(HG.accentText)
             .disabled(disabledOffers.contains(offer))
             .fixedSize()
-            .accessibilityLabel("\(title) \(model.displayName)")
+            .accessibilityLabel(Copy.Phrase.modelAction("\(title)", "\(model.displayName)"))
         #else
         return Button(title) { onOffer(offer) }
             .plainButton(HG.accentText)
@@ -1730,7 +1730,7 @@ struct ModelListRow: View {
             .contentShape(Rectangle())
             .disabled(disabledOffers.contains(offer))
             .fixedSize()
-            .accessibilityLabel("\(title) \(model.displayName)")
+            .accessibilityLabel(Copy.Phrase.modelAction("\(title)", "\(model.displayName)"))
         #endif
     }
 }

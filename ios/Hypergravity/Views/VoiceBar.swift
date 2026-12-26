@@ -18,7 +18,7 @@ struct VoiceStatusStrip: View {
             }
             if let clip = voice.state.attachedClip {
                 HStack {
-                    Text("\(Copy.Speaking.audioClipNote), \(VoiceControlState.formattedDuration(clip.durationSeconds))")
+                    Text(Copy.Phrase.audioClip("\(Copy.Speaking.audioClipNote)", "\(VoiceControlState.formattedDuration(clip.durationSeconds))"))
                         .type(.label).foregroundStyle(HG.muted)
                     Spacer()
                     Button(Copy.Speaking.removeClip) { voice.removeClip() }.buttonStyle(.quiet(HG.muted, .label))

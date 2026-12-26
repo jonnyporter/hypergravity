@@ -3,6 +3,21 @@ import Testing
 @testable import Shared
 
 struct SessionGroupTests {
+    @MainActor @Test func languageChangeRefreshesCachedGroupTitlesAndCounts() throws {
+        let cache = SessionGroups.Cache()
+        let sessions = [try Made.session("one", work: work("ready", "answered"))]
+        func read() -> String? {
+            cache.groups(order: .state) { SessionGroups(sessions) }.groups.first?.title
+        }
+        #expect(read() == "Ready")
+        AppLanguage.$override.withValue(("de", ["List.ready": "[Ready]", "Summary.ready.one": "[{1} ready]"])) {
+            #expect(read() == "[Ready]")
+            #expect(SessionGroups.planSummary(for: sessions) == "[1 ready]")
+        }
+        #expect(read() == "Ready")
+    }
+
+
     @MainActor @Test func repeatedDrawsReuseTheSameSessionOrder() throws {
         let cache = SessionGroups.Cache()
         let ready = try work("ready", "answered")

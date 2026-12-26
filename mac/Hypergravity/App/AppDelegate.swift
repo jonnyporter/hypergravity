@@ -2,6 +2,7 @@ import AppKit
 import CoreSpotlight
 import CoreText
 import SwiftUI
+import WidgetKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -19,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(languageChanged(_:)), name: AppLanguage.changed, object: nil
+        )
         notifier.start()
         presence.start()
         desk.app.start()
@@ -50,6 +54,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             desk.offerPairing()
         }
         #endif
+    }
+
+    @objc private func languageChanged(_ notification: Notification) {
+        menu.install(in: .shared)
+        desk.refreshWindowTitles()
+        notifier.refreshCategories()
+        WidgetCenter.shared.reloadAllTimelines()
+        desk.app.refresh(all: true)
     }
 
     private var isLoginLaunch: Bool {

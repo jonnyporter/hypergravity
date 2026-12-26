@@ -27,6 +27,7 @@ struct PushRegistrationRequest: Encodable, Equatable, Sendable {
         case liveActivityStartToken = "live_activity_start_token"
         case environment
         case level
+        case locale
     }
 
     func encode(to encoder: Encoder) throws {
@@ -36,6 +37,7 @@ struct PushRegistrationRequest: Encodable, Equatable, Sendable {
         try encodeToken(liveActivityStartToken, forKey: .liveActivityStartToken, in: &c)
         try c.encodeIfPresent(environment, forKey: .environment)
         try c.encodeIfPresent(level, forKey: .level)
+        try c.encode(AppLanguage.current, forKey: .locale)
     }
 
     private func encodeToken(

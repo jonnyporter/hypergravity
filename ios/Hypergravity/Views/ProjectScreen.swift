@@ -309,7 +309,7 @@ private struct ProjectScreenBody: View {
             Button { showsReposSheet = true } label: {
                 LinkRowLabel(
                     title: Copy.Multi.repositoriesHeading,
-                    note: "\(Copy.Multi.repositories(MultiRepoViewLogic.allProjectRepos(in: snapshot).count)), \(Copy.Multi.changeOnMac)",
+                    note: Copy.Phrase.repositories("\(Copy.Multi.repositories(MultiRepoViewLogic.allProjectRepos(in: snapshot).count))", "\(Copy.Multi.changeOnMac)"),
                     minHeight: 52,
                     hasRule: false
                 )

@@ -2850,7 +2850,7 @@ struct MultiRepoProjectReposSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(MacSwitchStyle())
-            .accessibilityLabel("\(Copy.Multi.includeSwitch), \(displayName)")
+            .accessibilityLabel(Copy.Phrase.includeRepository("\(Copy.Multi.includeSwitch)", "\(displayName)"))
 
             if row.included {
                 VStack(alignment: .leading, spacing: 6) {

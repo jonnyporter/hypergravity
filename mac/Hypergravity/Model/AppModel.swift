@@ -1515,7 +1515,7 @@ final class AppModel {
     @discardableResult
     func cleanHandOver(sessionID: String, to worker: Worker, conversation: Conversation) async -> Bool {
         guard workersSupported, let client else { return false }
-        let targetName = worker.isLocal ? "This Mac" : AgentInfo.name(of: worker.agentID, in: agents)
+        let targetName = worker.isLocal ? Copy.Summary.thisMac : AgentInfo.name(of: worker.agentID, in: agents)
         let shown = conversation.socket.work ?? session(sessionID)?.work
         do {
             if let updated = try await client.carryOutStep(
@@ -2553,7 +2553,7 @@ final class AppModel {
         if let rawUntil = answer.undoUntil, let deadline = TimestampFormatter.parse(rawUntil) {
             let displaced = listUndo.push(
                 sessionID: id,
-                title: snapshot?.title ?? "this session",
+                title: snapshot?.title ?? Copy.Summary.thisSession,
                 action: .delete(kept: answer.kept, note: answer.note),
                 now: now,
                 serverDeadline: deadline

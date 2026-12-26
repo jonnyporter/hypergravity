@@ -9,10 +9,10 @@ enum SocketConnectionState: Equatable {
 
     var label: String {
         switch self {
-        case .disconnected: return "Offline"
-        case .connecting: return "Connecting"
-        case .connected: return "Connected"
-        case let .reconnecting(attempt): return "Reconnecting (\(attempt))"
+        case .disconnected: return Copy.Transport.offline
+        case .connecting: return Copy.Transport.connecting
+        case .connected: return Copy.Transport.connectedOther
+        case let .reconnecting(attempt): return Copy.Transport.reconnecting("\(attempt)")
         }
     }
 
@@ -169,8 +169,36 @@ final class SessionSocket: ObservableObject {
 
     private var languageObserver: NSObjectProtocol?
 
-    static func localeFrame() throws -> Data {
+    /// Old helpers report unknown events in the conversation. They ignore extra ping fields.
+    struct LanguageHandshake {
+        private var supported = false
+
+        mutating func openingPing() throws -> Data {
+            supported = false
+            return try JSONEncoder().encode(ClientEvent.ping)
+        }
+
+        mutating func acceptPong(_ event: ServerEvent) -> Bool {
+            guard !supported, case .pong(supportsSetLocale: true) = event else { return false }
+            supported = true
+            return true
+        }
+
+        func update() throws -> Data? {
+            guard supported else { return nil }
+            return try SessionSocket.localeFrame()
+        }
+    }
+
+    private var language = LanguageHandshake()
+
+    nonisolated static func localeFrame() throws -> Data {
         try JSONEncoder().encode(["type": "set_locale", "locale": AppLanguage.current])
+    }
+
+    private func sendLanguage() async {
+        guard let frame = try? language.update() else { return }
+        try? await sendEncodedEvent(frame)
     }
 
     init(sessionID: String, apiClient: APIClient, initialActivityStartedAt: Date? = nil) {
@@ -188,7 +216,7 @@ final class SessionSocket: ObservableObject {
         languageObserver = NotificationCenter.default.addObserver(
             forName: AppLanguage.changed, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in try? await self?.sendEncodedEvent(Self.localeFrame()) }
+            Task { @MainActor in await self?.sendLanguage() }
         }
     }
 
@@ -888,8 +916,7 @@ final class SessionSocket: ObservableObject {
                 task.resume()
 
                 do {
-                    try await sendEncodedEvent(Self.localeFrame(), via: task)
-                    try await sendEvent(.ping, via: task)
+                    try await sendEncodedEvent(language.openingPing(), via: task)
                     guard !Task.isCancelled,
                           generation == connectionGeneration,
                           webSocketTask === task,
@@ -981,8 +1008,7 @@ final class SessionSocket: ObservableObject {
 
             // Verify the channel with an initial ping BEFORE publishing it into shared state,
             // and close ONLY the locally captured (client, channelID) if superseded (Astra #12).
-            try await sendEncodedEvent(Self.localeFrame(), via: client, channelID: channelID)
-            try await sendEvent(.ping, via: client, channelID: channelID)
+            try await sendEncodedEvent(language.openingPing(), via: client, channelID: channelID)
 
             guard !Task.isCancelled,
                   generation == connectionGeneration,
@@ -1632,11 +1658,6 @@ final class SessionSocket: ObservableObject {
         throw APIError.networkError("Not connected to your Mac.")
     }
 
-    private func sendEvent(_ event: ClientEvent, via client: MacChannel, channelID: String) async throws {
-        let data = try Self.encodeValidatedEvent(event, using: encoder)
-        try await sendEncodedEvent(data, via: client, channelID: channelID)
-    }
-
     private func sendEncodedEvent(_ data: Data, via client: MacChannel, channelID: String) async throws {
         guard data.count <= Self.maxOutgoingFrameBytes else {
             throw APIError.serverError(statusCode: 413, message: Copy.Speaking.messageTooLarge)
@@ -2079,6 +2100,9 @@ final class SessionSocket: ObservableObject {
 
         case .pong:
             awaitingPongSince = nil
+            if language.acceptPong(event) {
+                Task { [weak self] in await self?.sendLanguage() }
+            }
 
         case .unknown:
             break

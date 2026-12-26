@@ -8,9 +8,9 @@ enum PushKeyStoreError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .missingAccessGroup:
-            return "Couldn’t access the shared Keychain group." // words: draft
+            return NotificationCopy.pushKeychain // words: draft
         case let .keychainFailure(status):
-            return "Couldn’t save push keys on this device (\(status))." // words: draft
+            return NotificationCopy.pushSaveError("\(status)") // words: draft
         }
     }
 }

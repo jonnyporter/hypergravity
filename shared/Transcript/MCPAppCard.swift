@@ -614,7 +614,7 @@ struct MCPAppCard: View {
     @ViewBuilder
     private var statusLines: some View {
         ForEach(pendingTools.entries) { entry in
-            Text("\(Copy.Docs.waitingForApproval): \(entry.name)")
+            Text(Copy.Phrase.approval("\(Copy.Docs.waitingForApproval)", "\(entry.name)"))
                 .type(.label)
                 .foregroundStyle(HG.muted)
         }

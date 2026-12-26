@@ -3,7 +3,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, models, agents, colors, connection, keyboard, trackers
+    case general, models, agents, colors, connection, language, keyboard, trackers
+
+    static var allCases: [Self] {
+        pages(for: .shared)
+    }
+
+    static func pages(for language: AppLanguage) -> [Self] {
+        var pages: [Self] = [.general, .models, .agents, .colors, .connection]
+        if language.available.count > 1 { pages.append(.language) }
+        return pages + [.keyboard, .trackers]
+    }
 
     var id: String { rawValue }
 
@@ -14,6 +24,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .agents: return Copy.Agents.name
         case .colors: return Copy.Screen.labelColors
         case .connection: return Copy.Screen.labelConnection
+        case .language: return Copy.Language.title
         case .keyboard: return Copy.Screen.labelKeyboard
         case .trackers: return Copy.MovingIn.trackersTitle
         }
@@ -30,7 +41,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 // Read here: inside the loop a change of the page was not always noticed.
-                let chosen = page
+                let chosen = SettingsPage.allCases.contains(page) ? page : .general
                 ForEach(SettingsPage.allCases) { item in
                     PageRow(title: item.title, isChosen: item == chosen) { page = item }
                 }
@@ -46,6 +57,8 @@ struct SettingsView: View {
                 case .agents: AgentsPage()
                 case .colors: ColorsPage()
                 case .connection: ConnectionPage()
+                case .language:
+                    if AppLanguage.shared.available.count > 1 { LanguageSettingsView() } else { GeneralPage() }
                 case .keyboard: KeyboardPage()
                 case .trackers: TrackersSettingsView()
                 }
@@ -1476,7 +1489,7 @@ private struct PairedPhoneRow: View {
             }
             .toggleStyle(MacSwitchStyle())
             .disabled(app.isOldHelper || !phone.canToggleTerminal || isBusy)
-            .accessibilityLabel("\(Copy.Terminal.allowPhone), \(phone.name)")
+            .accessibilityLabel(Copy.Phrase.allowPhone("\(Copy.Terminal.allowPhone)", "\(phone.name)"))
         }
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)

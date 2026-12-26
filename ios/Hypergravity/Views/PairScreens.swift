@@ -93,7 +93,7 @@ struct PairScreen: View {
                 Button(Copy.Screen.labelPastePairingLink) { navigator.open(.byHand) }
                     .buttonStyle(.pill(.outlined))
             }
-            Text("\(PermissionHint.iosCamera.text) \(PermissionHint.iosLocalNetwork.text)")
+            Text(Copy.Phrase.pairPermissions("\(PermissionHint.iosCamera.text)", "\(PermissionHint.iosLocalNetwork.text)"))
                 .type(.label)
                 .foregroundStyle(HG.dim)
                 .fixedSize(horizontal: false, vertical: true)

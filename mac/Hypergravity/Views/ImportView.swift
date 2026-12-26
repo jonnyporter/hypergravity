@@ -1498,7 +1498,7 @@ private struct ImportSheetBody: View {
         let isSelected = model.list.selectedID == item.id
         let dateText = item.updatedAt.map { TimestampFormatter.short($0) } ?? ""
         let countText = Copy.MovingIn.importMessageCount(item.messageCount)
-        let subtitle = "\(item.sourceDisplayName), \(item.resumeLabel)"
+        let subtitle = Copy.Phrase.resumeSource("\(item.sourceDisplayName)", "\(item.resumeLabel)")
         return Button {
             model.select(item.id)
         } label: {

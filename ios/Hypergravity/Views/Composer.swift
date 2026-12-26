@@ -596,7 +596,7 @@ struct ComposerBar: View {
             }
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-        .accessibilityLabel("\(Copy.Box.worker), \(appState.name(worker))")
+        .accessibilityLabel(Copy.Phrase.workerName("\(Copy.Box.worker)", "\(appState.name(worker))"))
     }
 
     private var addPicture: some View {

@@ -257,11 +257,11 @@ enum WidgetConnectionStoreError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .encodingFailed:
-            return "Couldn’t prepare widget connection details." // words: draft
+            return NotificationCopy.widgetCredentials // words: draft
         case .missingAccessGroup:
-            return "Couldn’t access the shared Keychain group." // words: draft
+            return NotificationCopy.widgetKeychain // words: draft
         case let .keychainFailure(status):
-            return "Couldn’t save widget credentials on this device (\(status))." // words: draft
+            return NotificationCopy.widgetSaveError("\(status)") // words: draft
         }
     }
 }

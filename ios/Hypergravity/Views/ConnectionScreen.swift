@@ -65,6 +65,9 @@ struct ConnectionScreen: View {
                     .accessibilityAddTraits(.isButton)
                     SectionLabel(Copy.MovingIn.preferencesHeading).padding(.top, 20).padding(.bottom, 8)
                     link(Copy.Screen.labelColors, Copy.Screen.labelAccentBlackHoleChangedLines, to: .colors)
+                    if AppLanguage.shared.available.count > 1 {
+                        link(Copy.Language.title, AppLanguage.shared.selectionName, to: .language)
+                    }
                     if MovingInPhoneEntry.showsTrackersEntry(support: appState.trackersSupport, isOffline: isOffline) {
                         link(
                             Copy.MovingIn.trackersTitle,
@@ -277,7 +280,7 @@ private struct ConnectionLine: View {
                     .alignmentGuide(VerticalAlignment.center) { $0[.bottom] + 8 }
             }
             HStack {
-                Text(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+                Text(UIDevice.current.userInterfaceIdiom == .pad ? Copy.Summary.iPad : Copy.Summary.iPhone)
                 Spacer()
                 Text(mac)
             }

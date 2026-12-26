@@ -855,10 +855,10 @@ enum ChangesFileNote {
         }
         let isDeleted = file.status.contains("D")
         let baseHow = isDeleted
-            ? "Deleted"
+            ? Copy.Summary.deleted
             : diff.isNewFile
-                ? "New"
-                : diff.places.count > 1 ? "Changed in \(CountWords.number(diff.places.count)) places" : "Changed"
+                ? Copy.Summary.newFile
+                : diff.places.count > 1 ? Copy.Summary.changedPlaces(diff.places.count) : Copy.Summary.changed
         let how = file.isOwn == false ? Copy.Changes.byOthers(baseHow) : baseHow
         let foldedReason = foldedReason(for: file.path, in: readFirst)
         if file.isFine == true {

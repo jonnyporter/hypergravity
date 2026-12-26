@@ -6,7 +6,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let desk: Desk
     private let keymap: KeymapStore
     private let firstResponder: () -> NSResponder?
-    private let goMenu = NSMenu(title: Copy.Screen.labelGo)
+    private var goMenu = NSMenu()
     private var fixedGoItems = 0
     private var commandItems: [AppCommand: NSMenuItem] = [:]
     private var keyMonitor: Any?
@@ -169,8 +169,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             .separator(),
             fullScreen,
         ])
-        goMenu.title = Copy.Screen.labelGo
-        goMenu.removeAllItems()
+        goMenu = NSMenu(title: Copy.Screen.labelGo)
         let goItems = [
             command(.search), command(.decisions), command(.nextWaiting), command(.previousSession), command(.nextSession),
             .separator(),

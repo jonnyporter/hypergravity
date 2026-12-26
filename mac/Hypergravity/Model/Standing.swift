@@ -48,7 +48,7 @@ struct Standing {
         guard socket.hasHistory || socket.agentState.isActive else { return RunState(session: session) }
         var words: String? = socket.agentState.workWords(detail: socket.statusDetail, messages: socket.messages)
         if socket.agentState == .loadingModel, let load = socket.modelLoadProgress {
-            words = "Loading \(app.modelName(load.modelID)), \(load.percentText)"
+            words = Copy.Summary.loading(app.modelName(load.modelID), load.percentText)
         }
         return RunState(
             state: socket.agentState,
@@ -83,11 +83,11 @@ struct MacSentence {
     static func lmStudioNotice(for modelServer: ModelServer) -> (title: String, note: String)? {
         switch modelServer {
         case .notInstalled:
-            return ("LM Studio not installed", "Needed for models on this Mac.")
+            return (Copy.Summary.missingStudio, Copy.Summary.needStudio)
         case .closed:
-            return ("LM Studio isn’t open", "Open it to run models on this Mac.")
+            return (Copy.Summary.closedStudio, Copy.Summary.openStudio)
         case let .farAway(host):
-            return ("No models", "LM Studio on \(host) isn’t responding.")
+            return (Copy.Summary.noModels, Copy.Summary.notResponding(host))
         case .unknown, .noModels, .noneLoaded, .ready:
             return nil
         }
@@ -142,7 +142,7 @@ struct MacSentence {
         case .starting, .running, .stopped:
             return nil
         case let .restarting(count):
-            return count > 1 ? "Hypergravity keeps stopping" : nil
+            return count > 1 ? Copy.Summary.stopping : nil
         case let .portTaken(port, _):
             return Copy.Screen.labelPortIsInUse("\(port)")
         case .damagedSettings:
@@ -164,21 +164,21 @@ struct MacSentence {
         readySummary: MacReadySummary,
         prefersReadyAgents: Bool
     ) -> (title: String, note: String, short: String?) {
-        let free = memory.map { "\(MemoryWords.number($0.free)) of \(MemoryWords.gigabytes($0.total)) memory free." }
+        let free = memory.map { Copy.Summary.memory(MemoryWords.number($0.free), MemoryWords.gigabytes($0.total)) }
         if let loading {
             let name = loadingName ?? PathWords.name(loading.modelID)
-            return (name, "Loading, \(ModelRowWords.percent(loading.progress))%", nil)
+            return (name, Copy.Summary.progress(String(ModelRowWords.percent(loading.progress))), nil)
         }
         if let helperTitle = helperErrorTitle(supervisorState) {
-            return ("Not running", helperTitle + ".", nil)
+            return (Copy.Summary.stopped, helperTitle + ".", nil)
         }
         switch modelServer {
         case .unknown:
-            guard isConnected else { return ("Starting", "", nil) }
+            guard isConnected else { return (Copy.Summary.starting, "", nil) }
             if readySummary.isReady {
                 return (readySummary.sidebarSubtitle, free ?? "", nil)
             }
-            return ("Checking for models", "", nil)
+            return (Copy.Summary.checking, "", nil)
         case .notInstalled, .closed, .farAway:
             if prefersReadyAgents, readySummary.readyAgentCount > 0 {
                 return (readySummary.sidebarSubtitle, free ?? "", nil)
@@ -200,14 +200,14 @@ struct MacSentence {
                 return (placeLine, free ?? "", nil)
             }
             let fallback = (readySummary.readyAgentCount == 0 && readySummary.readyModelCount > 0)
-                ? "A model loads when you send a message."
+                ? Copy.Summary.loadOnSend
                 : ""
             return (readySummary.sidebarSubtitle, free ?? fallback, nil)
         case .ready:
-            let name = loadedModelName ?? "Ready"
+            let name = loadedModelName ?? Copy.Summary.readyModel
             // In a line this short only the fact. The page says how much and why.
             let isOnDisk = memory?.isModelMostlyOnDisk == true
-            let loaded = isOnDisk ? "Loaded, mostly moved to disk." : "Loaded."
+            let loaded = isOnDisk ? Copy.Summary.onDisk : Copy.Summary.loaded
             let note = [loaded, free].compactMap { $0 }.joined(separator: " ")
             return (name, note, isOnDisk ? note : free ?? loaded)
         }

@@ -15,7 +15,8 @@ final class StatusItem {
     /// Follows the setting and whether something waits.
     func follow() {
         let (shows, waitingCount) = withObservationTracking {
-            (desk.app.preferences.showsMenuBarItem, desk.app.groups.waiting.count)
+            _ = AppLanguage.shared.tag
+            return (desk.app.preferences.showsMenuBarItem, desk.app.groups.waiting.count)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
@@ -96,7 +97,7 @@ final class StatusItem {
     }
 
     static func makePanel(_ app: AppModel, isIntroduction: Bool = false) -> NSPanel {
-        let host = NSHostingController(rootView: MenuBarPanel(isIntroduction: isIntroduction).environment(app))
+        let host = NSHostingController(rootView: MenuBarPanel(isIntroduction: isIntroduction).environment(app).appLanguage())
         host.sizingOptions = [.preferredContentSize]
         host.safeAreaRegions = []
         let panel = FloatingPanel(contentViewController: host)

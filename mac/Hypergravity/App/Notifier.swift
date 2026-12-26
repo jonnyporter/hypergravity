@@ -18,6 +18,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         super.init()
     }
 
+    func refreshCategories() {
+        #if !HG_TESTING
+        UNUserNotificationCenter.current().setNotificationCategories(Self.categories())
+        #endif
+    }
+
     func start() {
         #if !HG_TESTING
         let center = UNUserNotificationCenter.current()

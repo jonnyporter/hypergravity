@@ -2701,7 +2701,7 @@ private struct EmptyHome: View {
                 .contentShape(Rectangle())
                 .disabled(!(work?.canRun(offer) ?? false))
                 .fixedSize()
-                .accessibilityLabel("\(title) \(model.displayName)")
+                .accessibilityLabel(Copy.Phrase.modelAction("\(title)", "\(model.displayName)"))
         }
     }
 
@@ -2812,7 +2812,7 @@ private struct EmptyHome: View {
             .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
             .fixedSize()
             .disabled(isDisabled)
-            .accessibilityLabel("\(action.title) \(displayName)")
+            .accessibilityLabel(Copy.Phrase.modelAction("\(action.title)", "\(displayName)"))
         }
         Button(Copy.FirstStart.moreModels) {
             navigator.open(.getModel)
@@ -3098,7 +3098,7 @@ private struct EmptyHome: View {
             }
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-        .accessibilityLabel("\(Copy.Box.worker), \(whoAccessibilityValue)")
+        .accessibilityLabel(Copy.Phrase.workerName("\(Copy.Box.worker)", "\(whoAccessibilityValue)"))
     }
 
     private var primaryButton: some View {

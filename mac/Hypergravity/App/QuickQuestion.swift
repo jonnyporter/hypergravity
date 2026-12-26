@@ -53,7 +53,7 @@ final class QuickQuestion {
     func close() { panel?.orderOut(nil) }
 
     private func makePanel() -> NSPanel {
-        let host = NSHostingController(rootView: QuickView(quick: self).environment(app))
+        let host = NSHostingController(rootView: QuickView(quick: self).environment(app).appLanguage())
         host.sizingOptions = [.preferredContentSize]
         host.safeAreaRegions = []
         let panel = FloatingPanel(contentViewController: host)

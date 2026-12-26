@@ -109,6 +109,13 @@ final class LiveActivityController: ObservableObject {
         tasks.cancelAll()
     }
 
+    /// Redraw existing activities even if all counts stayed the same.
+    func refreshLanguage() async {
+        for activity in Activity<HypergravityActivityAttributes>.activities where Self.isLive(activity.activityState) {
+            await activity.update(activity.content)
+        }
+    }
+
     func sync(with state: LiveState) async {
         if !state.shouldShow {
             await end()

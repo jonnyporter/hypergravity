@@ -352,7 +352,7 @@ private struct ClipLabels: View {
 
     var body: some View {
         ForEach(clips) { clip in
-            Text("\(Copy.Speaking.clip), \(VoiceControlState.formattedDuration(clip.durationSeconds))")
+            Text(Copy.Phrase.clip("\(Copy.Speaking.clip)", "\(VoiceControlState.formattedDuration(clip.durationSeconds))"))
                 .type(.label).foregroundStyle(HG.muted)
         }
     }

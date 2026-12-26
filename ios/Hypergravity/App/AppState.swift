@@ -3585,6 +3585,18 @@ final class AppState: ObservableObject {
         #endif
     }
 
+    func languageChanged() {
+        #if os(iOS)
+        UNUserNotificationCenter.current().setNotificationCategories(PushDelegate.categories())
+        WidgetCenter.shared.reloadAllTimelines()
+        if notificationChoice != .off {
+            schedulePushSync(fullSnapshot: true)
+            Task { await liveActivity.refreshLanguage() }
+        }
+        #endif
+        Task { await refreshSessions() }
+    }
+
     private func schedulePushSync(
         fullSnapshot: Bool,
         apns: PushTokenChange = .unchanged,

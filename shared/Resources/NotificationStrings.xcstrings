@@ -1377,6 +1377,61 @@
         }
       },
       "comment": "Colors.swift"
+    },
+    "NotificationCopy.pushKeychain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t access the shared Keychain group."
+          }
+        }
+      }
+    },
+    "NotificationCopy.pushSaveError": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save push keys on this device ({1})."
+          }
+        }
+      }
+    },
+    "NotificationCopy.widgetCredentials": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t prepare widget connection details."
+          }
+        }
+      }
+    },
+    "NotificationCopy.widgetKeychain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t access the shared Keychain group."
+          }
+        }
+      }
+    },
+    "NotificationCopy.widgetSaveError": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save widget credentials on this device ({1})."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

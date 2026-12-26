@@ -428,7 +428,7 @@ struct StartView: View {
                     .buttonStyle(.macPill(isFilled: false))
                     .disabled(isStartingOffer(action))
                     .fixedSize()
-                    .accessibilityLabel("\(action.title) \(modelName)")
+                    .accessibilityLabel(Copy.Phrase.modelAction("\(action.title)", "\(modelName)"))
             }
         }
         .fixedSize()

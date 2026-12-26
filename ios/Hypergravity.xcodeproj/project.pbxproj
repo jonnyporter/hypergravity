@@ -262,6 +262,7 @@
 		C0D099138958AA583E772FE9 /* HeadphoneRemote.swift in Sources */ = {isa = PBXBuildFile; fileRef = F005C47FA3BCEDA47836B6C9 /* HeadphoneRemote.swift */; };
 		C15EC11AA13E71287FAA9513 /* ProtocolModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECF79788D99D5066C59EA41C /* ProtocolModels.swift */; };
 		C1E5172D1509094B0E2E6BAE /* LineOrigin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03AAC470B771A31890F81E25 /* LineOrigin.swift */; };
+		C2BBBB57D981D01993CB6119 /* LanguageScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BAE88B9488BF1D50BAAF7B5 /* LanguageScreen.swift */; };
 		C33B82A054FC2F1C2B77AFC1 /* LICENSES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 81431CE210E8E602EA1A4E29 /* LICENSES.txt */; };
 		C35FD2E2B7A43F771D9BC1E3 /* CheckOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = D767425345157988873A5287 /* CheckOutput.swift */; };
 		C44A4EE0E88C6DC66D4D1EF0 /* PushModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 407FEAECADF1DFA219875E60 /* PushModels.swift */; };
@@ -432,6 +433,7 @@
 		2A39C75EF6A918B819019418 /* RulesModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesModels.swift; sourceTree = "<group>"; };
 		2AE5CA13F9931D9DF78A59C8 /* MTTypesetter+Tokenization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MTTypesetter+Tokenization.swift"; sourceTree = "<group>"; };
 		2B43B3A1074176BB09E89880 /* GhosttyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyView.swift; sourceTree = "<group>"; };
+		2BAE88B9488BF1D50BAAF7B5 /* LanguageScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageScreen.swift; sourceTree = "<group>"; };
 		2BBD984D2A789125CEFF1DD9 /* MTAtomTokenizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTAtomTokenizer.swift; sourceTree = "<group>"; };
 		2C4C63773574A48BEB489B89 /* MultiRepo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiRepo.swift; sourceTree = "<group>"; };
 		2C75315AB6CC8B1C145492BA /* MTColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTColor.swift; sourceTree = "<group>"; };
@@ -1099,6 +1101,7 @@
 				3175DE6DBA2B20DC92CC86EA /* GlanceWidgetsScreen.swift */,
 				3C8CCE753A93DE5242630274 /* HomeScreen.swift */,
 				CB76833972FDBE30A3EC89AE /* ImportScreen.swift */,
+				2BAE88B9488BF1D50BAAF7B5 /* LanguageScreen.swift */,
 				2716901414F87A2445C36E11 /* MacScreen.swift */,
 				51A6DCE6682F666077420D1F /* ModelScreens.swift */,
 				514FD395E2CAC5709F2F56A6 /* MultiRepoScreens.swift */,
@@ -1576,6 +1579,7 @@
 				1C026622A812E18078D7F838 /* KeyFinder.swift in Sources */,
 				845708364568EB7E90A4ACE2 /* KeyNotice.swift in Sources */,
 				6C6296F832259755F361BEDD /* Keybindings.swift in Sources */,
+				C2BBBB57D981D01993CB6119 /* LanguageScreen.swift in Sources */,
 				CB67C24B8A1153E7ECE0DAC0 /* LineChange.swift in Sources */,
 				C1E5172D1509094B0E2E6BAE /* LineOrigin.swift in Sources */,
 				BB3D54BBD3269FD9C29DB768 /* LineStarts.swift in Sources */,

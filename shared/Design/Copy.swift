@@ -407,7 +407,7 @@ enum Copy {
 
         /// Where: below the names of the tests that failed, when there are more than eight.
         /// Longest: 20.
-        static func moreFailed(_ count: Int) -> String { tr("Checks.moreFailed", "and {1} more", "\(CountWords.number(count))") }
+        static func moreFailed(_ count: Int) -> String { trPlural("Checks.moreFailed", count, "and {1} more", "and {1} more", "\(CountWords.number(count))") }
 
         /// Where: plain words below a check. Opens and closes what it printed. `lines` is "142
         /// lines". Longest: 36.
@@ -957,7 +957,9 @@ enum Copy {
         /// Where: under the name of the agent, above "Cancel". When: someone is signing in on the
         /// other device, which shows the page or the code. Longest: 90.
         static func elsewhere(from device: AgentInfo.Device) -> String {
-            tr("Agents.elsewhere", "Signing in on your {1}. Finish there, or cancel and start here.", "\(device == .mac ? tr("Agents.elsewhere.mac", "iPhone") : tr("Agents.elsewhere.phone", "Mac"))")
+            device == .mac
+                ? tr("Agents.elsewhere.mac", "Signing in on your iPhone. Finish there, or cancel and start here.")
+                : tr("Agents.elsewhere.phone", "Signing in on your Mac. Finish there, or cancel and start here.")
         }
 
         // words: draft
@@ -1980,7 +1982,9 @@ enum Copy {
         /// Where: quiet line below the slider when the person asked for more than this Mac fits
         /// with this model. `length` is like "745K". Longest: 64.
         static func mostPossible(_ length: String, on device: AgentInfo.Device = .this) -> String {
-            tr("Length.mostPossible", "Up to {1} fits on {2} Mac with this model.", "\(length)", "\(device == .mac ? tr("Length.mostPossible.mac", "this") : tr("Length.mostPossible.phone", "your"))")
+            device == .mac
+                ? tr("Length.mostPossible.mac", "Up to {1} fits on this Mac with this model.", "\(length)")
+                : tr("Length.mostPossible.phone", "Up to {1} fits on your Mac with this model.", "\(length)")
         }
         // words: draft
         /// Where: quiet line below the slider for a model that reports no maximum length.
@@ -2041,13 +2045,17 @@ enum Copy {
         // words: draft
         /// Where: in place of an empty model list when all places are readable. Longest: 64.
         static func noModels(on device: AgentInfo.Device = .this) -> String {
-            tr("Models.noModels", "No models on {1} Mac. Download one or add a model folder.", "\(device == .mac ? tr("Models.noModels.mac", "this") : tr("Models.noModels.phone", "your"))")
+            device == .mac
+                ? tr("Models.noModels.mac", "No models on this Mac. Download one or add a model folder.")
+                : tr("Models.noModels.phone", "No models on your Mac. Download one or add a model folder.")
         }
         // words: draft
         /// Where: in place of an empty model list only when the helper runs models with LM Studio
         /// and LM Studio is closed. Longest: 44.
         static func lmStudioClosed(on device: AgentInfo.Device = .this) -> String {
-            tr("Models.lmStudioClosed", "LM Studio isn’t open on {1} Mac.", "\(device == .mac ? tr("Models.lmStudioClosed.mac", "this") : tr("Models.lmStudioClosed.phone", "your"))")
+            device == .mac
+                ? tr("Models.lmStudioClosed.mac", "LM Studio isn’t open on this Mac.")
+                : tr("Models.lmStudioClosed.phone", "LM Studio isn’t open on your Mac.")
         }
         // words: draft
         /// Where: below a `drive_silent` or `no_access` place line above the model list.
@@ -2696,7 +2704,9 @@ enum Copy {
         // words: draft
         /// Where: empty Mac suggested free-model row subtitle when under 1 minute. Longest: 50.
         static func suggestedModelUnderMinute(size: String, on device: AgentInfo.Device = .this) -> String {
-            tr("FirstStart.suggestedModelUnderMinute", "Free model on {1}, {2}, under 1 min", "\(device == .mac ? tr("FirstStart.suggestedModelUnderMinute.mac", "this Mac") : tr("FirstStart.suggestedModelUnderMinute.phone", "your Mac"))", "\(size)")
+            device == .mac
+                ? tr("FirstStart.suggestedModelUnderMinute.mac", "Free model on this Mac, {1}, under 1 min", "\(size)")
+                : tr("FirstStart.suggestedModelUnderMinute.phone", "Free model on your Mac, {1}, under 1 min", "\(size)")
         }
         // words: draft
         /// Where: quiet link beside the suggested free model on first start. Longest: 16.
@@ -2707,7 +2717,9 @@ enum Copy {
         // words: draft
         /// Where: fallback line when suggested models return an empty list on Mac or iPhone. Longest: 44.
         static func noSuggestedModels(on device: AgentInfo.Device) -> String {
-            tr("FirstStart.noSuggestedModels.2", "No suggested models fit {1}.", "\(device == .mac ? tr("FirstStart.noSuggestedModels.mac", "this Mac") : tr("FirstStart.noSuggestedModels.phone", "your Mac"))")
+            device == .mac
+                ? tr("FirstStart.noSuggestedModels.mac", "No suggested models fit this Mac.")
+                : tr("FirstStart.noSuggestedModels.phone", "No suggested models fit your Mac.")
         }
         // words: draft
         /// Where: fallback line when /api/models/suggested returns 409 without a detail message. Longest: 50.
@@ -2715,7 +2727,9 @@ enum Copy {
         // words: draft
         /// Where: fallback line when /api/models/suggested returns 409 without a detail message on Mac or iPhone. Longest: 50.
         static func localModelsUnavailable(on device: AgentInfo.Device) -> String {
-            tr("FirstStart.localModelsUnavailable.2", "Models on {1} aren’t available yet.", "\(device == .mac ? tr("FirstStart.localModelsUnavailable.mac", "this Mac") : tr("FirstStart.localModelsUnavailable.phone", "your Mac"))")
+            device == .mac
+                ? tr("FirstStart.localModelsUnavailable.mac", "Models on this Mac aren’t available yet.")
+                : tr("FirstStart.localModelsUnavailable.phone", "Models on your Mac aren’t available yet.")
         }
 
         // words: draft
@@ -3533,7 +3547,7 @@ enum Copy {
             if moreCount <= 0 {
                 return tr("Tools.outsideReadNotice", "Read outside text from {1}. Commands and sends ask first, even in Auto.", "\(first)")
             }
-            return tr("Tools.outsideReadNotice.2", "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto.", "\(first)", "\(CountWords.number(moreCount))")
+            return trPlural("Tools.outsideReadNotice.2", moreCount, "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto.", "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto.", "\(first)", "\(CountWords.number(moreCount))")
         }
         // words: draft
         static var outsideReadExternalNote: String { tr("Tools.outsideReadExternalNote", "Commands already started by this agent may finish.") }
@@ -4191,7 +4205,7 @@ enum Copy {
         // words: draft
         static var empty: String { tr("Space.empty", "No extra copies on disk") }
         // words: draft
-        static func andMore(_ count: Int) -> String { tr("Space.andMore", "and {1} more", "\(CountWords.number(count))") }
+        static func andMore(_ count: Int) -> String { trPlural("Space.andMore", count, "and {1} more", "and {1} more", "\(CountWords.number(count))") }
         // words: draft
         static var measuring: String { tr("Space.measuring", "Measuring copies") }
         // words: draft
@@ -5036,7 +5050,7 @@ enum Copy {
         static func more(_ count: Int) -> String { CountWords.more(count) }
         // words: draft
         static func andMore(_ count: Int) -> String {
-            tr("Decisions.andMore", "and {1} more", "\(CountWords.number(count))")
+            trPlural("Decisions.andMore", count, "and {1} more", "and {1} more", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: Decisions buttons. Longest: 16 each.
@@ -11001,5 +11015,155 @@ extension Copy {
         static func connectionIfItDoesnTOpenAfter(_ value: String) -> String { tr("ConnectionNotice.connectionIfItDoesnTOpenAfter", " If it doesn’t open after a restart, turn on “{1}” in Hypergravity on your Mac.", "\(value)") }
         static var connectionScanCode: String { tr("ConnectionNotice.connectionScanCode", "Scan code") }
         static var connectionPairAgain: String { tr("ConnectionNotice.connectionPairAgain", "Pair again") }
+    }
+}
+
+extension Copy {
+    enum Transport {
+        static var unpaired: String { tr("Transport.unpaired", "This device isn’t paired with a Mac yet.") }
+        static func invalidAddress(_ value: String) -> String { tr("Transport.invalidAddress", "This address isn’t valid: {1}.", "\(value)") }
+        static var rejectedKey: String { tr("Transport.rejectedKey", "Your Mac doesn’t accept this key anymore. Scan the code on your Mac to pair again.") }
+        static var denied: String { tr("Transport.denied", "Your Mac didn’t allow that.") }
+        static var untrustedServer: String { tr("Transport.untrustedServer", "Something else responded instead of your Mac.") }
+        static func serverError(_ value: String) -> String { tr("Transport.serverError", "Your Mac couldn’t do that ({1}).", "\(value)") }
+        static var notResponding: String { tr("Transport.notResponding", "Your Mac isn’t responding.") }
+        static var relayOffline: String { tr("Transport.relayOffline", "Your Mac isn’t connected to the relay.") }
+        static var relayFull: String { tr("Transport.relayFull", "Too many devices are connected to the relay.") }
+        static var relayRejectedKey: String { tr("Transport.relayRejectedKey", "The relay rejected this pairing key. Scan the pairing code on your Mac again.") }
+        static var replyTooLarge: String { tr("Transport.replyTooLarge", "The reply from your Mac is too large for the relay.") }
+        static var invalidReply: String { tr("Transport.invalidReply", "Your Mac sent a reply this app doesn’t recognize. Update Hypergravity on both.") }
+        static var offline: String { tr("Transport.offline", "Offline") }
+        static var connecting: String { tr("Transport.connecting", "Connecting") }
+        static var connectedOther: String { tr("Transport.connectedOther", "Connected") }
+        static func reconnecting(_ value: String) -> String { tr("Transport.reconnecting", "Reconnecting ({1})", "\(value)") }
+        static var missingHelper: String { tr("Transport.missingHelper", "This copy of Hypergravity is missing a required component. Reinstall the app.") }
+    }
+}
+
+extension Copy {
+    enum Phrase {
+        static func agentStage(_ first: String, _ second: String) -> String {
+            tr("Phrase.agentStage", "{1}, {2}", first, second)
+        }
+        static func allowPhone(_ first: String, _ second: String) -> String {
+            tr("Phrase.allowPhone", "{1}, {2}", first, second)
+        }
+        static func approval(_ first: String, _ second: String) -> String {
+            tr("Phrase.approval", "{1}: {2}", first, second)
+        }
+        static func audioClip(_ first: String, _ second: String) -> String {
+            tr("Phrase.audioClip", "{1}, {2}", first, second)
+        }
+        static func changeRights(_ first: String, _ second: String) -> String {
+            tr("Phrase.changeRights", "{1} {2}", first, second)
+        }
+        static func clip(_ first: String, _ second: String) -> String {
+            tr("Phrase.clip", "{1}, {2}", first, second)
+        }
+        static func forgetFolder(_ first: String, _ second: String) -> String {
+            tr("Phrase.forgetFolder", "{1} {2}", first, second)
+        }
+        static func includeRepository(_ first: String, _ second: String) -> String {
+            tr("Phrase.includeRepository", "{1}, {2}", first, second)
+        }
+        static func limitRemaining(_ first: String, _ second: String) -> String {
+            tr("Phrase.limitRemaining", "{1} {2}", first, second)
+        }
+        static func modelAction(_ first: String, _ second: String) -> String {
+            tr("Phrase.modelAction", "{1} {2}", first, second)
+        }
+        static func openSetting(_ first: String, _ second: String) -> String {
+            tr("Phrase.openSetting", "{1}, {2}", first, second)
+        }
+        static func pairPermissions(_ first: String, _ second: String) -> String {
+            tr("Phrase.pairPermissions", "{1} {2}", first, second)
+        }
+        static func payloadHash(_ first: String, _ second: String) -> String {
+            tr("Phrase.payloadHash", "{1}: {2}", first, second)
+        }
+        static func reinstall(_ first: String, _ second: String) -> String {
+            tr("Phrase.reinstall", "{1} {2}", first, second)
+        }
+        static func repositories(_ first: String, _ second: String) -> String {
+            tr("Phrase.repositories", "{1}, {2}", first, second)
+        }
+        static func requestTitle(_ first: String, _ second: String) -> String {
+            tr("Phrase.requestTitle", "{1} {2}", first, second)
+        }
+        static func resumeSource(_ first: String, _ second: String) -> String {
+            tr("Phrase.resumeSource", "{1}, {2}", first, second)
+        }
+        static func stepEffect(_ first: String, _ second: String, _ third: String) -> String {
+            tr("Phrase.stepEffect", "{1}, {2}, {3}", first, second, third)
+        }
+        static func stepState(_ first: String, _ second: String, _ third: String) -> String {
+            tr("Phrase.stepState", "{1}, {2}, {3}", first, second, third)
+        }
+        static func webDomains(_ first: String, _ second: String) -> String {
+            tr("Phrase.webDomains", "{1}, {2}", first, second)
+        }
+        static func webProvider(_ first: String, _ second: String) -> String {
+            tr("Phrase.webProvider", "{1}, {2}", first, second)
+        }
+        static func workerName(_ first: String, _ second: String) -> String {
+            tr("Phrase.workerName", "{1}, {2}", first, second)
+        }
+    }
+}
+
+extension Copy {
+    enum Summary {
+        static var iPhone: String { tr("Summary.iPhone", "iPhone") }
+        static var iPad: String { tr("Summary.iPad", "iPad") }
+        static func working(_ count: Int) -> String {
+            trPlural("Summary.working", count, "{1} working", "{1} working", CountWords.number(count))
+        }
+        static func waiting(_ count: Int) -> String {
+            trPlural("Summary.waiting", count, "{1} waiting", "{1} waiting", CountWords.number(count))
+        }
+        static func needsYou(_ count: Int) -> String {
+            trPlural("Summary.needsYou", count, "{1} needs you", "{1} need you", CountWords.number(count))
+        }
+        static func ready(_ count: Int) -> String {
+            trPlural("Summary.ready", count, "{1} ready", "{1} ready", CountWords.number(count))
+        }
+        static func done(_ count: Int) -> String {
+            trPlural("Summary.done", count, "{1} done", "{1} done", CountWords.number(count))
+        }
+        static func waitsFor(_ first: String) -> String { tr("Summary.waitsFor", "1 waiting for {1}", "\(first)") }
+        static func ended(_ first: String, _ second: String) -> String { tr("Summary.ended", "{1}, {2}", "\(first)", "\(second)") }
+        static func notStarted(_ first: String) -> String { tr("Summary.notStarted", "{1}, not started", "\(first)") }
+        static var less: String { tr("Summary.less", "Show less") }
+        static var details: String { tr("Summary.details", "Show details") }
+        static func loading(_ first: String, _ second: String) -> String { tr("Summary.loading", "Loading {1}, {2}", "\(first)", "\(second)") }
+        static var missingStudio: String { tr("Summary.missingStudio", "LM Studio not installed") }
+        static var needStudio: String { tr("Summary.needStudio", "Needed for models on this Mac.") }
+        static var closedStudio: String { tr("Summary.closedStudio", "LM Studio isn’t open") }
+        static var openStudio: String { tr("Summary.openStudio", "Open it to run models on this Mac.") }
+        static var noModels: String { tr("Summary.noModels", "No models") }
+        static func notResponding(_ first: String) -> String { tr("Summary.notResponding", "LM Studio on {1} isn’t responding.", "\(first)") }
+        static var stopping: String { tr("Summary.stopping", "Hypergravity keeps stopping") }
+        static func memory(_ first: String, _ second: String) -> String { tr("Summary.memory", "{1} of {2} memory free.", "\(first)", "\(second)") }
+        static func progress(_ first: String) -> String { tr("Summary.progress", "Loading, {1}%", "\(first)") }
+        static var stopped: String { tr("Summary.stopped", "Not running") }
+        static var starting: String { tr("Summary.starting", "Starting") }
+        static var checking: String { tr("Summary.checking", "Checking for models") }
+        static var loadOnSend: String { tr("Summary.loadOnSend", "A model loads when you send a message.") }
+        static var readyModel: String { tr("Summary.readyModel", "Ready") }
+        static var onDisk: String { tr("Summary.onDisk", "Loaded, mostly moved to disk.") }
+        static var loaded: String { tr("Summary.loaded", "Loaded.") }
+        static var deleted: String { tr("Summary.deleted", "Deleted") }
+        static var newFile: String { tr("Summary.newFile", "New") }
+        static func changedPlaces(_ count: Int) -> String {
+            trPlural("Summary.changedPlaces", count, "Changed in {1} place", "Changed in {1} places", CountWords.number(count))
+        }
+        static var changed: String { tr("Summary.changed", "Changed") }
+        static var thisMac: String { tr("Summary.thisMac", "This Mac") }
+        static var thisSession: String { tr("Summary.thisSession", "this session") }
+        static var theModel: String { tr("Summary.theModel", "the model") }
+        static var global: String { tr("Summary.global", "global") }
+        static var hidden: String { tr("Summary.hidden", "hidden") }
+        static var shadowed: String { tr("Summary.shadowed", "shadowed") }
+        static var off: String { tr("Summary.off", "off") }
     }
 }

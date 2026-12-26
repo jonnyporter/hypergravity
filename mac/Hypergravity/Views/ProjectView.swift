@@ -566,7 +566,7 @@ private struct ClearCachesSheet: View {
                 .foregroundStyle(HG.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text("\(Copy.Space.clearNote) \(Copy.Space.reinstallNote)")
+            Text(Copy.Phrase.reinstall("\(Copy.Space.clearNote)", "\(Copy.Space.reinstallNote)"))
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)

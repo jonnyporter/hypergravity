@@ -11,6 +11,7 @@ enum Route: Hashable {
     case pairAgain
     case byHand
     case colors
+    case language
     case trackers
     case imports
     case tip

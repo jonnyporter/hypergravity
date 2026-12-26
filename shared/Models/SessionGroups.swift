@@ -17,9 +17,10 @@ enum ListOrder: String, Codable, CaseIterable, Identifiable, Sendable {
 
 /// The sessions by how they stand (first what needs a person) or by project.
 struct SessionGroups: Equatable, Sendable {
-    /// Only a session edit, a held position or an order change can affect the groups.
+    /// The groups include translated headings and plan summaries.
     @MainActor
     final class Cache {
+        private var language: String?
         private var value: SessionGroups?
         private var kept: [String: Work] = [:]
 
@@ -28,7 +29,9 @@ struct SessionGroups: Equatable, Sendable {
         func groups(
             order: ListOrder, kept: [String: Work] = [:], build: () -> SessionGroups
         ) -> SessionGroups {
-            if let value, value.order == order, self.kept == kept { return value }
+            let tag = AppLanguage.current
+            if let value, value.order == order, self.kept == kept, language == tag { return value }
+            language = tag
             let updated = build()
             self.kept = kept
             value = updated
@@ -405,18 +408,18 @@ struct SessionGroups: Equatable, Sendable {
             }
         }
         var parts: [String] = []
-        if working > 0 { parts.append("\(CountWords.number(working)) working") }
+        if working > 0 { parts.append(Copy.Summary.working(working)) }
         if waitingNames.count == 1 {
-            parts.append("1 waiting for \(waitingNames[0])")
+            parts.append(Copy.Summary.waitsFor(waitingNames[0]))
         } else if waitingNames.count > 1 {
-            parts.append("\(CountWords.number(waitingNames.count)) waiting")
+            parts.append(Copy.Summary.waiting(waitingNames.count))
         }
         if needsYou > 0 {
-            parts.append(needsYou == 1 ? "1 needs you" : "\(CountWords.number(needsYou)) need you")
+            parts.append(Copy.Summary.needsYou(needsYou))
         }
-        if ready > 0 { parts.append("\(CountWords.number(ready)) ready") }
-        if done > 0 { parts.append("\(CountWords.number(done)) done") }
-        return parts.joined(separator: ", ")
+        if ready > 0 { parts.append(Copy.Summary.ready(ready)) }
+        if done > 0 { parts.append(Copy.Summary.done(done)) }
+        return AppLanguage.current == "en" ? parts.joined(separator: ", ") : parts.formatted(.list(type: .and).locale(AppLanguage.locale))
     }
 
     /// As they stand in the list, for the number keys and arrow navigation.
@@ -556,9 +559,9 @@ struct SessionLine: Equatable, Sendable {
             }
         } else if case let .ended(ending) = RunState(session: session) {
             // As it was before there were reasons.
-            reason = "\(session.workspaceName), \(ending.short)"
+            reason = Copy.Summary.ended(session.workspaceName, ending.short)
         } else {
-            reason = "\(session.workspaceName), not started"
+            reason = Copy.Summary.notStarted(session.workspaceName)
         }
     }
 

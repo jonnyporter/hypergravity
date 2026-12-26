@@ -605,7 +605,11 @@ async def dispatch_ws_client_event(
         if not has_rights(rights, "look"):
             await deny()
             return
-        await send_json({"type": "pong"})
+        # Only clients asking about language understand the extra field.
+        if payload.get("locale") and callable(getattr(agent.broadcaster, "set_locale", None)):
+            await send_json({"type": "pong", "supports_set_locale": True})
+        else:
+            await send_json({"type": "pong"})
     elif msg_type == "preview_attached":
         if caller_is_phone or not has_rights(rights, "mac_only"):
             await send_json({"type": "error", "message": words.MAC_ONLY})

@@ -599,7 +599,7 @@ struct ProjectPullRequestsSection: View {
                         ForEach(Array(model.requests.enumerated()), id: \.element.id) { index, request in
                             Button { onOpenRequest(request.number) } label: {
                                 LinkRowLabel(
-                                    title: "\(Copy.PullRequest.tab(request.number)) \(request.title)",
+                                    title: Copy.Phrase.requestTitle("\(Copy.PullRequest.tab(request.number))", "\(request.title)"),
                                     note: request.statusSummary,
                                     hasRule: index > 0
                                 )

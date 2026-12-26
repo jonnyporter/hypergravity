@@ -67,6 +67,34 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    func testOldHelperOnlySeesPingEvenAfterChangingLanguageOrReconnecting() throws {
+        var handshake = SessionSocket.LanguageHandshake()
+        func oldHelper(_ frame: Data) throws -> ServerEvent {
+            let request = try JSONDecoder().decode([String: String].self, from: frame)
+            XCTAssertEqual(request["type"], "ping")
+            XCTAssertEqual(request["locale"], AppLanguage.current)
+            return try JSONDecoder().decode(ServerEvent.self, from: Data(#"{"type":"pong"}"#.utf8))
+        }
+        let ping = try handshake.openingPing()
+        XCTAssertNil(try handshake.update())
+        let reply = try oldHelper(ping)
+        XCTAssertFalse(handshake.acceptPong(reply))
+        try AppLanguage.$override.withValue(("ja", [:])) {
+            XCTAssertNil(try handshake.update())
+        }
+        let capable = try JSONDecoder().decode(ServerEvent.self, from: Data(#"{"type":"pong","supports_set_locale":true}"#.utf8))
+        XCTAssertTrue(handshake.acceptPong(capable))
+        XCTAssertFalse(handshake.acceptPong(capable))
+        try AppLanguage.$override.withValue(("pl", [:])) {
+            let data = try XCTUnwrap(handshake.update())
+            let update = try JSONDecoder().decode([String: String].self, from: data)
+            XCTAssertEqual(update, ["type": "set_locale", "locale": "pl"])
+        }
+        let next = try oldHelper(handshake.openingPing())
+        XCTAssertFalse(handshake.acceptPong(next))
+        XCTAssertNil(try handshake.update())
+    }
+
     @MainActor func testLocaleFrame() throws {
         let frame = try AppLanguage.$override.withValue(("pt-BR", [:])) { try SessionSocket.localeFrame() }
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: frame),

@@ -235,7 +235,7 @@ struct ToolsScreen: View {
             Button { showsWebSheet = true } label: {
                 LinkRowLabel(
                     title: Copy.Tools.provider,
-                    note: "\(snapshot.web.providerLabel), \(Copy.Tools.providerChange)"
+                    note: Copy.Phrase.webProvider("\(snapshot.web.providerLabel)", "\(Copy.Tools.providerChange)")
                 )
             }
             .buttonStyle(.row)
@@ -244,7 +244,7 @@ struct ToolsScreen: View {
             Button { showsWebSheet = true } label: {
                 LinkRowLabel(
                     title: Copy.Tools.allowedDomains,
-                    note: "\(snapshot.web.domainsSummary), \(Copy.Tools.allowedDomainsEdit)"
+                    note: Copy.Phrase.webDomains("\(snapshot.web.domainsSummary)", "\(Copy.Tools.allowedDomainsEdit)")
                 )
             }
             .buttonStyle(.row)

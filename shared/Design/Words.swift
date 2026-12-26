@@ -264,7 +264,7 @@ enum CountWords {
     static func lines(_ count: Int) -> String { trPlural("CountWords.line", count, "{1} line", "{1} lines", CountWords.number(count)) }
     static func commits(_ count: Int) -> String { trPlural("CountWords.commit", count, "{1} commit", "{1} commits", CountWords.number(count)) }
     /// Below a list that is cut.
-    static func more(_ count: Int) -> String { tr("CountWords.more", "and {1} more", "\(number(count))") }
+    static func more(_ count: Int) -> String { trPlural("CountWords.more", count, "and {1} more", "and {1} more", "\(number(count))") }
 
     /// "9 lines added and 3 removed", leaving out what is zero.
     static func changes(added: Int, removed: Int) -> String {
@@ -356,4 +356,26 @@ extension String {
         }
         return start.trimmingCharacters(in: .whitespaces.union(.punctuationCharacters)) + "…"
     }
+}
+
+extension AppLanguage {
+    /// Native names stay recognizable even after selecting an unfamiliar language.
+    static func name(_ tag: String) -> String {
+        switch tag {
+        case "de": "Deutsch"
+        case "es": "Español"
+        case "fr": "Français"
+        case "ja": "日本語"
+        case "ko": "한국어"
+        case "pl": "Polski"
+        case "pt-BR": "Português (Brasil)"
+        case "ru": "Русский"
+        case "sv": "Svenska"
+        case "zh": "简体中文"
+        default: "English"
+        }
+    }
+
+    var automaticName: String { Copy.Language.automatic(Self.name(system)) }
+    var selectionName: String { choice.map(Self.name) ?? automaticName }
 }

@@ -1054,10 +1054,11 @@ enum GlobalEvent: Decodable, Equatable, Sendable {
     case raceUpdated(RaceComparison)
     case nightUpdated(NightShift?)
     case ruleOfferUpdated(RuleSuggestion?, id: String?, status: String?)
-    case pong
+    case pong(supportsSetLocale: Bool)
     case unknown(String)
 
     private enum CodingKeys: String, CodingKey {
+        case supportsSetLocale = "supports_set_locale"
         case type, group, race, shift, suggestion, id, status
     }
 
@@ -1078,7 +1079,7 @@ enum GlobalEvent: Decodable, Equatable, Sendable {
             self = .ruleOfferUpdated(suggestion, id: try? c.decode(String.self, forKey: .id),
                                     status: try? c.decode(String.self, forKey: .status))
         case "pong":
-            self = .pong
+            self = .pong(supportsSetLocale: (try? c.decode(Bool.self, forKey: .supportsSetLocale)) ?? false)
         default:
             self = .unknown(type)
         }

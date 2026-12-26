@@ -171,6 +171,20 @@ final class Desk: NSObject {
         front(shown)
     }
 
+    func refreshWindowTitles() {
+        for shown in windows {
+            switch shown.kind {
+            case .main: shown.window.title = Copy.Screen.labelHypergravity
+            case .session(let id): shown.window.title = app.session(id)?.title ?? Copy.Screen.labelSession
+            case .file: break
+            case .welcome: shown.window.title = Copy.Screen.labelWelcome
+            case .pair: shown.window.title = Copy.Screen.labelPairAPhone
+            case .settings: shown.window.title = Copy.Screen.labelSettings
+            case .about: shown.window.title = Copy.Screen.labelAboutHypergravity
+            }
+        }
+    }
+
     /// A window with one size.
     private func openFixed(_ kind: Kind, _ title: String, _ content: some View) {
         if let shown = find(kind) { return front(shown) }
@@ -186,7 +200,7 @@ final class Desk: NSObject {
     }
 
     private func makeWindow(_ content: some View, title: String, size: NSSize?, least: NSSize?, saved: String?) -> NSWindow {
-        let host = NSHostingController(rootView: content.environment(app))
+        let host = NSHostingController(rootView: content.environment(app).appLanguage())
         // The content has its own margins up to the edge, under the window's buttons too.
         host.safeAreaRegions = []
         host.sizingOptions = size == nil ? [.preferredContentSize] : []
@@ -273,5 +287,15 @@ private extension NSWindow {
         NSApplication.shared.activate()
         makeKeyAndOrderFront(nil)
         #endif
+    }
+}
+
+extension View {
+    func appLanguage() -> some View { modifier(LanguageEnvironment()) }
+}
+
+private struct LanguageEnvironment: ViewModifier {
+    func body(content: Content) -> some View {
+        content.environment(AppLanguage.shared).environment(\.locale, AppLanguage.locale)
     }
 }

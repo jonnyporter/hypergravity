@@ -18,6 +18,11 @@ struct HypergravityApp: App {
         WindowGroup {
             RootView(pushDelegate: pushDelegate, openNotification: openNotification)
                 .safeAreaInset(edge: .top, spacing: 0) { DiskSpaceBanner(client: appState.apiClient) }
+                .environment(AppLanguage.shared)
+                .environment(\.locale, AppLanguage.locale)
+                .onReceive(NotificationCenter.default.publisher(for: AppLanguage.changed)) { _ in
+                    appState.languageChanged()
+                }
                 .environmentObject(appState)
                 .environmentObject(tipJar)
                 .environmentObject(navigator)
@@ -323,6 +328,7 @@ struct RouteScreen: View {
         case .pairAgain: PairByCamera()
         case .byHand: ManualScreen()
         case .colors: ColorsScreen()
+        case .language: LanguageScreen()
         case .trackers: TrackersScreen()
         case .imports: ImportScreen()
         case .tip: TipScreen()

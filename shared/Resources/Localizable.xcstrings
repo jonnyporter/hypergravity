@@ -597,18 +597,6 @@
         }
       }
     },
-    "CountWords.more": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "and {1} more"
-          }
-        }
-      },
-      "comment": "Below a list that is cut."
-    },
     "CountWords.changes": {
       "extractionState": "manual",
       "localizations": {
@@ -2645,18 +2633,6 @@
           }
         }
       }
-    },
-    "Checks.moreFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "and {1} more"
-          }
-        }
-      },
-      "comment": "Where: below the names of the tests that failed, when there are more than eight. Longest: 20."
     },
     "Checks.showOutput": {
       "extractionState": "manual",
@@ -5185,7 +5161,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone"
+            "value": "Signing in on your iPhone. Finish there, or cancel and start here."
           }
         }
       }
@@ -5196,18 +5172,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac"
-          }
-        }
-      }
-    },
-    "Agents.elsewhere": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signing in on your {1}. Finish there, or cancel and start here."
+            "value": "Signing in on your Mac. Finish there, or cancel and start here."
           }
         }
       }
@@ -9315,7 +9280,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "this"
+            "value": "Up to {1} fits on this Mac with this model."
           }
         }
       }
@@ -9326,18 +9291,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "your"
-          }
-        }
-      }
-    },
-    "Length.mostPossible": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Up to {1} fits on {2} Mac with this model."
+            "value": "Up to {1} fits on your Mac with this model."
           }
         }
       }
@@ -9523,7 +9477,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "this"
+            "value": "No models on this Mac. Download one or add a model folder."
           }
         }
       }
@@ -9534,18 +9488,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "your"
-          }
-        }
-      }
-    },
-    "Models.noModels": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No models on {1} Mac. Download one or add a model folder."
+            "value": "No models on your Mac. Download one or add a model folder."
           }
         }
       }
@@ -9556,7 +9499,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "this"
+            "value": "LM Studio isn’t open on this Mac."
           }
         }
       }
@@ -9567,18 +9510,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "your"
-          }
-        }
-      }
-    },
-    "Models.lmStudioClosed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LM Studio isn’t open on {1} Mac."
+            "value": "LM Studio isn’t open on your Mac."
           }
         }
       }
@@ -12269,7 +12201,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "this Mac"
+            "value": "Free model on this Mac, {1}, under 1 min"
           }
         }
       }
@@ -12280,18 +12212,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "your Mac"
-          }
-        }
-      }
-    },
-    "FirstStart.suggestedModelUnderMinute": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Free model on {1}, {2}, under 1 min"
+            "value": "Free model on your Mac, {1}, under 1 min"
           }
         }
       }
@@ -12326,7 +12247,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "this Mac"
+            "value": "No suggested models fit this Mac."
           }
         }
       }
@@ -12337,18 +12258,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "your Mac"
-          }
-        }
-      }
-    },
-    "FirstStart.noSuggestedModels.2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No suggested models fit {1}."
+            "value": "No suggested models fit your Mac."
           }
         }
       }
@@ -12371,7 +12281,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "this Mac"
+            "value": "Models on this Mac aren’t available yet."
           }
         }
       }
@@ -12382,18 +12292,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "your Mac"
-          }
-        }
-      }
-    },
-    "FirstStart.localModelsUnavailable.2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Models on {1} aren’t available yet."
+            "value": "Models on your Mac aren’t available yet."
           }
         }
       }
@@ -16233,17 +16132,6 @@
         }
       }
     },
-    "Tools.outsideReadNotice.2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
-          }
-        }
-      }
-    },
     "Tools.outsideReadExternalNote": {
       "extractionState": "manual",
       "localizations": {
@@ -19446,17 +19334,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No extra copies on disk"
-          }
-        }
-      }
-    },
-    "Space.andMore": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "and {1} more"
           }
         }
       }
@@ -23667,17 +23544,6 @@
         }
       },
       "comment": "Where: heading above upcoming decisions. Longest: 12."
-    },
-    "Decisions.andMore": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "and {1} more"
-          }
-        }
-      }
     },
     "Decisions.review": {
       "extractionState": "manual",
@@ -46102,6 +45968,1293 @@
           "stringUnit": {
             "state": "translated",
             "value": "Shortcut for {1} is listed more than once."
+          }
+        }
+      }
+    },
+    "Transport.connectedOther": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected"
+          }
+        }
+      }
+    },
+    "Decisions.andMore.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.iPad": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPad"
+          }
+        }
+      }
+    },
+    "Summary.needsYou.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} need you"
+          }
+        }
+      }
+    },
+    "Summary.openStudio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open it to run models on this Mac."
+          }
+        }
+      }
+    },
+    "Summary.progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading, {1}%"
+          }
+        }
+      }
+    },
+    "Summary.working.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} working"
+          }
+        }
+      }
+    },
+    "Space.andMore.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.stopping": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity keeps stopping"
+          }
+        }
+      }
+    },
+    "Summary.needsYou.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} need you"
+          }
+        }
+      }
+    },
+    "Phrase.clip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Checks.moreFailed.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Transport.invalidAddress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This address isn’t valid: {1}."
+          }
+        }
+      }
+    },
+    "Decisions.andMore.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.readyModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready"
+          }
+        }
+      }
+    },
+    "CountWords.more.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.needsYou.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} needs you"
+          }
+        }
+      }
+    },
+    "Phrase.webDomains": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Phrase.agentStage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Phrase.modelAction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} {2}"
+          }
+        }
+      }
+    },
+    "Summary.changedPlaces.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed in {1} place"
+          }
+        }
+      }
+    },
+    "Summary.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hidden"
+          }
+        }
+      }
+    },
+    "Summary.needStudio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needed for models on this Mac."
+          }
+        }
+      }
+    },
+    "Summary.done.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} done"
+          }
+        }
+      }
+    },
+    "Summary.done.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} done"
+          }
+        }
+      }
+    },
+    "Tools.outsideReadNotice.2.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+          }
+        }
+      }
+    },
+    "Transport.relayFull": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many devices are connected to the relay."
+          }
+        }
+      }
+    },
+    "Checks.moreFailed.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.thisMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac"
+          }
+        }
+      }
+    },
+    "Summary.closedStudio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LM Studio isn’t open"
+          }
+        }
+      }
+    },
+    "Summary.less": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show less"
+          }
+        }
+      }
+    },
+    "Transport.rejectedKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac doesn’t accept this key anymore. Scan the code on your Mac to pair again."
+          }
+        }
+      }
+    },
+    "Summary.ready.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "Space.andMore.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Phrase.reinstall": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} {2}"
+          }
+        }
+      }
+    },
+    "Summary.theModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the model"
+          }
+        }
+      }
+    },
+    "Phrase.audioClip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Decisions.andMore.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2} memory free."
+          }
+        }
+      }
+    },
+    "Phrase.stepEffect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}, {3}"
+          }
+        }
+      }
+    },
+    "Transport.missingHelper": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy of Hypergravity is missing a required component. Reinstall the app."
+          }
+        }
+      }
+    },
+    "Summary.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading {1}, {2}"
+          }
+        }
+      }
+    },
+    "CountWords.more.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Transport.relayRejectedKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay rejected this pairing key. Scan the pairing code on your Mac again."
+          }
+        }
+      }
+    },
+    "Summary.done.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} done"
+          }
+        }
+      }
+    },
+    "Tools.outsideReadNotice.2.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+          }
+        }
+      }
+    },
+    "Space.andMore.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Phrase.stepState": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}, {3}"
+          }
+        }
+      }
+    },
+    "Phrase.openSetting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Space.andMore.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Transport.serverError": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac couldn’t do that ({1})."
+          }
+        }
+      }
+    },
+    "Tools.outsideReadNotice.2.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+          }
+        }
+      }
+    },
+    "Summary.working.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} working"
+          }
+        }
+      }
+    },
+    "Phrase.forgetFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} {2}"
+          }
+        }
+      }
+    },
+    "Summary.changedPlaces.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed in {1} places"
+          }
+        }
+      }
+    },
+    "Phrase.allowPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Checks.moreFailed.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.ended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Phrase.workerName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Transport.notResponding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac isn’t responding."
+          }
+        }
+      }
+    },
+    "Transport.denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac didn’t allow that."
+          }
+        }
+      }
+    },
+    "Summary.waiting.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} waiting"
+          }
+        }
+      }
+    },
+    "Summary.details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show details"
+          }
+        }
+      }
+    },
+    "CountWords.more.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.shadowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "shadowed"
+          }
+        }
+      }
+    },
+    "Checks.moreFailed.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.global": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "global"
+          }
+        }
+      }
+    },
+    "Transport.offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline"
+          }
+        }
+      }
+    },
+    "Transport.replyTooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The reply from your Mac is too large for the relay."
+          }
+        }
+      }
+    },
+    "Summary.waiting.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} waiting"
+          }
+        }
+      }
+    },
+    "Summary.iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone"
+          }
+        }
+      }
+    },
+    "Summary.waitsFor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 waiting for {1}"
+          }
+        }
+      }
+    },
+    "Phrase.limitRemaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} {2}"
+          }
+        }
+      }
+    },
+    "Phrase.approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}: {2}"
+          }
+        }
+      }
+    },
+    "Summary.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "off"
+          }
+        }
+      }
+    },
+    "Summary.ready.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "Summary.noModels": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No models"
+          }
+        }
+      }
+    },
+    "Summary.changedPlaces.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed in {1} places"
+          }
+        }
+      }
+    },
+    "Summary.working.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} working"
+          }
+        }
+      }
+    },
+    "Summary.waiting.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} waiting"
+          }
+        }
+      }
+    },
+    "Phrase.webProvider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Phrase.payloadHash": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}: {2}"
+          }
+        }
+      }
+    },
+    "Summary.newFile": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New"
+          }
+        }
+      }
+    },
+    "Summary.working.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} working"
+          }
+        }
+      }
+    },
+    "Summary.stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not running"
+          }
+        }
+      }
+    },
+    "Summary.missingStudio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LM Studio not installed"
+          }
+        }
+      }
+    },
+    "Summary.ready.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "Summary.deleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted"
+          }
+        }
+      }
+    },
+    "Summary.onDisk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loaded, mostly moved to disk."
+          }
+        }
+      }
+    },
+    "Summary.waiting.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} waiting"
+          }
+        }
+      }
+    },
+    "Summary.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed"
+          }
+        }
+      }
+    },
+    "Phrase.includeRepository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Decisions.andMore.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.loadOnSend": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A model loads when you send a message."
+          }
+        }
+      }
+    },
+    "Summary.changedPlaces.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed in {1} places"
+          }
+        }
+      }
+    },
+    "Transport.invalidReply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac sent a reply this app doesn’t recognize. Update Hypergravity on both."
+          }
+        }
+      }
+    },
+    "Phrase.pairPermissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} {2}"
+          }
+        }
+      }
+    },
+    "Summary.done.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} done"
+          }
+        }
+      }
+    },
+    "Transport.connecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting"
+          }
+        }
+      }
+    },
+    "Summary.ready.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "Summary.starting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting"
+          }
+        }
+      }
+    },
+    "CountWords.more.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "and {1} more"
+          }
+        }
+      }
+    },
+    "Summary.needsYou.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} need you"
+          }
+        }
+      }
+    },
+    "Summary.notStarted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, not started"
+          }
+        }
+      }
+    },
+    "Tools.outsideReadNotice.2.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+          }
+        }
+      }
+    },
+    "Phrase.changeRights": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} {2}"
+          }
+        }
+      }
+    },
+    "Transport.reconnecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnecting ({1})"
+          }
+        }
+      }
+    },
+    "Phrase.resumeSource": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Summary.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking for models"
+          }
+        }
+      }
+    },
+    "Summary.loaded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loaded."
+          }
+        }
+      }
+    },
+    "Phrase.requestTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} {2}"
+          }
+        }
+      }
+    },
+    "Summary.notResponding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LM Studio on {1} isn’t responding."
+          }
+        }
+      }
+    },
+    "Transport.unpaired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device isn’t paired with a Mac yet."
+          }
+        }
+      }
+    },
+    "Transport.relayOffline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac isn’t connected to the relay."
+          }
+        }
+      }
+    },
+    "Summary.thisSession": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this session"
+          }
+        }
+      }
+    },
+    "Phrase.repositories": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Transport.untrustedServer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something else responded instead of your Mac."
           }
         }
       }

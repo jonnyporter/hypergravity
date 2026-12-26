@@ -396,7 +396,7 @@ struct RuleEditorView: View {
             ForEach(Array(model.draft.steps.enumerated()), id: \.element.id) { index, step in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text("\(step.id), \(step.kind.rawValue), \(step.effect.rawValue)")
+                        Text(Copy.Phrase.stepEffect("\(step.id)", "\(step.kind.rawValue)", "\(step.effect.rawValue)"))
                             .type(.monoSmall)
                             .foregroundStyle(HG.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)

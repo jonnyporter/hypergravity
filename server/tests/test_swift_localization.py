@@ -60,7 +60,9 @@ def unwrapped(source: str, copy: bool, *, view: bool = False) -> list[int]:
                 continue
             if re.search(r'(?:static (?:let|var) \w+.*|return |-> String\?? \{ |^\s*|[?:] )"[A-Za-z]', line):
                 errors.append(index)
-        elif any(visible(m[1]) for m in UI.finditer(line)):
+        elif any(visible(m[1]) for m in UI.finditer(line)) or re.search(
+            r'\b(?:Text|Button|Label|accessibilityLabel|help)\([^()"]*?(?<!\?)\?\s*"[A-Za-z]', line
+        ):
             errors.append(index)
     if not copy:
         for match in UI.finditer(source):
@@ -79,6 +81,7 @@ def unwrapped(source: str, copy: bool, *, view: bool = False) -> list[int]:
 def test_new_labels_must_go_through_copy() -> None:
     assert unwrapped('Button("Try again") {}\nText("明日")', False) == [1, 2]
     assert unwrapped('Button(\n    "New") {}', False) == [1]
+    assert unwrapped('Text(open ? "Hide" : "Show")', False) == [1]
     assert unwrapped('ChoiceRow(title: "New")', False, view=True) == [1]
     assert unwrapped('extension Copy {\n static var more: String { "More" }\n}', True) == [2]
     errors = []

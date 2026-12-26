@@ -1031,7 +1031,7 @@ struct ProjectMergeView: View {
                             openRequest(request)
                         } label: {
                             MacRowText(
-                                title: "\(Copy.PullRequest.tab(request.number)) \(request.title)",
+                                title: Copy.Phrase.requestTitle("\(Copy.PullRequest.tab(request.number))", "\(request.title)"),
                                 note: request.statusSummary,
                                 noteLines: 2
                             )

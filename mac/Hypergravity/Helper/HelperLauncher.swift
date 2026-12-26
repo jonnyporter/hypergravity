@@ -23,7 +23,7 @@ enum HelperLaunchError: LocalizedError {
     case missing
 
     var errorDescription: String? {
-        "This copy of Hypergravity is missing a required component. Reinstall the app."
+        Copy.Transport.missingHelper
     }
 }
 

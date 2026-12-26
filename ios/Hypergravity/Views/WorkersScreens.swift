@@ -1386,7 +1386,7 @@ struct GroupDetailView: View {
                     .foregroundStyle(HG.ink)
                     .lineLimit(2)
                     .truncationMode(.tail)
-                Text("\(agentName), \(Copy.Workers.stageLabel(part.stage))")
+                Text(Copy.Phrase.agentStage("\(agentName)", "\(Copy.Workers.stageLabel(part.stage))"))
                     .type(.label)
                     .foregroundStyle(HG.muted)
                 if !part.touches.isEmpty {

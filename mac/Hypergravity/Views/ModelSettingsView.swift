@@ -247,7 +247,7 @@ struct ModelSettingsView: View {
             Button(Copy.Models.openSetting) { openAccessSetting() }
                 .buttonStyle(.macQuiet(HG.accentText, .macRow))
                 .fixedSize()
-                .accessibilityLabel("\(Copy.Models.openSetting), \(row.name)")
+                .accessibilityLabel(Copy.Phrase.openSetting("\(Copy.Models.openSetting)", "\(row.name)"))
         }
         if row.canForget {
             Button(Copy.Models.forgetFolder) {
@@ -256,7 +256,7 @@ struct ModelSettingsView: View {
             .buttonStyle(.macQuiet(HG.accentText, .macRow))
             .disabled(isBusy)
             .fixedSize()
-            .accessibilityLabel("\(Copy.Models.forgetFolder) \(row.name)")
+            .accessibilityLabel(Copy.Phrase.forgetFolder("\(Copy.Models.forgetFolder)", "\(row.name)"))
         }
     }
 

@@ -831,7 +831,7 @@ private struct PhoneOfferRow: View {
                 .accessibilityHidden(true)
         }
         if let action = presentation.action {
-            let label = "\(action.title) \(presentation.displayName)"
+            let label = Copy.Phrase.modelAction("\(action.title)", "\(presentation.displayName)")
             if presentation.isFilled {
                 Button(action.title) { onAction(action) }
                     .buttonStyle(.pill(.filled, height: 44, fillsWidth: false))

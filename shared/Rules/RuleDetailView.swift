@@ -245,7 +245,7 @@ struct RuleDetailView: View {
                         monoScrollBlock(preview)
                     }
                     if let hash = step.payloadSHA256, !hash.isEmpty {
-                        Text("\(Copy.Rules.payloadHashLabel): \(hash)")
+                        Text(Copy.Phrase.payloadHash("\(Copy.Rules.payloadHashLabel)", "\(hash)"))
                             .type(.monoSmall)
                             .foregroundStyle(HG.dim)
                             .lineLimit(1)
@@ -455,7 +455,7 @@ struct RuleDetailView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
                                 StatusMark(kind: stepMark(step.state), size: 10)
-                                Text("\(step.stepID), \(step.kind.rawValue), \(step.state.rawValue)")
+                                Text(Copy.Phrase.stepState("\(step.stepID)", "\(step.kind.rawValue)", "\(step.state.rawValue)"))
                                     .type(.monoSmall)
                                     .foregroundStyle(HG.muted)
                             }

@@ -577,7 +577,7 @@ private struct MacOverview: View {
                         Button {
                             if isExpanded { expandedWorkerIDs.remove(agent.id) } else { expandedWorkerIDs.insert(agent.id) }
                         } label: {
-                            Text(isExpanded ? "Show less" : "Show details") // words: draft
+                            Text(isExpanded ? Copy.Summary.less : Copy.Summary.details) // words: draft
                         }
                         .buttonStyle(.macQuiet(HG.dim, .macNote, height: 20))
                         if isExpanded {
@@ -1033,7 +1033,7 @@ private struct ModelFoldersSheet: View {
             Button(Copy.Models.openSetting) { openAccessSetting() }
                 .buttonStyle(.macQuiet(HG.accentText, .macRow))
                 .fixedSize()
-                .accessibilityLabel("\(Copy.Models.openSetting), \(row.name)")
+                .accessibilityLabel(Copy.Phrase.openSetting("\(Copy.Models.openSetting)", "\(row.name)"))
         }
         if row.canForget {
             Button(Copy.Models.forgetFolder) {
@@ -1042,7 +1042,7 @@ private struct ModelFoldersSheet: View {
             .buttonStyle(.macQuiet(HG.accentText, .macRow))
             .disabled(isBusy)
             .fixedSize()
-            .accessibilityLabel("\(Copy.Models.forgetFolder) \(row.name)")
+            .accessibilityLabel(Copy.Phrase.forgetFolder("\(Copy.Models.forgetFolder)", "\(row.name)"))
         }
     }
 

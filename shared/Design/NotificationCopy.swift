@@ -74,3 +74,11 @@ enum NotificationCopy {
         max(0, count).formatted(.number.locale(AppLanguage.locale))
     }
 }
+
+extension NotificationCopy {
+    static var pushKeychain: String { tr("NotificationCopy.pushKeychain", "Couldn’t access the shared Keychain group.") }
+    static func pushSaveError(_ value: String) -> String { tr("NotificationCopy.pushSaveError", "Couldn’t save push keys on this device ({1}).", "\(value)") }
+    static var widgetCredentials: String { tr("NotificationCopy.widgetCredentials", "Couldn’t prepare widget connection details.") }
+    static var widgetKeychain: String { tr("NotificationCopy.widgetKeychain", "Couldn’t access the shared Keychain group.") }
+    static func widgetSaveError(_ value: String) -> String { tr("NotificationCopy.widgetSaveError", "Couldn’t save widget credentials on this device ({1}).", "\(value)") }
+}

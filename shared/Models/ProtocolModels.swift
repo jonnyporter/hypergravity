@@ -2445,6 +2445,7 @@ enum ClientEvent: Encodable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case locale
         case type
         case content
         case images
@@ -2510,6 +2511,7 @@ enum ClientEvent: Encodable, Sendable {
             try c.encode("stop_generation", forKey: .type)
         case .ping:
             try c.encode("ping", forKey: .type)
+            try c.encode(AppLanguage.current, forKey: .locale)
         }
     }
 }
@@ -2593,10 +2595,11 @@ enum ServerEvent: Decodable, Sendable {
     case downloadUpdated(ModelDownload)
     case browserCommand(BrowserCommand)
     case error(message: String, statusCode: Int? = nil)
-    case pong
+    case pong(supportsSetLocale: Bool)
     case unknown(String)
 
     private enum CodingKeys: String, CodingKey {
+        case supportsSetLocale = "supports_set_locale"
         case type
         case state
         case detail
@@ -2731,7 +2734,7 @@ enum ServerEvent: Decodable, Sendable {
             let message = try c.decodeIfPresent(String.self, forKey: .message) ?? "Failed with no details."
             self = .error(message: message, statusCode: try c.decodeIfPresent(Int.self, forKey: .statusCode))
         case "pong":
-            self = .pong
+            self = .pong(supportsSetLocale: (try? c.decode(Bool.self, forKey: .supportsSetLocale)) ?? false)
         default:
             self = .unknown(type)
         }

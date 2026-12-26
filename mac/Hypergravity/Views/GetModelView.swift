@@ -363,7 +363,7 @@ private struct OfferRow: View {
 
     @ViewBuilder
     private func actionButton(_ action: OfferAction) -> some View {
-        let label = "\(action.title) \(presentation.displayName)"
+        let label = Copy.Phrase.modelAction("\(action.title)", "\(presentation.displayName)")
         if presentation.isFilled {
             Button(action.title) { onAction(action) }
                 .buttonStyle(.macPill(isFilled: true))

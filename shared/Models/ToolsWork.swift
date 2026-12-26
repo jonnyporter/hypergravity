@@ -477,7 +477,7 @@ struct ToolServer: Codable, Equatable, Identifiable, Sendable {
             parts.append(trPlural("CountWords.tool", toolCount, "{1} tool", "{1} tools", CountWords.number(toolCount))) // words: draft
         }
         if scope == .global {
-            parts.append("global") // words: draft
+            parts.append(Copy.Summary.global) // words: draft
         } else if let first = projects.first {
             parts.append(PathWords.name(first))
         }
@@ -647,11 +647,11 @@ struct ToolSkill: Codable, Equatable, Identifiable, Sendable {
     var rowNote: String {
         var parts = [trPlural("CountWords.script", scriptCount, "{1} script", "{1} scripts", CountWords.number(scriptCount))] // words: draft
         if isHidden {
-            parts.append("hidden") // words: draft
+            parts.append(Copy.Summary.hidden) // words: draft
         } else if isShadowed {
-            parts.append("shadowed") // words: draft
+            parts.append(Copy.Summary.shadowed) // words: draft
         } else if !enabled {
-            parts.append("off") // words: draft
+            parts.append(Copy.Summary.off) // words: draft
         } else {
             for cue in cues {
                 parts.append(cue.rowPhrase)

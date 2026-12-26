@@ -201,7 +201,7 @@ struct ThisDeviceSection: View {
                     .padding(.top, 10)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(identity.rights.note) \(Copy.Places.changeRightsOnMac)")
+                    Text(Copy.Phrase.changeRights("\(identity.rights.note)", "\(Copy.Places.changeRightsOnMac)"))
                         .type(.label)
                         .foregroundStyle(HG.dim)
                         .fixedSize(horizontal: false, vertical: true)

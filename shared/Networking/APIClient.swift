@@ -47,34 +47,34 @@ enum APIError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return "This device isn’t paired with a Mac yet."
+            return Copy.Transport.unpaired
         case let .invalidURL(raw):
-            return "This address isn’t valid: \(raw)."
+            return Copy.Transport.invalidAddress("\(raw)")
         case .unauthorized:
-            return "Your Mac doesn’t accept this key anymore. Scan the code on your Mac to pair again."
+            return Copy.Transport.rejectedKey
         case let .forbidden(message):
-            return message.isEmpty ? "Your Mac didn’t allow that." : message
+            return message.isEmpty ? Copy.Transport.denied : message
         // The words inside some of these are for a developer, not for the screen.
         case .untrustedServer:
-            return "Something else responded instead of your Mac."
+            return Copy.Transport.untrustedServer
         case let .serverError(statusCode, message):
-            return message.isEmpty ? "Your Mac couldn’t do that (\(statusCode))." : message
+            return message.isEmpty ? Copy.Transport.serverError("\(statusCode)") : message
         case let .sourceFileMissing(message):
             return message
         case let .refused(message, _):
             return message.isEmpty ? Copy.Row.changedMeanwhile : message
         case .networkError:
-            return "Your Mac isn’t responding."
+            return Copy.Transport.notResponding
         case .relay(.macNotThere):
-            return "Your Mac isn’t connected to the relay."
+            return Copy.Transport.relayOffline
         case .relay(.tooManyDevices):
-            return "Too many devices are connected to the relay."
+            return Copy.Transport.relayFull
         case .relay(.keyRefused):
-            return "The relay rejected this pairing key. Scan the pairing code on your Mac again."
+            return Copy.Transport.relayRejectedKey
         case .relay(.replyTooLarge):
-            return "The reply from your Mac is too large for the relay."
+            return Copy.Transport.replyTooLarge
         case .decodingError:
-            return "Your Mac sent a reply this app doesn’t recognize. Update Hypergravity on both."
+            return Copy.Transport.invalidReply
         }
     }
 }
@@ -786,7 +786,7 @@ actor APIClient {
         on route: ActiveRoute,
         timeout: TimeInterval
     ) async throws -> RawByteRange {
-        var headers = ["Accept": "*/*", "Range": rangeHeader]
+        var headers = ["Accept": "*/*", "Range": rangeHeader, "Accept-Language": AppLanguage.current]
         if let channel = try channel(for: route) {
             do {
                 let answer = try await channel.start("GET", target, headers: headers, body: nil, timeout: timeout)
@@ -934,7 +934,7 @@ actor APIClient {
                 onProgress: onProgress,
                 errorFactory: { status, data in Self.statusError(status, data) }
             ) { rangeHeader, onHead, onChunk in
-                var headers = ["Accept": "*/*"]
+                var headers = ["Accept": "*/*", "Accept-Language": AppLanguage.current]
                 if let rangeHeader { headers["Range"] = rangeHeader }
                 do {
                     let answer = try await channel.start("GET", target, headers: headers, body: nil, timeout: timeout)
@@ -955,6 +955,7 @@ actor APIClient {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.setValue("*/*", forHTTPHeaderField: "Accept")
+        request.setValue(AppLanguage.current, forHTTPHeaderField: "Accept-Language")
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
 
         let delegate = FileDownloadDelegate(maxBytes: maxBytes, onProgress: onProgress)

@@ -872,7 +872,7 @@ final class WindowModel {
         if cancelledDownloadIDs.contains(dlID) || hasLoadedDownloads {
             let trimmedFallback = fallbackName?.trimmingCharacters(in: .whitespacesAndNewlines)
             let listedName = models.first(where: { $0.downloadID == dlID || $0.id == "download:\(dlID)" })?.displayName
-            let name = (trimmedFallback?.isEmpty == false ? trimmedFallback : nil) ?? listedName ?? "the model"
+            let name = (trimmedFallback?.isEmpty == false ? trimmedFallback : nil) ?? listedName ?? Copy.Summary.theModel
             return .clear(reason: Copy.FirstStart.notStartedDownloadFailed(name))
         }
         return .keep
