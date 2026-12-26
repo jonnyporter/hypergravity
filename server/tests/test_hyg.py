@@ -1515,6 +1515,11 @@ async def test_project_checkpoints_pagination_and_missing_fields(tmp_path: Path)
         keyboard = _FakeKeyboard() if with_key else None
         return HygDesk(_FakeProjectMac(answers), Screen(out=out, err=err), keyboard, args), out  # type: ignore[arg-type]
 
+    failed = {"is_looking": False, "is_complete": False, "pieces": []}
+    incomplete, output = make_desk({"/api/project": failed}, "--json")
+    assert await work.project(incomplete) == 1
+    assert json.loads(output.getvalue()) == failed
+
     sixteen = [{"id": f"cp-{i}", "title": f"Snap {i}"} for i in range(16)]
     desk_short, out_short = make_desk({"/api/project/checkpoints": {"checkpoints": sixteen}}, "checkpoints", str(folder))
     assert await work._checkpoints(desk_short) == 0
@@ -1596,3 +1601,25 @@ def test_project_argument_parsing(home: Home) -> None:
     assert helped.returncode == 0
     for text in ("--open [FOLDER]", "init", "checkpoints", "save [LABEL]", "restore ID [--file PATH] [--undo]"):
         assert text in helped.stdout
+
+
+@pytest.mark.skipif(ENGINE is None, reason="The engine is not built")
+def test_project_all_names_every_lost_line(home: Home) -> None:
+    repo = home.folder("Über main")
+    for i in range(6):
+        branch = f"topic-{i}"
+        copy = home.root / branch
+        git(repo, "worktree", "add", "-qb", branch, str(copy))
+        name = f"Größe {i}.txt"
+        (copy / name).write_text(f"keep {i}\nmissing {i}\n")
+        git(copy, "add", name)
+        git(copy, "commit", "-qm", f"Add size {i}")
+        git(repo, "merge", "--no-ff", "--no-commit", branch)
+        (repo / name).write_text(f"keep {i}\n")
+        git(repo, "commit", "-qam", f"Drop size {i}")
+    shown = home.hyg(repo, "project", "--all")
+    assert shown.returncode == 1, shown.stdout + shown.stderr
+    for i in range(6):
+        assert f"Größe {i}.txt" in shown.stdout, shown.stdout
+        assert f"missing {i}" in shown.stdout
+        assert f"Drop size {i}" in shown.stdout

@@ -413,11 +413,14 @@ class WorkProjects:
                 picture.headline = words.selected_repositories(len(picture.repos))
             return picture
         if not tip or not self._engine.is_there:
+            picture.is_complete = not tip
             picture.headline = words.NOTHING_COMMITTED_HERE if not tip else words.LOOKS_AT_NOTHING
             return picture
         picture.is_looking, picture.looked_at = seen.is_looking, seen.at
         if seen.answer is None:
-            picture.headline, picture.detail = words.LOOKS_AT_PROJECT, None if seen.is_looking else seen.problem
+            picture.is_complete = False
+            picture.headline = words.LOOKS_AT_PROJECT if seen.is_looking else words.LOOKS_AT_NOTHING
+            picture.detail = None if seen.is_looking else seen.problem
             picture.merge_queue = await self._keeper.lander.queue_picture(root, target=self._target_of(root))
             return picture
         answer = seen.answer
@@ -428,8 +431,12 @@ class WorkProjects:
         picture.merge_queue = await self._keeper.lander.queue_picture(root, target=picture.target)
         lost = sum(piece.stage == "lost" for piece in picture.pieces)
         open_ones = sum(piece.stage in ("lost", "committed", "working") and not piece.lies_around for piece in picture.pieces)
+        if any(piece.stage == "unclear" or not piece.is_complete for piece in picture.pieces):
+            picture.is_complete = False
         if open_ones or lost:
             picture.headline = words.on_their_way(max(open_ones, lost), lost, picture.target)
+        elif not picture.is_complete:
+            picture.headline = words.PIECE_IS_UNCLEAR
         else:
             picture.headline = words.everything_is_in(picture.target)
         picture.detail = words.arrived_this_week(answer["landed_this_week"], picture.target)
@@ -701,6 +708,7 @@ class WorkProjects:
                 )
                 seen.problem = None
             except EngineProblem as exc:
+                seen.answer = None
                 seen.problem = str(exc)
             seen.ended, seen.at = time.monotonic(), utc_now()
             seen.took = seen.ended - began

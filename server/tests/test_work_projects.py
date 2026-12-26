@@ -427,3 +427,19 @@ def test_only_the_mac_can_change_cleanup_hooks_and_accounts(
     ):
         answer = client.patch("/api/project", params={"path": str(repo)}, json=change)
         assert answer.status_code == 403, answer.text
+
+
+async def test_failed_rescan_cannot_claim_everything_arrived(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = await looked(office)
+    assert first.headline == words.everything_is_in("main")
+    projects = office.keeper.projects
+
+    async def failed(what: str, **given: Any) -> dict[str, Any]:
+        raise EngineProblem("scan failed")
+
+    monkeypatch.setattr(projects._engine, "ask", failed)
+    projects._seen[str(office.repo)].ended = 0
+    result = await projects.picture(str(office.repo))
+    assert not result.is_complete
+    assert result.headline == words.LOOKS_AT_NOTHING
+    assert result.detail == "scan failed"

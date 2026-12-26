@@ -940,9 +940,10 @@ async def project(desk: Desk) -> int:
             if (picture["looked_at"] or "") > began:
                 break
     lost = [piece for piece in picture["pieces"] if piece["stage"] == "lost"]
+    result = FAILED if lost or not picture.get("is_complete", True) else DONE
     if args.json:
         _json(desk, picture)
-        return FAILED if lost else DONE
+        return result
     screen.tell(f"{screen.bold(plain(picture['name']))}  {screen.dim(short_path(picture['path']))}")
     screen.tell(plain(picture["headline"]))
     if picture["detail"]:
@@ -951,7 +952,7 @@ async def project(desk: Desk) -> int:
     idle = [piece for piece in picture["pieces"] if piece["lies_around"]]
     landed = [piece for piece in picture["pieces"] if piece["stage"] == "landed" and not piece["lies_around"]]
     _pieces(desk, None, open_ones)
-    for piece in lost[:_FEW]:
+    for piece in (lost if args.all else lost[:_FEW]):
         await _lost_lines(desk, params, piece, with_title=len(lost) > 1)
     _pieces(desk, words.LIES_AROUND, idle)
     _pieces(desk, words.has_arrived(picture["target"] or "main"), landed, more=picture["more_landed"])
@@ -964,7 +965,7 @@ async def project(desk: Desk) -> int:
         screen.tell(f"\n{screen.bold(words.CHECKS_HERE)}")
         for line in _check_lines(desk, chosen):
             screen.tell(line)
-    return FAILED if lost else DONE
+    return result
 
 
 def _pieces(desk: Desk, heading: str | None, pieces: list[dict[str, Any]], more: int = 0) -> None:
@@ -994,13 +995,13 @@ async def _lost_lines(desk: Desk, params: dict[str, str], piece: dict[str, Any],
     found = await desk.mac.get("/api/project/piece", params={**params, "id": piece["id"]}, limit=100)
     if with_title:
         screen.tell(f"\n{screen.bold(one_line(piece['title'], 70))}")
-    for lost in found["lost"][: 100 if desk.args.all else _FEW]:
+    for lost in (found["lost"] if desk.args.all else found["lost"][:_FEW]):
         where = plain(lost["path"], strict=True) + (f":{lost['line']}" if lost["line"] else "")
         blame = lost["lost_in"]
         why = f"  {screen.dim(words.lost_in(blame['commit'][:8], one_line(blame['title'], 50)))}" if blame else ""
         screen.tell(f"  {where}{why}")
         mark, paint = ("+", screen.good) if lost["is_back"] else ("-", screen.bad)
-        for line in lost["lines"][: 100 if desk.args.all else _MOST_LINES]:
+        for line in (lost["lines"] if desk.args.all else lost["lines"][:_MOST_LINES]):
             screen.tell(f"    {paint(f'{mark} {plain(line, strict=True)}')}")
 
 
