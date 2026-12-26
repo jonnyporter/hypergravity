@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import secrets
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,18 @@ def _on_its_own(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
     monkeypatch.setenv("HYPERGRAVITY_TRASH", str(home / "Trash"))
     monkeypatch.setenv("HYPERGRAVITY_ENGINE", "none")
     monkeypatch.setenv("HYPERGRAVITY_KEEP_KEY", secrets.token_hex(32))
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _mlx_as_it_was() -> Iterator[None]:
+    """Some files test MLX on the processor. The next file finds it as if it was the first, or its tests for the graphics
+    chip would fail, or be left out without anybody noticing."""
+    mx = sys.modules.get("mlx.core")
+    before = mx.default_device() if mx else None
+    yield
+    if mx:
+        mx.set_default_device(before)
+        mx.clear_cache()
 
 
 @pytest.fixture(autouse=True)
