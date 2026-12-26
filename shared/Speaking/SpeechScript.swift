@@ -267,7 +267,7 @@ enum SpeechScript {
 
         if files.count == 1, let only = files.first {
             let name = spokenFileName(from: only.path)
-            let subject = name.isEmpty ? "One file changed" : "One file changed, \(name)"
+            let subject = name.isEmpty ? Copy.ReadAloud.oneFileChanged : Copy.ReadAloud.oneFileChangedOther("\(name)")
             switch (only.added > 0, only.removed > 0) {
             case (true, true):
                 return Copy.Screen.labelAddedAndRemoved("\(subject)", "\(spokenLines(only.added))", "\(spokenCount(only.removed))")
@@ -297,7 +297,7 @@ enum SpeechScript {
 
         var sentences: [String] = []
         if total == 0 {
-            sentences.append("Last night, nothing ran.")
+            sentences.append(Copy.ReadAloud.lastNightNothingRan)
             if let scrubbedStop {
                 sentences.append(stoppedSentence(scrubbedStop))
             }
@@ -308,10 +308,10 @@ enum SpeechScript {
         }
 
         var counts: [String] = []
-        if !report.ready.isEmpty { counts.append("\(spokenCount(report.ready.count)) ready") }
-        if !report.needsYou.isEmpty { counts.append("\(spokenCount(report.needsYou.count)) needs you") }
-        if !report.notDone.isEmpty { counts.append("\(spokenCount(report.notDone.count)) not done") }
-        sentences.append("Last night, \(joinNaturalList(counts)).")
+        if !report.ready.isEmpty { counts.append(Copy.ReadAloud.ready(report.ready.count, spokenCount(report.ready.count))) }
+        if !report.needsYou.isEmpty { counts.append(Copy.ReadAloud.needsYou(report.needsYou.count, spokenCount(report.needsYou.count))) }
+        if !report.notDone.isEmpty { counts.append(Copy.ReadAloud.notDone(report.notDone.count, spokenCount(report.notDone.count))) }
+        sentences.append(Copy.ReadAloud.lastNight("\(joinNaturalList(counts))"))
 
         if let scrubbedStop {
             sentences.append(stoppedSentence(scrubbedStop))
@@ -943,13 +943,13 @@ enum SpeechScript {
     static func spokenCost(_ cost: MorningReport.Cost) -> String? {
         var parts: [String] = []
         if let seconds = cost.durationSeconds, seconds > 0, let rounded = Int(exactly: seconds.rounded()) {
-            parts.append("Total time \(spokenDuration(rounded))")
+            parts.append(Copy.ReadAloud.totalTime("\(spokenDuration(rounded))"))
         }
         if let usd = cost.estimatedUSD, usd.isFinite, usd > 0 {
-            let formatted = String(format: "%.2f", usd)
-            parts.append("about $\(formatted)")
+            let formatted = AppLanguage.current == "en" ? String(format: "%.2f", usd) : usd.formatted(.number.grouping(.never).precision(.fractionLength(2)).locale(AppLanguage.locale))
+            parts.append(Copy.ReadAloud.about("\(formatted)"))
         } else if cost.localTasks > 0 {
-            parts.append("free")
+            parts.append(Copy.ReadAloud.labelFree)
         }
         guard !parts.isEmpty else { return nil }
         let line = parts.joined(separator: ", ")
@@ -961,14 +961,11 @@ enum SpeechScript {
         let totalMinutes = totalSeconds / 60
         let hours = totalMinutes / 60
         let minutes = totalMinutes % 60
-        switch (hours > 0, minutes > 0) {
-        case (true, true):
-            return "\(hours) \(hours == 1 ? "hour" : "hours") \(minutes) \(minutes == 1 ? "minute" : "minutes")"
-        case (true, false):
-            return "\(hours) \(hours == 1 ? "hour" : "hours")"
-        default:
-            return "\(minutes) \(minutes == 1 ? "minute" : "minutes")"
-        }
+        let h = Copy.ReadAloud.hours(hours)
+        let m = Copy.ReadAloud.minutes(minutes)
+        if hours == 0 { return m }
+        if minutes == 0 { return h }
+        return Copy.ReadAloud.duration(h, m)
     }
 
     // MARK: - Formatting helpers
@@ -1010,6 +1007,13 @@ enum SpeechScript {
     }
 
     private static func spokenCount(_ value: Int, capitalize: Bool = false) -> String {
+        if AppLanguage.current != "en" {
+            let formatter = NumberFormatter()
+            formatter.locale = AppLanguage.locale
+            formatter.numberStyle = .spellOut
+            let spoken = formatter.string(from: NSNumber(value: value)) ?? CountWords.number(value)
+            return capitalize ? String(spoken.prefix(1)).uppercased(with: AppLanguage.locale) + spoken.dropFirst() : spoken
+        }
         let words = [
             "zero", "one", "two", "three", "four", "five", "six",
             "seven", "eight", "nine", "ten", "eleven", "twelve",
@@ -1019,10 +1023,13 @@ enum SpeechScript {
     }
 
     private static func spokenLines(_ count: Int) -> String {
-        "\(spokenCount(count)) \(count == 1 ? "line" : "lines")"
+        Copy.ReadAloud.lines(count, spokenCount(count))
     }
 
     private static func joinNaturalList(_ items: [String]) -> String {
+        if AppLanguage.current != "en" {
+            return items.formatted(.list(type: .and).locale(AppLanguage.locale))
+        }
         switch items.count {
         case 0: return ""
         case 1: return items[0]

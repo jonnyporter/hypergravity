@@ -1264,15 +1264,15 @@ final class SessionSocket: ObservableObject {
             case 401:
                 return APIError.unauthorized
             case 403:
-                return APIError.forbidden("Your Mac denied access to this session.")
+                return APIError.forbidden(Copy.Socket.yourMacDeniedAccessToThis)
             case 404:
-                return APIError.serverError(statusCode: 404, message: "This session no longer exists on your Mac.")
+                return APIError.serverError(statusCode: 404, message: Copy.Socket.thisSessionNoLongerExistsOn)
             default:
                 break
             }
         }
         if task.closeCode == .policyViolation {
-            return APIError.forbidden("Your Mac closed the connection to this session. Try again, or pair again if it keeps happening.")
+            return APIError.forbidden(Copy.Socket.yourMacClosedTheConnectionTo)
         }
         return fallback
     }
@@ -1396,7 +1396,7 @@ final class SessionSocket: ObservableObject {
             lastError = Self.validationMessage(for: error)
             return false
         } catch {
-            lastError = "Your message isn’t sent yet. \(error.localizedDescription)"
+            lastError = Copy.Socket.yourMessageIsntSentYet("\(error.localizedDescription)")
             return false
         }
 
@@ -1406,7 +1406,7 @@ final class SessionSocket: ObservableObject {
 
         let generation = connectionGeneration
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Your Mac isn’t responding. Your message isn’t sent yet."
+            lastError = Copy.Socket.yourMacIsntRespondingYourMessage
             return false
         }
 
@@ -1418,7 +1418,7 @@ final class SessionSocket: ObservableObject {
             lastError = nil
             return true
         } catch {
-            lastError = "Your message isn’t sent yet. \(error.localizedDescription)"
+            lastError = Copy.Socket.yourMessageIsntSentYet("\(error.localizedDescription)")
             handleSocketFailure(error, generation: generation, task: webSocketTask)
             return false
         }
@@ -1455,7 +1455,7 @@ final class SessionSocket: ObservableObject {
             lastError = Self.validationMessage(for: error)
             return false
         } catch {
-            lastError = "Your message isn’t sent yet. \(error.localizedDescription)"
+            lastError = Copy.Socket.yourMessageIsntSentYet("\(error.localizedDescription)")
             return false
         }
 
@@ -1465,7 +1465,7 @@ final class SessionSocket: ObservableObject {
 
         let generation = connectionGeneration
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Your Mac isn’t responding. Your message isn’t sent yet."
+            lastError = Copy.Socket.yourMacIsntRespondingYourMessage
             return false
         }
 
@@ -1474,7 +1474,7 @@ final class SessionSocket: ObservableObject {
             lastError = nil
             return true
         } catch {
-            lastError = "Your message isn’t sent yet. \(error.localizedDescription)"
+            lastError = Copy.Socket.yourMessageIsntSentYet("\(error.localizedDescription)")
             handleSocketFailure(error, generation: generation, task: webSocketTask)
             return false
         }
@@ -1512,7 +1512,7 @@ final class SessionSocket: ObservableObject {
     func cancelSteer(steerID: String) async {
         guard !cancellingSteerIDs.contains(steerID) else { return }
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Your Mac isn’t responding. The message is still in line."
+            lastError = Copy.Socket.yourMacIsntRespondingTheMessage
             return
         }
         cancellingSteerIDs.insert(steerID)
@@ -1521,7 +1521,7 @@ final class SessionSocket: ObservableObject {
             lastError = nil
         } catch {
             cancellingSteerIDs.remove(steerID)
-            lastError = "The message is still in line. \(error.localizedDescription)"
+            lastError = Copy.Socket.theMessageIsStillInLine("\(error.localizedDescription)")
         }
     }
 
@@ -1533,7 +1533,7 @@ final class SessionSocket: ObservableObject {
 
         if hasActiveTransport, connectionState.isConnected {
             do {
-                modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: "Starting load")
+                modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: Copy.Socket.startingLoad)
                 try await sendEvent(.loadModel(modelID: modelID, contextLength: contextLength))
                 lastError = nil
                 return
@@ -1543,7 +1543,7 @@ final class SessionSocket: ObservableObject {
         }
 
         do {
-            modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: "Starting load")
+            modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: Copy.Socket.startingLoad)
             _ = try await apiClient.loadModel(modelID: modelID, contextLength: contextLength)
             modelLoadProgress = nil
             activeLoadModelID = nil
@@ -1551,7 +1551,7 @@ final class SessionSocket: ObservableObject {
         } catch {
             modelLoadProgress = nil
             activeLoadModelID = nil
-            lastError = "The model didn’t load. \(error.localizedDescription)"
+            lastError = Copy.Socket.theModelDidntLoad("\(error.localizedDescription)")
             onModelLoadFailed?(modelID)
         }
     }
@@ -1559,13 +1559,13 @@ final class SessionSocket: ObservableObject {
     func stopGeneration() async {
         onRunInterruptedOrFailed?()
         guard hasActiveTransport, connectionState.isConnected else {
-            lastError = "Not stopped. Your Mac isn’t responding."
+            lastError = Copy.Socket.notStoppedYourMacIsntResponding
             return
         }
         do {
             try await sendEvent(.stopGeneration)
         } catch {
-            lastError = "Not stopped. \(error.localizedDescription)"
+            lastError = Copy.Socket.notStopped("\(error.localizedDescription)")
         }
     }
 
@@ -1589,7 +1589,7 @@ final class SessionSocket: ObservableObject {
             await reloadHistory()
             return false
         } catch {
-            lastError = "Your decision didn’t reach your Mac. Try again."
+            lastError = Copy.Socket.yourDecisionDidntReachYourMac
             return false
         }
 
@@ -1628,7 +1628,7 @@ final class SessionSocket: ObservableObject {
             await reloadHistory()
             return false
         } catch {
-            lastError = "Your answer didn’t reach your Mac. Try again."
+            lastError = Copy.Socket.yourAnswerDidntReachYourMac
             return false
         }
 
@@ -1774,7 +1774,7 @@ final class SessionSocket: ObservableObject {
                     updatedMessages[idx].toolCalls[callIdx].output = existing + delta
                 } else {
                     let truncated = String(delta.prefix(remaining))
-                    updatedMessages[idx].toolCalls[callIdx].output = existing + truncated + "\n[Output shortened]"
+                    updatedMessages[idx].toolCalls[callIdx].output = existing + truncated + Copy.Socket.outputShortened
                 }
             }
         }
@@ -2238,7 +2238,7 @@ final class SessionSocket: ObservableObject {
             for callIdx in messages[msgIdx].toolCalls.indices {
                 if messages[msgIdx].toolCalls[callIdx].questionID == questionID {
                     messages[msgIdx].toolCalls[callIdx].status = .completed
-                    messages[msgIdx].toolCalls[callIdx].output = "User answered: \(answer)"
+                    messages[msgIdx].toolCalls[callIdx].output = Copy.Socket.userAnswered("\(answer)")
                 }
             }
         }

@@ -57,6 +57,23 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    func testSpokenTextAndFailuresFollowTheCurrentReader() {
+        let translations = [
+            "ReadAloud.oneFileChanged": "[One file]",
+            "Bridge.invalidRequest": "[Invalid]",
+            "GlanceCopy.invalidResponse": "[Reply]",
+            "ReadAloud.minutes.few": "[{1} minutes]",
+        ]
+        AppLanguage.$override.withValue(("pl", translations)) {
+            XCTAssertEqual(SpeechScript.changes([.init(path: "", added: 0, removed: 0)]), "[One file].")
+            XCTAssertEqual(SandboxRejection.invalidPayload.message, "[Invalid]")
+            XCTAssertEqual(GlanceCopy.invalidResponse, "[Reply]")
+            XCTAssertEqual(Copy.ReadAloud.minutes(2), "[2 minutes]")
+        }
+        XCTAssertEqual(SandboxRejection.invalidPayload.message, "Invalid request.")
+        XCTAssertEqual(Copy.DecisionError.questionAnswersMustGoToApi, "Question answers must go to /api/questions/{id}.")
+    }
+
     func testIntegerPlurals() {
         for (tag, forms) in [
             ("pl", ["many", "one", "few", "many", "many", "few"]),

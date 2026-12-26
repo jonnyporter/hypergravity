@@ -443,7 +443,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
 
     /// What someone should know before choosing it.
     static func note(_ name: String) -> String {
-        "Uses \(name) installed on your Mac with your account and plan."
+        Copy.Validation.usesInstalledOnYourMacWith("\(name)")
     }
 
     static func name(of id: String, in agents: [AgentInfo]) -> String {

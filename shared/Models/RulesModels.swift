@@ -817,7 +817,7 @@ struct RuleSummary: Codable, Equatable, Hashable, Identifiable, Sendable {
         case .diskLow:
             return Copy.Rules.diskLow
         case .failedThreeTimes:
-            return error.map { "\(Copy.Rules.failedThree) Last error: \($0)" } ?? Copy.Rules.failedThree
+            return error.map { Copy.Validation.lastError("\(Copy.Rules.failedThree)", "\($0)") } ?? Copy.Rules.failedThree
         case .ghSignedOut, .ghMissing:
             return error ?? lastRun?.summary
         case .pausedAll:

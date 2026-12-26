@@ -42,7 +42,7 @@ final class GitWork: ObservableObject {
         let commits = state?.lastCommit
         await run(.commit) {
             let answer = try await self.client.commit(sessionID: self.sessionID, message: words, push: push)
-            return answer.pushed == nil ? "Committed" : "Committed and pushed"
+            return answer.pushed == nil ? Copy.GitResult.committed : Copy.GitResult.committedAndPushed
         }
         let isCommitted = problem == nil || state?.lastCommit != commits
         if isCommitted { message = "" }
@@ -57,13 +57,13 @@ final class GitWork: ObservableObject {
     }
 
     func bringBack() async {
-        await run(.bringBack) { "Merged into \(try await self.client.bringBack(sessionID: self.sessionID))" }
+        await run(.bringBack) { Copy.GitResult.mergedInto("\(try await self.client.bringBack(sessionID: self.sessionID))") }
     }
 
     @discardableResult
     func makeBranch(_ name: String) async -> Bool {
         await run(.branch) {
-            "Switched to \(try await self.client.makeBranch(sessionID: self.sessionID, name: name))"
+            Copy.GitResult.switchedTo("\(try await self.client.makeBranch(sessionID: self.sessionID, name: name))")
         }
         return problem == nil
     }
@@ -102,7 +102,7 @@ final class GitWork: ObservableObject {
     /// "main, up to date" and the like: where a commit lands.
     static func place(_ state: GitState) -> String {
         guard let branch = state.branch else { return Copy.Screen.labelNoBranch }
-        return state.isOwnCopy ? "On \(branch), in a separate copy" : "On \(branch)"
+        return state.isOwnCopy ? Copy.GitResult.onInASeparateCopy("\(branch)") : Copy.GitResult.on("\(branch)")
     }
 }
 
@@ -184,25 +184,25 @@ struct RestoreWords: Equatable, Sendable {
     init(_ phase: RestoreWork.Phase) {
         switch phase {
         // Nothing is asked before it is known whether there is something to ask.
-        case .looking: (title, note, close) = (Copy.Restore.name, Copy.Restore.looking, "Cancel")
+        case .looking: (title, note, close) = (Copy.Restore.name, Copy.Restore.looking, Copy.Screen.labelCancel)
         case let .ready(restore) where restore.files.isEmpty:
-            (title, note, close) = (Copy.Restore.nothing, Copy.Restore.nothingNote, "Done")
-        case .ready: (title, note, close) = (Copy.Restore.question, Copy.Restore.before, "Cancel")
+            (title, note, close) = (Copy.Restore.nothing, Copy.Restore.nothingNote, Copy.Screen.labelDone)
+        case .ready: (title, note, close) = (Copy.Restore.question, Copy.Restore.before, Copy.Screen.labelCancel)
         case .working: (title, note) = (Copy.Restore.working, Copy.Restore.workingNote)
         case let .done(restore):
             if let problem = restore.problem {
                 (title, note, close) = (Copy.Restore.partial, problem, "Close")
             } else {
-                (title, note, close) = (Copy.Restore.done, Copy.Restore.doneNote, "Done")
+                (title, note, close) = (Copy.Restore.done, Copy.Restore.doneNote, Copy.Screen.labelDone)
             }
-        case .undone: (title, note, close) = (Copy.Restore.undone, Copy.Restore.undoneNote, "Done")
+        case .undone: (title, note, close) = (Copy.Restore.undone, Copy.Restore.undoneNote, Copy.Screen.labelDone)
         case let .failed(attempt, problem):
             switch attempt {
             case .looking: title = Copy.Restore.couldNotLook
             case .goingBack: title = Copy.Restore.couldNotRestore
             case .undoing: title = Copy.Restore.couldNotUndo
             }
-            (note, close) = (problem, "Close")
+            (note, close) = (problem, Copy.Screen.labelClose)
         }
     }
 }

@@ -536,7 +536,7 @@ enum StepWords {
         guard tool.name == "run_command" else { return output }
         output = output.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .filter { $0 != "exit_code: 0" && $0 != "stdout:" && $0 != "stderr:" }
-            .map { $0.hasPrefix("exit_code: ") ? "Exited with code \($0.dropFirst(11))" : String($0) }
+            .map { $0.hasPrefix("exit_code: ") ? Copy.GitResult.exitedWithCode("\($0.dropFirst(11))") : String($0) }
             .joined(separator: "\n")
             .trimmingCharacters(in: .newlines)
         return output.isEmpty ? nil : output

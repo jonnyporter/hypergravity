@@ -1194,12 +1194,12 @@ actor APIClient {
             case .unsupported:
                 throw APIError.serverError(
                     statusCode: 501,
-                    message: "Update Hypergravity on your Mac to start a clean hand-over. Files are unchanged."
+                    message: Copy.Socket.updateHypergravityOnYourMacTo
                 )
             case .unavailable:
                 throw APIError.serverError(
                     statusCode: 503,
-                    message: agent.map(Copy.Workers.handOverFailed) ?? "Your Mac isn’t responding. Files are unchanged."
+                    message: agent.map(Copy.Workers.handOverFailed) ?? Copy.Socket.yourMacIsntRespondingFilesAre
                 )
             case .supported:
                 break
@@ -1208,7 +1208,7 @@ actor APIClient {
         if !isClean && agent != nil && support == .unavailable {
             throw APIError.serverError(
                 statusCode: 503,
-                message: agent.map(Copy.Workers.handOverFailed) ?? "Your Mac isn’t responding. Files are unchanged."
+                message: agent.map(Copy.Workers.handOverFailed) ?? Copy.Socket.yourMacIsntRespondingFilesAre
             )
         }
         let actionName = step == .cleanSwitch ? Work.Action.switch.rawValue : step.rawValue

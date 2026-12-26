@@ -6957,7 +6957,7 @@ struct AgentRowSummary: Equatable, Sendable {
         case .checking: return "Checking \(agent.displayName)"
         case .missing: return "\(agent.displayName) isn’t installed on your Mac."
         case .signedOut: return "\(agent.displayName) isn’t signed in on your Mac."
-        case .tooOld: return "\(agent.displayName) is too old for Hypergravity. Update it on your Mac."
+        case .tooOld: return Copy.Validation.isTooOldForHypergravityUpdate("\(agent.displayName)")
         case .problem: return "\(agent.displayName) isn’t responding."
         }
     }
@@ -7128,8 +7128,8 @@ struct ToolServerEdit: Equatable, Sendable {
 
         var message: String {
             switch self {
-            case .invalidURL: return "Enter a remote https:// server address." // words: draft
-            case .missingProject: return "Enter a project path." // words: draft
+            case .invalidURL: return Copy.Validation.enterARemoteHttpsServerAddress // words: draft
+            case .missingProject: return Copy.Validation.enterAProjectPath // words: draft
             }
         }
     }
@@ -8259,7 +8259,7 @@ enum HandOverTranscriptLine {
         let line = Copy.Asked.handOver(to: targetName, step: handover.step, keptAttempts: handover.keptAttempts)
         guard handover.auto else { return line }
         let source = handover.fromAgent.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !source.isEmpty else { return "Limit reached. \(line)" } // words: draft
+        guard !source.isEmpty else { return Copy.Validation.limitReached("\(line)") } // words: draft
         let name = source == Worker.local ? Copy.Agents.pickerLocal(on: device) : AgentInfo.name(of: source, in: agents)
         return "\(name) limit reached. \(line)" // words: draft
     }
@@ -11251,5 +11251,174 @@ extension Copy {
         static var hidden: String { tr("Summary.hidden", "hidden") }
         static var shadowed: String { tr("Summary.shadowed", "shadowed") }
         static var off: String { tr("Summary.off", "off") }
+    }
+}
+
+extension Copy {
+    enum CommandReason {
+        static var closeTheOpenPromptFirst: String { tr("CommandReason.closeTheOpenPromptFirst", "Close the open prompt first.") }
+        static var closeTheOpenSearchPanelFirst: String { tr("CommandReason.closeTheOpenSearchPanelFirst", "Close the open search panel first.") }
+        static var openASessionFirst: String { tr("CommandReason.openASessionFirst", "Open a session first.") }
+        static var filesArentAvailableYet: String { tr("CommandReason.filesArentAvailableYet", "Files aren’t available yet.") }
+        static var openAFileFirst: String { tr("CommandReason.openAFileFirst", "Open a file first.") }
+        static var fileCantBeEditedRightNow: String { tr("CommandReason.fileCantBeEditedRightNow", "File can’t be edited right now.") }
+        static var noProjectOpen: String { tr("CommandReason.noProjectOpen", "No project open.") }
+        static var updateHypergravityOnYourMac: String { tr("CommandReason.updateHypergravityOnYourMac", "Update Hypergravity on your Mac.") }
+        static var notConnectedYet: String { tr("CommandReason.notConnectedYet", "Not connected yet.") }
+        static var openAWindowFirst: String { tr("CommandReason.openAWindowFirst", "Open a window first.") }
+        static var waitForTheCurrentDecisionTo: String { tr("CommandReason.waitForTheCurrentDecisionTo", "Wait for the current decision to finish.") }
+        static var decisionsArentReadyYet: String { tr("CommandReason.decisionsArentReadyYet", "Decisions aren’t ready yet.") }
+        static var removeTheAttachedAudioClipFirst: String { tr("CommandReason.removeTheAttachedAudioClipFirst", "Remove the attached audio clip first.") }
+        static var waitForTheCurrentActionTo: String { tr("CommandReason.waitForTheCurrentActionTo", "Wait for the current action to finish.") }
+        static var noSessionsWaitingForYou: String { tr("CommandReason.noSessionsWaitingForYou", "No sessions waiting for you.") }
+        static var noOtherSessionToOpen: String { tr("CommandReason.noOtherSessionToOpen", "No other session to open.") }
+        static var notAvailableInASingleSession: String { tr("CommandReason.notAvailableInASingleSession", "Not available in a single-session window.") }
+        static var alreadyInASeparateWindow: String { tr("CommandReason.alreadyInASeparateWindow", "Already in a separate window.") }
+        static var unarchiveThisSessionFirst: String { tr("CommandReason.unarchiveThisSessionFirst", "Unarchive this session first.") }
+        static var waitUntilThisSessionStops: String { tr("CommandReason.waitUntilThisSessionStops", "Wait until this session stops.") }
+        static var noChecksForThisSession: String { tr("CommandReason.noChecksForThisSession", "No checks for this session.") }
+        static var noChangesToCopy: String { tr("CommandReason.noChangesToCopy", "No changes to copy.") }
+        static var noNightShiftRunning: String { tr("CommandReason.noNightShiftRunning", "No night shift running.") }
+        static var nothingIsRunning: String { tr("CommandReason.nothingIsRunning", "Nothing is running.") }
+        static var nothingIsWaitingForApproval: String { tr("CommandReason.nothingIsWaitingForApproval", "Nothing is waiting for approval.") }
+        static var writeAMessageFirst: String { tr("CommandReason.writeAMessageFirst", "Write a message first.") }
+    }
+}
+
+extension Copy {
+    enum Validation {
+        static var openGuestLinkInYourBrowser: String { tr("Validation.openGuestLinkInYourBrowser", "Open guest link in your browser?") }
+        static var hypergravityIsWorking: String { tr("Validation.hypergravityIsWorking", "Hypergravity is working") }
+        static var couldntUpdateLoginItemsAddHypergravity: String { tr("Validation.couldntUpdateLoginItemsAddHypergravity", "Couldn’t update Login Items. Add Hypergravity in System Settings under Login Items.") }
+        static var couldntUpdateLoginItemsRemoveHypergravity: String { tr("Validation.couldntUpdateLoginItemsRemoveHypergravity", "Couldn’t update Login Items. Remove Hypergravity in System Settings under Login Items.") }
+        static func isTooOldForHypergravityUpdate(_ value: String) -> String { tr("Validation.isTooOldForHypergravityUpdate", "{1} is too old for Hypergravity. Update it on your Mac.", value) }
+        static var enterARemoteHttpsServerAddress: String { tr("Validation.enterARemoteHttpsServerAddress", "Enter a remote https:// server address.") }
+        static var enterAProjectPath: String { tr("Validation.enterAProjectPath", "Enter a project path.") }
+        static func limitReached(_ value: String) -> String { tr("Validation.limitReached", "Limit reached. {1}", value) }
+        static func usesInstalledOnYourMacWith(_ value: String) -> String { tr("Validation.usesInstalledOnYourMacWith", "Uses {1} installed on your Mac with your account and plan.", value) }
+        static func lastError(_ value: String, _ second: String) -> String { tr("Validation.lastError", "{1} Last error: {2}", value, second) }
+        static var enterAKeyToSave: String { tr("Validation.enterAKeyToSave", "Enter a key to save.") }
+        static var commandIsEmpty: String { tr("Validation.commandIsEmpty", "Command is empty.") }
+        static var deviceRightsMustBeLookAnswer: String { tr("Validation.deviceRightsMustBeLookAnswer", "Device rights must be look, answer, or all.") }
+        static var pairingKindMustBePhoneOr: String { tr("Validation.pairingKindMustBePhoneOr", "Pairing kind must be phone or mac.") }
+        static var pairingRightsMustBeLookAnswer: String { tr("Validation.pairingRightsMustBeLookAnswer", "Pairing rights must be look, answer, or all.") }
+        static var installingTheRemoteHelperRequiresConfirmation: String { tr("Validation.installingTheRemoteHelperRequiresConfirmation", "Installing the remote helper requires confirmation.") }
+        static var movingASessionRequiresConfirmation: String { tr("Validation.movingASessionRequiresConfirmation", "Moving a session requires confirmation.") }
+    }
+}
+
+extension Copy {
+    enum Bridge {
+        static var previewExceedsTheKbLimit: String { tr("Bridge.previewExceedsTheKbLimit", "Preview exceeds the 256 KB limit.") }
+        static var bridgeIsDisabledForThisPreview: String { tr("Bridge.bridgeIsDisabledForThisPreview", "Bridge is disabled for this preview.") }
+        static var invalidRequest: String { tr("Bridge.invalidRequest", "Invalid request.") }
+        static var unsupportedMethod: String { tr("Bridge.unsupportedMethod", "Unsupported method.") }
+        static var thisActionRequiresAClickInside: String { tr("Bridge.thisActionRequiresAClickInside", "This action requires a click inside the preview.") }
+        static var waitAMomentBeforeTryingAgain: String { tr("Bridge.waitAMomentBeforeTryingAgain", "Wait a moment before trying again.") }
+        static var tooManyToolRequestsWaitA: String { tr("Bridge.tooManyToolRequestsWaitA", "Too many tool requests. Wait a moment before trying again.") }
+        static var onlyHttpsLinksCanBeOpened: String { tr("Bridge.onlyHttpsLinksCanBeOpened", "Only https links can be opened.") }
+        static var messageTextIsEmpty: String { tr("Bridge.messageTextIsEmpty", "Message text is empty.") }
+        static var toolServerDoesNotMatchThis: String { tr("Bridge.toolServerDoesNotMatchThis", "Tool server does not match this app.") }
+        static var toolIsNotAllowedForThis: String { tr("Bridge.toolIsNotAllowedForThis", "Tool is not allowed for this app.") }
+        static func toolCallsAreBlockedInMode(_ value: String) -> String { tr("Bridge.toolCallsAreBlockedInMode", "Tool calls are blocked in {1} mode.", value) }
+        static var toolCallsArentAvailableHere: String { tr("Bridge.toolCallsArentAvailableHere", "Tool calls aren’t available here.") }
+    }
+}
+
+extension Copy {
+    enum GitResult {
+        static var committed: String { tr("GitResult.committed", "Committed") }
+        static var committedAndPushed: String { tr("GitResult.committedAndPushed", "Committed and pushed") }
+        static func mergedInto(_ value: String) -> String { tr("GitResult.mergedInto", "Merged into {1}", value) }
+        static func switchedTo(_ value: String) -> String { tr("GitResult.switchedTo", "Switched to {1}", value) }
+        static func onInASeparateCopy(_ value: String) -> String { tr("GitResult.onInASeparateCopy", "On {1}, in a separate copy", value) }
+        static func on(_ value: String) -> String { tr("GitResult.on", "On {1}", value) }
+        static func exitedWithCode(_ value: String) -> String { tr("GitResult.exitedWithCode", "Exited with code {1}", value) }
+    }
+}
+
+extension Copy {
+    enum Socket {
+        static var newSession: String { tr("Socket.newSession", "New session") }
+        static var failedWithNoDetails: String { tr("Socket.failedWithNoDetails", "Failed with no details.") }
+        static var updateHypergravityOnYourMacTo: String { tr("Socket.updateHypergravityOnYourMacTo", "Update Hypergravity on your Mac to start a clean hand-over. Files are unchanged.") }
+        static var yourMacIsntRespondingFilesAre: String { tr("Socket.yourMacIsntRespondingFilesAre", "Your Mac isn’t responding. Files are unchanged.") }
+        static var yourMacDeniedAccessToThis: String { tr("Socket.yourMacDeniedAccessToThis", "Your Mac denied access to this session.") }
+        static var thisSessionNoLongerExistsOn: String { tr("Socket.thisSessionNoLongerExistsOn", "This session no longer exists on your Mac.") }
+        static var yourMacClosedTheConnectionTo: String { tr("Socket.yourMacClosedTheConnectionTo", "Your Mac closed the connection to this session. Try again, or pair again if it keeps happening.") }
+        static func yourMessageIsntSentYet(_ value: String) -> String { tr("Socket.yourMessageIsntSentYet", "Your message isn’t sent yet. {1}", value) }
+        static var yourMacIsntRespondingYourMessage: String { tr("Socket.yourMacIsntRespondingYourMessage", "Your Mac isn’t responding. Your message isn’t sent yet.") }
+        static var yourMacIsntRespondingTheMessage: String { tr("Socket.yourMacIsntRespondingTheMessage", "Your Mac isn’t responding. The message is still in line.") }
+        static func theMessageIsStillInLine(_ value: String) -> String { tr("Socket.theMessageIsStillInLine", "The message is still in line. {1}", value) }
+        static var startingLoad: String { tr("Socket.startingLoad", "Starting load") }
+        static func theModelDidntLoad(_ value: String) -> String { tr("Socket.theModelDidntLoad", "The model didn’t load. {1}", value) }
+        static var notStoppedYourMacIsntResponding: String { tr("Socket.notStoppedYourMacIsntResponding", "Not stopped. Your Mac isn’t responding.") }
+        static func notStopped(_ value: String) -> String { tr("Socket.notStopped", "Not stopped. {1}", value) }
+        static var yourDecisionDidntReachYourMac: String { tr("Socket.yourDecisionDidntReachYourMac", "Your decision didn’t reach your Mac. Try again.") }
+        static var yourAnswerDidntReachYourMac: String { tr("Socket.yourAnswerDidntReachYourMac", "Your answer didn’t reach your Mac. Try again.") }
+        static var outputShortened: String { tr("Socket.outputShortened", "\n[Output shortened]") }
+        static func userAnswered(_ value: String) -> String { tr("Socket.userAnswered", "User answered: {1}", value) }
+    }
+}
+
+extension Copy {
+    enum DecisionError {
+        static var missingAction: String { tr("DecisionError.missingAction", "Missing action.") }
+        static var missingSessionId: String { tr("DecisionError.missingSessionId", "Missing session ID.") }
+        static var questionAnswersMustGoToApi: String { tr("DecisionError.questionAnswersMustGoToApi", "Question answers must go to /api/questions/{1}.", "{id}") }
+        static var actionIsNotOfferedForThis: String { tr("DecisionError.actionIsNotOfferedForThis", "Action is not offered for this item.") }
+        static var unsupportedApprovalAction: String { tr("DecisionError.unsupportedApprovalAction", "Unsupported approval action.") }
+        static var ruleHoldsCannotBeAnsweredAs: String { tr("DecisionError.ruleHoldsCannotBeAnsweredAs", "Rule holds cannot be answered as questions.") }
+        static var missingQuestionId: String { tr("DecisionError.missingQuestionId", "Missing question ID.") }
+        static var answerCannotBeEmpty: String { tr("DecisionError.answerCannotBeEmpty", "Answer cannot be empty.") }
+        static var customAnswersAreDisabledForThis: String { tr("DecisionError.customAnswersAreDisabledForThis", "Custom answers are disabled for this question.") }
+        static var ruleHoldsUsePutAsideInstead: String { tr("DecisionError.ruleHoldsUsePutAsideInstead", "Rule holds use put aside instead of later.") }
+        static var laterTimeMustBeInThe: String { tr("DecisionError.laterTimeMustBeInThe", "Later time must be in the future.") }
+        static var missingRuleId: String { tr("DecisionError.missingRuleId", "Missing rule ID.") }
+        static var ruleStepsCannotBeAlwaysAllowed: String { tr("DecisionError.ruleStepsCannotBeAlwaysAllowed", "Rule steps cannot be always allowed.") }
+        static var missingRuleStepTargetOrPayload: String { tr("DecisionError.missingRuleStepTargetOrPayload", "Missing rule step target or payload hash.") }
+        static var unsupportedRuleStepAction: String { tr("DecisionError.unsupportedRuleStepAction", "Unsupported rule step action.") }
+    }
+}
+
+extension Copy {
+    enum ReadAloud {
+        static func duration(_ h: String, _ m: String) -> String { tr("ReadAloud.duration", "{1} {2}", h, m) }
+        static func hours(_ count: Int) -> String {
+            trPlural("ReadAloud.hours", count, "{1} hour", "{1} hours", String(count))
+        }
+        static func minutes(_ count: Int) -> String {
+            trPlural("ReadAloud.minutes", count, "{1} minute", "{1} minutes", String(count))
+        }
+        static func lines(_ count: Int, _ spoken: String) -> String {
+            trPlural("ReadAloud.lines", count, "{1} line", "{1} lines", spoken)
+        }
+        static func ready(_ count: Int, _ spoken: String) -> String {
+            trPlural("ReadAloud.ready", count, "{1} ready", "{1} ready", spoken)
+        }
+        static func needsYou(_ count: Int, _ spoken: String) -> String {
+            trPlural("ReadAloud.needsYou", count, "{1} needs you", "{1} needs you", spoken)
+        }
+        static func notDone(_ count: Int, _ spoken: String) -> String {
+            trPlural("ReadAloud.notDone", count, "{1} not done", "{1} not done", spoken)
+        }
+        static var oneFileChanged: String { tr("ReadAloud.oneFileChanged", "One file changed") }
+        static func oneFileChangedOther(_ value: String) -> String { tr("ReadAloud.oneFileChangedOther", "One file changed, {1}", value) }
+        static var lastNightNothingRan: String { tr("ReadAloud.lastNightNothingRan", "Last night, nothing ran.") }
+        static func lastNight(_ value: String) -> String { tr("ReadAloud.lastNight", "Last night, {1}.", value) }
+        static func totalTime(_ value: String) -> String { tr("ReadAloud.totalTime", "Total time {1}", value) }
+        static func about(_ value: String) -> String { tr("ReadAloud.about", "about ${1}", value) }
+        static var labelFree: String { tr("ReadAloud.labelFree", "free") }
+        static func mergeIntoMain(_ value: String) -> String { tr("ReadAloud.mergeIntoMain", "Merge {1} into main", value) }
+        static func mergeAllPartsOfIntoMain(_ value: String) -> String { tr("ReadAloud.mergeAllPartsOfIntoMain", "Merge all parts of {1} into main", value) }
+        static var thisCommand: String { tr("ReadAloud.thisCommand", "this command") }
+        static var thisProject: String { tr("ReadAloud.thisProject", "this project") }
+        static func alwaysAllowIn(_ value: String, _ second: String) -> String { tr("ReadAloud.alwaysAllowIn", "Always allow {1} in {2}", value, second) }
+        static func removeTheCopyFor(_ value: String) -> String { tr("ReadAloud.removeTheCopyFor", "Remove the copy for {1}", value) }
+        static func removeTheOtherCopyFor(_ value: String) -> String { tr("ReadAloud.removeTheOtherCopyFor", "Remove the other copy for {1}", value) }
+        static func keepFromThisRace(_ value: String) -> String { tr("ReadAloud.keepFromThisRace", "Keep {1} from this race", value) }
+        static func restoreFilesFor(_ value: String) -> String { tr("ReadAloud.restoreFilesFor", "Restore files for {1}", value) }
+        static func push(_ value: String) -> String { tr("ReadAloud.push", "Push {1}", value) }
+        static func labelFor(_ value: String, _ second: String) -> String { tr("ReadAloud.labelFor", "{1} for {2}", value, second) }
     }
 }

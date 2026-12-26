@@ -1432,6 +1432,380 @@
           }
         }
       }
+    },
+    "GlanceCopy.missingGlanceFields": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing glance fields."
+          }
+        }
+      }
+    },
+    "GlanceCopy.chooseAProject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a project"
+          }
+        }
+      }
+    },
+    "GlanceCopy.whichProjectFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which project folder?"
+          }
+        }
+      }
+    },
+    "GlanceCopy.whatShouldTheAgentDo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What should the agent do?"
+          }
+        }
+      }
+    },
+    "GlanceCopy.chooseAProjectFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a project first."
+          }
+        }
+      }
+    },
+    "GlanceCopy.enterAPromptFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a prompt first."
+          }
+        }
+      }
+    },
+    "GlanceCopy.startIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start in {1} ({2})? {3}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}: {2}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        }
+      }
+    },
+    "GlanceCopy.deny": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deny"
+          }
+        }
+      }
+    },
+    "GlanceCopy.labelIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} {2} in {3}?"
+          }
+        }
+      }
+    },
+    "GlanceCopy.deniedIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denied in {1}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.answered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answered {1}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.labelInOther": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} `{2}` in {3}?"
+          }
+        }
+      }
+    },
+    "GlanceCopy.deniedInOther": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denied `{1}` in {2}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.invalidLoopbackAddress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid loopback address."
+          }
+        }
+      }
+    },
+    "GlanceCopy.invalidResponse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid response."
+          }
+        }
+      }
+    },
+    "GlanceCopy.unexpectedRedirect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unexpected redirect."
+          }
+        }
+      }
+    },
+    "GlanceCopy.routeIsNotConfigured": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Route is not configured."
+          }
+        }
+      }
+    },
+    "GlanceCopy.timedOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timed out."
+          }
+        }
+      }
+    },
+    "GlanceCopy.endedEarly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ended early."
+          }
+        }
+      }
+    },
+    "GlanceCopy.invalidFrame": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid frame."
+          }
+        }
+      }
+    },
+    "GlanceCopy.unexpectedControlFrame": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unexpected control frame."
+          }
+        }
+      }
+    },
+    "GlanceCopy.invalidResponseHeader": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid response header."
+          }
+        }
+      }
+    },
+    "GlanceCopy.missingResponseHeader": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing response header."
+          }
+        }
+      }
+    },
+    "GlanceCopy.unexpectedFrameKind": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unexpected frame kind."
+          }
+        }
+      }
+    },
+    "GlanceCopy.connectionClosed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection closed."
+          }
+        }
+      }
+    },
+    "GlanceCopy.tooManyDevicesAreConnectedTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many devices are connected to the relay."
+          }
+        }
+      }
+    },
+    "GlanceCopy.yourMacIsntConnectedToThe": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac isn’t connected to the relay."
+          }
+        }
+      }
+    },
+    "GlanceCopy.fixRouterClash": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix router clash"
+          }
+        }
+      }
+    },
+    "GlanceCopy.waitingToRunNpmTest": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to run `npm test`"
+          }
+        }
+      }
+    },
+    "GlanceCopy.routeMigration": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Route migration"
+          }
+        }
+      }
+    },
+    "GlanceCopy.sampleProgress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "12 of 18"
+          }
+        }
+      }
+    },
+    "GlanceCopy.remainingInApi": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 remaining in api/"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

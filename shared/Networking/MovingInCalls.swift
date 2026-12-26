@@ -230,7 +230,7 @@ extension MovingInHelper where Self: ToolsSender {
         }
         guard let trimmedToken = request.token?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmedToken.isEmpty else {
-            throw APIError.serverError(statusCode: 400, message: "Enter a key to save.")
+            throw APIError.serverError(statusCode: 400, message: Copy.Validation.enterAKeyToSave)
         }
         let cleanRequest = TrackerTokenRequest.save(trimmedToken, account: request.account, url: request.url)
         return try await send(

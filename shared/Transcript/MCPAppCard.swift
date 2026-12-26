@@ -77,7 +77,7 @@ struct MCPAppHost {
     var currentDraft: () -> String = { "" }
     var setDraft: (String) -> Void = { _ in }
     var callTool: (SandboxToolRequest, String) async -> Result<[String: Any], SandboxToolFailure> = { _, _ in
-        .failure(.unavailable("Tool calls aren’t available here.")) // words: draft
+        .failure(.unavailable(Copy.Bridge.toolCallsArentAvailableHere)) // words: draft
     }
     var loadDescriptor: ((_ serverID: String, _ uri: String) async throws -> MCPAppDescriptor)? = nil
 }
@@ -774,7 +774,7 @@ struct MCPAppCard: View {
         let activeChannel = channel
         guard let host, let resourceURI else {
             if let reqID = request.requestID {
-                activeChannel?.sendError(id: reqID, code: -32001, message: "Tool calls aren’t available here.") // words: draft
+                activeChannel?.sendError(id: reqID, code: -32001, message: Copy.Bridge.toolCallsArentAvailableHere) // words: draft
             }
             return
         }

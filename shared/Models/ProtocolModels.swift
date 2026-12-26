@@ -1550,7 +1550,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "New session"
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? Copy.Socket.newSession
         workspacePath = try c.decodeIfPresent(String.self, forKey: .workspacePath) ?? ""
         agentID = try c.decodeIfPresent(String.self, forKey: .agentID) ?? Worker.local
         copyOf = try c.decodeIfPresent(String.self, forKey: .copyOf)
@@ -2731,7 +2731,7 @@ enum ServerEvent: Decodable, Sendable {
         case "browser_command":
             self = .browserCommand(try BrowserCommand(from: decoder))
         case "error":
-            let message = try c.decodeIfPresent(String.self, forKey: .message) ?? "Failed with no details."
+            let message = try c.decodeIfPresent(String.self, forKey: .message) ?? Copy.Socket.failedWithNoDetails
             self = .error(message: message, statusCode: try c.decodeIfPresent(Int.self, forKey: .statusCode))
         case "pong":
             self = .pong(supportsSetLocale: (try? c.decode(Bool.self, forKey: .supportsSetLocale)) ?? false)

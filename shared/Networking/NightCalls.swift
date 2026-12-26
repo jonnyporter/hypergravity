@@ -182,7 +182,7 @@ extension APIClient: NightHelper {
 
     func addAlwaysAllowedCommand(_ command: String, projectPath: String) async throws {
         guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw APIError.serverError(statusCode: 422, message: "Command is empty.")
+            throw APIError.serverError(statusCode: 422, message: Copy.Validation.commandIsEmpty)
         }
         let picture: ProjectPicture = try await send(
             method: "PATCH",

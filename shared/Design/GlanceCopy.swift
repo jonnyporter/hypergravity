@@ -178,3 +178,40 @@ extension GlanceCopy {
     static var labelWarm: String { tr("GlanceCopy.labelWarm", "Warm") }
     static var labelWhite: String { tr("GlanceCopy.labelWhite", "White") }
 }
+
+extension GlanceCopy {
+    static var missingGlanceFields: String { tr("GlanceCopy.missingGlanceFields", "Missing glance fields.") }
+    static var chooseAProject: String { tr("GlanceCopy.chooseAProject", "Choose a project") }
+    static var whichProjectFolder: String { tr("GlanceCopy.whichProjectFolder", "Which project folder?") }
+    static var whatShouldTheAgentDo: String { tr("GlanceCopy.whatShouldTheAgentDo", "What should the agent do?") }
+    static var chooseAProjectFirst: String { tr("GlanceCopy.chooseAProjectFirst", "Choose a project first.") }
+    static var enterAPromptFirst: String { tr("GlanceCopy.enterAPromptFirst", "Enter a prompt first.") }
+    static func startIn(_ value: String, _ second: String, _ third: String) -> String { tr("GlanceCopy.startIn", "Start in {1} ({2})? {3}", value, second, third) }
+    static func label(_ value: String, _ second: String) -> String { tr("GlanceCopy.label", "{1}: {2}", value, second) }
+    static var allow: String { tr("GlanceCopy.allow", "Allow") }
+    static var deny: String { tr("GlanceCopy.deny", "Deny") }
+    static func labelIn(_ value: String, _ second: String, _ third: String) -> String { tr("GlanceCopy.labelIn", "{1} {2} in {3}?", value, second, third) }
+    static func deniedIn(_ value: String) -> String { tr("GlanceCopy.deniedIn", "Denied in {1}", value) }
+    static func answered(_ value: String) -> String { tr("GlanceCopy.answered", "Answered {1}", value) }
+    static func labelInOther(_ value: String, _ second: String, _ third: String) -> String { tr("GlanceCopy.labelInOther", "{1} `{2}` in {3}?", value, second, third) }
+    static func deniedInOther(_ value: String, _ second: String) -> String { tr("GlanceCopy.deniedInOther", "Denied `{1}` in {2}", value, second) }
+    static var invalidLoopbackAddress: String { tr("GlanceCopy.invalidLoopbackAddress", "Invalid loopback address.") }
+    static var invalidResponse: String { tr("GlanceCopy.invalidResponse", "Invalid response.") }
+    static var unexpectedRedirect: String { tr("GlanceCopy.unexpectedRedirect", "Unexpected redirect.") }
+    static var routeIsNotConfigured: String { tr("GlanceCopy.routeIsNotConfigured", "Route is not configured.") }
+    static var timedOut: String { tr("GlanceCopy.timedOut", "Timed out.") }
+    static var endedEarly: String { tr("GlanceCopy.endedEarly", "Ended early.") }
+    static var invalidFrame: String { tr("GlanceCopy.invalidFrame", "Invalid frame.") }
+    static var unexpectedControlFrame: String { tr("GlanceCopy.unexpectedControlFrame", "Unexpected control frame.") }
+    static var invalidResponseHeader: String { tr("GlanceCopy.invalidResponseHeader", "Invalid response header.") }
+    static var missingResponseHeader: String { tr("GlanceCopy.missingResponseHeader", "Missing response header.") }
+    static var unexpectedFrameKind: String { tr("GlanceCopy.unexpectedFrameKind", "Unexpected frame kind.") }
+    static var connectionClosed: String { tr("GlanceCopy.connectionClosed", "Connection closed.") }
+    static var tooManyDevicesAreConnectedTo: String { tr("GlanceCopy.tooManyDevicesAreConnectedTo", "Too many devices are connected to the relay.") }
+    static var yourMacIsntConnectedToThe: String { tr("GlanceCopy.yourMacIsntConnectedToThe", "Your Mac isn’t connected to the relay.") }
+    static var fixRouterClash: String { tr("GlanceCopy.fixRouterClash", "Fix router clash") }
+    static var waitingToRunNpmTest: String { tr("GlanceCopy.waitingToRunNpmTest", "Waiting to run `npm test`") }
+    static var routeMigration: String { tr("GlanceCopy.routeMigration", "Route migration") }
+    static var sampleProgress: String { tr("GlanceCopy.sampleProgress", "12 of 18") }
+    static var remainingInApi: String { tr("GlanceCopy.remainingInApi", "6 remaining in api/") }
+}

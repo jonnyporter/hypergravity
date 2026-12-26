@@ -47,29 +47,29 @@ enum SandboxRejection: Error, Equatable, Sendable {
     var message: String {
         switch self {
         case .payloadTooLarge:
-            return "Preview exceeds the 256 KB limit."
+            return Copy.Bridge.previewExceedsTheKbLimit
         case .bridgeDisabled:
-            return "Bridge is disabled for this preview."
+            return Copy.Bridge.bridgeIsDisabledForThisPreview
         case .invalidPayload:
-            return "Invalid request."
+            return Copy.Bridge.invalidRequest
         case .unsupportedMethod:
-            return "Unsupported method."
+            return Copy.Bridge.unsupportedMethod
         case .missingUserGesture:
-            return "This action requires a click inside the preview."
+            return Copy.Bridge.thisActionRequiresAClickInside
         case .cooldownActive:
-            return "Wait a moment before trying again."
+            return Copy.Bridge.waitAMomentBeforeTryingAgain
         case .rateLimited:
-            return "Too many tool requests. Wait a moment before trying again."
+            return Copy.Bridge.tooManyToolRequestsWaitA
         case .insecureURL:
-            return "Only https links can be opened."
+            return Copy.Bridge.onlyHttpsLinksCanBeOpened
         case .emptyDraft:
-            return "Message text is empty."
+            return Copy.Bridge.messageTextIsEmpty
         case .invalidServer:
-            return "Tool server does not match this app."
+            return Copy.Bridge.toolServerDoesNotMatchThis
         case .toolNotAllowed:
-            return "Tool is not allowed for this app."
+            return Copy.Bridge.toolIsNotAllowedForThis
         case let .blockedInMode(mode):
-            return "Tool calls are blocked in \(mode.label) mode."
+            return Copy.Bridge.toolCallsAreBlockedInMode("\(mode.label)")
         }
     }
 }

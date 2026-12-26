@@ -259,27 +259,27 @@ enum VoiceDecisionParser {
     ) -> String {
         switch actionName {
         case "land":
-            return Copy.Decisions.voiceConfirm(effect: "Merge \(item.title) into main", verb: "merge")
+            return Copy.Decisions.voiceConfirm(effect: Copy.ReadAloud.mergeIntoMain("\(item.title)"), verb: "merge")
         case "land_group":
-            return Copy.Decisions.voiceConfirm(effect: "Merge all parts of \(item.title) into main", verb: "merge")
+            return Copy.Decisions.voiceConfirm(effect: Copy.ReadAloud.mergeAllPartsOfIntoMain("\(item.title)"), verb: "merge")
         case "always_allow":
             let command = item.proof.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let subject = command.isEmpty ? "this command" : command
-            let project = item.project.isEmpty ? "this project" : item.project
-            return Copy.Decisions.voiceConfirm(effect: "Always allow \(subject) in \(project)", verb: "always allow")
+            let subject = command.isEmpty ? Copy.ReadAloud.thisCommand : command
+            let project = item.project.isEmpty ? Copy.ReadAloud.thisProject : item.project
+            return Copy.Decisions.voiceConfirm(effect: Copy.ReadAloud.alwaysAllowIn("\(subject)", "\(project)"), verb: "always allow")
         case "clean_up":
-            return Copy.Decisions.voiceConfirm(effect: "Remove the copy for \(item.title)", verb: "remove it")
+            return Copy.Decisions.voiceConfirm(effect: Copy.ReadAloud.removeTheCopyFor("\(item.title)"), verb: "remove it")
         case "remove_loser":
-            return Copy.Decisions.voiceConfirm(effect: "Remove the other copy for \(item.title)", verb: "remove it")
+            return Copy.Decisions.voiceConfirm(effect: Copy.ReadAloud.removeTheOtherCopyFor("\(item.title)"), verb: "remove it")
         case "keep_race":
-            return Copy.Decisions.voiceConfirm(effect: "Keep \(item.title) from this race", verb: "keep it")
+            return Copy.Decisions.voiceConfirm(effect: Copy.ReadAloud.keepFromThisRace("\(item.title)"), verb: "keep it")
         case "go_back":
-            return Copy.Decisions.voiceConfirm(effect: "Restore files for \(item.title)", verb: "restore them")
+            return Copy.Decisions.voiceConfirm(effect: Copy.ReadAloud.restoreFilesFor("\(item.title)"), verb: "restore them")
         case "push":
-            return Copy.Decisions.voiceConfirm(effect: "Push \(item.title)", verb: "push")
+            return Copy.Decisions.voiceConfirm(effect: Copy.ReadAloud.push("\(item.title)"), verb: "push")
         default:
             let label = action?.title ?? actionName
-            return Copy.Decisions.voiceConfirm(effect: "\(label) for \(item.title)", verb: "continue")
+            return Copy.Decisions.voiceConfirm(effect: Copy.ReadAloud.labelFor("\(label)", "\(item.title)"), verb: "continue")
         }
     }
 

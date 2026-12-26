@@ -126,3 +126,57 @@ def test_translator_diagnostics() -> None:
     issues = TOOL["check"]({"go": current, "missing": entry("Other", "")}, "de", {"go": old})
     for reason in ["placeholders", "German button", "changed English", "missing de"]:
         assert any(reason in issue for issue in issues)
+
+
+# Also inspect model, networking and speech code that supplies display text.
+# These are diagnostics, model instructions, parser inputs and sample data.
+NON_DISPLAY = {
+    "PreviewController.swift": r"Unsupported browser command|function\(\)",
+    "PreviewWebView.swift": r"WKContentWorld\.world",
+    "PreviewPointerScript.swift": r"Script error|Unhandled rejection|Network error|Check the element|Unsupported preview command",
+    "Copy.swift": r"starter\w+Prompt|Review my |Work on issue #",
+    "Words.swift": r"aboutChanges|aboutLost|macmini",
+    "Asked.swift": r"These checks failed|Go on with|has changed the same lines",
+    "RunState.swift": r"static let goOn",
+    "ChatScreen.swift": r"ForEach\(\[\(Copy.Transcript.labelExplore",
+    "AppleModelRunner.swift": r"Give brief|Write a short",
+    "CodeColors.swift": r"actor any as|as async await",
+    "MadeUpFiles.swift": r"# Notes",
+    "SpeechScript.swift": r'hasPrefix\("Binary files ',
+    "Steps.swift": r"Command timed out",
+}
+DIAGNOSTIC = re.compile(
+    r"APIError\.(networkError|decodingError)\(|\.untrustedServer\(|DispatchQueue\(label:|"
+    r"debugDescription:|fatalError\(|precondition\(|assert\(|print\(|log\.|#selector"
+)
+SENTENCE = re.compile(r"[A-Z][a-z’']+ [a-z’']+")
+
+
+def test_display_sentences_outside_views() -> None:
+    system = set()
+    for path in TOOL["catalogues"]():
+        system.update(json.loads(path.read_text())["strings"])
+    errors = []
+    for folder in ("shared", "mac/Hypergravity", "ios/Hypergravity", "ios/HypergravityWidgets", "ios/HypergravityNotify"):
+        for path in (ROOT / folder).rglob("*.swift"):
+            if path.name == "Driver.swift":
+                continue
+            allowed = NON_DISPLAY.get(path.name)
+            for number, raw in enumerate(path.read_text().splitlines(), 1):
+                line = raw.strip()
+                if '"' not in line or line.startswith(("//", "*")) or DIAGNOSTIC.search(line):
+                    continue
+                if allowed and re.search(allowed, line):
+                    continue
+                if re.search(r"\btr(?:Plural)?\(", line):
+                    continue
+                for value in re.findall(LITERAL, line.split(" // ")[0]):
+                    plain = re.sub(r"\\\([^)]*\)", "X", value)
+                    if not SENTENCE.search(plain) or not re.search("[A-Za-z]{3,} [a-z]{2,}", plain):
+                        continue
+                    if ("Intents" in path.parts or "HypergravityWidgets" in path.parts) and (
+                        value.replace(r"\(.applicationName)", "$"+"{applicationName}") in system
+                    ):
+                        continue
+                    errors.append(f"{path.relative_to(ROOT)}:{number} move display text into Copy: {value[:50]}")
+    assert not errors, "\n".join(errors)

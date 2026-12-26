@@ -238,7 +238,7 @@ extension APIClient {
         do {
             let probe: RawGlanceProbe = try await send(method: "GET", path: "/api/glance", timeout: timeout)
             guard probe.hasKnownField else {
-                throw APIError.decodingError("Missing glance fields.")
+                throw APIError.decodingError(GlanceCopy.missingGlanceFields)
             }
             var snapshot = probe.snapshot
             if !probe.hasExplicitSupportsPinLater {
@@ -696,12 +696,12 @@ struct StartSessionIntent: AppIntent {
             let names = projects.map(\.name)
             let picked = try await $project.requestDisambiguation(
                 among: names,
-                dialog: IntentDialog(stringLiteral: "Choose a project") // words: draft
+                dialog: IntentDialog(stringLiteral: GlanceCopy.chooseAProject) // words: draft
             )
             resolvedProject = projects.first(where: { $0.name == picked })?.path ?? picked
         } else {
             resolvedProject = try await $project.requestValue(
-                IntentDialog(stringLiteral: "Which project folder?") // words: draft
+                IntentDialog(stringLiteral: GlanceCopy.whichProjectFolder) // words: draft
             )
         }
 
@@ -710,7 +710,7 @@ struct StartSessionIntent: AppIntent {
             resolvedPrompt = existing
         } else {
             resolvedPrompt = try await $prompt.requestValue(
-                IntentDialog(stringLiteral: "What should the agent do?") // words: draft
+                IntentDialog(stringLiteral: GlanceCopy.whatShouldTheAgentDo) // words: draft
             )
         }
 
@@ -719,9 +719,9 @@ struct StartSessionIntent: AppIntent {
         case let .success(request):
             validated = request
         case .failure(.missingProject):
-            throw IntentActionError(message: "Choose a project first.") // words: draft
+            throw IntentActionError(message: GlanceCopy.chooseAProjectFirst) // words: draft
         case .failure(.missingPrompt):
-            throw IntentActionError(message: "Enter a prompt first.") // words: draft
+            throw IntentActionError(message: GlanceCopy.enterAPromptFirst) // words: draft
         case .failure(.disallowedMode):
             throw IntentActionError(message: GlanceCopy.intentNeedsScreen)
         }
@@ -737,7 +737,7 @@ struct StartSessionIntent: AppIntent {
         case .agent: resolvedAgentMode = .agent
         }
         let projectName = PathWords.name(validated.project)
-        let confirmText = "Start in \(projectName) (\(validated.mode.rawValue))? \(validated.prompt)" // words: draft
+        let confirmText = GlanceCopy.startIn("\(projectName)", "\(validated.mode.rawValue)", "\(validated.prompt)") // words: draft
         try await confirmFirst(
             .start,
             IntentDialog(stringLiteral: confirmText)
@@ -891,7 +891,7 @@ struct AnswerSessionIntent: ForegroundContinuableIntent {
         } else if item.canDecide {
             chosenDecision = try await $decision.requestDisambiguation(
                 among: [.allow, .deny],
-                dialog: IntentDialog(stringLiteral: "\(item.title): \(item.line)")
+                dialog: IntentDialog(stringLiteral: GlanceCopy.label("\(item.title)", "\(item.line)"))
             )
         } else {
             return try await openInForeground(.ruleDetail(ruleID))
@@ -909,11 +909,11 @@ struct AnswerSessionIntent: ForegroundContinuableIntent {
                 throw IntentActionError(message: GlanceCopy.intentNeedsScreen)
             }
             let summary = item.proof.text.isEmpty ? item.line : item.proof.text
-            let verb = ruleDecision == .allow ? "Allow" : "Deny" // words: draft
+            let verb = ruleDecision == .allow ? GlanceCopy.allow : GlanceCopy.deny // words: draft
             try await confirmFirst(
                 .continue,
                 IntentDialog(
-                    stringLiteral: "\(verb) \(summary) in \(item.title)?" // words: draft
+                    stringLiteral: GlanceCopy.labelIn("\(verb)", "\(summary)", "\(item.title)") // words: draft
                 )
             )
             do {
@@ -928,7 +928,7 @@ struct AnswerSessionIntent: ForegroundContinuableIntent {
             await refreshSnapshotBestEffort(with: client)
             let spoken = ruleDecision == .allow
                 ? GlanceCopy.intentAllowed(summary, item.title)
-                : "Denied in \(item.title)" // words: draft
+                : GlanceCopy.deniedIn("\(item.title)") // words: draft
             return .result(dialog: IntentDialog(stringLiteral: spoken))
 
         case let .openReview(.ruleDetail(targetRuleID, _, _)):
@@ -1020,7 +1020,7 @@ struct AnswerSessionIntent: ForegroundContinuableIntent {
             throw IntentActionError(message: GlanceCopy.intentAlreadyAnswered)
         }
         await refreshSnapshotBestEffort(with: client)
-        return .result(dialog: IntentDialog(stringLiteral: "Answered \(detail.session.title)")) // words: draft
+        return .result(dialog: IntentDialog(stringLiteral: GlanceCopy.answered("\(detail.session.title)"))) // words: draft
     }
 
     private func handleApproval(
@@ -1058,7 +1058,7 @@ struct AnswerSessionIntent: ForegroundContinuableIntent {
         } else if liveItem.canDecide {
             chosenDecision = try await $decision.requestDisambiguation(
                 among: [.allow, .deny],
-                dialog: IntentDialog(stringLiteral: "\(liveItem.title): \(liveItem.line)")
+                dialog: IntentDialog(stringLiteral: GlanceCopy.label("\(liveItem.title)", "\(liveItem.line)"))
             )
         } else {
             return try await openInForeground(.approval(
@@ -1084,11 +1084,11 @@ struct AnswerSessionIntent: ForegroundContinuableIntent {
                 ))
             }
             let commandText = liveItem.proof.text.isEmpty ? liveItem.line : liveItem.proof.text
-            let verb = action == "allow" ? "Allow" : "Deny" // words: draft
+            let verb = action == "allow" ? GlanceCopy.allow : GlanceCopy.deny // words: draft
             try await confirmFirst(
                 .continue,
                 IntentDialog(
-                    stringLiteral: "\(verb) `\(commandText)` in \(liveItem.title)?" // words: draft
+                    stringLiteral: GlanceCopy.labelInOther("\(verb)", "\(commandText)", "\(liveItem.title)") // words: draft
                 )
             )
             do {
@@ -1104,7 +1104,7 @@ struct AnswerSessionIntent: ForegroundContinuableIntent {
             await refreshSnapshotBestEffort(with: client)
             let spoken = action == "allow"
                 ? GlanceCopy.intentAllowed(commandText, liveItem.title)
-                : "Denied `\(commandText)` in \(liveItem.title)" // words: draft
+                : GlanceCopy.deniedInOther("\(commandText)", "\(liveItem.title)") // words: draft
             return .result(dialog: IntentDialog(stringLiteral: spoken))
 
         case let .openReview(.sessionApproval(resolvedSessionID, asksID, requiresFaceID)):

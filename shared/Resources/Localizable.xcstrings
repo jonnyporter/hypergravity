@@ -47819,6 +47819,1547 @@
           }
         }
       }
+    },
+    "Socket.notStoppedYourMacIsntResponding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not stopped. Your Mac isn’t responding."
+          }
+        }
+      }
+    },
+    "ReadAloud.mergeIntoMain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge {1} into main"
+          }
+        }
+      }
+    },
+    "ReadAloud.hours.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} hours"
+          }
+        }
+      }
+    },
+    "CommandReason.waitForTheCurrentDecisionTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for the current decision to finish."
+          }
+        }
+      }
+    },
+    "Validation.couldntUpdateLoginItemsAddHypergravity": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t update Login Items. Add Hypergravity in System Settings under Login Items."
+          }
+        }
+      }
+    },
+    "Bridge.waitAMomentBeforeTryingAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait a moment before trying again."
+          }
+        }
+      }
+    },
+    "DecisionError.laterTimeMustBeInThe": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later time must be in the future."
+          }
+        }
+      }
+    },
+    "Validation.installingTheRemoteHelperRequiresConfirmation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing the remote helper requires confirmation."
+          }
+        }
+      }
+    },
+    "DecisionError.missingQuestionId": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing question ID."
+          }
+        }
+      }
+    },
+    "CommandReason.openAWindowFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a window first."
+          }
+        }
+      }
+    },
+    "ReadAloud.notDone.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} not done"
+          }
+        }
+      }
+    },
+    "ReadAloud.totalTime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total time {1}"
+          }
+        }
+      }
+    },
+    "CommandReason.openASessionFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a session first."
+          }
+        }
+      }
+    },
+    "DecisionError.ruleStepsCannotBeAlwaysAllowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rule steps cannot be always allowed."
+          }
+        }
+      }
+    },
+    "GitResult.onInASeparateCopy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On {1}, in a separate copy"
+          }
+        }
+      }
+    },
+    "ReadAloud.labelFree": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "free"
+          }
+        }
+      }
+    },
+    "Bridge.toolIsNotAllowedForThis": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tool is not allowed for this app."
+          }
+        }
+      }
+    },
+    "Validation.enterAProjectPath": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a project path."
+          }
+        }
+      }
+    },
+    "DecisionError.unsupportedApprovalAction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsupported approval action."
+          }
+        }
+      }
+    },
+    "ReadAloud.removeTheOtherCopyFor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the other copy for {1}"
+          }
+        }
+      }
+    },
+    "Validation.lastError": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} Last error: {2}"
+          }
+        }
+      }
+    },
+    "Bridge.unsupportedMethod": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsupported method."
+          }
+        }
+      }
+    },
+    "ReadAloud.needsYou.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} needs you"
+          }
+        }
+      }
+    },
+    "Socket.notStopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not stopped. {1}"
+          }
+        }
+      }
+    },
+    "Validation.movingASessionRequiresConfirmation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moving a session requires confirmation."
+          }
+        }
+      }
+    },
+    "GitResult.on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On {1}"
+          }
+        }
+      }
+    },
+    "DecisionError.actionIsNotOfferedForThis": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Action is not offered for this item."
+          }
+        }
+      }
+    },
+    "ReadAloud.duration": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} {2}"
+          }
+        }
+      }
+    },
+    "ReadAloud.ready.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "CommandReason.nothingIsWaitingForApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is waiting for approval."
+          }
+        }
+      }
+    },
+    "CommandReason.filesArentAvailableYet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files aren’t available yet."
+          }
+        }
+      }
+    },
+    "CommandReason.nothingIsRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is running."
+          }
+        }
+      }
+    },
+    "CommandReason.noSessionsWaitingForYou": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sessions waiting for you."
+          }
+        }
+      }
+    },
+    "CommandReason.removeTheAttachedAudioClipFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the attached audio clip first."
+          }
+        }
+      }
+    },
+    "Socket.failedWithNoDetails": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed with no details."
+          }
+        }
+      }
+    },
+    "Socket.startingLoad": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting load"
+          }
+        }
+      }
+    },
+    "Validation.pairingKindMustBePhoneOr": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing kind must be phone or mac."
+          }
+        }
+      }
+    },
+    "Bridge.messageTextIsEmpty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message text is empty."
+          }
+        }
+      }
+    },
+    "ReadAloud.minutes.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} minutes"
+          }
+        }
+      }
+    },
+    "Socket.yourDecisionDidntReachYourMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your decision didn’t reach your Mac. Try again."
+          }
+        }
+      }
+    },
+    "CommandReason.noProjectOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No project open."
+          }
+        }
+      }
+    },
+    "CommandReason.writeAMessageFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write a message first."
+          }
+        }
+      }
+    },
+    "Validation.pairingRightsMustBeLookAnswer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing rights must be look, answer, or all."
+          }
+        }
+      }
+    },
+    "GitResult.mergedInto": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merged into {1}"
+          }
+        }
+      }
+    },
+    "Validation.couldntUpdateLoginItemsRemoveHypergravity": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t update Login Items. Remove Hypergravity in System Settings under Login Items."
+          }
+        }
+      }
+    },
+    "DecisionError.missingSessionId": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing session ID."
+          }
+        }
+      }
+    },
+    "Bridge.thisActionRequiresAClickInside": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This action requires a click inside the preview."
+          }
+        }
+      }
+    },
+    "ReadAloud.needsYou.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} needs you"
+          }
+        }
+      }
+    },
+    "DecisionError.answerCannotBeEmpty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer cannot be empty."
+          }
+        }
+      }
+    },
+    "DecisionError.customAnswersAreDisabledForThis": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom answers are disabled for this question."
+          }
+        }
+      }
+    },
+    "ReadAloud.lines.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} lines"
+          }
+        }
+      }
+    },
+    "DecisionError.missingRuleId": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing rule ID."
+          }
+        }
+      }
+    },
+    "GitResult.committedAndPushed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Committed and pushed"
+          }
+        }
+      }
+    },
+    "CommandReason.notAvailableInASingleSession": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not available in a single-session window."
+          }
+        }
+      }
+    },
+    "DecisionError.questionAnswersMustGoToApi": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Question answers must go to /api/questions/{1}."
+          }
+        }
+      },
+      "comment": "Keep /api/questions/{1} unchanged. The example path is part of the message."
+    },
+    "Socket.yourMessageIsntSentYet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your message isn’t sent yet. {1}"
+          }
+        }
+      }
+    },
+    "ReadAloud.push": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push {1}"
+          }
+        }
+      }
+    },
+    "Validation.deviceRightsMustBeLookAnswer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device rights must be look, answer, or all."
+          }
+        }
+      }
+    },
+    "ReadAloud.notDone.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} not done"
+          }
+        }
+      }
+    },
+    "CommandReason.openAFileFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a file first."
+          }
+        }
+      }
+    },
+    "ReadAloud.notDone.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} not done"
+          }
+        }
+      }
+    },
+    "ReadAloud.minutes.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} minutes"
+          }
+        }
+      }
+    },
+    "ReadAloud.minutes.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} minute"
+          }
+        }
+      }
+    },
+    "Socket.userAnswered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "User answered: {1}"
+          }
+        }
+      }
+    },
+    "Validation.usesInstalledOnYourMacWith": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses {1} installed on your Mac with your account and plan."
+          }
+        }
+      }
+    },
+    "ReadAloud.labelFor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} for {2}"
+          }
+        }
+      }
+    },
+    "Socket.theModelDidntLoad": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model didn’t load. {1}"
+          }
+        }
+      }
+    },
+    "DecisionError.ruleHoldsUsePutAsideInstead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rule holds use put aside instead of later."
+          }
+        }
+      }
+    },
+    "ReadAloud.hours.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} hours"
+          }
+        }
+      }
+    },
+    "Socket.yourMacIsntRespondingTheMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac isn’t responding. The message is still in line."
+          }
+        }
+      }
+    },
+    "DecisionError.missingAction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing action."
+          }
+        }
+      }
+    },
+    "ReadAloud.ready.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "Validation.hypergravityIsWorking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity is working"
+          }
+        }
+      }
+    },
+    "Socket.yourMacDeniedAccessToThis": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac denied access to this session."
+          }
+        }
+      }
+    },
+    "ReadAloud.lines.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} line"
+          }
+        }
+      }
+    },
+    "CommandReason.notConnectedYet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected yet."
+          }
+        }
+      }
+    },
+    "Socket.thisSessionNoLongerExistsOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This session no longer exists on your Mac."
+          }
+        }
+      }
+    },
+    "ReadAloud.thisCommand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this command"
+          }
+        }
+      }
+    },
+    "ReadAloud.restoreFilesFor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore files for {1}"
+          }
+        }
+      }
+    },
+    "Socket.newSession": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New session"
+          }
+        }
+      }
+    },
+    "Bridge.invalidRequest": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid request."
+          }
+        }
+      }
+    },
+    "Socket.yourMacIsntRespondingFilesAre": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac isn’t responding. Files are unchanged."
+          }
+        }
+      }
+    },
+    "DecisionError.unsupportedRuleStepAction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsupported rule step action."
+          }
+        }
+      }
+    },
+    "Bridge.bridgeIsDisabledForThisPreview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bridge is disabled for this preview."
+          }
+        }
+      }
+    },
+    "ReadAloud.keepFromThisRace": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep {1} from this race"
+          }
+        }
+      }
+    },
+    "CommandReason.decisionsArentReadyYet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decisions aren’t ready yet."
+          }
+        }
+      }
+    },
+    "Bridge.toolCallsArentAvailableHere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tool calls aren’t available here."
+          }
+        }
+      }
+    },
+    "Validation.limitReached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limit reached. {1}"
+          }
+        }
+      }
+    },
+    "CommandReason.fileCantBeEditedRightNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File can’t be edited right now."
+          }
+        }
+      }
+    },
+    "DecisionError.missingRuleStepTargetOrPayload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing rule step target or payload hash."
+          }
+        }
+      }
+    },
+    "DecisionError.ruleHoldsCannotBeAnsweredAs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rule holds cannot be answered as questions."
+          }
+        }
+      }
+    },
+    "ReadAloud.oneFileChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One file changed"
+          }
+        }
+      }
+    },
+    "ReadAloud.hours.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} hour"
+          }
+        }
+      }
+    },
+    "CommandReason.closeTheOpenSearchPanelFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close the open search panel first."
+          }
+        }
+      }
+    },
+    "CommandReason.waitUntilThisSessionStops": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait until this session stops."
+          }
+        }
+      }
+    },
+    "ReadAloud.about": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "about ${1}"
+          }
+        }
+      }
+    },
+    "Socket.outputShortened": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\n[Output shortened]"
+          }
+        }
+      }
+    },
+    "Socket.updateHypergravityOnYourMacTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Hypergravity on your Mac to start a clean hand-over. Files are unchanged."
+          }
+        }
+      }
+    },
+    "ReadAloud.lines.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} lines"
+          }
+        }
+      }
+    },
+    "Socket.yourMacIsntRespondingYourMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac isn’t responding. Your message isn’t sent yet."
+          }
+        }
+      }
+    },
+    "CommandReason.noOtherSessionToOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No other session to open."
+          }
+        }
+      }
+    },
+    "CommandReason.unarchiveThisSessionFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unarchive this session first."
+          }
+        }
+      }
+    },
+    "CommandReason.waitForTheCurrentActionTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for the current action to finish."
+          }
+        }
+      }
+    },
+    "ReadAloud.lines.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} lines"
+          }
+        }
+      }
+    },
+    "ReadAloud.removeTheCopyFor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the copy for {1}"
+          }
+        }
+      }
+    },
+    "ReadAloud.hours.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} hours"
+          }
+        }
+      }
+    },
+    "CommandReason.updateHypergravityOnYourMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Hypergravity on your Mac."
+          }
+        }
+      }
+    },
+    "CommandReason.closeTheOpenPromptFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close the open prompt first."
+          }
+        }
+      }
+    },
+    "Socket.yourMacClosedTheConnectionTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac closed the connection to this session. Try again, or pair again if it keeps happening."
+          }
+        }
+      }
+    },
+    "ReadAloud.lastNightNothingRan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last night, nothing ran."
+          }
+        }
+      }
+    },
+    "Validation.enterARemoteHttpsServerAddress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a remote https:// server address."
+          }
+        }
+      }
+    },
+    "CommandReason.noNightShiftRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No night shift running."
+          }
+        }
+      }
+    },
+    "ReadAloud.oneFileChangedOther": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One file changed, {1}"
+          }
+        }
+      }
+    },
+    "Validation.commandIsEmpty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command is empty."
+          }
+        }
+      }
+    },
+    "ReadAloud.ready.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "Bridge.onlyHttpsLinksCanBeOpened": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only https links can be opened."
+          }
+        }
+      }
+    },
+    "Validation.enterAKeyToSave": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a key to save."
+          }
+        }
+      }
+    },
+    "GitResult.switchedTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switched to {1}"
+          }
+        }
+      }
+    },
+    "Socket.theMessageIsStillInLine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message is still in line. {1}"
+          }
+        }
+      }
+    },
+    "GitResult.committed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Committed"
+          }
+        }
+      }
+    },
+    "Bridge.toolServerDoesNotMatchThis": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tool server does not match this app."
+          }
+        }
+      }
+    },
+    "ReadAloud.mergeAllPartsOfIntoMain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge all parts of {1} into main"
+          }
+        }
+      }
+    },
+    "CommandReason.noChecksForThisSession": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No checks for this session."
+          }
+        }
+      }
+    },
+    "Socket.yourAnswerDidntReachYourMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your answer didn’t reach your Mac. Try again."
+          }
+        }
+      }
+    },
+    "ReadAloud.needsYou.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} needs you"
+          }
+        }
+      }
+    },
+    "CommandReason.noChangesToCopy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No changes to copy."
+          }
+        }
+      }
+    },
+    "CommandReason.alreadyInASeparateWindow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already in a separate window."
+          }
+        }
+      }
+    },
+    "ReadAloud.thisProject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this project"
+          }
+        }
+      }
+    },
+    "Bridge.toolCallsAreBlockedInMode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tool calls are blocked in {1} mode."
+          }
+        }
+      }
+    },
+    "ReadAloud.minutes.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} minutes"
+          }
+        }
+      }
+    },
+    "ReadAloud.needsYou.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} needs you"
+          }
+        }
+      }
+    },
+    "Bridge.previewExceedsTheKbLimit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview exceeds the 256 KB limit."
+          }
+        }
+      }
+    },
+    "GitResult.exitedWithCode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exited with code {1}"
+          }
+        }
+      }
+    },
+    "ReadAloud.lastNight": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last night, {1}."
+          }
+        }
+      }
+    },
+    "Validation.isTooOldForHypergravityUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} is too old for Hypergravity. Update it on your Mac."
+          }
+        }
+      }
+    },
+    "Bridge.tooManyToolRequestsWaitA": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many tool requests. Wait a moment before trying again."
+          }
+        }
+      }
+    },
+    "ReadAloud.notDone.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} not done"
+          }
+        }
+      }
+    },
+    "ReadAloud.ready.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "ReadAloud.alwaysAllowIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always allow {1} in {2}"
+          }
+        }
+      }
+    },
+    "Validation.openGuestLinkInYourBrowser": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open guest link in your browser?"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

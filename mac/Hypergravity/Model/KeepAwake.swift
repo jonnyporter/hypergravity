@@ -51,7 +51,7 @@ final class KeepAwake {
             let result = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Hypergravity is working" as CFString,
+                Copy.Validation.hypergravityIsWorking as CFString,
                 &id
             )
             if result == kIOReturnSuccess { assertion = id }

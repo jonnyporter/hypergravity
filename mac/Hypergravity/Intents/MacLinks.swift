@@ -20,7 +20,7 @@ extension Desk {
         case .pair:
             openPairing()
         case .guest(let guest):
-            guard let url = guest.browserURL, confirm("Open guest link in your browser?", "Open", "Cancel") else { return } // words: draft
+            guard let url = guest.browserURL, confirm(Copy.Validation.openGuestLinkInYourBrowser, Copy.Screen.labelOpen, Copy.Screen.labelCancel) else { return } // words: draft
             NSWorkspace.shared.open(url)
         case .sessionList:
             openMain().showsSidebar = true

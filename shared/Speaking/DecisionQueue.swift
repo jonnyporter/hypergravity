@@ -905,7 +905,7 @@ struct DecisionQueue: Equatable, Sendable {
     ) -> DecisionDispatchTarget {
         let action = rawAction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !action.isEmpty else {
-            return .rejected(reason: "Missing action.")
+            return .rejected(reason: Copy.DecisionError.missingAction)
         }
 
         if action == "later" {
@@ -919,15 +919,15 @@ struct DecisionQueue: Equatable, Sendable {
         if item.why.lowercased() == "question" {
             if action == "review" {
                 guard let sessionID = item.sessionID, isSafePathSegment(sessionID) else {
-                    return .rejected(reason: "Missing session ID.")
+                    return .rejected(reason: Copy.DecisionError.missingSessionId)
                 }
                 return .openReview(.session(sessionID: sessionID, why: item.why))
             }
-            return .rejected(reason: "Question answers must go to /api/questions/{id}.")
+            return .rejected(reason: Copy.DecisionError.questionAnswersMustGoToApi)
         }
 
         guard let sessionID = item.sessionID, isSafePathSegment(sessionID) else {
-            return .rejected(reason: "Missing session ID.")
+            return .rejected(reason: Copy.DecisionError.missingSessionId)
         }
 
         if action == "review" {
@@ -940,7 +940,7 @@ struct DecisionQueue: Equatable, Sendable {
                 return .openReview(reviewTarget(for: item, sessionID: sessionID))
             }
             guard isOffered else {
-                return .rejected(reason: "Action is not offered for this item.")
+                return .rejected(reason: Copy.DecisionError.actionIsNotOfferedForThis)
             }
             return .sessionDo(sessionID: sessionID, action: action, why: item.why, asksID: item.asks?.id)
         }
@@ -949,7 +949,7 @@ struct DecisionQueue: Equatable, Sendable {
             let allowsDeny = item.why.lowercased() == "approval"
                 || item.actions.contains { $0.name.lowercased() == "refuse" || $0.name.lowercased() == "deny" }
             guard allowsDeny else {
-                return .rejected(reason: "Action is not offered for this item.")
+                return .rejected(reason: Copy.DecisionError.actionIsNotOfferedForThis)
             }
             return .sessionDo(sessionID: sessionID, action: "refuse", why: item.why, asksID: item.asks?.id)
         }
@@ -958,11 +958,11 @@ struct DecisionQueue: Equatable, Sendable {
             guard item.canDecide else {
                 return .openReview(reviewTarget(for: item, sessionID: sessionID))
             }
-            return .rejected(reason: "Unsupported approval action.")
+            return .rejected(reason: Copy.DecisionError.unsupportedApprovalAction)
         }
 
         guard isOffered else {
-            return .rejected(reason: "Action is not offered for this item.")
+            return .rejected(reason: Copy.DecisionError.actionIsNotOfferedForThis)
         }
         if !item.canDecide && action != "stop" {
             return .openReview(reviewTarget(for: item, sessionID: sessionID))
@@ -976,16 +976,16 @@ struct DecisionQueue: Equatable, Sendable {
         isCustom: Bool = false
     ) -> DecisionDispatchTarget {
         guard !item.isRuleStep else {
-            return .rejected(reason: "Rule holds cannot be answered as questions.")
+            return .rejected(reason: Copy.DecisionError.ruleHoldsCannotBeAnsweredAs)
         }
         guard item.why.lowercased() == "question",
               let questionID = item.questionID,
               isSafePathSegment(questionID) else {
-            return .rejected(reason: "Missing question ID.")
+            return .rejected(reason: Copy.DecisionError.missingQuestionId)
         }
         let trimmed = rawAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return .rejected(reason: "Answer cannot be empty.")
+            return .rejected(reason: Copy.DecisionError.answerCannotBeEmpty)
         }
         if let matchedOption = item.options.first(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }), !isCustom {
             return .question(questionID: questionID, answer: matchedOption)
@@ -994,7 +994,7 @@ struct DecisionQueue: Equatable, Sendable {
             return .question(questionID: questionID, answer: trimmed)
         }
         guard item.allowCustom || item.options.isEmpty else {
-            return .rejected(reason: "Custom answers are disabled for this question.")
+            return .rejected(reason: Copy.DecisionError.customAnswersAreDisabledForThis)
         }
         return .question(questionID: questionID, answer: trimmed)
     }
@@ -1014,13 +1014,13 @@ struct DecisionQueue: Equatable, Sendable {
         now: Date = Date()
     ) -> DecisionDispatchTarget {
         guard !item.isRuleStep else {
-            return .rejected(reason: "Rule holds use put aside instead of later.")
+            return .rejected(reason: Copy.DecisionError.ruleHoldsUsePutAsideInstead)
         }
         guard let sessionID = item.sessionID, isSafePathSegment(sessionID) else {
-            return .rejected(reason: "Missing session ID.")
+            return .rejected(reason: Copy.DecisionError.missingSessionId)
         }
         guard date > now else {
-            return .rejected(reason: "Later time must be in the future.")
+            return .rejected(reason: Copy.DecisionError.laterTimeMustBeInThe)
         }
         return .sessionLater(sessionID: sessionID, later: iso8601UTC(date))
     }
@@ -1073,13 +1073,13 @@ struct DecisionQueue: Equatable, Sendable {
 
         if action == "review" {
             guard let ruleID = item.ruleID, isSafePathSegment(ruleID) else {
-                return .rejected(reason: "Missing rule ID.")
+                return .rejected(reason: Copy.DecisionError.missingRuleId)
             }
             return .openReview(.ruleDetail(ruleID: ruleID, stepRunID: item.stepRunID, requiresFaceID: requiresFaceID))
         }
 
         if action == "always_allow" {
-            return .rejected(reason: "Rule steps cannot be always allowed.")
+            return .rejected(reason: Copy.DecisionError.ruleStepsCannotBeAlwaysAllowed)
         }
 
         guard let ruleID = item.ruleID,
@@ -1087,7 +1087,7 @@ struct DecisionQueue: Equatable, Sendable {
               let sha = item.payloadSHA256,
               isSafePathSegment(ruleID),
               isSafePathSegment(stepRunID) else {
-            return .rejected(reason: "Missing rule step target or payload hash.")
+            return .rejected(reason: Copy.DecisionError.missingRuleStepTargetOrPayload)
         }
 
         switch action {
@@ -1106,7 +1106,7 @@ struct DecisionQueue: Equatable, Sendable {
             }
             return .ruleStepDecide(ruleID: ruleID, stepRunID: stepRunID, decision: "mark_done", payloadSHA256: sha)
         default:
-            return .rejected(reason: "Unsupported rule step action.")
+            return .rejected(reason: Copy.DecisionError.unsupportedRuleStepAction)
         }
     }
 

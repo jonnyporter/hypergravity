@@ -80,82 +80,82 @@ extension Desk {
     func disabledReason(for command: AppCommand, fromSearch: Bool = false) -> String? {
         guard !(fromSearch ? canFromSearch(command) : can(command)) else { return nil }
         if current?.ask != nil {
-            return "Close the open prompt first." // words: draft
+            return Copy.CommandReason.closeTheOpenPromptFirst // words: draft
         }
         if current?.finding != nil || (!fromSearch && current?.isSearching == true) {
             switch command {
             case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud:
-                return "Close the open search panel first." // words: draft
+                return Copy.CommandReason.closeTheOpenSearchPanelFirst // words: draft
             default:
                 break
             }
         }
         switch command {
         case .findFile, .findWords:
-            return session == nil ? "Open a session first." : "Files aren’t available yet." // words: draft
+            return session == nil ? Copy.CommandReason.openASessionFirst : Copy.CommandReason.filesArentAvailableYet // words: draft
         case .goToLine:
-            return "Open a file first." // words: draft
+            return Copy.CommandReason.openAFileFirst // words: draft
         case .save:
             if fromSearch, openFileWork != nil {
-                return "File can’t be edited right now." // words: draft
+                return Copy.CommandReason.fileCantBeEditedRightNow // words: draft
             }
-            return "Open a file first." // words: draft
+            return Copy.CommandReason.openAFileFirst // words: draft
         case .project:
-            return app.supportsProjects ? "No project open." : "Update Hypergravity on your Mac." // words: draft
+            return app.supportsProjects ? Copy.CommandReason.noProjectOpen : Copy.CommandReason.updateHypergravityOnYourMac // words: draft
         case .decisions, .rules:
-            return "Not connected yet." // words: draft
+            return Copy.CommandReason.notConnectedYet // words: draft
         case .dictate:
-            guard let current else { return "Open a window first." } // words: draft
+            guard let current else { return Copy.CommandReason.openAWindowFirst } // words: draft
             if let queue = current.decisionModel {
-                return queue.busy ? "Wait for the current decision to finish." : "Decisions aren’t ready yet." // words: draft
+                return queue.busy ? Copy.CommandReason.waitForTheCurrentDecisionTo : Copy.CommandReason.decisionsArentReadyYet // words: draft
             }
             if current.place == .start {
-                if current.startVoice.state.attachedClip != nil { return "Remove the attached audio clip first." } // words: draft
-                return "Wait for the current action to finish." // words: draft
+                if current.startVoice.state.attachedClip != nil { return Copy.CommandReason.removeTheAttachedAudioClipFirst } // words: draft
+                return Copy.CommandReason.waitForTheCurrentActionTo // words: draft
             }
-            guard let session, let conversation else { return "Open a session first." } // words: draft
+            guard let session, let conversation else { return Copy.CommandReason.openASessionFirst } // words: draft
             if session.isImportedPhone { return Copy.Speaking.importedPhoneNote }
-            if conversation.voice.state.attachedClip != nil { return "Remove the attached audio clip first." } // words: draft
-            return "Wait for the current action to finish." // words: draft
+            if conversation.voice.state.attachedClip != nil { return Copy.CommandReason.removeTheAttachedAudioClipFirst } // words: draft
+            return Copy.CommandReason.waitForTheCurrentActionTo // words: draft
         case .readAloud:
-            guard let current else { return "Open a window first." } // words: draft
+            guard let current else { return Copy.CommandReason.openAWindowFirst } // words: draft
             if let queue = current.decisionModel {
-                return queue.busy ? "Wait for the current decision to finish." : "Decisions aren’t ready yet." // words: draft
+                return queue.busy ? Copy.CommandReason.waitForTheCurrentDecisionTo : Copy.CommandReason.decisionsArentReadyYet // words: draft
             }
             if current.place == .start || session == nil {
-                return "Open a session first." // words: draft
+                return Copy.CommandReason.openASessionFirst // words: draft
             }
             return Copy.Speaking.nothingToRead
         case .nextWaiting:
-            return "No sessions waiting for you." // words: draft
+            return Copy.CommandReason.noSessionsWaitingForYou // words: draft
         case .previousSession, .nextSession:
-            return "No other session to open." // words: draft
+            return Copy.CommandReason.noOtherSessionToOpen // words: draft
         case .sidebar:
-            return "Not available in a single-session window." // words: draft
+            return Copy.CommandReason.notAvailableInASingleSession // words: draft
         case .ownWindow:
-            return session == nil ? "Open a session first." : "Already in a separate window." // words: draft
+            return session == nil ? Copy.CommandReason.openASessionFirst : Copy.CommandReason.alreadyInASeparateWindow // words: draft
         case .pin:
-            return app.supportsOrganization ? "Open a session first." : "Update Hypergravity on your Mac." // words: draft
+            return app.supportsOrganization ? Copy.CommandReason.openASessionFirst : Copy.CommandReason.updateHypergravityOnYourMac // words: draft
         case .later:
-            if !app.supportsOrganization { return "Update Hypergravity on your Mac." } // words: draft
-            return session?.isArchived == true ? "Unarchive this session first." : "Open a session first." // words: draft
+            if !app.supportsOrganization { return Copy.CommandReason.updateHypergravityOnYourMac } // words: draft
+            return session?.isArchived == true ? Copy.CommandReason.unarchiveThisSessionFirst : Copy.CommandReason.openASessionFirst // words: draft
         case .archive:
-            if !app.supportsOrganization { return "Update Hypergravity on your Mac." } // words: draft
-            return session == nil ? "Open a session first." : "Wait until this session stops." // words: draft
+            if !app.supportsOrganization { return Copy.CommandReason.updateHypergravityOnYourMac } // words: draft
+            return session == nil ? Copy.CommandReason.openASessionFirst : Copy.CommandReason.waitUntilThisSessionStops // words: draft
         case .rename, .delete, .showInFinder, .openTerminal, .terminal, .preview, .changes, .files, .env, .plan:
-            return "Open a session first." // words: draft
+            return Copy.CommandReason.openASessionFirst // words: draft
         case .checks:
-            return "No checks for this session." // words: draft
+            return Copy.CommandReason.noChecksForThisSession // words: draft
         case .copyDiff:
-            return "No changes to copy." // words: draft
+            return Copy.CommandReason.noChangesToCopy // words: draft
         case .stop where current?.place == .rules && current?.rulesTab == .night:
-            return "No night shift running." // words: draft
+            return Copy.CommandReason.noNightShiftRunning // words: draft
         case .stop:
-            return "Nothing is running." // words: draft
+            return Copy.CommandReason.nothingIsRunning // words: draft
         case .approve, .reject:
-            return "Nothing is waiting for approval." // words: draft
+            return Copy.CommandReason.nothingIsWaitingForApproval // words: draft
         case .send, .steerNow:
-            return "Write a message first." // words: draft
+            return Copy.CommandReason.writeAMessageFirst // words: draft
         case .newSession, .openFolder, .search, .listOrder, .thisMac, .pair, .keyboard:
             return nil
         }

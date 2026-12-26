@@ -228,57 +228,59 @@ enum GlanceWidgetDisplay {
     static let headerBrand = TypeStyle(face: .serif, size: 19, lineHeight: 1.1, tracking: -0.28)
     static let smallBrand = TypeStyle(face: .serif, size: 17, lineHeight: 1.1, tracking: -0.24)
 
-    static let sampleSnapshot = GlanceSnapshot(
-        updatedAt: 1_798_233_240,
-        lastFailedAt: nil,
-        counts: GlanceCounts(needsYou: 1, working: 2, ready: 1),
-        phase: .needsYou,
-        startedAt: 1_798_233_192,
-        top: GlanceTopSession(
-            sessionID: "550e8400-e29b-41d4-a716-446655440000",
-            title: "Fix router clash",
-            project: "harbor-api",
-            line: "Waiting to run `npm test`",
-            state: "needs_you",
-            why: "approval",
-            pinned: false,
-            atStake: false,
-            fitsBanner: true,
-            startedAt: 1_798_233_192
-        ),
-        limits: [
-            WidgetLimit(
-                agentID: "claude",
-                name: "Claude Code",
-                left: 0.08,
-                resetsAt: 1_798_240_800,
-                seenAt: 1_798_233_180,
-                pace: "saving"
+    static var sampleSnapshot: GlanceSnapshot {
+        GlanceSnapshot(
+            updatedAt: 1_798_233_240,
+            lastFailedAt: nil,
+            counts: GlanceCounts(needsYou: 1, working: 2, ready: 1),
+            phase: .needsYou,
+            startedAt: 1_798_233_192,
+            top: GlanceTopSession(
+                sessionID: "550e8400-e29b-41d4-a716-446655440000",
+                title: GlanceCopy.fixRouterClash,
+                project: "harbor-api",
+                line: GlanceCopy.waitingToRunNpmTest,
+                state: "needs_you",
+                why: "approval",
+                pinned: false,
+                atStake: false,
+                fitsBanner: true,
+                startedAt: 1_798_233_192
             ),
-            WidgetLimit(
-                agentID: "codex",
-                name: "Codex",
-                left: 0.71,
-                resetsAt: 1_798_498_800,
-                seenAt: 1_798_233_180,
-                pace: "plenty"
-            ),
-        ],
-        widgets: [
-            AgentWidget(
-                slot: "route-migration",
-                form: .progress,
-                title: "Route migration",
-                value: "12 of 18",
-                progress: 0.67,
-                note: "6 remaining in api/",
-                by: "Codex",
-                updatedAt: 1_798_233_240,
-                expiresAt: 1_798_254_840
-            ),
-        ],
-        supportsPinLater: true
-    )
+            limits: [
+                WidgetLimit(
+                    agentID: "claude",
+                    name: "Claude Code",
+                    left: 0.08,
+                    resetsAt: 1_798_240_800,
+                    seenAt: 1_798_233_180,
+                    pace: "saving"
+                ),
+                WidgetLimit(
+                    agentID: "codex",
+                    name: "Codex",
+                    left: 0.71,
+                    resetsAt: 1_798_498_800,
+                    seenAt: 1_798_233_180,
+                    pace: "plenty"
+                ),
+            ],
+            widgets: [
+                AgentWidget(
+                    slot: "route-migration",
+                    form: .progress,
+                    title: GlanceCopy.routeMigration,
+                    value: GlanceCopy.sampleProgress,
+                    progress: 0.67,
+                    note: GlanceCopy.remainingInApi,
+                    by: "Codex",
+                    updatedAt: 1_798_233_240,
+                    expiresAt: 1_798_254_840
+                ),
+            ],
+            supportsPinLater: true
+        )
+    }
 
     static func isAccessory(_ family: WidgetFamily) -> Bool {
         switch family {

@@ -356,7 +356,7 @@ extension PlacesHelper where Self: PlacesSender {
 
     func updateDeviceRights(id: String, _ update: DeviceRightsUpdate) async throws -> PlaceDevice {
         if let rights = update.rights, !RightsPolicy.isValidAssignment(rights) {
-            throw APIError.forbidden("Device rights must be look, answer, or all.")
+            throw APIError.forbidden(Copy.Validation.deviceRightsMustBeLookAnswer)
         }
         return try await send(
             method: "PATCH",
@@ -369,10 +369,10 @@ extension PlacesHelper where Self: PlacesSender {
 
     func makePairingCode(kind: DeviceKind, rights: DeviceRights) async throws -> PlacesPairingCode {
         guard DeviceKind.pairable.contains(kind) else {
-            throw APIError.forbidden("Pairing kind must be phone or mac.")
+            throw APIError.forbidden(Copy.Validation.pairingKindMustBePhoneOr)
         }
         guard RightsPolicy.isValidAssignment(rights) else {
-            throw APIError.forbidden("Pairing rights must be look, answer, or all.")
+            throw APIError.forbidden(Copy.Validation.pairingRightsMustBeLookAnswer)
         }
         return try await send(
             method: "POST",
@@ -401,7 +401,7 @@ extension PlacesHelper where Self: PlacesSender {
 
     func installPlaceHelper(id: String, confirmed: Bool) async throws -> PlaceInfo {
         guard confirmed else {
-            throw APIError.forbidden("Installing the remote helper requires confirmation.")
+            throw APIError.forbidden(Copy.Validation.installingTheRemoteHelperRequiresConfirmation)
         }
         return try await send(
             method: "POST",
@@ -444,7 +444,7 @@ extension PlacesHelper where Self: PlacesSender {
 
     func moveSession(id: String, _ request: MoveSessionRequest) async throws -> MoveSessionResponse {
         guard request.confirm else {
-            throw APIError.forbidden("Moving a session requires confirmation.")
+            throw APIError.forbidden(Copy.Validation.movingASessionRequiresConfirmation)
         }
         guard !request.targetPlaceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw APIError.invalidURL("target_place_id")

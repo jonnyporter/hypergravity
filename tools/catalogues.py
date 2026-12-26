@@ -52,6 +52,8 @@ def check(strings: dict, tag: str, previous: dict | None = None) -> list[str]:
             problems.append(f"{key} review changed English {source!r}")
         if sorted(SLOT.findall(source)) != sorted(SLOT.findall(text)) or re.search("[{}]", SLOT.sub("", text)):
             problems.append(f"{key} keep the placeholders from {source!r}")
+        if key == "DecisionError.questionAnswersMustGoToApi" and "/api/questions/{1}" not in text:
+            problems.append(f"{key} preserve the example path")
         if key != source and text == key:
             problems.append(f"{key} shows a key")
         if re.search(r"[\u2014!]|(?i:\b(please|oops|successfully)\b)", text):

@@ -633,7 +633,7 @@ struct DefaultWidgetTransport: WidgetTransport {
         guard let baseURL = credentials.effectiveLoopbackURL,
               path.hasPrefix("/"),
               let url = URL(string: baseURL + path) else {
-            throw WidgetClientError.networkError("Invalid loopback address.")
+            throw WidgetClientError.networkError(GlanceCopy.invalidLoopbackAddress)
         }
 
         let config = URLSessionConfiguration.ephemeral
@@ -662,10 +662,10 @@ struct DefaultWidgetTransport: WidgetTransport {
             throw WidgetClientError.networkError(error.localizedDescription)
         }
         guard let http = response as? HTTPURLResponse else {
-            throw WidgetClientError.networkError("Invalid response.")
+            throw WidgetClientError.networkError(GlanceCopy.invalidResponse)
         }
         if (300...399).contains(http.statusCode) {
-            throw WidgetClientError.networkError("Unexpected redirect.")
+            throw WidgetClientError.networkError(GlanceCopy.unexpectedRedirect)
         }
         guard data.count <= WidgetClient.maxResponseBytes else {
             throw WidgetClientError.serverError(statusCode: 413, message: "")
@@ -683,7 +683,7 @@ struct DefaultWidgetTransport: WidgetTransport {
         timeout: TimeInterval
     ) async throws -> WidgetHTTPResponse {
         guard let line = makeLine(route: route, credentials: credentials) else {
-            throw WidgetRouteFailure(error: .networkError("Route is not configured."), didSendRequest: false)
+            throw WidgetRouteFailure(error: .networkError(GlanceCopy.routeIsNotConfigured), didSendRequest: false)
         }
         let sentFlag = WidgetAtomicFlag()
 
@@ -715,12 +715,12 @@ struct DefaultWidgetTransport: WidgetTransport {
                     try await Task.sleep(for: .seconds(timeout))
                     line.close()
                     throw WidgetRouteFailure(
-                        error: .networkError("Timed out."),
+                        error: .networkError(GlanceCopy.timedOut),
                         didSendRequest: sentFlag.get()
                     )
                 }
                 guard let result = try await group.next() else {
-                    throw WidgetRouteFailure(error: .networkError("Ended early."), didSendRequest: sentFlag.get())
+                    throw WidgetRouteFailure(error: .networkError(GlanceCopy.endedEarly), didSendRequest: sentFlag.get())
                 }
                 group.cancelAll()
                 return result
@@ -797,7 +797,7 @@ struct DefaultWidgetTransport: WidgetTransport {
             let packet = try await line.read()
             let frame = try noise.open(packet)
             guard frame.count >= frameHeaderBytes else {
-                throw WidgetClientError.networkError("Invalid frame.")
+                throw WidgetClientError.networkError(GlanceCopy.invalidFrame)
             }
             let kind = frame[frame.startIndex]
             let streamNumber = frame.dropFirst().prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
@@ -810,7 +810,7 @@ struct DefaultWidgetTransport: WidgetTransport {
                 if kind == UInt8(ascii: "X") {
                     throw WidgetClientError.unauthorized
                 }
-                throw WidgetClientError.networkError("Unexpected control frame.")
+                throw WidgetClientError.networkError(GlanceCopy.unexpectedControlFrame)
             }
             guard streamNumber == 1 else {
                 continue
@@ -820,13 +820,13 @@ struct DefaultWidgetTransport: WidgetTransport {
             case UInt8(ascii: "H"):
                 guard !hasHead,
                       let decoded = try? JSONDecoder().decode(ResponseHead.self, from: payload) else {
-                    throw WidgetClientError.networkError("Invalid response header.")
+                    throw WidgetClientError.networkError(GlanceCopy.invalidResponseHeader)
                 }
                 status = decoded.status
                 hasHead = true
             case UInt8(ascii: "D"), UInt8(ascii: "E"):
                 guard hasHead else {
-                    throw WidgetClientError.networkError("Missing response header.")
+                    throw WidgetClientError.networkError(GlanceCopy.missingResponseHeader)
                 }
                 guard whole.count + payload.count <= WidgetClient.maxResponseBytes else {
                     throw WidgetClientError.serverError(statusCode: 413, message: "")
@@ -851,7 +851,7 @@ struct DefaultWidgetTransport: WidgetTransport {
                 default: throw WidgetClientError.networkError(reason)
                 }
             default:
-                throw WidgetClientError.networkError("Unexpected frame kind.")
+                throw WidgetClientError.networkError(GlanceCopy.unexpectedFrameKind)
             }
         }
     }
@@ -1039,7 +1039,7 @@ private final class WidgetTCPLine: WidgetLine, @unchecked Sendable {
                 if let data, !data.isEmpty {
                     continuation.resume(returning: data)
                 } else {
-                    let message = error?.localizedDescription ?? "Connection closed."
+                    let message = error?.localizedDescription ?? GlanceCopy.connectionClosed
                     continuation.resume(throwing: WidgetClientError.networkError(message))
                 }
             }
@@ -1056,7 +1056,7 @@ private final class WidgetTCPLine: WidgetLine, @unchecked Sendable {
     }
 
     func close() {
-        ready.end(with: .failure(WidgetClientError.networkError("Connection closed.")))
+        ready.end(with: .failure(WidgetClientError.networkError(GlanceCopy.connectionClosed)))
         connection.cancel()
     }
 }
@@ -1098,8 +1098,8 @@ private final class WidgetRelayLine: WidgetLine, @unchecked Sendable {
     private var refusal: WidgetClientError? {
         switch (task.response as? HTTPURLResponse)?.statusCode {
         case 401, 403: return .unauthorized
-        case 429: return .networkError("Too many devices are connected to the relay.")
-        case 503: return .networkError("Your Mac isn’t connected to the relay.")
+        case 429: return .networkError(GlanceCopy.tooManyDevicesAreConnectedTo)
+        case 503: return .networkError(GlanceCopy.yourMacIsntConnectedToThe)
         default: return nil
         }
     }
@@ -1113,16 +1113,16 @@ private final class WidgetRelayLine: WidgetLine, @unchecked Sendable {
                 throw refusal ?? WidgetClientError.networkError(error.localizedDescription)
             }
             guard case let .string(text) = message else {
-                throw WidgetClientError.networkError("Connection closed.")
+                throw WidgetClientError.networkError(GlanceCopy.connectionClosed)
             }
             if text.utf8.first == UInt8(ascii: "{") {
                 if (try? JSONDecoder().decode(ControlFrame.self, from: Data(text.utf8)))?.online == false {
-                    throw WidgetClientError.networkError("Your Mac isn’t connected to the relay.")
+                    throw WidgetClientError.networkError(GlanceCopy.yourMacIsntConnectedToThe)
                 }
                 continue
             }
             guard !text.isEmpty, let packet = Data(base64Encoded: text) else {
-                throw WidgetClientError.networkError("Connection closed.")
+                throw WidgetClientError.networkError(GlanceCopy.connectionClosed)
             }
             return packet
         }
