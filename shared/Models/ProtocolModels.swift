@@ -658,31 +658,89 @@ enum SandboxPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendable {
-    case low
-    case medium
-    case high
-    case xhigh
+/// How hard a model or agent thinks before answering. Accepts any word the helper sends so
+/// new levels show up without breaking the list.
+struct ReasoningEffort: RawRepresentable, Codable, Hashable, Identifiable, Sendable {
+    let rawValue: String
 
     var id: String { rawValue }
 
-    var label: String {
-        switch self {
-        case .low: return "Low"
-        case .medium: return "Med"
-        case .high: return "High"
-        case .xhigh: return "X-High"
-        }
+    static let none = ReasoningEffort(rawValue: "none")
+    static let on = ReasoningEffort(rawValue: "on")
+    static let minimal = ReasoningEffort(rawValue: "minimal")
+    static let low = ReasoningEffort(rawValue: "low")
+    static let medium = ReasoningEffort(rawValue: "medium")
+    static let high = ReasoningEffort(rawValue: "high")
+    static let xhigh = ReasoningEffort(rawValue: "xhigh")
+    static let max = ReasoningEffort(rawValue: "max")
+    static let ultra = ReasoningEffort(rawValue: "ultra")
+    static let persistent = ReasoningEffort(rawValue: "persistent")
+
+    /// Known levels from least to most.
+    static let knownOrder: [ReasoningEffort] = [
+        .none, .on, .minimal, .low, .medium, .high, .xhigh, .max, .ultra, .persistent,
+    ]
+
+    /// Fallback for an older helper that sends no `efforts` for models on this Mac.
+    static let fallbackLevels: [ReasoningEffort] = [.low, .medium, .high, .xhigh]
+
+    init(rawValue: String) {
+        self.rawValue = rawValue
     }
 
-    var fullLabel: String {
-        switch self {
-        case .low: return "Low"
-        case .medium: return "Medium"
-        case .high: return "High"
-        case .xhigh: return "Extra high"
-        }
+    init(_ rawValue: String) {
+        self.rawValue = rawValue
     }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "Empty reasoning effort.")
+            )
+        }
+        rawValue = raw
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    /// The nearest level among `available`: the same level, else the next one up in `knownOrder`,
+    /// else the highest there is. For `["none", "on"]`, `on` matches every level except `none`.
+    func nearest(in available: [ReasoningEffort]) -> ReasoningEffort? {
+        guard !available.isEmpty else { return nil }
+        if available.contains(self) { return self }
+        if Set(available) == [.none, .on] { return self == .none ? ReasoningEffort.none : ReasoningEffort.on }
+        if let wished = Self.knownOrder.firstIndex(of: self) {
+            let higher = available.compactMap { level -> (Int, ReasoningEffort)? in
+                guard let rank = Self.knownOrder.firstIndex(of: level), rank >= wished else { return nil }
+                return (rank, level)
+            }
+            if let nextUp = higher.min(by: { $0.0 < $1.0 }) {
+                return nextUp.1
+            }
+        }
+        return available.last
+    }
+
+    /// Deduplicates raw effort words while keeping the helper's order.
+    static func unique(_ raw: [String]) -> [ReasoningEffort] {
+        var seen: Set<String> = []
+        var result: [ReasoningEffort] = []
+        for entry in raw {
+            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            result.append(ReasoningEffort(rawValue: trimmed))
+        }
+        return result
+    }
+
+    var label: String { word }
+
+    var fullLabel: String { word }
 }
 
 enum MessageRole: String, Codable, Sendable {
@@ -1329,8 +1387,9 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         agentID = try c.decodeIfPresent(String.self, forKey: .agentID) ?? Worker.local
         copyOf = try c.decodeIfPresent(String.self, forKey: .copyOf)
         modelID = try c.decodeIfPresent(String.self, forKey: .modelID) ?? ""
-        let effortRaw = try c.decodeIfPresent(String.self, forKey: .reasoningEffort) ?? "medium"
-        reasoningEffort = ReasoningEffort(rawValue: effortRaw) ?? .medium
+        let effortRaw = try c.decodeIfPresent(String.self, forKey: .reasoningEffort)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        reasoningEffort = (effortRaw?.isEmpty == false) ? ReasoningEffort(rawValue: effortRaw!) : .medium
         let modeRaw = try c.decodeIfPresent(String.self, forKey: .agentMode) ?? "agent"
         agentMode = AgentMode(rawValue: modeRaw) ?? .agent
         let sandboxRaw = try c.decodeIfPresent(String.self, forKey: .sandboxPolicy) ?? "workspace"

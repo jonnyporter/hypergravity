@@ -1367,9 +1367,124 @@ enum GetModelRow: Equatable, Sendable {
         return line.localizedCaseInsensitiveContains("paused")
             || line.localizedCaseInsensitiveContains("failed")
     }
+
+/// What a model list shows when a folder or drive cannot be read, or when no models were found.
+struct ModelListNotice: Equatable, Sendable {
+    /// Helper `line` for every place whose state is not `there`, in order without duplicates.
+    let placeLines: [String]
+    /// Extra sentence when any place is `drive_silent` or `no_access`.
+    let accessHelp: String?
+    /// True on the Mac when `accessHelp` is shown so a button opens Privacy & Security, Files & Folders.
+    let showsOpenSetting: Bool
+    /// Shown only when no models were found and every place is `there`.
+    let emptyLine: String?
+
+    var hasPlaceIssues: Bool { !placeLines.isEmpty }
+
+    /// True only when the helper runs models through LM Studio.
+    static func usesLMStudio(
+        engines: [String: EngineStatus],
+        runWith: ModelSettings.RunWith?,
+        hasLoadedModels: Bool
+    ) -> Bool {
+        if let runWith { return runWith == .lmstudio }
+        guard hasLoadedModels else { return false }
+        return engines.isEmpty
+    }
+
+    /// Whether lightweight live polling should refresh `/api/models`, including when any place is
+    /// not `there` so granting access or reconnecting a drive clears the notice even if other models
+    /// are already listed.
+    static func shouldPollModels(
+        models: [ModelInfo],
+        places: [ListedPlace],
+        hasLoaded: Bool,
+        isLooking: Bool,
+        hasModelChange: Bool,
+        needsSync: Bool
+    ) -> Bool {
+        hasModelChange
+            || needsSync
+            || !hasLoaded
+            || isLooking
+            || models.isEmpty
+            || places.contains(where: { $0.state != .there })
+            || models.contains(where: { $0.loaded && $0.sizeBytes == 0 })
+    }
+
+    static func make(
+        modelsCount: Int,
+        places: [ListedPlace],
+        usesLMStudio: Bool,
+        lmStudioOnline: Bool,
+        isLooking: Bool = false,
+        hasLoaded: Bool = true,
+        device: AgentInfo.Device = .this
+    ) -> ModelListNotice {
+        let problemPlaces = places.filter { $0.state != .there }
+        var seen: Set<String> = []
+        let lines = problemPlaces
+            .compactMap(\.problemLine)
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+
+        let needsPermission = problemPlaces.contains { $0.state.mayNeedMacPermission }
+        let hasDriveSilent = problemPlaces.contains { $0.state == .driveSilent }
+        let accessHelp = needsPermission
+            ? Copy.Models.placeAccessHelp(forDrive: hasDriveSilent, on: device)
+            : nil
+        let showsOpenSetting = needsPermission && device == .mac
+
+        let emptyLine: String?
+        if modelsCount > 0 || !problemPlaces.isEmpty {
+            emptyLine = nil
+        } else if !hasLoaded || isLooking {
+            emptyLine = Copy.Models.looking
+        } else if usesLMStudio && !lmStudioOnline {
+            emptyLine = Copy.Models.lmStudioClosed(on: device)
+        } else {
+            emptyLine = Copy.Models.noModels(on: device)
+        }
+
+        return ModelListNotice(
+            placeLines: lines,
+            accessHelp: accessHelp,
+            showsOpenSetting: showsOpenSetting,
+            emptyLine: emptyLine
+        )
+    }
 }
 
 // MARK: - Shared views (Mac and iPhone)
+
+/// Unreadable model places shown above any models that were found, in `HG.muted`.
+struct ModelPlacesNoticeView: View {
+    let notice: ModelListNotice
+    var onOpenSetting: (() -> Void)?
+
+    var body: some View {
+        if notice.hasPlaceIssues {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(notice.placeLines, id: \.self) { line in
+                    Text(line)
+                        .type(Sized.row)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let help = notice.accessHelp {
+                    Text(help)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if notice.showsOpenSetting, let onOpenSetting {
+                    Button(Copy.Models.openSetting, action: onOpenSetting)
+                        .plainButton(HG.accentText)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
 
 /// A thin accent line along the bottom edge of a row while loading or downloading.
 struct ModelProgressLine: View {

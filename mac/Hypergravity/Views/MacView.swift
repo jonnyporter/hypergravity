@@ -90,7 +90,7 @@ private struct MacOverview: View {
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 28)
 
-                    if let work, work.hasLoaded, !work.supportsLocalModels, app.modelServer != .noModels {
+                    if let work, work.hasLoaded, app.usesLMStudio, app.modelServer != .noModels {
                         ModelNotice().padding(.bottom, 20)
                     }
                     if let problem = topProblem {
@@ -198,10 +198,23 @@ private struct MacOverview: View {
 
     // MARK: - Models
 
+    private var listNotice: ModelListNotice {
+        ModelListNotice.make(
+            modelsCount: rows.count,
+            places: app.modelPlaces,
+            usesLMStudio: app.usesLMStudio,
+            lmStudioOnline: app.status?.lmStudioOnline ?? true,
+            isLooking: work?.isLooking ?? false,
+            hasLoaded: work?.hasLoaded ?? false,
+            device: .mac
+        )
+    }
+
     @ViewBuilder
     private var modelsSection: some View {
         let list = rows
         let found = filtered
+        let notice = listNotice
         VStack(alignment: .leading, spacing: 0) {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
@@ -231,8 +244,20 @@ private struct MacOverview: View {
                     .accessibilityLabel(Copy.Models.searchLabel)
             }
 
+            if notice.hasPlaceIssues {
+                ModelPlacesNoticeView(notice: notice) {
+                    Outside.openPrivacyFilesAndFolders()
+                }
+                .padding(.vertical, 12)
+                .overlay(alignment: .top) { Rule() }
+            }
+
             if list.isEmpty {
-                emptyModels
+                if notice.hasPlaceIssues {
+                    Rule()
+                } else {
+                    emptyModels(for: notice)
+                }
             } else {
                 ForEach(found) { model in
                     let offers = rowOffers(for: model)
@@ -271,18 +296,17 @@ private struct MacOverview: View {
     }
 
     @ViewBuilder
-    private var emptyModels: some View {
-        let isWaitingForFirstScan = work?.isLooking == true
-            || (work?.hasLoaded != true && app.status == nil)
+    private func emptyModels(for notice: ModelListNotice) -> some View {
+        let isWaitingForFirstScan = work?.hasLoaded != true || work?.isLooking == true
         if isWaitingForFirstScan {
             Text(Copy.Models.looking)
                 .type(.macRow)
                 .foregroundStyle(HG.muted)
                 .padding(.vertical, 12)
                 .overlay(alignment: .top) { Rule() }
-        } else {
+        } else if let line = notice.emptyLine {
             VStack(alignment: .leading, spacing: 14) {
-                Text(Copy.Models.none)
+                Text(line)
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)

@@ -1,6 +1,172 @@
 import Foundation
 import Observation
 
+/// State of a model folder as the helper sends it, keeping newer states such as `drive_silent`
+/// alongside `ModelPlace.State`.
+enum PlaceState: Equatable, Hashable, Sendable {
+    case there
+    case driveMissing
+    case driveSilent
+    case noAccess
+    case other(String)
+
+    init(rawValue: String) {
+        switch rawValue {
+        case "there": self = .there
+        case "drive_missing": self = .driveMissing
+        case "drive_silent": self = .driveSilent
+        case "no_access": self = .noAccess
+        default: self = .other(rawValue)
+        }
+    }
+
+    init(_ state: ModelPlace.State) {
+        switch state {
+        case .there: self = .there
+        case .driveMissing: self = .driveMissing
+        case .noAccess: self = .noAccess
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .there: return "there"
+        case .driveMissing: return "drive_missing"
+        case .driveSilent: return "drive_silent"
+        case .noAccess: return "no_access"
+        case let .other(raw): return raw
+        }
+    }
+
+    /// True when macOS may be waiting on a Files & Folders prompt on the Mac.
+    var mayNeedMacPermission: Bool {
+        self == .driveSilent || self == .noAccess
+    }
+}
+
+/// A model folder from `GET /api/models` with its exact wire state.
+struct ListedPlace: Identifiable, Equatable, Sendable {
+    let place: ModelPlace
+    let state: PlaceState
+
+    var id: String { place.id }
+    var path: String { place.path }
+    var name: String { place.name }
+    var line: String? { place.line }
+
+    init(place: ModelPlace, state: PlaceState? = nil) {
+        self.place = place
+        self.state = state ?? PlaceState(place.state)
+    }
+
+    /// The line to show when this place is not `there`.
+    var problemLine: String? {
+        guard state != .there else { return nil }
+        if let line = place.line?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty {
+            return line
+        }
+        let fallback: String
+        switch state {
+        case .there: return nil
+        case .driveMissing: fallback = Copy.Models.driveMissing
+        case .driveSilent: fallback = Copy.Models.driveSilent
+        case .noAccess: fallback = Copy.Models.noAccess
+        case .other: fallback = Copy.Models.placeUnavailable
+        }
+        let name = place.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? fallback : "\(fallback), \(name)"
+    }
+}
+
+/// What `GET /api/models` returns, including per-model thinking levels and exact place states
+/// alongside `ModelsResponse`.
+struct ModelsCatalog: Decodable, Equatable, Sendable {
+    let response: ModelsResponse
+    /// Per-model thinking levels sent by the helper. Models without an `efforts` key (older
+    /// helpers) are omitted so callers can tell absent from an explicit empty list.
+    let modelEfforts: [String: [ReasoningEffort]]
+    /// Model folders with their exact wire state, including `drive_silent` and future states.
+    let places: [ListedPlace]
+
+    private struct KindlyEffortWord: Decodable {
+        let value: String?
+
+        init(from decoder: Decoder) throws {
+            value = try? String(from: decoder)
+        }
+    }
+
+    private struct RawModel: Decodable {
+        let id: String
+        let efforts: [ReasoningEffort]?
+
+        enum CodingKeys: String, CodingKey { case id, efforts }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            if let list: [KindlyEffortWord] = c.kindly(.efforts) {
+                efforts = ReasoningEffort.unique(list.compactMap(\.value))
+            } else {
+                efforts = nil
+            }
+        }
+    }
+
+    private struct RawPlace: Decodable {
+        let place: ModelPlace
+        let rawState: String?
+
+        enum CodingKeys: String, CodingKey { case state }
+
+        init(from decoder: Decoder) throws {
+            place = try ModelPlace(from: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            rawState = c.kindly(.state)
+        }
+
+        var listed: ListedPlace {
+            ListedPlace(place: place, state: rawState.map(PlaceState.init(rawValue:)))
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case models, places
+    }
+
+    init(
+        response: ModelsResponse,
+        modelEfforts: [String: [ReasoningEffort]] = [:],
+        places: [ListedPlace]? = nil
+    ) {
+        self.response = response
+        self.modelEfforts = modelEfforts
+        self.places = places ?? response.places.map { ListedPlace(place: $0) }
+    }
+
+    init(from decoder: Decoder) throws {
+        response = try ModelsResponse(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawModels: [RawModel] = c.kindly(all: .models)
+        var effortsByID: [String: [ReasoningEffort]] = [:]
+        for item in rawModels {
+            if let efforts = item.efforts {
+                effortsByID[item.id] = efforts
+            }
+        }
+        modelEfforts = effortsByID
+        let rawPlaces: [RawPlace] = c.kindly(all: .places)
+        places = rawPlaces.map(\.listed)
+    }
+}
+
+extension APIClient {
+    func fetchModelsCatalog(again: Bool = false) async throws -> ModelsCatalog {
+        let query = again ? [URLQueryItem(name: "again", value: "1")] : []
+        return try await send(method: "GET", path: "/api/models", queryItems: query, timeout: 20)
+    }
+}
+
 /// Everything about models on this Mac, shared across all model screens of the app.
 @MainActor @Observable
 final class ModelsWork {
@@ -42,6 +208,8 @@ final class ModelsWork {
 
     private(set) var downloads: [ModelDownload] = []
     private(set) var places: [ModelPlace] = []
+    private(set) var listedPlaces: [ListedPlace] = []
+    private(set) var modelEfforts: [String: [ReasoningEffort]] = [:]
     private(set) var engines: [String: EngineStatus] = [:]
     private(set) var isLooking = false
     private(set) var hasLoaded = false
@@ -130,6 +298,7 @@ final class ModelsWork {
     @ObservationIgnored private var needsAnotherRefresh = false
     @ObservationIgnored private var modelsGeneration: UInt64 = 0
     @ObservationIgnored private var downloadsGeneration: UInt64 = 0
+    @ObservationIgnored private var settingsGeneration: UInt64 = 0
 
     init(
         _ helper: any ModelsHelper,
@@ -153,6 +322,15 @@ final class ModelsWork {
 
     /// True when the helper runs models on this Mac itself, false for older or LM Studio only helpers.
     var supportsLocalModels: Bool { !engines.isEmpty }
+
+    /// True only when the helper runs models with LM Studio.
+    var usesLMStudio: Bool {
+        ModelListNotice.usesLMStudio(
+            engines: engines,
+            runWith: settings?.runWith,
+            hasLoadedModels: hasLoaded
+        )
+    }
 
     var hasUnfinishedDownloads: Bool {
         if downloads.contains(where: { !$0.state.isFinished }) { return true }
@@ -689,9 +867,9 @@ final class ModelsWork {
         modelsGeneration &+= 1
         let generation = modelsGeneration
         do {
-            let response = try await helper.fetchModelList(again: again)
+            let catalog = try await fetchCatalog(again: again)
             if modelsGeneration == generation {
-                applyModelList(response)
+                applyCatalog(catalog)
                 problem = nil
             }
             await refreshDownloads()
@@ -707,6 +885,22 @@ final class ModelsWork {
     func take(_ response: ModelsResponse) {
         modelsGeneration &+= 1
         applyModelList(response)
+    }
+
+    /// Takes a model catalog already fetched elsewhere, keeping efforts and exact place states in sync.
+    func take(_ catalog: ModelsCatalog) {
+        modelsGeneration &+= 1
+        applyCatalog(catalog)
+    }
+
+    /// Monotonic counter bumped on settings writes so background reads can discard stale values.
+    var settingsVersion: UInt64 { settingsGeneration }
+
+    /// Takes model settings already fetched elsewhere if no newer write happened meanwhile.
+    func take(_ settings: ModelSettings, ifVersion version: UInt64? = nil) {
+        if let version, settingsGeneration != version { return }
+        settingsGeneration &+= 1
+        self.settings = settings
     }
 
     /// Takes live loading progress from `/api/models/loading` while a model goes into memory.
@@ -774,15 +968,22 @@ final class ModelsWork {
         }
     }
 
+    private func fetchCatalog(again: Bool) async throws -> ModelsCatalog {
+        if let api = helper as? APIClient {
+            return try await api.fetchModelsCatalog(again: again)
+        }
+        return ModelsCatalog(response: try await helper.fetchModelList(again: again))
+    }
+
     @discardableResult
     private func refreshModels(again: Bool) async -> Bool {
         modelsGeneration &+= 1
         let generation = modelsGeneration
         let arrivalsBefore = pendingArrivals
         do {
-            let response = try await helper.fetchModelList(again: again)
+            let catalog = try await fetchCatalog(again: again)
             guard modelsGeneration == generation else { return true }
-            applyModelList(response, resolvedArrivals: arrivalsBefore)
+            applyCatalog(catalog, resolvedArrivals: arrivalsBefore)
             return true
         } catch {
             guard !error.isCancellation else { return false }
@@ -793,9 +994,23 @@ final class ModelsWork {
         }
     }
 
-    private func applyModelList(_ response: ModelsResponse, resolvedArrivals: Set<String> = []) {
+    private func applyCatalog(_ catalog: ModelsCatalog, resolvedArrivals: Set<String> = []) {
+        modelEfforts = catalog.modelEfforts
+        listedPlaces = catalog.places
+        applyModelList(catalog.response, syncPlaces: false, resolvedArrivals: resolvedArrivals)
+    }
+
+    private func applyModelList(
+        _ response: ModelsResponse,
+        syncPlaces: Bool = true,
+        resolvedArrivals: Set<String> = []
+    ) {
         rawModels = response.models
         places = response.places
+        if syncPlaces {
+            modelEfforts = [:]
+            listedPlaces = response.places.map { ListedPlace(place: $0) }
+        }
         engines = response.engines
         isLooking = response.looking
         hasLoaded = true
@@ -1224,8 +1439,12 @@ final class ModelsWork {
     }
 
     func loadSettings() async {
+        let version = settingsGeneration
         do {
-            settings = try await helper.fetchModelSettings()
+            let fetched = try await helper.fetchModelSettings()
+            guard settingsGeneration == version else { return }
+            settingsGeneration &+= 1
+            settings = fetched
         } catch {
             guard !error.isCancellation else { return }
             if Self.isUnsupportedRoute(error), !supportsLocalModels { return }
@@ -1238,8 +1457,11 @@ final class ModelsWork {
         isChangingSettings = true
         defer { isChangingSettings = false }
         problem = nil
+        settingsGeneration &+= 1
         do {
-            settings = try await helper.changeModelSettings(change)
+            let updated = try await helper.changeModelSettings(change)
+            settingsGeneration &+= 1
+            settings = updated
             if change.runWith != nil {
                 now = nil
             }

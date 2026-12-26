@@ -109,6 +109,7 @@ struct MacChoiceRow: View {
     var note: String?
     let isOn: Bool
     var trailing: String?
+    var isTrailingMono = true
     var hasRule = true
     let action: () -> Void
 
@@ -118,7 +119,10 @@ struct MacChoiceRow: View {
                 ChoiceMark(isOn: isOn, size: 14)
                 MacRowText(title: title, note: note, isStrong: isOn)
                 if let trailing {
-                    Text(trailing).type(.macMono).foregroundStyle(HG.dim)
+                    Text(trailing)
+                        .type(isTrailingMono ? .macMono : .macNote)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize()
                 }
             }
             .padding(.vertical, 7)

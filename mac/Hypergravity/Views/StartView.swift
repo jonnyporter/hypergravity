@@ -179,6 +179,7 @@ struct ModelNotice: View {
     }
 
     private var words: (text: String, button: String?)? {
+        guard app.usesLMStudio else { return nil }
         switch app.modelServer {
         case .unknown, .noneLoaded, .ready: return nil
         case .notInstalled: return ("LM Studio isn’t installed. Hypergravity uses it to run models on this Mac.", "Get LM Studio")

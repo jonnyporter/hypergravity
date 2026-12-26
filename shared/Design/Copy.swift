@@ -1252,8 +1252,39 @@ enum Copy {
         /// Where: in place of the list when search matches nothing. Longest: 30.
         static let noMatch = "No matching models."
         // words: draft
+        /// Where: heading above the thinking effort chooser in both pickers. Longest: 20.
+        static let thinkingEffort = "Thinking effort"
+        // words: draft
+        /// Where: quiet disclosure row above older model versions of an agent. Longest: 20.
+        static let olderVersions = "Older versions"
+        // words: draft
+        /// Where: quiet word at the right of an agent's default model. Longest: 12.
+        static let defaultTag = "Default"
+        // words: draft
         /// Where: in place of the list when there are no models on this Mac at all. Longest: 40.
         static let none = "No models on this Mac yet."
+        // words: draft
+        /// Where: in place of an empty model list when all places are readable. Longest: 64.
+        static func noModels(on device: AgentInfo.Device = .this) -> String {
+            "No models on \(device == .mac ? "this" : "your") Mac. Download one or add a model folder."
+        }
+        // words: draft
+        /// Where: in place of an empty model list only when the helper runs models with LM Studio
+        /// and LM Studio is closed. Longest: 44.
+        static func lmStudioClosed(on device: AgentInfo.Device = .this) -> String {
+            "LM Studio isn’t open on \(device == .mac ? "this" : "your") Mac."
+        }
+        // words: draft
+        /// Where: below a `drive_silent` or `no_access` place line above the model list.
+        /// True: macOS often shows a permission prompt on the Mac's screen after an update.
+        /// Longest: 140.
+        static func placeAccessHelp(forDrive: Bool, on device: AgentInfo.Device = .this) -> String {
+            let target = forDrive ? "that drive" : "that folder"
+            if device == .mac {
+                return "macOS may be asking whether Hypergravity can read \(target). Allow it, or turn it on in Privacy & Security, Files & Folders."
+            }
+            return "macOS may be asking on your Mac’s screen whether Hypergravity can read \(target). Allow it there."
+        }
         // words: draft
         /// Where: in place of the list while the helper is still looking for the first time.
         /// Longest: 30.
@@ -1329,6 +1360,10 @@ enum Copy {
         static let incomplete = "Download stopped, missing files"
         // words: draft
         static let driveMissing = "Drive disconnected"
+        // words: draft
+        static let driveSilent = "Drive not responding"
+        // words: draft
+        static let placeUnavailable = "Folder isn’t available"
         // words: draft
         static let noAccess = "macOS doesn’t allow access to its folder"
         // words: draft

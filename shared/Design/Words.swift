@@ -159,10 +159,19 @@ extension SandboxPolicy {
 extension ReasoningEffort {
     var word: String {
         switch self {
+        case .none: return "Off"
+        case .on: return "On"
+        case .minimal: return "Minimal"
         case .low: return "Low"
         case .medium: return "Medium"
         case .high: return "High"
-        case .xhigh: return "Highest"
+        case .xhigh: return "Extra high"
+        case .max: return "Max"
+        case .ultra: return "Ultra"
+        case .persistent: return "Persistent"
+        default:
+            guard let first = rawValue.first else { return rawValue }
+            return first.uppercased() + rawValue.dropFirst()
         }
     }
 }

@@ -7,6 +7,12 @@ final class AppState: ObservableObject {
     @Published var connectionConfig: ConnectionConfig?
     @Published var serverStatus: ServerStatus?
     @Published var models: [ModelInfo] = []
+    @Published private(set) var modelPlaces: [ListedPlace] = []
+    @Published private(set) var modelEngines: [String: EngineStatus] = [:]
+    @Published private(set) var modelEfforts: [String: [ReasoningEffort]] = [:]
+    @Published private(set) var modelRunWith: ModelSettings.RunWith?
+    @Published private(set) var hasLoadedModels = false
+    @Published private(set) var isLookingForModels = false
     @Published private var loadedContexts = LoadedContextTracker()
     /// Claude Code, Codex and Antigravity on the Mac, whether they can work or not.
     @Published private(set) var agents: [AgentInfo] = []
@@ -49,6 +55,9 @@ final class AppState: ObservableObject {
     private var missedAnswers = 0
     private var loadTask: Task<Void, Never>?
     private var isStoppingLoad = false
+    private var modelSettingsTask: Task<Void, Never>?
+    private var modelSettingsGeneration: UInt64 = 0
+    private var modelSettingsUnsupported = false
     private let defaults: UserDefaults
 
     private enum Key {
@@ -113,6 +122,7 @@ final class AppState: ObservableObject {
     /// may not be the one it was last verified on.
     private func reconnect() {
         guard let client = apiClient else { return }
+        modelSettingsUnsupported = false
         Task {
             await client.invalidateVerifiedRoutes()
             networkGeneration += 1
@@ -157,6 +167,15 @@ final class AppState: ObservableObject {
 
     var isPaired: Bool {
         connectionConfig?.isConfigured == true
+    }
+
+    /// True only when the helper runs models with LM Studio.
+    var usesLMStudio: Bool {
+        ModelListNotice.usesLMStudio(
+            engines: modelEngines,
+            runWith: modelRunWith,
+            hasLoadedModels: hasLoadedModels
+        )
     }
 
     var preferredDefaultModelID: String {
@@ -403,6 +422,16 @@ final class AppState: ObservableObject {
         self.macBefore = nil
         self.serverStatus = status
         self.models = []
+        self.modelPlaces = []
+        self.modelEngines = [:]
+        self.modelEfforts = [:]
+        self.modelRunWith = nil
+        self.hasLoadedModels = false
+        self.isLookingForModels = false
+        self.modelSettingsTask?.cancel()
+        self.modelSettingsTask = nil
+        self.modelSettingsGeneration &+= 1
+        self.modelSettingsUnsupported = false
         self.loadedContexts.reset()
         self.agents = []
         self.sessions = []
@@ -438,6 +467,16 @@ final class AppState: ObservableObject {
         macBefore = nil
         serverStatus = nil
         models = []
+        modelPlaces = []
+        modelEngines = [:]
+        modelEfforts = [:]
+        modelRunWith = nil
+        hasLoadedModels = false
+        isLookingForModels = false
+        modelSettingsTask?.cancel()
+        modelSettingsTask = nil
+        modelSettingsGeneration &+= 1
+        modelSettingsUnsupported = false
         loadedContexts.reset()
         agents = []
         sessions = []
@@ -506,10 +545,10 @@ final class AppState: ObservableObject {
 
                 let epoch = self.loadedContexts.epoch
                 async let statusTask = client.fetchStatus()
-                async let modelsTask = client.fetchModels()
+                async let modelsTask = client.fetchModelsCatalog()
                 async let sessionsTask = client.fetchSessions()
 
-                let (status, fetchedModels, fetchedSessions) = try await (statusTask, modelsTask, sessionsTask)
+                let (status, fetchedCatalog, fetchedSessions) = try await (statusTask, modelsTask, sessionsTask)
                 guard !Task.isCancelled,
                       self.pairingGeneration == expectedGeneration,
                       self.apiClient === client else {
@@ -524,11 +563,11 @@ final class AppState: ObservableObject {
 
                 if self.loadedContexts.canApply(epoch: epoch) {
                     self.serverStatus = status
-                    self.models = fetchedModels
+                    self.applyModelsCatalog(fetchedCatalog, from: client, generation: expectedGeneration, refreshSettings: true)
                     self.loadedContexts.applySnapshot(
                         epoch: epoch,
                         status: status,
-                        models: fetchedModels,
+                        models: fetchedCatalog.response.models,
                         modelsRefreshed: true
                     )
                 }
@@ -716,10 +755,14 @@ final class AppState: ObservableObject {
                 if serverStatus != status {
                     serverStatus = status
                 }
-                shouldFetchModels = hasOtherModel
-                    || loadedContexts.needsModelsSync
-                    || models.isEmpty
-                    || models.contains(where: { $0.loaded && $0.sizeBytes == 0 })
+                shouldFetchModels = ModelListNotice.shouldPollModels(
+                    models: models,
+                    places: modelPlaces,
+                    hasLoaded: hasLoadedModels,
+                    isLooking: isLookingForModels,
+                    hasModelChange: hasOtherModel,
+                    needsSync: loadedContexts.needsModelsSync
+                )
             }
             if sessions != fetchedSessions {
                 sessions = fetchedSessions
@@ -736,11 +779,11 @@ final class AppState: ObservableObject {
             // Which one is loaded can change on the Mac as well.
             var modelsRefreshed = false
             if shouldFetchModels,
-               let fetchedModels = try? await client.fetchModels(),
+               let fetchedCatalog = try? await client.fetchModelsCatalog(),
                !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client,
                !isRefreshing,
                loadedContexts.canApply(epoch: epoch) {
-                if fetchedModels != models { models = fetchedModels }
+                applyModelsCatalog(fetchedCatalog, from: client, generation: expectedGeneration, refreshSettings: modelRunWith == nil)
                 modelsRefreshed = true
             }
             if loadedContexts.canApply(epoch: epoch) {
@@ -893,14 +936,59 @@ final class AppState: ObservableObject {
         load = nil
     }
 
+    private func applyModelsCatalog(
+        _ catalog: ModelsCatalog,
+        from client: APIClient,
+        generation: Int,
+        refreshSettings: Bool
+    ) {
+        let fetchedModels = catalog.response.models
+        if models != fetchedModels { models = fetchedModels }
+        if modelPlaces != catalog.places { modelPlaces = catalog.places }
+        if modelEngines != catalog.response.engines { modelEngines = catalog.response.engines }
+        if modelEfforts != catalog.modelEfforts { modelEfforts = catalog.modelEfforts }
+        isLookingForModels = catalog.response.looking
+        hasLoadedModels = true
+        if catalog.response.engines.isEmpty {
+            modelSettingsTask?.cancel()
+            modelSettingsTask = nil
+            modelSettingsGeneration &+= 1
+            modelRunWith = nil
+            return
+        }
+        guard !modelSettingsUnsupported, refreshSettings || modelRunWith == nil else { return }
+        modelSettingsTask?.cancel()
+        modelSettingsGeneration &+= 1
+        let settingsGen = modelSettingsGeneration
+        modelSettingsTask = Task { [weak self] in
+            do {
+                let settings = try await client.fetchModelSettings()
+                guard let self,
+                      !Task.isCancelled,
+                      self.pairingGeneration == generation,
+                      self.apiClient === client,
+                      self.modelSettingsGeneration == settingsGen else { return }
+                self.modelRunWith = settings.runWith
+            } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
+                guard let self,
+                      self.pairingGeneration == generation,
+                      self.apiClient === client,
+                      self.modelSettingsGeneration == settingsGen else { return }
+                self.modelSettingsUnsupported = true
+            } catch {
+                // Transient errors retry on the next refresh.
+            }
+        }
+    }
+
     func refreshModelsAndStatus() async {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
         let epoch = loadedContexts.epoch
         do {
-            let (status, fetchedModels) = try await patiently {
+            let (status, fetchedCatalog) = try await patiently {
                 async let statusTask = client.fetchStatus()
-                async let modelsTask = client.fetchModels()
+                async let modelsTask = client.fetchModelsCatalog()
                 return try await (statusTask, modelsTask)
             }
             guard !Task.isCancelled,
@@ -908,11 +996,11 @@ final class AppState: ObservableObject {
                   apiClient === client else { return }
             if loadedContexts.canApply(epoch: epoch) {
                 self.serverStatus = status
-                self.models = fetchedModels
+                self.applyModelsCatalog(fetchedCatalog, from: client, generation: expectedGeneration, refreshSettings: true)
                 self.loadedContexts.applySnapshot(
                     epoch: epoch,
                     status: status,
-                    models: fetchedModels,
+                    models: fetchedCatalog.response.models,
                     modelsRefreshed: true
                 )
             }

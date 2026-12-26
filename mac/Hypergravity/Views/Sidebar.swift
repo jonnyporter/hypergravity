@@ -208,7 +208,11 @@ struct MacSentence {
         case .notInstalled: return ("LM Studio not installed", "Needed for models on this Mac.", nil)
         case .closed: return ("LM Studio isn’t open", "Open it to run models on this Mac.", nil)
         case let .farAway(host): return ("No models", "LM Studio on \(host) isn’t responding.", nil)
-        case .noModels: return ("No models", free ?? "", nil)
+        case .noModels:
+            if let placeLine = app.modelPlaces.first(where: { $0.state != .there })?.problemLine {
+                return (placeLine, free ?? "", nil)
+            }
+            return ("No models", free ?? "", nil)
         case .noneLoaded: return ("No model loaded", free ?? "A model loads when you send a message.", nil)
         case .ready:
             let name = app.loadedModel?.displayName ?? app.status?.loadedModels.first.map(app.modelName) ?? "Ready"

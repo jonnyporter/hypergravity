@@ -52,20 +52,50 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     struct Model: Codable, Identifiable, Equatable, Sendable {
         let id: String
         let name: String
-        /// How long it can be told to think. Empty when it cannot be told.
-        let efforts: [String]
+        /// How long it can be told to think, from least to most. Empty when it cannot be told.
+        let efforts: [ReasoningEffort]
+        /// The level it begins with by itself, or `nil` when the agent does not tell.
+        let defaultEffort: ReasoningEffort?
+        /// True for an earlier version, shown below the others behind "Older versions".
+        let isOlder: Bool
+        /// Only for the entry "default": the name of the model behind it right now.
+        let standsFor: String?
 
-        init(id: String, name: String, efforts: [String] = ["low", "medium", "high", "xhigh"]) {
+        enum CodingKeys: String, CodingKey {
+            case id, name, efforts
+            case defaultEffort = "default_effort"
+            case isOlder = "is_older"
+            case standsFor = "stands_for"
+        }
+
+        init(
+            id: String,
+            name: String,
+            efforts: [ReasoningEffort] = ReasoningEffort.fallbackLevels,
+            defaultEffort: ReasoningEffort? = nil,
+            isOlder: Bool = false,
+            standsFor: String? = nil
+        ) {
             self.id = id
             self.name = name
             self.efforts = efforts
+            self.defaultEffort = defaultEffort
+            self.isOlder = isOlder
+            self.standsFor = standsFor
         }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
             name = try c.decode(String.self, forKey: .name)
-            efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
+            efforts = ReasoningEffort.unique(c.kindly(all: .efforts))
+            let rawDefault = (c.kindly(.defaultEffort) as String?)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            defaultEffort = (rawDefault?.isEmpty == false) ? ReasoningEffort(rawValue: rawDefault!) : nil
+            isOlder = c.kindly(.isOlder) ?? false
+            let rawStandsFor = (c.kindly(.standsFor) as String?)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            standsFor = (rawStandsFor?.isEmpty == false) ? rawStandsFor : nil
         }
     }
 
@@ -161,8 +191,40 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     /// Its first choice, for someone who has not chosen.
     var worker: Worker { Worker(agentID: id, modelID: defaultModel) }
 
+    /// Current models first, then earlier versions behind one quiet row, keeping the helper's order.
+    struct ModelSections: Equatable, Sendable {
+        let current: [Model]
+        let older: [Model]
+
+        var hasOlder: Bool { !older.isEmpty }
+    }
+
+    var modelSections: ModelSections {
+        ModelSections(
+            current: models.filter { !$0.isOlder },
+            older: models.filter(\.isOlder)
+        )
+    }
+
     func uses(_ model: Model, for worker: Worker) -> Bool {
         worker.agentID == id && (worker.modelID == model.id || (worker.modelID == Worker.anyModel && model.id == defaultModel))
+    }
+
+    /// True when `worker` points to one of this agent's earlier versions.
+    func usesOlderModel(for worker: Worker?) -> Bool {
+        guard let worker else { return false }
+        return models.contains { $0.isOlder && uses($0, for: worker) }
+    }
+
+    /// Quiet word at the right of a model row: what "default" stands for, or "Default" on the default model.
+    func trailingWord(for model: Model) -> String? {
+        if let standsFor = model.standsFor, !standsFor.isEmpty {
+            return standsFor
+        }
+        if model.id == defaultModel && model.id != Worker.anyModel {
+            return Copy.Models.defaultTag
+        }
+        return nil
     }
 
     /// Why it cannot be chosen, or `nil` if it can.
@@ -252,12 +314,37 @@ extension Worker {
 
     /// Only the model, or only the agent where nobody chose a model.
     func shortName(models: [ModelInfo], agents: [AgentInfo]) -> String {
-        name(models: models, agents: agents).components(separatedBy: ", ").last ?? modelID
+        if isLocal { return name(models: models, agents: agents) }
+        guard modelID != Worker.anyModel, !modelID.isEmpty else {
+            return AgentInfo.name(of: agentID, in: agents)
+        }
+        return agents.first { $0.id == agentID }?.models.first { $0.id == modelID }?.name ?? modelID
     }
 
-    /// Whether someone can say how long it thinks.
+    /// Thinking levels accepted by this worker, from least to most. Empty when nobody can choose.
+    func efforts(
+        models: [ModelInfo],
+        agents: [AgentInfo],
+        localEfforts: [String: [ReasoningEffort]] = [:]
+    ) -> [ReasoningEffort] {
+        if isLocal {
+            if let listed = localEfforts[modelID] {
+                return listed
+            }
+            guard models.contains(where: { $0.id == modelID }) else { return [] }
+            return ReasoningEffort.fallbackLevels
+        }
+        guard let agent = agents.first(where: { $0.id == agentID }),
+              let model = agent.models.first(where: { agent.uses($0, for: self) }) else {
+            return []
+        }
+        return model.efforts
+    }
+
+    /// Whether someone can say how long it thinks. Kept for existing callers; new code uses `efforts`.
     func takesEffort(agents: [AgentInfo]) -> Bool {
-        guard !isLocal, let agent = agents.first(where: { $0.id == agentID }),
+        guard !isLocal else { return true }
+        guard let agent = agents.first(where: { $0.id == agentID }),
               let model = agent.models.first(where: { agent.uses($0, for: self) }) else { return true }
         return !model.efforts.isEmpty
     }

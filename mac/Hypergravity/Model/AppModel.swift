@@ -94,6 +94,8 @@ final class AppModel {
     @ObservationIgnored private var savedCount = 0
     /// Counts model loads, unloads, and session switches so stale polls don't overwrite them.
     @ObservationIgnored private var modelEpoch = 0
+    @ObservationIgnored private var modelSettingsUnsupported = false
+    @ObservationIgnored private var needsModelSettingsRefresh = true
 
     init(supervisor: HelperSupervisor? = nil, preferences: Preferences? = nil, login: LoginItem? = nil) {
         self.supervisor = supervisor ?? HelperSupervisor()
@@ -129,7 +131,10 @@ final class AppModel {
 
     /// Looks again now instead of after the pause.
     func refresh(all: Bool = false) {
-        if all { overviewAt = nil }
+        if all {
+            overviewAt = nil
+            needsModelSettingsRefresh = true
+        }
         pause?.cancel()
     }
 
@@ -191,6 +196,8 @@ final class AppModel {
         }
         connected = running
         isOldHelper = false
+        modelSettingsUnsupported = false
+        needsModelSettingsRefresh = true
         overviewAt = nil
     }
 
@@ -306,7 +313,7 @@ final class AppModel {
         overviewAt = .now
         let epoch = modelEpoch
         async let statusReply = client.fetchStatus()
-        async let modelsReply = client.fetchModelList(again: false)
+        async let modelsReply = client.fetchModelsCatalog(again: false)
         async let agents = client.fetchAgents()
         let statusResult = try? await statusReply
         let modelsResult = try? await modelsReply
@@ -340,8 +347,9 @@ final class AppModel {
                     reading = nil
                 }
             }
-            if let reply = modelsResult {
-                modelsWork?.take(reply)
+            if let catalog = modelsResult {
+                modelsWork?.take(catalog)
+                let reply = catalog.response
                 let newModels = modelsWork?.rows ?? reply.models
                 if newModels != self.models { self.models = newModels }
                 var lengths: [String: Int] = [:]
@@ -354,6 +362,20 @@ final class AppModel {
                     let reported = lengths[last.modelID] ?? (statusLoadedContext?.modelID == last.modelID ? statusLoadedContext?.length : nil)
                     if !stillLoaded || (reported != nil && last.length != nil && reported != last.length) {
                         lastLoadedContext = nil
+                    }
+                }
+                if let work = modelsWork, work.supportsLocalModels, !modelSettingsUnsupported,
+                   needsModelSettingsRefresh || work.settings == nil {
+                    let version = work.settingsVersion
+                    do {
+                        let fetchedSettings = try await client.fetchModelSettings()
+                        work.take(fetchedSettings, ifVersion: version)
+                        needsModelSettingsRefresh = false
+                    } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
+                        modelSettingsUnsupported = true
+                        needsModelSettingsRefresh = false
+                    } catch {
+                        // Transient failure: leave `needsModelSettingsRefresh` true to retry on the next poll.
                     }
                 }
             }
@@ -486,8 +508,29 @@ final class AppModel {
 
     var memory: MemoryShare? { MemoryShare(status: status, models: models) }
 
+    var modelEfforts: [String: [ReasoningEffort]] {
+        modelsWork?.modelEfforts ?? [:]
+    }
+
+    var modelPlaces: [ListedPlace] {
+        modelsWork?.listedPlaces ?? []
+    }
+
+    /// True only when the helper runs models with LM Studio.
+    var usesLMStudio: Bool {
+        modelsWork?.usesLMStudio ?? false
+    }
+
     var modelServer: ModelServer {
-        ModelServer.read(status: status, models: models, address: settings?.lmStudioURL, isInstalled: LMStudio.app != nil)
+        if !usesLMStudio {
+            guard let status else { return .unknown }
+            if !status.loadedModels.isEmpty || models.contains(where: \.loaded) { return .ready }
+            if models.isEmpty {
+                return modelsWork?.hasLoaded == true ? .noModels : .unknown
+            }
+            return .noneLoaded
+        }
+        return ModelServer.read(status: status, models: models, address: settings?.lmStudioURL, isInstalled: LMStudio.app != nil)
     }
 
     /// Who works in a new session, until someone chooses.

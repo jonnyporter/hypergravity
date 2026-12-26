@@ -404,7 +404,7 @@ struct MacSentence {
         if let load = appState.load, load.phase == .running {
             model = "Loading \(appState.displayName(for: load.modelID))"
             memory = "This can take a minute."
-        } else if !status.lmStudioOnline {
+        } else if appState.usesLMStudio, !status.lmStudioOnline {
             model = "LM Studio isn’t open"
             memory = Copy.List.opensLMStudio
         } else if let name = appState.loadedModelDisplayName {
@@ -460,12 +460,12 @@ private struct EmptyHome: View {
 
     private var title: String {
         guard let status = appState.serverStatus else { return "Connecting to your Mac" }
-        return status.lmStudioOnline ? "Your Mac is ready" : "LM Studio isn’t open"
+        return (!appState.usesLMStudio || status.lmStudioOnline) ? "Your Mac is ready" : "LM Studio isn’t open"
     }
 
     private var note: String {
         guard let status = appState.serverStatus else { return "This takes a moment." }
-        guard status.lmStudioOnline else { return "Open LM Studio on your Mac to use its models." }
+        guard !appState.usesLMStudio || status.lmStudioOnline else { return "Open LM Studio on your Mac to use its models." }
         guard let name = appState.loadedModelDisplayName else {
             return "Choose a project and describe the task. A model loads when you start."
         }

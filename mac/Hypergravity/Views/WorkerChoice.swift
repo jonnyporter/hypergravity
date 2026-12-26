@@ -25,11 +25,9 @@ struct WorkerChoice: View {
                     close()
                 }
                 .ignoresLengthFieldCommit()
-                if worker?.takesEffort(agents: app.agents) ?? true {
-                    VStack(alignment: .leading, spacing: 8) {
-                        MacLabel("Thinking effort")
-                        SegmentRow(label: "Thinking effort", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
-                    }
+                let efforts = chosenEfforts
+                if !efforts.isEmpty {
+                    EffortChooser(options: efforts, effort: $effort)
                 }
                 // The other agents look after their own memory.
                 if worker?.isLocal ?? true {
@@ -39,6 +37,14 @@ struct WorkerChoice: View {
             }
             .lengthFieldScope(fieldArea)
         }
+    }
+
+    private var chosenEfforts: [ReasoningEffort] {
+        guard let worker else { return [] }
+        if !worker.isLocal, app.agents.first(where: { $0.id == worker.agentID })?.problem != nil {
+            return []
+        }
+        return worker.efforts(models: app.models, agents: app.agents, localEfforts: app.modelEfforts)
     }
 }
 
@@ -73,6 +79,7 @@ private struct WorkerList: View {
             Group {
                 if let agent = app.agents.first(where: { $0.id == place }) {
                     AgentModels(agent: agent, worker: worker, onChoose: onChoose)
+                        .id(agent.id)
                 } else {
                     local
                 }
@@ -82,23 +89,45 @@ private struct WorkerList: View {
         .task { await app.watchAgents() }
     }
 
+    private var localNotice: ModelListNotice {
+        ModelListNotice.make(
+            modelsCount: app.models.count,
+            places: app.modelPlaces,
+            usesLMStudio: app.usesLMStudio,
+            lmStudioOnline: app.status?.lmStudioOnline ?? true,
+            isLooking: app.modelsWork?.isLooking ?? false,
+            hasLoaded: app.modelsWork?.hasLoaded ?? false,
+            device: .mac
+        )
+    }
+
     /// An empty list and a closed LM Studio need different things.
-    private var noModels: String {
+    private func emptyText(fallback: String) -> String {
+        guard app.usesLMStudio else { return fallback }
         switch app.modelServer {
-        case .unknown, .notInstalled, .closed, .farAway:
+        case .notInstalled, .closed, .farAway:
             let words = MacSentence(app)
             return SentenceWords.joined([words.title, words.note])
-        case .noModels, .noneLoaded, .ready: return "No models on this Mac. Download one or add a model folder."
+        case .unknown, .noModels, .noneLoaded, .ready:
+            return fallback
         }
     }
 
     @ViewBuilder
     private var local: some View {
+        let notice = localNotice
+        if notice.hasPlaceIssues {
+            ModelPlacesNoticeView(notice: notice) {
+                Outside.openPrivacyFilesAndFolders()
+            }
+        }
         if app.models.isEmpty {
-            Text(noModels)
-                .type(.macRow)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            if let empty = notice.emptyLine {
+                Text(emptyText(fallback: empty))
+                    .type(.macRow)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } else {
             ScrollView {
                 VStack(spacing: 0) {
@@ -137,39 +166,87 @@ private struct AgentModels: View {
     let worker: Worker?
     let onChoose: (Worker) -> Void
 
+    @State private var showsOlder: Bool
+
+    init(agent: AgentInfo, worker: Worker?, onChoose: @escaping (Worker) -> Void) {
+        self.agent = agent
+        self.worker = worker
+        self.onChoose = onChoose
+        _showsOlder = State(initialValue: agent.usesOlderModel(for: worker))
+    }
+
     var body: some View {
-        if agent.state != .ready {
-            AgentSetup(
-                agent: agent,
-                signIn: { await app.signIn(to: agent.id) },
-                stop: { await app.stopSigningIn(to: agent.id) },
-                lookAgain: { await app.lookForAgents() }
-            )
-            .padding(.vertical, 8)
-        } else {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(agent.models) { model in
-                        MacChoiceRow(
-                            title: model.name,
-                            note: model.id == agent.defaultModel && model.id != Worker.anyModel ? "Default" : nil,
-                            isOn: worker.map { agent.uses(model, for: $0) } ?? false,
-                            hasRule: model.id != agent.models.first?.id
-                        ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
+        Group {
+            if agent.state != .ready {
+                AgentSetup(
+                    agent: agent,
+                    signIn: { await app.signIn(to: agent.id) },
+                    stop: { await app.stopSigningIn(to: agent.id) },
+                    lookAgain: { await app.lookForAgents() }
+                )
+                .padding(.vertical, 8)
+            } else {
+                let sections = agent.modelSections
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(sections.current) { model in
+                            MacChoiceRow(
+                                title: model.name,
+                                isOn: worker.map { agent.uses(model, for: $0) } ?? false,
+                                trailing: agent.trailingWord(for: model),
+                                isTrailingMono: false,
+                                hasRule: model.id != sections.current.first?.id
+                            ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
+                        }
+                        if sections.hasOlder {
+                            Button { showsOlder.toggle() } label: {
+                                HStack(spacing: 8) {
+                                    Text(Copy.Models.olderVersions)
+                                        .type(.macNote)
+                                        .foregroundStyle(HG.dim)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Chevron(direction: showsOlder ? .up : .down, width: 7, lineWidth: 1.4)
+                                        .foregroundStyle(HG.dim)
+                                }
+                                .padding(.vertical, 7)
+                                .frame(minHeight: 34)
+                                .overlay(alignment: .top) { if !sections.current.isEmpty { Rule() } }
+                            }
+                            .buttonStyle(.row)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityValue(showsOlder ? Copy.Files.isOpen : Copy.Files.isClosed)
+                            if showsOlder {
+                                ForEach(sections.older) { model in
+                                    MacChoiceRow(
+                                        title: model.name,
+                                        isOn: worker.map { agent.uses(model, for: $0) } ?? false,
+                                        trailing: agent.trailingWord(for: model),
+                                        isTrailingMono: false,
+                                        hasRule: true
+                                    ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
+                                }
+                            }
+                        }
                     }
                 }
+                .frame(maxHeight: 280)
+                .scrollBounceBehavior(.basedOnSize)
+                Rule()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AgentInfo.note(agent.name)).padding(.bottom, agent.usage.isEmpty ? 0 : 6)
+                    ForEach(agent.usage, id: \.name) { usage in Text(usage.words()).foregroundStyle(HG.ink) }
+                    ForEach(agent.notes, id: \.self) { note in Text.marked(note, code: Sized.mono, HG.muted) }
+                }
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxHeight: 280)
-            .scrollBounceBehavior(.basedOnSize)
-            Rule()
-            VStack(alignment: .leading, spacing: 4) {
-                Text(AgentInfo.note(agent.name)).padding(.bottom, agent.usage.isEmpty ? 0 : 6)
-                ForEach(agent.usage, id: \.name) { usage in Text(usage.words()).foregroundStyle(HG.ink) }
-                ForEach(agent.notes, id: \.self) { note in Text.marked(note, code: Sized.mono, HG.muted) }
-            }
-            .type(.macNote)
-            .foregroundStyle(HG.muted)
-            .fixedSize(horizontal: false, vertical: true)
+        }
+        .onChange(of: worker) { _, next in
+            if agent.usesOlderModel(for: next) { showsOlder = true }
+        }
+        .onChange(of: agent.models) { _, _ in
+            if agent.usesOlderModel(for: worker) { showsOlder = true }
         }
     }
 }

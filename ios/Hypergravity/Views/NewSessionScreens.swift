@@ -92,7 +92,12 @@ struct NewSessionScreen: View {
 
     private var modelNote: String {
         if !worker.isLocal { return "On your Mac with your account" }
-        guard let model else { return "Download or add one on your Mac" }
+        guard let model else {
+            if let line = appState.modelPlaces.first(where: { $0.state != .there })?.problemLine {
+                return line
+            }
+            return "Download or add one on your Mac"
+        }
         if model.loaded {
             return MemoryShare(status: appState.serverStatus, models: appState.models)?.isModelMostlyOnDisk == true
                 ? "Loaded, first reply takes longer" : "Loaded, ready now"
@@ -158,6 +163,7 @@ struct ModelForNewScreen: View {
             }
         }
         .screen()
+        .task { await appState.refreshModelsAndStatus() }
         .task { await appState.watchAgents() }
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: draft.context, isForNew: true) { _ in choose(Worker(modelID: model.id)) }

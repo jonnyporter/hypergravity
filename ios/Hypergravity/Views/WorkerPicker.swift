@@ -19,6 +19,7 @@ struct WorkerPicker: View {
         let place = shown ?? worker?.agentID ?? Worker.local
         let agent = appState.agents.first { $0.id == place }
         let isBlocked = isWorking && place != worker?.agentID
+        let levels = chosenEfforts
         VStack(alignment: .leading, spacing: 0) {
             if !appState.agents.isEmpty {
                 SegmentRow(
@@ -29,6 +30,10 @@ struct WorkerPicker: View {
                     .padding(.top, 8)
                     .padding(.bottom, 14)
             }
+            if !levels.isEmpty {
+                EffortChooser(options: levels, effort: $effort)
+                    .padding(.bottom, 14)
+            }
             if isBlocked {
                 Text("You can switch agents after this work finishes.")
                     .type(.small)
@@ -37,13 +42,9 @@ struct WorkerPicker: View {
                     .padding(.bottom, 14)
             }
             Group {
-                if agent?.problem == nil, takesEffort(in: place) {
-                    SectionLabel("Thinking effort").padding(.bottom, 6)
-                    SegmentRow(label: "Thinking effort", options: ReasoningEffort.allCases, selection: $effort) { $0.word }
-                        .padding(.bottom, 14)
-                }
                 if let agent {
                     AgentModelList(agent: agent, worker: worker, onChoose: onChooseAgent)
+                        .id(agent.id)
                 } else {
                     // The other agents look after their own memory.
                     let model = worker?.isLocal == true ? appState.models.first { $0.id == worker?.modelID } : nil
@@ -56,10 +57,12 @@ struct WorkerPicker: View {
         }
     }
 
-    /// Some models do not let anyone choose.
-    private func takesEffort(in place: String) -> Bool {
-        guard let worker, worker.agentID == place else { return true }
-        return worker.takesEffort(agents: appState.agents)
+    private var chosenEfforts: [ReasoningEffort] {
+        guard let worker else { return [] }
+        if !worker.isLocal, appState.agents.first(where: { $0.id == worker.agentID })?.problem != nil {
+            return []
+        }
+        return worker.efforts(models: appState.models, agents: appState.agents, localEfforts: appState.modelEfforts)
     }
 }
 
@@ -70,6 +73,14 @@ private struct AgentModelList: View {
     let onChoose: (Worker) -> Void
 
     @EnvironmentObject private var appState: AppState
+    @State private var showsOlder: Bool
+
+    init(agent: AgentInfo, worker: Worker?, onChoose: @escaping (Worker) -> Void) {
+        self.agent = agent
+        self.worker = worker
+        self.onChoose = onChoose
+        _showsOlder = State(initialValue: agent.usesOlderModel(for: worker))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -82,13 +93,44 @@ private struct AgentModelList: View {
                 )
                 .padding(.top, 8)
             } else {
-                ForEach(agent.models) { model in
+                let sections = agent.modelSections
+                ForEach(sections.current) { model in
                     ChoiceRow(
                         title: model.name,
-                        note: model.id == agent.defaultModel && model.id != Worker.anyModel ? "Default" : nil,
                         isOn: worker.map { agent.uses(model, for: $0) } ?? false,
-                        hasRule: model.id != agent.models.first?.id
+                        trailing: agent.trailingWord(for: model),
+                        isTrailingMono: false,
+                        hasRule: model.id != sections.current.first?.id
                     ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
+                }
+                if sections.hasOlder {
+                    Button { showsOlder.toggle() } label: {
+                        HStack(spacing: 12) {
+                            Text(Copy.Models.olderVersions)
+                                .type(.label)
+                                .foregroundStyle(HG.dim)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Chevron(direction: showsOlder ? .up : .down, width: 8, lineWidth: 1.5)
+                                .foregroundStyle(HG.dim)
+                        }
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 44)
+                        .overlay(alignment: .top) { if !sections.current.isEmpty { Rule() } }
+                    }
+                    .buttonStyle(.row)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(showsOlder ? Copy.Files.isOpen : Copy.Files.isClosed)
+                    if showsOlder {
+                        ForEach(sections.older) { model in
+                            ChoiceRow(
+                                title: model.name,
+                                isOn: worker.map { agent.uses(model, for: $0) } ?? false,
+                                trailing: agent.trailingWord(for: model),
+                                isTrailingMono: false,
+                                hasRule: true
+                            ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
+                        }
+                    }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(AgentInfo.note(agent.name))
@@ -102,6 +144,12 @@ private struct AgentModelList: View {
                 .padding(.top, 16)
                 .overlay(alignment: .top) { Rule() }
             }
+        }
+        .onChange(of: worker) { _, next in
+            if agent.usesOlderModel(for: next) { showsOlder = true }
+        }
+        .onChange(of: agent.models) { _, _ in
+            if agent.usesOlderModel(for: worker) { showsOlder = true }
         }
     }
 }

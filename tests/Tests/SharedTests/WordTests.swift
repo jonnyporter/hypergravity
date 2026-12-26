@@ -287,3 +287,28 @@ struct TimestampFormatterTests {
         #expect(TimestampFormatter.parse("not a timestamp") == nil)
     }
 }
+
+struct ReasoningEffortWordsTests {
+    @Test func namesAllKnownLevelsInPlainWords() {
+        #expect(ReasoningEffort.none.word == "Off")
+        #expect(ReasoningEffort.on.word == "On")
+        #expect(ReasoningEffort.minimal.word == "Minimal")
+        #expect(ReasoningEffort.low.word == "Low")
+        #expect(ReasoningEffort.medium.word == "Medium")
+        #expect(ReasoningEffort.high.word == "High")
+        #expect(ReasoningEffort.xhigh.word == "Extra high")
+        #expect(ReasoningEffort.xhigh.word != "Highest")
+        #expect(ReasoningEffort.max.word == "Max")
+        #expect(ReasoningEffort.ultra.word == "Ultra")
+        #expect(ReasoningEffort.persistent.word == "Persistent")
+    }
+
+    @Test func capitalizesUnknownWordsAsTheyAre() {
+        #expect(ReasoningEffort("deep").word == "Deep")
+        #expect(ReasoningEffort("turbo").word == "Turbo")
+        #expect(ReasoningEffort("Already").word == "Already")
+        #expect(ReasoningEffort("xtreme").label == "Xtreme")
+        #expect(ReasoningEffort("xtreme").fullLabel == "Xtreme")
+        #expect(ReasoningEffort("").word == "")
+    }
+}

@@ -312,23 +312,41 @@ struct ModelList<Trailing: View>: View {
                     .accessibilityLabel("Search models")
             }
             let models = models
+            let listNotice = notice
+            if listNotice.hasPlaceIssues {
+                ModelPlacesNoticeView(notice: listNotice)
+                    .padding(.vertical, 12)
+                    .overlay(alignment: .top) { Rule() }
+            }
             ForEach(models) { model in
                 row(model)
             }
-            if models.isEmpty {
+            if models.isEmpty, let emptyText = emptyText(for: listNotice) {
                 Text(emptyText)
                     .type(.small)
                     .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
                     .overlay(alignment: .top) { Rule() }
             }
         }
     }
 
-    private var emptyText: String {
-        if !appState.models.isEmpty { return "No matching models." }
-        if appState.serverStatus?.lmStudioOnline == false { return "LM Studio isn’t open on your Mac." }
-        return "No models on your Mac. Download one or add a model folder."
+    private var notice: ModelListNotice {
+        ModelListNotice.make(
+            modelsCount: appState.models.count,
+            places: appState.modelPlaces,
+            usesLMStudio: appState.usesLMStudio,
+            lmStudioOnline: appState.serverStatus?.lmStudioOnline ?? true,
+            isLooking: appState.isLookingForModels,
+            hasLoaded: appState.hasLoadedModels,
+            device: .phone
+        )
+    }
+
+    private func emptyText(for notice: ModelListNotice) -> String? {
+        if !appState.models.isEmpty { return Copy.Models.noMatch }
+        return notice.emptyLine
     }
 
     private var loadedNote: String {

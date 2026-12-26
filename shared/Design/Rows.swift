@@ -71,6 +71,7 @@ struct ChoiceRow: View {
     var note: String?
     let isOn: Bool
     var trailing: String?
+    var isTrailingMono = true
     var minHeight: CGFloat = 58
     /// Off for the first row of a group.
     var hasRule = true
@@ -82,7 +83,10 @@ struct ChoiceRow: View {
                 ChoiceMark(isOn: isOn)
                 RowText(title: title, note: note, isStrong: isOn)
                 if let trailing {
-                    Text(trailing).type(.monoSmall).foregroundStyle(HG.dim)
+                    Text(trailing)
+                        .type(isTrailingMono ? .monoSmall : .label)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize()
                 }
             }
             .padding(.vertical, 8)
