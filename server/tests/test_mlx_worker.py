@@ -199,6 +199,30 @@ def test_the_shared_beginning_from_the_disk(tmp_path: Path) -> None:
     assert second.do({"do": "restore", "file": str(tmp_path / "bad")})[-1]["why"] == "missing"
 
 
+def test_steps_are_measured_when_nobody_waits(tmp_path: Path) -> None:
+    def run(bench: Bench, *orders: dict[str, Any]) -> Costs:
+        """All of these, one after the other, and nothing after them."""
+        coming = [*({"id": n, "conversation": "one", **order} for n, order in enumerate(orders)), None]
+        bench.wire.next = lambda: coming.pop(0)  # type: ignore[method-assign]
+        bench.wire.waiting = lambda: len(coming) > 1  # type: ignore[method-assign]
+        bench.worker.run()
+        return bench.worker._costs
+
+    ask = {"do": "answer", "messages": [SYSTEM, {"role": "user", "content": "Is all well?"}], "tools": TOOLS}
+    first, file = Bench(helpful), str(tmp_path / "kept")
+    costs = run(first, ask, ask)
+    assert first.brain.measured == 1 and costs.of(5) == 0.04 and costs.of(5, helped=True) == 0.045
+    run(first, ask, {"do": "save", "file": file})
+    assert first.brain.measured == 1
+
+    # It is the same model on the same Mac after a pause.
+    second = Bench(helpful)
+    second.words = second.brain.words = second.worker._tokens = first.words
+    second.worker._kept._encode = first.words.encode
+    costs = run(second, {"do": "restore", "file": file}, ask)
+    assert second.brain.measured == 0 and costs.of(8) == 0.04
+
+
 def test_stopping() -> None:
     bench = Bench(helpful)
     messages = [SYSTEM, {"role": "user", "content": "Is all well? " * 40}]

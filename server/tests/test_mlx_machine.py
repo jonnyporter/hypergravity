@@ -223,6 +223,18 @@ def written(machine: Any, tokens: list[int], *, guesser: Guesser, most: int = 15
     return new, writer
 
 
+def test_measuring_leaves_a_conversation_as_it_is(helped: Any) -> None:
+    tokens, state = words(200), helped.fresh()
+    helped.read(state, tokens, lambda done: None)
+    measured = helped.measure(state, tokens, lambda: False)
+    assert [size for size, _, _ in measured] == list(Costs.SIZES)
+    assert all(alone > 0 and (helper > 0) == (1 < size <= 8) for size, alone, helper in measured)
+    more = words(20, seed=9)
+    assert state.length == 200 and guesses_after(helped, [*tokens, 7], 5) == helped.helper.guess(state, mx.array([7]), 5).tolist()
+    assert same(read(helped, state, more), plain(helped, [*tokens, *more])[-1])
+    assert helped.measure(state, tokens, lambda: True) == []
+
+
 def test_a_stop_while_the_next_token_is_on_its_way(tiny: Any) -> None:
     tokens, state, new = words(200), tiny.fresh(), []
     first = tiny.read(state, tokens, lambda done: None)
@@ -286,6 +298,27 @@ def guesses_after(machine: Any, tokens: list[int], count: int) -> list[int]:
     state = machine.fresh()
     machine.read(state, tokens[:-1], lambda done: None)
     return machine.helper.guess(state, mx.array(tokens[-1:]), count).tolist()
+
+
+def test_the_helper_guesses_while_a_step_is_computed(tiny: Any, helped: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """How much of that step was right it learns on the chip. It guesses the same as if it had waited."""
+    tokens = words(90)
+    alone, _ = written(tiny, tokens, guesser=Guesser(Lookup(), Costs(), on=False))
+    text, usual, asked = mx.array([*tokens, *alone, *[0] * 20]), helped.helper.guess, []
+
+    def knows_much(state: State, token: Any, count: int, wrong: Any = None) -> Any:
+        begin = state.length + 1 - (0 if wrong is None else wrong)
+        asked.append((mx.array(begin), wrong is not None, usual(state, token, count, wrong)))
+        places = mx.arange(count) + begin
+        return mx.where(places % 5 == 0, 3, text[places])
+
+    monkeypatch.setattr(helped.helper, "guess", knows_much)
+    new, writer = written(helped, tokens, guesser=Guesser(Lookup(), cheap(), 7))
+    assert new == alone and writer.guessed > 90
+    monkeypatch.undo()
+    assert [ahead for _, ahead, _ in asked] == [False] + [True] * (len(asked) - 1)
+    for begin, _, guesses in asked[:-1]:
+        assert guesses.tolist() == guesses_after(helped, [*tokens, *alone][: begin.item()], guesses.size)
 
 
 def test_a_mark_has_buffers_of_its_own() -> None:

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # The most guesses in one step. More rows than 32 cost the graphics chip too much.
 MOST = 31
@@ -117,12 +117,16 @@ class Costs:
     """How long a step takes, by the number of tokens in it.
 
     One token is bound by how fast the weights come from memory. Up to eight share that and cost
-    little more. Then the chip has to compute, and takes them eight by eight. The shape of that was
-    measured on an M4 Max for a dense model of 30 billion weights in 4 bits.
+    little more. Then the chip has to compute, and takes them eight by eight. The shape of that is
+    another one for each kind of model and Mac, so it is measured once, when nobody waits. Until then
+    it is that of a dense model of 30 billion weights in 4 bits on an M4 Max.
 
     How fast the Mac is just now is learned from every step, whatever was in it. So a hot chip, or
     somebody else who works with it, does not look like guesses that cost too much.
     """
+
+    # What is measured. Any other number of tokens costs as much as the next larger one.
+    SIZES = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
 
     # Up to so many tokens, and how much longer than for one.
     _USUAL = ((1, 1.0), (2, 1.05), (3, 1.14), (4, 1.23), (8, 1.5), (16, 2.6), (24, 4.5), (32, 4.6))
@@ -134,6 +138,14 @@ class Costs:
         self._steps = 0
         self._share = dict(self._USUAL)
         self._helped = {size: share + self._HELPER for size, share in self._USUAL}
+        self.measured: Sequence[Sequence[float]] = ()
+
+    def take(self, measured: Sequence[Sequence[float]]) -> None:
+        """For each size the seconds of a step, and those of the helper's guesses for it."""
+        if measured:
+            self.measured, self.one = measured, measured[0][1]
+            self._share = {int(size): alone / self.one for size, alone, _ in measured}
+            self._helped = {int(size): (alone + helped) / self.one for size, alone, helped in measured}
 
     def of(self, rows: int, helped: bool = False) -> float:
         return self.one * (self._helped if helped else self._share)[self._size(rows)]
@@ -208,6 +220,13 @@ class Plan:
     count: int = 0
     # How good each guess looked, for those whose luck is learned.
     signs: tuple[float, ...] = ()
+    # How many tokens the helper should guess behind this step already, before anybody knows how it
+    # went. None where it is not likely to be asked again.
+    ahead: int = 0
+
+    def of(self, count: int) -> Plan:
+        """The same with no more than so many tokens."""
+        return replace(self, tokens=self.tokens[:count], count=min(self.count, count), signs=self.signs[:count])
 
 
 NOTHING = Plan()
@@ -240,7 +259,7 @@ class Guesser:
             signs = (1.0,) * min(self._helper_most, room)
             count, speed = self._most_worth("helper", signs)
             if speed > best_speed:
-                best, best_speed = Plan("helper", (), count, signs[:count]), speed
+                best, best_speed = Plan("helper", (), count, signs[:count], count), speed
             elif self._resting():
                 self._rest -= 1
             else:
