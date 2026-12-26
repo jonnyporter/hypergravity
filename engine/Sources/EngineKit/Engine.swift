@@ -8,6 +8,8 @@ public actor Engine {
     let core: DeckelCoordinator
     private let output: Output
     private var open: [Int: Task<Void, Never>] = [:]
+    var activePartLocks: Set<String> = []
+    var partWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     var watcher: WorktreeWatcher?
 
     /// - Parameter room: where programs that run checks see how many there are already.
@@ -30,12 +32,13 @@ public actor Engine {
         guard !line.allSatisfy(\.isWhitespace) else { return }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let rawLine = Data(line.utf8)
         let question: Question
         do {
-            question = try decoder.decode(Question.self, from: Data(line.utf8))
+            question = try decoder.decode(Question.self, from: rawLine)
         } catch {
             struct Number: Decodable { var id: Int? }
-            let id = (try? decoder.decode(Number.self, from: Data(line.utf8)))?.id
+            let id = (try? decoder.decode(Number.self, from: rawLine))?.id
             return output.send(Reply(id: id, error: "This line is not a question."))
         }
         if question.do == "cancel" {
@@ -47,7 +50,7 @@ public actor Engine {
         }
         open[id] = Task {
             do {
-                let answer = try await self.answer(question, id: id)
+                let answer = try await self.answer(question, id: id, rawLine: rawLine)
                 output.send(Reply(id: id, ok: answer))
             } catch is CancellationError {
                 output.send(Reply(id: id, error: "Stopped."))
@@ -77,12 +80,14 @@ public actor Engine {
         output.send(Event(id: id, event: event, text: text, path: path))
     }
 
-    private func answer(_ question: Question, id: Int) async throws -> Answer {
+    private func answer(_ question: Question, id: Int, rawLine: Data) async throws -> Answer {
         switch question.do {
         case "facts": try await facts(question)
         case "touched": try await touched(question)
         case "clashes": try await clashes(question)
         case "clash": try await clash(question)
+        case "parts": try await parts(question, rawLine: rawLine)
+        case "undo_part": try await undoPart(question, rawLine: rawLine)
         case "checks": try await checks(question)
         case "run_check": try await runCheck(question, id: id)
         case "save_check": try await saveCheck(question)
