@@ -11106,6 +11106,7 @@ enum PhoneLocalExtraCopy {
 
 extension Copy {
     enum Transport {
+        static var updateMac: String { tr("Transport.updateMac", "Update Hypergravity on your Mac to use this feature.") } // words: draft
         static var unpaired: String { tr("Transport.unpaired", "This device isn’t paired with a Mac yet.") }
         static func invalidAddress(_ value: String) -> String { tr("Transport.invalidAddress", "This address isn’t valid: {1}.", "\(value)") }
         static var rejectedKey: String { tr("Transport.rejectedKey", "Your Mac doesn’t accept this key anymore. Scan the code on your Mac to pair again.") }

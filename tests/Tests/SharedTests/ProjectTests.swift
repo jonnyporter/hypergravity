@@ -291,6 +291,19 @@ struct ProjectModelTests {
 struct ProjectWorkTests {
     private static let root = "/Users/sam/Developer/harbor-api"
 
+    @Test func anUnavailableCallTellsWhichAppToUpdate() {
+        for (code, message) in [(404, "Not Found"), (404, ""), (405, "Method Not Allowed")] {
+            let failure = APIError.serverError(statusCode: code, message: message)
+            #expect(failure.statusCode == code)
+            #expect(failure.isOlderHelperRoute)
+            #expect(failure.localizedDescription == Copy.Transport.updateMac)
+            #expect(failure.localizedDescription.contains("Update Hypergravity on your Mac"))
+        }
+        for (code, message) in [(404, "Checkpoint not found."), (405, "This folder is read only."), (500, "Not Found")] {
+            #expect(APIError.serverError(statusCode: code, message: message).localizedDescription == message)
+        }
+    }
+
     @Test func missingRouteIsDistinctFromMissingFolderOrCheckpoint() async {
         #expect(APIError.serverError(statusCode: 404, message: "Not Found").isMissingRoute)
         #expect(APIError.serverError(statusCode: 404, message: "").isMissingRoute)

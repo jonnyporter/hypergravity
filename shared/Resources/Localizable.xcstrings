@@ -47226,6 +47226,17 @@
         }
       }
     },
+    "Transport.updateMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Hypergravity on your Mac to use this feature."
+          }
+        }
+      }
+    },
     "Transport.unpaired": {
       "extractionState": "manual",
       "localizations": {

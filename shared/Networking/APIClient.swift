@@ -58,6 +58,9 @@ enum APIError: LocalizedError, Sendable {
         case .untrustedServer:
             return Copy.Transport.untrustedServer
         case let .serverError(statusCode, message):
+            if isMissingRoute || (statusCode == 405 && message == "Method Not Allowed") {
+                return Copy.Transport.updateMac
+            }
             return message.isEmpty ? Copy.Transport.serverError("\(statusCode)") : message
         case let .sourceFileMissing(message):
             return message
