@@ -25,6 +25,7 @@ enum SocketConnectionState: Equatable {
 @MainActor
 final class SessionSocket: ObservableObject {
     private static let maxWebSocketMessageBytes = 16 * 1024 * 1024 // 16 MB (H17)
+    nonisolated static let maxOutgoingFrameBytes = AudioPayload.maxFrameBytes // 12 MB headroom under 16 MB transport limit
     private static let maxToolOutputCharacters = 131_072 // 128K chars cap (H08)
     private static let heartbeatIntervalNanoseconds: UInt64 = 20_000_000_000
     private static let pongTimeoutSeconds: TimeInterval = 15.0
@@ -652,6 +653,9 @@ final class SessionSocket: ObservableObject {
         if local.imageDataURLs.count > result.imageDataURLs.count {
             result.imageDataURLs = local.imageDataURLs
         }
+        if local.audioClips.count > result.audioClips.count {
+            result.audioClips = local.audioClips
+        }
         result.thinkingSeconds = server.thinkingSeconds ?? local.thinkingSeconds
 
         if !local.toolCalls.isEmpty {
@@ -1218,32 +1222,89 @@ final class SessionSocket: ObservableObject {
 
     // MARK: - Outgoing Actions
 
+    nonisolated static func encodeValidatedEvent(
+        _ event: ClientEvent,
+        using encoder: JSONEncoder = JSONEncoder()
+    ) throws -> Data {
+        let embeddedAudio: AudioPayload?
+        switch event {
+        case let .sendMessage(_, _, _, audio), let .steer(_, _, _, _, audio):
+            embeddedAudio = audio
+        default:
+            embeddedAudio = nil
+        }
+        if let embeddedAudio {
+            if embeddedAudio.exceedsSizeLimit {
+                throw ClientEventValidationError.audioClipTooLarge
+            }
+            if embeddedAudio.exceedsDurationLimit {
+                throw ClientEventValidationError.audioClipTooLong
+            }
+        }
+        let data = try encoder.encode(event)
+        if data.count > maxOutgoingFrameBytes {
+            throw ClientEventValidationError.frameTooLarge(bytes: data.count, limit: maxOutgoingFrameBytes)
+        }
+        return data
+    }
+
+    private static func validationMessage(for error: ClientEventValidationError) -> String {
+        switch error {
+        case .audioClipTooLarge: return Copy.Speaking.audioTooLarge
+        case .audioClipTooLong: return Copy.Speaking.audioTooLong
+        case .frameTooLarge: return Copy.Speaking.messageTooLarge
+        }
+    }
+
     nonisolated static func outgoingSendMessageEvent(
         content: String,
         images: [String],
-        attachments: [MessageAttachment] = []
+        attachments: [MessageAttachment] = [],
+        audio: AudioPayload? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
-        guard !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty else { return nil }
-        return .sendMessage(content: trimmed, images: images, attachments: capped)
+        guard !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || audio != nil else { return nil }
+        return .sendMessage(content: trimmed, images: images, attachments: capped, audio: audio)
     }
 
     nonisolated static func outgoingSteerEvent(
         content: String,
         mode: SteerMode,
         images: [String] = [],
-        attachments: [MessageAttachment] = []
+        attachments: [MessageAttachment] = [],
+        audio: AudioPayload? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
-        guard !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty else { return nil }
-        return .steer(content: trimmed, mode: mode, images: images, attachments: capped)
+        guard !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || audio != nil else { return nil }
+        return .steer(content: trimmed, mode: mode, images: images, attachments: capped, audio: audio)
     }
 
     @discardableResult
-    func sendMessage(content: String, images: [String], attachments: [MessageAttachment] = []) async -> Bool {
-        guard let event = Self.outgoingSendMessageEvent(content: content, images: images, attachments: attachments) else {
+    func sendMessage(
+        content: String,
+        images: [String],
+        attachments: [MessageAttachment] = [],
+        audio: AudioPayload? = nil
+    ) async -> Bool {
+        guard let event = Self.outgoingSendMessageEvent(
+            content: content,
+            images: images,
+            attachments: attachments,
+            audio: audio
+        ) else {
+            return false
+        }
+
+        let encodedData: Data
+        do {
+            encodedData = try Self.encodeValidatedEvent(event, using: encoder)
+        } catch let error as ClientEventValidationError {
+            lastError = Self.validationMessage(for: error)
+            return false
+        } catch {
+            lastError = "Your message isn’t sent yet. \(error.localizedDescription)"
             return false
         }
 
@@ -1258,7 +1319,7 @@ final class SessionSocket: ObservableObject {
         }
 
         do {
-            try await sendEvent(event)
+            try await sendEncodedEvent(encodedData)
             if activityStartedAt == nil {
                 activityStartedAt = Date()
             }
@@ -1272,8 +1333,31 @@ final class SessionSocket: ObservableObject {
     }
 
     @discardableResult
-    func sendSteer(content: String, mode: SteerMode, images: [String] = [], attachments: [MessageAttachment] = []) async -> Bool {
-        guard let event = Self.outgoingSteerEvent(content: content, mode: mode, images: images, attachments: attachments) else {
+    func sendSteer(
+        content: String,
+        mode: SteerMode,
+        images: [String] = [],
+        attachments: [MessageAttachment] = [],
+        audio: AudioPayload? = nil
+    ) async -> Bool {
+        guard let event = Self.outgoingSteerEvent(
+            content: content,
+            mode: mode,
+            images: images,
+            attachments: attachments,
+            audio: audio
+        ) else {
+            return false
+        }
+
+        let encodedData: Data
+        do {
+            encodedData = try Self.encodeValidatedEvent(event, using: encoder)
+        } catch let error as ClientEventValidationError {
+            lastError = Self.validationMessage(for: error)
+            return false
+        } catch {
+            lastError = "Your message isn’t sent yet. \(error.localizedDescription)"
             return false
         }
 
@@ -1288,7 +1372,7 @@ final class SessionSocket: ObservableObject {
         }
 
         do {
-            try await sendEvent(event)
+            try await sendEncodedEvent(encodedData)
             lastError = nil
             return true
         } catch {
@@ -1432,19 +1516,31 @@ final class SessionSocket: ObservableObject {
     }
 
     private func sendEvent(_ event: ClientEvent) async throws {
+        let data = try Self.encodeValidatedEvent(event, using: encoder)
+        try await sendEncodedEvent(data)
+    }
+
+    private func sendEncodedEvent(_ data: Data) async throws {
         if let task = webSocketTask {
-            try await sendEvent(event, via: task)
+            try await sendEncodedEvent(data, via: task)
             return
         }
         if let client = wormholeClient, let channelID = wormholeChannelID {
-            try await sendEvent(event, via: client, channelID: channelID)
+            try await sendEncodedEvent(data, via: client, channelID: channelID)
             return
         }
         throw APIError.networkError("Not connected to your Mac.")
     }
 
     private func sendEvent(_ event: ClientEvent, via client: MacChannel, channelID: String) async throws {
-        let data = try encoder.encode(event)
+        let data = try Self.encodeValidatedEvent(event, using: encoder)
+        try await sendEncodedEvent(data, via: client, channelID: channelID)
+    }
+
+    private func sendEncodedEvent(_ data: Data, via client: MacChannel, channelID: String) async throws {
+        guard data.count <= Self.maxOutgoingFrameBytes else {
+            throw APIError.serverError(statusCode: 413, message: Copy.Speaking.messageTooLarge)
+        }
         do {
             try await client.sendChannelEvent(channelID: channelID, payloadData: data)
         } catch {
@@ -1453,7 +1549,14 @@ final class SessionSocket: ObservableObject {
     }
 
     private func sendEvent(_ event: ClientEvent, via task: URLSessionWebSocketTask) async throws {
-        let data = try encoder.encode(event)
+        let data = try Self.encodeValidatedEvent(event, using: encoder)
+        try await sendEncodedEvent(data, via: task)
+    }
+
+    private func sendEncodedEvent(_ data: Data, via task: URLSessionWebSocketTask) async throws {
+        guard data.count <= Self.maxOutgoingFrameBytes else {
+            throw APIError.serverError(statusCode: 413, message: Copy.Speaking.messageTooLarge)
+        }
         guard let text = String(data: data, encoding: .utf8) else { return }
         try await task.send(.string(text))
     }

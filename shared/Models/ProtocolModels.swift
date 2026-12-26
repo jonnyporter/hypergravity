@@ -1419,6 +1419,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var placeName: String? = nil
     /// Fenced move metadata when a session has moved or is moving across places.
     var move: SessionMove? = nil
+    /// Human-readable origin model label for sessions imported from iPhone.
+    var originLabel: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1460,6 +1462,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case blockedSecretFiles = "blocked_secret_files"
         case targetID = "target_id"
         case targetName = "target_name"
+        case originLabel = "origin_label"
     }
 
     init(
@@ -1493,7 +1496,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         branch: String? = nil,
         placeID: String? = nil,
         placeName: String? = nil,
-        move: SessionMove? = nil
+        move: SessionMove? = nil,
+        originLabel: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -1526,6 +1530,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.placeID = placeID
         self.placeName = placeName
         self.move = move
+        self.originLabel = originLabel
     }
 
     init(from decoder: Decoder) throws {
@@ -1574,6 +1579,9 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         projectPath = (rawProject?.isEmpty == false) ? rawProject : nil
         let rawBranch: String? = c.kindly(.branch)
         branch = (rawBranch?.isEmpty == false) ? rawBranch : nil
+        let rawOrigin = (c.kindly(.originLabel) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        originLabel = (rawOrigin?.isEmpty == false) ? rawOrigin : nil
+
         let rawPlaceID: String? = c.kindly(.placeID)
         let trimmedPlaceID = rawPlaceID?.trimmingCharacters(in: .whitespacesAndNewlines)
         placeID = (trimmedPlaceID?.isEmpty == false) ? trimmedPlaceID : nil
@@ -1649,6 +1657,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(placeID, forKey: .placeID)
         try c.encodeIfPresent(placeName, forKey: .placeName)
         try c.encodeIfPresent(move, forKey: .move)
+        try c.encodeIfPresent(originLabel, forKey: .originLabel)
     }
 
     /// It works in a folder of its own. Once its work is in main that copy can be taken away. Then
@@ -1663,9 +1672,12 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
 
     var isWritableHere: Bool { move?.isWritable() ?? true }
 
+    var isImportedPhone: Bool { agentID == Worker.phone }
+
     var effectiveProjectPath: String { projectPath ?? copyOf ?? workspacePath }
 
     var workspaceName: String {
+        if isImportedPhone { return "iPhone" }
         let trimmed = workspacePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if trimmed.isEmpty { return "/" }
         // A copy is known by the folder it was made from.
@@ -1899,6 +1911,115 @@ struct SessionDetail: Codable, Equatable, Sendable {
     }
 }
 
+/// Metadata for a recorded audio clip attached to a message. Raw audio bytes stay out of history.
+struct AudioClip: Codable, Identifiable, Equatable, Hashable, Sendable {
+    let id: String
+    let mime: String
+    let durationSeconds: Double
+    let sizeBytes: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, mime
+        case durationSeconds = "duration_seconds"
+        case sizeBytes = "size_bytes"
+    }
+
+    init(
+        id: String,
+        mime: String = AudioPayload.defaultMIME,
+        durationSeconds: Double,
+        sizeBytes: Int
+    ) {
+        self.id = id
+        self.mime = mime
+        self.durationSeconds = durationSeconds.isFinite ? max(0, durationSeconds) : 0
+        self.sizeBytes = max(0, sizeBytes)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        mime = c.kindly(.mime) ?? AudioPayload.defaultMIME
+        let rawDuration: Double = c.kindly(.durationSeconds) ?? 0
+        durationSeconds = rawDuration.isFinite ? max(0, rawDuration) : 0
+        sizeBytes = max(0, c.kindly(.sizeBytes) ?? 0)
+    }
+}
+
+/// Outgoing recorded audio clip sent on a session socket event.
+struct AudioPayload: Codable, Equatable, Sendable {
+    static let defaultMIME = "audio/mp4"
+    static let maxRawBytes = 4 * 1024 * 1024
+    static let maxBase64Bytes = ((maxRawBytes + 2) / 3) * 4
+    static let maxDurationSeconds: Double = 300
+    /// 4 MB headroom below the 16 MB channel and WebSocket limit so chunked relay traffic stays open.
+    static let maxFrameBytes = 12 * 1024 * 1024
+
+    let id: String
+    let mime: String
+    let dataBase64: String
+    let durationSeconds: Double
+    let sizeBytes: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, mime
+        case dataBase64 = "data"
+        case durationSeconds = "duration_seconds"
+        case sizeBytes = "size_bytes"
+    }
+
+    init(
+        id: String = UUID().uuidString.lowercased(),
+        mime: String = AudioPayload.defaultMIME,
+        dataBase64: String,
+        durationSeconds: Double,
+        sizeBytes: Int
+    ) {
+        self.id = id
+        self.mime = mime
+        self.dataBase64 = dataBase64
+        self.durationSeconds = durationSeconds.isFinite ? max(0, durationSeconds) : .infinity
+        self.sizeBytes = max(0, sizeBytes)
+    }
+
+    init(
+        id: String = UUID().uuidString.lowercased(),
+        mime: String = AudioPayload.defaultMIME,
+        rawData: Data,
+        durationSeconds: Double
+    ) {
+        self.init(
+            id: id,
+            mime: mime,
+            dataBase64: rawData.base64EncodedString(),
+            durationSeconds: durationSeconds,
+            sizeBytes: rawData.count
+        )
+    }
+
+    var exceedsSizeLimit: Bool {
+        sizeBytes > Self.maxRawBytes || dataBase64.utf8.count > Self.maxBase64Bytes
+    }
+
+    var exceedsDurationLimit: Bool {
+        !durationSeconds.isFinite || durationSeconds > Self.maxDurationSeconds
+    }
+
+    var exceedsClipLimits: Bool {
+        exceedsSizeLimit || exceedsDurationLimit
+    }
+
+    var clipMetadata: AudioClip {
+        AudioClip(id: id, mime: mime, durationSeconds: durationSeconds, sizeBytes: sizeBytes)
+    }
+}
+
+enum ClientEventValidationError: Error, Equatable, Sendable {
+    case audioClipTooLarge
+    case audioClipTooLong
+    case frameTooLarge(bytes: Int, limit: Int)
+}
+
 struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let sessionID: String
@@ -1917,6 +2038,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     var comments: [LineComment] = []
     /// Structured attachments (such as captured windows) sent with this message.
     var attachments: [MessageAttachment] = []
+    /// Metadata for recorded audio clips attached when this message was sent.
+    var audioClips: [AudioClip] = []
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1926,6 +2049,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         case byHand = "by_hand"
         case comments
         case attachments
+        case audioClips = "audio_clips"
         case content
         case reasoningContent = "reasoning_content"
         case imageDataURLs = "image_data_urls"
@@ -1946,7 +2070,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         thinkingSeconds: Double? = nil,
         byHand: [String] = [],
         comments: [LineComment] = [],
-        attachments: [MessageAttachment] = []
+        attachments: [MessageAttachment] = [],
+        audioClips: [AudioClip] = []
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -1960,6 +2085,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         self.byHand = byHand
         self.comments = comments
         self.attachments = attachments
+        self.audioClips = audioClips
     }
 
     init(from decoder: Decoder) throws {
@@ -1978,6 +2104,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
         comments = c.kindly(all: .comments)
         attachments = MessageAttachment.capped(c.kindly(all: .attachments))
+        audioClips = c.kindly(all: .audioClips)
     }
 }
 
@@ -2211,8 +2338,8 @@ struct QuestionAnswerResponse: Codable, Sendable {
 // MARK: - WebSocket Events
 
 enum ClientEvent: Encodable, Sendable {
-    case sendMessage(content: String, images: [String], attachments: [MessageAttachment])
-    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment])
+    case sendMessage(content: String, images: [String], attachments: [MessageAttachment], audio: AudioPayload?)
+    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment], audio: AudioPayload?)
     case cancelSteer(steerID: String)
     case approvalDecision(approvalID: String, decision: ApprovalDecision)
     case questionAnswer(questionID: String, answer: String)
@@ -2222,11 +2349,27 @@ enum ClientEvent: Encodable, Sendable {
 
     /// Keeps existing two- and three-argument call sites working without Swift enum defaults.
     static func sendMessage(content: String, images: [String]) -> ClientEvent {
-        .sendMessage(content: content, images: images, attachments: [])
+        .sendMessage(content: content, images: images, attachments: [], audio: nil)
+    }
+
+    static func sendMessage(content: String, images: [String], attachments: [MessageAttachment]) -> ClientEvent {
+        .sendMessage(content: content, images: images, attachments: attachments, audio: nil)
+    }
+
+    static func sendMessage(content: String, images: [String], audio: AudioPayload?) -> ClientEvent {
+        .sendMessage(content: content, images: images, attachments: [], audio: audio)
     }
 
     static func steer(content: String, mode: SteerMode, images: [String]) -> ClientEvent {
-        .steer(content: content, mode: mode, images: images, attachments: [])
+        .steer(content: content, mode: mode, images: images, attachments: [], audio: nil)
+    }
+
+    static func steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment]) -> ClientEvent {
+        .steer(content: content, mode: mode, images: images, attachments: attachments, audio: nil)
+    }
+
+    static func steer(content: String, mode: SteerMode, images: [String], audio: AudioPayload?) -> ClientEvent {
+        .steer(content: content, mode: mode, images: images, attachments: [], audio: audio)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2234,6 +2377,7 @@ enum ClientEvent: Encodable, Sendable {
         case content
         case images
         case attachments
+        case audio
         case mode
         case steerID = "steer_id"
         case approvalID = "approval_id"
@@ -2247,20 +2391,26 @@ enum ClientEvent: Encodable, Sendable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .sendMessage(content, images, attachments):
+        case let .sendMessage(content, images, attachments, audio):
             try c.encode("send_message", forKey: .type)
             try c.encode(content, forKey: .content)
             try c.encode(images, forKey: .images)
             if !attachments.isEmpty {
                 try c.encode(MessageAttachment.capped(attachments), forKey: .attachments)
             }
-        case let .steer(content, mode, images, attachments):
+            if let audio {
+                try c.encode(audio, forKey: .audio)
+            }
+        case let .steer(content, mode, images, attachments, audio):
             try c.encode("steer", forKey: .type)
             try c.encode(content, forKey: .content)
             try c.encode(mode, forKey: .mode)
             try c.encode(images, forKey: .images)
             if !attachments.isEmpty {
                 try c.encode(MessageAttachment.capped(attachments), forKey: .attachments)
+            }
+            if let audio {
+                try c.encode(audio, forKey: .audio)
             }
         case let .cancelSteer(steerID):
             try c.encode("cancel_steer", forKey: .type)

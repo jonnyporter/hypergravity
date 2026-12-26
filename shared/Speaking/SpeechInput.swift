@@ -1,0 +1,836 @@
+import AVFAudio
+import Combine
+import Foundation
+import Speech
+
+/// On-device dictation controller using `SpeechAnalyzer` on OS 26+ and `SFSpeechRecognizer`
+/// with `requiresOnDeviceRecognition = true` on earlier OS versions.
+/// Never falls back to remote recognition and never opens the microphone automatically.
+@MainActor
+final class SpeechInput: ObservableObject {
+    @Published private(set) var isListening = false
+    @Published private(set) var isPreparing = false
+    @Published private(set) var partialTranscript = ""
+    @Published private(set) var finalTranscript = ""
+    @Published private(set) var error: VoiceControlError?
+    @Published private(set) var activeOrigin: ListeningOrigin?
+
+    var onPartial: ((String) -> Void)?
+    var onFinal: ((String) -> Void)?
+    /// Fires only when an explicit user-initiated listening session should stop active speech playback.
+    var onBargeInDetected: (() -> Void)?
+
+    private var bargeInGate = BargeInGate()
+    private var audioEngine: AVAudioEngine?
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var legacyFallbackTask: Task<Void, Never>?
+    private var analyzerTask: Task<Void, Never>?
+    private var analyzerResultsTask: Task<Void, Never>?
+    private var analyzerFinalizeTask: Task<Void, Never>?
+    private var analyzerInputFinish: (@Sendable () -> Void)?
+    private var analyzerCancel: (@Sendable () async -> Void)?
+    private var analyzerFinalize: (@Sendable () async -> Void)?
+    private var transcriptAccumulator = SpeechTranscriptAccumulator()
+    private var emittedFinal = false
+    private var isFinalizingStop = false
+    private var ownsAudioSession = false
+    private var sessionGeneration = 0
+
+    private var hasActiveOrPendingSession: Bool {
+        isListening
+            || isPreparing
+            || isFinalizingStop
+            || recognitionTask != nil
+            || analyzerResultsTask != nil
+            || analyzerTask != nil
+            || analyzerFinalizeTask != nil
+            || analyzerCancel != nil
+    }
+
+    private nonisolated static let bargeInRMSThreshold: Float = 0.035
+
+    // MARK: - Pure helpers
+
+    nonisolated static var prefersSpeechAnalyzer: Bool {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    nonisolated static func canStartListening(origin: ListeningOrigin) -> Bool {
+        origin.isUserInitiated
+    }
+
+    nonisolated static func onDeviceConfigurationError(
+        supportsOnDevice: Bool,
+        locale: Locale
+    ) -> VoiceControlError? {
+        guard !supportsOnDevice else { return nil }
+        return .missingLanguage(
+            name: localizedLanguageName(for: locale),
+            identifier: locale.identifier
+        )
+    }
+
+    nonisolated static func localizedLanguageName(for locale: Locale) -> String {
+        let current = Locale.current
+        if let name = current.localizedString(forIdentifier: locale.identifier), !name.isEmpty {
+            return name
+        }
+        return locale.identifier
+    }
+
+    nonisolated static func resolvedFinalTranscript(callbackText: String, partialTranscript: String) -> String {
+        let trimmed = callbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? partialTranscript : callbackText
+    }
+
+    nonisolated static func buildContextualStrings(
+        from dictionary: DictationDictionary,
+        limit: Int
+    ) -> [String] {
+        dictionary.contextualStrings(limit: limit)
+    }
+
+    // MARK: - Playback coordination
+
+    func noteSpeechPlaybackStarted() {
+        _ = bargeInGate.beginSpeaking()
+    }
+
+    func noteSpeechPlaybackStopped() {
+        bargeInGate.stopSpeaking()
+    }
+
+    // MARK: - Lifecycle
+
+    @discardableResult
+    func startListening(
+        origin: ListeningOrigin,
+        locale: Locale = .current,
+        dictionary: DictationDictionary = .empty
+    ) async -> Bool {
+        // Microphone capture and barge-in require an explicit user action.
+        guard Self.canStartListening(origin: origin) else { return false }
+
+        if isFinalizingStop {
+            let genBeforeFlush = sessionGeneration
+            isFinalizingStop = false
+            finalizeFallbackTranscriptIfNeeded()
+            if sessionGeneration != genBeforeFlush {
+                return false
+            }
+            cancelListening()
+        } else if hasActiveOrPendingSession {
+            cancelListening()
+        }
+
+        error = nil
+        partialTranscript = ""
+        finalTranscript = ""
+        transcriptAccumulator.reset()
+        emittedFinal = false
+        isPreparing = true
+        sessionGeneration += 1
+        let generation = sessionGeneration
+
+        let permissionsOK = await requestPermissionsIfNeeded()
+        guard generation == sessionGeneration, !Task.isCancelled else {
+            if generation == sessionGeneration { isPreparing = false }
+            return false
+        }
+        guard permissionsOK else {
+            isPreparing = false
+            return false
+        }
+
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            let started = await startWithSpeechAnalyzer(
+                origin: origin,
+                locale: locale,
+                dictionary: dictionary,
+                generation: generation
+            )
+            if !started && generation == sessionGeneration {
+                bargeInGate.stopListening()
+                activeOrigin = nil
+                isPreparing = false
+            }
+            return started
+        }
+        #endif
+
+        let started = startWithLegacyRecognizer(
+            origin: origin,
+            locale: locale,
+            dictionary: dictionary,
+            generation: generation
+        )
+        if !started && generation == sessionGeneration {
+            bargeInGate.stopListening()
+            activeOrigin = nil
+            isPreparing = false
+        }
+        return started
+    }
+
+    func stopListening() {
+        guard isListening || isPreparing else { return }
+        if isPreparing && recognitionTask == nil && analyzerResultsTask == nil {
+            cancelListening()
+            return
+        }
+        isPreparing = false
+        isListening = false
+        bargeInGate.stopListening()
+        activeOrigin = nil
+
+        stopAudioEngine()
+
+        if let request = recognitionRequest {
+            request.endAudio()
+            recognitionRequest = nil
+        }
+
+        if let finish = analyzerInputFinish {
+            analyzerInputFinish = nil
+            finish()
+        }
+        if let finalize = analyzerFinalize {
+            analyzerFinalize = nil
+            // Keep `analyzerCancel` intact so a quick restart can cancel the running analyzer.
+            isFinalizingStop = true
+            let generation = sessionGeneration
+            let resultsTask = analyzerResultsTask
+            analyzerFinalizeTask?.cancel()
+            analyzerFinalizeTask = Task { [weak self] in
+                await finalize()
+                guard !Task.isCancelled else { return }
+                await resultsTask?.value
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self, self.sessionGeneration == generation else { return }
+                    self.isFinalizingStop = false
+                    self.analyzerFinalizeTask = nil
+                    self.analyzerResultsTask = nil
+                    self.analyzerTask = nil
+                    self.analyzerCancel = nil
+                    self.finalizeFallbackTranscriptIfNeeded()
+                    self.deactivateAudioSessionIfNeeded()
+                }
+            }
+            return
+        }
+
+        if recognitionTask == nil {
+            isFinalizingStop = false
+            legacyFallbackTask?.cancel()
+            legacyFallbackTask = nil
+            finalizeFallbackTranscriptIfNeeded()
+            deactivateAudioSessionIfNeeded()
+        } else {
+            // If legacy recognition does not deliver a final callback promptly, emit the partial text.
+            let generation = sessionGeneration
+            isFinalizingStop = true
+            legacyFallbackTask?.cancel()
+            legacyFallbackTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(600))
+                await MainActor.run {
+                    guard let self,
+                          self.sessionGeneration == generation,
+                          !Task.isCancelled,
+                          self.recognitionTask != nil else { return }
+                    self.isFinalizingStop = false
+                    self.legacyFallbackTask = nil
+                    self.recognitionTask?.cancel()
+                    self.recognitionTask = nil
+                    self.finalizeFallbackTranscriptIfNeeded()
+                    self.deactivateAudioSessionIfNeeded()
+                }
+            }
+        }
+    }
+
+    func cancelListening() {
+        sessionGeneration += 1
+        isPreparing = false
+        isListening = false
+        isFinalizingStop = false
+        bargeInGate.stopListening()
+        activeOrigin = nil
+        transcriptAccumulator.reset()
+        emittedFinal = true
+
+        stopAudioEngine()
+
+        legacyFallbackTask?.cancel()
+        legacyFallbackTask = nil
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+        recognitionTask?.cancel()
+        recognitionTask = nil
+
+        analyzerFinalizeTask?.cancel()
+        analyzerFinalizeTask = nil
+        analyzerTask?.cancel()
+        analyzerTask = nil
+        analyzerResultsTask?.cancel()
+        analyzerResultsTask = nil
+        analyzerInputFinish?()
+        analyzerInputFinish = nil
+        let cancel = analyzerCancel
+        analyzerCancel = nil
+        analyzerFinalize = nil
+        if let cancel {
+            Task { await cancel() }
+        }
+        deactivateAudioSessionIfNeeded()
+    }
+
+    deinit {
+        legacyFallbackTask?.cancel()
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        analyzerInputFinish?()
+        analyzerFinalizeTask?.cancel()
+        analyzerResultsTask?.cancel()
+        analyzerTask?.cancel()
+        if let cancel = analyzerCancel {
+            Task { await cancel() }
+        }
+        if let engine = audioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        #if os(iOS)
+        if ownsAudioSession {
+            Task { @MainActor in
+                SharedAudioSession.deactivate(owner: .speechInput)
+            }
+        }
+        #endif
+    }
+
+    /// Downloads the on-device language pack on OS 26+ after the user taps `Download language`.
+    /// Returns `false` on older OS versions, where the UI directs the user to Settings instead.
+    func downloadLanguagePack(for locale: Locale) async -> Bool {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            isPreparing = true
+            defer { isPreparing = false }
+            guard let equivalent = await DictationTranscriber.supportedLocale(equivalentTo: locale) else {
+                error = .speechUnavailable
+                return false
+            }
+            let transcriber = DictationTranscriber(locale: equivalent, preset: .progressiveLongDictation)
+            do {
+                if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                    try await request.downloadAndInstall()
+                }
+                error = nil
+                return true
+            } catch {
+                self.error = .dictationFailed
+                return false
+            }
+        }
+        #endif
+        return false
+    }
+
+    // MARK: - Permissions
+
+    private func requestPermissionsIfNeeded() async -> Bool {
+        let micPermission = AVAudioApplication.shared.recordPermission
+        switch micPermission {
+        case .granted:
+            break
+        case .denied:
+            error = .microphoneDenied
+            return false
+        case .undetermined:
+            let granted = await AVAudioApplication.requestRecordPermission()
+            guard granted else {
+                error = .microphoneDenied
+                return false
+            }
+        @unknown default:
+            error = .microphoneDenied
+            return false
+        }
+
+        let speechStatus = SFSpeechRecognizer.authorizationStatus()
+        switch speechStatus {
+        case .authorized:
+            return true
+        case .denied, .restricted:
+            error = .speechPermissionDenied
+            return false
+        case .notDetermined:
+            let status = await Self.requestSpeechAuthorization()
+            guard status == .authorized else {
+                error = .speechPermissionDenied
+                return false
+            }
+            return true
+        @unknown default:
+            error = .speechPermissionDenied
+            return false
+        }
+    }
+
+    private static func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status)
+            }
+        }
+    }
+
+    // MARK: - OS 26+ SpeechAnalyzer path
+
+    #if compiler(>=6.2)
+    @available(iOS 26.0, macOS 26.0, *)
+    private func startWithSpeechAnalyzer(
+        origin: ListeningOrigin,
+        locale: Locale,
+        dictionary: DictationDictionary,
+        generation: Int
+    ) async -> Bool {
+        guard let equivalent = await DictationTranscriber.supportedLocale(equivalentTo: locale) else {
+            guard generation == sessionGeneration, !Task.isCancelled else { return false }
+            error = .missingLanguage(
+                name: Self.localizedLanguageName(for: locale),
+                identifier: locale.identifier
+            )
+            return false
+        }
+        guard generation == sessionGeneration, !Task.isCancelled else { return false }
+
+        let transcriber = DictationTranscriber(locale: equivalent, preset: .progressiveLongDictation)
+        let assetStatus = await AssetInventory.status(forModules: [transcriber])
+        guard generation == sessionGeneration, !Task.isCancelled else { return false }
+        guard assetStatus == .installed else {
+            error = .missingLanguage(
+                name: Self.localizedLanguageName(for: equivalent),
+                identifier: equivalent.identifier
+            )
+            return false
+        }
+
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let terms = Self.buildContextualStrings(from: dictionary, limit: DictationDictionary.speechAnalyzerLimit)
+        if !terms.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings = [.general: terms]
+            try? await analyzer.setContext(context)
+            guard generation == sessionGeneration, !Task.isCancelled else { return false }
+        }
+
+        guard let targetFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            guard generation == sessionGeneration, !Task.isCancelled else { return false }
+            error = .speechUnavailable
+            return false
+        }
+
+        guard generation == sessionGeneration, !Task.isCancelled else { return false }
+
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            error = .dictationFailed
+            return false
+        }
+
+        do {
+            try activateAudioSessionForDictation()
+        } catch {
+            self.error = .dictationFailed
+            return false
+        }
+
+        let (inputSequence, inputContinuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        guard Self.installAnalyzerTap(
+            on: inputNode,
+            inputFormat: inputFormat,
+            targetFormat: targetFormat,
+            continuation: inputContinuation,
+            onEnergy: { [weak self] rms in
+                guard rms >= Self.bargeInRMSThreshold else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.bargeInGate.speechEnergyDetected() else { return }
+                    self.onBargeInDetected?()
+                }
+            }
+        ) else {
+            inputContinuation.finish()
+            deactivateAudioSessionIfNeeded()
+            error = .dictationFailed
+            return false
+        }
+
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            inputContinuation.finish()
+            deactivateAudioSessionIfNeeded()
+            self.error = .dictationFailed
+            return false
+        }
+
+        audioEngine = engine
+        analyzerInputFinish = { inputContinuation.finish() }
+        analyzerFinalize = { try? await analyzer.finalizeAndFinishThroughEndOfInput() }
+        analyzerCancel = { await analyzer.cancelAndFinishNow() }
+
+        activeOrigin = origin
+        if bargeInGate.beginListening(origin: origin) {
+            onBargeInDetected?()
+        }
+
+        analyzerResultsTask = Task { [weak self] in
+            do {
+                for try await result in transcriber.results {
+                    guard let self, self.sessionGeneration == generation else { break }
+                    let text = String(result.text.characters)
+                    self.transcriptAccumulator.record(segment: text, isFinal: result.isFinal)
+                    let combined = self.transcriptAccumulator.combined
+                    self.partialTranscript = combined
+                    self.onPartial?(combined)
+                }
+                guard let self, self.sessionGeneration == generation, !Task.isCancelled else { return }
+                let combined = self.transcriptAccumulator.combined
+                if !combined.isEmpty {
+                    self.recordFinalTranscript(combined)
+                }
+                self.stopAudioEngine()
+                self.isListening = false
+                self.isFinalizingStop = false
+                self.bargeInGate.stopListening()
+                self.activeOrigin = nil
+                self.analyzerInputFinish = nil
+                self.analyzerFinalize = nil
+                self.analyzerCancel = nil
+                self.analyzerResultsTask = nil
+                self.analyzerTask = nil
+                self.deactivateAudioSessionIfNeeded()
+            } catch {
+                guard let self, self.sessionGeneration == generation, !Task.isCancelled else { return }
+                self.failActiveAnalyzer(generation: generation, error: .dictationFailed)
+            }
+        }
+
+        analyzerTask = Task { [weak self] in
+            do {
+                try await analyzer.start(inputSequence: inputSequence)
+            } catch {
+                guard let self, self.sessionGeneration == generation, !Task.isCancelled else { return }
+                self.failActiveAnalyzer(generation: generation, error: .dictationFailed)
+            }
+        }
+
+        isPreparing = false
+        isListening = true
+        return true
+    }
+    #endif
+
+    // MARK: - OS 17 to 25 SFSpeechRecognizer path
+
+    private func startWithLegacyRecognizer(
+        origin: ListeningOrigin,
+        locale: Locale,
+        dictionary: DictationDictionary,
+        generation: Int
+    ) -> Bool {
+        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
+            error = .speechUnavailable
+            return false
+        }
+
+        if let configError = Self.onDeviceConfigurationError(
+            supportsOnDevice: recognizer.supportsOnDeviceRecognition,
+            locale: locale
+        ) {
+            error = configError
+            return false
+        }
+
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            error = .dictationFailed
+            return false
+        }
+
+        do {
+            try activateAudioSessionForDictation()
+        } catch {
+            self.error = .dictationFailed
+            return false
+        }
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.contextualStrings = Self.buildContextualStrings(
+            from: dictionary,
+            limit: DictationDictionary.speechRecognizerLimit
+        )
+
+        Self.installLegacyTap(
+            on: inputNode,
+            format: inputFormat,
+            request: request,
+            onEnergy: { [weak self] rms in
+                guard rms >= Self.bargeInRMSThreshold else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.bargeInGate.speechEnergyDetected() else { return }
+                    self.onBargeInDetected?()
+                }
+            }
+        )
+
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            deactivateAudioSessionIfNeeded()
+            self.error = .dictationFailed
+            return false
+        }
+
+        audioEngine = engine
+        recognitionRequest = request
+        activeOrigin = origin
+        if bargeInGate.beginListening(origin: origin) {
+            onBargeInDetected?()
+        }
+
+        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, err in
+            let text = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal ?? false
+            let hasError = err != nil
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionGeneration == generation else { return }
+                if let text {
+                    if isFinal {
+                        self.isFinalizingStop = false
+                        self.legacyFallbackTask?.cancel()
+                        self.legacyFallbackTask = nil
+                        let resolved = Self.resolvedFinalTranscript(
+                            callbackText: text,
+                            partialTranscript: self.partialTranscript
+                        )
+                        if !resolved.isEmpty {
+                            self.recordFinalTranscript(resolved)
+                        }
+                        self.recognitionTask = nil
+                        self.recognitionRequest = nil
+                        self.stopAudioEngine()
+                        self.isListening = false
+                        self.bargeInGate.stopListening()
+                        self.activeOrigin = nil
+                        self.deactivateAudioSessionIfNeeded()
+                        return
+                    } else {
+                        self.partialTranscript = text
+                        self.onPartial?(text)
+                    }
+                }
+                if hasError {
+                    let wasActive = self.isListening
+                    self.isFinalizingStop = false
+                    self.legacyFallbackTask?.cancel()
+                    self.legacyFallbackTask = nil
+                    self.recognitionTask = nil
+                    self.recognitionRequest = nil
+                    self.stopAudioEngine()
+                    self.isListening = false
+                    self.bargeInGate.stopListening()
+                    self.activeOrigin = nil
+                    self.deactivateAudioSessionIfNeeded()
+                    if !self.emittedFinal && !self.partialTranscript.isEmpty {
+                        self.recordFinalTranscript(self.partialTranscript)
+                    } else if wasActive && !self.emittedFinal {
+                        self.error = .dictationFailed
+                    }
+                }
+            }
+        }
+
+        isPreparing = false
+        isListening = true
+        return true
+    }
+
+    // MARK: - Finalization and audio helpers
+
+    private func recordFinalTranscript(_ text: String) {
+        guard !emittedFinal else { return }
+        emittedFinal = true
+        finalTranscript = text
+        partialTranscript = text
+        onFinal?(text)
+    }
+
+    private func finalizeFallbackTranscriptIfNeeded() {
+        guard !emittedFinal else { return }
+        let candidate = finalTranscript.isEmpty ? partialTranscript : finalTranscript
+        guard !candidate.isEmpty else { return }
+        recordFinalTranscript(candidate)
+    }
+
+    private func failActiveAnalyzer(generation: Int, error: VoiceControlError) {
+        guard sessionGeneration == generation else { return }
+        sessionGeneration += 1
+        isPreparing = false
+        isListening = false
+        isFinalizingStop = false
+        bargeInGate.stopListening()
+        activeOrigin = nil
+        stopAudioEngine()
+        analyzerInputFinish?()
+        analyzerInputFinish = nil
+        analyzerFinalize = nil
+        analyzerFinalizeTask?.cancel()
+        analyzerFinalizeTask = nil
+        analyzerResultsTask?.cancel()
+        analyzerResultsTask = nil
+        analyzerTask?.cancel()
+        analyzerTask = nil
+        let cancel = analyzerCancel
+        analyzerCancel = nil
+        if let cancel {
+            Task { await cancel() }
+        }
+        self.error = error
+        deactivateAudioSessionIfNeeded()
+    }
+
+    private func stopAudioEngine() {
+        guard let engine = audioEngine else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        audioEngine = nil
+    }
+
+    private func activateAudioSessionForDictation() throws {
+        #if os(iOS)
+        try SharedAudioSession.activateForCapture(
+            owner: .speechInput,
+            mode: .voiceChat,
+            options: [.defaultToSpeaker, .allowBluetoothHFP]
+        )
+        ownsAudioSession = true
+        #endif
+    }
+
+    private func deactivateAudioSessionIfNeeded() {
+        #if os(iOS)
+        guard ownsAudioSession else { return }
+        ownsAudioSession = false
+        SharedAudioSession.deactivate(owner: .speechInput)
+        #endif
+    }
+
+    // Nonisolated tap installers avoid @MainActor assertions on the real-time audio thread.
+    private nonisolated static func installLegacyTap(
+        on inputNode: AVAudioInputNode,
+        format: AVAudioFormat,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onEnergy: @escaping @Sendable (Float) -> Void
+    ) {
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
+            let rms = bufferRMS(buffer)
+            if rms >= bargeInRMSThreshold {
+                onEnergy(rms)
+            }
+        }
+    }
+
+    #if compiler(>=6.2)
+    @available(iOS 26.0, macOS 26.0, *)
+    private nonisolated static func installAnalyzerTap(
+        on inputNode: AVAudioInputNode,
+        inputFormat: AVAudioFormat,
+        targetFormat: AVAudioFormat,
+        continuation: AsyncStream<AnalyzerInput>.Continuation,
+        onEnergy: @escaping @Sendable (Float) -> Void
+    ) -> Bool {
+        let converter = (inputFormat == targetFormat)
+            ? nil
+            : AVAudioConverter(from: inputFormat, to: targetFormat)
+        if inputFormat != targetFormat && converter == nil {
+            return false
+        }
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
+            let rms = bufferRMS(buffer)
+            if rms >= bargeInRMSThreshold {
+                onEnergy(rms)
+            }
+            if let converter {
+                guard let converted = convertBuffer(buffer, using: converter, to: targetFormat) else {
+                    return
+                }
+                continuation.yield(AnalyzerInput(buffer: converted))
+            } else {
+                continuation.yield(AnalyzerInput(buffer: buffer))
+            }
+        }
+        return true
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    private nonisolated static func convertBuffer(
+        _ input: AVAudioPCMBuffer,
+        using converter: AVAudioConverter,
+        to targetFormat: AVAudioFormat
+    ) -> AVAudioPCMBuffer? {
+        let ratio = targetFormat.sampleRate / max(1.0, input.format.sampleRate)
+        let capacity = max(1024, AVAudioFrameCount(Double(input.frameLength) * ratio) + 16)
+        guard let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
+            return nil
+        }
+        var supplied = false
+        var conversionError: NSError?
+        let status = converter.convert(to: output, error: &conversionError) { _, outStatus in
+            if supplied {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            supplied = true
+            outStatus.pointee = .haveData
+            return input
+        }
+        guard status != .error, conversionError == nil, output.frameLength > 0 else {
+            return nil
+        }
+        return output
+    }
+    #endif
+
+    private nonisolated static func bufferRMS(_ buffer: AVAudioPCMBuffer) -> Float {
+        let frames = Int(buffer.frameLength)
+        guard frames > 0, let channel = buffer.floatChannelData?[0] else { return 0 }
+        var sum: Float = 0
+        for index in 0..<frames {
+            let sample = channel[index]
+            sum += sample * sample
+        }
+        return sqrtf(sum / Float(frames))
+    }
+}

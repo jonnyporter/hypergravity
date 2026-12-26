@@ -3,6 +3,7 @@ import Foundation
 /// Who works in a session: a model on this Mac, or another agent with one of its own models.
 struct Worker: Equatable, Hashable, Sendable {
     static let local = "local"
+    static let phone = "phone"
     /// The model an agent takes when nobody chose one.
     static let anyModel = "default"
 
@@ -13,6 +14,8 @@ struct Worker: Equatable, Hashable, Sendable {
 
     var isLocal: Bool { agentID == Worker.local }
     var isOnThisMac: Bool { placeID == nil || placeID == PlaceInfo.localID }
+
+    var isPhone: Bool { agentID == Worker.phone }
 }
 
 /// One of the other agents that can work here: Claude Code, Codex or Antigravity. It is the
@@ -84,12 +87,15 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         let isOlder: Bool
         /// Only for the entry "default": the name of the model behind it right now.
         let standsFor: String?
+        /// True when this model accepts recorded audio input clips.
+        let acceptsAudio: Bool
 
         enum CodingKeys: String, CodingKey {
             case id, name, efforts
             case defaultEffort = "default_effort"
             case isOlder = "is_older"
             case standsFor = "stands_for"
+            case acceptsAudio = "accepts_audio"
         }
 
         init(
@@ -98,7 +104,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             efforts: [ReasoningEffort] = ReasoningEffort.fallbackLevels,
             defaultEffort: ReasoningEffort? = nil,
             isOlder: Bool = false,
-            standsFor: String? = nil
+            standsFor: String? = nil,
+            acceptsAudio: Bool = false
         ) {
             self.id = id
             self.name = name
@@ -106,6 +113,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             self.defaultEffort = defaultEffort
             self.isOlder = isOlder
             self.standsFor = standsFor
+            self.acceptsAudio = acceptsAudio
         }
 
         init(from decoder: Decoder) throws {
@@ -120,6 +128,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             let rawStandsFor = (c.kindly(.standsFor) as String?)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             standsFor = (rawStandsFor?.isEmpty == false) ? rawStandsFor : nil
+            acceptsAudio = c.kindly(.acceptsAudio) ?? false
         }
     }
 
@@ -447,6 +456,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case "kiro": return "Kiro"
         case "copilot": return "GitHub Copilot"
         case "grok": return "Grok Build"
+        case "phone": return "iPhone"
         default: return id
         }
     }
@@ -734,6 +744,15 @@ extension Worker {
 
     func seesPictures(models: [ModelInfo]) -> Bool {
         !isLocal || models.first { $0.id == modelID }?.isVision ?? true
+    }
+
+    func acceptsAudio(agents: [AgentInfo]) -> Bool {
+        guard !isLocal, !isPhone else { return false }
+        guard let agent = matchingAgent(in: agents),
+              let model = agent.models.first(where: { agent.uses($0, for: self) }) else {
+            return false
+        }
+        return model.acceptsAudio
     }
 }
 

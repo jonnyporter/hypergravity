@@ -3885,6 +3885,99 @@ enum Copy {
         }
     }
 
+    // MARK: - Speaking and listening
+
+    enum Speaking {
+        // words: draft
+        /// Where: mic button label. Longest: 16.
+        static let dictate = "Dictate"
+        // words: draft
+        /// Where: VoiceOver hint and tooltip on the mic button. Longest: 48.
+        static let holdHint = "Hold to speak, or tap to start and stop"
+        // words: draft
+        /// Where: mic mode picker options. Longest: 26 each.
+        static let modeDictate = "Dictate on this device"
+        // words: draft
+        static let modeRecordAudio = "Record audio"
+        // words: draft
+        /// Where: inline status while listening or preparing speech packs. Longest: 36 each.
+        static let listening = "Listening"
+        // words: draft
+        static let listeningWithDictionary = "Listening, project dictionary active"
+        // words: draft
+        static let listeningForAnswer = "Listening for answer"
+        // words: draft
+        static let confirming = "Confirming"
+        // words: draft
+        static let preparingSpeech = "Preparing speech recognition"
+        // words: draft
+        static let preparingVoice = "Preparing voice"
+        // words: draft
+        static let recordingAudio = "Recording audio"
+        // words: draft
+        static let stop = "Stop"
+        // words: draft
+        static let releaseHint = "Release to finish"
+        // words: draft
+        /// Where: quiet note on an attached audio clip pill. Longest: 48.
+        static let audioClipNote = "Audio clip, leaves this device when sent"
+        // words: draft
+        /// Where: error lines for audio size, duration, frame cap, and model support. Longest: 80 each.
+        static let audioTooLarge = "This audio clip exceeds the 4 MB limit. Shorten the clip and try again."
+        // words: draft
+        static let audioTooLong = "Audio clips can be at most 5 minutes long. Shorten the clip and try again."
+        // words: draft
+        static let messageTooLarge = "This message exceeds the 12 MB limit. Remove an image or shorten the clip."
+        // words: draft
+        static let audioUnsupported = "This model can’t listen to audio. Choose another model or dictate instead."
+        // words: draft
+        /// Where: error line when a dictation language pack is not installed locally. Longest: 80.
+        static func missingLanguage(_ language: String) -> String {
+            "Speech recognition isn’t installed for \(language) on this device."
+        }
+        // words: draft
+        /// Where: recovery buttons beside dictation errors. Longest: 20 each.
+        static let downloadLanguage = "Download language"
+        // words: draft
+        static let openSettings = "Open Settings"
+        // words: draft
+        /// Where: inline undo button after filler cleanup and dictionary formatting. Longest: 16.
+        static let undoCleanup = "Undo cleanup"
+        // words: draft
+        /// Where: pre-prompt note before microphone permission request. Longest: 90.
+        static let micPermissionNote = "Microphone access stays on this device unless you record an audio clip to send."
+        // words: draft
+        /// Where: errors when permissions or speech engines are unavailable. Longest: 70 each.
+        static let micDenied = "Microphone access is off in Settings. Turn it on to speak."
+        // words: draft
+        static let speechDenied = "Speech recognition is off in Settings. Turn it on to dictate."
+        // words: draft
+        static let micUnavailable = "Speech recognition isn’t available on this device."
+        // words: draft
+        static let recordingFailed = "Couldn’t record audio. No clip was attached."
+        // words: draft
+        static let dictationFailed = "Couldn’t recognize speech. Your draft is unchanged."
+        // words: draft
+        static let noVoiceAvailable = "No system voice is available to read this aloud."
+        // words: draft
+        /// Where: read-aloud controls. Longest: 16 each.
+        static let readAloud = "Read aloud"
+        // words: draft
+        static let readSummary = "Read summary"
+        // words: draft
+        static let stopReading = "Stop reading"
+        // words: draft
+        static let readingAloud = "Reading aloud"
+        // words: draft
+        /// Where: disabled composer note on an imported iPhone session. Longest: 70.
+        static let importedPhoneNote = "Copied from your iPhone. Choose an agent to continue here."
+        // words: draft
+        /// Where: VoiceOver label and hint for removing an attached audio clip.
+        static let removeClip = "Remove audio clip"
+        // words: draft
+        static let removeClipHint = "Deletes the attached audio clip"
+    }
+
     // MARK: - Places, device rights, and guest links
 
     enum Places {
@@ -4453,6 +4546,8 @@ enum Copy {
         /// Where: honest scope note at top of standalone conversation. Longest: 96.
         static let appleModelLimitNote = "Best for short questions and titles. Not suited for code edits, large files, or current news."
         // words: draft
+        static let appleModelLimit = appleModelLimitNote
+        // words: draft
         /// Where: shown when Apple Intelligence is unavailable for any reason. Longest: 96.
         static let appleModelUnavailable = "Apple’s model isn’t available on this iPhone. Add an address with your own key instead."
         // words: draft
@@ -4469,12 +4564,16 @@ enum Copy {
         /// Where: note in the keyed address form on iPhone. Longest: 96.
         static let keyedAddressFormNote = "API keys stay in this iPhone’s Keychain and are never sent to your Mac or the relay."
         // words: draft
+        static let keyNote = keyedAddressFormNote
+        // words: draft
         static let keySaved = "Key saved"
         // words: draft
         static let keyMissing = "Key missing"
         // words: draft
         /// Where: URL validation error in the keyed address form. Longest: 70.
         static let addressURLError = "Enter an https address without a key or query in the URL."
+        // words: draft
+        static let urlError = addressURLError
         // words: draft
         static let endpointKeyMissingError = "No API key is saved for this address. Add a key and try again."
         // words: draft
@@ -4510,6 +4609,10 @@ enum Copy {
         /// Where: reconnect banner and button to copy standalone conversations to Mac. Longest: 60.
         static let copyToMacButton = "Copy to Mac"
         // words: draft
+        static let copyButton = copyToMacButton
+        // words: draft
+        static func copyBanner(_ count: Int) -> String { copyToMacBanner(count) }
+        // words: draft
         static func copyToMacBanner(_ count: Int) -> String {
             count == 1
                 ? "1 iPhone conversation ready to copy to your Mac."
@@ -4522,6 +4625,8 @@ enum Copy {
         // words: draft
         /// Where: switch in iPhone keyed addresses settings, off by default. Longest: 40.
         static let autoCopySwitch = "Copy automatically when Mac connects"
+        // words: draft
+        static let autoCopy = autoCopySwitch
         // words: draft
         /// Where: shown when POST /api/sessions/import-phone returns 404. Longest: 80.
         static let olderMacCopyError = "Update Hypergravity on your Mac to copy iPhone conversations there."
@@ -4553,10 +4658,18 @@ enum Copy {
         /// Where: Decisions heading. Longest: 16.
         static let title = "Decisions"
         // words: draft
+        static let heading = title
+        // words: draft
         /// Where: empty Decisions queue state. Longest: 30.
         static let empty = "Nothing waiting for you."
         // words: draft
+        static let checking = "Checking waiting decisions"
+        // words: draft
         /// Where: summary line with decision count and rough time. Longest: 40.
+        static func summary(_ count: Int, seconds: Int) -> String {
+            summary(count: count, estimatedSeconds: seconds)
+        }
+        // words: draft
         static func summary(count: Int, estimatedSeconds: Int) -> String {
             let items = CountWords.number(count, "decision", "decisions")
             if estimatedSeconds < 45 {
@@ -4580,6 +4693,10 @@ enum Copy {
         /// Where: overflow line under the capped Up next list. Longest: 20.
         static func more(_ count: Int) -> String { CountWords.more(count) }
         // words: draft
+        static func andMore(_ count: Int) -> String {
+            "and \(CountWords.number(count)) more"
+        }
+        // words: draft
         /// Where: Decisions buttons. Longest: 16 each.
         static let review = "Review"
         // words: draft
@@ -4597,6 +4714,8 @@ enum Copy {
         /// Where: must-read reason when approval includes file changes. Longest: 60.
         static let mustReadChanges = "Open the full changes before allowing."
         // words: draft
+        static let mustReadDiff = mustReadChanges
+        // words: draft
         /// Where: must-read reason when a command does not fit the banner. Longest: 60.
         static let mustReadFull = "Open to read the full command before allowing."
         // words: draft
@@ -4604,6 +4723,8 @@ enum Copy {
         static let mustReadSecret = "Enter hidden values in the private .env prompt."
         // words: draft
         /// Where: must-read reason when lines are missing from the target branch. Longest: 60.
+        static let mustReadLost = "Inspect the missing lines in main before deciding."
+        // words: draft
         static func mustReadLost(branch: String = "main") -> String {
             "Inspect the missing lines in \(branch) before deciding."
         }
@@ -4620,6 +4741,8 @@ enum Copy {
         /// Where: voice refusal when an item must be opened first. Longest: 60.
         static let voiceMustReview = "Open this item to review before allowing."
         // words: draft
+        static let voiceAtStake = voiceMustReview
+        // words: draft
         /// Where: voice fallback when a question offers only fixed choices. Longest: 60.
         static let voiceChooseOption = "Say one of the listed options, or tap."
         // words: draft
@@ -4627,6 +4750,13 @@ enum Copy {
         static func voiceConfirm(effect: String, verb: String) -> String {
             "\(effect). Say yes again to \(verb), or no to cancel."
         }
+        // words: draft
+        static func voiceReadBack(action: String, title: String, effect: String) -> String {
+            let tail = effect.isEmpty ? "" : " \(effect)"
+            return "\(action) \(title)\(tail). Say yes again to confirm, or no to cancel."
+        }
+        // words: draft
+        static let staleError = Copy.Row.changedMeanwhile
         // words: draft
         /// Where: iPhone Decisions hint for headphone controls. Longest: 70.
         static let headphonesHint = "Headphones: Play reads, Next puts aside, Previous goes back."
