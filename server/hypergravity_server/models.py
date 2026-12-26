@@ -22,7 +22,9 @@ ToolCallStatus = Literal[
     "rejected",
     "error",
 ]
-ApprovalDecision = Literal["approve", "reject", "approve_session", "approve_always"]
+ApprovalDecision = Literal[
+    "approve", "reject", "approve_session", "approve_always", "approve_hook"
+]
 MessageRole = Literal["user", "assistant", "tool", "steer"]
 RunOutcome = Literal[
     "completed", "empty", "cut_off", "stopped", "error", "turn_limit", "interrupted"
@@ -179,6 +181,9 @@ class ApprovalRequest(BaseModel):
     diff_preview: str | None = None
     command: str | None = None
     sandboxed: bool | None = None
+    hook_name: str | None = None
+    hook_summary: str | None = None
+    hook_sha256: str | None = None
     created_at: str
 
 

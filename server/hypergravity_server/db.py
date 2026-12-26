@@ -93,6 +93,9 @@ CREATE TABLE IF NOT EXISTS approvals (
     diff_preview TEXT,
     command TEXT,
     sandboxed INTEGER,
+    hook_name TEXT,
+    hook_summary TEXT,
+    hook_sha256 TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
     decision TEXT,
     created_at TEXT NOT NULL,
@@ -156,6 +159,17 @@ CREATE TABLE IF NOT EXISTS kept_keys (
 
 CREATE INDEX IF NOT EXISTS idx_kept_keys_open
     ON kept_keys(is_open, session_id, run_id);
+
+-- Active and resolving batch merges so queue state survives restarts.
+CREATE TABLE IF NOT EXISTS merge_batches (
+    batch_id TEXT PRIMARY KEY,
+    project TEXT,
+    target TEXT,
+    auto_resolve INTEGER,
+    state TEXT,
+    queue_json TEXT,
+    updated_at TEXT
+);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -196,6 +210,13 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("asked_json", "TEXT"),
     ("instructions_json", "TEXT"),
     ("by_hand_json", "TEXT"),
+)
+
+_APPROVAL_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("sandboxed", "INTEGER"),
+    ("hook_name", "TEXT"),
+    ("hook_summary", "TEXT"),
+    ("hook_sha256", "TEXT"),
 )
 
 
@@ -312,8 +333,11 @@ class Database:
 
                 async with conn.execute("PRAGMA table_info(approvals)") as cur:
                     approval_cols = {row[1] for row in await cur.fetchall()}
-                if "sandboxed" not in approval_cols:
-                    await conn.execute("ALTER TABLE approvals ADD COLUMN sandboxed INTEGER")
+                for col_name, col_def in _APPROVAL_MIGRATIONS:
+                    if col_name not in approval_cols:
+                        await conn.execute(
+                            f"ALTER TABLE approvals ADD COLUMN {col_name} {col_def}"
+                        )
 
                 # Repair any existing duplicate (session_id, seq) ties in stable rowid order
                 # before enforcing UNIQUE(session_id, seq).
@@ -1038,6 +1062,33 @@ class Database:
 
         return [self._row_to_message(row) for row in rows]
 
+    async def find_message_for_step(self, session_id: str, step: str) -> str | None:
+        """Return the message containing `step` as a tool call ID, or matching `step` as its ID."""
+        if not session_id or not step:
+            return None
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT id, tool_calls_json FROM messages WHERE session_id = ? ORDER BY seq ASC, rowid ASC",
+                (session_id,),
+            ) as cur:
+                rows = await cur.fetchall()
+        by_id: str | None = None
+        for msg_id, raw_tools in rows:
+            if str(msg_id) == step:
+                by_id = str(msg_id)
+            if not raw_tools or raw_tools == "[]":
+                continue
+            try:
+                tools = json.loads(raw_tools)
+            except ValueError:
+                continue
+            if isinstance(tools, list) and any(
+                isinstance(tc, dict) and tc.get("id") == step for tc in tools
+            ):
+                return str(msg_id)
+        return by_id
+
     # ------------------------------------------------------------------
     # Approvals
     # ------------------------------------------------------------------
@@ -1052,8 +1103,9 @@ class Database:
                     """
                     INSERT INTO approvals (
                         id, session_id, tool_call_id, tool_name, summary,
-                        arguments_json, diff_preview, command, sandboxed, status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                        arguments_json, diff_preview, command, sandboxed,
+                        hook_name, hook_summary, hook_sha256, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
                     """,
                     (
                         req.id,
@@ -1065,6 +1117,9 @@ class Database:
                         kept["diff_preview"],
                         kept["command"],
                         req.sandboxed,
+                        kept["hook_name"],
+                        kept["hook_summary"],
+                        req.hook_sha256,
                         req.created_at,
                     ),
                 )
@@ -1207,10 +1262,99 @@ class Database:
                 command=row["command"],
                 # Unknown for a file change and for what an older helper wrote.
                 sandboxed=None if row["sandboxed"] is None else bool(row["sandboxed"]),
+                hook_name=row["hook_name"],
+                hook_summary=row["hook_summary"],
+                hook_sha256=row["hook_sha256"],
                 created_at=row["created_at"],
             )
             for row in rows
         ]
+
+    # ------------------------------------------------------------------
+    # Merge batches
+    # ------------------------------------------------------------------
+
+    async def save_merge_batch(
+        self,
+        batch_id: str,
+        project: str,
+        target: str,
+        auto_resolve: bool,
+        state: str,
+        queue_json: str,
+        updated_at: str | None = None,
+    ) -> None:
+        stamp = updated_at or utc_now()
+
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO merge_batches (
+                        batch_id, project, target, auto_resolve, state, queue_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (batch_id) DO UPDATE SET
+                        project = excluded.project,
+                        target = excluded.target,
+                        auto_resolve = excluded.auto_resolve,
+                        state = excluded.state,
+                        queue_json = excluded.queue_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        batch_id,
+                        project,
+                        target,
+                        int(bool(auto_resolve)),
+                        state,
+                        queue_json,
+                        stamp,
+                    ),
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def get_merge_batch(self, batch_id: str) -> dict[str, Any] | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM merge_batches WHERE batch_id = ?", (batch_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+    async def load_merge_batches(
+        self, project: str | None = None
+    ) -> list[dict[str, Any]]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            if project is None:
+                query = "SELECT * FROM merge_batches ORDER BY updated_at DESC, rowid DESC"
+                params: tuple[Any, ...] = ()
+            else:
+                query = (
+                    "SELECT * FROM merge_batches WHERE project = ? "
+                    "ORDER BY updated_at DESC, rowid DESC"
+                )
+                params = (project,)
+            async with conn.execute(query, params) as cur:
+                return [dict(row) for row in await cur.fetchall()]
+
+    async def delete_merge_batch(self, batch_id: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    "DELETE FROM merge_batches WHERE batch_id = ?", (batch_id,)
+                )
+                await conn.commit()
+                return cur.rowcount > 0
+
+        return await self._run_write(_op)
 
     # ------------------------------------------------------------------
     # Interactive User Questions (`ask_user`)
