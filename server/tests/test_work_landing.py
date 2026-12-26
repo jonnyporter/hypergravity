@@ -291,7 +291,7 @@ async def test_what_did_not_work_touches_nothing_of_others(tmp_path: Path, monke
     real = git_run.run
 
     async def fails(command: list[str], *args: Any, **more: Any) -> tuple[int, str, str]:
-        return (1, "", "fatal: something else") if command[1] == "merge" else await real(command, *args, **more)
+        return (1, "", "fatal: something else") if "merge" in command else await real(command, *args, **more)
 
     monkeypatch.setattr(git_merge, "run", fails)
     with pytest.raises(GitProblem):

@@ -1663,3 +1663,19 @@ CANNOT_RESTORE_SESSION: Sentence = "This session can no longer be restored."
 # Tried to snooze a session with a past or invalid timestamp.
 # words: draft
 BAD_LATER_TIME: Sentence = "Choose a future time, or until it needs you."
+
+# ------------------------------------------------------------- into main
+
+# A Git hook needs approval before it can run.
+# words: draft
+def hook_runs(name: str, command: str | None) -> Line:
+    return f"Hook {name} runs `{command}`" if command else f"Hook {name} will run"
+
+
+# Button that saves a hook file's SHA-256 hash for this project.
+# words: draft
+TRUST_HOOK: Button = "Trust hook"
+
+# A previously approved Git hook changed on disk.
+# words: draft
+HOOK_CHANGED: Sentence = "This hook changed since you allowed it."

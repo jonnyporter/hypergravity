@@ -11,13 +11,26 @@ import asyncio
 import os
 import unicodedata
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from .git_run import GitProblem, ask, do, in_words, run
-from .git_work import refuse_secrets, tip_of, unmerged, with_marks
+from .git_work import (
+    COMMIT_HOOKS,
+    MERGE_HOOKS,
+    check_incoming_hooks,
+    hooks_args,
+    refuse_secrets,
+    tip_of,
+    unmerged,
+    with_marks,
+)
 from .words import files_named
+
+_ALL_MERGE_HOOKS = tuple(dict.fromkeys((*MERGE_HOOKS, *COMMIT_HOOKS)))
+_NO_HOOKS: tuple[str, ...] = ("-c", "core.hooksPath=/dev/null")
 
 
 class Clash(GitProblem):
@@ -44,12 +57,19 @@ async def is_merging(root: str) -> bool:
     return await ask(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None
 
 
-async def begin_merge(root: str, branch: str) -> list[Disputed]:
+async def begin_merge(
+    root: str,
+    branch: str,
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> list[Disputed]:
     """Takes a branch in and commits that, unless there is something to decide. Then the merge stays
     open with both sides in the files. All that was changed before has to be committed."""
     if not await is_merging(root):
+        hook_args = await hooks_args(root, _ALL_MERGE_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
         code, out, err = await run(
-            ["git", "-c", "merge.conflictStyle=zdiff3", "merge", "--no-ff", "--no-commit", "--no-autostash",
+            ["git", *hook_args, "-c", "merge.conflictStyle=zdiff3", "merge", "--no-ff", "--no-commit", "--no-autostash",
              "--no-overwrite-ignore", "--quiet", branch],
             root, limit=600,
         )  # fmt: skip
@@ -59,11 +79,17 @@ async def begin_merge(root: str, branch: str) -> list[Disputed]:
             return []
     disputed = await _disputed(root)
     if not disputed:
-        await conclude_merge(root)
+        await conclude_merge(root, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
     return disputed
 
 
-async def conclude_merge(root: str, only: list[str] | None = None) -> bool:
+async def conclude_merge(
+    root: str,
+    only: list[str] | None = None,
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> bool:
     """Commits a merge in which everything is decided. `False` as long as both sides still stand in
     a file. With `only`, no other files are added, since they belong to somebody else."""
     if not await is_merging(root):
@@ -74,13 +100,14 @@ async def conclude_merge(root: str, only: list[str] | None = None) -> bool:
     new = await do(root, "ls-files", "--others", "--exclude-standard", "-z")
     paths = [path for path in new.split("\0") if path and (only is None or path in only)]
     refuse_secrets(paths)
+    hook_args = await hooks_args(root, _ALL_MERGE_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
     if only is None:
         await do(root, "add", "--all")
     elif wanted := [path for path in dict.fromkeys([*undecided, *only]) if await _is_known(root, path)]:
         listed = "\0".join(f":(literal){path}" for path in wanted)
         await do(root, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul", given=listed)
     # The message that Git has prepared, without its remarks.
-    await do(root, "commit", "--no-edit", "--cleanup=strip", limit=600)
+    await do(root, *hook_args, "commit", "--no-edit", "--cleanup=strip", limit=600)
     return True
 
 
@@ -203,7 +230,13 @@ async def _is_busy(folder: str) -> bool:
     return await _is_rebasing(folder) or bool(await unmerged(folder))
 
 
-async def take_in(root: str, branch: str) -> None:
+async def take_in(
+    root: str,
+    branch: str,
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> None:
     """The same as a merge of that branch, when there is nothing to decide."""
     own = await ask(root, "symbolic-ref", "--short", "HEAD") or "HEAD"
     ours, theirs = await tip_of(root, "HEAD"), await tip_of(root, f"refs/heads/{branch}")
@@ -214,12 +247,24 @@ async def take_in(root: str, branch: str) -> None:
         raise Moved
     if await _is_busy(root):
         raise Busy
-    await _move_to(root, both)
+    hook_args = await hooks_args(root, MERGE_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
+    if not hook_args:
+        await check_incoming_hooks(root, both, MERGE_HOOKS, approved_hooks=approved_hooks)
+    await _move_to(root, both, hook_args=hook_args)
 
 
-async def put_into(root: str, branch: str, tip: str, checked: str | None = None) -> None:
+async def put_into(
+    root: str,
+    branch: str,
+    tip: str,
+    checked: str | None = None,
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> str:
     """Merges the branch the folder is on into another one, which has to be at `tip` still. The
-    folder that has that one checked out gets the new files. If there is none, only the branch moves."""
+    folder that has that one checked out gets the new files. If there is none, only the branch moves.
+    Returns the full 40-char SHA of the merge commit."""
     own = await ask(root, "symbolic-ref", "--short", "HEAD")
     if own is None:
         raise GitProblem("This folder isn’t on a branch. Nothing was merged. Create a branch first.")
@@ -232,28 +277,32 @@ async def put_into(root: str, branch: str, tip: str, checked: str | None = None)
     place = await _folder_on(root, branch)
     if place is None:
         note = f"merge {own}: Hypergravity"
-        if await ask(root, "update-ref", "-m", note, target, both, tip) is None:
+        if await ask(root, *_NO_HOOKS, "update-ref", "-m", note, target, both, tip) is None:
             raise Moved
-        return
+        return both
     if await _is_busy(place):
         raise Busy
     if await ask(place, "symbolic-ref", "HEAD") != target or await tip_of(place, "HEAD") != tip:
         raise Moved
+    hook_args = await hooks_args(place, MERGE_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
+    if not hook_args:
+        await check_incoming_hooks(place, both, MERGE_HOOKS, approved_hooks=approved_hooks)
     try:
-        await _move_to(place, both)
+        await _move_to(place, both, hook_args=hook_args)
     except GitProblem:
         if await tip_of(root, target) != tip:
             raise Moved from None
         raise
+    return both
 
 
-async def _move_to(folder: str, commit: str) -> None:
+async def _move_to(folder: str, commit: str, *, hook_args: Sequence[str] = _NO_HOOKS) -> None:
     """To a commit that has all there is, with its files. Once begun, it goes to its end."""
     before = await tip_of(folder, "HEAD")
     root = Path(await do(folder, "rev-parse", "--show-toplevel"))
     paths = [path for path in (await do(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", commit)).split("\0") if path]
     states = await asyncio.to_thread(lambda: {path: _state(root / path) for path in paths})
-    command = ["git", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", commit]
+    command = ["git", *hook_args, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", commit]
     # What Git says is read below, so it has to be English.
     moving = asyncio.ensure_future(run(command, folder, limit=600, env={"LANGUAGE": "en"}))
     try:

@@ -52,6 +52,24 @@ class Project(BaseModel):
     @classmethod
     def _clamp_rounds(cls, value: int) -> int:
         return clamp_rounds(value)
+    # `None` disables auto-Trash; otherwise hours after landing (>= 1).
+    auto_trash_hours: int | None = 24
+    strip_agent_names: bool = False
+    fetch_before_merge: bool = True
+    # Hook name -> approved SHA-256 hex digest.
+    approved_hooks: dict[str, str] = Field(default_factory=dict)
+    host_kind: Literal["github", "gitlab", "forgejo"] | None = None
+    host_account: str | None = None
+    branch_style: str | None = None
+
+    @field_validator("auto_trash_hours", mode="before")
+    @classmethod
+    def _valid_auto_trash_hours(cls, value: Any) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError("auto_trash_hours must be None or an integer >= 1")
+        return value
 
 
 class Projects:

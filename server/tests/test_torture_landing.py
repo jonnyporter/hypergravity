@@ -629,7 +629,7 @@ class Story:
         branch, tip = await self.branch(piece), await do(piece.folder, "rev-parse", "HEAD")
         removed = await git_work.remove_copy(str(piece.folder), has_landed=True)
         in_trash = Path(os.environ["HYPERGRAVITY_TRASH"]) / piece.folder.name / "keys.env"
-        if removed != git_work.Removed(only_there="keys.env" if private else None) or in_trash.exists() != private or piece.folder.exists():
+        if removed != git_work.Removed(only_there="keys.env" if private else None, in_trash=private) or in_trash.exists() != private or piece.folder.exists():
             self.wrong(f"{piece.folder.name} was not cleared away as it should: {removed}")
         if await ask(self.repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") is None:
             if await ask(self.repo, "merge-base", "--is-ancestor", tip, "main") is None:

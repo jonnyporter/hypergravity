@@ -68,7 +68,7 @@ async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
         there.symlink_to(here)
     else:
         there.write_text("different\n")
-    assert await git_work.remove_copy(str(copy), has_landed=True) == git_work.Removed(only_there=path)
+    assert await git_work.remove_copy(str(copy), has_landed=True) == git_work.Removed(only_there=path, in_trash=True)
     assert (in_trash(copy) / path).read_text() == "only here\n" and str(copy) not in git(repo, "worktree", "list")
 
     async def again(mode: int) -> git_work.Removed | None:
@@ -82,7 +82,7 @@ async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
     there.unlink()
     there.write_text("in both\n")
     there.chmod(0o644)
-    assert await again(0o755) == git_work.Removed(only_there=path) and in_trash(copy).exists()
+    assert await again(0o755) == git_work.Removed(only_there=path, in_trash=True) and in_trash(copy).exists()
     assert await again(0o644) == git_work.Removed() and not copy.exists() and not in_trash(copy).exists()
 
 
@@ -112,7 +112,7 @@ async def test_what_tools_make_again_goes_with_a_copy(repo: Path) -> None:
     # Without a file that says so, "build" and "out" can be anything, and keys were put there by a person.
     for only_there in ("build/notes", "out/film", "web/build/.env"):
         copy = await copy_with(*made, only_there)
-        assert await git_work.remove_copy(str(copy)) == git_work.Removed(only_there=only_there) and not copy.exists()
+        assert await git_work.remove_copy(str(copy)) == git_work.Removed(only_there=only_there, in_trash=True) and not copy.exists()
         left = {str(path.relative_to(in_trash(copy))) for path in in_trash(copy).rglob("*") if path.is_file()}
         assert only_there in left and not {path for path in left if "node_modules" in path or path.startswith("target")}
         shutil.rmtree(in_trash(copy))
@@ -134,7 +134,7 @@ async def test_a_large_folder_is_not_compared(repo: Path) -> None:
     for folder in (repo, copy):
         with (folder / "data" / "film").open("wb") as film:
             film.truncate(50_000_000)
-    assert await git_work.remove_copy(str(copy)) == git_work.Removed(only_there="data/film")
+    assert await git_work.remove_copy(str(copy)) == git_work.Removed(only_there="data/film", in_trash=True)
 
 
 async def test_nested_repository_is_not_just_a_pointer(repo: Path) -> None:
@@ -183,7 +183,8 @@ async def test_commits_everything_and_pushes(repo: Path) -> None:
     state = await git_work.state_of(str(repo))
     assert (state.branch, state.main_branch, state.unpushed) == ("main", "main", 0)
     name = await git_work.commit(str(repo), "Change the plums\n\nBecause.")
-    assert git(repo, "log", "-1", "--format=%h %B") == f"{name} Change the plums\n\nBecause."
+    assert len(name) == 40
+    assert git(repo, "log", "-1", "--format=%H %B") == f"{name} Change the plums\n\nBecause."
     assert git(repo, "status", "--porcelain") == ""
     assert (await git_work.state_of(str(repo))).unpushed == 1
     await git_work.push(str(repo))

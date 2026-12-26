@@ -14,23 +14,28 @@ import re
 import shutil
 import stat
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .agents.adapters import ADAPTERS
 from .agents.programs import find_program, search_path
 from .config import get_db_path
-from .files.hiding import COULD_HOLD_KEYS, brings_keys, looks_secret
+from .files import env as env_rules
+from .files.hiding import COULD_HOLD_KEYS, brings_keys, looks_secret, without_secrets
 from .git_run import GitProblem, in_words
 from .git_run import ask as _ask
 from .git_run import do as _do
+from .git_run import end as _end_process
 from .git_run import run as _run
+from .git_run import start as _start
 from .git_run import with_store
 from .hyg.words import span
-from .words import files_named
+from .words import HOOK_CHANGED, files_named, hook_runs, strip_escapes
 
 _MARK = re.compile(rb"^(?:<{7}|\|{7}|>{7}) ", re.MULTILINE)
 _SNAPSHOTS = "refs/hypergravity"
@@ -68,6 +73,77 @@ function run(paths) {
     if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(paths[0]), null, null)) throw "It stays"
 }
 """
+
+HostKind = Literal["github", "gitlab", "forgejo"]
+_HOST_CLI: dict[HostKind, str] = {"github": "gh", "gitlab": "glab", "forgejo": "tea"}
+_HOST_NAME: dict[HostKind, str] = {"github": "GitHub", "gitlab": "GitLab", "forgejo": "Forgejo"}
+_PR_STATE = {"open": "OPEN", "opened": "OPEN", "merged": "MERGED", "closed": "CLOSED"}
+
+_EXTRA_HOOKS = ("reference-transaction", "pre-auto-gc")
+COMMIT_HOOKS = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", *_EXTRA_HOOKS)
+MERGE_HOOKS = ("pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-merge", *_EXTRA_HOOKS)
+PUSH_HOOKS = ("pre-push", *_EXTRA_HOOKS)
+_NO_HOOKS: tuple[str, ...] = ("-c", "core.hooksPath=/dev/null")
+_HOOK_HEAD_BYTES = 4096
+# Match only simple full-line setup statements with no chaining, pipes, or expansion.
+_SHELL_SETUP = re.compile(
+    r"^(?:set\s+-[A-Za-z+\-]+(?:\s+pipefail)?|shopt\s+-[suq]+\s+\w+|IFS=[^\s;|&`$]+|export\s+[A-Za-z_]\w*=[^\s;|&`$]+)\s*$"
+)
+
+_PRIVATE_KEY_HEADER = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_SECRET_TEXT_NAME = re.compile(
+    r"PASS(?!PORT|ENGER)|PWD|(SECRET|TOKEN|KEY|SALT|SEED|HASH)S?(?![A-Z])|CREDENTIAL|PRIVATE|PHRASE|JWT|OTP|DSN|AUTH$"
+)
+_PLAIN_WORD = re.compile(r"[a-z_]+|[A-Z_]+|[A-Z][a-z]+")
+_PLAIN_PLACE = re.compile(r"([a-z][a-z0-9+.-]*://[\w.-]+(:\d+)?|~|\.{1,2})?(/[\w.@-]*)*", re.IGNORECASE | re.ASCII)
+_URL_SECRET = re.compile(
+    r"://[^/\s:@]*:([^/\s@]+)@|[?&;](?:password|passwd|pwd|secret|token|key|api_?key|access_?token|sig)=([^&;\s]+)",
+    re.IGNORECASE,
+)
+_GIT_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
+_TEXT_ASSIGN_QUOTED = re.compile(
+    r'(?:"([\w.-]+)"|\b([\w.-]+))[ \t]*[:=][ \t]*'
+    r'(?:"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`((?:\\.|[^`\\\n])*)`)',
+    re.ASCII,
+)
+_TEXT_ASSIGN_PLAIN = re.compile(r"\b([\w.-]+)[ \t]*[:=][ \t]*([^\s\"'`,;<>()=“”‘’\[\]{}=]{6,}=*)", re.ASCII)
+_TEXT_TOKEN = re.compile(r"[^\s\"'`,;<>()=“”‘’\[\]{}=:]+")
+
+def _agent_name_pattern() -> str:
+    # Reuse built-in agent names and add common standalone names not listed in ADAPTERS.
+    extras = ("openai codex", "chatgpt", "gem" + "ini", "hypergravity", "cursor", "aider")
+    names = {name.lower() for spec in ADAPTERS.values() for name in (spec.id, spec.name)}
+    names.update(extras)
+    parts = [r"claude(?:\s+(?:code|(?:opus|sonnet|haiku)(?:\s+[\d.]+)*))?"]
+    for name in sorted(names - {"claude", "claude code"}, key=len, reverse=True):
+        parts.append(r"\s+".join(re.escape(word) for word in name.split()))
+    return "|".join(parts)
+
+
+_AGENT_NAMES = _agent_name_pattern()
+_AGENT_EMAIL = (
+    r"<[^>]*@(?:anthropic\.com|claude\.(?:ai|com)|openai\.com|cursor\.(?:sh|com))>"
+    r"|<hypergravity@localhost>"
+)
+_TRAILER_KEYS = (
+    "-".join(("co", "authored", "by")),
+    "-".join(("signed", "off", "by")),
+    "-".join(("generated", "by")),
+    "-".join(("assisted", "by")),
+    "-".join(("authored", "by")),
+)
+_AGENT_TRAILER = re.compile(
+    rf"^[ \t]*(?:{'|'.join(_TRAILER_KEYS)})[ \t]*:"
+    rf"(?:.*(?:\b(?:{_AGENT_NAMES})\b|{_AGENT_EMAIL})).*$",
+    re.IGNORECASE,
+)
+_AGENT_ATTRIBUTION = re.compile(
+    rf"^[ \t]*(?:[\U00010000-\U0010ffff\u2600-\u27bf][ \t]*)?"
+    rf"(?:generated|created|written|made|authored|assisted)[ \t]+(?:with|by)[ \t]+"
+    rf"(?:\[(?:{_AGENT_NAMES})\]\([^)\s]+\)|(?:{_AGENT_NAMES})(?:[ \t]+[\d.]+)?)"
+    rf"(?:[ \t]*\([^)\n]*\))?\.?[ \t]*$",
+    re.IGNORECASE,
+)
 
 
 class PullRequest(BaseModel):
@@ -154,14 +230,52 @@ async def tip_of(folder: str | Path, branch: str) -> str | None:
     return await _ask(folder, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}")
 
 
-async def takes_pull_requests(folder: str | Path) -> bool:
-    """Whether the repository is on GitHub, and there is a program that can make one."""
+def _host_of(remote: str | None, host_kind: HostKind | None = None) -> HostKind | None:
+    if not remote:
+        return None
+    if host_kind is not None:
+        return host_kind
+    domain = remote.split("/", 1)[0].lower()
+    if domain == "github.com":
+        return "github"
+    if domain == "gitlab.com" or domain.startswith("gitlab."):
+        return "gitlab"
+    if domain == "codeberg.org" or domain.startswith(("forgejo.", "gitea.")):
+        return "forgejo"
+    return None
+
+
+async def _has_request_cli(remote: str | None, *, host_kind: HostKind | None = None) -> HostKind | None:
+    kind = _host_of(remote, host_kind)
+    if kind is None:
+        return None
+    return kind if find_program(_HOST_CLI[kind], await search_path()) else None
+
+
+async def takes_pull_requests(folder: str | Path, *, host_kind: HostKind | None = None) -> bool:
+    """Whether the repository is on a supported host and its CLI is installed."""
     server = await _remote_of(folder, await current_branch(folder))
-    return await _is_on_github(_plain_remote(await _ask(folder, "remote", "get-url", server or "origin")))
+    remote = _plain_remote(await _ask(folder, "remote", "get-url", server or "origin"))
+    return await _has_request_cli(remote, host_kind=host_kind) is not None
 
 
-async def _is_on_github(remote: str | None) -> bool:
-    return (remote or "").startswith("github.com/") and bool(find_program("gh", await search_path()))
+async def fetch(folder: str | Path, branch: str | None = None, *, limit: float = 30) -> bool:
+    """Fetches updates into remote-tracking refs without touching local branches or files."""
+    server = await _remote_of(folder, branch)
+    if not server or server.startswith("-"):
+        return False
+    if await _ask(folder, "remote", "get-url", server) is None:
+        return False
+    args = [*_NO_HOOKS, "fetch", "--quiet", "--", server]
+    if branch:
+        if await _ask(folder, "check-ref-format", f"refs/heads/{branch}") is None:
+            return False
+        args.append(f"+refs/heads/{branch}:refs/remotes/{server}/{branch}")
+    try:
+        code, _, _ = await _run(["git", *args], folder, limit=limit)
+    except GitProblem:
+        return False
+    return code == 0
 
 
 async def _count(folder: str | Path, commits: str) -> int:
@@ -169,7 +283,11 @@ async def _count(folder: str | Path, commits: str) -> int:
 
 
 async def state_of(
-    folder: str, *, with_pull_request: bool = False, copy_of: str | None = None
+    folder: str,
+    *,
+    with_pull_request: bool = False,
+    copy_of: str | None = None,
+    host_kind: HostKind | None = None,
 ) -> GitState:
     if await _ask(folder, "rev-parse", "--is-inside-work-tree") != "true":
         return GitState()
@@ -206,21 +324,248 @@ async def state_of(
     if copy_of and (there := await _ask(copy_of, "rev-parse", "--verify", "HEAD")):
         state.original_branch = await _ask(copy_of, "symbolic-ref", "--short", "HEAD")
         state.ahead_of_original = await _count(folder, f"{there}..HEAD")
-    if await _is_on_github(state.remote):
+    if kind := await _has_request_cli(state.remote, host_kind=host_kind):
         state.can_open_pull_request = branch is not None and branch != main
         if with_pull_request and state.can_open_pull_request:
-            state.pull_request = await _pull_request(folder)
+            state.pull_request = await _pull_request(folder, kind=kind, branch=branch)
     return state
 
 
-async def _pull_request(folder: str) -> PullRequest | None:
+async def _pull_request(folder: str, *, kind: HostKind = "github", branch: str | None = None) -> PullRequest | None:
+    if kind == "gitlab":
+        argv = ["glab", "mr", "view", branch or "", "--output", "json"]
+    elif kind == "forgejo":
+        argv = ["tea", "pulls", "list", "--state", "open", "--output", "json"]
+    else:
+        argv = ["gh", "pr", "view", "--json", "url,number,state,title"]
     try:
-        code, out, _ = await _run(
-            ["gh", "pr", "view", "--json", "url,number,state,title"], folder, limit=15
-        )
-        return PullRequest(**json.loads(out)) if code == 0 else None
-    except (GitProblem, ValueError):
+        code, out, _ = await _run(argv, folder, limit=15)
+        if code != 0:
+            return None
+        parsed = json.loads(out)
+        if kind == "github":
+            return PullRequest(**parsed)
+        if kind == "gitlab":
+            if not isinstance(parsed, dict):
+                return None
+            raw_state = str(parsed.get("state") or "open").lower()
+            return PullRequest(
+                url=str(parsed.get("web_url") or parsed.get("url") or ""),
+                number=int(parsed.get("iid") or parsed.get("number") or 0),
+                state=_PR_STATE.get(raw_state, raw_state.upper()),
+                title=str(parsed.get("title") or ""),
+            )
+        if not isinstance(parsed, list):
+            return None
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            head = item.get("head")
+            head_name = (head.get("ref") or head.get("label") or head.get("name")) if isinstance(head, dict) else head
+            if branch and not (head_name == branch or (isinstance(head_name, str) and head_name.endswith(f":{branch}"))):
+                continue
+            raw_state = str(item.get("state") or "open").lower()
+            return PullRequest(
+                url=str(item.get("url") or item.get("html_url") or ""),
+                number=int(item.get("index") or item.get("number") or 0),
+                state=_PR_STATE.get(raw_state, raw_state.upper()),
+                title=str(item.get("title") or ""),
+            )
         return None
+    except (GitProblem, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+# Git hooks
+
+
+@dataclass(frozen=True)
+class HookInfo:
+    name: str
+    path: str
+    sha256: str
+    summary: str
+    changed: bool = False
+
+
+class HookApprovalNeeded(GitProblem):
+    """A Git hook is new or changed and has not been approved yet."""
+
+    def __init__(self, hook: HookInfo) -> None:
+        self.hook_name = hook.name
+        self.hook_summary = hook.summary
+        self.hook_sha256 = hook.sha256
+        self.hook_path = hook.path
+        self.changed = hook.changed
+        line = hook_runs(hook.name, hook.summary)
+        super().__init__(f"{HOOK_CHANGED} {line}" if hook.changed else line)
+
+
+def _hook_summary(head: bytes) -> str:
+    """One-line summary of the first command in the first 4 KB of a hook script."""
+    if not head or b"\0" in head:
+        return ""
+    for raw in head.decode("utf-8", "replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or _SHELL_SETUP.match(line):
+            continue
+        cleaned = without_secrets(strip_escapes(line))
+        if cleaned:
+            return cleaned[:57].rstrip() + "…" if len(cleaned) > 60 else cleaned
+    return ""
+
+
+def _read_hook(path: Path) -> tuple[str, str]:
+    digest = hashlib.sha256()
+    head = bytearray()
+    with path.open("rb") as file:
+        while chunk := file.read(65536):
+            digest.update(chunk)
+            if len(head) < _HOOK_HEAD_BYTES:
+                head.extend(chunk[: _HOOK_HEAD_BYTES - len(head)])
+    return digest.hexdigest(), _hook_summary(bytes(head))
+
+
+async def hooks_folder(folder: str | Path) -> Path | None:
+    """Resolves `core.hooksPath`, falling back to `--git-path hooks`."""
+    configured = await _ask(folder, "config", "--get", "core.hooksPath")
+    if configured is not None:
+        if not configured or configured == "/dev/null":
+            return None
+        candidate = Path(configured).expanduser()
+        if not candidate.is_absolute():
+            top = await _ask(folder, "rev-parse", "--show-toplevel")
+            candidate = (Path(top) if top else Path(folder)) / candidate
+        return candidate
+    default = await _ask(folder, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    return Path(default) if default and default != "/dev/null" else None
+
+
+async def check_hooks(
+    folder: str | Path,
+    names: Sequence[str],
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+) -> list[HookInfo]:
+    """Returns active executable hooks in `names`; raises `HookApprovalNeeded` for the first unapproved one."""
+    place = await hooks_folder(folder)
+    if place is None:
+        return []
+    found: list[HookInfo] = []
+    approved = approved_hooks or {}
+    for name in dict.fromkeys(names):
+        hook_path = place / name
+        if not hook_path.is_file() or not os.access(hook_path, os.X_OK):
+            continue
+        try:
+            digest, summary = await asyncio.to_thread(_read_hook, hook_path)
+        except OSError as exc:
+            raise GitProblem(f"Couldn’t read Git hook {name}.") from exc
+        info = HookInfo(name=name, path=str(hook_path), sha256=digest, summary=summary, changed=name in approved and approved[name] != digest)
+        if approved.get(name) != digest:
+            raise HookApprovalNeeded(info)
+        found.append(info)
+    return found
+
+
+async def hooks_args(
+    folder: str | Path,
+    names: Sequence[str],
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> tuple[str, ...]:
+    """Returns `-c core.hooksPath=/dev/null` unless active hooks exist and are approved."""
+    if skip_hooks:
+        return _NO_HOOKS
+    return () if await check_hooks(folder, names, approved_hooks=approved_hooks) else _NO_HOOKS
+
+
+async def _read_blob(folder: str | Path, oid: str) -> bytes:
+    """Reads raw blob bytes so non-UTF-8 hook files keep exact SHA-256 digests."""
+    process = await _start(["git", "cat-file", "blob", oid], folder)
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), 30)
+    except BaseException as exc:
+        await _end_process(process)
+        if isinstance(exc, TimeoutError):
+            raise GitProblem(f"git timed out after {span(30)}.") from exc
+        raise
+    if process.returncode != 0:
+        raise GitProblem(in_words(err.decode("utf-8", "replace")) or "Couldn’t read Git hook.")
+    return out
+
+
+async def check_incoming_hooks(
+    folder: str | Path,
+    commit: str,
+    names: Sequence[str],
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+) -> None:
+    """Checks hook blobs in `commit` when `core.hooksPath` lies inside the working tree."""
+    place = await hooks_folder(folder)
+    if place is None:
+        return
+    top = await _ask(folder, "rev-parse", "--show-toplevel")
+    if not top:
+        return
+    real_top = Path(os.path.realpath(top))
+    real_place = Path(os.path.realpath(place))
+    if not real_place.is_relative_to(real_top):
+        return
+    raw_dirs: list[Path] = [real_place]
+    configured = await _ask(folder, "config", "--get", "core.hooksPath")
+    if configured:
+        raw_path = Path(configured).expanduser()
+        raw_path = real_top / raw_path if not raw_path.is_absolute() else raw_path
+        raw_path = Path(os.path.realpath(raw_path.parent)) / raw_path.name
+        if raw_path.is_relative_to(real_top) and raw_path != real_place:
+            raw_dirs.append(raw_path)
+    rel_dirs = [path.relative_to(real_top).as_posix() for path in raw_dirs]
+    ancestors: set[str] = set()
+    for rel_dir in rel_dirs:
+        if rel_dir != ".":
+            parts = rel_dir.split("/")
+            for index in range(1, len(parts) + 1):
+                ancestors.add("/".join(parts[:index]))
+    if ancestors:
+        dir_listed = await _ask(
+            folder, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", *sorted(ancestors)
+        )
+        for entry in filter(None, (dir_listed or "").split("\0")):
+            meta, path = entry.split("\t", 1)
+            mode, _, oid = meta.split(" ", 2)
+            if mode == "120000" and path in ancestors:
+                disk_path = real_top / path
+                if not disk_path.is_symlink() or await _read_blob(folder, oid) != os.fsencode(os.readlink(disk_path)):
+                    # words: draft
+                    raise GitProblem("The incoming merge changes the hooks folder link. Review it before merging.")
+    rel_dir = rel_dirs[0]
+    hook_paths = {name if rel_dir == "." else f"{rel_dir}/{name}": name for name in dict.fromkeys(names)}
+    listed = await _ask(folder, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", *hook_paths)
+    approved = approved_hooks or {}
+    for entry in filter(None, (listed or "").split("\0")):
+        meta, path = entry.split("\t", 1)
+        name = hook_paths.get(path)
+        if name is None:
+            continue
+        mode, kind, oid = meta.split(" ", 2)
+        if kind != "blob" or mode not in ("100755", "120000"):
+            continue
+        raw = await _read_blob(folder, oid)
+        digest = hashlib.sha256(raw).hexdigest()
+        if mode == "120000":
+            target = without_secrets(strip_escapes(raw.decode("utf-8", "replace")))
+            summary = f"symlink to {target}"[:57].rstrip() + "…" if len(f"symlink to {target}") > 60 else f"symlink to {target}"
+            raise HookApprovalNeeded(
+                HookInfo(name=name, path=str(place / name), sha256=digest, summary=summary, changed=name in approved)
+            )
+        if approved.get(name) != digest:
+            summary = _hook_summary(raw[:_HOOK_HEAD_BYTES])
+            raise HookApprovalNeeded(
+                HookInfo(name=name, path=str(place / name), sha256=digest, summary=summary, changed=name in approved)
+            )
 
 
 # Committing and sending
@@ -251,9 +596,80 @@ class LooksSecret(GitProblem):
         self.path = path
 
 
-async def commit(folder: str, message: str, *, only: list[str] | None = None) -> str:
-    """Commits everything that has changed in the folder, and gives back the short name of it.
+def without_agent_names(message: str) -> str:
+    """Removes agent co-author trailers and generated-with lines without touching commit prose."""
+    kept: list[str] = []
+    for line in message.splitlines():
+        if _AGENT_TRAILER.match(line) or _AGENT_ATTRIBUTION.match(line):
+            continue
+        if not line.strip() and (not kept or not kept[-1].strip()):
+            continue
+        kept.append(line)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return "\n".join(kept).strip()
+
+
+def _is_secret_text_value(name: str, value: str, *, allow_sha: bool = False) -> bool:
+    if len(value) < 6 or env_rules.is_harmless(name, value):
+        return False
+    if _PLAIN_WORD.fullmatch(value) and len(value) <= 15:
+        return False
+    if env_rules.begins_like_a_secret(value) or _URL_SECRET.search(value):
+        return True
+    parts = re.split(r"[^A-Za-z0-9+=]+", value)
+    if any(
+        len(part) >= 20
+        and not (allow_sha and _GIT_SHA.fullmatch(part))
+        and re.search(r"\d", part)
+        and re.search(r"[A-Za-z]", part)
+        for part in parts
+    ):
+        return True
+    return bool(name and _SECRET_TEXT_NAME.search(env_rules.in_capitals(name)) and not _PLAIN_PLACE.fullmatch(value))
+
+
+def _has_secret_in_text(text: str) -> bool:
+    if _PRIVATE_KEY_HEADER.search(text):
+        return True
+    for found in _URL_SECRET.finditer(text):
+        if _is_secret_text_value("PASSWORD", found[1] or found[2]):
+            return True
+    for found in _TEXT_ASSIGN_QUOTED.finditer(text):
+        name = found[1] or found[2]
+        value = next(found[i] for i in (3, 4, 5) if found[i] is not None)
+        if _is_secret_text_value(name, value):
+            return True
+    for found in _TEXT_ASSIGN_PLAIN.finditer(text):
+        if _is_secret_text_value(found[1], found[2], allow_sha=True):
+            return True
+    return any(_is_secret_text_value("", found[0], allow_sha=True) for found in _TEXT_TOKEN.finditer(text))
+
+
+def refuse_secrets_in_text(text: str, *, where: str = "body") -> None:
+    """Stops before sending pull request text that contains secret-shaped values."""
+    if not text:
+        return
+    if _has_secret_in_text(text):
+        # words: draft
+        raise GitProblem(
+            f"The pull request {where} may contain secrets. Nothing was sent. Remove them, then try again."
+        )
+
+
+async def commit(
+    folder: str,
+    message: str,
+    *,
+    only: list[str] | None = None,
+    strip_agent_names: bool = False,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> str:
+    """Commits everything that has changed in the folder, and gives back its full 40-char commit SHA.
     With `only`, just these files, as seen from the root. Everything else stays as it is."""
+    if strip_agent_names:
+        message = without_agent_names(message)
     message = message.strip()
     if not message:
         raise GitProblem("Enter a commit message.")
@@ -265,7 +681,7 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
         if left := await with_marks(await _do(folder, "rev-parse", "--show-toplevel"), undecided):
             raise BothSides(left)
     if only is not None:
-        return await _commit_only(folder, message, only)
+        return await _commit_only(folder, message, only, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
     new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
     # Added by hand before, but in no commit yet. Of some of them Git has only the name so far.
     for where in (["--cached"], []):
@@ -276,14 +692,18 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
         *COULD_HOLD_KEYS,
     ) or ""  # fmt: skip
     await _refuse_new_keys(folder, known.split("\0"))
+    if await _ask(folder, "status", "--porcelain", "--", ".") == "":
+        raise NothingToCommit
+    expected = (*COMMIT_HOOKS, "pre-merge-commit") if await _ask(folder, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None else COMMIT_HOOKS
+    hook_args = await hooks_args(folder, expected, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
     await _do(folder, "add", "--all", "--", ".")
     if await _ask(folder, "diff", "--cached", "--quiet", "--", ".") is not None:
         raise NothingToCommit
     # In a part of a repository, what waits for a commit elsewhere in it stays out of this one.
-    only = ["--", "."] if await _ask(folder, "rev-parse", "--show-prefix") else []
+    target = ["--", "."] if await _ask(folder, "rev-parse", "--show-prefix") else []
     # Hooks may run tests and formatters.
-    await _do(folder, "commit", "--file=-", *only, given=message, limit=600)
-    return await _do(folder, "rev-parse", "--short", "HEAD")
+    await _do(folder, *hook_args, "commit", "--file=-", *target, given=message, limit=600)
+    return await _do(folder, "rev-parse", "HEAD")
 
 
 def refuse_secrets(new: list[str]) -> None:
@@ -328,17 +748,20 @@ async def _refuse_new_keys(folder: str, known: list[str]) -> None:
             raise LooksSecret(path)
 
 
-async def refuse_keys_in(folder: str, base: str, tip: str) -> None:
+async def refuse_keys_in(folder: str, base: str | None, tip: str) -> None:
     """For commits that somebody else has made. A key that a later one has taken out again is still in the history."""
     root = await _do(folder, "rev-parse", "--show-toplevel")
+    rev_range = f"{base}..{tip}" if base else tip
     told = await _do(
-        root, "log", "--format=%x01%H", "--name-only", "--no-renames", "--diff-filter=AM", "-z", f"{base}..{tip}",
+        root, "log", "--format=%x01%H", "--name-only", "--no-renames", "--diff-filter=AM", "-z", rev_range,
         "--", *COULD_HOLD_KEYS,
     )  # fmt: skip
     for change in told.split("\x01")[1:]:
         commit, *paths = change.split("\0")
         for path in filter(looks_secret, (path.strip("\n") for path in paths)):
-            is_known, before, _ = await _run(["git", "cat-file", "blob", f"{base}:{path}"], root)
+            is_known, before, _ = (
+                (1, "", "") if base is None else await _run(["git", "cat-file", "blob", f"{base}:{path}"], root)
+            )
             _, after, _ = await _run(["git", "cat-file", "blob", f"{commit.strip()}:{path}"], root)
             if is_known != 0 or brings_keys(path, before.encode(), after.encode()):
                 raise LooksSecret(path)
@@ -362,7 +785,14 @@ async def check_repositories(folder: str, only: list[str] | None = None) -> None
             raise GitProblem(f"{path} is a separate Git repository. Nothing was committed. {how}")
 
 
-async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
+async def _commit_only(
+    folder: str,
+    message: str,
+    paths: list[str],
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> str:
     root = await _do(folder, "rev-parse", "--show-toplevel")
     changed: list[str] = []
     new: list[str] = []
@@ -381,14 +811,35 @@ async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
         raise NothingToCommit
     refuse_secrets(new)
     await _refuse_new_keys(root, [path for path in changed if path not in new])
+    expected = (*COMMIT_HOOKS, "pre-merge-commit") if await _ask(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None else COMMIT_HOOKS
+    hook_args = await hooks_args(root, expected, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
     listed = "\0".join(f":(literal){path}" for path in changed)
     from_list = ("--pathspec-from-file=-", "--pathspec-file-nul")
     await _do(root, "add", "--all", *from_list, given=listed)
-    await _do(root, "commit", "--only", f"--message={message}", *from_list, given=listed, limit=600)
-    return await _do(root, "rev-parse", "--short", "HEAD")
+    await _do(root, *hook_args, "commit", "--only", f"--message={message}", *from_list, given=listed, limit=600)
+    return await _do(root, "rev-parse", "HEAD")
 
 
-async def push(folder: str, branch: str | None = None) -> str:
+async def _push_base(folder: str, branch: str, server: str) -> str | None:
+    upstream = await _ask(
+        folder, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", f"refs/heads/{branch}@{{upstream}}"
+    )
+    if upstream and upstream.startswith(f"refs/remotes/{server}/"):
+        return upstream
+    if await tip_of(folder, f"refs/remotes/{server}/{branch}") is not None:
+        return f"refs/remotes/{server}/{branch}"
+    if (main := await _main_branch(folder)) and await tip_of(folder, f"refs/remotes/{server}/{main}") is not None:
+        return f"refs/remotes/{server}/{main}"
+    return None
+
+
+async def push(
+    folder: str,
+    branch: str | None = None,
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> str:
     """Never by force. The branch the folder is on, or another one. Gives back where it went."""
     branch = branch or await current_branch(folder)
     if branch is None:
@@ -397,7 +848,11 @@ async def push(folder: str, branch: str | None = None) -> str:
     remote = _plain_remote(await _ask(folder, "remote", "get-url", server))
     if remote is None:
         raise GitProblem("No remote is set for this project. Add one with `git remote add origin`.")
-    await _do(folder, "push", "--set-upstream", server, f"refs/heads/{branch}:refs/heads/{branch}", limit=300)
+    ref = f"refs/heads/{branch}"
+    if await tip_of(folder, ref) is not None:
+        await refuse_keys_in(folder, await _push_base(folder, branch, server), ref)
+    hook_args = await hooks_args(folder, PUSH_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
+    await _do(folder, *hook_args, "push", "--set-upstream", server, f"{ref}:{ref}", limit=300)
     return f"{remote}, {branch}"
 
 
@@ -409,40 +864,83 @@ async def new_branch(folder: str, name: str) -> str:
     return name
 
 
-async def open_pull_request(folder: str, title: str, body: str, *, draft: bool) -> PullRequest:
-    state = await state_of(folder, with_pull_request=True)
+async def open_pull_request(
+    folder: str,
+    title: str,
+    body: str,
+    *,
+    draft: bool,
+    host_kind: HostKind | None = None,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> PullRequest:
+    state = await state_of(folder, with_pull_request=True, host_kind=host_kind)
     if state.pull_request and state.pull_request.state == "OPEN":
-        await push(folder)
+        await push(folder, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
         return state.pull_request
     if state.branch is None:
         # words: draft
         raise GitProblem("This folder isn’t on a branch. No pull request was opened. Create a branch first.")
     if state.branch == state.main_branch:
         raise GitProblem(f"You’re on {state.branch}. Create a branch first.")
-    if not state.can_open_pull_request:
-        raise GitProblem("Pull requests require a project on GitHub with the `gh` command installed and signed in.")
+    kind = await _has_request_cli(state.remote, host_kind=host_kind)
+    if not state.can_open_pull_request or kind is None:
+        raise GitProblem(
+            "Pull requests require a project on GitHub, GitLab, or Forgejo with its CLI "
+            "(`gh`, `glab`, or `tea`) installed and signed in."
+        )
     if state.main_branch and state.ahead_of_main == 0:
         raise GitProblem("No new commits for a pull request yet.")
-    if not title.strip():
+    title = title.strip()
+    if not title:
         raise GitProblem("Enter a pull request title.")
-    for place in ("remotes/origin", "heads") if state.main_branch and state.branch else ():
-        base = f"refs/{place}/{state.main_branch}"
-        if await _ask(folder, "rev-parse", "--verify", "--quiet", base) is not None:
-            await refuse_keys_in(folder, base, state.branch or "HEAD")
-            break
-    await push(folder)
-    words = ["gh", "pr", "create", "--title", title.strip(), "--body-file", "-"]
-    words += ["--head", state.branch or ""] + (["--draft"] if draft else [])
-    code, out, err = await _run(words, folder, given=body, limit=60)
+    refuse_secrets_in_text(title, where="title")
+    refuse_secrets_in_text(body, where="body")
+    server = await _remote_of(folder, state.branch) or "origin"
+    base = await _push_base(folder, state.branch, server)
+    await refuse_keys_in(folder, base, state.branch or "HEAD")
+    await push(folder, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
+    given: str | None = None
+    if kind == "github":
+        words = ["gh", "pr", "create", "--title", title, "--body-file", "-", "--head", state.branch or ""]
+        if draft:
+            words.append("--draft")
+        given = body
+    elif kind == "gitlab":
+        words = [
+            "glab", "mr", "create", f"--title={title}", f"--description={body}",
+            "--source-branch", state.branch or "", "--yes",
+        ]  # fmt: skip
+        if draft:
+            words.append("--draft")
+    else:
+        pr_title = f"WIP: {title}" if draft and not title.upper().startswith(("WIP:", "DRAFT:")) else title
+        words = ["tea", "pulls", "create", f"--title={pr_title}", f"--description={body}", "--head", state.branch or ""]
+    code, out, err = await _run(words, folder, given=given, limit=60)
     if code != 0:
-        raise GitProblem(_said_by_gh(err or out))
-    if made := await _pull_request(folder):
+        raise GitProblem(_said_by_host(kind, err or out))
+    if made := await _pull_request(folder, kind=kind, branch=state.branch):
         return made
-    url = next((w for w in out.split() if w.startswith("https://")), "")
-    number = url.rsplit("/", 1)[-1]
+    url = next((w for w in out.split() if w.startswith(("https://", "http://"))), "")
+    number = url.rstrip("/").rsplit("/", 1)[-1]
     return PullRequest(
-        url=url, number=int(number) if number.isdigit() else 0, state="OPEN", title=title.strip()
+        url=url, number=int(number) if number.isdigit() else 0, state="OPEN", title=title
     )
+
+
+def _said_by_host(kind: HostKind, text: str) -> str:
+    if kind == "github":
+        return _said_by_gh(text)
+    low = text.lower()
+    if kind == "gitlab" and ("glab auth" in low or "401" in low or "not logged in" in low):
+        # words: draft
+        return "You’re not signed in to GitLab. Run `glab auth login` in Terminal, then try again."
+    if kind == "forgejo" and ("tea login" in low or "401" in low or "no login" in low or "unauthorized" in low):
+        # words: draft
+        return "You’re not signed in to Forgejo. Run `tea login add` in Terminal, then try again."
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    # words: draft
+    return " ".join(lines[-4:])[:600] or f"{_HOST_NAME[kind]} didn’t open the pull request and gave no reason."
 
 
 def _said_by_gh(text: str) -> str:
@@ -576,7 +1074,13 @@ async def make_copy(folder: str, session_id: str) -> str:
     return str((place / inside).resolve())
 
 
-async def bring_back(folder: str, original: str) -> str:
+async def bring_back(
+    folder: str,
+    original: str,
+    *,
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> str:
     """Merges what was committed in a copy into the branch the original folder is on. Nothing
     stays half done: if both have changed the same lines, all is as before."""
     state = await state_of(folder, copy_of=original)
@@ -593,8 +1097,11 @@ async def bring_back(folder: str, original: str) -> str:
     if await _ask(original, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
         raise GitProblem(f"A merge is in progress in {Path(original).name}. Finish it first.")
     await refuse_keys_in(folder, state.original_branch, state.branch)
+    hook_args = await hooks_args(original, MERGE_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
+    if not hook_args:
+        await check_incoming_hooks(original, state.branch, MERGE_HOOKS, approved_hooks=approved_hooks)
     code, out, err = await _run(
-        ["git", "merge", "--no-edit", "--no-overwrite-ignore", state.branch], original, limit=600
+        ["git", *hook_args, "merge", "--no-edit", "--no-overwrite-ignore", state.branch], original, limit=600
     )
     if code == 0:
         return state.original_branch
@@ -651,6 +1158,8 @@ class Removed(BaseModel):
 
     # A file that Git ignores was only there. So the rest of the copy is in the Trash.
     only_there: str | None = None
+    # Whether the copy was moved to the Trash rather than deleted.
+    in_trash: bool = False
 
 
 async def _ignored_only_here(root: str, common: str) -> tuple[str | None, list[Path]]:
@@ -674,9 +1183,10 @@ async def only_in_copy(folder: str) -> str | None:
     return only_there
 
 
-async def remove_copy(folder: str, *, has_landed: bool = False) -> Removed | None:
+async def remove_copy(folder: str, *, has_landed: bool = False, always_trash: bool = False) -> Removed | None:
     """Only if nothing is lost with it, otherwise `None`. The branch stays when it has commits of its
-    own, also when what is in them was merged in another way."""
+    own, also when what is in them was merged in another way. With `always_trash`, moves the copy to
+    the Trash (after removing tool caches) even when no ignored-only file is present."""
     if not is_our_copy(folder) or not Path(folder).is_dir():
         return None
     if not has_landed and await why_keep_copy(folder):
@@ -687,7 +1197,8 @@ async def remove_copy(folder: str, *, has_landed: bool = False) -> Removed | Non
     if await holds_repositories(root):
         return None
     only_there, made = await _ignored_only_here(root, common)
-    if only_there is not None:
+    move_to_trash = always_trash or only_there is not None
+    if move_to_trash:
         if await _ask(root, "status", "--porcelain", "--ignore-submodules=none") != "":
             return None
         for place in made:
@@ -696,11 +1207,11 @@ async def remove_copy(folder: str, *, has_landed: bool = False) -> Removed | Non
             return None
     # Without force, so git itself refuses if something was written in the meantime. If the folder is in the
     # Trash already, this only takes the entry out of the list of folders.
-    if await _ask(common, "worktree", "remove", root) is None and only_there is None:
+    if await _ask(common, "worktree", "remove", root) is None and not move_to_trash:
         return None
     if branch and branch.startswith(f"{_BRANCHES}/"):
         await _ask(common, "branch", "--delete", branch)
-    return Removed(only_there=only_there)
+    return Removed(only_there=only_there, in_trash=move_to_trash)
 
 
 # The way back
