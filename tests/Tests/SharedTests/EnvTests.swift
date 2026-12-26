@@ -186,11 +186,11 @@ import Testing
         await helper.search(3, each: .zero)
         await helper.hold(true)
         let env = await open(helper)
+        #expect(env.env?.missing.isEmpty == true)
         try env.save(row(env, "KEY"), "new")
         // This would never end if the search came first.
         await env.settled()
         #expect(await helper.texts[".env"] == "KEY=new\n")
-        #expect(env.env?.missing.isEmpty == true)
         await helper.hold(false)
         for _ in 0..<1_000 where env.env?.missing.isEmpty == true { try await Task.sleep(for: .milliseconds(20)) }
         #expect(env.env?.missing.map(\.name) == ["LATE"])
