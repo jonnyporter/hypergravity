@@ -113,13 +113,19 @@ def only_on_this_mac(commits: int) -> Line:
 
 # The work is finished: it was merged, and every line it added was found in main. `lines` can be 0
 # or 1, for example when it only deleted something.
-def all_in_main(lines: int, branch: str) -> Line:
+def all_in_main(lines: int, branch: str | None) -> Line:
+    if not branch:
+        return f"All {lines} lines merged" if lines > 1 else "Merged"  # words: draft
     return f"All {lines} lines in {branch}" if lines > 1 else f"Merged into {branch}"
 
 
 # The same, but later work has changed `changed` of these lines in main since. Nothing is wrong: they
 # all arrived, for example before another piece of work wrote both wishes into one line.
-def in_main_and_changed(lines: int, changed: int, branch: str) -> Line:
+def in_main_and_changed(lines: int, changed: int, branch: str | None) -> Line:
+    if not branch:
+        if changed == lines:
+            return "Merged, all changed later"  # words: draft
+        return f"{lines - changed} of {lines} lines merged, {changed} changed later"  # words: draft
     if changed == lines:
         return f"In {branch}, all changed later"
     return f"{lines - changed} of {lines} lines in {branch}, {changed} changed later"
@@ -162,7 +168,9 @@ def request_needs_changes(number: int) -> Line:
 
 # On GitHub `branch` has changed the same lines, so it cannot be merged there. This Mac does not have
 # those commits yet.
-def request_clashes(number: int, branch: str) -> Line:
+def request_clashes(number: int, branch: str | None) -> Line:
+    if not branch:
+        return f"Pull request {number} clashes on GitHub"  # words: draft
     return f"Pull request {number} clashes with {branch} on GitHub"
 
 
@@ -179,13 +187,17 @@ def request_was_merged(number: int) -> Line:
 
 # It was merged. The Mac was too busy, so not every line was looked for in main yet. That goes on by
 # itself. No button.
-def merged_and_looks(branch: str) -> Line:
+def merged_and_looks(branch: str | None) -> Line:
+    if not branch:
+        return "Merged, verifying lines"  # words: draft
     return f"Merged into {branch}, verifying lines"
 
 
 # It was merged, but someone has changed the files so much since that not every line can be followed.
 # Nothing has to be wrong.
-def merged_but_unclear(branch: str) -> Line:
+def merged_but_unclear(branch: str | None) -> Line:
+    if not branch:
+        return "Merged, couldn’t verify all lines"  # words: draft
     return f"Merged into {branch}, couldn’t verify all lines"
 
 
@@ -195,14 +207,22 @@ def merged_but_unclear(branch: str) -> Line:
 # It was merged, but some lines it added are not in main now: a clash was sorted out wrongly, somebody
 # took the work back with a revert, or main was replaced by a history without it. The most serious line
 # of all. The button shows the lines, or merges them again where that is possible.
-def lines_lost(lines: int, branch: str) -> Line:
+def lines_lost(lines: int, branch: str | None) -> Line:
+    if not branch:
+        return f"{count(lines, 'line')} missing after merge"  # words: draft
     return f"{count(lines, 'line')} missing from {branch}"
 
 
 # Main has changed the same lines as this work since it began, so the two cannot be merged without a
 # decision. `files` are the files with such lines, one at least.
-def main_changed_same_lines(branch: str, files: list[str]) -> Line:
+def main_changed_same_lines(branch: str | None, files: list[str]) -> Line:
+    if not branch:
+        return f"Same lines changed in {files_named(files)}"  # words: draft
     return f"{_large(branch)} changed the same lines in {files_named(files)}"
+
+
+# Shown as the other side of a clash when the target branch name is not known.
+TARGET_BRANCH: Part = "Target branch"  # words: draft
 
 
 # Checks failed. The numbers count single tests where a tool says how many there were. The buttons
@@ -288,7 +308,9 @@ WITHOUT_ANSWER: Line = "Stopped without an answer"
 # It was to be merged into main, and that did not work for a reason that is neither a clash nor a
 # check. Main was not touched. `reason` is one of the texts below, or what Git said. The button is
 # "Try again".
-def not_landed(branch: str, reason: str) -> Line:
+def not_landed(branch: str | None, reason: str) -> Line:
+    if not branch:
+        return f"Not merged, {reason}"  # words: draft
     return f"Not merged into {branch}, {reason}"
 
 
@@ -299,7 +321,9 @@ def open_changes_in(files: list[str]) -> Part:
 
 
 # Others merged into main each time it was about to be merged, three times in a row.
-def kept_moving(branch: str) -> Part:
+def kept_moving(branch: str | None) -> Part:
+    if not branch:
+        return "the target branch kept changing"  # words: draft
     return f"{branch} kept changing"
 
 
@@ -414,23 +438,31 @@ def commits_files(files: int) -> Line:
 
 
 # It looks whether main has changed the same lines in the meantime.
-def compares_with(branch: str) -> Line:
+def compares_with(branch: str | None) -> Line:
+    if not branch:
+        return "Checking for clashes"  # words: draft
     return f"Comparing with {branch}"
 
 
 # Main has new commits. They come into the copy first, so that the checks run with them. After this
 # the checks run, with the texts for that.
-def takes_in(commits: int, branch: str) -> Line:
+def takes_in(commits: int, branch: str | None) -> Line:
+    if not branch:
+        return f"Merging {count(commits, 'new commit')}"  # words: draft
     return f"Merging {count(commits, 'new commit')} from {branch}"
 
 
 # Everything passed.
-def merges_into(branch: str) -> Line:
+def merges_into(branch: str | None) -> Line:
+    if not branch:
+        return "Merging changes"  # words: draft
     return f"Merging into {branch}"
 
 
 # It is merged. Now each line that it added is looked for in main.
-def looks_for_every_line(branch: str) -> Line:
+def looks_for_every_line(branch: str | None) -> Line:
+    if not branch:
+        return "Verifying lines"  # words: draft
     return f"Verifying lines in {branch}"
 
 
@@ -499,18 +531,22 @@ def uses(tool: str) -> Line:
 
 # These stand on the page of a project. On top is one line about all the work in it. `pieces` of work
 # are not in main yet. `lost` of them were merged, and lines of them are missing there.
-def on_their_way(pieces: int, lost: int, branch: str) -> Line:
-    way = f"{count(pieces, 'item')} not in {branch} yet"
+def on_their_way(pieces: int, lost: int, branch: str | None) -> Line:
+    way = f"{count(pieces, 'item')} not in {branch} yet" if branch else f"{count(pieces, 'item')} not merged yet"  # words: draft
     return f"{way}, {lost} with missing lines" if lost else way
 
 
 # The same when nothing is open.
-def everything_is_in(branch: str) -> Line:
+def everything_is_in(branch: str | None) -> Line:
+    if not branch:
+        return "Everything is merged"  # words: draft
     return f"Everything is in {branch}"
 
 
 # Small below one of the two. `pieces` of work arrived in the last seven days, maybe none.
-def arrived_this_week(pieces: int, branch: str) -> Line:
+def arrived_this_week(pieces: int, branch: str | None) -> Line:
+    if not branch:
+        return f"{count(pieces, 'item')} merged this week"  # words: draft
     return f"{count(pieces, 'item')} reached {branch} this week"
 
 
@@ -529,8 +565,8 @@ LOOKS_AT_NOTHING: Line = "Can’t read Git in this project"
 
 # Titles of pieces of work that have no name of their own. Usually the title of the session, of the
 # commit or of the branch stands there. Changes in the folder of the project itself, on main:
-def changes_on(branch: str) -> Part:
-    return f"Changes on {branch}"
+def changes_on(branch: str | None) -> Part:
+    return f"Changes on {branch}" if branch else "Changes"  # words: draft
 
 
 # Changes in another folder of the repository that is on no branch. `one` is the name of the folder.
@@ -539,8 +575,8 @@ def changes_in(one: str) -> Part:
 
 
 # Lines are missing that were committed on main itself.
-def commits_on(branch: str) -> Part:
-    return f"Commits on {branch}"
+def commits_on(branch: str | None) -> Part:
+    return f"Commits on {branch}" if branch else "Commits"  # words: draft
 
 
 # Someone put changes aside with `git stash` and gave them no name.
@@ -578,13 +614,13 @@ ONLY_IN_STASH: Note = "Only in stash"
 PIECE_IS_UNCLEAR: Note = "Unverified, needs review"
 
 # All of it is in main. `branch` is the real name of that.
-def piece_arrived(branch: str) -> Note:
-    return f"In {branch}"
+def piece_arrived(branch: str | None) -> Note:
+    return f"In {branch}" if branch else "Merged"  # words: draft
 
 
 # All of it was in main, and someone changed the lines later.
-def piece_changed_later(branch: str) -> Note:
-    return f"In {branch}, changed later"
+def piece_changed_later(branch: str | None) -> Note:
+    return f"In {branch}, changed later" if branch else "Merged, changed later"  # words: draft
 
 
 # There was no time to compare it.
@@ -774,8 +810,8 @@ COMMIT: Button = "Commit"
 
 
 # The work is in a copy of its own. Commits it, takes in what is new in main, and merges it.
-def merge_into(branch: str) -> Button:
-    return f"Merge into {branch}"
+def merge_into(branch: str | None) -> Button:
+    return f"Merge into {branch}" if branch else "Merge"  # words: draft
 
 
 # Instead of merging it: puts it on GitHub, for others to look at first.
@@ -801,8 +837,8 @@ PUSH: Button = "Push"
 
 
 # The work was merged into main on this Mac. Sends main to the server.
-def push_branch(branch: str) -> Button:
-    return f"Push {branch}"
+def push_branch(branch: str | None) -> Button:
+    return f"Push {branch}" if branch else PUSH  # words: draft
 
 
 # The work is in main. Its own copy of the folder is no longer needed. Shown as plain words, not as
@@ -820,7 +856,9 @@ def has_left(name: str, left: int) -> Note:
 
 # Next to "Merge into main": main has new commits that this work does not have yet. They are taken in
 # first. They touch other lines, so nothing is in the way.
-def takes_in_first(commits: int, branch: str) -> Note:
+def takes_in_first(commits: int, branch: str | None) -> Note:
+    if not branch:
+        return f"Merges {count(commits, 'new commit')} first"  # words: draft
     return f"Merges {count(commits, 'new commit')} from {branch} first"
 
 
@@ -1016,12 +1054,13 @@ def fix_checks_message(failures: list[str]) -> Message:
 # `fix_clash_message`. `how` is one of: "marks" (both sides stand in the file, between marks),
 # "deleted_here" (the agent deleted it and main changed it), "deleted_there" (the other way round)
 # or "whole" (it is not text, such as a picture, and only one of the two can stay).
-def disputed_file(path: str, how: str, branch: str) -> Message:
+def disputed_file(path: str, how: str, branch: str | None) -> Message:
+    other = branch or "the other branch"  # words: draft
     match how:
         case "deleted_here":
-            return f"- `{path}`: you deleted it, and {branch} changed it"
+            return f"- `{path}`: you deleted it, and {other} changed it"
         case "deleted_there":
-            return f"- `{path}`: {branch} deleted it, and you changed it"
+            return f"- `{path}`: {other} deleted it, and you changed it"
         case "whole":
             return f"- `{path}`: non-text file. Your version is in place, and `git show MERGE_HEAD:{path}` shows the other version"
     return f"- `{path}`"
@@ -1030,11 +1069,16 @@ def disputed_file(path: str, how: str, branch: str) -> Message:
 # The person pressed "Resolve clash". Main (`branch`) is being merged into the branch of the agent at
 # this moment, and it has to decide in some places. `files` has a text of `disputed_file` for each
 # file, `commits` the titles of the commits with which main changed them, and can be empty.
-def fix_clash_message(branch: str, files: list[str], commits: list[str]) -> Message:
+def fix_clash_message(branch: str | None, files: list[str], commits: list[str]) -> Message:
     listed = "\n".join(f"- {commit}" for commit in commits)
-    why = f"Relevant commits on {branch}:\n\n{listed}\n\n" if commits else ""
+    if branch:
+        who = _large(branch)
+        why = f"Relevant commits on {branch}:\n\n{listed}\n\n" if commits else ""
+    else:
+        who = "The other branch"  # words: draft
+        why = f"Relevant commits:\n\n{listed}\n\n" if commits else ""  # words: draft
     return (
-        f"{_large(branch)} has changed the same lines as you. It is being merged into your branch now, and these files "
+        f"{who} has changed the same lines as you. It is being merged into your branch now, and these files "
         "need resolution:\n\n" + "\n".join(files) + f"\n\n{why}"
         "In files with clash markers, your version is above and the other is below, between lines starting with "
         "<<<<<<< and >>>>>>>, with the original version in the middle. Keep the intent of both sides and remove "
@@ -1056,7 +1100,9 @@ NEEDS_THE_APP: Sentence = "Open Hypergravity to review this."
 
 # The person pressed "Remove copy", and something was changed there at the last moment. `branch` is the
 # one it was to be in.
-def copy_stays(branch: str) -> Sentence:
+def copy_stays(branch: str | None) -> Sentence:
+    if not branch:
+        return "Copy wasn’t removed. It has unmerged changes."  # words: draft
     return f"Copy wasn’t removed. It has changes not in {branch}."
 
 # The same, when there is another Git repository inside of the copy, for example a submodule. It can
@@ -1167,8 +1213,8 @@ WHOLE_FILE: Note = "non-text or deleted on one side"
 LIES_AROUND: Part = "To clean up"
 
 # Work that reached main, the newest first.
-def has_arrived(branch: str) -> Part:
-    return f"In {branch}"
+def has_arrived(branch: str | None) -> Part:
+    return f"In {branch}" if branch else "Merged"  # words: draft
 
 
 # Programs in the folders of the project.

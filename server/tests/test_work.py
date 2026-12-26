@@ -315,7 +315,7 @@ GIVEN: dict[str, list[Any]] = {
     "path": ["src/router.ts"], "how": ["marks", "deleted_here", "deleted_there", "whole"],
     "failures": [[words.failed_check("npm test", "", 2, 34, "1 is not 2")]], "others": [0, 2],
     "passed": [words.checks_passed(34), words.check_passed("npm run typecheck")], "program": ["npm"],
-    "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)], "branch": ["main", "develop"],
+    "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)], "branch": ["main", "develop", None],
     "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinking"],
     "file": ["importer.py", None], "files": [1, 1234], "folder": ["website", None], "is_more": [False],
     "left": [71], "lines": [0, 1, 12_345], "name": ["Claude Code", "Antigravity"], "number": [3], "of": [12], "one": ["dist"],

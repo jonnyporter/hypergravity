@@ -384,7 +384,7 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
     others = list(now.others)
     if facts.clash or facts.same_files:
         others.insert(0, ClashWith(
-            title=facts.target or "main", files=facts.clash or facts.same_files,
+            title=facts.target or words.TARGET_BRANCH, files=facts.clash or facts.same_files,
             kind="lines" if facts.clash else "same_file", is_main=True,
         ))  # fmt: skip
     kinds = {other.kind for other in others}
@@ -485,7 +485,7 @@ def _not_landed(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
     if record.not_landed is None or known is None or "main" not in facts or _has_arrived(known) or known.clash:
         return None
     return Work(
-        state="needs_you", why="not_landed", line=words.not_landed(known.target or "main", record.not_landed),
+        state="needs_you", why="not_landed", line=words.not_landed(known.target, record.not_landed),
         next=WorkStep(do="land", title=words.TRY_AGAIN), also=[_PULL_REQUEST] if known.takes_requests else [], **facts,
     )  # fmt: skip
 
@@ -540,7 +540,7 @@ def _lost(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
     known = record.facts
     if known is None or known.landed.state != "lost" or "main" not in facts:
         return None
-    branch, step = known.target or "main", WorkStep(do="show_lost", title=words.SHOW_LOST)
+    branch, step = known.target, WorkStep(do="show_lost", title=words.SHOW_LOST)
     line, also = words.lines_lost(known.landed.missing, branch), []
     if known.landed.is_replaced:
         # So the same merge can be made again.
@@ -553,7 +553,7 @@ def _clash_with_main(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
     if known is None or not known.clash or "clash" not in facts:
         return None
     return Work(
-        state="needs_you", why="clash", line=words.main_changed_same_lines(known.target or "main", known.clash),
+        state="needs_you", why="clash", line=words.main_changed_same_lines(known.target, known.clash),
         next=WorkStep(do="fix_clash", title=words.FIX_CLASH),
         also=[OtherStep(do="show_clash", title=words.SHOW_CLASH)], **facts,
     )  # fmt: skip
@@ -609,7 +609,7 @@ def _own_work(session: SessionSummary, record: WorkRecord, now: Now, given: dict
 
 
 def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, Any]) -> Work:
-    branch = facts.target or facts.branch or "main"
+    branch = facts.target
     checks: WorkChecks = given["checks"]
     is_open = checks.state in ("old", "stopped")
     if facts.landed.state in ("arrived", "unclear") and not facts.open_files:
@@ -674,7 +674,7 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
     return Work(state="ready", why="no_checks", line=line, next=land, also=[first, *others], **given)
 
 
-def _requested(request: WorkRequest, branch: str, also: list[OtherStep], given: dict[str, Any]) -> Work:
+def _requested(request: WorkRequest, branch: str | None, also: list[OtherStep], given: dict[str, Any]) -> Work:
     """Everything is on GitHub, so what is said there counts."""
     number = request.number
     if request.state == "merged":
