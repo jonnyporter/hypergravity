@@ -11,7 +11,7 @@ cd server
 .venv/bin/python -B ../bench/run.py --engine lmstudio --model "<folder of the model>" --out ../lmstudio.json
 .venv/bin/python -B ../bench/run.py --engine ours --model "<folder of the model>" --out ../ours.json \
     --option packages=<folder with mlx> --option helper=<folder of the helper model>
-.venv/bin/python -B ../bench/table.py ../lmstudio.json ../ours.json
+.venv/bin/python -B ../bench/table.py ../lmstudio.json -- ../ours.json
 ```
 
 - `--tests read,write` runs only some of them, `--first 1 --turns 1` only the second turn. A file that is there already is added to, so a long comparison can be done in pieces.

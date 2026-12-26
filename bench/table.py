@@ -1,6 +1,6 @@
-"""Puts the numbers of two engines side by side, as a table in Markdown.
+"""Puts the numbers of engines side by side, as a table in Markdown. Ours comes last.
 
-    python bench/table.py lmstudio.json ours.json
+    python bench/table.py lmstudio.json -- ours-0.json ours-1.json
 """
 
 from __future__ import annotations
@@ -54,31 +54,52 @@ def _short(value: float) -> str:
 
 def _clock(numbers: dict[str, Any], test: str) -> str:
     clocks = sorted(turn["gpu"]["mhz"] for turn in numbers["tests"].get(test, []) if turn.get("gpu", {}).get("mhz"))
-    return "" if not clocks else str(clocks[0]) if clocks[0] == clocks[-1] else f"{clocks[0]} to {clocks[-1]}"
+    return "" if not clocks else f", {clocks[0]} MHz" if clocks[0] == clocks[-1] else f", {clocks[0]} to {clocks[-1]} MHz"
 
 
-def table(theirs: dict[str, Any], ours: dict[str, Any]) -> str:
-    names = [numbers["engine"]["name"] for numbers in (theirs, ours)]
+def joined(files: list[str]) -> dict[str, Any]:
+    """What was measured with one engine in several runs."""
+    found = [json.loads(Path(name).read_text("utf-8")) for name in files]
+    tests: dict[str, list[dict[str, Any]]] = {}
+    for name, turns in (pair for numbers in found for pair in numbers["tests"].items()):
+        tests.setdefault(name, []).extend(turns)
+    memory = [numbers["memory"] for numbers in found if numbers.get("memory")]
+    # Each run may have reached less than the others, and all of them together wrote to the swap.
+    held = {}
+    for what, how in (("loaded_gb", max), ("most_gb", max), ("swapped_out_gb", sum)):
+        if values := [part[what] for part in memory if what in part]:
+            held[what] = how(values)
+    return {"engine": found[-1]["engine"], "tests": tests, "memory": held}
+
+
+def table(engines: list[dict[str, Any]]) -> str:
+    """The last one is compared with each of the others."""
+    names = [numbers["engine"]["name"] for numbers in engines]
     lines = [
-        f"| Test | What | {names[0]} | {names[1]} | Better by | MHz, {names[0]} | MHz, {names[1]} | Runs |",
-        "|---|---|---:|---:|---:|---:|---:|---:|",
+        "| Test | What | " + " | ".join(names) + " | " + " | ".join(f"Against {name}" for name in names[:-1]) + " | Runs |",
+        "|---|---|" + "---:|" * (2 * len(names)),
     ]
     for test, what in _COUNTS.items():
-        one, other = (_values(numbers, test, what) for numbers in (theirs, ours))
-        if not one and not other:
+        found = [_values(numbers, test, what) for numbers in engines]
+        if not any(found):
             continue
-        more = what in ("read", "per_second")
-        ratio = 0.0 if not one or not other else median(other) / median(one) if more else median(one) / median(other)
-        lines.append(
-            f"| {test} | {_UNITS[what]} | {_cell(one)} | {_cell(other)} | {f'{ratio:.2f}x' if ratio else ''} "
-            f"| {_clock(theirs, test)} | {_clock(ours, test)} | {len(one)}, {len(other)} |"
-        )
+        cells = [_cell(values) + _clock(numbers, test) if values else "" for values, numbers in zip(found, engines, strict=True)]
+        lines.append(f"| {test} | {_UNITS[what]} | {' | '.join([*cells, *_better(found, what in ('read', 'per_second'))])} | {', '.join(str(len(values)) for values in found)} |")
     for what, name in _MEMORY:
-        one, other = ([memory[what]] if what in (memory := numbers.get("memory", {})) else [] for numbers in (theirs, ours))
-        lines.append(f"| {name} | GB | {_cell(one).rstrip('*')} | {_cell(other).rstrip('*')} | | | | |")
+        cells = [f"{numbers['memory'][what]:.1f}" if what in numbers["memory"] else "" for numbers in engines]
+        lines.append(f"| {name} | GB | {' | '.join(cells)} |" + " |" * len(names))
     lines += ["", "\\* measured once. Else the median, with the smallest and the largest value."]
     return "\n".join(lines)
 
 
+def _better(found: list[list[float]], more: bool) -> list[str]:
+    """How many times as good the last one is as each of the others."""
+    *others, ours = found
+    if not ours:
+        return [""] * len(others)
+    return [f"{median(ours) / median(one) if more else median(one) / median(ours):.2f}x" if one else "" for one in others]
+
+
 if __name__ == "__main__":
-    print(table(*(json.loads(Path(name).read_text("utf-8")) for name in sys.argv[1:3])))
+    groups = [group.split() for group in " ".join(name.replace(" ", "\0") for name in sys.argv[1:]).split(" -- ")]
+    print(table([joined([name.replace("\0", " ") for name in group]) for group in groups]))
