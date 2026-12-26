@@ -1367,6 +1367,7 @@ enum GetModelRow: Equatable, Sendable {
         return line.localizedCaseInsensitiveContains("paused")
             || line.localizedCaseInsensitiveContains("failed")
     }
+}
 
 /// What a model list shows when a folder or drive cannot be read, or when no models were found.
 struct ModelListNotice: Equatable, Sendable {
