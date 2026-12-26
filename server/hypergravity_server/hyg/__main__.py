@@ -17,6 +17,7 @@ from .. import words as texts
 from . import commands as c
 from . import move, places, share
 from . import actions, setup, space, terminal, decisions, docs, files, mcp, link, imports, keys, preview, proof, rules, tools, widget, work
+from . import workers
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -33,6 +34,7 @@ hyg, Hypergravity in Terminal
   hyg plan "split the importer"   make a plan without changing files
   hyg                             start an interactive session
   hyg go "now the docs too"       continue the last session in this folder
+{go_extra}
   git diff | hyg "review this"    include piped input with your message
 
 Session options
@@ -88,6 +90,8 @@ Places
   hyg move --fork      make a separate copy here after an interrupted move
   hyg share            print a guest link once, --ttl day or week
 
+{workers_help}
+
 This Mac
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
@@ -109,11 +113,15 @@ like a command, run: hyg run "stop the timer when the page closes".
 """.replace(
     "{finished}",
     texts.HELP_WITH_FINISHED_WORK.replace(
+        "  hyg land             run checks, merge into main, verify every added line\n",
+        f"  hyg land             run checks, merge into main, verify every added line\n{hyg_words.HELP_WORKERS_LAND}\n",
+        1,
+    ).replace(
         "missing lines\n", f"missing lines\n{hyg_words.HELP_WITH_PROJECT}\n", 1
     ).replace(
         "  Commands exit 1", f"{hyg_words.HELP_EXT}\n  Commands exit 1", 1
     ),
-).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{preview}", hyg_words.HELP_PREVIEW).replace("{rules}", hyg_words.HELP_WITH_RULES).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN).replace("{terminal}", hyg_words.HELP_WITH_TERMINAL)
+).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{preview}", hyg_words.HELP_PREVIEW).replace("{rules}", hyg_words.HELP_WITH_RULES).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN).replace("{terminal}", hyg_words.HELP_WITH_TERMINAL).replace("{workers_help}", hyg_words.HELP_WITH_WORKERS).replace("{go_extra}", hyg_words.HELP_WORKERS_GO)
 
 
 # These take a message.
@@ -173,6 +181,12 @@ def _session_choices(parser: argparse.ArgumentParser) -> None:
 Action = c.Command | Callable[[argparse.Namespace], int] | Callable[[argparse.Namespace, Screen], int]
 
 
+async def _land(desk: c.Desk) -> int:
+    if getattr(desk.args, "group", False):
+        return await workers.land_group(desk)
+    return await work.land(desk)
+
+
 def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     made: dict[str, tuple[argparse.ArgumentParser, Action]] = {}
 
@@ -192,6 +206,7 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     go = add("go", c.go)
     _session_choices(go)
     go.add_argument("-s", "--session", nargs=1)
+    go.add_argument("--clean", action="store_true")
     ls = add("ls", c.ls)
     ls.add_argument("--project", action="store_true")
     ls.add_argument("--search", nargs="+", metavar="WORDS")
@@ -227,8 +242,9 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     check.add_argument("--add", nargs=1)
     check.add_argument("--only", nargs=1)
     check.add_argument("--again", action="store_true")
-    land = add("land", work.land, on_session=True)
+    land = add("land", _land, on_session=True)
     land.add_argument("-m", "--message")
+    land.add_argument("--group", action="store_true")
     for name, command in (("fix", work.fix), ("clash", work.clash), ("clean-up", work.clean_up)):
         add(name, command, on_session=True)
     project = add("project", work.project)
@@ -322,6 +338,7 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     actions.add_parser(add)
     setup.add_parser(add)
     space.add_parser(add)
+    workers.add_parsers(add)
     return made
 
 
@@ -360,6 +377,8 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
         work.check_agreed_args(args)
     elif name == "tools":
         tools.check_tools_args(args)
+    elif name in ("go", "land", "workers", "race", "split"):
+        workers.check_args(name, args)
     if name in (*_STARTS, "go"):
         args.text = " ".join(args.words).strip()
     return name, args, command
@@ -477,7 +496,12 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
                 # words: draft
                 screen.say("Run hyg mcp from an MCP client, not inside an interactive session. For setup steps: /mcp --skill.")
                 continue
-            if session and hasattr(args, "session") and not (name == "archive" and args.undo):
+            if (
+                session
+                and hasattr(args, "session")
+                and not (name == "archive" and args.undo)
+                and not (name == "land" and args.group)
+            ):
                 if isinstance(args.session, list) and not args.session:
                     args.session = [session]
                 elif name == "actions" and args.session is None and args.what and args.what[0] == "run":
@@ -499,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
         return c.DONE
     try:
         name, args, command = read(argv)
-        if name in (*_STARTS, "go"):
+        if name in (*_STARTS, "go") and not (name == "go" and getattr(args, "clean", False)):
             piped = c.piped_in()
             if name in _STARTS and not args.text and not piped:
                 if not sys.stdin.isatty() or args.json or args.detach:

@@ -24,11 +24,11 @@ _ELSEWHERE = "Waiting for you. Answer in the app or on your phone."
 _SHOWN_ELSEWHERE = {"update_plan", "update_focus", "ask_user"}
 # What does the steps here that the apps have buttons for.
 _COMMANDS = {
-    "allow": "hyg watch", "answer": "hyg watch", "check": "hyg check", "choose_checks": "hyg check", "clean_up": "hyg clean-up",
+    "allow": "hyg watch", "answer": "hyg watch", "check": "hyg check", "choose_checks": "hyg check", "clean_switch": "hyg go --clean", "clean_up": "hyg clean-up",
     "commit": "hyg commit", "fix_checks": "hyg fix", "fix_clash": "hyg fix", "go_back": "hyg back", "go_on": "hyg go",
-    "land": "hyg land", "open_request": "hyg pr", "pull_request": "hyg pr", "push": "hyg push", "retry": "hyg go",
-    "show_changes": "hyg diff", "show_checks": "hyg check --list", "show_clash": "hyg clash", "show_lost": "hyg project",
-    "stop": "hyg stop",
+    "keep_race": "hyg race keep", "land": "hyg land", "land_group": "hyg land --group", "open_request": "hyg pr", "pull_request": "hyg pr", "push": "hyg push",
+    "remove_loser": "hyg race remove-loser", "retry": "hyg go", "show_changes": "hyg diff", "show_checks": "hyg check --list", "show_clash": "hyg clash",
+    "show_lost": "hyg project", "split_plan": "hyg split", "start_group": "hyg split --start", "stop": "hyg stop",
 }  # fmt: skip
 # How long the end waits for the last look at the files.
 _LONGEST_LOOK = 15
@@ -43,8 +43,14 @@ def mark_of(screen: Screen, work: dict[str, Any]) -> str:
 
 def proof_of(screen: Screen, work: dict[str, Any], *, with_line: bool = True) -> str:
     """How the work stands, and the command for what comes next."""
-    step = work["next"]
-    command = f"hyg go -a {step['agent']}" if step and step["agent"] else _COMMANDS.get(step["do"]) if step else None
+    step = work.get("next")
+    if step and step.get("agent"):
+        prefix = "hyg go --clean -a" if step.get("do") == "clean_switch" else "hyg go -a"
+        command: str | None = f"{prefix} {step['agent']}"
+    elif step:
+        command = _COMMANDS.get(step.get("do"))
+    else:
+        command = None
     after = texts.with_command(step["title"], command) if step and command else ""
     if not with_line:
         return screen.dim(after)

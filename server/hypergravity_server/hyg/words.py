@@ -1402,3 +1402,121 @@ def space_cleared(size: str, folders: int) -> str:
 
 SETUP_REVIEW = "Review setup commands with hyg setup --retry."  # words: draft
 ACTIONS_RUNS_ON_SETTLE = "runs when the work reaches main"  # words: draft
+
+# ------------------------------------------------ limits, races, and split work
+
+# Help lines inserted into `hyg help`. 80 characters in a line at most.
+# words: draft
+HELP_WORKERS_GO = "                       --clean starts fresh with agreed goal"
+# words: draft
+HELP_WORKERS_LAND = "                       --group [ID] merges a split plan into target"
+# words: draft
+HELP_WITH_WORKERS = """\
+Limits, races, and split work
+  hyg workers          show limits, pacing, record, and 7-day usage
+                       --project PATH, --days N, --hand-over on|off, --json
+  hyg race -a A -a B "prompt"  run the same task on 2 or 3 agents
+  hyg race keep ID [SESSION]   keep one race copy as the winner
+  hyg race remove-loser ID     remove losing race copies after confirm
+  hyg split [SESSION]  draft a split plan, --start [GROUP] to run it"""
+
+# Older helper without Step 5 routes.
+UPDATE_FOR_WORKERS = "Update Hypergravity on your Mac for limits, races, and split plans."  # words: draft
+GO_CLEAN_OLD_HELPER = "Update Hypergravity on your Mac to use clean hand-over."  # words: draft
+GO_CLEAN_AGENT_REQUIRED = "Specify which agent should start clean with -a."  # words: draft
+GO_CLEAN_EXTRA_ARGS = "Use hyg go --clean -a AGENT without extra message or model flags."  # words: draft
+
+# Labels and messages for `hyg workers`.
+WORKERS_NONE = "No agents found."  # words: draft
+WORKERS_NO_RECORD = "No finished sessions yet"  # words: draft
+WORKERS_NO_COST = "Does not report cost"  # words: draft
+WORKERS_PACING_AHEAD = "Running ahead of pace"  # words: draft
+WORKERS_PACING_ROOM = "Room for long work"  # words: draft
+WORKERS_PACING_TIGHT = "Usage pace is tight"  # words: draft
+WORKERS_AUTO_HANDOVER = "Auto hand-over when limit is reached"  # words: draft
+WORKERS_SUGGEST_LOCAL = "Suggest a model on this Mac when a limit is low"  # words: draft
+WORKERS_DAYS_INVALID = "Use a whole number of days from 1 to 365."  # words: draft
+WORKERS_FLAGS_WITH_HANDOVER = "Use --hand-over by itself, without --project or --days."  # words: draft
+WORKERS_AGENT_STATES = {  # words: draft
+    "signed_out": "signed out",
+    "missing": "not installed",
+    "checking": "checking status",
+    "too_old": "needs update",
+    "error": "not responding",
+}
+
+
+def workers_usage_heading(days: int) -> str:
+    return f"Usage, last {count(days, 'day')}"  # words: draft
+
+
+def workers_no_usage(days: int) -> str:
+    return f"No usage recorded in the last {count(days, 'day')}"  # words: draft
+
+
+def workers_handover_set(enabled: bool) -> str:
+    return f"Auto hand-over is now {'on' if enabled else 'off'}."  # words: draft
+
+
+# Labels and messages for `hyg race`.
+RACE_USAGE = (  # words: draft
+    'Use hyg race -a AGENT -a AGENT "prompt", hyg race keep ID [SESSION], or hyg race remove-loser ID.'
+)
+RACE_AGENTS_COUNT = "Choose 2 or 3 agents with -a."  # words: draft
+RACE_MODELS_COUNT = "Pass one -m per -a, or omit -m to use each agent’s default."  # words: draft
+RACE_PROMPT_REQUIRED = 'Include a prompt: hyg race -a codex -a claude "your task".'  # words: draft
+RACE_ID_REQUIRED = "Specify a race ID."  # words: draft
+RACE_SELECT_ID = "Multiple races match. Specify one by ID."  # words: draft
+RACE_BAD_ID = "Race ID isn’t valid."  # words: draft
+RACE_KEEPING = "Keeping"  # words: draft
+RACE_REMOVING = "Removing"  # words: draft
+RACE_KEEP_USAGE = "Use hyg race keep [RACE] [SESSION]."  # words: draft
+RACE_REMOVE_USAGE = "Use hyg race remove-loser [RACE] [SESSION]."  # words: draft
+RACE_NEEDS_WINNER = "Choose a winner first with hyg race keep."  # words: draft
+RACE_COPY_REMOVED = "Copy removed"  # words: draft
+RACE_RECOMMENDED = "recommended"  # words: draft
+RACE_KEPT = "kept"  # words: draft
+RACE_UNKNOWN_SESSION = "Specify which session to keep."  # words: draft
+RACE_NO_SESSION_MATCH = "No copy in this race matches that session or agent."  # words: draft
+RACE_MANY_SESSION_MATCH = "Multiple copies in this race match. Specify one by session ID."  # words: draft
+RACE_NO_LOSER_MATCH = "No losing copy in this race matches that session or agent."  # words: draft
+RACE_ACTION_FLAGS = "Don’t combine -a, -m, --mode, or --effort with keep, remove-loser, or a race ID."  # words: draft
+
+
+def race_confirm_remove(losing_count: int) -> str:
+    if losing_count == 1:
+        return "Remove the losing copy and archive its session?"  # words: draft
+    return f"Remove {count(losing_count, 'losing copy', 'losing copies')} and archive their sessions?"  # words: draft
+
+
+# Labels and messages for `hyg split` and `hyg land --group`.
+SPLIT_USAGE = "Use hyg split [SESSION] or hyg split --start [GROUP]."  # words: draft
+SPLIT_BAD_ID = "Split plan ID isn’t valid."  # words: draft
+SPLIT_NO_GROUPS = "No draft split plans found in this folder."  # words: draft
+SPLIT_SELECT_GROUP = "Multiple split plans match. Specify one by ID."  # words: draft
+SPLIT_ALREADY_STARTED = "This split plan has already started."  # words: draft
+SPLIT_START_FLAGS = "Don’t combine --title, --target, or --mode with --start."  # words: draft
+SPLIT_PARTS_LABEL = "Parts"  # words: draft
+SPLIT_TOUCHES = "touches"  # words: draft
+SPLIT_AFTER = "after"  # words: draft
+SPLIT_CLASH = "may clash with"  # words: draft
+GROUP_LAND_USAGE = "Use hyg land --group [GROUP]."  # words: draft
+GROUP_LAND_NO_MESSAGE = "Don’t combine -m with --group."  # words: draft
+GROUP_NO_READY = "No split plan is ready to merge in this folder."  # words: draft
+GROUP_SELECT_READY = "Multiple split plans are ready. Specify one by ID."  # words: draft
+
+
+def split_start_confirm(parts: int) -> str:
+    return f"Start {count(parts, 'part')} in separate copies?"  # words: draft
+
+
+def split_start_hint(group_id: str) -> str:
+    return f"Start with: hyg split --start {group_id}"  # words: draft
+
+
+def race_keep_hint(race_id: str) -> str:
+    return f"Keep one with: hyg race keep {race_id} SESSION"  # words: draft
+
+
+def race_remove_hint(race_id: str) -> str:
+    return f"Remove the other copy with: hyg race remove-loser {race_id}"  # words: draft

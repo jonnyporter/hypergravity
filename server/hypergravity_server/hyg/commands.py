@@ -641,9 +641,59 @@ async def run(desk: Desk) -> int:
     return await follow(desk, session, desk.args.text)
 
 
+async def _go_clean(desk: Desk) -> int:
+    """Hands the session cleanly to another agent after confirming Step 5 helper support."""
+    args = desk.args
+    try:
+        await desk.mac.get("/api/workers")
+    except HygProblem as exc:
+        if str(exc) == _OLD_HELPER:
+            raise HygProblem(hyg_words.GO_CLEAN_OLD_HELPER) from exc
+        raise
+    session = await desk.session()
+    work = session.get("work") if isinstance(session.get("work"), dict) else {}
+    target_agent = resolve_agent_id(args.agent)
+    if target_agent is None:
+        nxt = work.get("next") if isinstance(work.get("next"), dict) else {}
+        if isinstance(nxt.get("agent"), str) and nxt["agent"]:
+            target_agent = nxt["agent"]
+    if target_agent is None:
+        also = work.get("also") if isinstance(work.get("also"), list) else []
+        for step in also:
+            if (
+                isinstance(step, dict)
+                and step.get("do") == "clean_switch"
+                and isinstance(step.get("agent"), str)
+                and step["agent"]
+            ):
+                target_agent = step["agent"]
+                break
+    if not target_agent:
+        raise HygProblem(hyg_words.GO_CLEAN_AGENT_REQUIRED)
+    body: dict[str, Any] = {"do": "switch", "agent": target_agent, "clean": True}
+    if work.get("why") == "limit":
+        body["why"] = "limit"
+    updated_work = await desk.mac.post(f"/api/sessions/{session['id']}/do", body, limit=60)
+    if args.detach:
+        import json
+
+        if args.json:
+            desk.screen.tell(json.dumps(updated_work, ensure_ascii=False))
+        else:
+            if isinstance(updated_work, dict) and updated_work.get("line") is not None:
+                desk.screen.tell(proof_of(desk.screen, updated_work))
+            desk.screen.say(desk.screen.dim(f"Running in the background. Watch with hyg watch {short_id(session)}."))
+        return DONE
+    if not args.json:
+        desk.screen.say(desk.screen.bold(one_line(session["title"], 70)))
+    return await follow(desk, session, None)
+
+
 async def go(desk: Desk) -> int:
     """Goes on with a session, with other choices if there are any."""
     args = desk.args
+    if getattr(args, "clean", False):
+        return await _go_clean(desk)
     session = await desk.session()
     changes: dict[str, Any] = {}
     if args.agent or args.model:
@@ -866,6 +916,152 @@ def _row_kind(session: dict[str, Any], default: str | None) -> str:
     return "active"
 
 
+def _group_info(session: dict[str, Any]) -> dict[str, Any] | None:
+    work = session.get("work")
+    if not isinstance(work, dict):
+        return None
+    group = work.get("group")
+    if not isinstance(group, dict):
+        return None
+    gid = group.get("id")
+    if not isinstance(gid, str) or not gid:
+        return None
+    return group
+
+
+def _part_number(session: dict[str, Any]) -> int:
+    group = _group_info(session) or {}
+    part = group.get("part")
+    return part if isinstance(part, int) and not isinstance(part, bool) and part > 0 else 10**6
+
+
+def _is_nested_group(members: list[dict[str, Any]]) -> bool:
+    if len(members) > 1:
+        return True
+    group = _group_info(members[0]) if members else None
+    total = group.get("of") if isinstance(group, dict) else None
+    return isinstance(total, int) and not isinstance(total, bool) and total > 1
+
+
+def _nest_entries(sessions: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for session in sessions:
+        if (group := _group_info(session)) is not None:
+            buckets.setdefault(str(group["id"]), []).append(session)
+    seen_groups: set[str] = set()
+    entries: list[list[dict[str, Any]]] = []
+    for session in sessions:
+        group = _group_info(session)
+        if group is None:
+            entries.append([session])
+            continue
+        gid = str(group["id"])
+        if gid in seen_groups:
+            continue
+        seen_groups.add(gid)
+        members = buckets[gid]
+        if _is_nested_group(members):
+            entries.append(sorted(members, key=lambda s: (_part_number(s), _work_order(s))))
+        else:
+            entries.append(members)
+    return entries
+
+
+def _worst_member(members: list[dict[str, Any]]) -> dict[str, Any]:
+    return min(members, key=lambda s: (_STATE_RANK.get(_session_state(s), 3), _work_order(s)))
+
+
+def _group_summary(members: list[dict[str, Any]]) -> str:
+    needs = ready = working = done = waiting = 0
+    blockers: list[str] = []
+    for member in members:
+        group = _group_info(member) or {}
+        waits_for = group.get("waits_for")
+        state = _session_state(member)
+        if state == "needs_you":
+            needs += 1
+        elif state == "ready":
+            ready += 1
+        elif state == "working":
+            if isinstance(waits_for, str) and waits_for.strip():
+                waiting += 1
+                name = plain(waits_for.strip(), strict=True)
+                if name not in blockers:
+                    blockers.append(name)
+            else:
+                working += 1
+        else:
+            done += 1
+    parts: list[str] = []
+    if needs:
+        parts.append(f"{needs:,} {'needs' if needs == 1 else 'need'} you")
+    if working:
+        parts.append(f"{working:,} working")
+    if waiting:
+        if len(blockers) == 1:
+            parts.append(f"{waiting:,} waiting for {blockers[0]}")
+        else:
+            parts.append(f"{waiting:,} waiting")
+    if ready:
+        parts.append(f"{ready:,} ready")
+    if done:
+        parts.append(f"{done:,} done")
+    return ", ".join(parts)
+
+
+def _state_entries(sessions: list[dict[str, Any]]) -> list[tuple[str, list[list[dict[str, Any]]]]]:
+    entries = _nest_entries(sorted(sessions, key=_work_order))
+    entries.sort(key=lambda members: _work_order(_worst_member(members)))
+    needs_you = [m for m in entries if _session_state(_worst_member(m)) == "needs_you"]
+    pinned = sorted(
+        (m for m in entries if any(s.get("pinned") for s in m) and _session_state(_worst_member(m)) != "needs_you"),
+        key=lambda m: (_STATE_RANK.get(_session_state(_worst_member(m)), 3), _work_order(_worst_member(m))),
+    )
+    groups: list[tuple[str, list[list[dict[str, Any]]]]] = []
+    if needs_you:
+        groups.append((texts.STATES["needs_you"], needs_you))
+    if pinned:
+        groups.append((hyg_words.PINNED, pinned))
+    for state in ("ready", "working", "done"):
+        items = [
+            m
+            for m in entries
+            if not any(s.get("pinned") for s in m) and _session_state(_worst_member(m)) == state
+        ]
+        if items:
+            groups.append((texts.STATES[state], items))
+    return groups
+
+
+def _project_entries(sessions: list[dict[str, Any]]) -> list[tuple[str, list[list[dict[str, Any]]]]]:
+    return [(heading, _nest_entries(members)) for heading, members in _project_groups(sessions)]
+
+
+def _print_group_header(screen: Screen, members: list[dict[str, Any]], room: int) -> str:
+    worst = _worst_member(members)
+    work = worst.get("work") if isinstance(worst.get("work"), dict) else {}
+    group = _group_info(worst) or {}
+    gid = str(group.get("id") or "")
+    short_gid = plain(gid.removeprefix("grp-")[:4] or gid[:4], strict=True)
+    raw_total = group.get("of")
+    total = raw_total if isinstance(raw_total, int) and not isinstance(raw_total, bool) and raw_total > len(members) else len(members)
+    raw_title = str(group.get("title") or "").strip()
+    folder = folder_of(worst)
+    base_title = raw_title or folder or gid
+    suffix_plain = f"({count(total, 'part')})"
+    title_room = max(10, room - len(suffix_plain) - 1)
+    title = one_line(base_title, title_room, strict=True)
+    stamp = max((s.get("updated_at") or "" for s in members), default="")
+    time_text = when(stamp)
+    mark = mark_of(screen, work) if work.get("why") is not None and work.get("state") is not None else screen.dim("○")
+    pad = " " * max(2, room + 2 - len(title) - len(suffix_plain) - 1)
+    screen.tell(f"{mark} {screen.dim(short_gid)}  {title} {screen.dim(suffix_plain)}{pad}{screen.dim(time_text)}")
+    summary = _group_summary(members)
+    detail = f"{folder}, {summary}" if summary else folder
+    screen.tell(f"        {screen.dim(detail)}")
+    return raw_title
+
+
 def _print_session_row(
     screen: Screen,
     session: dict[str, Any],
@@ -873,6 +1069,8 @@ def _print_session_row(
     *,
     kind: str = "active",
     match: dict[str, Any] | None = None,
+    indent: str = "",
+    strip_prefix: str = "",
 ) -> None:
     work = session.get("work") if isinstance(session.get("work"), dict) else {}
     tags: list[str] = []
@@ -883,13 +1081,16 @@ def _print_session_row(
     tag_text = f"({', '.join(tags)})" if tags else ""
     suffix_plain = f" {tag_text}" if tag_text else ""
     title_room = max(10, room - len(suffix_plain))
-    title = one_line(session["title"], title_room)
+    raw_title = str(session["title"])
+    if strip_prefix and raw_title.startswith(f"{strip_prefix}: "):
+        raw_title = raw_title[len(strip_prefix) + 2 :]
+    title = one_line(raw_title, title_room)
     suffix = f" {screen.dim(tag_text)}" if tag_text else ""
     stamp = session.get("archived_at") if kind == "archived" else session.get("updated_at")
     time_text = when(stamp)
     mark = mark_of(screen, work) if work.get("why") is not None and work.get("state") is not None else screen.dim("○")
     pad = " " * max(2, room + 2 - len(title) - len(suffix_plain))
-    screen.tell(f"{mark} {screen.dim(short_id(session))}  {title}{suffix}{pad}{screen.dim(time_text)}")
+    screen.tell(f"{indent}{mark} {screen.dim(short_id(session))}  {title}{suffix}{pad}{screen.dim(time_text)}")
 
     line = plain(work.get("line") or "")
     folder = folder_of(session)
@@ -908,12 +1109,12 @@ def _print_session_row(
         detail = f"{folder}, {line}" if line else folder
         hint = "" if (session.get("archived_at") or session.get("later_until")) else _next_hint(screen, work)
     text = f"{detail.rstrip('.')}. " if hint else detail
-    screen.tell(f"        {screen.dim(text)}{hint}")
+    screen.tell(f"{indent}        {screen.dim(text)}{hint}")
 
     if match and match.get("in") != "title" and (snippet := match.get("text")):
         where = plain(str(match.get("in") or "match"))
         shown_snippet = one_line(str(snippet), max(20, screen.width - len(where) - 12))
-        screen.tell(f"        {screen.dim(f'{where}: ')}{shown_snippet}")
+        screen.tell(f"{indent}        {screen.dim(f'{where}: ')}{shown_snippet}")
 
 
 def _print_groups(
@@ -925,21 +1126,61 @@ def _print_groups(
     more_cmd: str,
     show_counts: bool = False,
 ) -> None:
+    nested = [(heading, _nest_entries(items), kind) for heading, items, kind in groups]
+    _print_entries(screen, nested, limit=limit, total=total, more_cmd=more_cmd, show_counts=show_counts)
+
+
+def _print_entries(
+    screen: Screen,
+    groups: list[tuple[str, list[list[dict[str, Any]]], str | None]],
+    *,
+    limit: int,
+    total: int,
+    more_cmd: str,
+    show_counts: bool = False,
+) -> None:
     room = max(20, screen.width - 20)
     shown = 0
-    for heading, items, kind in groups:
-        if shown >= limit:
+    stopped = False
+    for heading, entries, kind in groups:
+        if stopped or shown >= limit:
             break
-        batch = items[: limit - shown]
-        if not batch:
+        if not entries:
             continue
-        label = f"{screen.bold(heading)}  {screen.dim(str(len(items)))}" if show_counts else screen.bold(heading)
-        screen.tell(label)
-        for session in batch:
-            _print_session_row(screen, session, room, kind=_row_kind(session, kind))
-            shown += 1
-    if total > limit:
-        screen.tell(screen.dim(f"{total - limit:,} more: {more_cmd}"))
+        member_count = sum(len(members) for members in entries)
+        label = f"{screen.bold(heading)}  {screen.dim(str(member_count))}" if show_counts else screen.bold(heading)
+        heading_printed = False
+        for members in entries:
+            if shown >= limit:
+                stopped = True
+                break
+            if _is_nested_group(members):
+                # Keep a group together so its header count and child rows always agree.
+                if shown > 0 and shown + len(members) > limit:
+                    stopped = True
+                    break
+                if not heading_printed:
+                    screen.tell(label)
+                    heading_printed = True
+                prefix = _print_group_header(screen, members, room)
+                for session in members:
+                    _print_session_row(
+                        screen,
+                        session,
+                        max(16, room - 2),
+                        kind=_row_kind(session, kind),
+                        indent="  ",
+                        strip_prefix=prefix,
+                    )
+                    shown += 1
+            else:
+                if not heading_printed:
+                    screen.tell(label)
+                    heading_printed = True
+                _print_session_row(screen, members[0], room, kind=_row_kind(members[0], kind))
+                shown += 1
+    if total > shown:
+        screen.tell(screen.dim(f"{total - shown:,} more: {more_cmd}"))
 
 
 async def _archived_sessions(desk: Desk, *, fetch_all: bool) -> tuple[list[dict[str, Any]], int]:
@@ -1131,10 +1372,10 @@ async def ls(desk: Desk) -> int:
         else:
             screen.tell('No sessions yet. Start one with: hyg "what should be done"')
         return DONE
-    raw_groups = _project_groups(active) if args.project else _state_groups(active)
+    raw_groups = _project_entries(active) if args.project else _state_entries(active)
     groups = [(heading, items, "active") for heading, items in raw_groups]
     limit = len(active) if args.all else _LIST_LIMIT
-    _print_groups(screen, groups, limit=limit, total=len(active), more_cmd=more_cmd, show_counts=args.project)
+    _print_entries(screen, groups, limit=limit, total=len(active), more_cmd=more_cmd, show_counts=args.project)
     if later:
         screen.tell(screen.dim(hyg_words.later_hint(len(later))))
     if hidden_archived:
