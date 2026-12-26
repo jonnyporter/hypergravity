@@ -6024,6 +6024,9 @@ enum Copy {
         static let pinHint = "Hold Option and click an element to point at it."
         // words: draft
         static func afterReading(_ host: String) -> String { "After reading \(host)" }
+
+        // words: draft
+        static let removePin = "Remove pointed item"
     }
 
     enum Proof {
@@ -6047,6 +6050,20 @@ enum Copy {
         static let macOnly = "Captured while signed in. View it on your Mac."
         // words: draft
         static let sliderLabel = "Compare before and after"
+        // words: draft
+        static let empty = "No proof captured yet."
+        // words: draft
+        static let emptyNote = "Save a before picture, then capture after your changes to compare them here."
+        // words: draft
+        static let loading = "Loading proof"
+        // words: draft
+        static let loadFailed = "Couldn’t load this proof."
+        // words: draft
+        static let recording = "Recording"
+        // words: draft
+        static func sliderValue(before: Int, after: Int) -> String {
+            "\(before)% \(Self.before), \(after)% \(Self.after)"
+        }
     }
 }
 

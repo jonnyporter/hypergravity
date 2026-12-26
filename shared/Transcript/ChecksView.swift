@@ -55,6 +55,7 @@ struct ChecksView: View {
     var elsewhere: Set<Work.Action> = []
     /// The step that is being carried out.
     var running: Work.Action?
+    var loadProofMedia: ProofMediaLoader? = nil
     let onStep: (Work.Step) -> Void
 
     @Environment(\.isMacInReach) private var isMacInReach
@@ -64,6 +65,12 @@ struct ChecksView: View {
 
     var body: some View {
         let words = ChecksWords(checks.list, work: work?.checks, project: project)
+        let proofDisplay = ProofDisplayState(
+            proof: checks.list?.proof,
+            status: work?.proof,
+            checksHasProof: work?.checks?.hasProof ?? false,
+            checksProofStale: work?.checks?.proofStale ?? false
+        )
         let isFirstChoice = words.stage == .choose
         let isChoosing = checks.ticked != nil || isFirstChoice
         WorkPage(scrolls: isChoosing || words.stage != .running) {
@@ -74,6 +81,9 @@ struct ChecksView: View {
                         note: isFirstChoice ? words.note : Copy.Checks.chooseAgainNote(project)
                     )
                     choices
+                    if isFirstChoice {
+                        proofSection(proofDisplay)
+                    }
                 } else {
                     if words.isBlocked {
                         blockedHead(title: words.title, note: words.note)
@@ -82,10 +92,11 @@ struct ChecksView: View {
                     }
                     if words.stage == .nothing {
                         ownCommand(isAlone: true).padding(.top, 20)
+                        proofSection(proofDisplay)
                     } else if words.stage.isUnderWay {
                         underWay(words.stage)
                     } else {
-                        results(words)
+                        results(words, proofDisplay: proofDisplay)
                     }
                 }
             }
@@ -98,6 +109,7 @@ struct ChecksView: View {
         .task { await checks.look() }
         // Each time they start, end or are out of date.
         .onChange(of: work?.checks) { _, _ in Task { await checks.look() } }
+        .onChange(of: work?.proof) { _, _ in Task { await checks.look() } }
         .onDisappear { checks.stopChoosing() }
     }
 
@@ -126,7 +138,7 @@ struct ChecksView: View {
     }
 
     @ViewBuilder
-    private func results(_ words: ChecksWords) -> some View {
+    private func results(_ words: ChecksWords, proofDisplay: ProofDisplayState) -> some View {
         if words.stage != .old, let findings = checks.list?.guardFindings, !findings.isEmpty {
             guardSection(findings, isBlocked: words.isBlocked)
         }
@@ -149,6 +161,21 @@ struct ChecksView: View {
                 more(list)
             }
             .padding(.horizontal, Sized.side)
+            .padding(.top, 20)
+        }
+        proofSection(proofDisplay)
+    }
+
+    @ViewBuilder
+    private func proofSection(_ display: ProofDisplayState) -> some View {
+        if !display.isEmpty {
+            ProofView(
+                proof: checks.list?.proof,
+                status: work?.proof,
+                checksHasProof: work?.checks?.hasProof ?? false,
+                checksProofStale: work?.checks?.proofStale ?? false,
+                loadMedia: loadProofMedia
+            )
             .padding(.top, 20)
         }
     }

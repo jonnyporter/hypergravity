@@ -208,6 +208,10 @@ struct SentMessage: View {
             }
         } else {
             VStack(alignment: .trailing, spacing: 6) {
+                if !message.pins.isEmpty {
+                    PinLines(pins: message.pins, alignment: .trailing)
+                        .padding(.leading, 20)
+                }
                 if !byHand.isEmpty {
                     ByHandLine(paths: byHand, alignment: .trailing)
                         .padding(.leading, 20)
