@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from . import words
 from .hyg.words import folder_of, given, lines_changed, plain, short_command, short_path, web_place
-from .models import ApprovalRequest, LastRun, PlanStep, SessionSummary, ToolCallItem
+from .models import ApprovalRequest, GuardKind, LastRun, PlanStep, SessionSummary, ToolCallItem
 
 LONGEST = 60
 
@@ -62,14 +62,27 @@ def moment(stamp: str | None) -> datetime | None:
         return None
 
 
-def clock(stamp: str | None, now: datetime | None = None) -> str | None:
+def clock(stamp: str | None, now: datetime | None = None, *, past: bool = False) -> str | None:
     """The time, with the day when that is not today."""
     at = moment(stamp)
     if at is None:
         return None
-    days = (at.date() - (now or datetime.now().astimezone()).date()).days
-    day = f"{at:%A}" if days < 7 else f"{at:%b} {at.day}"
-    return words.at_a_time(f"{at:%I:%M %p}".removeprefix("0"), None if days <= 0 else words.TOMORROW if days == 1 else day)
+    today = (now or datetime.now().astimezone()).date()
+    if past:
+        days = (today - at.date()).days
+        if days <= 0:
+            day = None
+        elif days == 1:
+            day = words.YESTERDAY
+        elif days < 7:
+            day = f"{at:%A}"
+        else:
+            day = f"{at:%b} {at.day}"
+    else:
+        days = (at.date() - today).days
+        day = f"{at:%A}" if days < 7 else f"{at:%b} {at.day}"
+        day = None if days <= 0 else words.TOMORROW if days == 1 else day
+    return words.at_a_time(f"{at:%I:%M %p}".removeprefix("0"), day)
 
 
 # What it does
@@ -177,6 +190,22 @@ class Limit(BaseModel):
     goes_on: bool = False
     # It did that once already, and the limit was still used up.
     is_again: bool = False
+
+
+class Guard(BaseModel):
+    """A stop triggered outside the model, kept on the session's work record."""
+
+    kind: GuardKind
+    count: int = 0
+    at: str
+    file: str | None = None
+    saved: bool = True
+    # False when detected after the fact (for example Auto mode or shell redirection).
+    before: bool = True
+    # Extra facts for rendering the line on stall and disk_low stops.
+    seconds: int | None = None
+    free_gb: float | None = None
+    drop_gb: float | None = None
 
 
 _IS_LIMIT = re.compile(

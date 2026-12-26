@@ -352,6 +352,15 @@ SPECIAL: dict[str, dict[str, list[Any]]] = {
     "still_runs_there": {"port": [5173, None]},
     "ended_but_port_is_used": {"other": ["node"]},
     "fix_clash_message": {"files": [[words.disputed_file("router.ts", "marks", "main")]], "commits": [["Limit the rate"], []]},
+    "guard_same_error": {"at": [*GIVEN["at"], ""], "times": [2, 4, 20]},
+    "guard_same_error_saved": {"at": [words.at_a_time("12:45 PM", None), ""], "times": [2, 4, 20]},
+    "guard_no_progress": {"at": [*GIVEN["at"], ""], "turns": [3, 7, 30]},
+    "guard_stall": {"at": [*GIVEN["at"], ""], "seconds": [60, 180, 1799, 1800]},
+    "guard_file_emptied": {"file": ["importer.py", "src/router.ts", ""], "before": [True, False]},
+    "guard_disk_low": {"at": [*GIVEN["at"], words.at_a_time("12:45 PM", words.YESTERDAY), ""], "free_gb": [0.5, 1.8, 2.0, 12.4, 50.0]},
+    "guard_disk_dropped": {"at": [*GIVEN["at"], words.at_a_time("12:45 PM", words.YESTERDAY), ""], "drop_gb": [1.0, 5.0, 12.4, 100.0]},
+    "guard_blocked_write_lines": {"file": ["importer.py", "src/router.ts", ""], "old_lines": [200, 5000], "new_lines": [0, 3]},
+    "guard_blocked_write_bytes": {"file": ["importer.py", "src/router.ts", ""], "old_bytes": [8192, 1_048_576], "new_bytes": [0, 10]},
 }
 
 

@@ -25,7 +25,7 @@ import re
 from pathlib import Path
 
 from .files.hiding import without_secrets
-from .hyg.words import count, number_of_gigabytes
+from .hyg.words import count, number_of_gigabytes, span
 
 # ECMA-48 CSI (including colon-separated SGR), OSC, DCS/SOS/PM/APC, and charset/two-byte escapes.
 _ANSI_CODES = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]")
@@ -442,6 +442,71 @@ def goes_on_at(at: str) -> Line:
     return f"Resuming {at}"
 
 
+# --------------------------------------------------------------- stop guards
+
+# Shown when a guard stops a run on a folder that has no undo snapshot.
+GUARD_NO_SNAPSHOT: Sentence = "No undo snapshot for this folder. Check changed files before continuing."  # words: draft
+
+
+# Stopped after repeating the same error. `at` comes from `at_a_time`, or is empty.
+def guard_same_error(at: str, times: int) -> Line:
+    when = f" {at}" if at else ""
+    return f"Stopped{when}, same error {count(times, 'time')}"  # words: draft
+
+
+# Same as above when files can be undone. Shown only when it fits within 60 characters.
+def guard_same_error_saved(at: str, times: int) -> Line:
+    return f"{guard_same_error(at, times)}, files are saved"  # words: draft
+
+
+# Stopped after turns with no progress. `at` comes from `at_a_time`, or is empty.
+def guard_no_progress(at: str, turns: int) -> Line:
+    when = f" {at}" if at else ""
+    return f"Stopped{when}, {count(turns, 'turn')} with no progress"  # words: draft
+
+
+# Stopped after no output for `seconds`. `at` comes from `at_a_time`, or is empty.
+def guard_stall(at: str, seconds: int) -> Line:
+    when = f" {at}" if at else ""
+    return f"Stopped{when}, no output for {span(seconds)}"  # words: draft
+
+
+# Stopped before or after emptying a large file.
+def guard_file_emptied(file: str, before: bool) -> Line:
+    name = Path(file).name or file or "a file"
+    return f"Stopped {'before' if before else 'after'} emptying {name}"  # words: draft
+
+
+# Stopped because disk space fell below the guard floor or dropped too fast.
+def guard_disk_low(at: str, free_gb: float) -> Line:
+    when = f" {at}" if at else ""
+    return f"Stopped{when}, only {number_of_gigabytes(free_gb)} GB disk space left"  # words: draft
+
+
+# Stopped because free disk space dropped sharply during the run.
+def guard_disk_dropped(at: str, drop_gb: float) -> Line:
+    when = f" {at}" if at else ""
+    return f"Stopped{when}, disk space dropped {number_of_gigabytes(drop_gb)} GB"  # words: draft
+
+
+# Refusal message returned to a local model when a write would empty a large file.
+def guard_blocked_write_lines(file: str, old_lines: int, new_lines: int) -> Sentence:
+    name = Path(file).name or file or "a file"
+    return (  # words: draft
+        f"Stopped before emptying {name} ({count(old_lines, 'line')} to {new_lines:,}). "
+        "File is unchanged. Edit only the lines you mean to change."
+    )
+
+
+# Same refusal when triggered by byte size (for example a single-line minified file).
+def guard_blocked_write_bytes(file: str, old_bytes: int, new_bytes: int) -> Sentence:
+    name = Path(file).name or file or "a file"
+    return (  # words: draft
+        f"Stopped before emptying {name} ({count(old_bytes, 'byte')} to {new_bytes:,}). "
+        "File is unchanged. Edit only the part you mean to change."
+    )
+
+
 # It went on by itself at that time, and the limit was still used up. It waits once more.
 def still_used_up(at: str) -> Line:
     return f"Still at limit, resuming {at}"
@@ -455,6 +520,9 @@ def at_a_time(time: str, day: str | None) -> Part:
 
 # Goes into `at_a_time` for the day after today.
 TOMORROW: Part = "tomorrow"
+
+# Goes into `at_a_time` for the day before today.
+YESTERDAY: Part = "yesterday"  # words: draft
 
 
 # ------------------------------------------------ what it does at this moment

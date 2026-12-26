@@ -26,6 +26,7 @@ from .models import (
     WorkChanges,
     WorkChecks,
     WorkClash,
+    WorkGuard,
     WorkLanding,
     WorkLimit,
     WorkMain,
@@ -34,7 +35,7 @@ from .models import (
     WorkStep,
 )
 from .projects import ChosenCheck
-from .work_details import LONGEST, Limit, clock, doing, failure, folder_name, line_of, moment, step_of_plan
+from .work_details import LONGEST, Guard, Limit, clock, doing, failure, folder_name, line_of, moment, step_of_plan
 
 # What is kept about a session's work
 
@@ -149,6 +150,7 @@ class WorkRecord(BaseModel):
     seen: bool = True
     facts: Facts | None = None
     limit: Limit | None = None
+    guard: Guard | None = None
     # Why it did not get into main the last time, in words.
     not_landed: str | None = None
     # Written before it joins the queue. Only a known outcome clears it.
@@ -227,7 +229,7 @@ class Now:
 
 
 _ORDER = (
-    "approval", "question", "secret", "limit", "lost", "not_landed", "clash", "checks_failed", "failed", "stopped",
+    "approval", "question", "secret", "limit", "guard", "lost", "not_landed", "clash", "checks_failed", "failed", "stopped",
 )  # fmt: skip
 _READY, _WORKING, _DONE = len(_ORDER), len(_ORDER) + 1, len(_ORDER) + 2
 _FAR = 10**13
@@ -282,6 +284,9 @@ def work_of(
     if clean_line != raw_line and work.asks is not None and work.asks.fits_banner:
         work.asks = work.asks.model_copy(update={"fits_banner": False})
     work.line = line_of(clean_line)
+    if work.guard is not None:
+        clean_file = scrub(work.guard.file) if scrub is not None and work.guard.file is not None else work.guard.file
+        work.guard = work.guard.model_copy(update={"line": work.line, "file": clean_file})
     work.event_id = _event_id(session, known, work)
     if work.next is not None and work.also:
         work.also = [other for other in work.also if other.do != work.next.do][:2]
@@ -298,6 +303,11 @@ def _event_id(session: SessionSummary, record: WorkRecord, work: Work) -> str | 
     match work.why:
         case "limit" if record.limit is not None:
             raw = f"{record.limit.agent}:{record.limit.until or (run.ended_at if run else '')}"
+        case "guard" if record.guard is not None:
+            raw = (
+                f"{record.guard.kind}:{record.guard.at}:{record.guard.count}:{record.guard.file or ''}:"
+                f"{record.guard.before}:{record.guard.free_gb}:{record.guard.drop_gb}:{record.guard.seconds}"
+            )
         case "lost" if facts is not None:
             raw = f"{facts.target or ''}:{facts.landed.tip or facts.tip or ''}:{facts.landed.missing}"
         case "not_landed" if facts is not None:
@@ -366,6 +376,8 @@ def _case(
         return work
     if record.limit is not None:
         return _limit(record.limit, now, facts)
+    if record.guard is not None:
+        return _guard(record.guard, record, facts)
     if work := _clash_with_main(record, facts) or _failed_checks(record, now, facts):
         return work
     if session.last_run and outcome in ("error", "cut_off", "turn_limit", "interrupted", "empty"):
@@ -648,6 +660,38 @@ def _waiting_for_limit(limit: Limit, facts: dict[str, Any]) -> Work:
         state="working", why="waiting", line=line(clock(limit.until) or ""), next=_STOP,
         limit=WorkLimit(agent=limit.agent, name=limit.name, until=limit.until, goes_on=True), **facts,
     )  # fmt: skip
+
+
+def _guard(guard: Guard, record: WorkRecord, facts: dict[str, Any]) -> Work:
+    saved = bool(guard.saved and record.can_go_back)
+    at = clock(guard.at, past=True) or ""
+    match guard.kind:
+        case "same_error":
+            if saved and len(both := words.guard_same_error_saved(at, guard.count)) <= LONGEST:
+                line = both
+            else:
+                line = words.guard_same_error(at, guard.count)
+        case "no_progress":
+            line = words.guard_no_progress(at, guard.count)
+        case "stall":
+            line = words.guard_stall(at, guard.seconds if guard.seconds is not None else guard.count)
+        case "file_emptied":
+            line = words.guard_file_emptied(guard.file or "", guard.before)
+        case "disk_low":
+            if guard.drop_gb is not None:
+                line = words.guard_disk_dropped(at, guard.drop_gb)
+            else:
+                line = words.guard_disk_low(at, guard.free_gb if guard.free_gb is not None else 0.0)
+    state = WorkGuard(
+        kind=guard.kind,
+        count=guard.count,
+        at=guard.at,
+        file=guard.file,
+        saved=saved,
+        line=line_of(line),
+    )
+    also = [_GO_BACK] if saved else []
+    return Work(state="needs_you", why="guard", line=line, next=_GO_ON, also=also, guard=state, **facts)
 
 
 def _own_work(session: SessionSummary, record: WorkRecord, now: Now, given: dict[str, Any]) -> Work | None:

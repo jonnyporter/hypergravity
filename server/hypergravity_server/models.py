@@ -350,6 +350,20 @@ class WorkLimit(BaseModel):
     goes_on: bool = False
 
 
+GuardKind = Literal["same_error", "no_progress", "stall", "file_emptied", "disk_low"]
+
+
+class WorkGuard(BaseModel):
+    """A stop triggered outside the model."""
+
+    kind: GuardKind
+    count: int = 0
+    at: str
+    file: str | None = None
+    saved: bool = True
+    line: str
+
+
 class WorkRequest(BaseModel):
     """A pull request that belongs to the work."""
 
@@ -388,6 +402,7 @@ class Work(BaseModel):
     main: WorkMain | None = None
     request: WorkRequest | None = None
     limit: WorkLimit | None = None
+    guard: WorkGuard | None = None
     landing: WorkLanding | None = None
     # Files that the person has changed by hand since the last message. The next one takes them along.
     by_hand: list[str] = Field(default_factory=list)

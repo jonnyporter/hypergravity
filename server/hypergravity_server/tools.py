@@ -27,6 +27,7 @@ from .files import disk
 from .files import text as texts
 from .files.hiding import CannotPutBack, looks_like_env, looks_secret, names_only, put_back, seen
 from .files.spots import Refused, find
+from .guards import GuardSettings, reject_emptying_write
 from .lifecycle import CommandRegistry
 
 MAX_OUTPUT_CHARS = 16384
@@ -1439,7 +1440,12 @@ def _change_by_name(path: str, raw: bytes, change: Callable[[str], str]) -> tupl
 
 
 def preview_edit_file(
-    workspace_path: str | Path, path: str, old_text: str, new_text: str
+    workspace_path: str | Path,
+    path: str,
+    old_text: str,
+    new_text: str,
+    *,
+    guard_settings: GuardSettings | None = None,
 ) -> ToolPreview:
     root = Path(workspace_path).expanduser().resolve()
     if not old_text:
@@ -1460,6 +1466,7 @@ def preview_edit_file(
         original = raw_bytes.decode("utf-8")
         updated = edit(original)
         proposed_bytes = updated.encode("utf-8")
+    reject_emptying_write(rel, raw_bytes, proposed_bytes, settings=guard_settings)
     diff = _make_unified_diff(original, updated, f"a/{rel}", f"b/{rel}")
     summary = f"Edit file: {rel}"
     plan = FileMutationPlan(
@@ -1476,7 +1483,11 @@ def preview_edit_file(
 
 
 def preview_write_file(
-    workspace_path: str | Path, path: str, content: str
+    workspace_path: str | Path,
+    path: str,
+    content: str,
+    *,
+    guard_settings: GuardSettings | None = None,
 ) -> ToolPreview:
     root = Path(workspace_path).expanduser().resolve()
     target = resolve_workspace_path(root, path)
@@ -1496,6 +1507,7 @@ def preview_write_file(
             original, _, proposed_bytes = _change_by_name(holds, raw_bytes, lambda _: content)
         else:
             original = raw_bytes.decode("utf-8", errors="replace")
+        reject_emptying_write(rel, raw_bytes, proposed_bytes, settings=guard_settings)
         diff = _make_unified_diff(original, content, f"a/{rel}", f"b/{rel}")
         summary = f"Overwrite file: {rel}"
         expected_existed = True
@@ -1525,6 +1537,7 @@ def commit_file_mutation(
     plan: FileMutationPlan,
     *,
     is_cancelled: Callable[[], bool] | None = None,
+    guard_settings: GuardSettings | None = None,
 ) -> str:
     """Puts it in place when the file is still what it was, and in one piece. When somebody writes at the same moment,
     what they wrote stays."""
@@ -1551,6 +1564,7 @@ def commit_file_mutation(
                 raise changed
             if not there.can_write:
                 raise PermissionError(f"File '{plan.rel_path}' is read-only.")
+            reject_emptying_write(plan.rel_path, there.data, plan.proposed_bytes, settings=guard_settings)
             go_on()
             try:
                 disk.replace(spot, plan.proposed_bytes, there)
@@ -1570,17 +1584,32 @@ def commit_file_mutation(
 
 
 def edit_file(
-    workspace_path: str | Path, path: str, old_text: str, new_text: str
+    workspace_path: str | Path,
+    path: str,
+    old_text: str,
+    new_text: str,
+    *,
+    guard_settings: GuardSettings | None = None,
 ) -> str:
-    preview = preview_edit_file(workspace_path, path, old_text, new_text)
+    preview = preview_edit_file(
+        workspace_path, path, old_text, new_text, guard_settings=guard_settings
+    )
     assert preview.mutation_plan is not None
-    return commit_file_mutation(preview.mutation_plan)
+    return commit_file_mutation(preview.mutation_plan, guard_settings=guard_settings)
 
 
-def write_file(workspace_path: str | Path, path: str, content: str) -> str:
-    preview = preview_write_file(workspace_path, path, content)
+def write_file(
+    workspace_path: str | Path,
+    path: str,
+    content: str,
+    *,
+    guard_settings: GuardSettings | None = None,
+) -> str:
+    preview = preview_write_file(
+        workspace_path, path, content, guard_settings=guard_settings
+    )
     assert preview.mutation_plan is not None
-    return commit_file_mutation(preview.mutation_plan)
+    return commit_file_mutation(preview.mutation_plan, guard_settings=guard_settings)
 
 
 _sandbox_probe_cache: bool | None = None
@@ -2015,6 +2044,8 @@ def build_tool_preview(
     tool_name: str,
     arguments: dict[str, Any],
     sandbox_policy: str = "workspace",
+    *,
+    guard_settings: GuardSettings | None = None,
 ) -> ToolPreview:
     validated = validate_tool_arguments(tool_name, arguments)
     if tool_name == "edit_file":
@@ -2023,12 +2054,14 @@ def build_tool_preview(
             path=validated["path"],
             old_text=validated["old_text"],
             new_text=validated["new_text"],
+            guard_settings=guard_settings,
         )
     if tool_name == "write_file":
         return preview_write_file(
             workspace_path,
             path=validated["path"],
             content=validated["content"],
+            guard_settings=guard_settings,
         )
     if tool_name == "run_command":
         return preview_run_command(
@@ -2050,6 +2083,7 @@ async def execute_tool_detailed(
     is_cancelled: Callable[[], bool] | None = None,
     sandbox_policy: str = "workspace",
     is_alone: bool = False,
+    guard_settings: GuardSettings | None = None,
 ) -> ToolExecutionResult:
     validated = validate_tool_arguments(tool_name, arguments)
     if tool_name == "list_dir":
@@ -2083,7 +2117,10 @@ async def execute_tool_detailed(
     if tool_name in ("edit_file", "write_file"):
         if mutation_plan is not None:
             out = await asyncio.to_thread(
-                commit_file_mutation, mutation_plan, is_cancelled=is_cancelled
+                commit_file_mutation,
+                mutation_plan,
+                is_cancelled=is_cancelled,
+                guard_settings=guard_settings,
             )
             return ToolExecutionResult(output=out, is_error=False)
         if tool_name == "edit_file":
@@ -2093,6 +2130,7 @@ async def execute_tool_detailed(
                 validated["path"],
                 validated["old_text"],
                 validated["new_text"],
+                guard_settings=guard_settings,
             )
             return ToolExecutionResult(output=out, is_error=False)
         out = await asyncio.to_thread(
@@ -2100,6 +2138,7 @@ async def execute_tool_detailed(
             workspace_path,
             validated["path"],
             validated["content"],
+            guard_settings=guard_settings,
         )
         return ToolExecutionResult(output=out, is_error=False)
     if tool_name == "run_command":
