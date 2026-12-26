@@ -49,7 +49,10 @@ struct DecisionsView: View {
             } else {
                 ScrollView {
                     DecisionCards(model: model, close: window.closeDecisions)
-                        .onAppear { window.decisionModel = model }
+                        .onAppear {
+                            MacSpeechPlayback.shared.stop()
+                            window.decisionModel = model
+                        }
                         .onDisappear { if window.decisionModel === model { window.decisionModel = nil } }
                         .frame(maxWidth: 620)
                         .padding(24)

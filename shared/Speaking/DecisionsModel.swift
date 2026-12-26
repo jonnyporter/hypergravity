@@ -185,7 +185,7 @@ final class DecisionsModel {
         let stop = reading
         silence()
         if stop { return }
-        let text = [item.project, item.title, item.line, item.proof.text, item.mustReadReason ?? ""]
+        let text = [item.projectLabel, item.title, item.line, item.proof.text, item.mustReadReason ?? ""]
             + item.options + item.actions.map(\.title)
         speak(text.filter { !$0.isEmpty }.joined(separator: ". "), on: item)
     }

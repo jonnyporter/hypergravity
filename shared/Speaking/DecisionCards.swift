@@ -20,7 +20,7 @@ struct DecisionCards: View {
                 Text(model.queue.summaryLine).foregroundStyle(HG.muted)
                 Rule()
                 HStack {
-                    Text(item.project)
+                    Text(verbatim: item.projectLabel)
                     Spacer()
                     if let index = model.queue.indexLabel { Text(index) }
                 }.foregroundStyle(HG.muted)

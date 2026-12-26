@@ -137,6 +137,10 @@ struct DecisionItem: Codable, Equatable, Hashable, Identifiable, Sendable {
     let order: Int
     let place: String?
 
+    var projectLabel: String {
+        [project, place ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     var id: String {
         if let ruleID, let stepRunID {
             return "rule:\(ruleID):\(stepRunID)"
@@ -756,7 +760,8 @@ struct DecisionQueue: Equatable, Sendable {
                     mustReadReason: Copy.Decisions.mustReadSecret,
                     proof: .init(kind: "secret", text: work?.line ?? ""),
                     actions: [.init(name: "review", title: Copy.Decisions.review, irreversible: false, isQuiet: false)],
-                    order: order
+                    order: order,
+                    place: session.placeName
                 ))
             case "lost":
                 let branch = work?.main?.branch ?? "main"
@@ -771,7 +776,8 @@ struct DecisionQueue: Equatable, Sendable {
                     mustReadReason: Copy.Decisions.mustReadLost(branch: branch),
                     proof: .init(kind: "lost", text: work?.line ?? ""),
                     actions: [.init(name: "review", title: Copy.Decisions.review, irreversible: false, isQuiet: false)],
-                    order: order
+                    order: order,
+                    place: session.placeName
                 ))
             default:
                 let proofKind = work?.checks?.state == .failed ? "checks" : why
@@ -796,7 +802,8 @@ struct DecisionQueue: Equatable, Sendable {
                     mustReadReason: canDecide ? nil : Copy.Decisions.mustReadAtStake,
                     proof: .init(kind: proofKind, text: proofText),
                     actions: actions,
-                    order: order
+                    order: order,
+                    place: session.placeName
                 ))
             }
         }
@@ -1165,7 +1172,8 @@ struct DecisionQueue: Equatable, Sendable {
                 mustReadReason: Copy.Decisions.mustReadAtStake,
                 proof: .init(kind: "approval", text: work?.line ?? ""),
                 actions: [.init(name: "review", title: Copy.Decisions.review, irreversible: true, isQuiet: false)],
-                order: order
+                order: order,
+                place: session.placeName
             )
         }
 
@@ -1221,7 +1229,8 @@ struct DecisionQueue: Equatable, Sendable {
             mustReadReason: isSafe ? nil : (hasDiff ? Copy.Decisions.mustReadChanges : (asks.atStake ? Copy.Decisions.mustReadAtStake : Copy.Decisions.mustReadFull)),
             proof: proof,
             actions: actions,
-            order: order
+            order: order,
+            place: session.placeName
         )
     }
 
@@ -1243,7 +1252,8 @@ struct DecisionQueue: Equatable, Sendable {
                 mustReadReason: Copy.Decisions.mustReadAtStake,
                 proof: .init(kind: "question", text: work?.line ?? ""),
                 actions: [.init(name: "review", title: Copy.Decisions.review)],
-                order: order
+                order: order,
+                place: session.placeName
             )
         }
         let matchedAsks = work?.asks?.id == question.id ? work?.asks : nil
@@ -1260,7 +1270,8 @@ struct DecisionQueue: Equatable, Sendable {
             canDecide: true,
             proof: .init(kind: "question", text: question.question),
             actions: [],
-            order: order
+            order: order,
+            place: session.placeName
         )
     }
 }

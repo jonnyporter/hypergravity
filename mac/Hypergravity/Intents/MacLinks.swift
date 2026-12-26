@@ -3,6 +3,8 @@ import AppKit
 extension WindowModel {
     func fill(_ prompt: PreparedPrompt) {
         cancelQueuedStart()
+        startVoice.cancelAll()
+        startVoice.removeClip()
         ask = nil
         let folder = prompt.folder ?? (prompt.warning == nil ? new.folder : nil)
         new = NewSession(text: prompt.text, folder: folder)
@@ -28,8 +30,8 @@ extension Desk {
             if project != nil && !app.hasSessions { _ = await waitForHelper() }
             guard !Task.isCancelled else { return }
             let window = openMain()
-            guard !window.isStarting else { return linkProblem(GlanceCopy.linkInvalid) }
-            if !window.new.text.isEmpty || !window.new.pictures.isEmpty || window.queuedStart != nil {
+            guard !window.isStarting, !window.startVoice.isBusy else { return linkProblem(GlanceCopy.linkInvalid) }
+            if !window.new.text.isEmpty || !window.new.pictures.isEmpty || window.queuedStart != nil || window.startVoice.state.attachedClip != nil {
                 guard confirm(GlanceCopy.linkReplaceDraftTitle, GlanceCopy.linkReplaceDraft, GlanceCopy.linkKeepDraft) else { return }
             }
             let prepared = PreparedPrompt(project: project, prompt: prompt, from: from, paths: linkPaths)

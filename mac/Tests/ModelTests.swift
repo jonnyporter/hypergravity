@@ -783,6 +783,22 @@ final class ModelTests: XCTestCase {
 
     // MARK: - Keys and choices
 
+    #if HG_TESTING
+    func testDictateNeverStartsWithAnAttachedClipOrWhileTheQueueLoads() throws {
+        let desk = Desk(app: try makeApp())
+        let window = WindowModel()
+        desk.setCurrentForTesting(window)
+        XCTAssertTrue(desk.can(.dictate))
+        XCTAssertFalse(desk.can(.readAloud))
+        window.startVoice.state.attachedClip = AudioPayload(id: "clip", rawData: Data([1]), durationSeconds: 1)
+        XCTAssertFalse(desk.can(.dictate))
+        window.startVoice.removeClip()
+        window.showDecisions()
+        XCTAssertFalse(desk.can(.dictate))
+        XCTAssertFalse(desk.can(.readAloud))
+    }
+    #endif
+
     func testDecisionShortcuts() {
         XCTAssertEqual(AppCommand.decisions.keys, "⌥⌘J")
         XCTAssertEqual(AppCommand.dictate.keys, "⌥⌘M")

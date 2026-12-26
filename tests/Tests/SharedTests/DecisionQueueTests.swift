@@ -625,7 +625,7 @@ struct DecisionQueueTests {
             "asks": ["kind": "question", "id": "q-1"],
         ])
         let sessions = [
-            try Made.session("s-safe", work: safeWork),
+            try Made.session("s-safe", work: safeWork, with: ["place_name": "Office"]),
             try Made.session("s-edit", work: editWork),
             try Made.session("s-secret", work: secretWork),
             try Made.session("s-lost", work: lostWork),
@@ -643,6 +643,9 @@ struct DecisionQueueTests {
         )
         let queue = DecisionQueue.fallback(sessions: sessions, pending: pending, ruleSteps: [ruleStep(order: 0)])
         #expect(queue.items.count == 6)
+        #expect(queue.items[1].place == "Office")
+        #expect(queue.items[1].projectLabel.hasSuffix("Office"))
+        #expect(queue.items[2].projectLabel == queue.items[2].project)
         #expect(queue.items[0].isRuleStep)
         #expect(!queue.items[0].canDecide)
         #expect(queue.items[1].canDecide)

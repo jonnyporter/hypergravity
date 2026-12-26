@@ -19,7 +19,7 @@ extension Desk {
         // While something is looked for, Return belongs to what was found.
         if current?.finding != nil || current?.isSearching == true {
             switch command {
-            case .send, .steerNow, .stop, .approve, .reject: return false
+            case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud: return false
             default: break
             }
         }
@@ -29,7 +29,18 @@ extension Desk {
         case .newSession, .openFolder, .search, .listOrder, .thisMac, .pair, .keyboard: return true
         case .project: return app.supportsProjects && targetProjectPath != nil
         case .decisions: return app.client != nil
-        case .dictate, .readAloud: return current?.decisionModel?.ready == true && current?.decisionModel?.busy == false
+        case .dictate, .readAloud:
+            guard let current else { return false }
+            if let queue = current.decisionModel { return queue.ready && !queue.busy }
+            if current.place == .start {
+                return command == .dictate && !current.isStarting && current.queuedStart == nil
+                    && !current.isImporting && current.startVoice.state.attachedClip == nil
+            }
+            guard let session, let conversation else { return false }
+            if command == .readAloud {
+                return VoiceControlsModel.lastAssistantAnswer(in: conversation.socket.messages) != nil
+            }
+            return !session.isImportedPhone && !conversation.sendingDraft && conversation.voice.state.attachedClip == nil
         case .nextWaiting: return !app.groups.waiting.isEmpty
         case .previousSession, .nextSession:
             guard let first = app.groups.all.first else { return false }
@@ -84,8 +95,15 @@ extension Desk {
         case .ownWindow: if let session { openAlone(session.id) }
         case .search: (current ?? openMain()).isSearching.toggle()
         case .decisions: openMain().showDecisions()
-        case .dictate: current?.decisionModel?.voice()
-        case .readAloud: current?.decisionModel?.read()
+        case .dictate:
+            if let queue = current?.decisionModel { queue.voice() } else { dictate() }
+        case .readAloud:
+            if let queue = current?.decisionModel {
+                queue.read()
+            } else if let session, let conversation,
+                      let text = VoiceControlsModel.lastAssistantAnswer(in: conversation.socket.messages) {
+                _ = MacSpeechPlayback.shared.toggleAnswer(text, sessionID: session.id)
+            }
         case .nextWaiting: if let next = app.groups.nextWaiting(after: current?.sessionID) { show(next.id) }
         case .previousSession: if let target = adjacentSession(offset: -1) { show(target.id) }
         case .nextSession: if let target = adjacentSession(offset: 1) { show(target.id) }
@@ -121,6 +139,33 @@ extension Desk {
         case .approve: answer(.approve)
         case .reject: answer(.reject)
         }
+    }
+
+    private func dictate() {
+        guard let window = current else { return }
+        let voice: VoiceControlsModel
+        let source: DictationSource
+        let read: () -> String
+        let write: (String) -> Void
+        if window.place == .start {
+            let path = window.new.folder ?? app.suggestedFolder
+            voice = window.startVoice
+            source = .project(path: path, workspaceName: path.map(PathWords.name))
+            read = { [weak window] in window?.new.text ?? "" }
+            write = { [weak window] in window?.new.text = $0 }
+        } else if let session, let conversation {
+            voice = conversation.voice
+            source = .session(
+                sessionID: session.id, changedPaths: conversation.changes?.files.map(\.path) ?? [],
+                branch: conversation.changes?.branch ?? session.branch, workspaceName: session.workspaceName
+            )
+            read = { [weak conversation] in conversation?.draft ?? "" }
+            write = { [weak conversation] in conversation?.draft = $0 }
+        } else { return }
+        if voice.isBusy { voice.stopActiveCapture(); return }
+        guard voice.setMode(.dictate, acceptsAudio: false, isImportedPhoneSession: false) else { return }
+        voice.toggleMic(source: source, currentDraft: read, onDraftChange: write,
+                        acceptsAudio: false, isImportedPhoneSession: false)
     }
 
     private func find(_ what: WindowModel.Finding) {

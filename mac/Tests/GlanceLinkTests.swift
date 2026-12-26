@@ -7,11 +7,13 @@ final class GlanceLinkTests: XCTestCase {
         window.new.approvesAll = true
         window.new.mode = .auto
         window.new.pictures = ["old"]
+        window.startVoice.state.attachedClip = AudioPayload(id: "old", rawData: Data([1]), durationSeconds: 1)
         window.fill(PreparedPrompt(project: "notes", prompt: "read this", from: "Mail", paths: ["/work/notes"]))
         XCTAssertEqual(window.place, .start)
         XCTAssertEqual(window.new.folder, "/work/notes")
         XCTAssertEqual(window.new.text, "read this")
         XCTAssertTrue(window.new.pictures.isEmpty)
+        XCTAssertNil(window.startVoice.state.attachedClip)
         XCTAssertEqual(window.new.sandbox, .workspace)
         XCTAssertEqual(window.new.mode, .agent)
         XCTAssertFalse(window.new.approvesAll)
