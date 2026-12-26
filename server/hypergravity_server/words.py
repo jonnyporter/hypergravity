@@ -1539,3 +1539,30 @@ def push_ready(phones: int) -> Sentence:
 # Shown by `hyg status` when paired iPhones exist but push alerts cannot send yet.
 # words: draft
 PUSH_WAITING: Sentence = "Push alerts waiting on the relay."
+
+
+# ------------------------------------------------------------- project page
+
+# Someone tried to start Git in a folder that already has it.
+# words: draft
+ALREADY_HAS_GIT: Sentence = "This folder already uses Git."
+
+# Someone tried to start Git in the home folder or above it.
+# words: draft
+CANNOT_INIT_HERE: Sentence = "Can’t start Git in this folder."
+
+# Someone tried to restore a checkpoint while an agent is working in that folder.
+# words: draft
+PROJECT_BUSY: Sentence = "An agent is working in this folder. Stop it first."
+
+# Someone tried to restore a checkpoint while a merge is queued or running in that folder.
+# words: draft
+MERGE_IN_PROGRESS: Sentence = "A merge is already in progress in this folder. Wait for it to finish."
+
+# Someone tried to start an agent run or merge while a checkpoint restore is running in that folder.
+# words: draft
+RESTORE_IN_PROGRESS: Sentence = "Restoring a checkpoint in this folder. Wait for it to finish."
+
+# A checkpoint ID was not found in the project.
+# words: draft
+NO_SUCH_CHECKPOINT: Sentence = "Checkpoint not found."

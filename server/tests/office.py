@@ -159,6 +159,6 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         enable_mdns=False,
         enable_wormhole=False,
     )
-    with TestClient(app) as client:
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
         client.headers["Authorization"] = "Bearer key-of-some-length"
         yield client

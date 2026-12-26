@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from . import words
 from .db import utc_now
 from .engine import Engine, EngineProblem
-from .git_run import ask
+from .git_run import GitProblem, ask, do
 from .git_work import project_of, takes_pull_requests
 from .models import NEW_SESSION_TITLE
 from .projects import Projects
@@ -36,6 +36,10 @@ _WAIT = 2.5
 _PAUSE_TIMES = 2.0
 _PAUSE, _LONG_PAUSE_TIMES = 30.0, 6.0
 _LOOK_LIMIT = 60
+
+
+class ProjectForbidden(RuntimeError):
+    """A project action refused for this folder."""
 
 
 class ProjectRow(BaseModel):
@@ -82,6 +86,8 @@ class Piece(BaseModel):
     folder: str | None = None
     # Another piece changes the same lines.
     clash: PieceClash | None = None
+    # Files that clash with the target branch, from the session's last check.
+    main_clash: list[str] = Field(default_factory=list)
     commits: int = 0
     open_files: int = 0
     lost_lines: int = 0
@@ -182,6 +188,7 @@ class ProjectPicture(BaseModel):
     # Not everything could be compared in time.
     is_complete: bool = True
     programs: list[Program] = Field(default_factory=list)
+    web_pages: list[str] = Field(default_factory=list)
     checks: list[ListedCheck] = Field(default_factory=list)
     checks_by_itself: bool = True
     lands_by: Literal["merge", "pull_request"] = "merge"
@@ -236,12 +243,12 @@ class WorkProjects:
         )
         if tip and self._engine.is_there:
             await self._look_if_needed(root, seen, wait)
-        programs, checks, takes_requests = await asyncio.gather(
-            self.running([root]), self._checks(root), takes_pull_requests(root)
+        programs, checks, takes_requests, web_pages = await asyncio.gather(
+            self.running([root]), self._checks(root), takes_pull_requests(root), asyncio.to_thread(_web_pages, root)
         )
         picture = ProjectPicture(
             path=root, name=Path(root).name, has_git=has_git is not None, headline=words.NO_GIT_HERE, programs=programs,
-            checks=checks, checks_by_itself=chosen.checks_by_itself, lands_by=chosen.lands_by,
+            web_pages=web_pages, checks=checks, checks_by_itself=chosen.checks_by_itself, lands_by=chosen.lands_by,
             takes_requests=takes_requests, always_allowed=chosen.always_allowed,
         )  # fmt: skip
         if has_git is None:
@@ -274,6 +281,23 @@ class WorkProjects:
         record = next((record for record in self._keeper.records_in(root).values() if record.is_copy and record.root == folder), None)
         given = {"target": record.target, "from": record.start} if record else {"target": self._target_of(root)}
         return PieceInFull(**await self._engine.ask("piece", path=root, piece=id, limit=90, **given))
+
+    async def init(self, path: str) -> ProjectPicture:
+        """Starts an empty Git repository in `path` without creating a commit."""
+        resolved = Path(path).resolve()
+        if Path.home().resolve().is_relative_to(resolved):
+            raise ProjectForbidden(words.CANNOT_INIT_HERE)
+        if await ask(str(resolved), "rev-parse", "--git-dir") is not None:
+            raise GitProblem(words.ALREADY_HAS_GIT)
+        default_branch = await ask(str(resolved), "config", "--get", "init.defaultBranch")
+        await do(str(resolved), *(["init", "-q"] if default_branch else ["init", "-q", "-b", "main"]))
+        root = str(resolved)
+        prefix = root.rstrip("/") + "/"
+        for key in [key for key in self._seen if key == root or key.startswith(prefix)]:
+            if key == root or not os.path.isdir(key) or await project_of(key) == root:
+                self._seen.pop(key, None)
+        await self._keeper.refresh_project(root)
+        return await self.picture(root, wait=0)
 
     async def change(self, path: str, wanted: ProjectChange) -> ProjectPicture:
         root = await project_of(path)
@@ -383,18 +407,38 @@ class WorkProjects:
 
     def _pieces(self, root: str, answer: dict[str, Any]) -> list[Piece]:
         sessions = self._sessions_of(root)
+        records = self._keeper.records_in(root)
         titles: dict[str, str] = {}
         pieces = []
         for entry in answer["pieces"]:
             session = sessions.get(entry.get("folder") or "") or sessions.get(entry.get("branch") or "")
+            record = records.get(session) if session else None
+            main_clash = (
+                list(record.facts.clash)
+                if record is not None
+                and record.facts is not None
+                and record.facts.clash
+                and entry["kind"] not in ("stash", "saved", "dropped")
+                and entry["stage"] in ("committed", "working")
+                and record.facts.target == answer["target"]
+                else []
+            )
             title = self._keeper.live(session).title if session else ""
             if not title or title == NEW_SESSION_TITLE:
                 title = entry.get("title") or _title(entry, answer["target"])
             titles[entry["id"]] = title
             is_over = entry["stage"] == "landed" and entry["id"].startswith(("worktree:", "branch:")) and entry.get("folder") != root
             lies_around = is_over or entry["kind"] in ("stash", "saved", "dropped")
-            known = {key: value for key, value in entry.items() if key in Piece.model_fields and key not in ("title", "clash")}
-            pieces.append(Piece(**known, title=title, note=_note(entry, answer["target"]), lies_around=lies_around, session=session))
+            known = {
+                key: value for key, value in entry.items()
+                if key in Piece.model_fields and key not in ("title", "clash", "main_clash")
+            }
+            pieces.append(
+                Piece(
+                    **known, title=title, note=_note(entry, answer["target"]),
+                    lies_around=lies_around, session=session, main_clash=main_clash,
+                )
+            )
         for piece, entry in zip(pieces, answer["pieces"], strict=True):
             if (clash := entry.get("clash")) and clash["piece"] in titles:
                 piece.clash = PieceClash(piece=clash["piece"], title=titles[clash["piece"]], files=clash["files"])
@@ -421,6 +465,22 @@ class WorkProjects:
             return (await self._keeper.checker.listed_in(root, root)).checks
         except CheckProblem:
             return [ListedCheck(**check.model_dump(), is_chosen=True) for check in self._chosen.of(root).checks]
+
+
+def _web_pages(root: str) -> list[str]:
+    """Shallow root HTML files, with index.html first."""
+    try:
+        with os.scandir(root) as entries:
+            pages = [
+                entry.name
+                for entry in entries
+                if not entry.name.startswith(".")
+                and entry.name.lower().endswith(".html")
+                and entry.is_file(follow_symlinks=False)
+            ]
+    except OSError:
+        return []
+    return sorted(pages, key=lambda name: (name.lower() != "index.html", name != "index.html", name.lower(), name))
 
 
 def _title(piece: dict[str, Any], target: str) -> str:

@@ -27,6 +27,7 @@ from .hyg.words import given
 from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
 from .projects import Projects
 from .work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
+from .work_checkpoints import WorkCheckpoints
 from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
 from .work_details import Limit, fits_banner, is_at_stake, limit_of, line_of, question_of, stake_of
@@ -123,6 +124,7 @@ class WorkKeeper:
         self._comparing: set[str] = set()
         self._watch_later: asyncio.Task[None] | None = None
         self.checker = WorkChecker(agent, engine, projects, self)
+        self.checkpoints = WorkCheckpoints(agent, engine, self)
         self.clashes = WorkClashes(agent, engine, self)
         self.lander = WorkLander(agent, projects, self)
         self.projects = WorkProjects(agent, engine, projects, self)
@@ -219,6 +221,55 @@ class WorkKeeper:
 
     def look_soon(self, session_id: str) -> None:
         self._look_later(session_id)
+
+    async def refresh_project(self, root: str) -> None:
+        """Reassigns sessions owned by `root` after Git starts there, rebases open paths, and refreshes watches."""
+        canonical = os.path.realpath(root)
+        prefix = canonical.rstrip("/") + "/"
+        changed = False
+        for id, record in list(self._records.items()):
+            folder = os.path.realpath(record.folder) if record.folder else ""
+            project = os.path.realpath(record.project) if record.project else ""
+            if not (folder == canonical or folder.startswith(prefix) or project == canonical or project.startswith(prefix)):
+                continue
+            probe = project if (record.is_copy or not (folder and os.path.isdir(folder))) else folder
+            if not probe or not os.path.isdir(probe):
+                continue
+            if await project_of(probe) != canonical:
+                continue
+            if self._records.get(id) is not record:
+                continue
+            record_changed = False
+            if record.project != canonical:
+                record.project = canonical
+                record_changed = True
+            if not record.is_copy and record.root:
+                old_root = os.path.realpath(record.root)
+                if old_root == canonical or old_root.startswith(prefix):
+                    if old_root != canonical:
+                        rebased = [
+                            unicodedata.normalize(
+                                "NFC",
+                                os.path.relpath(os.path.join(old_root, item), canonical).replace(os.sep, "/"),
+                            )
+                            for item in record.touched
+                        ]
+                        record.root = canonical
+                        record.touched = list(dict.fromkeys(rebased))
+                        record_changed = True
+                    elif record.root != canonical:
+                        record.root = canonical
+                        record_changed = True
+            if record_changed:
+                await self.save(id)
+                if self._records.get(id) is not record:
+                    continue
+                self.tell(id)
+            self.live(id).is_stale = True
+            self.look_soon(id)
+            changed = True
+        if changed:
+            self._watch()
 
     def is_always_allowed(self, session: SessionSummary, command: str) -> bool:
         return command in self._chosen.of(self.project_of(session)).always_allowed

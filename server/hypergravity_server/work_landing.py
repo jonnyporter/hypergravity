@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sqlite3
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -60,6 +61,8 @@ class WorkLander:
         if record is None or self._entry(session.id) is not None:
             raise GitProblem(words.NOT_OFFERED)
         project = self._keeper.project_of(session)
+        if self._keeper.checkpoints.is_restoring(project):
+            raise GitProblem(words.RESTORE_IN_PROGRESS)
         first = words.compares_with(record.facts.target if record.facts and record.facts.target else "main")
         entry = _Entry(session.id, WorkLanding(step="compare", line=first, at=utc_now()))
         self._lines.setdefault(project, []).append(entry)
@@ -81,6 +84,17 @@ class WorkLander:
         """Takes it out of the line. Once it is being merged, it goes to its end."""
         if task := self.drop(session_id):
             await asyncio.wait([task])
+
+    def is_busy(self, project: str) -> bool:
+        """Whether a landing is queued, running, or holds this project's merge lock."""
+        canonical = os.path.realpath(project)
+        for known, entries in self._lines.items():
+            if entries and os.path.realpath(known) == canonical:
+                return True
+        for known, lock in self._turns.items():
+            if lock.locked() and os.path.realpath(known) == canonical:
+                return True
+        return False
 
     def drop(self, session_id: str) -> asyncio.Task[None] | None:
         entry = self._entry(session_id)
@@ -132,6 +146,8 @@ class WorkLander:
     async def made_ready(self, session: SessionSummary) -> SessionSummary:
         """Before a new message. Work that changes again does not go into main, and work whose copy was
         taken away gets a new one. It is in the same place, so that an agent finds its conversation."""
+        if self._keeper.checkpoints.is_restoring(session.workspace_path):
+            raise GitProblem(words.RESTORE_IN_PROGRESS)
         await self.stop(session.id)
         if session.copy_of is None or session.is_in_copy:
             return session
@@ -173,6 +189,8 @@ class WorkLander:
             if entry.stopped:
                 return
             async with self._turns.setdefault(project, asyncio.Lock()):
+                if self._keeper.checkpoints.is_restoring(project):
+                    raise _NotLanded(words.RESTORE_IN_PROGRESS)
                 await self._land(entry, record, message)
                 record.landing_pending = False
         except git_merge.Clash:

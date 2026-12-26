@@ -2,23 +2,47 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import words
+from .clients import is_this_mac
 from .engine import EngineProblem
 from .git_api import Session
 from .git_run import GitProblem
+from .git_work import project_of
 from .models import SessionSummary, Work
+from .work_checkpoints import (
+    Checkpoint,
+    CheckpointConflict,
+    CheckpointList,
+    CheckpointNotFound,
+    CheckpointPreview,
+    CheckpointRestore,
+    PreviewCheckpointRequest,
+    RestoreCheckpointRequest,
+    SaveCheckpointRequest,
+)
 from .work_checks import CheckList, CheckProblem, WrittenCheck
 from .work_clashes import ClashPlaces
 from .work_keeper import WorkKeeper
-from .work_projects import PieceInFull, Program, ProjectChange, ProjectPicture, ProjectRow, Stopped, StopRequest
+from .work_projects import (
+    PieceInFull,
+    Program,
+    ProjectChange,
+    ProjectForbidden,
+    ProjectPicture,
+    ProjectRow,
+    Stopped,
+    StopRequest,
+)
 from .work_steps import StepRefused, StepRequest, WorkSteps
 
 
@@ -42,11 +66,26 @@ class LandRequest(BaseModel):
     message: str | None = Field(default=None, max_length=20_000)
 
 
-def _folder(path: Annotated[str, Query(min_length=1, max_length=4096)]) -> str:
+async def _folder(path: Annotated[str, Query(min_length=1, max_length=4096)], request: Request) -> str:
     folder = Path(path).expanduser()
-    if not folder.is_absolute() or not folder.is_dir():
+    if not folder.is_absolute():
         raise HTTPException(status_code=404, detail=words.NO_SUCH_FOLDER)
-    return str(folder)
+    is_remote = "phone" in request.scope or not is_this_mac(request.client.host if request.client else None)
+    known: set[str] = set()
+    if is_remote:
+        state = request.app.state
+        sessions = await state.db.list_sessions()
+        known = {os.path.realpath(state.work.project_of(s)) for s in sessions}
+        copies = {os.path.realpath(s.workspace_path) for s in sessions if s.is_in_copy}
+        resolved = Path(os.path.realpath(folder))
+        if not any(resolved.is_relative_to(Path(allowed)) for allowed in known | copies):
+            raise HTTPException(status_code=403, detail=words.NO_KNOWN_PROJECT)
+    if not folder.is_dir():
+        raise HTTPException(status_code=404, detail=words.NO_SUCH_FOLDER)
+    root = await project_of(str(folder))
+    if is_remote and os.path.realpath(root) not in known:
+        raise HTTPException(status_code=403, detail=words.NO_KNOWN_PROJECT)
+    return root
 
 
 ProjectFolder = Annotated[str, Depends(_folder)]
@@ -140,7 +179,11 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     async def tried[T](answer: Coroutine[Any, Any, T]) -> T:
         try:
             return await answer
-        except (CheckProblem, EngineProblem, GitProblem) as exc:
+        except CheckpointNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ProjectForbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (CheckProblem, CheckpointConflict, EngineProblem, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/projects", dependencies=guards)
@@ -159,6 +202,36 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     @app.get("/api/project/piece", dependencies=guards)
     async def get_piece(path: ProjectFolder, id: Annotated[str, Query(max_length=4096)], request: Request) -> PieceInFull:
         return await tried(request.app.state.work.projects.piece(path, id))
+
+    @app.post("/api/project/init", dependencies=guards)
+    async def init_project(path: ProjectFolder, request: Request) -> ProjectPicture:
+        return await tried(request.app.state.work.projects.init(path))
+
+    @app.get("/api/project/checkpoints", dependencies=guards)
+    async def list_checkpoints(path: ProjectFolder, request: Request) -> CheckpointList:
+        return await tried(request.app.state.work.checkpoints.listed(path))
+
+    @app.post("/api/project/checkpoints", dependencies=guards)
+    async def save_checkpoint(path: ProjectFolder, body: SaveCheckpointRequest, request: Request) -> Checkpoint:
+        return await tried(request.app.state.work.checkpoints.save(path, body.label))
+
+    @app.post("/api/project/checkpoints/{id}/preview", dependencies=guards)
+    async def preview_checkpoint(
+        id: Annotated[str, PathParam(min_length=1, max_length=120)],
+        path: ProjectFolder,
+        body: PreviewCheckpointRequest,
+        request: Request,
+    ) -> CheckpointPreview:
+        return await tried(request.app.state.work.checkpoints.preview(path, id, body.files))
+
+    @app.post("/api/project/checkpoints/{id}/restore", dependencies=guards)
+    async def restore_checkpoint(
+        id: Annotated[str, PathParam(min_length=1, max_length=120)],
+        path: ProjectFolder,
+        body: RestoreCheckpointRequest,
+        request: Request,
+    ) -> CheckpointRestore:
+        return await tried(request.app.state.work.checkpoints.restore(path, id, body.files, is_undo=body.is_undo))
 
     @app.get("/api/running", dependencies=guards)
     async def get_running(request: Request) -> dict[str, list[Program]]:

@@ -16,6 +16,7 @@ from office import Desk, Office, client, desk, git, make_repo, needs_engine, off
 from hypergravity_server import words
 from hypergravity_server.engine import EngineProblem
 from hypergravity_server.models import SessionSummary
+from hypergravity_server.work import Facts
 from hypergravity_server.work_checks import WrittenCheck
 from hypergravity_server.work_projects import ProjectChange, ProjectPicture, StopRequest
 from hypergravity_server.work_steps import StepRefused
@@ -249,3 +250,74 @@ async def test_a_slow_look_keeps_nobody_waiting(office: Office, monkeypatch: pyt
     assert again.is_looking and len(again.pieces) == 1, "what was seen before is there until then"
     goes_on.set()
     assert len((await looked(office)).pieces) == 2 and len(asked) == 2
+
+
+async def test_web_pages_and_main_clash(office: Office, tmp_path: Path) -> None:  # noqa: F811
+    plain = tmp_path / "plain-site"
+    plain.mkdir()
+    (plain / "index.html").write_text("<h1>Home</h1>")
+    (plain / "about.html").write_text("<h1>About</h1>")
+    (plain / "Docs.html").write_text("<h1>Docs</h1>")
+    (plain / ".hidden.html").write_text("<h1>Hidden</h1>")
+    (plain / "notes.txt").write_text("not html")
+    (plain / "sub").mkdir()
+    (plain / "sub" / "nested.html").write_text("<h1>Nested</h1>")
+    (plain / "link.html").symlink_to(plain / "about.html")
+
+    plain_picture = await office.keeper.projects.picture(str(plain))
+    assert not plain_picture.has_git
+    assert plain_picture.web_pages == ["index.html", "about.html", "Docs.html"]
+
+    clashing = await changed(office, "Clashing", 5)
+    clean = await changed(office, "Clean", 12)
+    put(office.repo, 5, "from main")
+    git(office.repo, "commit", "-qam", "Main edits line 5")
+    await office.until(clashing, lambda work: work.why == "clash")
+
+    picture = await looked(office, has=lambda p: any(piece.main_clash for piece in p.pieces))
+    by_session = {piece.session: piece for piece in picture.pieces if piece.session}
+    assert by_session[clashing.id].main_clash == ["a.txt"]
+    assert by_session[clean.id].main_clash == []
+
+
+async def test_main_clash_checks_target_and_piece_kind(office: Office) -> None:  # noqa: F811
+    other_target = await office.copy()
+    rec_other = office.keeper.record_of(other_target.id)
+    assert rec_other is not None
+    rec_other.facts = Facts(branch="feature-dev", target="develop", clash=["router.py"])
+
+    stash_match = await office.desk.session("claude")
+    await office.keeper.created(stash_match)
+    rec_stash = office.keeper.record_of(stash_match.id)
+    assert rec_stash is not None
+    rec_stash.touched = []
+    rec_stash.facts = Facts(branch="feature-stash", target="main", clash=["a.txt"])
+
+    matching = await office.copy()
+    rec_match = office.keeper.record_of(matching.id)
+    assert rec_match is not None
+    rec_match.facts = Facts(branch="feature-main", target="main", clash=["a.txt"])
+
+    def entry(id: str, kind: str, *, folder: str | None = None, branch: str | None = None) -> dict[str, Any]:
+        return {
+            "id": id, "kind": kind, "stage": "working", "folder": folder, "branch": branch,
+            "commits": 0, "open_files": 1, "lost_lines": 0, "lost_files": 0,
+            "changed_later": False, "is_complete": True,
+        }
+
+    pieces = office.keeper.projects._pieces(
+        str(office.repo),
+        {
+            "target": "main",
+            "pieces": [
+                entry(f"worktree:{other_target.workspace_path}", "folder", folder=other_target.workspace_path, branch="feature-dev"),
+                entry("stash:0", "stash", branch="feature-stash"),
+                entry(f"worktree:{matching.workspace_path}", "folder", folder=matching.workspace_path, branch="feature-main"),
+            ],
+        },
+    )
+    by_id = {piece.id: piece for piece in pieces}
+    assert by_id[f"worktree:{other_target.workspace_path}"].main_clash == []
+    assert by_id["stash:0"].session == stash_match.id
+    assert by_id["stash:0"].main_clash == []
+    assert by_id[f"worktree:{matching.workspace_path}"].main_clash == ["a.txt"]
