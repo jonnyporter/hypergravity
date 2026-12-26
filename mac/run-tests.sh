@@ -1,16 +1,20 @@
 #!/bin/bash
-# run-tests.sh [Class or Class/test ...]: compiles the Mac app together with its own tests and runs them, in about a
-# minute. No window, no app, no Xcode project. Works from any folder, writes only to the temporary folder.
+# run-tests.sh [Class or Class/test ...]: compiles the Mac app together with its own tests and runs them, in a minute and
+# a half the first time, then only what changed, in about twenty seconds. No window, no app, no Xcode project. Works from
+# any folder, writes only to the temporary folder.
 cd "$(dirname "$0")/.." || exit 1
 made="${TMPDIR:-/tmp}/hypergravity-mac-tests"; bundle="$made/HypergravityTests.xctest/Contents"; mkdir -p "$bundle/MacOS"
+exec 9> "$made/lock"; perl -MFcntl=:flock -e 'open my $lock, ">&=", 9; flock $lock, LOCK_EX'  # one at a time in this folder
 developer="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
-sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared mac/Hypergravity mac/Tests -name "*.swift" ! -path "*/App/Main.swift")
+sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared mac/Hypergravity mac/Tests -name "*.swift" ! -path "*/App/Main.swift" | sort)
+tests/parts.sh "$made/parts" "${sources[@]}"
 vt="${HYPERGRAVITY_VENDOR:-$PWD/vendor}/ghostty-vt.xcframework/macos-arm64_x86_64"
 flags=()
 if [[ -f "$vt/libghostty-vt.a" ]]; then
   flags=(-I "$vt/Headers" -L "$vt" -lghostty-vt)
 fi
-if ! xcrun --sdk macosx swiftc -disable-sandbox -emit-library -parse-as-library -wmo -num-threads 8 -Onone -swift-version 5 \
+if ! xcrun --sdk macosx swiftc -disable-sandbox -emit-library -parse-as-library -Onone -swift-version 5 \
+  -incremental -enable-batch-mode -j 8 -output-file-map "$made/parts/map.json" -emit-module-path "$made/parts/HypergravityTests.swiftmodule" \
   "${flags[@]}" -module-name HypergravityTests -D DEBUG -D HG_TESTING -target arm64-apple-macos14.0 -module-cache-path "$made/cache" \
   -F "$developer/Library/Frameworks" -I "$developer/usr/lib" -L "$developer/usr/lib" -framework XCTest -lXCTestSwiftSupport \
   -Xlinker -bundle -Xlinker -rpath -Xlinker "$developer/Library/Frameworks" -Xlinker -rpath -Xlinker "$developer/usr/lib" \
