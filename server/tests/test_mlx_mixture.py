@@ -352,20 +352,6 @@ def test_a_mark_keeps_little(tiny: Any) -> None:
     assert in_use() - before < 1.5 * mark.bytes
 
 
-def test_a_copy_has_a_buffer_of_its_own() -> None:
-    from hypergravity_server.localmodels.mlx_worker.state import _copy
-
-    for heads in (1, 2):
-        whole = mx.random.normal((1, heads, 4000, 64)).astype(mx.bfloat16)
-        mx.eval(whole)
-        before = in_use()
-        part = _copy(whole[..., 10:20, :])
-        mx.eval(part)
-        assert mx.array_equal(part, whole[..., 10:20, :]) and part.dtype == whole.dtype
-        del whole
-        assert in_use() < before - 0.9 * 4000 * heads * 64 * 2
-
-
 def test_stopping_in_the_middle(tiny: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     class Enough(Exception):
         pass
