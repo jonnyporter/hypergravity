@@ -29,6 +29,7 @@ from pydantic import BaseModel, ValidationError
 from . import conversation, disk_space, guards, instructions, mcp_client, skills, tools_web
 from . import i18n
 from . import words as app_words
+from .docs.extract import with_ocr_status
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.process import AgentProblem
 from .agents.run import run_agent, told_imported
@@ -6562,7 +6563,7 @@ class AgentRunner:
                     await self.keeper.wrote(session, tc.id, mutation_plan.rel_path,
                                             mutation_plan.before, mutation_plan.proposed_bytes)
             else:
-                exec_res = await execute_tool_detailed(
+                execution = execute_tool_detailed(
                     pinned_workspace,
                     tc.name,
                     arguments,
@@ -6576,6 +6577,12 @@ class AgentRunner:
                     git_paths=git_paths,
                     repos=repos,
                 )
+                if tc.name == "read_document":
+                    exec_res = await with_ocr_status(
+                        execution, lambda line: self._set_status_and_broadcast(session_id, "running_tool", line)
+                    )
+                else:
+                    exec_res = await execution
                 await _flush_output_delta()
 
             if tc.name in APPROVAL_REQUIRED_TOOLS and command_watch is None:

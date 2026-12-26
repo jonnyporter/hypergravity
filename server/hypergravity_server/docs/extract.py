@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import json
 import os
@@ -11,9 +12,11 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from .. import words
 from ..files.spots import Refused, refused
@@ -29,6 +32,7 @@ MAX_OUTPUT_CHARS = 16_384
 
 _PDF_INFO_TIMEOUT = 30.0
 _PDF_PAGE_TIMEOUT = 30.0
+_FIRST_OCR_TIMEOUT = 180.0
 _PDF_TIMEOUT_SLACK = 15.0
 _HELPER_EXIT_GRACE = 2.0
 _MAX_HELPER_STDOUT_BYTES = 16 * 1024 * 1024
@@ -37,6 +41,29 @@ _OOXML_FORMATS = frozenset({"docx", "xlsx", "pptx", "odt", "ods", "odp"})
 _SIZE_ERROR_REASONS = frozenset({"size", "ratio", "entries", "depth"})
 _ENV_ALLOWLIST = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME")
 _REQUEST_IDS = itertools.count(1)
+_OCR_UPDATE: ContextVar[Callable[[int], None] | None] = ContextVar("ocr_update", default=None)
+_T = TypeVar("_T")
+
+
+async def with_ocr_status(read: Awaitable[_T], status: Callable[[str], Awaitable[None]]) -> _T:
+    """Forward progress from this read's worker thread only while the step is active."""
+    loop = asyncio.get_running_loop()
+    active = True
+
+    async def update(page: int) -> None:
+        if active:
+            await status(words.running_ocr(page, None))
+
+    def report(page: int) -> None:
+        if active:
+            loop.call_soon_threadsafe(lambda: loop.create_task(update(page)))
+
+    token = _OCR_UPDATE.set(report)
+    try:
+        return await read
+    finally:
+        active = False
+        _OCR_UPDATE.reset(token)
 
 
 @dataclass(frozen=True)
@@ -202,6 +229,7 @@ def _call_docs_helper(
     stderr_total = 0
     reply: dict[str, Any] | None = None
     deadline = time.monotonic() + timeout
+    cold = payload.get("progress") is True
     try:
         try:
             proc.stdin.write(raw_request)
@@ -247,6 +275,13 @@ def _call_docs_helper(
                     line = bytes(stdout_buf[:nl])
                     del stdout_buf[: nl + 1]
                     if (found := _parse_reply_line(line, request_id)) is not None:
+                        if type(page := found.get("ocr_page")) is int and page > 0:
+                            if cold:
+                                deadline += _FIRST_OCR_TIMEOUT
+                                cold = False
+                            if report := _OCR_UPDATE.get():
+                                report(page)
+                            continue
                         reply = found
                         break
                 if reply is not None:
@@ -322,7 +357,8 @@ def pdf_pages(
     count = safe_end - safe_start + 1
     limit = (_PDF_PAGE_TIMEOUT * count + _PDF_TIMEOUT_SLACK) if timeout is None else max(0.05, float(timeout))
     result = _call_docs_helper(
-        {"do": "pdf_pages", "path": abs_path, "start": safe_start, "end": safe_end, "ocr": bool(ocr)},
+        {"do": "pdf_pages", "path": abs_path, "start": safe_start, "end": safe_end,
+         "ocr": bool(ocr), "progress": timeout is None},
         timeout=limit,
         helper=helper,
     )

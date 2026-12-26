@@ -75,7 +75,7 @@ def test_scanned_page_and_picture(files):
     scan = extract.extract_document(files / "scan.pdf", helper=BIN)
     assert scan.used_ocr and "MOUNTAIN" in scan.text.upper()
     image = extract._call_docs_helper({"do": "ocr_image", "path": str(files / "scan.png")},
-                                      helper=BIN, timeout=35)
+                                      helper=BIN, timeout=195)
     assert "RIVER" in image["text"].upper()
 
 
@@ -101,3 +101,24 @@ def test_multiple_requests_and_eof(files):
     bad, first, second = map(json.loads, output.splitlines())
     assert bad["why"] == "invalid"
     assert first == second and first["id"] == 9 and first["ok"]["pages"] == 300
+
+
+def test_timeout_keeps_pipelined_requests_and_cold_scan_gets_more_time(files):
+    if "debug" not in str(BIN).lower():
+        pytest.skip("The accelerated watchdog clock is available only in a debug build")
+    import os
+    # Shorten the warm watchdog and insert the same delay on both recognition calls.
+    # The first fits the cold budget. The second must time out without losing request 3.
+    requests = [
+        {"id": n, "do": "pdf_pages", "path": str(files / "scan.pdf"), "progress": True}
+        for n in (1, 2)
+    ] + [{"id": 3, "do": "pdf_info", "path": str(files / "many.pdf")}]
+    result = subprocess.run([BIN], input="".join(json.dumps(r) + "\n" for r in requests),
+                            env={**os.environ, "HG_DOCS_TEST_CLOCK": "1"}, timeout=200,
+                            stdout=subprocess.PIPE, text=True, check=True)
+    replies = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [r["id"] for r in replies if "ocr_page" in r] == [1, 2]
+    first, second, third = [r for r in replies if "ocr_page" not in r]
+    assert first["id"] == 1 and "MOUNTAIN" in first["ok"]["pages"][0]["text"].upper()
+    assert second == {"id": 2, "why": "timeout"}
+    assert third["id"] == 3 and third["ok"]["pages"] == 300

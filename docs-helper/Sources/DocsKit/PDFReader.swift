@@ -26,11 +26,15 @@ public struct Request: Decodable {
     let path: String
     let start, end: Int?
     let ocr: Bool?
+    public let progress: Bool?
 
-    public func run(resetDeadline: () -> Void) throws -> [String: Any] {
+    public func run(startOCR: (Int) -> Void = { _ in }, resetDeadline: () -> Void) throws -> [String: Any] {
         guard ["pdf_info", "pdf_pages", "ocr_image"].contains(self.do) else { throw Failure.invalid }
         let data = try contents(path)
-        if self.do == "ocr_image" { return ["text": try OCR.image(data)] }
+        if self.do == "ocr_image" {
+            startOCR(1)
+            return ["text": try OCR.image(data)]
+        }
         guard data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil,
               let document = PDFDocument(data: data) else { throw Failure.unreadable }
         if document.isEncrypted || document.isLocked {
@@ -57,6 +61,7 @@ public struct Request: Decodable {
                 var text = page.string ?? ""
                 let scan = ocr == true || text.trimmingCharacters(in: .whitespacesAndNewlines).count < 20
                 if scan {
+                    startOCR(number)
                     let recognized = try OCR.page(page)
                     if !recognized.isEmpty { text = recognized }
                 }

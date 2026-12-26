@@ -90,6 +90,9 @@ for line in sys.stdin:
         else:
             reply = {{"id": rid, "ok": {{"pages": len(data["pages"]), "encrypted": False, "title": data.get("title", "")}}}}
     elif action == "pdf_pages":
+        if path.endswith("cold.pdf"):
+            print(json.dumps({{"id": rid, "ocr_page": 1}}), flush=True)
+            time.sleep(0.7)
         if data.get("encrypted"):
             reply = {{"id": rid, "error": "Password required", "why": "encrypted"}}
         else:
@@ -193,6 +196,29 @@ def _make_odf_samples(tmp_path: Path) -> tuple[Path, Path, Path]:
         },
     )
     return odt, ods, odp
+
+
+async def test_cold_scan_extends_only_the_default_page_deadline(tmp_path, monkeypatch):
+    import asyncio
+
+    program = _make_fake_docs_helper(tmp_path)
+    pdf = _write_fake_pdf(tmp_path / "cold.pdf", ["scan"])
+    monkeypatch.setattr(extract, "_PDF_PAGE_TIMEOUT", 0.4)
+    monkeypatch.setattr(extract, "_PDF_TIMEOUT_SLACK", 0)
+    updates = []
+
+    async def status(line):
+        updates.append(line)
+
+    result = await extract.with_ocr_status(
+        asyncio.to_thread(extract.pdf_pages, pdf, 1, 1, helper=program), status
+    )
+    assert result["pages"][0]["text"] == "scan"
+    assert updates == [words.running_ocr(1, None)]
+    with pytest.raises(Refused) as timeout:
+        extract.pdf_pages(pdf, 1, 1, helper=program, timeout=0.4)
+    assert timeout.value.status == 504
+    assert extract._FIRST_OCR_TIMEOUT == 180
 
 
 def test_pdf_helper_slicing_ocr_env_and_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -29,6 +29,7 @@ from .. import tools_web, words
 from ..computer.local import do_in_apps
 from ..computer.tools import COMPUTER_TOOLS
 from ..db import utc_now
+from ..docs.extract import with_ocr_status
 from ..docs.tools import document_taint_source, read_document, validate_doc_tool_arguments
 from ..files import env
 from ..git_run import GitProblem
@@ -1894,7 +1895,10 @@ class AgentTurn:
         await self.step(proxy_id, "read_document", args)
         try:
             try:
-                output = await asyncio.to_thread(read_document, session.workspace_path, **args)
+                output = await with_ocr_status(
+                    asyncio.to_thread(read_document, session.workspace_path, **args),
+                    lambda line: self.status("running_tool", line),
+                )
             except (ValueError, OSError) as exc:
                 message = self.scrub_text(str(exc) if isinstance(exc, ValueError) else words.DOC_UNREADABLE)
                 await self.end_step(proxy_id, output=message, worked=False)
