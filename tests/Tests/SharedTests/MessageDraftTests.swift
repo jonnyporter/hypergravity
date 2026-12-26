@@ -32,8 +32,12 @@ struct MessageDraftTests {
         for i in 0...200 { drafts.put(String(i), "abc") }
         #expect(drafts["0"] == nil)
         drafts.put("1", "still here", [String(repeating: "x", count: 2_000_001)])
-        try await Task.sleep(for: .milliseconds(1400))
-        let saved = MessageDrafts(folder: folder)
+        // A second later it is on the disk, on a busy Mac later than that.
+        var saved = MessageDrafts(folder: folder)
+        for _ in 0..<300 where saved["1"]?.text != "still here" {
+            try await Task.sleep(for: .milliseconds(100))
+            saved = MessageDrafts(folder: folder)
+        }
         #expect(saved["1"]?.text == "still here")
         #expect(saved["1"]?.pictures.isEmpty == true)
     }
