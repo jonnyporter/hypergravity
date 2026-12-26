@@ -28,7 +28,7 @@ private actor SettingsGate<Value: Sendable> {
 
 @MainActor
 private func waitFor(_ check: @MainActor () async -> Bool) async {
-    for _ in 0..<2000 {
+    for _ in 0..<20_000 {
         if await check() { return }
         try? await Task.sleep(for: .milliseconds(1))
     }

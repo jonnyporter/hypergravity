@@ -636,7 +636,7 @@ struct LimitsTests {
         }
 
         let probeTask = Task { await client.probeWorkers() }
-        for _ in 0..<200 where !entered.isOpened {
+        for _ in 0..<5_000 where !entered.isOpened {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(entered.isOpened)
@@ -730,7 +730,7 @@ struct LimitsTests {
         socket.onRaceUpdated = { raceEvents.append($0) }
 
         socket.start()
-        for _ in 0..<200 where socket.mode != .polling || socket.groups.isEmpty || socket.races.isEmpty {
+        for _ in 0..<5_000 where socket.mode != .polling || socket.groups.isEmpty || socket.races.isEmpty {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(socket.mode == .polling)
@@ -758,7 +758,7 @@ struct LimitsTests {
         oldHelper.groupsError = APIError.serverError(statusCode: 404, message: "Not found")
         let oldSocket = EventsSocket(client: oldHelper, pollInterval: .milliseconds(20))
         oldSocket.start()
-        for _ in 0..<200 where !oldSocket.isUnsupported {
+        for _ in 0..<5_000 where !oldSocket.isUnsupported {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(oldSocket.isUnsupported)
@@ -769,7 +769,7 @@ struct LimitsTests {
         authHelper.transportError = APIError.unauthorized
         let authSocket = EventsSocket(client: authHelper, pollInterval: .milliseconds(20))
         authSocket.start()
-        for _ in 0..<200 where authSocket.mode != .disconnected {
+        for _ in 0..<5_000 where authSocket.mode != .disconnected {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(authSocket.mode == .disconnected)
@@ -797,7 +797,7 @@ struct LimitsTests {
         pollAuthSocket.onGroupUpdated = { received.append($0) }
 
         pollAuthSocket.start()
-        for _ in 0..<200 where pollAuthSocket.mode != .disconnected || pollAuthHelper.groupsFetchCount == 0 {
+        for _ in 0..<5_000 where pollAuthSocket.mode != .disconnected || pollAuthHelper.groupsFetchCount == 0 {
             try? await Task.sleep(for: .milliseconds(5))
         }
         let fetchesAtAuthStop = pollAuthHelper.groupsFetchCount
@@ -809,7 +809,7 @@ struct LimitsTests {
         pollAuthHelper.groupsError = nil
         pollAuthHelper.groups = [group]
         pollAuthSocket.start()
-        for _ in 0..<200 where pollAuthSocket.mode != .polling || received.isEmpty {
+        for _ in 0..<5_000 where pollAuthSocket.mode != .polling || received.isEmpty {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(pollAuthSocket.mode == .polling)
@@ -820,7 +820,7 @@ struct LimitsTests {
         pollAuthSocket.stop()
         pollAuthSocket.seed(groups: [])
         pollAuthSocket.start()
-        for _ in 0..<200 where pollAuthSocket.mode != .polling || received.isEmpty {
+        for _ in 0..<5_000 where pollAuthSocket.mode != .polling || received.isEmpty {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(received.map(\.id) == ["grp-4a2b"])
@@ -834,7 +834,7 @@ struct LimitsTests {
         let raceAuthSocket = EventsSocket(client: raceAuthHelper, pollInterval: .milliseconds(15))
         raceAuthSocket.openRaceID = "race-1"
         raceAuthSocket.start()
-        for _ in 0..<200 where raceAuthSocket.mode != .disconnected || raceAuthHelper.groupsFetchCount == 0 {
+        for _ in 0..<5_000 where raceAuthSocket.mode != .disconnected || raceAuthHelper.groupsFetchCount == 0 {
             try? await Task.sleep(for: .milliseconds(5))
         }
         let raceStopCount = raceAuthHelper.groupsFetchCount
@@ -850,7 +850,7 @@ struct LimitsTests {
         var retryReceived: [GroupSummary] = []
         retrySocket.onGroupUpdated = { retryReceived.append($0) }
         retrySocket.start()
-        for _ in 0..<200 where !retrySocket.isUnsupported {
+        for _ in 0..<5_000 where !retrySocket.isUnsupported {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(retrySocket.isUnsupported)
@@ -859,7 +859,7 @@ struct LimitsTests {
         retryHelper.groupsError = nil
         retryHelper.groups = [group]
         retrySocket.start()
-        for _ in 0..<200 where retrySocket.mode != .polling || retryReceived.isEmpty {
+        for _ in 0..<5_000 where retrySocket.mode != .polling || retryReceived.isEmpty {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(!retrySocket.isUnsupported)

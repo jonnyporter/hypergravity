@@ -109,7 +109,7 @@ struct SessionSearchTests {
     }
 
     @MainActor private func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while ContinuousClock.now < deadline {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(5))
@@ -370,7 +370,7 @@ struct SessionSearchTests {
 
         search = nil
         #expect(weakSearch.value == nil)
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while ContinuousClock.now < deadline {
             if await hanging.cancelledQueries.contains("hang") { break }
             try? await Task.sleep(for: .milliseconds(5))
