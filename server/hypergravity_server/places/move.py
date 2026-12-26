@@ -844,9 +844,16 @@ def _stage_archive_contents(
     return bundle_path
 
 
-def _restore_overlay_backups(backups: list[tuple[Path, Path | None, int]]) -> None:
-    for dest, backup_path, mode in reversed(backups):
+type _OverlayBackup = tuple[Path, Path | None, int, os.stat_result]
+
+
+def _restore_overlay_backups(backups: list[_OverlayBackup]) -> None:
+    for dest, backup_path, mode, installed in reversed(backups):
         with suppress(OSError):
+            current = dest.lstat()
+            if (not os.path.samestat(current, installed)
+                    or current.st_mtime_ns != installed.st_mtime_ns or current.st_size != installed.st_size):
+                continue
             if backup_path is None:
                 dest.unlink(missing_ok=True)
             else:
@@ -874,9 +881,9 @@ def _apply_staged_overlay(
     stage_files: Path,
     target_path: str,
     backup_dir: Path | None = None,
-) -> list[tuple[Path, Path | None, int]]:
+) -> list[_OverlayBackup]:
     """Copy staged non-secret overlay files into `target_path` atomically, backing up overwritten files."""
-    backups: list[tuple[Path, Path | None, int]] = []
+    backups: list[_OverlayBackup] = []
     if not stage_files.is_dir():
         return backups
     root = Path(target_path).resolve()
@@ -914,8 +921,18 @@ def _apply_staged_overlay(
                         shutil.copyfileobj(in_handle, out_handle, _ARCHIVE_CHUNK_BYTES)
                     with suppress(OSError):
                         os.chmod(tmp_name, mode)
-                    os.replace(tmp_name, dest)
-                    backups.append((dest, backup_path, old_mode))
+                    installed = os.stat(tmp_name)
+                    if backup_dir is None:
+                        # Another session can create the same file after preflight.
+                        try:
+                            os.link(tmp_name, dest)
+                        except FileExistsError:
+                            raise MoveError(409, words.MOVE_CONFLICT) from None
+                        backups.append((dest, None, old_mode, installed))
+                        os.unlink(tmp_name)
+                    else:
+                        os.replace(tmp_name, dest)
+                        backups.append((dest, backup_path, old_mode, installed))
                 except BaseException:
                     with suppress(OSError):
                         os.unlink(tmp_name)
@@ -2395,7 +2412,7 @@ class MoveManager:
             )
 
             created_refs: list[str] = []
-            overlay_backups: list[tuple[Path, Path | None, int]] = []
+            overlay_backups: list[_OverlayBackup] = []
             if await _git_remote_origin(resolved_target) != staged_req.canonical_remote:
                 raise MoveError(409, words.MOVE_REMOTE_MISMATCH)
             bundle_path = stage_dir / "repo.bundle"
@@ -2423,12 +2440,16 @@ class MoveManager:
                             dest.unlink(missing_ok=True)
                 else:
                     _check_new_files(stage_dir / "files", Path(resolved_target))
-                overlay_backups = await asyncio.to_thread(
-                    _apply_staged_overlay,
-                    stage_dir / "files",
-                    workspace,
-                    stage_dir / "backup",
-                )
+                overlay = asyncio.create_task(asyncio.to_thread(
+                    _apply_staged_overlay, stage_dir / "files", workspace,
+                    stage_dir / "backup" if bundle_path.is_file() else None,
+                ))
+                try:
+                    overlay_backups = await asyncio.shield(overlay)
+                except asyncio.CancelledError:
+                    # The thread continues writing until it returns. Roll back only then.
+                    overlay_backups = await overlay
+                    raise
                 finalized = MoveRecord(
                     session_id=req.session_id,
                     held_by=self.this_place,

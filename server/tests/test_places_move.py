@@ -9,6 +9,7 @@ import json
 import sqlite3
 import subprocess
 import tarfile
+import threading
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -2045,3 +2046,66 @@ async def test_known_value_in_old_blob_blocks_snapshot(tmp_path: Path) -> None:
             )
         assert str(blocked.value) == words.MOVE_HISTORY_SECRET
         assert secret not in str(blocked.value)
+
+
+def test_plain_move_never_replaces_an_edit_after_preflight(tmp_path: Path) -> None:
+    from hypergravity_server.places import move
+
+    stage, target = tmp_path / "stage", tmp_path / "target"
+    stage.mkdir()
+    target.mkdir()
+    for name in ("a", "b"):
+        (stage / name).write_text("from remote")
+    move._check_new_files(stage, target)
+    (target / "b").write_text("from here")
+    with pytest.raises(move.MoveError):
+        move._apply_staged_overlay(stage, str(target))
+    assert (target / "b").read_text() == "from here"
+    assert not (target / "a").exists()
+
+    (stage / "b").unlink()
+    installed = move._apply_staged_overlay(stage, str(target))
+    (target / "a").write_text("a later edit")
+    move._restore_overlay_backups(installed)
+    assert (target / "a").read_text() == "a later edit"
+
+
+async def test_cancel_during_overlay_waits_for_rollback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server.places import move
+
+    async with _helper(tmp_path) as (app, mac, _):
+        folder = tmp_path / "plain"
+        folder.mkdir()
+        await app.state.db.save_project(str(folder), "{}")
+        data, digest = _make_archive({"files/new": b"text"})
+        ack = await mac.post("/api/places/move/receive", json={
+            "session_id": "incoming", "move_id": "transfer", "epoch": 0,
+            "source_id": "elsewhere", "target_id": app.state.config.server_id,
+            "target_path": str(folder), "session": {}, "snapshot": True,
+            "archive_b64": base64.b64encode(data).decode(), "archive_sha256": digest,
+        })
+        assert ack.status_code == 200
+        entered, resume = asyncio.Event(), threading.Event()
+        loop = asyncio.get_running_loop()
+        original = move._apply_staged_overlay
+
+        def pause(*args: Any) -> list[move._OverlayBackup]:
+            loop.call_soon_threadsafe(entered.set)
+            assert resume.wait(10)
+            return original(*args)
+
+        monkeypatch.setattr(move, "_apply_staged_overlay", pause)
+        request = FinalizeMoveRequest(session_id="incoming", move_id="transfer", epoch=1)
+        task = asyncio.create_task(app.state.moves.finalize_move(request))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+        finally:
+            resume.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not (folder / "new").exists()
+        assert await app.state.db.get_session("incoming") is None
+        assert app.state.moves.lock_reason("incoming")
