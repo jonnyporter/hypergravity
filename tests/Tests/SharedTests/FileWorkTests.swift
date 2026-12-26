@@ -197,7 +197,7 @@ final class OpenPage {
         await helper.set(failures: Array(repeating: .networkError("away"), count: 1000))
         page.type("kept ", line: 1)
         await page.until { if case .stopped = page.work.saving { true } else { false } }
-        #expect(page.work.saving == .stopped("Your Mac did not answer.") && page.work.hasUnsaved)
+        #expect(page.work.saving == .stopped(APIError.networkError("away").localizedDescription) && page.work.hasUnsaved)
         page.type("too ")
         #expect(page.work.saving != .saved)
         page.work.keep()
