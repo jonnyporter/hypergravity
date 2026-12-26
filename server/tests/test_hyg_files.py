@@ -392,7 +392,9 @@ def test_env_set_prompts_without_echo_and_restores_terminal(home: Home) -> None:
     again = pty_checked(home, folder, "env", "set", "STRIPE_KEY")
     again.sees(words.env_prompt("STRIPE_KEY"))
     again.type(f"xx\x7f\x7f{OTHER}\n")
-    assert termios_result(again) == {"code": 0, "same": True, "echo": True, "unread": False}
+    again.sees("[y/N]")
+    again.press("y")
+    assert termios_result(again) == {"code": 0, "same": True, "echo": True, "unread": False}, again.text
     assert OTHER not in again.raw
     assert env_file.read_text() == f"# Keep this\nPORT=3000\nSTRIPE_KEY={OTHER}\n"
 
@@ -470,6 +472,8 @@ def test_env_set_restores_terminal_on_ctrl_c_and_error(home: Home) -> None:
         denied = pty_checked(home, folder, "env", "set", "STRIPE_KEY")
         denied.sees(words.env_prompt("STRIPE_KEY"))
         denied.type(f"{SECRET}\n")
+        denied.sees("[y/N]")
+        denied.press("y")
         assert termios_result(denied) == {"code": 1, "same": True, "echo": True, "unread": False}
         assert SECRET not in denied.raw and SECRET[:14] not in denied.raw
         assert env_file.read_text() == "STRIPE_KEY=old\n"
@@ -546,13 +550,14 @@ def test_env_set_accepts_piped_value_and_rm_removes_it(home: Home) -> None:
     assert f"STRIPE_KEY={SECRET}" in env_file.read_text()
 
     # Removing takes the name out and leaves the rest intact.
-    removed = home.hyg(folder, "env", "rm", "STRIPE_KEY")
+    assert home.hyg(folder, "env", "rm", "STRIPE_KEY").returncode == 3
+    removed = home.hyg(folder, "env", "rm", "--yes", "STRIPE_KEY")
     assert removed.returncode == 0, removed.stderr
     assert removed.stdout == words.env_removed("STRIPE_KEY", ".env", 0) + "\n"
     assert "STRIPE_KEY" not in env_file.read_text() and "PRIVATE_KEY" in env_file.read_text()
     assert "STRIPE_KEY" not in home.hyg(folder, "env").stdout
 
-    missing = home.hyg(folder, "env", "rm", "STRIPE_KEY")
+    missing = home.hyg(folder, "env", "rm", "--yes", "STRIPE_KEY")
     assert missing.returncode == 1 and words.env_not_found("STRIPE_KEY") in missing.stderr
 
 
@@ -571,7 +576,7 @@ def test_env_values_leave_no_trace_anywhere(home: Home) -> None:
     listed = home.hyg(folder, "env")
     refused = home.hyg(folder, "env", "set", "THIRD_KEY", mark_cli)
     assert refused.returncode == 2
-    removed = home.hyg(folder, "env", "rm", "FIRST_KEY")
+    removed = home.hyg(folder, "env", "rm", "--yes", "FIRST_KEY")
     assert removed.returncode == 0
 
     all_output = "".join([
@@ -592,7 +597,10 @@ def test_env_works_in_copies_and_refuses_unknown_folders(home: Home) -> None:
     assert (copy / ".env").read_text() == "KEY=one\n"
 
     # Changing in the project spreads to copies with the same old value.
-    updated = home.hyg(folder, "env", "set", "KEY", given=f"{SECRET}\n")
+    refused = home.hyg(folder, "env", "set", "KEY", given=f"{SECRET}\n")
+    assert refused.returncode == 3 and SECRET not in refused.stdout + refused.stderr
+    assert (folder / ".env").read_text() == (copy / ".env").read_text() == "KEY=one\n"
+    updated = home.hyg(folder, "env", "set", "KEY", "--yes", given=f"{SECRET}\n")
     assert updated.returncode == 0 and words.env_saved("KEY", ".env", 1) in updated.stdout
     assert (folder / ".env").read_text() == (copy / ".env").read_text() == f"KEY={SECRET}\n"
 
@@ -618,18 +626,18 @@ def test_env_set_and_rm_respect_subfolder(home: Home) -> None:
     (web_dir / ".env").write_text("PORT=3000\nWEB=1\n")
 
     # Setting and removing from a subfolder edits that subfolder's `.env`, not a sibling's.
-    set_web = home.hyg(web_dir, "env", "set", "PORT", given="3001\n")
+    set_web = home.hyg(web_dir, "env", "set", "PORT", "--yes", given="3001\n")
     assert set_web.returncode == 0 and words.env_saved("PORT", "apps/web/.env", 0) in set_web.stdout
     assert (web_dir / ".env").read_text() == "PORT=3001\nWEB=1\n"
     assert (api_dir / ".env").read_text() == "PORT=4000\nAPI=1\n"
 
     # Works from a nested child directory inside the subfolder too.
-    set_nested = home.hyg(web_src, "env", "set", "PORT", given="3002\n")
+    set_nested = home.hyg(web_src, "env", "set", "PORT", "--yes", given="3002\n")
     assert set_nested.returncode == 0 and words.env_saved("PORT", "apps/web/.env", 0) in set_nested.stdout
     assert (web_dir / ".env").read_text() == "PORT=3002\nWEB=1\n"
     assert (api_dir / ".env").read_text() == "PORT=4000\nAPI=1\n"
 
-    rm_web = home.hyg(home.root, "env", "-C", str(web_dir), "rm", "PORT")
+    rm_web = home.hyg(home.root, "env", "-C", str(web_dir), "rm", "--yes", "PORT")
     assert rm_web.returncode == 0 and words.env_removed("PORT", "apps/web/.env", 0) in rm_web.stdout
     assert (web_dir / ".env").read_text() == "WEB=1\n"
     assert (api_dir / ".env").read_text() == "PORT=4000\nAPI=1\n"
@@ -643,7 +651,7 @@ def test_env_set_and_rm_respect_subfolder(home: Home) -> None:
     # When both root `.env` and `apps/web/.env` have the same name, running from `apps/web` edits `apps/web/.env`.
     (folder / ".env").write_text("SHARED=root\n")
     (web_dir / ".env").write_text("SHARED=web\nWEB=1\n")
-    rm_shared = home.hyg(web_dir, "env", "rm", "SHARED")
+    rm_shared = home.hyg(web_dir, "env", "rm", "--yes", "SHARED")
     assert rm_shared.returncode == 0 and words.env_removed("SHARED", "apps/web/.env", 0) in rm_shared.stdout
     assert (folder / ".env").read_text() == "SHARED=root\n"
     assert (web_dir / ".env").read_text() == "WEB=1\n"

@@ -46,7 +46,7 @@ ROUTES = {
     "PUT /api/sessions/{session_id}/computer/allowed/{what}": "allow_app",
     "DELETE /api/sessions/{session_id}/computer/allowed/{what:path}": "revoke_app",
     "DELETE /api/tools/servers/{id}/sign-in": "disconnect",
-    "DELETE /api/agents/{id}/sign-in": "disconnect",
+    # DELETE /api/agents/{id}/sign-in cancels a pending login. It cannot sign out.
     "DELETE /api/hosts/{kind}/sign-in": "disconnect",
     "DELETE /api/agents/accounts/{id}": "account",
     "DELETE /api/agents/acp/{id}": "agent",
@@ -81,6 +81,7 @@ REQUESTS = {
 }
 CONDITIONAL = {
     "POST /api/models/trash", "POST /api/hosts/{kind}/token",
+    "POST /api/models/trash",
     "PATCH /api/tools/web", "PATCH /api/tools/skills/{id}", "POST /api/tools/web/secret",
     "POST /api/rules/pause-all", "POST /api/agents/mcp/requests/{id}",
     "POST /api/sessions/{session_id}/do", "POST /api/approvals/{approval_id}",
@@ -108,6 +109,9 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return "model" if enabled(body.get("confirmed")) else None
     if route == "POST /api/hosts/{kind}/token":
         return "keys" if enabled(body.get("clear")) else None
+    if route == "POST /api/models/trash":
+        # Without confirmation the route only returns sizes and other owners.
+        return "model" if enabled(body.get("confirmed")) else None
     if route == "POST /api/tools/web/secret":
         return "keys" if enabled(body.get("clear")) else None
     if route.startswith("PATCH /api/tools/skills/") or route == "PATCH /api/tools/web":
@@ -142,6 +146,8 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return "trust" if body.get("trust") else None
     if route.endswith("/actions"):
         return "trust" if body.get("run_on_create") or body.get("run_on_settle") else None
+    if route == "POST /api/env/save" and body.get("set") and not enabled(body.get("only_new")):
+        return "keys"
     if route.startswith("POST /api/env/"):
         return "keys" if body.get("remove") or body.get("replaces") or body.get("everywhere") or body.get("take") else None
     if route.startswith("PATCH /api/tools/servers/"):

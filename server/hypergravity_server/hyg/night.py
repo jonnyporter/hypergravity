@@ -14,7 +14,7 @@ from urllib.parse import quote
 from .. import words as texts
 from .. import i18n
 from . import words as hyg_words
-from .commands import DONE, FAILED, Desk, agent_choice
+from .commands import DONE, FAILED, Desk, reviews, agent_choice
 from .mac import HygProblem
 from .screen import Screen
 from .words import count, moment, one_line, plain, span, uses_24_hour_clock, when
@@ -664,13 +664,13 @@ async def _start(desk: Desk) -> int:
         raise HygProblem(texts.NIGHT_LOW_MEMORY)
 
     _emit_lines(desk.screen, _plan_lines(desk.screen, plan, power, recoverable), to_stderr=True)
-    if desk.keyboard is None:
+    if desk.keyboard is None and not reviews(desk):
         raise HygProblem(hyg_words.NIGHT_NEEDS_TERMINAL)
 
     task_count = len(recoverable) + len(fitting)
     resuming = bool(recoverable)
     try:
-        approved = await desk.confirm(hyg_words.night_start_confirm(task_count, resuming=resuming))
+        approved = await desk.review(hyg_words.night_start_confirm(task_count, resuming=resuming))
     except EOFError:
         approved = False
     if not approved:

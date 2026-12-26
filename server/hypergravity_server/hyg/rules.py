@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .. import words as texts
 from .. import i18n
 from . import words as hyg_words
-from .commands import DONE, FAILED, Desk
+from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .screen import Screen
 from .words import count, moment, one_line, plain, uses_24_hour_clock, when
@@ -497,6 +497,8 @@ def _emit_lines(screen: Screen, lines: list[str], *, to_stderr: bool, kind: str 
 
 
 async def _confirm(desk: Desk, prompt: str) -> bool:
+    if reviews(desk):
+        return await desk.review(prompt)
     if desk.keyboard is None:
         raise HygProblem(hyg_words.RULES_NEEDS_TERMINAL)
     try:

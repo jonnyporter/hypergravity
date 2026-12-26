@@ -89,7 +89,11 @@ async def test_a_model_from_the_first_look_to_the_trash(
     went: list[Path] = []
     monkeypatch.setattr(getting, "move_to_trash", lambda path: went.append(path) or True)
     keys += ["n", "y"]
-    assert await hyg("trash", "small") == "" and not went
+    from hypergravity_server.hyg.confirm import NotConfirmed
+
+    with pytest.raises(NotConfirmed, match="Nothing changed"):
+        await hyg("trash", "small")
+    assert not went and keys == ["y"]
     assert await hyg("trash", "small") == "Moved Small to the Trash.\n" and len(went) == 1
 
 

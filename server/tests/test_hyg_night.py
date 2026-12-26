@@ -10,7 +10,9 @@ from typing import Any
 
 import httpx
 import pytest
+from hyg_review import run_review, with_preview
 
+from hypergravity_server.hyg.confirm import NotConfirmed
 from hypergravity_server import words
 from hypergravity_server.hyg import night, rules, week
 from hypergravity_server.hyg import words as hyg_words
@@ -50,10 +52,11 @@ def _run_hyg(
     async def go() -> int:
         client = httpx.AsyncClient(
             base_url="http://127.0.0.1",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(with_preview(handler)),
         )
         async with Mac("http://127.0.0.1", "tok", client=client) as mac:
-            return await action(Desk(mac, screen, keyboard, args))  # type: ignore[arg-type]
+            desk = Desk(mac, screen, keyboard, args)  # type: ignore[arg-type]
+            return await run_review(action(desk), err)  # type: ignore[arg-type]
 
     code = asyncio.run(go())
     return code, out.getvalue(), err.getvalue()
@@ -437,7 +440,7 @@ def test_night_status_plan_add_rm_reorder_settings(tmp_path: Path) -> None:
     )
     assert "nt-9" in out
 
-    code, out, _ = _run_hyg(mutate_handler, ["night", "rm", "nt-9"])
+    code, out, _ = _run_hyg(mutate_handler, ["night", "rm", "nt-9", "--yes"])
     assert code == 0
     assert sent[-1] == ("DELETE", "/api/night/tasks/nt-9", None)
     assert hyg_words.night_task_removed("nt-9") in out
@@ -519,12 +522,12 @@ def test_night_start_tty_confirm_and_gates() -> None:
         return _handler
 
     # Non-TTY refuses before POST /api/night/start, including with --json.
-    with pytest.raises(HygProblem, match=hyg_words.NIGHT_NEEDS_TERMINAL):
+    with pytest.raises(NotConfirmed, match="terminal"):
         _run_hyg(make_handler(), ["night", "start"], keyboard=None)
     assert all(path != "/api/night/start" for _, path, _ in sent)
 
     sent.clear()
-    with pytest.raises(HygProblem, match=hyg_words.NIGHT_NEEDS_TERMINAL):
+    with pytest.raises(NotConfirmed, match="terminal"):
         _run_hyg(make_handler(), ["night", "start", "--json"], keyboard=None)
     assert all(path != "/api/night/start" for _, path, _ in sent)
 
@@ -555,7 +558,7 @@ def test_night_start_tty_confirm_and_gates() -> None:
     sent.clear()
     kb = _FakeKeyboard(keys=["y"])
     code, out, err = _run_hyg(make_handler(), ["night", "start", "--json"], keyboard=kb)
-    assert code == 0 and kb.allowed_history == ["yn"]
+    assert code == 0 and kb.allowed_history == ["yn\r\n"]
     assert sent[-1] == ("POST", "/api/night/start", {"plan_hash": "c3f8a1"})
     assert "Never merges or pushes." in err
     assert json.loads(out)["status"] == "starting"
@@ -670,7 +673,10 @@ def test_night_pause_stop_report_and_old_helper() -> None:
     code, out, _ = _run_hyg(handler, ["night", "pause"], keyboard=None)
     assert code == 0 and hyg_words.NIGHT_SHIFT_PAUSED in out
 
-    code, out, _ = _run_hyg(handler, ["night", "stop"], keyboard=None)
+    with pytest.raises(NotConfirmed, match="terminal"):
+        _run_hyg(handler, ["night", "stop"], keyboard=None)
+    assert not any("/stop" in url for _, url, _ in sent)
+    code, out, _ = _run_hyg(handler, ["night", "stop", "--yes"], keyboard=None)
     assert code == 0 and hyg_words.NIGHT_SHIFT_STOPPING in out
 
     sent.clear()
@@ -897,12 +903,12 @@ def test_rules_suggest_list_accept_later_and_never(tmp_path: Path) -> None:
 
     # Non-TTY refuses --accept before POST, including with --json.
     sent.clear()
-    with pytest.raises(HygProblem, match=hyg_words.RULES_NEEDS_TERMINAL):
+    with pytest.raises(NotConfirmed, match="terminal"):
         _run_hyg(make_handler([_sample_suggestion()]), ["rules", "suggest", "--accept", "sg-1"], keyboard=None)
     assert len(sent) == 1
 
     sent.clear()
-    with pytest.raises(HygProblem, match=hyg_words.RULES_NEEDS_TERMINAL):
+    with pytest.raises(NotConfirmed, match="terminal"):
         _run_hyg(make_handler([_sample_suggestion()]), ["rules", "suggest", "--accept", "sg-1", "--json"], keyboard=None)
     assert len(sent) == 1
 
@@ -935,7 +941,7 @@ def test_rules_suggest_list_accept_later_and_never(tmp_path: Path) -> None:
         ["rules", "suggest", "--accept", "sg-1"],
         keyboard=kb,
     )
-    assert code == 0 and kb.allowed_history == ["yn"]
+    assert code == 0 and kb.allowed_history == ["yn\r\n"]
     assert sent[1][2] == {"confirm": True, "expected_hash": "sha-existing"}
     assert "Added to AGENTS.md" in out
 

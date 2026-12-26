@@ -14,7 +14,9 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from hyg_review import run_review, with_preview
 
+from hypergravity_server.hyg.confirm import NotConfirmed
 from hypergravity_server.hyg import __main__ as hyg_main
 from hypergravity_server.hyg import commands, follow, workers
 from hypergravity_server.hyg import words as hyg_words
@@ -55,10 +57,11 @@ def _run_cli(
 
     async def go() -> int:
         client = httpx.AsyncClient(
-            base_url="http://127.0.0.1", transport=httpx.MockTransport(handler)
+            base_url="http://127.0.0.1", transport=httpx.MockTransport(with_preview(handler))
         )
         async with Mac("http://127.0.0.1", "tok", client=client) as mac:
-            return await action(Desk(mac, screen, keyboard, args))  # type: ignore[arg-type]
+            desk = Desk(mac, screen, keyboard, args)  # type: ignore[arg-type]
+            return await run_review(action(desk), err)  # type: ignore[arg-type]
 
     code = asyncio.run(go())
     return code, out.getvalue(), err.getvalue()
@@ -591,7 +594,7 @@ def test_race_create_show_keep_and_remove_loser() -> None:
             return httpx.Response(200, json=_sample_race(kept="s-codex-1", removed=True))
         raise AssertionError(request.url.path)
 
-    with pytest.raises(HygProblem, match="Needs confirmation in a terminal"):
+    with pytest.raises(NotConfirmed, match="Needs confirmation in a terminal"):
         _run_cli(decided_handler, ["race", "remove-loser", "race-9f1c"], keyboard=None)
     assert all(m != "POST" for m, _, _ in rm_calls)
 
@@ -836,7 +839,7 @@ def test_split_propose_start_and_land_group() -> None:
 
     # Start requires terminal confirmation.
     calls.clear()
-    with pytest.raises(HygProblem, match="Needs confirmation in a terminal"):
+    with pytest.raises(NotConfirmed, match="Needs confirmation in a terminal"):
         _run_cli(handler, ["split", "--start", "grp-4a2b"], keyboard=None)
     assert all(path != "/api/groups/grp-4a2b/start" for _, path, _, _ in calls)
 
@@ -873,7 +876,11 @@ def test_split_propose_start_and_land_group() -> None:
 
     # land --group with explicit ID.
     calls.clear()
-    lcode, lout, _ = _run_cli(handler, ["land", "--group", "grp-4a2b"])
+    with pytest.raises(NotConfirmed, match="terminal"):
+        _run_cli(handler, ["land", "--group", "grp-4a2b"])
+    assert calls == []
+    calls.clear()
+    lcode, lout, _ = _run_cli(handler, ["land", "--yes", "--group", "grp-4a2b"])
     assert lcode == 0
     assert calls == [("POST", "/api/groups/grp-4a2b/land", {}, {})]
     assert "landed" in lout
@@ -881,7 +888,7 @@ def test_split_propose_start_and_land_group() -> None:
     # land --group returning failed exits 1.
     fcode, fout, _ = _run_cli(
         lambda req: httpx.Response(200, json=_sample_group("failed", error="Clash in parser.py.")),
-        ["land", "--group", "grp-4a2b"],
+        ["land", "--yes", "--group", "grp-4a2b"],
     )
     assert fcode == 1 and "Clash in parser.py." in fout
 
@@ -893,14 +900,14 @@ def test_split_propose_start_and_land_group() -> None:
             return httpx.Response(200, json=_sample_group("landed"))
         raise AssertionError(request.url.path)
 
-    rlcode, rlout, _ = _run_cli(ready_handler, ["land", "--group", "--json"])
+    rlcode, rlout, _ = _run_cli(ready_handler, ["land", "--yes", "--group", "--json"])
     assert rlcode == 0 and json.loads(rlout)["state"] == "landed"
 
     with pytest.raises(HygProblem, match="No split plan is ready"):
-        _run_cli(lambda req: httpx.Response(200, json={"groups": [_sample_group("working")]}), ["land", "--group"])
+        _run_cli(lambda req: httpx.Response(200, json={"groups": [_sample_group("working")]}), ["land", "--yes", "--group"])
 
     with pytest.raises(HygProblem, match="Update Hypergravity"):
-        _run_cli(lambda req: httpx.Response(404, json={"detail": "Not Found"}), ["land", "--group", "grp-4a2b"])
+        _run_cli(lambda req: httpx.Response(404, json={"detail": "Not Found"}), ["land", "--yes", "--group", "grp-4a2b"])
 
 
 def test_land_group_rejects_multiple_ready_and_talk_leaves_session_empty() -> None:
@@ -950,7 +957,7 @@ def test_land_group_rejects_multiple_ready_and_talk_leaves_session_empty() -> No
         raise AssertionError(request.url.path)
 
     with pytest.raises(HygProblem, match=r"Multiple split plans are ready[\s\S]*grp-aaaa[\s\S]*grp-bbbb"):
-        _run_cli(two_ready_handler, ["land", "--group"])
+        _run_cli(two_ready_handler, ["land", "--yes", "--group"])
     assert land_posts == []
 
     # When only one ready group has a session in the current folder, select it cleanly.
@@ -973,7 +980,7 @@ def test_land_group_rejects_multiple_ready_and_talk_leaves_session_empty() -> No
             )
         return two_ready_handler(request)
 
-    one_code, _, _ = _run_cli(one_matching_here, ["land", "--group"])
+    one_code, _, _ = _run_cli(one_matching_here, ["land", "--yes", "--group"])
     assert one_code == 0 and land_posts == ["/api/groups/grp-aaaa/land"]
 
     # Interactive /land --group must not inject the active session ID as the group ID.

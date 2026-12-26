@@ -238,7 +238,7 @@ def test_mac_terminal_builds_websocket_url_and_headers(monkeypatch: pytest.Monke
     assert mac.terminal("a/b c") == "conn"
     assert captured[0][0] == "ws://127.0.0.1:8765/ws/terminal/term-1"
     assert captured[0][1] == {
-        "additional_headers": {"Authorization": "Bearer tok-123"},
+        "additional_headers": {"Authorization": "Bearer tok-123", "Accept-Language": "en", "X-Hypergravity-Sure": "1"},
         "proxy": None,
         "max_size": None,
         "open_timeout": 10,

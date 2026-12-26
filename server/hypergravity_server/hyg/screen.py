@@ -264,6 +264,9 @@ class Keyboard:
             return await self._read(take)
         finally:
             termios.tcsetattr(self._handle, termios.TCSANOW, before)
+            # macOS sets PENDIN on returning to canonical mode.
+            if before[3] & termios.ICANON and not before[3] & getattr(termios, "PENDIN", 0):
+                termios.tcflush(self._handle, termios.TCIFLUSH)
 
     async def line(self, *, or_empty: bool = False) -> str:
         """A line, ended with return."""

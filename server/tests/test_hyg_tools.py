@@ -284,23 +284,25 @@ def test_tools_overview_skills_and_server_lifecycle(home: ToolsHome) -> None:
     assert "mentions network" in listed_skills.stdout
     assert "Checked" in listed_skills.stdout
 
-    # Non-TTY gate rejects `add` with exit 1.
+    # Non-TTY gate rejects `add` with exit 3.
     mcp_script = _write_fake_mcp(home.root / "fake_mcp.py")
     blocked = home.hyg(proj, "tools", "servers", "add", "--name", "Fake", "--command", str(mcp_script))
-    assert blocked.returncode == 1
+    assert blocked.returncode == 3
     assert "terminal" in blocked.stderr
     assert json.loads(home.hyg(proj, "tools", "servers", "--json").stdout) == []
 
     # Interactive PTY `add`: decline adds nothing; confirm adds and connects.
     declined = home.terminal(proj, "tools", "servers", "add", "--name", "Fake", "--command", str(mcp_script))
     declined.sees("does not receive your Hypergravity pairing key")
+    declined.sees("[y/N]")
     declined.press("n")
     declined.sees("Nothing changed.")
     assert declined.ends() == 1
     assert json.loads(home.hyg(proj, "tools", "servers", "--json").stdout) == []
 
     added = home.terminal(proj, "tools", "servers", "add", "--name", "Fake", "--command", str(mcp_script), "--json")
-    added.sees("Add and start Fake?")
+    added.sees("Fake")
+    added.sees("[y/N]")
     added.press("y")
     assert added.ends() == 0
     created = json.loads(next(line for line in reversed(added.text.splitlines()) if line.startswith("{")))
@@ -314,22 +316,24 @@ def test_tools_overview_skills_and_server_lifecycle(home: ToolsHome) -> None:
     assert listed.returncode == 0, listed.stderr
     assert "Fake" in listed.stdout and "Ready" in listed.stdout and server_id in listed.stdout
 
-    stopped = home.hyg(proj, "tools", "servers", "stop", "Fake", "--json")
+    stopped = home.hyg(proj, "tools", "servers", "stop", "Fake", "--yes", "--json")
     assert stopped.returncode == 0, stopped.stderr
     assert json.loads(stopped.stdout)["state"] == "stopped"
 
     # Remove requires confirmation in a terminal.
     rm_no_tty = home.hyg(proj, "tools", "servers", "remove", "Fake")
-    assert rm_no_tty.returncode == 1 and "terminal" in rm_no_tty.stderr
+    assert rm_no_tty.returncode == 3 and "terminal" in rm_no_tty.stderr
 
     rm_no = home.terminal(proj, "tools", "servers", "remove", "Fake")
-    rm_no.sees("Remove Fake server?")
+    rm_no.sees("Fake")
+    rm_no.sees("[y/N]")
     rm_no.press("n")
     assert rm_no.ends() == 1
     assert len(json.loads(home.hyg(proj, "tools", "servers", "--json").stdout)) == 1
 
     rm_yes = home.terminal(proj, "tools", "servers", "remove", "Fake")
     rm_yes.sees("Existing sessions keep their history.")
+    rm_yes.sees("[y/N]")
     rm_yes.press("y")
     rm_yes.sees("Removed Fake server.")
     assert rm_yes.ends() == 0

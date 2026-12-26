@@ -10,7 +10,9 @@ from typing import Any
 
 import httpx
 import pytest
+from hyg_review import run_review, with_preview
 
+from hypergravity_server.hyg.confirm import NotConfirmed
 from hypergravity_server import words
 from hypergravity_server.hyg import rules
 from hypergravity_server.hyg import words as hyg_words
@@ -52,9 +54,10 @@ def _run_rules(
     screen = Screen(out=out, err=err)
 
     async def go() -> int:
-        client = httpx.AsyncClient(base_url="http://127.0.0.1", transport=httpx.MockTransport(handler))
+        client = httpx.AsyncClient(base_url="http://127.0.0.1", transport=httpx.MockTransport(with_preview(handler)))
         async with Mac("http://127.0.0.1", "tok", client=client) as mac:
-            return await action(Desk(mac, screen, keyboard, args))  # type: ignore[arg-type]
+            desk = Desk(mac, screen, keyboard, args)  # type: ignore[arg-type]
+            return await run_review(action(desk), err)  # type: ignore[arg-type]
 
     code = asyncio.run(go())
     return code, out.getvalue(), err.getvalue()
@@ -299,12 +302,12 @@ def test_new_rule_strips_project_path_and_gates_on_tty(tmp_path: Path) -> None:
         )
 
     # Non-TTY refuses before POST /api/rules (including with --json).
-    with pytest.raises(HygProblem, match=hyg_words.RULES_NEEDS_TERMINAL):
+    with pytest.raises(NotConfirmed, match="terminal"):
         _run_rules(handler, "new", "-C", str(tmp_path), "Every weekday at 8, look at new issues", keyboard=None)
     assert [path for _, path, _ in sent] == ["/api/rules/preview"]
 
     sent.clear()
-    with pytest.raises(HygProblem, match=hyg_words.RULES_NEEDS_TERMINAL):
+    with pytest.raises(NotConfirmed, match="terminal"):
         _run_rules(handler, "new", "-C", str(tmp_path), "--json", "Every weekday at 8, look at new issues", keyboard=None)
     assert [path for _, path, _ in sent] == ["/api/rules/preview"]
 
@@ -400,7 +403,7 @@ def test_show_on_off_and_run_flows() -> None:
 
     # Turning on requires TTY confirm and sends expected_hash.
     sent.clear()
-    with pytest.raises(HygProblem, match=hyg_words.RULES_NEEDS_TERMINAL):
+    with pytest.raises(NotConfirmed, match="terminal"):
         _run_rules(handler, "on", "triage-issues", keyboard=None)
     assert [method for method, _, _ in sent] == ["GET"]
 
@@ -465,7 +468,7 @@ def test_show_on_off_and_run_flows() -> None:
 
         return _inner
 
-    with pytest.raises(HygProblem, match=hyg_words.RULES_NEEDS_TERMINAL):
+    with pytest.raises(NotConfirmed, match="terminal"):
         _run_rules(run_handler("succeeded"), "run", "triage-issues", keyboard=None)
     assert [method for method, _, _ in sent] == ["GET"]
 
@@ -757,7 +760,7 @@ def test_pause_resume_history_and_old_helper() -> None:
 
     # Resume requires TTY confirm and surfaces disk_paused.
     sent.clear()
-    with pytest.raises(HygProblem, match=hyg_words.RULES_NEEDS_TERMINAL):
+    with pytest.raises(NotConfirmed, match="terminal"):
         _run_rules(handler, "resume", keyboard=None)
     assert sent == []
 

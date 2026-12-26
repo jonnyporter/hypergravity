@@ -29,7 +29,7 @@ from .. import words
 from ..config import get_db_path
 from ..lifecycle import lock_path_for
 from . import words as hyg_words
-from .commands import DONE, FAILED, Desk, follow, place_of
+from .commands import DONE, FAILED, Desk, reviews, follow, place_of
 from .follow import proof_of
 from .mac import HygProblem, Mac, open_app
 from .screen import Screen
@@ -123,7 +123,7 @@ async def check(desk: Desk) -> int:
         raise HygProblem(words.NOT_OFFERED)
     if args.choose or args.add or not (args.list or args.only or any(check["is_chosen"] for check in found["checks"])):
         # What runs by itself from now on is decided by a person. An agent that calls `hyg` has no keys.
-        if desk.keyboard is None:
+        if desk.keyboard is None and not (args.add and getattr(args, "yes", False)):
             raise HygProblem(words.CHOOSE_IN_A_TERMINAL)
         await desk.mac.post(path, {"trust": await _choose(desk, found["checks"])}, limit=60)
         found = await desk.mac.get(path, limit=60)
@@ -182,7 +182,7 @@ async def _repo_checks(desk: Desk, session: dict[str, Any], path: str, found: di
     ids = {r["id"] for r in rows}
     body: dict[str, Any] = {"repo": rows[0]["id"]} if args.repo else {}
     if args.add or args.choose:
-        if not args.repo or not desk.keyboard:
+        if not args.repo or not (desk.keyboard or args.add and getattr(args, "yes", False)):
             raise HygProblem(words.CHOOSE_IN_A_TERMINAL)
         body["trust"] = await _choose(desk, rows[0]["checks"])
     if args.only:
@@ -247,14 +247,14 @@ def _name(check: dict[str, Any]) -> str:
 
 async def _choose(desk: Desk, checks: list[dict[str, Any]]) -> list[Any]:
     """Those that count for the project from now on. Shows the whole command of each."""
-    assert desk.keyboard is not None
     screen, chosen = desk.screen, [check["id"] for check in checks if check["is_chosen"]]
     if desk.args.add:
         command = desk.args.add[0]
         screen.say(f"  {plain(command, strict=True)}", "asked")
-        if not await desk.confirm(words.RUN_THIS_BY_ITSELF):
+        if not await desk.review(words.RUN_THIS_BY_ITSELF):
             raise HygProblem(words.NOTHING_CHOSEN)
         return [*chosen, {"command": command}]
+    assert desk.keyboard is not None
     lines = [screen.bold(words.WHICH_CHECKS)]
     for number, check in enumerate(checks, 1):
         command = f"  {screen.dim(plain(check['command'], strict=True))}" if check["command"] != check["name"] else ""
@@ -325,7 +325,7 @@ async def _land_all(desk: Desk) -> int:
     for row in rows:
         desk.screen.say(one_line(row["title"], 60))
     target = project["target"]
-    if not await desk.confirm(i18n.t("hyg.work._land_all", "Merge {value1} into {value2}?", value1=len(rows), value2=plain(target))):  # words: draft
+    if not await desk.review(i18n.t("hyg.work._land_all", "Merge {value1} into {value2}?", value1=len(rows), value2=plain(target))):  # words: draft
         return FAILED
     sessions = [{"id": row["session_id"], "tip": row["tip"], "tree": row["tree"]} for row in rows]
     made = await desk.mac.post("/api/project/merge-all", {
@@ -415,8 +415,8 @@ async def land(desk: Desk) -> int:
         for r in repos:
             if r["id"] in tips:
                 desk.screen.say(one_line(r["name"]))
-        prompt = "Undo the safe parts of this merge?" if desk.args.only_safe else "Undo this merge in these repositories?"  # words: draft
-        if not await desk.confirm(prompt):
+        prompt = i18n.t("hyg.review.safe", "Undo the safe parts of this merge?") if desk.args.only_safe else i18n.t("hyg.review.undo", "Undo this merge in these repositories?")  # words: draft
+        if not await desk.review(prompt):
             return FAILED
         result = await desk.mac.post(path + "/undo-merge", {
             "landing_id": work["landing_id"], "expected_tips": tips, "only_safe": desk.args.only_safe,
@@ -430,9 +430,9 @@ async def land(desk: Desk) -> int:
             for rid, reason in result.get("skipped", {}).items():
                 desk.screen.tell(f"{plain(names.get(rid, rid))}  {plain(reason)}")
         return DONE if result.get("phase") == "rolled_back" else FAILED
+    if not work["landing"] and (work.get("main") or {}).get("state") == "in_main":
+        return _outcome(desk, work)
     if repos and not work["landing"]:
-        if (work.get("main") or {}).get("state") == "in_main":
-            return _outcome(desk, work)
         if not all(r.get("tip") and r.get("tree") and r.get("target_tip") for r in repos):
             raise HygProblem(words.NOT_OFFERED)
         body = {
@@ -443,7 +443,7 @@ async def land(desk: Desk) -> int:
             body["repo_messages"] = {r["id"]: desk.args.message for r in repos}
         for r in repos:
             desk.screen.say(f"{one_line(r['rel_path'])}  {plain(r['tip'][:9])}  {plain(r['target_tip'][:9])}")
-        if not await desk.confirm("Merge these repositories together?"):  # words: draft
+        if not await desk.review(i18n.t("hyg.review.land", "Merge these repositories together?")):  # words: draft
             return FAILED
 
     async def start() -> None:
@@ -777,7 +777,7 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
     args, screen = desk.args, desk.screen
     raw_folder = getattr(args, "folder", None)
     folder = _resolve_folder(raw_folder)
-    if desk.keyboard is None:
+    if desk.keyboard is None and not reviews(desk):
         raise HygProblem(i18n.t("hyg.work._restore_checkpoint", "Needs confirmation in a terminal."))
     toplevel, project_root = _git_roots(folder)
     display_root = project_root or folder
@@ -803,14 +803,16 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
         screen.say("\n".join(lines), "asked")
         return rest
 
-    while True:
-        changes = preview.get("changes") or []
-        if not changes:
-            if args.json:
-                _json(desk, {"files": [], "moved_aside": [], "moved_to": None, "before": None})
-            else:
-                screen.tell(hyg_words.PROJECT_CHECKPOINT_NO_CHANGES)
-            return DONE
+    if not preview.get("changes"):
+        if args.json:
+            _json(desk, {"files": [], "moved_aside": [], "moved_to": None, "before": None})
+        else:
+            screen.tell(hyg_words.PROJECT_CHECKPOINT_NO_CHANGES)
+        return DONE
+
+    async def choose() -> bool:
+        assert desk.keyboard
+        nonlocal preview
         rest = render_preview(preview)
         while True:
             keys = {"y": i18n.t("hyg.key.yes", "yes"), "n": i18n.t("hyg.key.no", "no")}
@@ -819,22 +821,38 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
             prompt = f"{screen.bold(hyg_words.PROJECT_RESTORE_CONFIRM)}  " + "  ".join(
                 f"{screen.accent(key)} {screen.dim(label)}" for key, label in keys.items()
             )
-            screen.say(prompt, "asked")
-            key = await desk.keyboard.key("".join(keys))
+            screen.say(prompt + " [y/N]", "asked")
+            key = await desk.keyboard.key("".join(keys) + "\r\n")
             if key == "v":
                 screen.say("\n".join(_format_change(screen, change) for change in rest), "asked")
                 rest = []
             else:
                 break
         if key != "y":
-            return FAILED
+            return False
         latest = await desk.mac.post(f"{base}/preview", {"files": files}, params=params, limit=120)
-        if _preview_signature(latest) == _preview_signature(preview):
-            break
-        preview = latest
-        screen.say(hyg_words.PROJECT_PREVIEW_CHANGED, "asked")
+        if _preview_signature(latest) != _preview_signature(preview):
+            screen.say(hyg_words.PROJECT_PREVIEW_CHANGED, "asked")
+            preview = latest
+            raise PreviewChanged
+        return True
 
-    restored = await desk.mac.post(f"{base}/restore", {"files": files, "is_undo": is_undo}, params=params, limit=120)
+    class PreviewChanged(Exception):
+        pass
+
+    while True:
+        try:
+            options: dict[str, Any] = {}
+            if reviews(desk):
+                options["prompt"] = choose
+            elif not await choose():
+                return FAILED
+            restored = await desk.mac.post(
+                f"{base}/restore", {"files": files, "is_undo": is_undo}, params=params, limit=120, **options,
+            )
+            break
+        except PreviewChanged:
+            continue
     if args.json:
         _json(desk, restored)
         return DONE
@@ -904,7 +922,7 @@ async def project(desk: Desk) -> int:
                         for path, r in choices.items()]
             for row in selected:
                 screen.say(("+ " if row["included"] else "- ") + plain(row["rel_path"], strict=True))
-            if not await desk.confirm("Use these repositories for new tasks?"):  # words: draft
+            if not await desk.confirm(i18n.t("hyg.review.repos", "Use these repositories for new tasks?")):  # words: draft
                 return FAILED
             picture = await desk.mac.call("PATCH", "/api/project", params=params, json={"repos": selected})
             configured = {r["rel_path"]: r for r in picture["repos"]}

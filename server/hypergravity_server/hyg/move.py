@@ -4,7 +4,7 @@ import argparse
 import json
 
 from .. import i18n
-from .commands import DONE, FAILED, Desk
+from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .places import describe, resolve
 from .preview import quote_session_id, single_line
@@ -27,7 +27,7 @@ async def move(desk: Desk) -> int:
     sid = quote_session_id(session["id"])
     title = single_line(session.get("title") or sid)
     if args.fork:
-        if not await desk.confirm(i18n.t("hyg.move.move.2", "Fork “{title}” here as a separate session?", title=title)):  # words: draft
+        if not await desk.review(i18n.t("hyg.move.move.2", "Fork “{title}” here as a separate session?", title=title)):  # words: draft
             return FAILED
         result = await desk.mac.post(f"/api/sessions/{sid}/move/reclaim")
     else:
@@ -39,7 +39,7 @@ async def move(desk: Desk) -> int:
         if args.target_path:
             body["target_path"] = args.target_path
             where += " " + single_line(args.target_path)
-        if not await desk.confirm(i18n.t("hyg.move.move.3", "Move “{title}” to {where}? Secrets stay here.", title=title, where=where)):  # words: draft
+        if not await desk.review(i18n.t("hyg.move.move.3", "Move “{title}” to {where}? Secrets stay here.", title=title, where=where)):  # words: draft
             return FAILED
         result = await desk.mac.post(f"/api/sessions/{sid}/move", body, limit=300)
     if args.json:

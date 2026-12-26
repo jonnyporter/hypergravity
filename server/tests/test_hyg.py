@@ -268,10 +268,13 @@ def test_approve_a_change_with_a_key(home: Home) -> None:
     assert shown.splitlines()[0] == "days.py  +1 -1"
     assert '-    day = row["date"]' in shown
     assert home.hyg(folder, "diff", "--names").stdout == "days.py  +1 -1\n"
-    made = home.hyg(folder, "commit", "-m", "Rows without a date")
+    declined = home.hyg(folder, "commit", "-m", "Rows without a date")
+    assert declined.returncode == 3 and "--yes" in declined.stderr
+    assert len(declined.stderr.splitlines()) == 1
+    made = home.hyg(folder, "commit", "--yes", "-m", "Rows without a date")
     assert made.stdout == "Committed: Rows without a date\n", made.stderr
     assert git(folder, "log", "-1", "--format=%s").strip() == "Rows without a date"
-    assert home.hyg(folder, "commit").returncode == 1
+    assert home.hyg(folder, "commit", "--yes").returncode == 1
 
 
 def test_say_no_to_a_command(home: Home) -> None:
@@ -446,9 +449,31 @@ def test_a_copy_of_its_own_and_back(home: Home) -> None:
     assert 'row["date"]' in (folder / "days.py").read_text()
     # The folder it came from finds the session, although the work is somewhere else.
     assert home.hyg(folder, "commit", "-m", "In the copy").returncode == 0
-    merged = home.hyg(folder, "merge")
+    assert home.hyg(folder, "merge").returncode == 3
+    assert 'row["date"]' in (folder / "days.py").read_text()
+    merged = home.hyg(folder, "merge", "--yes")
     assert merged.stdout.startswith("1 commit merged into main in "), merged.stderr
     assert 'row.get("date")' in (folder / "days.py").read_text()
+
+
+def test_one_task_needs_a_yes_before_landing(home: Home) -> None:
+    folder = home.folder("single")
+    done = home.hyg(folder, "--copy", "--edits", "[write new.txt]")
+    assert done.returncode == 0, done.stderr
+    copy = Path(home.last()["workspace_path"])
+    assert home.hyg(folder, "land").returncode == 3
+    assert not (folder / "new.txt").exists()
+    tty = home.terminal(folder, "land")
+    tty.sees("main")
+    tty.sees("[y/N]")
+    tty.press("\r")
+    assert tty.ends() == 1 and not (folder / "new.txt").exists()
+    landed = home.hyg(folder, "land", "--yes")
+    assert landed.returncode == 0, landed.stdout + landed.stderr
+    assert (folder / "new.txt").read_bytes() == (copy / "new.txt").read_bytes()
+    assert home.hyg(folder, "land").returncode == 0
+    assert home.hyg(folder, "clean-up").returncode == 3 and copy.is_dir()
+    assert home.hyg(folder, "clean-up", "--yes").returncode == 0 and not copy.exists()
 
 
 def test_puts_the_files_back(home: Home) -> None:
@@ -464,7 +489,7 @@ def test_puts_the_files_back(home: Home) -> None:
     there.sees("Files restored")
     assert there.ends() == 0
     assert not (folder / "new.txt").exists()
-    assert home.hyg(folder, "back", "--undo").returncode == 0
+    assert home.hyg(folder, "back", "--undo", "--yes").returncode == 0
     assert (folder / "new.txt").exists()
 
 
@@ -580,18 +605,21 @@ def test_from_the_checks_to_main(home: Home) -> None:
     done = home.hyg(folder, "go", "--edits", "[write broken]")
     assert done.returncode == 1 and f"{texts.FIX_CHECKS}: hyg fix" in done.stderr, done.stderr
     assert "1 is not 2" in home.hyg(folder, "check").stdout
-    assert home.hyg(folder, "land").returncode == 1
+    assert home.hyg(folder, "land", "--yes").returncode == 1
     assert home.hyg(folder, "ls", "--here").stdout.startswith(texts.STATES["needs_you"])
     listed = json.loads(home.hyg(folder, "check", "--list", "--json").stdout)
     assert [check["result"]["state"] for check in listed["checks"] if check["is_chosen"]] == ["failed"]
     copy = Path(home.last()["workspace_path"])
     (copy / "broken").unlink()
 
-    landed = home.hyg(folder, "land", "-m", "Rows without a date")
+    assert home.hyg(folder, "land").returncode == 3
+    assert (folder / "days.py").read_text() != (copy / "days.py").read_text()
+    landed = home.hyg(folder, "land", "--yes", "-m", "Rows without a date")
     assert landed.returncode == 0 and f"{texts.REMOVE_COPY}: hyg clean-up" in landed.stdout, landed.stdout + landed.stderr
     assert 'row.get("date")' in (folder / "days.py").read_text() and not (folder / "broken").exists()
     assert home.hyg(folder, "land").returncode == 0
-    assert home.hyg(folder, "clean-up").returncode == 0 and not copy.exists()
+    assert home.hyg(folder, "clean-up").returncode == 3 and copy.exists()
+    assert home.hyg(folder, "clean-up", "--yes").returncode == 0 and not copy.exists()
 
 
 @pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
@@ -602,7 +630,9 @@ def test_project_permissions(home: Home) -> None:
     rows = json.loads(home.hyg(folder, "project", "--allowed", "--json").stdout)
     assert rows == [{"command": "npm test", "project": picture["path"], "since": since}]
     assert "npm test" in home.hyg(folder, "project", "--allowed").stdout
-    assert home.hyg(folder, "project", "--revoke", "npm test").returncode == 0
+    assert home.hyg(folder, "project", "--revoke", "npm test").returncode == 3
+    assert "npm test" in home.hyg(folder, "project", "--allowed").stdout
+    assert home.hyg(folder, "project", "--revoke", "npm test", "--yes").returncode == 0
     assert json.loads(home.hyg(folder, "project", "--allowed", "--json").stdout) == []
 
 
@@ -626,7 +656,9 @@ def test_the_project_and_what_runs(home: Home) -> None:
     try:
         until(lambda: f"port {port}" in home.hyg(folder, "running").stdout)
         assert home.hyg(folder, "running", "--stop", "1").returncode == 1
-        stopped = home.hyg(folder, "running", "--stop", str(port))
+        assert home.hyg(folder, "running", "--stop", str(port)).returncode == 3
+        assert server.poll() is None
+        stopped = home.hyg(folder, "running", "--stop", str(port), "--yes")
         assert stopped.returncode == 0 and str(port) in stopped.stdout, stopped.stderr
         assert server.wait(5) != 0 and str(port) not in home.hyg(folder, "running").stdout
     finally:
@@ -635,9 +667,12 @@ def test_the_project_and_what_runs(home: Home) -> None:
 
 def test_the_code_for_a_phone_stays_in_the_terminal(home: Home) -> None:
     done = home.hyg(home.root, "pair")
-    assert done.returncode == 1
+    assert done.returncode == 3
+    assert home.hyg(home.root, "pair", "--yes").returncode == 3
     assert home.token not in done.stdout + done.stderr
     there = home.terminal(home.root, "pair")
+    there.sees("[y/N]")
+    there.press("y")
     there.sees("Anyone with this code can use this Mac.")
     assert there.ends() == 0
 
@@ -1274,7 +1309,7 @@ def test_project_init_and_checkpoints(home: Home, tmp_path: Path) -> None:
 
     # Without a terminal, restore refuses before modifying anything.
     no_tty = home.hyg(repo, "project", "restore", cp_id)
-    assert no_tty.returncode == 1 and "Needs confirmation in a terminal." in no_tty.stderr
+    assert no_tty.returncode == 3 and "Needs confirmation in a terminal." in no_tty.stderr
     assert (repo / "a.txt").read_text() == "edited a\n"
 
     # Declining confirmation leaves every file untouched.

@@ -547,7 +547,10 @@ async def _set_env(desk: Desk, place: dict[str, str], rel: Path, name: str) -> i
         value = await _read_secret(desk.screen, words.env_prompt(plain(name, strict=True)))
     else:
         raise HygProblem(words.ENV_NEEDS_TERMINAL)
-    saved = await desk.mac.post("/api/env/save", {"path": path, "set": {name: value}}, params=place, limit=60)
+    body = {"path": path, "set": {name: value}, "only_new": not exists}
+    saved = await desk.mac.post("/api/env/save", body, params=place, limit=60)
+    if name in (saved.get("would_change") or []):
+        raise HygProblem(texts.SURE_CHANGED)
     also = len(saved.get("also_in") or [])
     desk.screen.tell(words.env_saved(plain(name, strict=True), plain(path, strict=True), also))
     _warn_saved(desk.screen, saved.get("env"), path, name)

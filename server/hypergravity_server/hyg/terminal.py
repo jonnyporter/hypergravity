@@ -25,7 +25,7 @@ from urllib.parse import quote
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 
 from . import words as hyg_words
-from .commands import DONE, FAILED, Desk
+from .commands import DONE, FAILED, Desk, reviews
 from .mac import KEY_CHANGED, HygProblem
 from .screen import Screen
 from .words import count, plain, short_path
@@ -474,11 +474,11 @@ async def terminal(desk: Desk) -> int:
         target = _find_terminal(items, args.close_id)
         target_id = str(target["id"])
         if _is_running(target):
-            if desk.keyboard is None:
+            if desk.keyboard is None and not reviews(desk):
                 raise HygProblem(hyg_words.NEEDS_CONFIRMATION)
             title = plain(str(target.get("title") or target_id), strict=True)
             desk.screen.say(desk.screen.dim(f"{title} ({plain(target_id, strict=True)})"), "asked")
-            if not await desk.confirm(hyg_words.TERMINAL_END_ASK):
+            if not await desk.review(hyg_words.TERMINAL_END_ASK):
                 desk.screen.say(desk.screen.dim(hyg_words.NOTHING_CHANGED))
                 return FAILED
         keep = "true" if args.keep_log else "false"

@@ -5,10 +5,12 @@ from typing import Any
 
 import httpx
 import pytest
+from hyg_review import run_review, with_preview
 
+from hypergravity_server.hyg.confirm import NotConfirmed
 from hypergravity_server.hyg.__main__ import read
 from hypergravity_server.hyg.commands import Desk
-from hypergravity_server.hyg.mac import HygProblem, Mac
+from hypergravity_server.hyg.mac import Mac
 from hypergravity_server.hyg.screen import Screen
 
 
@@ -17,7 +19,7 @@ class Keyboard:
         self.answer = answer
 
     async def key(self, keys: str) -> str:
-        assert keys == "yn"
+        assert keys == "yn\r\n"
         return self.answer
 
 
@@ -39,12 +41,10 @@ async def run(args: str, calls: list[tuple[str, Any]], answer: str = "") -> tupl
 
     _, options, action = read(args.split())
     out, err = io.StringIO(), io.StringIO()
-    client = httpx.AsyncClient(base_url="http://mac", transport=httpx.MockTransport(handle))
+    client = httpx.AsyncClient(base_url="http://mac", transport=httpx.MockTransport(with_preview(handle)))
     async with Mac("http://mac", "token", client=client) as mac:
-        desk = Desk(mac, Screen(out, err), None, options)
-        if answer:
-            desk.keyboard = Keyboard(answer)  # type: ignore[assignment]
-        status = await action(desk)  # type: ignore[arg-type]
+        desk = Desk(mac, Screen(out, err), Keyboard(answer) if answer else None, options)  # type: ignore[arg-type]
+        status = await run_review(action(desk), err)  # type: ignore[arg-type]
     return status, out.getvalue(), err.getvalue()
 
 
@@ -56,7 +56,7 @@ async def run(args: str, calls: list[tuple[str, Any]], answer: str = "") -> tupl
 ])
 async def test_confirm(command: str, path: str, body: dict[str, Any]) -> None:
     calls = []
-    with pytest.raises(HygProblem, match="terminal"):
+    with pytest.raises(NotConfirmed, match="terminal"):
         await run(command, calls)
     assert (await run(command, calls, "n"))[0] != 0
     assert calls == []
@@ -70,7 +70,7 @@ async def test_places_and_share() -> None:
     calls = []
     assert "Studio" in (await run("places", calls))[1]
     assert json.loads((await run("places --json", calls))[1])["places"][0]["id"] == "a"
-    status, out, err = await run("share --ttl week -C .", calls)
+    status, out, err = await run("share --yes --ttl week -C .", calls)
     assert status == 0 and out.strip() == "https://relay.invalid/guest#once"
     assert "once" not in err
     assert calls == [("/api/guests", {"session_id": "task", "ttl": "week", "label": ""})]

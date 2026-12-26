@@ -1745,6 +1745,12 @@ MORE_FLAGS = _i.Word("hyg.MORE_FLAGS", "Use -C DIR for the project. Use --json f
 MORE_DONE = _i.Word("hyg.MORE_DONE", "Done.")  # words: draft
 RAW_OUTPUT = _i.Word("hyg.RAW_OUTPUT", "Redirect file bytes to a file without --json. For details use hyg doc info.")  # words: draft
 RAW_FAILED = _i.Word("hyg.RAW_FAILED", "Couldn\u2019t copy all the bytes. Check the file with hyg doc info and retry.")  # words: draft
+SURE_TERMINAL = _i.Word("hyg.SURE_TERMINAL", "Needs confirmation in a terminal. Review the action or rerun with --yes.")  # words: draft
+SURE_OLDER = _i.Word("hyg.SURE_OLDER", "Update the helper to check the details. Continue with this older version?")  # words: draft
+SURE_HELP = _i.Word("hyg.SURE_HELP", "Use --yes in scripts. Without it, a required confirmation exits 3.")  # words: draft
+SURE_MESSAGE = _i.Word("hyg.SURE_MESSAGE", "Choose a message with --before ID, or use hyg back in a terminal.")  # words: draft
+SURE_YES = _i.Word("hyg.SURE_YES", "yes")  # words: draft
+SURE_NO = _i.Word("hyg.SURE_NO", "no")  # words: draft
 __getattr__ = _i.constants(globals())
 
 

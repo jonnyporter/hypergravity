@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
+from hyg_review import with_preview
 from test_computer_session import KEY, Helper, helper, stage  # noqa: F401
 
 from hypergravity_server.computer import asking
@@ -38,7 +39,7 @@ def approval(body: dict[str, Any]) -> dict[str, Any]:
 class Terminal:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str, Any]] = []
-        self.mac = Mac("http://test", "key", client=httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(self.reply)))
+        self.mac = Mac("http://test", "key", client=httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(with_preview(self.reply))))
 
     def reply(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -61,7 +62,7 @@ class Terminal:
         return httpx.Response(200, json=data)
 
     async def run(self, *args: str) -> str:
-        name, options, action = read(["computer", *args])
+        name, options, action = read(["computer", "--yes", *args])
         assert name == "computer"
         out = io.StringIO()
         assert await action(Desk(self.mac, Screen(out=out, err=io.StringIO()), None, options)) == 0
@@ -156,13 +157,13 @@ async def test_a_noninteractive_watch_never_decides(terminal: Terminal) -> None:
 async def test_a_terminal_can_prepare_and_decline_a_step(helper: Helper) -> None:
     def request(asked: httpx.Request) -> httpx.Response:
         assert "picture" not in asked.url.path
-        response = helper.client.request(asked.method, asked.url.raw_path.decode(), headers=KEY, json=json.loads(asked.content or b"null"))
+        response = helper.client.request(asked.method, asked.url.raw_path.decode(), headers={**KEY, **{k: v for k, v in asked.headers.items() if k.startswith("x-hypergravity-")}}, json=json.loads(asked.content or b"null"))
         return httpx.Response(response.status_code, content=response.content)
 
     client = httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request))
     async with Mac("http://test", "key", client=client) as mac:
         async def run(*words: str) -> str:
-            _, args, action = read(["computer", helper.id, *words])
+            _, args, action = read(["computer", "--yes", helper.id, *words])
             out = io.StringIO()
             assert await action(Desk(mac, Screen(out=out, err=io.StringIO()), None, args)) == 0
             return out.getvalue()

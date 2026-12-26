@@ -23,6 +23,7 @@ import httpx
 from .. import words as texts
 from .. import i18n
 from . import words as hyg_words
+from .confirm import NotConfirmed, Review
 from .follow import DONE, FAILED, Follower, mark_of, proof_of
 from .mac import HygProblem, Mac, NeedsYes, open_app
 from .screen import Keyboard, Screen
@@ -136,6 +137,8 @@ class Desk:
 
     def __init__(self, mac: Mac, screen: Screen, keyboard: Keyboard | None, args: argparse.Namespace) -> None:
         self.mac, self.screen, self.keyboard, self.args = mac, screen, keyboard, args
+        if isinstance(mac, Mac):
+            mac.review = Review(screen, keyboard, getattr(args, "yes", False))
 
     @property
     def folder(self) -> Path:
@@ -169,12 +172,34 @@ class Desk:
         self.screen.say(f"{self.screen.bold(words)} {self.screen.dim(i18n.t("hyg.commands.ask_line", "Press Return for: {usual}", usual=usual))}")
         return await self.keyboard.line(or_empty=True) or usual
 
+    async def review(self, question: str) -> bool:
+        """Keep the question with the next write so the facts arrive before the key."""
+        if isinstance(self.mac, Mac) and self.mac.review:
+            self.mac.review.question = question
+            return True
+        return await self.confirm(question)
+
     async def confirm(self, words: str) -> bool:
+        if reviews(self):
+            if getattr(self.args, "yes", False):
+                return True
+            if self.keyboard is None:
+                raise NotConfirmed(hyg_words.SURE_TERMINAL)
+            self.screen.say(f"{words} [y/N]", "asked")
+            try:
+                return await self.keyboard.key("yn\r\n") == "y"
+            except EOFError:
+                return False
         if self.keyboard is None:
             raise HygProblem(i18n.t("hyg.commands.confirm", "Needs confirmation in a terminal."))
         screen = self.screen
         screen.say(f"{screen.bold(words)}  {screen.accent('y')} {screen.dim(i18n.t("hyg.commands.confirm.1", "yes"))}  {screen.accent('n')} {screen.dim(i18n.t("hyg.commands.confirm.2", "no"))}")
         return await self.keyboard.key("yn") == "y"
+
+
+def reviews(desk: Desk) -> bool:
+    """The HTTP client can ask with the actual request and the helper's facts."""
+    return isinstance(desk.mac, Mac) and desk.mac.review is not None
 
 
 def short_id(session: dict[str, Any]) -> str:
@@ -1547,7 +1572,7 @@ async def commit(desk: Desk) -> int:
             messages.append({
                 "repo_id": r["id"], "message": message, "expected_tip": r["tip"], "expected_tree": r["tree"],
             })
-        if not await desk.confirm("Commit these changes?"):  # words: draft
+        if not await desk.review(i18n.t("hyg.review.commit", "Commit these changes?")):  # words: draft
             return FAILED
         result = await desk.mac.post(path + "/git/commit", {"repo_commits": messages}, limit=900)
         for r in selected:
@@ -1582,7 +1607,7 @@ async def push(desk: Desk) -> int:
                 desk.screen.say(f"{one_line(r['rel_path'])}  {plain(r['remote'])}")
         if not items:
             raise HygProblem(texts.NOT_OFFERED)
-        if not await desk.confirm("Push these commits?"):  # words: draft
+        if not await desk.review(i18n.t("hyg.review.push", "Push these commits?")):  # words: draft
             return FAILED
         result = await desk.mac.post(f"/api/sessions/{session['id']}/push-all", {"repos": items}, limit=900)
         for r in repos:
@@ -1649,7 +1674,7 @@ async def pr(desk: Desk) -> int:
             title = desk.args.title or await desk.ask_line("Pull request title?", session["title"])
             items.append({"repo_id": r["id"], "title": title, "body": desk.args.body or "",
                           "draft": desk.args.draft, "expected_tip": r["tip"]})
-        if not await desk.confirm("Push these branches and open linked pull requests?"):  # words: draft
+        if not await desk.review(i18n.t("hyg.review.pull", "Push these branches and open linked pull requests?")):  # words: draft
             return FAILED
         result = await desk.mac.post(f"/api/sessions/{session['id']}/pull-requests", {"items": items}, limit=900)
         if desk.args.json:
@@ -1685,16 +1710,22 @@ async def back(desk: Desk) -> int:
         await desk.mac.post(f"{path}/restore", {"message_id": "undo"}, limit=120)
         screen.tell(i18n.t("hyg.commands.back.1", "Undone. Files returned to their previous state."))
         return DONE
-    if desk.keyboard is None:
-        raise HygProblem(i18n.t("hyg.commands.back.2", "Needs confirmation in a terminal."))
+    before = getattr(desk.args, "before", None)
+    if not before and desk.keyboard is None:
+        raise NotConfirmed(hyg_words.SURE_MESSAGE)
     messages = (await desk.mac.get(path))["messages"]
-    said = [m for m in messages if m["role"] in ("user", "steer")][::-1][:9]
+    said = [m for m in messages if m["role"] in ("user", "steer")][::-1]
+    said = [m for m in said if m["id"] == before] if before else said[:9]
     if not said:
         raise HygProblem(i18n.t("hyg.commands.back.3", "No messages in this session yet."))
     lines = [screen.bold(i18n.t("hyg.commands.back.4", "Restore to before which message?"))]
     lines += [f"{screen.accent(str(n))} {one_line(m['content'], 70)}  {screen.dim(when(m['created_at']))}" for n, m in enumerate(said, 1)]
-    screen.say("\n".join(lines), "asked")
-    chosen = said[int(await desk.keyboard.key("123456789"[: len(said)])) - 1]
+    if before:
+        chosen = said[0]
+    else:
+        assert desk.keyboard is not None
+        screen.say("\n".join(lines), "asked")
+        chosen = said[int(await desk.keyboard.key("123456789"[: len(said)])) - 1]
     files = (await desk.mac.get(f"{path}/restore", params={"message_id": chosen["id"]}, limit=40))["files"]
     if not files:
         screen.tell(i18n.t("hyg.commands.back.5", "Files already match that point. Nothing to restore."))
@@ -1704,7 +1735,7 @@ async def back(desk: Desk) -> int:
         fate = screen.bad(i18n.t("hyg.commands.back.6", "removed")) if file["change"] == "removed" else screen.dim(i18n.t("hyg.commands.back.7", "restored"))
         lines.append(f"  {plain(file['path'], strict=True)}  {fate}")
     screen.say("\n".join(lines), "asked")
-    if not await desk.confirm("Restore these files? Commits and conversation stay unchanged."):
+    if not await desk.review(i18n.t("hyg.review.back", "Restore these files? Commits and conversation stay unchanged.")):  # words: draft
         return FAILED
     await desk.mac.post(f"{path}/restore", {"message_id": chosen["id"]}, limit=120)
     screen.tell(i18n.t("hyg.commands.back", "Files restored. Undo with hyg back --undo."))
@@ -2042,7 +2073,7 @@ async def trash(desk: Desk) -> int:
     try:
         await desk.mac.post("/api/models/trash", {"model_id": model["id"]}, limit=60)
     except NeedsYes as asked:
-        if not await desk.confirm(str(asked)):
+        if not await desk.review(str(asked)):
             return FAILED
         await desk.mac.post("/api/models/trash", {"model_id": model["id"], "confirmed": True}, limit=60)
     desk.screen.tell(i18n.t("hyg.commands.trash", "Moved {value1} to the Trash.", value1=model['display_name']))
@@ -2059,7 +2090,7 @@ async def unload(desk: Desk) -> int:
 async def pair(desk: Desk) -> int:
     # The code is the key to this Mac, so it never goes into a file or to another program.
     if not desk.screen.answers_live:
-        raise HygProblem(i18n.t("hyg.commands.pair.1", "Pairing code is only shown in a terminal."))
+        raise NotConfirmed(i18n.t("hyg.commands.pair.1", "Pairing code is only shown in a terminal."))
     from ..pairing import render_terminal_qr
 
     # The person sits at the Mac and shows the code to a phone of their own.

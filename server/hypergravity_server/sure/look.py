@@ -375,6 +375,10 @@ async def look(
             view.seen.append((spot.full, await asyncio.to_thread(_files, Path(spot.full))))
             view.subject = _short(spot.name)
             view.facts.append(_short(spot.path))
+            if kind == "keys":
+                for field_name in ("set", "remove", "replaces", "take", "everywhere"):
+                    if isinstance(names := body.get(field_name), (dict, list)):
+                        view.facts.extend(_short(name) for name in names if isinstance(name, str))
         except Refused as exc:
             raise HTTPException(exc.status, exc.detail) from exc
     if device := path.get("device_id") or (request.scope.get("phone") if kind == "unpair" else None):

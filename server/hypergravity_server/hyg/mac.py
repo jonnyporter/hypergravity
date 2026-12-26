@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 from collections.abc import Callable
-from typing import Any, BinaryIO, Self
+from typing import TYPE_CHECKING, Any, BinaryIO, Self
 from urllib.parse import quote
 
 import httpx
@@ -17,6 +17,9 @@ from websockets.asyncio.client import ClientConnection, connect
 from .. import i18n
 from ..config import DEFAULT_PORT, get_config_path, get_db_path
 from ..lifecycle import lock_path_for
+
+if TYPE_CHECKING:
+    from .confirm import Review
 
 APP_ID = "net.oovra.hypergravity.mac"
 # Set by the script inside the app, so that `hyg` starts the app it belongs to.
@@ -61,6 +64,8 @@ class Mac:
     """The helper, once it answers. It is always this Mac, never another one."""
 
     def __init__(self, address: str, token: str, *, client: httpx.AsyncClient | None = None) -> None:
+        self.review: Review | None = None
+        self.has_sure = False
         self.address = address
         self._headers = {"Authorization": f"Bearer {token}", "Accept-Language": i18n.CURRENT_LOCALE.get(None) or preferred_language()}
         self._http = client or httpx.AsyncClient(base_url=address, headers=self._headers, trust_env=False)
@@ -128,7 +133,14 @@ class Mac:
     async def call(self, method: str, path: str, *, limit: float = 30, **more: Any) -> Any:
         try:
             headers = {"Accept-Language": self._headers["Accept-Language"], **more.pop("headers", {})}
-            answer = await self._http.request(method, path, timeout=limit, headers=headers, **more)
+            prompt = more.pop("prompt", None)
+            request = self._http.build_request(method, path, timeout=limit, headers=headers, **more)
+            if method in {"POST", "PUT", "PATCH", "DELETE"}:
+                from .confirm import send
+
+                answer = await send(self, request, prompt)
+            else:
+                answer = await self._http.send(request)
         except httpx.TimeoutException as exc:
             raise HygProblem(i18n.t("hyg.mac.call.1", "Hypergravity timed out."), code="timeout") from exc
         except httpx.HTTPError as exc:
@@ -143,7 +155,7 @@ class Mac:
             return body
         detail = body.get("detail") if isinstance(body, dict) else None
         if answer.status_code == 404 and detail == "Not Found":
-            raise HygProblem(i18n.t("hyg.mac.call", "Update Hypergravity on your Mac to use this command."), code="old_helper")
+            raise HygProblem(i18n.t("hyg.mac.call", "Update Hypergravity on your Mac to use this command."), code="old_helper", status=404)
         has_detail = isinstance(detail, str) and bool(detail)
         words = detail if has_detail else i18n.t("hyg.mac.call.3", "Hypergravity returned error {value1}.", value1=answer.status_code)
         error = (NeedsYes if isinstance(body, dict) and body.get("question") else HygProblem)(words, code=None if has_detail else "http_error", status=answer.status_code)
@@ -182,7 +194,7 @@ class Mac:
         address = self.address.replace("http://", "ws://", 1)
         return connect(
             f"{address}/ws/sessions/{session_id}",
-            additional_headers=self._headers,
+            additional_headers={**self._headers, "X-Hypergravity-Sure": "1"},
             proxy=None,
             max_size=None,
             open_timeout=10,
@@ -193,7 +205,7 @@ class Mac:
         address = self.address.replace("http://", "ws://", 1)
         return connect(
             f"{address}/ws/terminal/{quote(terminal_id, safe='')}",
-            additional_headers={"Authorization": self._headers["Authorization"]},
+            additional_headers={**self._headers, "X-Hypergravity-Sure": "1"},
             proxy=None,
             max_size=None,
             open_timeout=10,

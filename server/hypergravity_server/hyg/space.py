@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import words as hyg_words
-from .commands import DONE, FAILED, Desk
+from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .screen import Screen
 from .words import count, gigabytes, plain
@@ -98,7 +98,7 @@ async def _clear(desk: Desk, folder: Path, folders: list[dict[str, Any]]) -> int
             desk.screen.tell(hyg_words.SPACE_NOTHING_TO_CLEAR)
         return DONE
 
-    if desk.keyboard is None:
+    if desk.keyboard is None and not reviews(desk):
         raise HygProblem(hyg_words.NEEDS_CONFIRMATION)
 
     safe_bytes = sum(_nonneg_int(item.get("bytes")) for item in by_target.values())
@@ -109,7 +109,7 @@ async def _clear(desk: Desk, folder: Path, folders: list[dict[str, Any]]) -> int
         lines.append(f"  {desk.screen.dim(hyg_words.space_and_more(hidden))}")
     lines.append(desk.screen.dim(hyg_words.SPACE_CLEAR_NOTE))
     desk.screen.say("\n".join(lines), "asked")
-    if not await desk.confirm(hyg_words.space_clear_ask(decimal_size(safe_bytes), safe_copies)):
+    if not await desk.review(hyg_words.space_clear_ask(decimal_size(safe_bytes), safe_copies)):
         desk.screen.say(desk.screen.dim(hyg_words.NOTHING_CHANGED))
         return FAILED
 

@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import contextlib
 import difflib
+import io
 import re
 import shlex
 import sys
@@ -17,6 +18,7 @@ from .. import i18n, words as texts
 from . import commands as c
 from . import computer, tools
 from . import words as hyg_words
+from .confirm import NotConfirmed
 from .mac import HygProblem, Mac, preferred_language
 from .screen import Keyboard, Screen
 
@@ -95,7 +97,7 @@ Changes
   hyg why FILE:LINE    see where a line came from
   hyg land --all       merge ready tasks in order
                        --no-resolve to leave clashes
-  hyg back             restore files to before a message, --undo
+  hyg back             restore files before a message, --before ID or --undo
 
 {finished}
 
@@ -150,7 +152,7 @@ like a command, run: hyg run "stop the timer when the page closes".
         rules=hyg_words.HELP_WITH_RULES, night=hyg_words.HELP_WITH_NIGHT, list_extra=hyg_words.HELP_LIST_EXTRA,
         decisions_help=hyg_words.HELP_DECISIONS, link_help=hyg_words.HELP_LINK, moving_in=hyg_words.HELP_WITH_MOVING_IN,
         terminal=hyg_words.HELP_WITH_TERMINAL, workers_help=hyg_words.HELP_WITH_WORKERS, go_extra=hyg_words.HELP_WORKERS_GO,
-    ) + "\n" + hyg_words.MORE_HELP + "\n"
+    ) + "\n" + hyg_words.MORE_HELP + "\n" + hyg_words.SURE_HELP + "\n"
 
 
 HELP = _help()
@@ -288,7 +290,9 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     why.add_argument("location", metavar="FILE:LINE")
     why.add_argument("-s", "--session", nargs=1)
     why.add_argument("--json", action="store_true")
-    add("back", c.back, on_session=True).add_argument("--undo", action="store_true")
+    back = add("back", c.back, on_session=True).add_mutually_exclusive_group()
+    back.add_argument("--undo", action="store_true")
+    back.add_argument("--before")
     check = add("check", work.check, on_session=True)
     check.add_argument("--list", action="store_true")
     check.add_argument("--choose", action="store_true")
@@ -407,6 +411,20 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
 
 
 def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
+    """Keep --yes out of messages and arguments after a literal --."""
+    end = argv.index("--") if "--" in argv else len(argv)
+    yes = "--yes" in argv[:end]
+    if yes:
+        argv = [arg for arg in argv[:end] if arg != "--yes"] + argv[end:]
+    name, args, command = _read(argv)
+    if yes and (not argv or name in (*_STARTS, "go")):
+        raise HygProblem(hyg_words.SURE_TERMINAL)
+    args.yes = yes
+    args.operation = name
+    return name, args, command
+
+
+def _read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     """The command, what was chosen, and what does it."""
     if argv and argv[0] not in (*_STARTS, "go", "ls") and not argv[0].startswith("-"):
         from .more import perform, read_action
@@ -460,11 +478,23 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
 
 
 async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> int:
-    keyboard = Keyboard.find()
+    keyboard = Keyboard.find() if screen.err.isatty() else None
     try:
         async with await Mac.reach(say=screen.status) as mac:
             screen.status(None)
-            return await command(c.Desk(mac, screen, keyboard, args))
+            # Keep a script's refusal to one line, including commands with local previews.
+            if keyboard or getattr(args, "yes", False) or getattr(args, "operation", "") in (
+                *_STARTS, "go", "watch", "get", "agents", "terminal", "fix", "review", "ls",
+            ):
+                return await command(c.Desk(mac, screen, keyboard, args))
+            notes = io.StringIO()
+            try:
+                return await command(c.Desk(mac, Screen(screen.out, notes), None, args))
+            except NotConfirmed:
+                notes.truncate(0)
+                raise
+            finally:
+                screen.err.write(notes.getvalue())
     finally:
         screen.status(None)
         screen.end_answer()
@@ -493,6 +523,9 @@ def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
         if command is keys.keys:
             return asyncio.run(keys.start(args, screen))
         return asyncio.run(_do(args, cast(c.Command, command), screen))
+    except NotConfirmed as exc:
+        screen.say(screen.bad(i18n.t("hyg.__main__._start", "hyg: ")) + str(exc))
+        return exc.status
     except HygProblem as exc:
         screen.say(screen.bad(i18n.t("hyg.__main__._start", "hyg: ")) + str(exc))
         return c.FAILED

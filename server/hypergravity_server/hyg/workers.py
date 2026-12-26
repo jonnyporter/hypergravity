@@ -18,6 +18,7 @@ from .commands import (
     FAILED,
     MODES,
     Desk,
+    reviews,
     agent_choice,
     in_folder,
     resolve_agent_id,
@@ -663,7 +664,7 @@ async def _race_remove_loser(desk: Desk, race_id: str | None, wanted_session: st
         else:
             desk.screen.tell(f"{hyg_words.RACE_COPY_REMOVED}.")
         return DONE
-    if desk.keyboard is None:
+    if desk.keyboard is None and not reviews(desk):
         raise HygProblem(i18n.t("hyg.workers._race_remove_loser", "Needs confirmation in a terminal."))
     screen = desk.screen
     kept_entry = next((e for e in entries if e.get("session_id") == kept_id), None)
@@ -680,7 +681,7 @@ async def _race_remove_loser(desk: Desk, race_id: str | None, wanted_session: st
         agent_name = plain(str(entry.get("agent_id") or ""), strict=True)
         lines.append(f"    {sid}  {agent_name}".rstrip())
     screen.say("\n".join(lines), "asked")
-    if not await desk.confirm(hyg_words.race_confirm_remove(len(pending))):
+    if not await desk.review(hyg_words.race_confirm_remove(len(pending))):
         return FAILED
     body: dict[str, Any] = {"confirm": True}
     if target_session_id is not None:
@@ -830,7 +831,7 @@ async def _split_start(desk: Desk) -> int:
         group_id = _check_id(str(group.get("id") or ""), hyg_words.SPLIT_BAD_ID)
     if group.get("state") != "draft":
         raise HygProblem(hyg_words.SPLIT_ALREADY_STARTED)
-    if desk.keyboard is None:
+    if desk.keyboard is None and not reviews(desk):
         raise HygProblem(i18n.t("hyg.workers._split_start", "Needs confirmation in a terminal."))
     raw_parts = group.get("parts")
     part_count = len(raw_parts) if isinstance(raw_parts, list) else 0

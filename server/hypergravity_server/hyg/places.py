@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from .. import i18n
-from .commands import DONE, FAILED, Desk
+from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .preview import quote_session_id, single_line
 
@@ -46,7 +46,7 @@ async def places(desk: Desk) -> int:
             if row.get("kind") != "ssh":
                 raise HygProblem(i18n.t("hyg.places.places.1", "Choose an SSH computer."))  # words: draft
             # words: draft
-            if not await desk.confirm(i18n.t("hyg.places.places.2", "Install Hypergravity on {value1}? Uses about 45 MB of disk space at ~/.hypergravity/remote.", value1=describe(row))):
+            if not await desk.review(i18n.t("hyg.places.places.2", "Install Hypergravity on {value1}? Uses about 45 MB of disk space at ~/.hypergravity/remote.", value1=describe(row))):
                 return FAILED
             result = await desk.mac.post(f"/api/places/{pid}/install", {"confirmed": True}, limit=180)
         else:

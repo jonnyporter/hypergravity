@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from .. import words as texts
-from .commands import DONE, FAILED, Desk
+from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .screen import Screen
 from .words import count, one_line, plain
@@ -447,7 +447,8 @@ def _find_server(servers: list[dict[str, Any]], named: str) -> dict[str, Any]:
 
 
 async def _ask_required(desk: Desk, prompt: str, error: str) -> str:
-    assert desk.keyboard is not None
+    if desk.keyboard is None:
+        raise HygProblem(error)
     desk.screen.say(desk.screen.bold(prompt))
     try:
         answer = (await desk.keyboard.line(or_empty=True)).strip()
@@ -459,7 +460,8 @@ async def _ask_required(desk: Desk, prompt: str, error: str) -> str:
 
 
 async def _ask_optional(desk: Desk, prompt: str, default: str = "") -> str:
-    assert desk.keyboard is not None
+    if desk.keyboard is None:
+        return default
     try:
         if default:
             return (await desk.ask_line(prompt, default)).strip()
@@ -470,7 +472,7 @@ async def _ask_optional(desk: Desk, prompt: str, default: str = "") -> str:
 
 
 async def _add_server(desk: Desk) -> int:
-    if desk.keyboard is None:
+    if desk.keyboard is None and not reviews(desk):
         raise HygProblem(_ADD_NEEDS_TERMINAL)
     args = desk.args
     project_folder = desk.folder if (args.folder is not None or args.scope == "project") else None
@@ -594,7 +596,7 @@ async def _add_server(desk: Desk) -> int:
     else:
         desk.screen.say(f"  {plain(body['url'], strict=True)}", "asked")
         question = i18n.t("hyg.tools._add_server.13", "Add and connect to {shown_name}?", shown_name=shown_name)  # words: draft
-    if not await desk.confirm(question):
+    if not await desk.review(question):
         desk.screen.say(desk.screen.dim(_NOTHING_CHANGED))
         return FAILED
 
@@ -624,11 +626,11 @@ async def _stop_server(desk: Desk, target: str) -> int:
 
 async def _remove_server(desk: Desk, target: str) -> int:
     server = _find_server(_items(await _snapshot(desk, include_project=False), "servers"), target)
-    if desk.keyboard is None:
+    if desk.keyboard is None and not reviews(desk):
         raise HygProblem(_REMOVE_NEEDS_TERMINAL)
     shown_name = plain(str(server.get("name") or server["id"]), strict=True)
     desk.screen.say(desk.screen.dim(_REMOVE_NOTE), "asked")
-    if not await desk.confirm(i18n.t("hyg.tools._remove_server.1", "Remove {shown_name} server?", shown_name=shown_name)):  # words: draft
+    if not await desk.review(i18n.t("hyg.tools._remove_server.1", "Remove {shown_name} server?", shown_name=shown_name)):  # words: draft
         desk.screen.say(desk.screen.dim(_NOTHING_CHANGED))
         return FAILED
     encoded = quote(str(server["id"]), safe="")

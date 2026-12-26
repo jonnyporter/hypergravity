@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 from . import words as hyg_words
-from .commands import DONE, FAILED, Desk, find_session
+from .commands import DONE, FAILED, Desk, reviews, find_session
 from .mac import HygProblem
 from .screen import Screen
 from .words import count, plain, span
@@ -149,7 +149,7 @@ async def _confirm_trust(desk: Desk, action: dict[str, Any], target_folder: str)
     trust_hash = action.get("trust_hash")
     if not isinstance(trust_hash, str) or not trust_hash or not action.get("command"):
         raise HygProblem(hyg_words.ACTIONS_CANNOT_TRUST)
-    if desk.keyboard is None:
+    if desk.keyboard is None and not reviews(desk):
         raise HygProblem(hyg_words.ACTIONS_TRUST_NEEDS_TERMINAL)
     screen = desk.screen
     name = plain(str(action.get("name") or action.get("id") or "action"), strict=True)
@@ -165,7 +165,7 @@ async def _confirm_trust(desk: Desk, action: dict[str, Any], target_folder: str)
         lines.append(screen.dim(hyg_words.ACTIONS_RUNS_ON_SETTLE))
     lines.append(screen.dim(hyg_words.ACTIONS_TRUST_NOTE))
     screen.say("\n".join(lines), "asked")
-    if not await desk.confirm(hyg_words.action_trust_ask(name)):
+    if not await desk.review(hyg_words.action_trust_ask(name)):
         screen.say(screen.dim(hyg_words.NOTHING_CHANGED))
         return ""
     return trust_hash
