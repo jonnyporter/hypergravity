@@ -110,3 +110,19 @@ cd server
 - For `known`, it warms up once with `"Say OK."` so the project prefix is read and kept on disk, and notes when an earlier run's kept state is reused.
 - Across tasks, it alternates which way runs first (`today` first on every second task, `known` first on the others). Each run gets a fresh copy at the same workspace path, mode `auto`, effort `low`, and five minutes, then runs `check_<name>.py` anew on a separate copy with `--python`.
 - Finished `(way, task)` lines in `<out>/results.jsonl` are skipped on later runs, so a trial can be split with `--tasks a,b` or `--ways today` and continued. At the end it prints a Markdown table with both ways beside each other, sums, and counts right.
+
+## Guessing from project files (`from_files.py`)
+
+`from_files.py` measures offline how much of what a model wrote earlier could be guessed from the project's files on disk, without running or changing the engine. It uses `project_text.base_of` so secrets, binaries, generated files and ignored files stay out of the index, and tokenizes with the model folder's own tokenizer.
+
+```sh
+cd server
+PYTHONPATH=$PWD:$PWD/../bench:<folder with mlx>/lib/python3.13/site-packages \
+    .venv/bin/python -B ../bench/from_files.py \
+    --tokenizer "<folder of the model>" --project "<folder of the project>" \
+    --written "<file.jsonl>" --most 7
+```
+
+- `--written` has one JSON object per line for each step of a session: `{"before": "...", "text": "...", "kind": "answer" | "thought" | "call"}`.
+- Compares five sources for each kind (`answer`, `thought`, `call`) and overall: `a` nothing, `b` the conversation before with `mlx_worker/drafts.py`'s `Lookup`, `c` the project's files (longest match of the last 3 to 12 tokens, last-used file first on ties), `d` `b` with `c` where `b` has nothing, and `e` the same requiring at least 6 matching tokens before guessing.
+- Prints the index build time and size, followed by a Markdown table with tokens per step, share of tokens guessed, share of guesses wrong from the first token on, and steps saved compared with `b`.
