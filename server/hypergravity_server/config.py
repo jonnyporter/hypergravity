@@ -260,6 +260,7 @@ def _is_device(row: object) -> bool:
         and _is_key(row.get("key"))
         and _is_key(row.get("secret"))
         and all(isinstance(row.get(name), str) for name in ("name", "paired_at", "last_seen"))
+        and ("allow_terminal" not in row or isinstance(row["allow_terminal"], bool))
     )
 
 
@@ -469,9 +470,14 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         wormhole_client_proof, wormhole_host_secret = new_key(), new_key()
         dirty = True
 
-    devices = data.get("devices", {})
-    if not isinstance(devices, dict) or not all(_is_device(row) for row in devices.values()):
+    raw_devices = data.get("devices", {})
+    if not isinstance(raw_devices, dict) or not all(_is_device(row) for row in raw_devices.values()):
         raise ConfigError(f"Invalid list of phones in {path}.")
+    # Default missing allow_terminal in memory without rewriting clean config files.
+    devices = {
+        name: row if "allow_terminal" in row else {**row, "allow_terminal": False}
+        for name, row in raw_devices.items()
+    }
     before = _kept_from_before(data.get("before"))
     workers = normalize_worker_settings(data.get("workers"))
     cfg = ServerConfig(

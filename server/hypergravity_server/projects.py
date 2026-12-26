@@ -123,6 +123,12 @@ class Project(BaseModel):
     fetch_before_merge: bool = True
     # Hook name -> approved SHA-256 hex digest.
     approved_hooks: dict[str, str] = Field(default_factory=dict)
+    # Action id -> approved SHA-256 trust hash.
+    approved_actions: dict[str, str] = Field(default_factory=dict)
+    # Layout side ("create" or "remove") -> approved SHA-256 trust hash.
+    approved_layout: dict[str, str] = Field(default_factory=dict)
+    # Default copy mode read from t3.json when the caller does not override it.
+    default_env_mode: Literal["copy", "folder"] | None = None
     host_kind: Literal["github", "gitlab", "forgejo"] | None = None
     host_account: str | None = None
     branch_style: str | None = None

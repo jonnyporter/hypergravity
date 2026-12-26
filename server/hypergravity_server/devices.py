@@ -23,6 +23,7 @@ from .config import ConfigError, ServerConfig, decode_key, encode_key, update_sa
 from .db import utc_now
 from .noise import KEY, TAG, Channel, NoiseError, Responder, public
 from .rights import (
+    ALL,
     DEFAULT_DEVICE_KIND,
     DEFAULT_DEVICE_RIGHTS,
     LOOK,
@@ -93,6 +94,10 @@ def _device_rights(record: dict[str, Any]) -> str | None:
     return rights if isinstance(rights, str) and rights in VALID_DEVICE_RIGHTS else None
 
 
+def _device_allow_terminal(record: dict[str, Any]) -> bool:
+    return record.get("allow_terminal") is True and _device_rights(record) == ALL
+
+
 class Devices:
     """Everything here runs on the event loop of the helper, so nothing comes in between."""
 
@@ -105,6 +110,7 @@ class Devices:
         self.on_remove: Callable[[str], None] = lambda name: None
         self.on_change: Callable[[str], None] = lambda name: None
         self.on_rights_downgraded: Callable[[str], None] = lambda name: None
+        self.on_terminal_revoke: Callable[[str], None] = lambda name: None
         self.on_push_status: Callable[[], set[str]] = set
 
     # ------------------------------------------------------------ coming in
@@ -194,12 +200,14 @@ class Devices:
             "app": _said(about, "app", ""),
             "kind": kind,
             "rights": rights,
+            "allow_terminal": bool(before.get("allow_terminal") is True) if before is not None and rights == ALL else False,
             "last_seen": now,
         }
         is_new = (
             before is None
             or any(before.get(key) != record[key] for key in ("name", "model", "app"))
             or any(key in before and before.get(key) != record[key] for key in ("kind", "rights"))
+            or ("allow_terminal" in before and before.get("allow_terminal") is not record["allow_terminal"])
         )
         self._keep({**self._config.devices, name: record}, at_once=is_new)
         self._invitations.pop(invitation, None)
@@ -244,6 +252,10 @@ class Devices:
         record = self._config.devices.get(name)
         return _device_rights(record) if record is not None else None
 
+    def allows_terminal(self, name: str) -> bool:
+        record = self._config.devices.get(name)
+        return _device_allow_terminal(record) if record is not None else False
+
     def describe(self, name: str) -> dict[str, Any] | None:
         record = self._config.devices.get(name)
         if record is None:
@@ -261,6 +273,7 @@ class Devices:
             **{key: record.get(key) for key in ("name", "model", "app", "paired_at")},
             "kind": _device_kind(record),
             "rights": _device_rights(record),
+            "allow_terminal": _device_allow_terminal(record),
             "last_seen": utc_now() if here else record["last_seen"],
             "connected": bool(here),
             # "lan", "tailscale" or "relay", as in the list of clients.
@@ -276,8 +289,15 @@ class Devices:
         if record is None:
             return None
         old_rights = _device_rights(record)
-        updated = {**record, "kind": _device_kind(record), "rights": rights}
-        changed = record.get("rights") != rights or "kind" not in record
+        old_terminal = _device_allow_terminal(record)
+        # Preserve terminal access only when the device already had effective full rights.
+        new_terminal = old_terminal if rights == ALL else False
+        updated = {**record, "kind": _device_kind(record), "rights": rights, "allow_terminal": new_terminal}
+        changed = (
+            record.get("rights") != rights
+            or "kind" not in record
+            or record.get("allow_terminal") is not new_terminal
+        )
         if changed:
             self._keep({**self._config.devices, name: updated}, at_once=True)
         # Close active sockets when rights drop or when repairing an invalid saved value.
@@ -285,7 +305,28 @@ class Devices:
             self._end(name)
         if rights == "look" and old_rights != "look":
             self.on_rights_downgraded(name)
+        if old_terminal and not new_terminal:
+            self.on_terminal_revoke(name)
         if old_rights != rights:
+            self.on_change(name)
+        return self._row(name, self._config.devices[name], self.on_push_status())
+
+    def set_allow_terminal(self, name: str, allow_terminal: bool) -> dict[str, Any] | None:
+        """Persist phone terminal access; turning it off fires `on_terminal_revoke` without dropping pairing."""
+        if not isinstance(allow_terminal, bool):
+            raise ValueError("allow_terminal must be a boolean")
+        record = self._config.devices.get(name)
+        if record is None:
+            return None
+        if allow_terminal and _device_rights(record) != ALL:
+            raise ValueError("Terminal access requires full rights")
+        old_terminal = _device_allow_terminal(record)
+        updated = {**record, "allow_terminal": allow_terminal}
+        if record.get("allow_terminal") is not allow_terminal:
+            self._keep({**self._config.devices, name: updated}, at_once=True)
+        if old_terminal and not allow_terminal:
+            self.on_terminal_revoke(name)
+        if old_terminal != allow_terminal:
             self.on_change(name)
         return self._row(name, self._config.devices[name], self.on_push_status())
 
@@ -299,8 +340,11 @@ class Devices:
         """The phone cannot come back, and its connections have ended when this returns."""
         if name not in self._config.devices:
             return False
+        was_terminal = _device_allow_terminal(self._config.devices[name])
         self._keep({k: v for k, v in self._config.devices.items() if k != name}, at_once=True)
         self._end(name)
+        if was_terminal:
+            self.on_terminal_revoke(name)
         self.on_remove(name)
         return True
 

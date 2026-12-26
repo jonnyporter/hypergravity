@@ -2204,6 +2204,16 @@ BAD_PREVIEW_URL: Sentence = "Enter a valid http:// or https:// preview URL."
 # words: draft
 BAD_ACTION_FIELDS: Sentence = "Enter a name and command for the action."
 
+# ------------------------------------------------------------- terminal
+
+# A paired phone tried to open or control a terminal without explicit Mac approval.
+# words: draft
+TERMINAL_NOT_ALLOWED: Sentence = "Terminal access isn’t enabled for this phone."
+
+# A session already reached the active terminal cap.
+# words: draft
+TOO_MANY_TERMINALS: Sentence = "At most 12 terminals can run in one session. Close one first."
+
 # ----------------------------------------------------------------- night shift
 
 # words: draft

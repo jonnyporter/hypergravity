@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import re
 import sqlite3
+import stat
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -16,9 +19,12 @@ from typing import Any, Literal, TypeVar
 import aiosqlite
 from pydantic import ValidationError
 
-from .config import get_db_path
+from . import git_run
+from .config import get_db_path, is_config_file
 from .conversation import is_secret_path
-from .files.hiding import looks_secret, without_secrets
+from .files import text as texts
+from .files.hiding import Values, looks_secret, without_secrets
+from .files.where import LARGEST, files_with_keys
 from .models import (
     MAX_ATTACHMENT_SOURCE_CHARS,
     MAX_ATTACHMENT_TEXT_BYTES,
@@ -533,6 +539,58 @@ CREATE TABLE IF NOT EXISTS rule_dismissals (
     created_at TEXT NOT NULL,
     PRIMARY KEY (project_path, fingerprint)
 );
+
+CREATE TABLE IF NOT EXISTS terminals (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    title TEXT NOT NULL,
+    cols INTEGER NOT NULL DEFAULT 80,
+    rows INTEGER NOT NULL DEFAULT 24,
+    status TEXT NOT NULL DEFAULT 'running',
+    exit_code INTEGER,
+    log_path TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_terminals_session
+    ON terminals(session_id, created_at);
+
+CREATE TABLE IF NOT EXISTS running_actions (
+    id TEXT PRIMARY KEY,
+    project TEXT NOT NULL,
+    session_id TEXT,
+    folder TEXT NOT NULL,
+    action_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    command TEXT NOT NULL,
+    preview_url TEXT,
+    pid INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_running_actions_project
+    ON running_actions(project);
+
+CREATE INDEX IF NOT EXISTS idx_running_actions_pid_started
+    ON running_actions(pid, started_at);
+
+CREATE TABLE IF NOT EXISTS copy_setup_runs (
+    copy_path TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'idle',
+    step TEXT,
+    line TEXT NOT NULL DEFAULT '',
+    missing_json TEXT NOT NULL DEFAULT '[]',
+    settled_tip TEXT,
+    terminal_id TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_copy_setup_runs_session
+    ON copy_setup_runs(session_id);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -600,6 +658,96 @@ _APPROVAL_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("hook_summary", "TEXT"),
     ("hook_sha256", "TEXT"),
 )
+
+_COPY_SETUP_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("settled_tip", "TEXT"),
+)
+
+_UNSET: Any = object()
+
+_IS_ELSEWHERE = 0x40000000
+_MAX_SECRET_FOLDERS = 40
+_MAX_SECRET_FILES = 60
+
+_URL_USERINFO_PASSWORD = re.compile(r"(://[^/\s:@]*:)([^/\s?#,;\"'`<>]+)(@)", re.ASCII)
+_SECRET_QUERY_NAMES = (
+    r"(?:password|passwd|pwd|passphrase|secret|token|key|api_?key|access_?token"
+    r"|auth(?:orization)?|sig(?:nature)?|jwt|credential|oauth_verifier)"
+)
+_SECRET_QUERY_PARAM = re.compile(
+    rf"([?&;](?:[\w.-]*[_-])?{_SECRET_QUERY_NAMES}=)([^&#;\s\"'`<>()]+)",
+    re.IGNORECASE | re.ASCII,
+)
+_SECRET_QUERY_PARAM_URL = re.compile(
+    rf"([?&;](?:[\w.-]*[_-])?{_SECRET_QUERY_NAMES}=)([^&#;\s\"'`<>]+)",
+    re.IGNORECASE | re.ASCII,
+)
+_REDACTED_USERINFO = re.compile(r"(://[^/\s:@]*):\.\.\.@")
+
+
+def _scrub_url_secrets(text: str, *, is_url: bool = False) -> str:
+    text = _URL_USERINFO_PASSWORD.sub(r"\1...\3", text)
+    pattern = _SECRET_QUERY_PARAM_URL if is_url else _SECRET_QUERY_PARAM
+    return pattern.sub(r"\1...", text)
+
+
+def _without_secrets_keeping_redacted_userinfo(text: str) -> str:
+    if ":...@" not in text:
+        return without_secrets(text)
+    marker = "\x00"
+    while marker in text:
+        marker += "\x00"
+    # Shield the already-redacted placeholder so without_secrets does not swallow the whole URL.
+    protected = _REDACTED_USERINFO.sub(lambda m: f"{m.group(1)}{marker}@", text)
+    return without_secrets(protected).replace(marker, ":...")
+
+
+def _learn_folder_secrets(
+    values: Values, direct_dirs: Sequence[str], paths: Sequence[str]
+) -> None:
+    candidates: list[str] = list(paths)
+    for folder in direct_dirs:
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if looks_secret(entry.name):
+                        candidates.append(entry.path)
+        except OSError:
+            continue
+    seen: set[str] = set()
+    for path in candidates:
+        if len(seen) >= _MAX_SECRET_FILES:
+            break
+        try:
+            real = os.path.realpath(path)
+            if real in seen:
+                continue
+            fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        except OSError:
+            continue
+        try:
+            st = os.fstat(fd)
+            if (
+                not stat.S_ISREG(st.st_mode)
+                or st.st_size > LARGEST
+                or (getattr(st, "st_flags", 0) & _IS_ELSEWHERE)
+                or is_config_file(fd)
+            ):
+                continue
+            seen.add(real)
+            pieces: list[bytes] = []
+            left = LARGEST + 1
+            while left > 0 and (chunk := os.read(fd, min(left, 65536))):
+                pieces.append(chunk)
+                left -= len(chunk)
+            data = b"".join(pieces)
+            if len(data) > LARGEST:
+                continue
+            values.learn(real, texts.read(data)[0])
+        except (OSError, texts.NotText):
+            continue
+        finally:
+            os.close(fd)
 
 
 def _instructions(stored: str | None) -> Instructions | None:
@@ -959,6 +1107,49 @@ class AgentEndpoint:
     created_at: str
 
 
+@dataclass
+class TerminalRecord:
+    id: str
+    session_id: str
+    cwd: str
+    title: str
+    cols: int
+    rows: int
+    status: str
+    exit_code: int | None
+    log_path: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass
+class RunningActionRecord:
+    id: str
+    project: str
+    session_id: str | None
+    folder: str
+    action_id: str
+    name: str
+    command: str
+    preview_url: str | None
+    pid: int
+    started_at: str
+    created_at: str
+
+
+@dataclass
+class CopySetupRunRecord:
+    copy_path: str
+    session_id: str
+    state: str
+    step: str | None
+    line: str
+    missing: list[str]
+    settled_tip: str | None
+    terminal_id: str | None
+    updated_at: str
+
+
 def _decode_str_list(raw: str | None) -> list[str]:
     parsed = json.loads(raw or "[]")
     return [str(item) for item in parsed] if isinstance(parsed, list) else []
@@ -994,6 +1185,53 @@ def _row_to_agent_endpoint(row: aiosqlite.Row) -> AgentEndpoint:
         extra_models=_decode_str_list(row["extra_models_json"]),
         keychain_ref=str(row["keychain_ref"]),
         created_at=str(row["created_at"]),
+    )
+
+
+def _row_to_terminal(row: aiosqlite.Row) -> TerminalRecord:
+    raw_exit = row["exit_code"]
+    return TerminalRecord(
+        id=str(row["id"]),
+        session_id=str(row["session_id"]),
+        cwd=str(row["cwd"]),
+        title=str(row["title"]),
+        cols=int(row["cols"]),
+        rows=int(row["rows"]),
+        status=str(row["status"]),
+        exit_code=int(raw_exit) if raw_exit is not None else None,
+        log_path=str(row["log_path"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _row_to_running_action(row: aiosqlite.Row) -> RunningActionRecord:
+    return RunningActionRecord(
+        id=str(row["id"]),
+        project=str(row["project"]),
+        session_id=str(row["session_id"]) if row["session_id"] is not None else None,
+        folder=str(row["folder"]),
+        action_id=str(row["action_id"]),
+        name=str(row["name"]),
+        command=str(row["command"]),
+        preview_url=str(row["preview_url"]) if row["preview_url"] is not None else None,
+        pid=int(row["pid"]),
+        started_at=str(row["started_at"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+def _row_to_copy_setup_run(row: aiosqlite.Row) -> CopySetupRunRecord:
+    return CopySetupRunRecord(
+        copy_path=str(row["copy_path"]),
+        session_id=str(row["session_id"]),
+        state=str(row["state"]),
+        step=str(row["step"]) if row["step"] is not None else None,
+        line=str(row["line"]),
+        missing=_decode_str_list(row["missing_json"]),
+        settled_tip=str(row["settled_tip"]) if row["settled_tip"] is not None else None,
+        terminal_id=str(row["terminal_id"]) if row["terminal_id"] is not None else None,
+        updated_at=str(row["updated_at"]),
     )
 
 
@@ -1127,6 +1365,14 @@ class Database:
                     if col_name not in approval_cols:
                         await conn.execute(
                             f"ALTER TABLE approvals ADD COLUMN {col_name} {col_def}"
+                        )
+
+                async with conn.execute("PRAGMA table_info(copy_setup_runs)") as cur:
+                    setup_cols = {row[1] for row in await cur.fetchall()}
+                for col_name, col_def in _COPY_SETUP_MIGRATIONS:
+                    if col_name not in setup_cols:
+                        await conn.execute(
+                            f"ALTER TABLE copy_setup_runs ADD COLUMN {col_name} {col_def}"
                         )
 
                 # Repair any existing duplicate (session_id, seq) ties in stable rowid order
@@ -2080,6 +2326,10 @@ class Database:
                     removed = cur.rowcount > 0
                     if removed:
                         await _delete_session_search_rows(conn, session_id)
+                        await conn.execute(
+                            "DELETE FROM copy_setup_runs WHERE session_id = ?",
+                            (session_id,),
+                        )
                     await conn.execute("COMMIT")
                     return removed
                 except Exception:
@@ -4551,6 +4801,565 @@ class Database:
                 cur = await conn.execute(
                     "DELETE FROM agent_widgets WHERE slot = ?",
                     (slot,),
+                )
+                await conn.commit()
+                return (cur.rowcount or 0) > 0
+
+        return await self._run_write(_op)
+
+    # ------------------------------------------------------------------
+    # Terminals, running actions, and copy setup runs
+    # ------------------------------------------------------------------
+
+    async def _load_values_for_folders(self, folders: Sequence[str]) -> Values:
+        seen_dirs: list[str] = []
+        for raw in folders:
+            if not raw:
+                continue
+            try:
+                real = os.path.realpath(raw)
+            except OSError:
+                continue
+            if real not in seen_dirs and os.path.isdir(real):
+                seen_dirs.append(real)
+        if not seen_dirs:
+            return Values()
+        roots: list[str] = list(seen_dirs)
+        for folder in seen_dirs:
+            try:
+                top = await git_run.ask(folder, "rev-parse", "--show-toplevel")
+            except (git_run.GitProblem, OSError):
+                top = None
+            if top:
+                try:
+                    real_top = os.path.realpath(top)
+                except OSError:
+                    continue
+                if real_top not in roots and os.path.isdir(real_top):
+                    roots.append(real_top)
+        scan_roots = list(roots)
+        direct_dirs = list(roots)
+        paths: list[str] = []
+        for root in scan_roots:
+            try:
+                kept = await files_with_keys(root)
+            except (git_run.GitProblem, OSError):
+                continue
+            for rel in kept.paths:
+                full = os.path.join(root, rel)
+                paths.append(full)
+                parent = os.path.dirname(full)
+                if parent not in direct_dirs and len(direct_dirs) < _MAX_SECRET_FOLDERS:
+                    direct_dirs.append(parent)
+        values = Values()
+        await asyncio.to_thread(_learn_folder_secrets, values, direct_dirs, paths)
+        return values
+
+    def _scrub_text(
+        self,
+        session_id: str | None,
+        text: str,
+        *,
+        values: Values | None = None,
+        scrub: Callable[[str], str] | None = None,
+        is_url: bool = False,
+    ) -> str:
+        if not text:
+            return text
+        cleaned = str(scrub(text)) if scrub is not None else text
+        if values is not None and values._names:
+            cleaned = values.out_of(cleaned)
+        # Always invoke without_values (even with empty session_id) so global secrets are scrubbed.
+        cleaned = str(self.without_values(session_id or "", cleaned))
+        return _without_secrets_keeping_redacted_userinfo(_scrub_url_secrets(cleaned, is_url=is_url))
+
+    async def save_terminal(
+        self,
+        *,
+        id: str,
+        session_id: str,
+        cwd: str,
+        title: str,
+        cols: int = 80,
+        rows: int = 24,
+        status: str = "running",
+        exit_code: int | None = None,
+        log_path: str,
+        created_at: str | None = None,
+        updated_at: str | None = None,
+        scrub: Callable[[str], str] | None = None,
+    ) -> TerminalRecord:
+        now = utc_now()
+        values: Values | None = None
+        if scrub is None and title:
+            extra = await self.session_folders(session_id) if session_id else ()
+            values = await self._load_values_for_folders((cwd, *extra))
+        clean_title = self._scrub_text(session_id, title, values=values, scrub=scrub)
+        stamp_created = created_at or now
+        stamp_updated = updated_at or now
+
+        async def _op() -> TerminalRecord:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO terminals (
+                        id, session_id, cwd, title, cols, rows,
+                        status, exit_code, log_path, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (id) DO UPDATE SET
+                        session_id = excluded.session_id,
+                        cwd = excluded.cwd,
+                        title = excluded.title,
+                        cols = excluded.cols,
+                        rows = excluded.rows,
+                        status = excluded.status,
+                        exit_code = excluded.exit_code,
+                        log_path = excluded.log_path,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        id,
+                        session_id,
+                        cwd,
+                        clean_title,
+                        int(cols),
+                        int(rows),
+                        status,
+                        int(exit_code) if exit_code is not None else None,
+                        log_path,
+                        stamp_created,
+                        stamp_updated,
+                    ),
+                )
+                await conn.commit()
+                async with conn.execute("SELECT * FROM terminals WHERE id = ?", (id,)) as cur:
+                    row = await cur.fetchone()
+                assert row is not None
+                return _row_to_terminal(row)
+
+        return await self._run_write(_op)
+
+    async def get_terminal(self, terminal_id: str) -> TerminalRecord | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT * FROM terminals WHERE id = ?", (terminal_id,)) as cur:
+                row = await cur.fetchone()
+            return _row_to_terminal(row) if row is not None else None
+
+    async def list_terminals(self, session_id: str | None = None) -> list[TerminalRecord]:
+        if session_id is None:
+            sql = "SELECT * FROM terminals ORDER BY created_at ASC, rowid ASC"
+            params: tuple[Any, ...] = ()
+        else:
+            sql = "SELECT * FROM terminals WHERE session_id = ? ORDER BY created_at ASC, rowid ASC"
+            params = (session_id,)
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(sql, params) as cur:
+                return [_row_to_terminal(row) for row in await cur.fetchall()]
+
+    async def update_terminal(
+        self,
+        terminal_id: str,
+        *,
+        title: str | None = None,
+        cols: int | None = None,
+        rows: int | None = None,
+        status: str | None = None,
+        exit_code: int | None = _UNSET,
+        updated_at: str | None = None,
+        scrub: Callable[[str], str] | None = None,
+    ) -> TerminalRecord | None:
+        values: Values | None = None
+        if scrub is None and title:
+            # Load project secrets before taking the SQLite write lock.
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                async with conn.execute(
+                    "SELECT session_id, cwd FROM terminals WHERE id = ?", (terminal_id,)
+                ) as cur:
+                    target = await cur.fetchone()
+            if target is not None:
+                target_sid, target_cwd = str(target[0]), str(target[1])
+                extra = await self.session_folders(target_sid) if target_sid else ()
+                values = await self._load_values_for_folders((target_cwd, *extra))
+
+        async def _op() -> TerminalRecord | None:
+            async with self._connect(isolation_level=None) as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute("SELECT * FROM terminals WHERE id = ?", (terminal_id,)) as cur:
+                        existing = await cur.fetchone()
+                    if existing is None:
+                        await conn.execute("COMMIT")
+                        return None
+                    fields: dict[str, Any] = {}
+                    if title is not None:
+                        fields["title"] = self._scrub_text(
+                            str(existing["session_id"]), title, values=values, scrub=scrub
+                        )
+                    if cols is not None:
+                        fields["cols"] = int(cols)
+                    if rows is not None:
+                        fields["rows"] = int(rows)
+                    if status is not None:
+                        fields["status"] = status
+                    if exit_code is not _UNSET:
+                        fields["exit_code"] = int(exit_code) if exit_code is not None else None
+                    if fields:
+                        fields["updated_at"] = updated_at or utc_now()
+                        set_clause = ", ".join(f"{col} = ?" for col in fields)
+                        await conn.execute(
+                            f"UPDATE terminals SET {set_clause} WHERE id = ?",
+                            [*fields.values(), terminal_id],
+                        )
+                    async with conn.execute("SELECT * FROM terminals WHERE id = ?", (terminal_id,)) as cur:
+                        row = await cur.fetchone()
+                    await conn.execute("COMMIT")
+                    return _row_to_terminal(row) if row is not None else None
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def delete_terminal(self, terminal_id: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute("DELETE FROM terminals WHERE id = ?", (terminal_id,))
+                await conn.commit()
+                return (cur.rowcount or 0) > 0
+
+        return await self._run_write(_op)
+
+    async def delete_session_terminals(self, session_id: str) -> int:
+        async def _op() -> int:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute("DELETE FROM terminals WHERE session_id = ?", (session_id,))
+                await conn.commit()
+                return cur.rowcount or 0
+
+        return await self._run_write(_op)
+
+    async def save_running_action(
+        self,
+        *,
+        id: str,
+        project: str,
+        session_id: str | None = None,
+        folder: str,
+        action_id: str,
+        name: str,
+        command: str,
+        preview_url: str | None = None,
+        pid: int,
+        started_at: str,
+        created_at: str | None = None,
+        scrub: Callable[[str], str] | None = None,
+    ) -> RunningActionRecord:
+        values: Values | None = None
+        if scrub is None and (name or command or preview_url):
+            extra = await self.session_folders(session_id) if session_id else ()
+            values = await self._load_values_for_folders((project, folder, *extra))
+        clean_name = self._scrub_text(session_id, name, values=values, scrub=scrub)
+        clean_command = self._scrub_text(session_id, command, values=values, scrub=scrub)
+        clean_preview = (
+            self._scrub_text(session_id, preview_url, values=values, scrub=scrub, is_url=True)
+            if preview_url is not None
+            else None
+        )
+        stamp = created_at or utc_now()
+
+        async def _op() -> RunningActionRecord:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO running_actions (
+                        id, project, session_id, folder, action_id, name,
+                        command, preview_url, pid, started_at, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (id) DO UPDATE SET
+                        project = excluded.project,
+                        session_id = excluded.session_id,
+                        folder = excluded.folder,
+                        action_id = excluded.action_id,
+                        name = excluded.name,
+                        command = excluded.command,
+                        preview_url = excluded.preview_url,
+                        pid = excluded.pid,
+                        started_at = excluded.started_at
+                    """,
+                    (
+                        id,
+                        project,
+                        session_id,
+                        folder,
+                        action_id,
+                        clean_name,
+                        clean_command,
+                        clean_preview,
+                        int(pid),
+                        started_at,
+                        stamp,
+                    ),
+                )
+                await conn.commit()
+                async with conn.execute("SELECT * FROM running_actions WHERE id = ?", (id,)) as cur:
+                    row = await cur.fetchone()
+                assert row is not None
+                return _row_to_running_action(row)
+
+        return await self._run_write(_op)
+
+    async def get_running_action(self, id: str) -> RunningActionRecord | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT * FROM running_actions WHERE id = ?", (id,)) as cur:
+                row = await cur.fetchone()
+            return _row_to_running_action(row) if row is not None else None
+
+    async def list_running_actions(
+        self,
+        project: str | None = None,
+        *,
+        session_id: str | None = None,
+    ) -> list[RunningActionRecord]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project is not None:
+            clauses.append("project = ?")
+            params.append(project)
+        if session_id is not None:
+            clauses.append("session_id = ?")
+            params.append(session_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT * FROM running_actions {where} ORDER BY created_at ASC, rowid ASC"
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(sql, params) as cur:
+                return [_row_to_running_action(row) for row in await cur.fetchall()]
+
+    async def delete_running_action(self, id: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute("DELETE FROM running_actions WHERE id = ?", (id,))
+                await conn.commit()
+                return (cur.rowcount or 0) > 0
+
+        return await self._run_write(_op)
+
+    async def delete_running_action_by_pid(self, pid: int, started_at: str) -> int:
+        async def _op() -> int:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    "DELETE FROM running_actions WHERE pid = ? AND started_at = ?",
+                    (int(pid), started_at),
+                )
+                await conn.commit()
+                return cur.rowcount or 0
+
+        return await self._run_write(_op)
+
+    async def save_copy_setup_run(
+        self,
+        *,
+        copy_path: str,
+        session_id: str = "",
+        state: str = "idle",
+        step: str | None = None,
+        line: str = "",
+        missing: Sequence[str] = (),
+        settled_tip: str | None = _UNSET,
+        terminal_id: str | None = None,
+        updated_at: str | None = None,
+        scrub: Callable[[str], str] | None = None,
+    ) -> CopySetupRunRecord:
+        effective_sid = session_id
+        has_text = bool(step or line or any(missing))
+        if not effective_sid and has_text:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                async with conn.execute(
+                    "SELECT session_id FROM copy_setup_runs WHERE copy_path = ?",
+                    (copy_path,),
+                ) as cur:
+                    row = await cur.fetchone()
+                    if row is not None and row[0]:
+                        effective_sid = str(row[0])
+        values: Values | None = None
+        if scrub is None and has_text:
+            extra = await self.session_folders(effective_sid) if effective_sid else ()
+            values = await self._load_values_for_folders((copy_path, *extra))
+        sid = effective_sid or None
+        clean_step = (
+            self._scrub_text(sid, step, values=values, scrub=scrub)
+            if step is not None
+            else None
+        )
+        clean_line = self._scrub_text(sid, line, values=values, scrub=scrub)
+        clean_missing = [
+            self._scrub_text(sid, item, values=values, scrub=scrub) for item in missing
+        ]
+        stamp = updated_at or utc_now()
+        keep_tip = settled_tip is _UNSET
+        insert_tip = None if keep_tip else settled_tip
+
+        async def _op() -> CopySetupRunRecord:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                if keep_tip:
+                    sql = """
+                    INSERT INTO copy_setup_runs (
+                        copy_path, session_id, state, step, line,
+                        missing_json, settled_tip, terminal_id, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (copy_path) DO UPDATE SET
+                        session_id = CASE
+                            WHEN excluded.session_id = '' THEN copy_setup_runs.session_id
+                            ELSE excluded.session_id
+                        END,
+                        state = excluded.state,
+                        step = excluded.step,
+                        line = excluded.line,
+                        missing_json = excluded.missing_json,
+                        terminal_id = excluded.terminal_id,
+                        updated_at = excluded.updated_at
+                    """
+                else:
+                    sql = """
+                    INSERT INTO copy_setup_runs (
+                        copy_path, session_id, state, step, line,
+                        missing_json, settled_tip, terminal_id, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (copy_path) DO UPDATE SET
+                        session_id = CASE
+                            WHEN excluded.session_id = '' THEN copy_setup_runs.session_id
+                            ELSE excluded.session_id
+                        END,
+                        state = excluded.state,
+                        step = excluded.step,
+                        line = excluded.line,
+                        missing_json = excluded.missing_json,
+                        settled_tip = excluded.settled_tip,
+                        terminal_id = excluded.terminal_id,
+                        updated_at = excluded.updated_at
+                    """
+                await conn.execute(
+                    sql,
+                    (
+                        copy_path,
+                        session_id,
+                        state,
+                        clean_step,
+                        clean_line,
+                        json.dumps(clean_missing),
+                        insert_tip,
+                        terminal_id,
+                        stamp,
+                    ),
+                )
+                await conn.commit()
+                async with conn.execute(
+                    "SELECT * FROM copy_setup_runs WHERE copy_path = ?",
+                    (copy_path,),
+                ) as cur:
+                    row = await cur.fetchone()
+                assert row is not None
+                return _row_to_copy_setup_run(row)
+
+        return await self._run_write(_op)
+
+    async def get_copy_setup_run(self, copy_path: str) -> CopySetupRunRecord | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM copy_setup_runs WHERE copy_path = ?",
+                (copy_path,),
+            ) as cur:
+                row = await cur.fetchone()
+            return _row_to_copy_setup_run(row) if row is not None else None
+
+    async def get_copy_setup_run_for_session(self, session_id: str) -> CopySetupRunRecord | None:
+        if not session_id:
+            return None
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT * FROM copy_setup_runs
+                WHERE session_id = ?
+                ORDER BY updated_at DESC, rowid DESC
+                LIMIT 1
+                """,
+                (session_id,),
+            ) as cur:
+                row = await cur.fetchone()
+            return _row_to_copy_setup_run(row) if row is not None else None
+
+    async def set_copy_settled_tip(
+        self,
+        copy_path: str,
+        settled_tip: str,
+        *,
+        session_id: str = "",
+        updated_at: str | None = None,
+    ) -> CopySetupRunRecord:
+        stamp = updated_at or utc_now()
+
+        async def _op() -> CopySetupRunRecord:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO copy_setup_runs (
+                        copy_path, session_id, state, step, line,
+                        missing_json, settled_tip, terminal_id, updated_at
+                    ) VALUES (?, ?, 'ready', NULL, '', '[]', ?, NULL, ?)
+                    ON CONFLICT (copy_path) DO UPDATE SET
+                        settled_tip = excluded.settled_tip,
+                        session_id = CASE
+                            WHEN copy_setup_runs.session_id = '' THEN excluded.session_id
+                            ELSE copy_setup_runs.session_id
+                        END
+                    """,
+                    (copy_path, session_id, settled_tip, stamp),
+                )
+                await conn.commit()
+                async with conn.execute(
+                    "SELECT * FROM copy_setup_runs WHERE copy_path = ?",
+                    (copy_path,),
+                ) as cur:
+                    row = await cur.fetchone()
+                assert row is not None
+                return _row_to_copy_setup_run(row)
+
+        return await self._run_write(_op)
+
+    async def delete_copy_setup_run(self, copy_path: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    "DELETE FROM copy_setup_runs WHERE copy_path = ?",
+                    (copy_path,),
                 )
                 await conn.commit()
                 return (cur.rowcount or 0) > 0
