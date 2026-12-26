@@ -800,6 +800,36 @@ enum Copy {
         static let takeBackUndoneNote = "That part is back as it was."
         // words: draft
         static let sentCommentReadOnly = "Sent comments can’t be edited or removed."
+        // words: draft
+        static let findPlaceholder = "Find in changes"
+        // words: draft
+        static func partUndone(_ file: String) -> String { "Took back part of \(file)." }
+        // words: draft
+        static func guardRemoved(_ count: Int) -> String {
+            count == 1 ? "1 check removed" : "\(CountWords.number(count)) checks changed"
+        }
+        // words: draft
+        static func fineNote(_ how: String) -> String { "Fine, \(how)" }
+        // words: draft
+        static let bucketBlocked = "Blocked"
+        // words: draft
+        static let bucketFlagged = "Read first"
+        // words: draft
+        static let bucketOther = "Other changes"
+        // words: draft
+        static let bucketFine = "Fine"
+        // words: draft
+        static let bucketFolded = "Folded"
+        // words: draft
+        static let reviewNotes = "Review notes"
+        // words: draft
+        static let placesToRead = "Places to read first"
+        // words: draft
+        static let guardFindings = "Test guard findings"
+        // words: draft
+        static let onlyWhitespace = "Whitespace changes hidden"
+        // words: draft
+        static let onlyWhitespaceNote = "Turn on Show spaces to view whitespace-only edits."
     }
 
     // MARK: - Commit and pull request
@@ -2741,6 +2771,14 @@ enum Copy {
         static let loadLatest = "Load latest"
         // words: draft
         static let opensDetails = "Shows or hides agreed details"
+        // words: draft
+        static let reload = "Reload"
+        // words: draft
+        static let clearFailed = "Dismiss"
+        // words: draft
+        static let hide = "Done"
+        // words: draft
+        static let conflict = "Updated elsewhere. Reload to review the latest version before saving."
     }
 
     enum Review {

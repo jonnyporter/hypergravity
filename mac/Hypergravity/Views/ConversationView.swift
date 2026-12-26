@@ -24,6 +24,13 @@ struct ConversationView: View {
         let look = WorkSteps.Look(now.work, isHere: isInFront && scenePhase == .active)
         VStack(spacing: 0) {
             header(now)
+            AgreedStrip(
+                agreedWork: conversation.agreed,
+                checks: conversation.checks,
+                agents: app.agents,
+                projectPath: session.copyOf ?? session.workspacePath,
+                isInReach: now.isInReach
+            )
             if let plan, window.side != .plan || window.openApproval != nil {
                 // Here the strip opens the panel at the right, not a list in place.
                 Button { window.toggle(.plan) } label: { PlanStrip(progress: plan).allowsHitTesting(false) }
@@ -43,11 +50,15 @@ struct ConversationView: View {
         .environment(\.isMacInReach, app.isConnected)
         .onAppear {
             app.hold(conversation)
+            conversation.bindReviewEvents()
             window.waits(now.approval)
             window.focus()
         }
         .onDisappear { app.letGo(conversation) }
-        .task(id: session.id) { await conversation.loadChanges() }
+        .task(id: session.id) {
+            await conversation.loadChanges()
+            await conversation.agreed.look()
+        }
         .task(id: look) {
             guard look.isDue else { return }
             try? await Task.sleep(for: WorkSteps.glance)
@@ -60,8 +71,10 @@ struct ConversationView: View {
         .onChange(of: socket.streamRevision) { _, _ in conversation.watchSteps() }
         .onChange(of: socket.messages) { old, new in
             conversation.watchSteps()
-            // Something may have been written to the disk.
-            if finishedChanges(old) != finishedChanges(new) { Task { await conversation.loadChanges() } }
+            // Something may have been written to disk, or a sent message may have drained draft comments.
+            if finishedChanges(old) != finishedChanges(new) || sentMessages(old) != sentMessages(new) {
+                Task { await conversation.loadChanges() }
+            }
         }
         .onChange(of: isWorking) { _, new in if !new { Task { await conversation.loadChanges() } } }
     }
@@ -69,6 +82,12 @@ struct ConversationView: View {
     private func finishedChanges(_ messages: [ChatMessage]) -> Int {
         messages.suffix(4).reduce(0) { count, message in
             count + message.toolCalls.filter { $0.status == .completed && !StepWords.isLook($0.name) }.count
+        }
+    }
+
+    private func sentMessages(_ messages: [ChatMessage]) -> Int {
+        messages.reduce(0) { count, message in
+            count + ((message.role == .user || message.role == .steer) ? 1 : 0)
         }
     }
 
@@ -225,7 +244,8 @@ struct ConversationView: View {
     // MARK: - Below it
 
     private func foot(_ now: Standing) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let pendingComments = conversation.pendingComments
+        return VStack(alignment: .leading, spacing: 12) {
             if let connection { connection }
             if session.worker.isLocal { ModelNotice() }
             let news = app.news.map { SessionSocket.Notice(text: $0, isProblem: false) }
@@ -238,6 +258,12 @@ struct ConversationView: View {
             NextStep(now: now, conversation: conversation, steps: conversation.steps, answer: conversation.answer, onLook: look)
                 .padding(.horizontal, 4)
                 .padding(.bottom, -4)
+            if !pendingComments.isEmpty {
+                PendingCommentsStrip(comments: pendingComments) { first in
+                    window.openChanges(at: first.path, line: first.line, side: first.side)
+                }
+                .padding(.horizontal, 4)
+            }
             if let files = app.files {
                 let env = files.env(.session(session.id))
                 RunNotices(files: files, place: .session(session.id)) { path in window.openFile(path) }.padding(.horizontal, 4)
@@ -338,6 +364,302 @@ struct ConversationView: View {
     }
 }
 
+/// Pinned summary and inline editor for the agreed goal, decisions, boundaries, checks, and failed tries.
+private struct AgreedStrip: View {
+    @ObservedObject var agreedWork: AgreedWork
+    @ObservedObject var checks: ChecksWork
+    let agents: [AgentInfo]
+    let projectPath: String
+    let isInReach: Bool
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var isExpanded = false
+    @State private var draft: AgreedDraft?
+
+    var body: some View {
+        if !agreedWork.isUnsupported, let agreed = agreedWork.agreed {
+            VStack(alignment: .leading, spacing: 0) {
+                collapsedBar(agreed)
+                if isExpanded, draft != nil {
+                    editor(agreed)
+                }
+            }
+            .frame(maxWidth: ConversationView.column)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) { Rule() }
+        }
+    }
+
+    private func collapsedBar(_ agreed: Agreed) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        let summary = AgreedSummary.line(for: agreed)
+        return layout {
+            Button { toggle(agreed) } label: {
+                let textLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                textLayout {
+                    Text(Copy.Agreed.label)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.ink)
+                        .fixedSize()
+                    Text(summary)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.muted)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.row)
+            .disabled(!isExpanded && !isInReach)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(isExpanded ? Copy.Asked.closes : Copy.Asked.opens)
+
+            Button(isExpanded ? Copy.Agreed.hide : Copy.Agreed.edit) { toggle(agreed) }
+                .plainButton(HG.muted)
+                .disabled(!isExpanded && !isInReach)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func editor(_ agreed: Agreed) -> some View {
+        let listedChecks = checks.list?.checks ?? []
+        let usesListed = !listedChecks.isEmpty
+        let hasChanges = draft?.hasChanges(usingListedChecks: usesListed) == true
+        let hasConflict = draft?.hasConflict(with: agreed) == true
+        let actionLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 16))
+        return VStack(alignment: .leading, spacing: 12) {
+            field(Copy.Agreed.goal, text: draftBinding(\.goal), lines: 1...6, placeholder: Copy.Agreed.empty)
+            field(Copy.Agreed.decisions, text: draftBinding(\.decisionsText), lines: 2...6, placeholder: Copy.Agreed.decisionsPlaceholder)
+            field(Copy.Agreed.boundaries, text: draftBinding(\.boundariesText), lines: 2...6, placeholder: Copy.Agreed.boundariesPlaceholder)
+            checksSection(listedChecks)
+            if !agreed.failedTries.isEmpty {
+                failedTriesSection(agreed.failedTries, usesListedChecks: usesListed, listedChecks: listedChecks)
+            }
+            if let problem = agreedWork.problem {
+                WorkProblem(text: problem)
+            } else if hasConflict {
+                WorkProblem(text: Copy.Agreed.conflict)
+            }
+            actionLayout {
+                Button(agreedWork.isSaving ? Copy.Agreed.saving : Copy.Agreed.save) {
+                    save(usingListedChecks: usesListed)
+                }
+                .plainButton(HG.accentText, isStrong: true)
+                .disabled(!isInReach || agreedWork.isSaving || !hasChanges || hasConflict)
+
+                if agreedWork.problem != nil || hasConflict {
+                    Button(Copy.Agreed.reload) {
+                        Task {
+                            await agreedWork.look()
+                            if agreedWork.problem == nil, let refreshed = agreedWork.agreed {
+                                draft = AgreedDraft(refreshed)
+                            }
+                        }
+                    }
+                    .plainButton(HG.muted)
+                    .disabled(!isInReach || agreedWork.isSaving)
+                }
+
+                Button(Copy.Agreed.cancel) {
+                    agreedWork.problem = nil
+                    draft = nil
+                    isExpanded = false
+                }
+                .plainButton(HG.muted)
+                .disabled(agreedWork.isSaving)
+            }
+        }
+        .padding(.bottom, 12)
+        .padding(.top, 4)
+        .task(id: projectPath) {
+            if checks.list == nil { await checks.look() }
+            if let listed = checks.list?.checks, !listed.isEmpty {
+                draft?.syncListedChecks(listed)
+            }
+        }
+        .onChange(of: checks.list) { _, list in
+            if let listed = list?.checks, !listed.isEmpty {
+                draft?.syncListedChecks(listed)
+            }
+        }
+    }
+
+    private func field(_ label: String, text: Binding<String>, lines: ClosedRange<Int>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).type(Sized.note).foregroundStyle(HG.dim)
+            TextField("", text: text, prompt: Text(placeholder).foregroundStyle(HG.dim), axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(lines)
+                .type(Sized.row)
+                .foregroundStyle(HG.ink)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .codeSurface()
+                .disabled(!isInReach || agreedWork.isSaving)
+                .accessibilityLabel(label)
+        }
+    }
+
+    @ViewBuilder
+    private func checksSection(_ listedChecks: [Check]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(Copy.Agreed.checks).type(Sized.note).foregroundStyle(HG.dim)
+            if listedChecks.isEmpty {
+                TextField("", text: draftBinding(\.checksText), prompt: Text(Copy.Agreed.checksPlaceholder).foregroundStyle(HG.dim), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...3)
+                    .type(Sized.row)
+                    .foregroundStyle(HG.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .codeSurface()
+                    .disabled(!isInReach || agreedWork.isSaving)
+                    .accessibilityLabel(Copy.Agreed.checks)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(listedChecks) { check in
+                        let isOn = draft?.isSelected(check) == true
+                        Button {
+                            draft?.toggle(check)
+                        } label: {
+                            HStack(spacing: 10) {
+                                ChoiceMark(isOn: isOn, size: 13)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(check.name).type(Sized.note).foregroundStyle(HG.ink)
+                                    Text(verbatim: check.words)
+                                        .type(.macMonoSmall)
+                                        .foregroundStyle(HG.dim)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.vertical, 6)
+                            .overlay(alignment: .top) {
+                                if check.id != listedChecks.first?.id { Rule() }
+                            }
+                        }
+                        .buttonStyle(.row)
+                        .disabled(!isInReach || agreedWork.isSaving)
+                        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+                    }
+                }
+            }
+        }
+    }
+
+    private func failedTriesSection(_ items: [FailedTry], usesListedChecks: Bool, listedChecks: [Check]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(Copy.Agreed.failed).type(Sized.note).foregroundStyle(HG.dim)
+            ForEach(items) { item in
+                let agent = item.agentID.isEmpty ? nil : AgentInfo.name(of: item.agentID, in: agents)
+                let shownReason = item.summary.isEmpty || item.reason.isEmpty ? nil : item.reason
+                let meta = [agent, shownReason, item.files.isEmpty ? nil : item.files.joined(separator: ", ")]
+                    .compactMap { $0 }
+                    .joined(separator: ", ")
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+                layout {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: item.summary.isEmpty ? item.reason : item.summary)
+                            .type(Sized.note)
+                            .foregroundStyle(HG.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !meta.isEmpty {
+                            Text(verbatim: meta)
+                                .type(.macNote)
+                                .foregroundStyle(HG.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(Copy.Agreed.clearFailed) {
+                        guard let expectedRevision = draft?.baseRevision else { return }
+                        Task {
+                            let didClear = await agreedWork.clearFailedTry(id: item.id)
+                            guard didClear, let refreshed = agreedWork.agreed, let current = draft else { return }
+                            draft = current.reconcilingAfterClearFailedTry(
+                                refreshed: refreshed,
+                                expectedRevision: expectedRevision,
+                                usingListedChecks: usesListedChecks,
+                                listedChecks: listedChecks
+                            )
+                        }
+                    }
+                    .plainButton(HG.muted)
+                    .disabled(!isInReach || agreedWork.isSaving)
+                }
+                .padding(.top, item.id == items.first?.id ? 0 : 6)
+                .overlay(alignment: .top) {
+                    if item.id != items.first?.id { Rule() }
+                }
+            }
+        }
+    }
+
+    private func draftBinding(_ path: WritableKeyPath<AgreedDraft, String>) -> Binding<String> {
+        Binding(
+            get: { draft?[keyPath: path] ?? "" },
+            set: { draft?[keyPath: path] = $0 }
+        )
+    }
+
+    private func toggle(_ agreed: Agreed) {
+        if isExpanded {
+            agreedWork.problem = nil
+            draft = nil
+            isExpanded = false
+        } else {
+            draft = AgreedDraft(agreed, listedChecks: checks.list?.checks ?? [])
+            isExpanded = true
+        }
+    }
+
+    private func save(usingListedChecks: Bool) {
+        guard let current = draft else { return }
+        let update = current.update(usingListedChecks: usingListedChecks)
+        Task {
+            if await agreedWork.save(update) {
+                draft = nil
+                isExpanded = false
+            }
+        }
+    }
+}
+
+/// Quiet row above the message box counting unsent line comments.
+private struct PendingCommentsStrip: View {
+    let comments: [LineComment]
+    let onOpen: (LineComment) -> Void
+
+    var body: some View {
+        Button {
+            if let first = comments.first { onOpen(first) }
+        } label: {
+            HStack(spacing: 8) {
+                Text(Copy.Changes.commentCount(comments.count))
+                    .type(Sized.note)
+                    .foregroundStyle(HG.muted)
+                Spacer(minLength: 0)
+                Chevron(direction: .forward, width: 5, lineWidth: 1.4)
+                    .foregroundStyle(HG.dim)
+            }
+            .frame(minHeight: 28)
+        }
+        .buttonStyle(.row)
+        .accessibilityHint(Copy.Fact.opensChanges)
+    }
+}
+
 /// The row above the message box: how it stands and what can be done about it. A view of its
 /// own, so that an answer being typed draws this again and not the conversation.
 private struct NextStep: View {
@@ -358,6 +680,12 @@ private struct NextStep: View {
                 isInReach: now.isInReach,
                 subject: now.approval?.id ?? now.question?.id,
                 isReady: isReady,
+                quickAnswers: QuickQuestionAnswers.options(from: now.question, work: now.work),
+                onQuickAnswer: now.question.map { question in
+                    { option in
+                        Task { _ = await conversation.socket.answerQuestion(questionID: question.id, answer: option) }
+                    }
+                },
                 onOpen: more.map { more in { more() } }
             ) { choice in
                 switch choice {

@@ -114,6 +114,9 @@ final class WindowModel {
     var file: String?
     /// Where to go in it, until the page has gone there.
     var target: FileTarget?
+    /// File and line to jump to in Changes (for example from a pending line comment summary).
+    var changesTarget: ChangesTarget?
+    private var changesTargetNonce: UInt64 = 0
 
     var showsSidebar = true
     var isSearching = false
@@ -181,6 +184,7 @@ final class WindowModel {
             boxInSight = nil
             file = nil
             target = nil
+            changesTarget = nil
             finding = nil
             gitForm = .commit
             // These are about something that the other session may not have.
@@ -234,6 +238,14 @@ final class WindowModel {
         self.side = side
         lookAgain()
     }
+
+    func openChanges(at path: String, line: Int? = nil, side: LineComment.Side? = nil) {
+        changesTargetNonce &+= 1
+        changesTarget = ChangesTarget(path: path, line: line, side: side, nonce: changesTargetNonce)
+        open(.changes)
+    }
+
+    func clearChangesTarget() { changesTarget = nil }
 
     // MARK: - Files
 
@@ -617,6 +629,21 @@ final class WindowModel {
         guard let previous = watchedModelsWork else { return }
         previous.leave()
         watchedModelsWork = nil
+    }
+}
+
+/// Target file and optional line to reveal in the Changes side panel.
+struct ChangesTarget: Equatable, Sendable {
+    let path: String
+    let line: Int?
+    let side: LineComment.Side?
+    var nonce: UInt64 = 0
+
+    init(path: String, line: Int? = nil, side: LineComment.Side? = nil, nonce: UInt64 = 0) {
+        self.path = path
+        self.line = line
+        self.side = side
+        self.nonce = nonce
     }
 }
 

@@ -142,10 +142,16 @@ struct ChangesName: View {
 
 // MARK: - Changes
 
+private struct UndoPartRequest: Identifiable {
+    let target: PartActionTarget
+    var id: String { "\(target.path):\(target.partID)" }
+}
+
 /// What differs from the last commit, file by file.
 struct ChangesPage: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     let conversation: Conversation
     @ObservedObject var git: GitWork
@@ -160,34 +166,88 @@ struct ChangesPage: View {
 
     @AppStorage("SideBySide") private var isSplit = true
     @State private var open: String?
+    @State private var currentStopLine: Int?
+    @State private var activeScrollTarget: ChangesTarget?
+    @State private var pendingScrollTarget: ChangesTarget?
+    @State private var scrollTask: Task<Void, Never>?
+    @State private var showFind = false
+    @State private var findQuery = ""
+    @FocusState private var isFindFocused: Bool
+    @FocusState private var isListFocused: Bool
+    @State private var focusedCommentIDs: Set<String> = []
+    @State private var showsAllFindings = false
+    @State private var showsAllPlaces = false
+    @State private var showsAllNotes = false
+    @State private var confirmingUndo: UndoPartRequest?
 
     /// Below this there is no room for two halves.
     static let splitWidth: CGFloat = 760
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if let changes = conversation.changes {
-                    head(changes).padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 18)
-                    ForEach(changes.files) { file in
-                        ChangedFile(
-                            file: file,
-                            folder: session.workspacePath,
-                            isOpen: open == file.path,
-                            isSplit: isSplit && width >= Self.splitWidth,
-                            onToggle: { open = open == file.path ? nil : file.path },
-                            onWhole: { window.door.open(FileSpot(path: file.path, line: FileDiff.cached(file.diff).firstLine), FileDoor.isAlone) }
-                        )
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let changes = conversation.changes {
+                        content(changes, proxy: proxy)
+                    } else if let problem = conversation.changesProblem {
+                        VStack(alignment: .leading, spacing: 12) {
+                            WorkProblem(text: problem)
+                            Button(Copy.Changes.tryAgain) { Task { await conversation.loadChanges() } }
+                                .buttonStyle(.macPill(isFilled: false, height: 28))
+                        }
+                        .padding(20)
+                    } else {
+                        Text(Copy.Changes.checking).type(.macRow).foregroundStyle(HG.muted).padding(20)
                     }
-                    if !changes.files.isEmpty { Rule() }
-                } else if let problem = conversation.changesProblem {
-                    Text(problem).type(.macRow).foregroundStyle(HG.bad).padding(20)
-                } else {
-                    Text("Loading changes").type(.macRow).foregroundStyle(HG.muted).padding(20)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 20)
+            }
+            .focusable()
+            .focused($isListFocused)
+            .focusEffectDisabled()
+            .onKeyPress(characters: CharacterSet(charactersIn: "]jJ")) { press in
+                guard !isFindFocused, focusedCommentIDs.isEmpty,
+                      press.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
+                return moveStop(forward: true, proxy: proxy) ? .handled : .ignored
+            }
+            .onKeyPress(characters: CharacterSet(charactersIn: "[kK")) { press in
+                guard !isFindFocused, focusedCommentIDs.isEmpty,
+                      press.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
+                return moveStop(forward: false, proxy: proxy) ? .handled : .ignored
+            }
+            .onKeyPress(characters: CharacterSet(charactersIn: "fF")) { press in
+                guard !isFindFocused, focusedCommentIDs.isEmpty else { return .ignored }
+                let mods = press.modifiers.intersection([.command, .control, .option, .shift])
+                if mods == .command {
+                    return openFindIfAvailable() ? .handled : .ignored
+                }
+                guard mods.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+                return toggleFineOnOpenFile() ? .handled : .ignored
+            }
+            .onAppear {
+                if !showFind { isListFocused = true }
+            }
+            .onDisappear {
+                scrollTask?.cancel()
+                scrollTask = nil
+            }
+            .onChange(of: window.changesTarget, initial: true) { _, target in
+                guard let target else { return }
+                jump(to: target, proxy: proxy)
+                window.clearChangesTarget()
+            }
+            .onChange(of: conversation.changes, initial: true) { _, changes in
+                guard let changes else { return }
+                if open == nil {
+                    let ordered = ReviewOrder.sort(changes.files, guardFindings: changes.guardFindings, readFirst: changes.readFirst)
+                    open = pendingScrollTarget?.path ?? window.changesTarget?.path ?? window.file ?? ordered.first?.path
+                }
+                if let target = pendingScrollTarget {
+                    pendingScrollTarget = nil
+                    scheduleScroll(to: target, in: changes, proxy: proxy)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 20)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             @Bindable var window = window
@@ -198,17 +258,187 @@ struct ChangesPage: View {
                 Task { await conversation.loadChanges() }
             }
         }
+        .sheet(item: $confirmingUndo) { request in
+            UndoPartSheet(target: request.target) {
+                Task { _ = await conversation.takeBackPart(request.target) }
+            }
+        }
         .task { await conversation.loadChanges() }
         // Whatever changed the files may have committed them too.
-        .task(id: conversation.changes) { await git.look() }
-        .onChange(of: conversation.changes, initial: true) { _, changes in
-            if open == nil { open = window.file ?? changes?.files.first?.path }
+        .task(id: conversation.changes?.tree ?? conversation.changes?.files.map(\.path).joined(separator: "\n")) {
+            await git.look()
         }
     }
 
     @ViewBuilder
-    private func head(_ changes: WorkspaceChangesResponse) -> some View {
+    private func content(_ changes: WorkspaceChangesResponse, proxy: ScrollViewProxy) -> some View {
+        let supportsStep3 = ChangesPatch.supportsStep3(changes)
+        let filteredFiles = ChangesFilter.filter(changes.files, query: showFind ? findQuery : "", in: changes)
+        let review = conversation.effectiveReview
+        let isReviewStale = review?.isOutOfDate(for: changes.tree) == true
+        let buckets = ChangesBuckets(
+            files: filteredFiles,
+            guardFindings: changes.guardFindings,
+            readFirst: changes.readFirst,
+            reviewNotes: review?.notes ?? [],
+            showsAllFindings: showsAllFindings,
+            showsAllPlaces: showsAllPlaces,
+            showsAllNotes: showsAllNotes
+        )
+        let stops = ChangesStopNavigator.stops(in: buckets.orderedFiles, readFirst: changes.readFirst)
+        let recipient = ReviewRecipient.choose(session: session, agents: app.agents, models: app.models)
+        let hasMultipleBuckets = buckets.groups.count > 1
+            || buckets.groups.contains { $0.bucket != .other }
+
+        head(changes, stops: stops, recipient: recipient, supportsStep3: supportsStep3, proxy: proxy)
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
+
+        if let problem = conversation.changesProblem {
+            ProblemLine(text: problem) { Task { await conversation.loadChanges() } }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 10)
+        }
+        if let problem = conversation.partProblem {
+            ProblemLine(text: problem) { conversation.dismissPartProblem() }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 10)
+        }
+        if let undo = conversation.lastPartUndo {
+            undoBanner(text: Copy.Changes.partUndone(undo.path), isDisabled: conversation.isUndoingPart, onUndo: {
+                Task { await conversation.undoLastPartUndo() }
+            }, onDismiss: {
+                conversation.dismissPartUndo()
+            })
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+        }
+        if conversation.lastRemovedComment != nil {
+            undoBanner(text: Copy.Changes.commentRemoved, isDisabled: conversation.isRestoringComment, onUndo: {
+                Task { await conversation.undoDeleteLineComment() }
+            }, onDismiss: {
+                conversation.dismissRemovedComment()
+            })
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+        }
+
+        if let review {
+            reviewSection(review, isStale: isReviewStale, buckets: buckets, recipient: recipient, proxy: proxy)
+        } else if let problem = conversation.reviewProblem {
+            ProblemLine(text: problem) { conversation.dismissReviewProblem() }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .overlay(alignment: .bottom) { Rule() }
+        }
+
+        if showFind {
+            findBar
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .overlay(alignment: .top) { Rule() }
+                .overlay(alignment: .bottom) { Rule() }
+        }
+
+        if !changes.files.isEmpty, !changes.guardFindings.isEmpty {
+            guardFindingsSummary(buckets: buckets, proxy: proxy)
+        }
+        if !changes.files.isEmpty, let readFirst = changes.readFirst, !readFirst.places.isEmpty {
+            readFirstPlacesSummary(buckets: buckets, proxy: proxy)
+        }
+
+        if !filteredFiles.isEmpty {
+            let partActions = supportsStep3 ? makePartActions() : nil
+            ForEach(buckets.groups) { group in
+                if supportsStep3 && hasMultipleBuckets {
+                    MacLabel(group.title)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 14)
+                        .padding(.bottom, 6)
+                }
+                ForEach(group.files) { file in
+                    let fileFindings = changes.guardFindings.filter { $0.path == file.path }
+                    let hasClearFinding = fileFindings.contains(where: \.clear)
+                    ChangedFile(
+                        file: file,
+                        folder: session.workspacePath,
+                        isOpen: open == file.path,
+                        isSplit: isSplit && width >= Self.splitWidth,
+                        guardFindings: fileFindings,
+                        readFirst: changes.readFirst,
+                        reviewNotes: (review?.notes ?? []).filter { $0.path == file.path },
+                        isReviewStale: isReviewStale,
+                        comments: changes.comments.filter { $0.path == file.path },
+                        findMatch: showFind ? ChangesFilter.firstMatchingLine(in: file, query: findQuery) : nil,
+                        supportsStep3: supportsStep3,
+                        isInReach: app.isConnected,
+                        isFineInFlight: conversation.inFlightFinePaths.contains(file.path),
+                        isLoadingChanges: conversation.isLoadingChanges,
+                        draftStore: Bindable(conversation).commentDrafts,
+                        scrollTarget: activeScrollTarget,
+                        partActions: partActions,
+                        onToggle: {
+                            let willOpen = open != file.path
+                            open = willOpen ? file.path : nil
+                            if !willOpen, activeScrollTarget?.path == file.path { activeScrollTarget = nil }
+                            isListFocused = true
+                        },
+                        onWhole: { window.door.open(FileSpot(path: file.path, line: FileDiff.cached(file.diff).firstLine), FileDoor.isAlone) },
+                        onFine: { fine in
+                            guard !hasClearFinding else { return }
+                            Task {
+                                let ok = await conversation.setFileFine(file, fine: fine)
+                                if ok, fine, open == file.path { open = nil }
+                            }
+                        },
+                        onCommentFocusChange: { id, focused in
+                            if focused { focusedCommentIDs.insert(id) } else { focusedCommentIDs.remove(id) }
+                        }
+                    )
+                    .id("file:\(file.path)")
+                }
+            }
+            Rule()
+        } else if showFind, !ChangesFilter.normalized(findQuery).isEmpty {
+            Text(Copy.Changes.noMatches)
+                .type(.macRow)
+                .foregroundStyle(HG.muted)
+                .padding(20)
+        }
+    }
+
+    private func makePartActions() -> DiffPartActions {
+        DiffPartActions(
+            isInReach: app.isConnected,
+            inFlightPartIDs: conversation.inFlightPartIDs,
+            onTakeBackPart: { target in confirmingUndo = UndoPartRequest(target: target) },
+            onSetPartIncluded: { target, included in
+                Task { await conversation.setPartIncluded(target, included: included) }
+            },
+            onCreateComment: { anchor, body in
+                await conversation.createLineComment(anchor, body: body)
+            },
+            onUpdateComment: { comment, body in
+                await conversation.updateLineComment(comment, body: body)
+            },
+            onDeleteComment: { comment in
+                await conversation.deleteLineComment(comment)
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func head(
+        _ changes: WorkspaceChangesResponse,
+        stops: [ChangesTarget],
+        recipient: ReviewRecipient?,
+        supportsStep3: Bool,
+        proxy: ScrollViewProxy
+    ) -> some View {
         let count = changes.files.count
+        let review = conversation.effectiveReview
+        let isReviewing = review?.state == .running
         VStack(alignment: .leading, spacing: 8) {
             Text(title(changes))
                 .type(.macTitle)
@@ -221,8 +451,68 @@ struct ChangesPage: View {
             .type(.macRow)
             .foregroundStyle(HG.muted)
             .fixedSize(horizontal: false, vertical: true)
+
+            if changes.isGitRepo, count > 0, let readFirst = changes.readFirst, !readFirst.isEmpty {
+                let firstLines = ChangesBuckets.readFirstLineCount(in: readFirst)
+                let labels = readFirst.touchLabels.joined(separator: ", ")
+                let summary = [
+                    firstLines > 0 && readFirst.total > 0 ? Copy.Review.readFirst(first: firstLines, total: readFirst.total) : nil,
+                    labels.isEmpty ? nil : labels,
+                ].compactMap { $0 }.joined(separator: ". ")
+                if !summary.isEmpty {
+                    Button {
+                        if let first = stops.first { jump(to: first, proxy: proxy) }
+                    } label: {
+                        Text(summary)
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.row)
+                    .disabled(stops.isEmpty)
+                }
+            }
+
+            let showsSpaceToggle = ChangesPatch.showsSpaceToggle(in: changes, ignoreSpace: conversation.ignoreSpace)
+            if showsSpaceToggle || (changes.isGitRepo && count > 0) {
+                let actionLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
+                actionLayout {
+                    if changes.isGitRepo, count > 0, supportsStep3, !conversation.isReviewUnsupported, !isReviewing, let recipient {
+                        Button(recipient.label) { Task { await conversation.startReview(agentID: recipient.agentID) } }
+                            .plainButton(HG.muted)
+                            .disabled(!app.isConnected || conversation.isReviewActionInFlight)
+                    }
+                    if showsSpaceToggle {
+                        Button(conversation.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
+                            Task { await conversation.toggleIgnoreSpace() }
+                        }
+                        .plainButton(HG.muted)
+                        .disabled(!app.isConnected || conversation.isLoadingChanges)
+                    }
+                    if changes.isGitRepo, count > 0 {
+                        Button(Copy.Changes.find) { openFind() }
+                            .plainButton(HG.muted)
+                    }
+                }
+                .padding(.top, 2)
+
+                if changes.isGitRepo, count > 0, supportsStep3, !conversation.isReviewUnsupported, !isReviewing, recipient == nil {
+                    Text(Copy.Review.noAgent)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             if changes.isGitRepo {
-                HStack(spacing: 18) {
+                let secondaryLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
+                secondaryLayout {
                     if count > 0 {
                         Button("Ask about changes") { ask() }
                         Button("Copy changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
@@ -243,9 +533,314 @@ struct ChangesPage: View {
         }
     }
 
+    @ViewBuilder
+    private func reviewSection(
+        _ review: ChangeReview,
+        isStale: Bool,
+        buckets: ChangesBuckets,
+        recipient: ReviewRecipient?,
+        proxy: ScrollViewProxy
+    ) -> some View {
+        let shouldShow = conversation.reviewProblem != nil
+            || review.state == .running
+            || review.state == .failed
+            || !review.summary.isEmpty
+            || !review.notes.isEmpty
+        if shouldShow {
+            VStack(alignment: .leading, spacing: 8) {
+                if let problem = conversation.reviewProblem {
+                    ProblemLine(text: problem) { conversation.dismissReviewProblem() }
+                }
+                if review.state == .running {
+                    HStack(spacing: 10) {
+                        StatusMark(kind: .working, size: 12)
+                        Text(Copy.Review.reviewing)
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(Copy.Review.stop) { Task { await conversation.cancelReview() } }
+                            .plainButton(HG.bad)
+                            .disabled(!app.isConnected || conversation.isReviewActionInFlight)
+                    }
+                } else {
+                    if !review.summary.isEmpty {
+                        Text(verbatim: review.summary)
+                            .type(Sized.note)
+                            .foregroundStyle(review.state == .failed ? HG.bad : HG.muted)
+                            .opacity(isStale ? 0.6 : 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if isStale {
+                        let layout = typeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+                        layout {
+                            Text(Copy.Review.stale)
+                                .type(Sized.note)
+                                .foregroundStyle(HG.muted)
+                                .opacity(0.75)
+                            if let recipient {
+                                Button(Copy.Review.reviewAgain) {
+                                    Task { await conversation.startReview(agentID: recipient.agentID) }
+                                }
+                                .plainButton(HG.muted)
+                                .help(recipient.label)
+                                .disabled(!app.isConnected || conversation.isReviewActionInFlight)
+                            }
+                        }
+                    }
+                    if !buckets.visibleNotes.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(buckets.visibleNotes) { note in
+                                Button {
+                                    jump(to: ChangesTarget(path: note.path, line: note.line), proxy: proxy)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(verbatim: note.line.map { "\(note.path):\($0)" } ?? note.path)
+                                            .type(.macMonoSmall)
+                                            .foregroundStyle(HG.dim)
+                                            .lineLimit(1)
+                                            .truncationMode(.head)
+                                        Text(verbatim: note.text)
+                                            .type(Sized.note)
+                                            .foregroundStyle(HG.muted)
+                                            .multilineTextAlignment(.leading)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.row)
+                                .opacity(isStale ? 0.6 : 1)
+                            }
+                            if buckets.hiddenNotesCount > 0 {
+                                Button(Copy.Checks.showMoreFindings(buckets.hiddenNotesCount)) { showsAllNotes = true }
+                                    .plainButton(HG.muted)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rule() }
+            .overlay(alignment: .bottom) { Rule() }
+        }
+    }
+
+    private func guardFindingsSummary(buckets: ChangesBuckets, proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(Copy.Changes.guardFindings)
+                .type(Sized.note)
+                .foregroundStyle(HG.dim)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(buckets.visibleFindings) { finding in
+                Button {
+                    jump(to: ChangesTarget(path: finding.path, line: finding.line, side: ChangesScrollAnchor.jumpSide(for: finding)), proxy: proxy)
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: finding.line.map { "\(finding.path):\($0)" } ?? finding.path)
+                            .type(.macMonoSmall)
+                            .foregroundStyle(finding.clear ? HG.bad : HG.muted)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                        let detail = finding.fact.isEmpty ? finding.name : finding.fact
+                        if !detail.isEmpty {
+                            Text(verbatim: detail)
+                                .type(Sized.note)
+                                .foregroundStyle(finding.clear ? HG.ink : HG.muted)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.row)
+            }
+            if buckets.hiddenFindingsCount > 0 {
+                Button(Copy.Checks.showMoreFindings(buckets.hiddenFindingsCount)) { showsAllFindings = true }
+                    .plainButton(HG.muted)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    private func readFirstPlacesSummary(buckets: ChangesBuckets, proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(Copy.Changes.placesToRead)
+                .type(Sized.note)
+                .foregroundStyle(HG.dim)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(buckets.visiblePlaces) { place in
+                Button {
+                    jump(to: ChangesTarget(path: place.path, line: place.first, side: place.side == "base" ? .old : .new), proxy: proxy)
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: place.first == place.last ? "\(place.path):\(place.first)" : "\(place.path):\(place.first)-\(place.last)")
+                            .type(.macMonoSmall)
+                            .foregroundStyle(HG.ink)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                        if !place.reason.isEmpty {
+                            Text(verbatim: place.reason)
+                                .type(Sized.note)
+                                .foregroundStyle(HG.muted)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.row)
+            }
+            if buckets.hiddenPlacesCount > 0 {
+                Button(Copy.Checks.showMoreFindings(buckets.hiddenPlacesCount)) { showsAllPlaces = true }
+                    .plainButton(HG.muted)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    private var findBar: some View {
+        HStack(spacing: 8) {
+            TextField("", text: $findQuery, prompt: Text(Copy.Changes.findPlaceholder).foregroundStyle(HG.dim))
+                .textFieldStyle(.plain)
+                .type(.macRow)
+                .foregroundStyle(HG.ink)
+                .autocorrectionDisabled()
+                .focused($isFindFocused)
+                .accessibilityLabel(Copy.Changes.findPlaceholder)
+                .onExitCommand { closeFind() }
+            Button(Copy.Changes.close) { closeFind() }
+                .plainButton(HG.muted)
+        }
+    }
+
+    private func undoBanner(
+        text: String,
+        isDisabled: Bool = false,
+        onUndo: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            Text(text)
+                .type(Sized.note)
+                .foregroundStyle(HG.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(Copy.Changes.undoPart, action: onUndo)
+                .plainButton(HG.accentText, isStrong: true)
+                .disabled(!app.isConnected || isDisabled)
+            CloseButton(label: Copy.Changes.dismiss, action: onDismiss)
+        }
+    }
+
+    private func openFindIfAvailable() -> Bool {
+        guard let changes = conversation.changes, changes.isGitRepo, !changes.files.isEmpty else {
+            return false
+        }
+        openFind()
+        return true
+    }
+
+    private func openFind() {
+        showFind = true
+        isFindFocused = true
+    }
+
+    private func closeFind() {
+        findQuery = ""
+        showFind = false
+        isFindFocused = false
+        isListFocused = true
+    }
+
+    private func moveStop(forward: Bool, proxy: ScrollViewProxy) -> Bool {
+        guard let changes = conversation.changes else { return false }
+        let filtered = ChangesFilter.filter(changes.files, query: showFind ? findQuery : "", in: changes)
+        let ordered = ReviewOrder.sort(filtered, guardFindings: changes.guardFindings, readFirst: changes.readFirst)
+        let stops = ChangesStopNavigator.stops(in: ordered, readFirst: changes.readFirst)
+        let target = forward
+            ? ChangesStopNavigator.next(after: open, line: currentStopLine, in: stops)
+            : ChangesStopNavigator.previous(before: open, line: currentStopLine, in: stops)
+        guard let target else { return false }
+        jump(to: target, proxy: proxy)
+        return true
+    }
+
+    private func toggleFineOnOpenFile() -> Bool {
+        guard app.isConnected, !conversation.isLoadingChanges,
+              let open, let changes = conversation.changes,
+              ChangesPatch.supportsStep3(changes),
+              let file = changes.files.first(where: { $0.path == open }),
+              let isFine = file.isFine,
+              let hash = file.contentHash, !hash.isEmpty,
+              !conversation.inFlightFinePaths.contains(file.path),
+              !changes.guardFindings.contains(where: { $0.path == file.path && $0.clear }) else {
+            return false
+        }
+        let nextFine = !isFine
+        Task {
+            let ok = await conversation.setFileFine(file, fine: nextFine)
+            if ok, nextFine, self.open == file.path { self.open = nil }
+        }
+        return true
+    }
+
+    private func jump(to target: ChangesTarget, proxy: ScrollViewProxy) {
+        if showFind, let changes = conversation.changes {
+            let visible = ChangesFilter.filter(changes.files, query: findQuery, in: changes)
+            if !visible.contains(where: { $0.path == target.path }) {
+                closeFind()
+            }
+        }
+        open = target.path
+        currentStopLine = target.line
+        activeScrollTarget = target
+        if let changes = conversation.changes {
+            scheduleScroll(to: target, in: changes, proxy: proxy)
+        } else {
+            pendingScrollTarget = target
+        }
+    }
+
+    private func scheduleScroll(to target: ChangesTarget, in changes: WorkspaceChangesResponse, proxy: ScrollViewProxy) {
+        scrollTask?.cancel()
+        let splitNow = isSplit && width >= Self.splitWidth
+        let supportsStep3 = ChangesPatch.supportsStep3(changes)
+        let anchorID: String
+        let anchor: UnitPoint
+        if supportsStep3,
+           let file = changes.files.first(where: { $0.path == target.path }),
+           ChangesScrollAnchor.matches(file: file, target: target, isSplit: splitNow) {
+            anchorID = ChangesScrollAnchor.lineID(target)
+            anchor = .center
+        } else {
+            anchorID = ChangesScrollAnchor.fileID(target.path)
+            anchor = .top
+        }
+        scrollTask = Task { @MainActor in
+            // Let SwiftUI commit the newly opened file and mount its anchor ID before scrolling.
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            withAnimation(nil) {
+                proxy.scrollTo(anchorID, anchor: anchor)
+            }
+        }
+    }
+
     private func title(_ changes: WorkspaceChangesResponse) -> String {
         guard changes.isGitRepo else { return "No Git here" }
         guard changes.files.isEmpty else { return "\(CountWords.files(changes.files.count)) changed" }
+        if conversation.ignoreSpace { return Copy.Changes.onlyWhitespace }
         return ahead == nil ? "No changes" : "All changes committed"
     }
 
@@ -262,8 +857,11 @@ struct ChangesPage: View {
             return "This folder isn’t tracked by Git, so changes can’t be compared here. Every change is in the conversation."
         }
         let branch = changes.branch.map { " on \($0)" } ?? ""
-        if changes.files.isEmpty, let ahead {
-            return "\(CountWords.commits(ahead.count))\(branch) \(ahead.count == 1 ? "is" : "are") not in \(ahead.of) yet."
+        if changes.files.isEmpty {
+            if conversation.ignoreSpace { return Copy.Changes.onlyWhitespaceNote }
+            if let ahead {
+                return "\(CountWords.commits(ahead.count))\(branch) \(ahead.count == 1 ? "is" : "are") not in \(ahead.of) yet."
+            }
         }
         guard let totals = conversation.changeTotals else { return "All changes\(branch) are committed." }
         return "Uncommitted changes\(branch). \(CountWords.changes(added: totals.added, removed: totals.removed))."
@@ -275,39 +873,134 @@ struct ChangesPage: View {
     }
 }
 
+private struct UndoPartSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let target: PartActionTarget
+    let onConfirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            AskText(title: Copy.Changes.takeBackAsk(target.path), text: Copy.Changes.takeBackNote)
+            HStack(spacing: 10) {
+                Spacer()
+                Button(Copy.Agreed.cancel) { dismiss() }
+                    .buttonStyle(.macPill(isFilled: false))
+                    .keyboardShortcut(.cancelAction)
+                Button(Copy.Changes.takeBack) {
+                    onConfirm()
+                    dismiss()
+                }
+                .buttonStyle(.macPill(removes: true))
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 22)
+        }
+        .padding(26)
+        .frame(width: 420, alignment: .leading)
+        .background(HG.raised)
+        .preferredColorScheme(.dark)
+        .tint(HG.accent)
+    }
+}
+
 private struct ChangedFile: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     let file: ChangedFileItem
     let folder: String
     let isOpen: Bool
     let isSplit: Bool
+    let guardFindings: [GuardFinding]
+    let readFirst: ReadFirst?
+    let reviewNotes: [ChangeReview.Note]
+    let isReviewStale: Bool
+    let comments: [LineComment]
+    let findMatch: String?
+    let supportsStep3: Bool
+    let isInReach: Bool
+    let isFineInFlight: Bool
+    let isLoadingChanges: Bool
+    @Binding var draftStore: DiffCommentDraftStore
+    let scrollTarget: ChangesTarget?
+    let partActions: DiffPartActions?
     let onToggle: () -> Void
     let onWhole: () -> Void
+    let onFine: (Bool) -> Void
+    let onCommentFocusChange: (String, Bool) -> Void
+
+    private var clearFindingCount: Int { guardFindings.filter(\.clear).count }
+    private var canMarkFine: Bool {
+        supportsStep3 && file.isFine != nil && file.contentHash != nil && clearFindingCount == 0
+    }
 
     var body: some View {
         let diff = FileDiff.cached(file.diff)
+        let partBindings = supportsStep3 ? DiffPartBinder.bind(places: diff.places, in: file) : [:]
+        let isFine = file.isFine == true
+        let rowLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+
         VStack(alignment: .leading, spacing: 0) {
-            Button(action: onToggle) {
-                HStack(spacing: 12) {
-                    Chevron(direction: isOpen ? .down : .forward, width: isOpen ? 9 : 4.5, lineWidth: 1.4)
-                        .foregroundStyle(HG.dim)
-                        .frame(width: 9)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: file.path).type(.monoSmall).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head)
-                        Text(note(diff)).type(.macNote).foregroundStyle(HG.muted)
+            rowLayout {
+                Button(action: onToggle) {
+                    HStack(spacing: 12) {
+                        Chevron(direction: isOpen ? .down : .forward, width: isOpen ? 9 : 4.5, lineWidth: 1.4)
+                            .foregroundStyle(HG.dim)
+                            .frame(width: 9)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: file.path)
+                                .type(.monoSmall)
+                                .foregroundStyle(isFine ? HG.muted : HG.ink)
+                                .lineLimit(1)
+                                .truncationMode(isOpen ? .head : .middle)
+                            Text(note(diff))
+                                .type(.macNote)
+                                .foregroundStyle(clearFindingCount > 0 ? HG.bad : HG.muted)
+                            if let findMatch {
+                                Text(verbatim: findMatch)
+                                    .type(.macMonoSmall)
+                                    .foregroundStyle(HG.dim)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        ChangeCounts(added: diff.added, removed: diff.removed)
                     }
-                    Spacer(minLength: 0)
-                    ChangeCounts(added: diff.added, removed: diff.removed)
+                    .frame(minHeight: 54)
                 }
-                .padding(.horizontal, 20)
-                .frame(minHeight: 54)
-                .overlay(alignment: .top) { Rule() }
+                .buttonStyle(.row)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(isOpen ? "Hides changes" : "Shows changes")
+                .contextMenu { actions(diff) }
+
+                if canMarkFine, !isOpen {
+                    Button(isFine ? Copy.Changes.unmark : Copy.Changes.fine) { onFine(!isFine) }
+                        .plainButton(HG.muted)
+                        .disabled(!isInReach || isLoadingChanges || isFineInFlight)
+                }
             }
-            .buttonStyle(.row)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint(isOpen ? "Hides changes" : "Shows changes")
-            .contextMenu { actions(diff) }
+            .padding(.horizontal, 20)
+            .overlay(alignment: .top) { Rule() }
 
             if isOpen {
+                if !reviewNotes.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(reviewNotes) { note in
+                            Text(verbatim: note.line.map { "Line \($0): \(note.text)" } ?? note.text)
+                                .type(Sized.note)
+                                .foregroundStyle(HG.muted)
+                                .opacity(isReviewStale ? 0.6 : 1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+                }
+
                 if diff.isEmpty {
                     Text("No line changes to show for this file.")
                         .type(.macNote)
@@ -316,14 +1009,57 @@ private struct ChangedFile: View {
                         .padding(.bottom, 12)
                 } else {
                     Group {
-                        if isSplit, !diff.isNewFile { SplitDiffLines(places: diff.places, language: .of(path: file.path)) } else { DiffLines(places: diff.places, language: .of(path: file.path)) }
+                        if supportsStep3 {
+                            if isSplit, !diff.isNewFile {
+                                SplitDiffLines(
+                                    places: diff.places,
+                                    language: .of(path: file.path),
+                                    path: file.path,
+                                    partBindings: partBindings,
+                                    comments: comments,
+                                    partActions: partActions,
+                                    sidePadding: 20,
+                                    externalDraftStore: $draftStore,
+                                    scrollTarget: scrollTarget,
+                                    onCommentFocusChange: onCommentFocusChange
+                                )
+                            } else {
+                                UnifiedDiffLines(
+                                    places: diff.places,
+                                    language: .of(path: file.path),
+                                    path: file.path,
+                                    partBindings: partBindings,
+                                    comments: comments,
+                                    partActions: partActions,
+                                    sidePadding: 20,
+                                    externalDraftStore: $draftStore,
+                                    scrollTarget: scrollTarget,
+                                    onCommentFocusChange: onCommentFocusChange
+                                )
+                            }
+                        } else if isSplit, !diff.isNewFile {
+                            SplitDiffLines(
+                                places: diff.places,
+                                language: .of(path: file.path),
+                                sidePadding: 20
+                            )
+                        } else {
+                            DiffLines(
+                                places: diff.places,
+                                language: .of(path: file.path),
+                                sidePadding: 20
+                            )
+                        }
                     }
                     .padding(.vertical, 8)
                     .background(HG.code)
                     .overlay(alignment: .top) { Rule() }
                     .overlay(alignment: .bottom) { Rule() }
                 }
-                HStack(spacing: 18) { actions(diff) }
+                let actionLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
+                actionLayout { actions(diff) }
                     .buttonStyle(.macQuiet())
                     .padding(.horizontal, 20)
                     .padding(.vertical, 6)
@@ -334,6 +1070,11 @@ private struct ChangedFile: View {
     @ViewBuilder
     private func actions(_ diff: FileDiff) -> some View {
         let path = (folder as NSString).appendingPathComponent(file.path)
+        if canMarkFine {
+            let isFine = file.isFine == true
+            Button(isFine ? Copy.Changes.unmark : Copy.Changes.fine) { onFine(!isFine) }
+                .disabled(!isInReach || isLoadingChanges || isFineInFlight)
+        }
         if !isDeleted {
             Button("Open", action: onWhole)
             Button(Copy.Files.openOutside) { Outside.openInEditor(path) }
@@ -345,8 +1086,7 @@ private struct ChangedFile: View {
     private var isDeleted: Bool { file.status.contains("D") }
 
     private func note(_ diff: FileDiff) -> String {
-        let how = isDeleted ? "Deleted" : diff.isNewFile ? "New" : diff.places.count > 1 ? "Changed in \(CountWords.number(diff.places.count)) places" : "Changed"
-        return file.isOwn == false ? Copy.Changes.byOthers(how) : how
+        ChangesFileNote.text(file: file, diff: diff, clearFindingCount: clearFindingCount, readFirst: readFirst)
     }
 }
 

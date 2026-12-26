@@ -1167,6 +1167,515 @@ final class ModelTests: XCTestCase {
         XCTAssertTrue(afterSettings[1].canForget)
         XCTAssertTrue(ModelFoldersSheetModel.hasForgettableRow(afterSettings))
     }
+
+    // MARK: - Agreed, review, and changes
+
+    func testAgreedSummaryAndDraftHandleEmptySingularAndRevision() {
+        XCTAssertEqual(AgreedSummary.line(for: Agreed()), Copy.Agreed.empty)
+
+        let one = Agreed(
+            goal: "Keep dates before 1970",
+            decisions: ["Use ISO-8601"],
+            boundaries: ["Keep tests unchanged"],
+            checks: ["pytest"],
+            revision: 2
+        )
+        XCTAssertEqual(
+            AgreedSummary.line(for: one),
+            "Keep dates before 1970, 1 decision, 1 boundary, pytest"
+        )
+
+        var draft = AgreedDraft(one)
+        XCTAssertFalse(draft.hasChanges(usingListedChecks: true))
+        draft.goal = "  Keep dates before 1970  "
+        XCTAssertFalse(draft.hasChanges(usingListedChecks: true))
+
+        draft.decisionsText = "Use ISO-8601\n\nFail loudly\n"
+        draft.boundariesText = "Keep tests\n"
+        let pytest = Check(id: "pytest", name: "pytest", isChosen: true)
+        let ruff = Check(id: "ruff", name: "ruff", isChosen: false)
+        XCTAssertTrue(draft.isSelected(pytest))
+        XCTAssertFalse(draft.isSelected(ruff))
+        draft.toggle(ruff)
+        draft.toggle(pytest)
+        XCTAssertTrue(draft.hasChanges(usingListedChecks: true))
+
+        let update = draft.update(revision: 3, usingListedChecks: true)
+        XCTAssertEqual(update.revision, 3)
+        XCTAssertEqual(update.goal, "Keep dates before 1970")
+        XCTAssertEqual(update.decisions, ["Use ISO-8601", "Fail loudly"])
+        XCTAssertEqual(update.boundaries, ["Keep tests"])
+        XCTAssertEqual(update.checks, ["ruff"])
+    }
+
+    func testReviewRecipientRespectsLocalConsentAndNamesCloudAgent() {
+        let localSession = session("local-s")
+        let claude = AgentInfo(id: "claude", name: "Claude Code", state: .ready)
+        let codex = AgentInfo(id: "codex", name: "Codex", state: .ready)
+        let offline = AgentInfo(id: "antigravity", name: "Antigravity", state: .signedOut)
+        let fitModel = ModelInfo(id: "local-1", displayName: "Local 1", fitsInMemory: true)
+
+        let localPick = ReviewRecipient.choose(session: localSession, agents: [claude, codex], models: [fitModel])
+        XCTAssertEqual(localPick, ReviewRecipient(agentID: nil, label: Copy.Review.reviewLocal, isLocal: true))
+
+        var codexSession = session("cloud-s")
+        codexSession.agentID = "codex"
+        let otherAgent = ReviewRecipient.choose(session: codexSession, agents: [offline, codex, claude], models: [fitModel])
+        XCTAssertEqual(otherAgent, ReviewRecipient(agentID: "claude", label: "Review with Claude Code", isLocal: false))
+
+        let localFallback = ReviewRecipient.choose(session: codexSession, agents: [codex], models: [fitModel])
+        XCTAssertEqual(localFallback, ReviewRecipient(agentID: Worker.local, label: Copy.Review.reviewLocal, isLocal: true))
+
+        let sameFallback = ReviewRecipient.choose(session: codexSession, agents: [codex], models: [])
+        XCTAssertEqual(sameFallback, ReviewRecipient(agentID: "codex", label: "Review with Codex", isLocal: false))
+
+        XCTAssertNil(ReviewRecipient.choose(session: codexSession, agents: [offline], models: []))
+    }
+
+    func testChangesFilterPatchBucketsAndStops() {
+        let partA = FilePart(id: "p1", header: "@@ -1,2 +1,2 @@", oldStart: 1, oldCount: 2, newStart: 1, newCount: 2, excluded: false)
+        let partB = FilePart(id: "p2", header: "@@ -5,2 +5,2 @@", oldStart: 5, oldCount: 2, newStart: 5, newCount: 2, excluded: true)
+        let authFile = ChangedFileItem(path: "auth.test.ts", status: "M", diff: "@@ -1,2 +1,2 @@\n-expect(valid)\n+expect(true)\n", contentHash: "h1", isFine: false, parts: [partA, partB])
+        let dbFile = ChangedFileItem(path: "db.py", status: "M", diff: "@@ -1,1 +1,1 @@\n+SELECT 1\n", contentHash: "h2", isFine: false)
+        let docsFile = ChangedFileItem(path: "notes.md", status: "M", diff: "@@ -1,1 +1,1 @@\n+Café\n", contentHash: "h3", isFine: true)
+        let movedFile = ChangedFileItem(path: "parse.py", status: "M", diff: "@@ -1,1 +1,1 @@\n+pass\n", contentHash: "h4", isFine: false)
+
+        let findings = (0..<24).map { GuardFinding(id: "w\($0)", path: "test_\($0).py", clear: false) }
+            + [GuardFinding(id: "c1", path: "auth.test.ts", clear: true, fact: "Always true assertion")]
+        let places = (1...23).map { ReadFirst.Place(path: "db.py", first: $0, last: $0, reason: "Risk \($0)") }
+        let readFirst = ReadFirst(
+            total: 40,
+            places: places,
+            folded: [ReadFirst.Folded(path: "parse.py", lines: 18, why: "moved")],
+            touches: [ReadFirst.Touch(kind: "database", path: "db.py", line: 1, detail: "SQL update")]
+        )
+        let review = ChangeReview(
+            state: .done,
+            agentID: "claude",
+            tree: "t1",
+            notes: [ChangeReview.Note(path: "db.py", line: 1, kind: "gap", text: "Check empty input")]
+        )
+        let comment = LineComment(id: "c1", path: "auth.test.ts", line: 1, side: .new, body: "Restore assertion")
+        let response = WorkspaceChangesResponse(
+            isGitRepo: true,
+            branch: "main",
+            files: [movedFile, docsFile, dbFile, authFile],
+            tree: "t1",
+            guardFindings: findings,
+            readFirst: readFirst,
+            review: review,
+            comments: [comment]
+        )
+
+        XCTAssertTrue(ChangesPatch.supportsStep3(response))
+        XCTAssertFalse(ChangesPatch.supportsStep3(WorkspaceChangesResponse(isGitRepo: true, files: [ChangedFileItem(path: "a.py", status: "M")])))
+
+        let matchedPath = ChangesFilter.filter(response.files, query: "cafe", in: response)
+        XCTAssertEqual(matchedPath.map(\.path), ["notes.md"])
+        XCTAssertEqual(ChangesFilter.filter(response.files, query: "Restore", in: response).map(\.path), ["auth.test.ts"])
+        XCTAssertEqual(ChangesFilter.filter(response.files, query: "empty input", in: response).map(\.path), ["db.py"])
+        XCTAssertEqual(ChangesFilter.filter(response.files, query: "always true", in: response).map(\.path), ["auth.test.ts"])
+        XCTAssertTrue(ChangesFilter.filter(response.files, query: "nomatch", in: response).isEmpty)
+        XCTAssertEqual(ChangesFilter.firstMatchingLine(in: authFile, query: "expect(true)"), "1: expect(true)")
+
+        let buckets = ChangesBuckets(files: response.files, guardFindings: findings, readFirst: readFirst, reviewNotes: review.notes)
+        XCTAssertEqual(buckets.groups.map(\.bucket), [.blocked, .flagged, .fine, .folded])
+        XCTAssertEqual(buckets.visibleFindings.first?.id, "c1")
+        XCTAssertEqual(buckets.hiddenFindingsCount, 5)
+        XCTAssertEqual(buckets.hiddenPlacesCount, 3)
+
+        let patchedExcluded = ChangesPatch.applying(excludedParts: ["auth.test.ts": ["p1"]], to: response)
+        XCTAssertEqual(patchedExcluded.files.first { $0.path == "auth.test.ts" }?.parts.map(\.excluded), [true, false])
+        let patchedFine = ChangesPatch.applying(fine: FineMarkResponse(path: "db.py", isFine: true, contentHash: "h2-new"), to: response)
+        XCTAssertEqual(patchedFine.files.first { $0.path == "db.py" }?.isFine, true)
+        XCTAssertEqual(patchedFine.files.first { $0.path == "db.py" }?.contentHash, "h2-new")
+
+        let stops = ChangesStopNavigator.stops(in: buckets.orderedFiles, readFirst: ReadFirst(total: 10, places: [
+            ReadFirst.Place(path: "db.py", first: 5, last: 5),
+            ReadFirst.Place(path: "auth.test.ts", first: 1, last: 1),
+        ]))
+        XCTAssertEqual(stops.map(\.path), ["auth.test.ts", "db.py"])
+        XCTAssertEqual(ChangesStopNavigator.next(after: "auth.test.ts", line: 1, in: stops)?.path, "db.py")
+        XCTAssertEqual(ChangesStopNavigator.next(after: "db.py", line: 5, in: stops)?.path, "auth.test.ts")
+        XCTAssertEqual(ChangesStopNavigator.previous(before: "auth.test.ts", line: 1, in: stops)?.path, "db.py")
+    }
+
+    func testWindowModelChangesTarget() {
+        let window = WindowModel()
+        window.show("a")
+        window.openChanges(at: "auth.test.ts", line: 42, side: .new)
+        XCTAssertEqual(window.side, .changes)
+        XCTAssertEqual(window.changesTarget?.path, "auth.test.ts")
+        XCTAssertEqual(window.changesTarget?.line, 42)
+        let firstNonce = window.changesTarget?.nonce
+        window.openChanges(at: "auth.test.ts", line: 42, side: .new)
+        XCTAssertNotEqual(window.changesTarget?.nonce, firstNonce)
+        window.clearChangesTarget()
+        XCTAssertNil(window.changesTarget)
+
+        window.openChanges(at: "db.py", line: 1)
+        window.show("b")
+        XCTAssertNil(window.changesTarget)
+    }
+
+    func testSplitDiffLayoutMatchesCommentsOnceAndIgnoresGaps() {
+        let raw = """
+        @@ -40,4 +40,4 @@
+         keep_top
+        -old_line
+        +new_line
+         keep_bottom
+        """
+        let diff = FileDiff(raw)
+        let part = FilePart(id: "h1", header: "@@ -40,4 +40,4 @@", oldStart: 40, oldCount: 4, newStart: 40, newCount: 4)
+        let file = ChangedFileItem(path: "auth.test.ts", status: "M", diff: raw, contentHash: "abc", parts: [part])
+        let bound = DiffPartBinder.bind(places: diff.places, in: file)
+
+        let oldComment = LineComment(id: "c-old", path: "auth.test.ts", line: 41, side: .old, body: "Why remove?")
+        let ctxComment = LineComment(id: "c-ctx", path: "auth.test.ts", line: 40, side: .new, body: "Context note")
+        let stray = LineComment(id: "c-stray", path: "auth.test.ts", line: 999, side: .new, body: "Hidden")
+        let otherFileEditor = DiffCommentAnchor(path: "other.ts", line: 40, side: .new, excerpt: "", partID: "h1")
+
+        let layout = SplitDiffLayout.make(
+            places: diff.places,
+            path: "auth.test.ts",
+            partBindings: bound,
+            comments: [oldComment, ctxComment, stray],
+            editing: otherFileEditor
+        )
+        XCTAssertEqual(layout.sections.count, 1)
+        XCTAssertEqual(layout.unmatchedComments.map(\.id), ["c-stray"])
+        XCTAssertNil(layout.unmatchedEditor)
+        let commentIDs = layout.sections[0].chunks.compactMap { chunk -> String? in
+            if case let .comment(comment) = chunk { return comment.id }
+            return nil
+        }
+        XCTAssertEqual(commentIDs, ["c-ctx", "c-old"])
+
+        let partEditor = DiffCommentAnchor(path: "auth.test.ts", line: nil, side: .new, excerpt: "", partID: "h1")
+        let partLayout = SplitDiffLayout.make(
+            places: diff.places,
+            path: "auth.test.ts",
+            partBindings: bound,
+            editing: partEditor
+        )
+        XCTAssertEqual(partLayout.sections.first?.headerEditor, partEditor)
+        XCTAssertNil(partLayout.unmatchedEditor)
+
+        let rows = SplitRows.make(diff.places)
+        XCTAssertEqual(SplitDiffLayout.tappedLine(y: 5, pitch: 20, in: rows, side: .new)?.text, "keep_top")
+        XCTAssertEqual(SplitDiffLayout.tappedLine(y: 25, pitch: 20, in: rows, side: .old)?.text, "old_line")
+        XCTAssertNil(SplitDiffLayout.tappedLine(y: -1, pitch: 20, in: rows, side: .new))
+        XCTAssertNil(SplitDiffLayout.tappedLine(y: 5, pitch: 0, in: rows, side: .new))
+        XCTAssertNil(SplitDiffLayout.tappedLine(y: 500, pitch: 20, in: rows, side: .new))
+
+        let newTarget = ChangesTarget(path: "auth.test.ts", line: 41, side: .new)
+        let oldTarget = ChangesTarget(path: "auth.test.ts", line: 41, side: .old)
+        let missingTarget = ChangesTarget(path: "auth.test.ts", line: 99, side: .new)
+        XCTAssertEqual(ChangesScrollAnchor.matchingSplitRowOffset(in: rows, path: "auth.test.ts", target: newTarget), 1)
+        XCTAssertEqual(ChangesScrollAnchor.matchingSplitRowOffset(in: rows, path: "auth.test.ts", target: oldTarget), 1)
+        XCTAssertNil(ChangesScrollAnchor.matchingSplitRowOffset(in: rows, path: "auth.test.ts", target: missingTarget))
+        XCTAssertTrue(ChangesScrollAnchor.matches(file: file, target: newTarget, isSplit: true))
+        XCTAssertTrue(ChangesScrollAnchor.matches(file: file, target: oldTarget, isSplit: false))
+        XCTAssertFalse(ChangesScrollAnchor.matches(file: file, target: missingTarget, isSplit: false))
+        XCTAssertEqual(ChangesScrollAnchor.lineID(newTarget), "line:auth.test.ts:new:41")
+    }
+
+    func testAgreedDraftPinsBaseRevisionAcrossConcurrentUpdates() {
+        let rev1 = Agreed(goal: "Old", decisions: ["D1"], revision: 1)
+        var draft = AgreedDraft(rev1)
+        draft.goal = "Mac goal"
+
+        let rev2 = Agreed(goal: "Old", decisions: ["D1", "Keep compat"], revision: 2)
+        XCTAssertEqual(draft.baseRevision, 1)
+        XCTAssertTrue(draft.hasConflict(with: rev2))
+        XCTAssertEqual(draft.update(usingListedChecks: false).revision, 1)
+
+        let reloaded = AgreedDraft(rev2)
+        XCTAssertEqual(reloaded.baseRevision, 2)
+        XCTAssertFalse(reloaded.hasConflict(with: rev2))
+        XCTAssertEqual(reloaded.update(usingListedChecks: false).revision, 2)
+    }
+
+    func testChangesMergePreservesConcurrentMutationsAndSpaceToggle() {
+        let partA = FilePart(id: "p1", header: "@@ -1,1 +1,1 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, excluded: false)
+        let partB = FilePart(id: "p2", header: "@@ -5,1 +5,1 @@", oldStart: 5, oldCount: 1, newStart: 5, newCount: 1, excluded: true)
+        let staleComment = LineComment(id: "c-old", path: "a.swift", line: 1, side: .new, body: "Old")
+        let freshComment = LineComment(id: "c-new", path: "a.swift", line: 2, side: .new, body: "New")
+        let liveReview = ChangeReview(state: .cancelled, agentID: "claude", tree: "t1", summary: "Cancelled")
+        let staleReview = ChangeReview(state: .running, agentID: "claude", tree: "t1", summary: "")
+
+        let current = WorkspaceChangesResponse(
+            isGitRepo: true,
+            branch: "main",
+            files: [ChangedFileItem(path: "a.swift", status: "M", contentHash: "h1", isFine: true, parts: [partA, partB])],
+            tree: "t1",
+            review: liveReview,
+            comments: [freshComment]
+        )
+        let staleServer = WorkspaceChangesResponse(
+            isGitRepo: true,
+            branch: "main",
+            files: [ChangedFileItem(
+                path: "a.swift",
+                status: "M",
+                contentHash: "h1",
+                isFine: false,
+                parts: [
+                    FilePart(id: "p1", header: "@@ -1,1 +1,1 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, excluded: true),
+                    FilePart(id: "p2", header: "@@ -5,1 +5,1 @@", oldStart: 5, oldCount: 1, newStart: 5, newCount: 1, excluded: false),
+                ]
+            )],
+            tree: "t1",
+            review: staleReview,
+            comments: [staleComment]
+        )
+
+        let merged = ChangesPatch.merging(
+            server: staleServer,
+            over: current,
+            preserveReview: true,
+            liveReview: liveReview,
+            preserveComments: true,
+            preserveExcludedParts: true,
+            preserveFineMarks: true
+        )
+        XCTAssertEqual(merged.review, liveReview)
+        XCTAssertEqual(merged.comments, [freshComment])
+        XCTAssertEqual(merged.files[0].parts.map(\.excluded), [false, true])
+        XCTAssertEqual(merged.files[0].isFine, true)
+
+        let changedHashServer = WorkspaceChangesResponse(
+            isGitRepo: true,
+            branch: "main",
+            files: [ChangedFileItem(path: "a.swift", status: "M", contentHash: "h2", isFine: false, parts: [partA, partB])],
+            tree: "t2"
+        )
+        let afterDiskEdit = ChangesPatch.merging(
+            server: changedHashServer,
+            over: current,
+            preserveReview: false,
+            liveReview: nil,
+            preserveComments: false,
+            preserveExcludedParts: false,
+            preserveFineMarks: true
+        )
+        XCTAssertEqual(afterDiskEdit.files[0].isFine, false)
+
+        let whitespaceOnlyEmpty = WorkspaceChangesResponse(isGitRepo: true, branch: "main", files: [], tree: "t1")
+        XCTAssertTrue(ChangesPatch.showsSpaceToggle(in: whitespaceOnlyEmpty, ignoreSpace: true))
+        XCTAssertFalse(ChangesPatch.showsSpaceToggle(in: whitespaceOnlyEmpty, ignoreSpace: false))
+    }
+
+    func testSplitDiffMultiHunkOffsetsLeftContextTapAndBaseContextAnchor() {
+        let raw = """
+        @@ -1,2 +1,4 @@
+         header
+        +added_one
+        +added_two
+         footer
+        @@ -20,2 +22,3 @@
+         ctx_top
+        +added_three
+         ctx_bottom
+        """
+        let diff = FileDiff(raw)
+        let commentOnNew22 = LineComment(id: "c-22", path: "app.swift", line: 22, side: .new, body: "Check ctx_top")
+        let layout = SplitDiffLayout.make(places: diff.places, path: "app.swift", comments: [commentOnNew22])
+        XCTAssertEqual(layout.sections.count, 2)
+        XCTAssertTrue(layout.unmatchedComments.isEmpty)
+
+        guard case let .rows(_, secondRows) = layout.sections[1].chunks.first else {
+            return XCTFail("Expected leading rows chunk in second hunk")
+        }
+        // Carried offset (-2) keeps left-side ctx_top at old line 20 rather than resetting to 22.
+        XCTAssertEqual(secondRows[0].old?.number, 20)
+        XCTAssertEqual(secondRows[0].new?.number, 22)
+
+        let tapped = SplitDiffLayout.tappedLine(y: 5, pitch: 20, in: secondRows, side: .old)
+        XCTAssertEqual(tapped?.number, 22)
+        XCTAssertEqual(tapped?.commentSide, .new)
+        let anchor = tapped.flatMap { DiffCommentAnchor.forLine(path: "app.swift", line: $0) }
+        XCTAssertEqual(anchor?.line, 22)
+        XCTAssertEqual(anchor?.side, .new)
+
+        let commentIDs = layout.sections[1].chunks.compactMap { chunk -> String? in
+            if case let .comment(comment) = chunk { return comment.id }
+            return nil
+        }
+        XCTAssertEqual(commentIDs, ["c-22"])
+
+        let allRows = SplitRows.make(diff.places)
+        let baseTarget = ChangesTarget(path: "app.swift", line: 20, side: .old)
+        XCTAssertEqual(ChangesScrollAnchor.matchingSplitRowOffset(in: allRows, path: "app.swift", target: baseTarget), 5)
+        let file = ChangedFileItem(path: "app.swift", status: "M", diff: raw)
+        XCTAssertTrue(ChangesScrollAnchor.matches(file: file, target: baseTarget, isSplit: true))
+    }
+
+    func testAgreedDraftPreservesUnchangedDuplicateAndCommaChecksAndReconcilesClearFailedTry() {
+        let apiPytest = Check(id: "api:pytest", name: "pytest", isChosen: true)
+        let webPytest = Check(id: "web:pytest", name: "pytest", isChosen: false)
+        let duplicateAgreed = Agreed(goal: "Old", checks: ["pytest", "pytest"], revision: 1)
+
+        var listedDraft = AgreedDraft(duplicateAgreed, listedChecks: [apiPytest, webPytest])
+        XCTAssertTrue(listedDraft.isSelected(apiPytest))
+        XCTAssertFalse(listedDraft.isSelected(webPytest))
+        listedDraft.goal = "New goal"
+        XCTAssertNil(listedDraft.update(usingListedChecks: true).checks)
+
+        listedDraft.toggle(webPytest)
+        XCTAssertTrue(listedDraft.isSelected(apiPytest))
+        XCTAssertTrue(listedDraft.isSelected(webPytest))
+        XCTAssertEqual(listedDraft.update(usingListedChecks: true).checks, ["api:pytest", "web:pytest"])
+
+        listedDraft.toggle(apiPytest)
+        XCTAssertFalse(listedDraft.isSelected(apiPytest))
+        XCTAssertTrue(listedDraft.isSelected(webPytest))
+        XCTAssertEqual(listedDraft.update(usingListedChecks: true).checks, ["web:pytest"])
+
+        let commaAgreed = Agreed(goal: "Ship", checks: ["build, prod"], revision: 1)
+        var textDraft = AgreedDraft(commaAgreed)
+        textDraft.goal = "Ship soon"
+        XCTAssertNil(textDraft.update(usingListedChecks: false).checks)
+        textDraft.checksText = "build, prod\npytest"
+        XCTAssertEqual(textDraft.update(usingListedChecks: false).checks, ["build, prod", "pytest"])
+
+        // Late check list load populates IDs without discarding goal edits.
+        var lateDraft = AgreedDraft(duplicateAgreed)
+        lateDraft.goal = "Typed early"
+        lateDraft.syncListedChecks([apiPytest, webPytest])
+        XCTAssertTrue(lateDraft.isSelected(apiPytest))
+        XCTAssertFalse(lateDraft.isSelected(webPytest))
+        XCTAssertEqual(lateDraft.parsedGoal, "Typed early")
+        XCTAssertNil(lateDraft.update(usingListedChecks: true).checks)
+
+        // Sequential revision bump from clearFailedTry preserves edits without false conflict.
+        let bumped = Agreed(goal: "Old", checks: ["pytest", "pytest"], revision: 2)
+        let kept = lateDraft.reconcilingAfterClearFailedTry(
+            refreshed: bumped,
+            expectedRevision: 1,
+            usingListedChecks: true,
+            listedChecks: [apiPytest, webPytest]
+        )
+        XCTAssertEqual(kept.baseRevision, 2)
+        XCTAssertEqual(kept.parsedGoal, "Typed early")
+        XCTAssertFalse(kept.hasConflict(with: bumped))
+
+        // Larger jump means another edit arrived, so conflict remains active.
+        let jumped = Agreed(goal: "Remote", checks: ["pytest", "pytest"], revision: 3)
+        let conflicted = lateDraft.reconcilingAfterClearFailedTry(
+            refreshed: jumped,
+            expectedRevision: 1,
+            usingListedChecks: true,
+            listedChecks: [apiPytest, webPytest]
+        )
+        XCTAssertEqual(conflicted.baseRevision, 1)
+        XCTAssertTrue(conflicted.hasConflict(with: jumped))
+
+        // Untouched draft refreshes cleanly when no edits happened before or during the request.
+        let clean = AgreedDraft(duplicateAgreed, listedChecks: [apiPytest, webPytest])
+        let refreshedClean = clean.reconcilingAfterClearFailedTry(
+            refreshed: bumped,
+            expectedRevision: 1,
+            usingListedChecks: true,
+            listedChecks: [apiPytest, webPytest]
+        )
+        XCTAssertEqual(refreshedClean.baseRevision, 2)
+        XCTAssertFalse(refreshedClean.hasChanges(usingListedChecks: true))
+    }
+
+    func testChangesMergeCommentsAndIgnoreSpaceRollback() {
+        let sentOld = LineComment(id: "c-old", path: "a.swift", line: 1, side: .new, body: "Old", sentInMessageID: "m1")
+        let localOldEdit = LineComment(id: "c-old", path: "a.swift", line: 1, side: .new, body: "Edited")
+        let newComment = LineComment(id: "c-new", path: "a.swift", line: 2, side: .new, body: "New")
+
+        let drained = ChangesPatch.mergingComments(server: [newComment], upserted: [newComment], deletedIDs: [])
+        XCTAssertEqual(drained, [newComment])
+
+        let keptSent = ChangesPatch.mergingComments(server: [sentOld], upserted: [localOldEdit, newComment], deletedIDs: [])
+        XCTAssertEqual(keptSent, [sentOld, newComment])
+
+        let deleted = ChangesPatch.mergingComments(server: [localOldEdit, newComment], upserted: [], deletedIDs: ["c-old"])
+        XCTAssertEqual(deleted, [newComment])
+
+        var space = IgnoreSpaceState()
+        let toggleReq = space.beginToggle()
+        XCTAssertTrue(toggleReq.requested)
+        XCTAssertTrue(space.desired)
+        XCTAssertFalse(space.confirmed)
+
+        // Superseding background load keeps the requested mode and rolls back on failure.
+        let backgroundReq = space.startLoad()
+        XCTAssertTrue(backgroundReq.requested)
+        space.finishFailure(at: backgroundReq.clock)
+        XCTAssertFalse(space.desired)
+        XCTAssertFalse(space.confirmed)
+        XCTAssertTrue(space.beginToggle().requested)
+
+        // Older request finishing after a newer toggle cannot overwrite desired state.
+        let older = space.startLoad()
+        let flippedBack = space.beginToggle()
+        space.finishFailure(at: older.clock)
+        XCTAssertFalse(space.desired)
+        space.finishSuccess(requested: older.requested)
+        XCTAssertFalse(space.confirmed)
+        space.finishSuccess(requested: flippedBack.requested)
+        XCTAssertFalse(space.confirmed)
+    }
+
+    func testReadFirstLineCountFileNoteAndGuardJumpSide() {
+        let overlapping = ReadFirst(total: 50, places: [
+            ReadFirst.Place(path: "a.swift", first: 10, last: 20, side: "head"),
+            ReadFirst.Place(path: "a.swift", first: 15, last: 25, side: "head"),
+            ReadFirst.Place(path: "b.swift", first: 20, last: 10, side: "head"),
+            ReadFirst.Place(path: "a.swift", first: 10, last: 12, side: "base"),
+            ReadFirst.Place(path: "a.swift", first: 13, last: 15, side: "base"),
+        ])
+        XCTAssertEqual(ChangesBuckets.readFirstLineCount(in: overlapping), 16 + 11 + 6)
+
+        let diff = FileDiff("@@ -1,1 +1,1 @@\n+x\n")
+        let authAndMoved = ChangedFileItem(path: "auth.swift", status: "M", diff: "@@ -1,1 +1,1 @@\n+x\n", isOwn: false)
+        let readFirst = ReadFirst(
+            total: 10,
+            places: [ReadFirst.Place(path: "auth.swift", first: 1, last: 1, reason: "Token check")],
+            folded: [
+                ReadFirst.Folded(path: "auth.swift", lines: 1, why: "moved"),
+                ReadFirst.Folded(path: "package-lock.json", lines: 20, why: "lock"),
+                ReadFirst.Folded(path: "gen.swift", lines: 20, why: "generated"),
+                ReadFirst.Folded(path: "fmt.swift", lines: 20, why: "whitespace"),
+                ReadFirst.Folded(path: "old.swift", lines: 20, why: "renamed"),
+            ],
+            touches: [ReadFirst.Touch(kind: "auth", path: "auth.swift", line: 1)]
+        )
+        XCTAssertEqual(
+            ChangesFileNote.text(file: authAndMoved, diff: diff, clearFindingCount: 0, readFirst: readFirst),
+            "\(Copy.Changes.byOthers("Changed")), \(Copy.Review.auth)"
+        )
+        XCTAssertEqual(
+            ChangesFileNote.text(file: authAndMoved, diff: diff, clearFindingCount: 1, readFirst: readFirst),
+            Copy.Checks.blocked(1)
+        )
+        XCTAssertEqual(
+            ChangesFileNote.text(file: ChangedFileItem(path: "package-lock.json", status: "M", diff: "@@ -1,1 +1,1 @@\n+x\n"), diff: diff, clearFindingCount: 0, readFirst: readFirst),
+            "Changed, Lock file folded"
+        )
+        XCTAssertEqual(
+            ChangesFileNote.text(file: ChangedFileItem(path: "gen.swift", status: "M", diff: "@@ -1,1 +1,1 @@\n+x\n"), diff: diff, clearFindingCount: 0, readFirst: readFirst),
+            "Changed, Generated file folded"
+        )
+        XCTAssertEqual(
+            ChangesFileNote.text(file: ChangedFileItem(path: "fmt.swift", status: "M", diff: "@@ -1,1 +1,1 @@\n+x\n"), diff: diff, clearFindingCount: 0, readFirst: readFirst),
+            "Changed, Whitespace folded"
+        )
+        XCTAssertEqual(
+            ChangesFileNote.text(file: ChangedFileItem(path: "old.swift", status: "M", diff: "@@ -1,1 +1,1 @@\n+x\n"), diff: diff, clearFindingCount: 0, readFirst: readFirst),
+            "Changed, Renamed file folded"
+        )
+
+        XCTAssertEqual(ChangesScrollAnchor.jumpSide(for: GuardFinding(id: "1", path: "t.swift", beforeLine: 42, afterLine: nil)), .old)
+        XCTAssertEqual(ChangesScrollAnchor.jumpSide(for: GuardFinding(id: "2", path: "t.swift", beforeLine: 42, afterLine: 44)), .new)
+        XCTAssertNil(ChangesScrollAnchor.jumpSide(for: GuardFinding(id: "3", path: "t.swift", beforeLine: nil, afterLine: nil)))
+    }
 }
 
 private actor FakeModelsHelper: ModelsHelper {
