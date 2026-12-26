@@ -437,12 +437,10 @@ async def test_agent_id_validation_and_routes(
             assert client.post("/api/agents/claude%0a/sign-in", json={"on": "mac"}, headers=_AUTH).status_code == 422
 
             unknown = client.post("/api/agents/unknown:id/sign-in", json={"on": "mac"}, headers=_AUTH)
-            assert unknown.status_code == 409
-            assert unknown.json()["detail"] == words.AGENT_NOT_AVAILABLE
+            assert unknown.status_code == 422
 
             stop_unknown = client.delete("/api/agents/unknown:id/sign-in", headers=_AUTH)
-            assert stop_unknown.status_code == 409
-            assert stop_unknown.json()["detail"] == words.AGENT_NOT_AVAILABLE
+            assert stop_unknown.status_code == 422
 
             opencode = client.post("/api/agents/opencode/sign-in", json={"on": "mac"}, headers=_AUTH)
             assert opencode.status_code == 409

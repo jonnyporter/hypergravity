@@ -121,7 +121,7 @@ MISTAKES = [
     Mutation("transaction", DB, 'await conn.execute("ROLLBACK")', None),
     Mutation("transaction", "sessions.sql", "BEGIN;", None),
     Mutation("schema loss", "sessions.sql", "ADD COLUMN note TEXT", "DROP COLUMN title"),
-    Mutation("schema loss", DB, "ADD COLUMN sandboxed INTEGER", "DROP COLUMN decision"),
+    Mutation("schema loss", DB, "ADD COLUMN {col_name} {col_def}", "DROP COLUMN {col_name}"),
     Mutation("broad catch", STEPS, "except (git_work.GitProblem, CheckProblem)", "except Exception"),
     Mutation("broad catch", RUN, "except OSError:", "except Exception:"),
     Mutation("endpoint", SERVER + "config.py", "https://oovra-relay.pages.dev", "https://test.invalid"),
