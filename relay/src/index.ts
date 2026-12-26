@@ -16,20 +16,31 @@
  *   the Durable Object from hibernation.
  */
 
-export interface Env {
+import {
+  isApnsConfigured,
+  readPushRequest,
+  selectApnsSink,
+} from "./push.ts";
+import type { ApnsEnv, ApnsSink } from "./push.ts";
+
+export interface Env extends ApnsEnv {
   WORMHOLE_ROOM: DurableObjectNamespace;
 }
 
 const ROOM_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const PUSH_PATH_RE = /^\/v1\/push\/([A-Za-z0-9_-]{16,64})$/;
 const AUTH_PROOF_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const MAX_CLIENTS_PER_ROOM = 4;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024; // 16 MiB
 const ROOM_EXPIRY_MS = 30 * 86400_000; // 30 days
+const PUSH_RATE_LIMIT_PER_MIN = 60;
+const PUSH_RATE_WINDOW_MS = 60_000;
 
 const ROOM_STATE_STORAGE_KEY = "room_state_v2";
 const LEGACY_AUTH_HASH_STORAGE_KEY = "room_auth_hash";
+const PUSH_RATE_STORAGE_KEY = "push_rate_v1";
 
 const HOST_TAG = "role:host";
 const CLIENT_TAG = "role:client";
@@ -82,7 +93,30 @@ export default {
         status: "ok",
         service: "hypergravity-wormhole",
         version: "2.0.0",
+        apns_configured: isApnsConfigured(env),
       });
+    }
+
+    // Route: /v1/push/{roomId}
+    const pushMatch = url.pathname.match(PUSH_PATH_RE);
+    if (pushMatch) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { Allow: "POST" },
+        });
+      }
+      const roomId = pushMatch[1];
+      if (!ROOM_ID_RE.test(roomId)) {
+        return new Response("Invalid room ID", { status: 400 });
+      }
+      const hostAuth = request.headers.get("X-Wormhole-Host-Auth");
+      if (!hostAuth || !AUTH_PROOF_RE.test(hostAuth)) {
+        return Response.json({ status: "unauthorized" }, { status: 401 });
+      }
+      const id = env.WORMHOLE_ROOM.idFromName(roomId);
+      const stub = env.WORMHOLE_ROOM.get(id);
+      return stub.fetch(request);
     }
 
     // Route: /v1/wormhole/{roomId}
@@ -132,11 +166,21 @@ export default {
 
 export class WormholeRoom implements DurableObject {
   private readonly state: DurableObjectState;
+  private readonly env: Env;
   private roomStateCache: RoomAuthState | null = null;
   private readonly lastActivity = new Map<string, number>();
+  private sinkSnapshot: {
+    keyP8: string | undefined;
+    keyId: string | undefined;
+    teamId: string | undefined;
+    bundleId: string | undefined;
+    mockUrl: string | undefined;
+    sink: ApnsSink | null;
+  } | null = null;
 
-  constructor(state: DurableObjectState) {
+  constructor(state: DurableObjectState, env: Env) {
     this.state = state;
+    this.env = env;
     // Answer 25s keepalive pings without waking the Durable Object from hibernation.
     this.state.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair(
@@ -148,6 +192,16 @@ export class WormholeRoom implements DurableObject {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (PUSH_PATH_RE.test(url.pathname)) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { Allow: "POST" },
+        });
+      }
+      return this.handlePush(request);
+    }
+
     const role = (request.headers.get("X-Wormhole-Role") ??
       url.searchParams.get("role")) as "host" | "client";
 
@@ -155,6 +209,85 @@ export class WormholeRoom implements DurableObject {
       return this.handleHostConnect(request);
     }
     return this.handleClientConnect(request);
+  }
+
+  private async handlePush(request: Request): Promise<Response> {
+    const hostAuth = request.headers.get("X-Wormhole-Host-Auth") ?? "";
+    if (!AUTH_PROOF_RE.test(hostAuth)) {
+      return Response.json({ status: "unauthorized" }, { status: 401 });
+    }
+
+    const existing = await this.getRoomState();
+    if (!existing) {
+      return Response.json({ status: "room_not_ready" }, { status: 404 });
+    }
+
+    const providedHostHash = await sha256Hex(hostAuth);
+    if (!timingSafeEqualHex(existing.hostHash, providedHostHash)) {
+      return Response.json({ status: "forbidden" }, { status: 403 });
+    }
+
+    const parsed = await readPushRequest(request);
+    if (!parsed.ok) {
+      return Response.json({ status: parsed.error }, { status: parsed.status });
+    }
+
+    const sink = this.getApnsSink();
+    if (!sink) {
+      return Response.json({ status: "not_configured" }, { status: 503 });
+    }
+
+    const retryAfterSeconds = await this.consumePushQuota(Date.now());
+    if (retryAfterSeconds !== null) {
+      return Response.json(
+        { status: "rate_limited" },
+        { status: 429, headers: { "Retry-After": String(retryAfterSeconds) } }
+      );
+    }
+
+    const result = await sink.send(parsed.value);
+    return Response.json(result.body, { status: result.status });
+  }
+
+  private async consumePushQuota(nowMs: number): Promise<number | null> {
+    const windowStart = nowMs - PUSH_RATE_WINDOW_MS;
+    const stored = (await this.state.storage.get<number[]>(PUSH_RATE_STORAGE_KEY)) ?? [];
+    const active = stored.filter((ts) => ts > windowStart);
+    if (active.length >= PUSH_RATE_LIMIT_PER_MIN) {
+      let oldest = active[0];
+      for (let i = 1; i < active.length; i++) {
+        if (active[i] < oldest) oldest = active[i];
+      }
+      const waitMs = oldest + PUSH_RATE_WINDOW_MS - nowMs;
+      return Math.max(1, Math.ceil(waitMs / 1000));
+    }
+    active.push(nowMs);
+    await this.state.storage.put(PUSH_RATE_STORAGE_KEY, active);
+    return null;
+  }
+
+  private getApnsSink(): ApnsSink | null {
+    const snap = this.sinkSnapshot;
+    if (
+      snap &&
+      snap.keyP8 === this.env.APNS_KEY_P8 &&
+      snap.keyId === this.env.APNS_KEY_ID &&
+      snap.teamId === this.env.APNS_TEAM_ID &&
+      snap.bundleId === this.env.APNS_BUNDLE_ID &&
+      snap.mockUrl === this.env.APNS_MOCK_URL
+    ) {
+      return snap.sink;
+    }
+    const sink = selectApnsSink(this.env);
+    this.sinkSnapshot = {
+      keyP8: this.env.APNS_KEY_P8,
+      keyId: this.env.APNS_KEY_ID,
+      teamId: this.env.APNS_TEAM_ID,
+      bundleId: this.env.APNS_BUNDLE_ID,
+      mockUrl: this.env.APNS_MOCK_URL,
+      sink,
+    };
+    return sink;
   }
 
   private async handleHostConnect(request: Request): Promise<Response> {
