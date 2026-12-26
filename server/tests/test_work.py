@@ -372,6 +372,15 @@ SPECIAL: dict[str, dict[str, list[Any]]] = {
 }
 
 
+def _example(kind: str) -> list[Any]:
+    """For something that nobody has given an example of yet: what fits its type."""
+    known: dict[str, list[Any]] = {
+        "bool": [True, False], "list": [["one"], ["one", "two", "three"]], "Sequence": [["one"], ["one", "two", "three"]],
+        "int": [1, 12], "float": [2.4],
+    }  # fmt: skip
+    return next((given for name, given in known.items() if name in kind), ["one"]) + ([None] if "None" in kind else [])
+
+
 def _texts() -> list[tuple[str, str, str]]:
     """Every text in words.py with its name and its kind."""
     texts = []
@@ -385,7 +394,7 @@ def _texts() -> list[tuple[str, str, str]]:
             continue
         wanted = [key for key in function.__annotations__ if key != "return"]
         given = {**GIVEN, **SPECIAL.get(name, {})}
-        choices = [given[key] for key in wanted]
+        choices = [given[key] if key in given else _example(str(function.__annotations__[key])) for key in wanted]
         texts += [(name, kind, function(*values)) for values in itertools.product(*choices)]
     return texts
 
