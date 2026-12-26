@@ -19,7 +19,7 @@ MODES = {
     "ask": _i.Word("hyg.MODES", "answers without changing files"),
     "plan": _i.Word("hyg.MODES.2", "plans without changing files"),
     "agent": _i.Word("hyg.MODES.3", "asks before editing files or running commands"),
-    "auto": _i.Word("hyg.MODES.4", "works without asking"),
+    "auto": _i.Word("hyg.MODES.4", "still asks about risky steps"),  # words: draft
 }
 
 

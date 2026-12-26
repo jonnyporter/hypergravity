@@ -326,6 +326,16 @@ def test_a_key_that_came_too_early_does_not_count(home: Home) -> None:
     assert (folder / "made.txt").exists()
 
 
+def test_auto_explains_that_some_steps_still_need_permission(home: Home) -> None:
+    repo = home.folder("Auto")
+    help_text = home.hyg(repo, "--help")
+    assert help_text.returncode == 0
+    assert "auto (can still ask)" in help_text.stdout
+    done = home.hyg(repo, "--mode", "auto", "hello")
+    assert done.returncode == 0
+    assert "Auto: still asks about risky steps" in done.stderr
+
+
 def test_a_command_cannot_hide_behind_escape_codes(home: Home) -> None:
     state = json.loads(home.state.read_text())
     command = "echo safe\u202e\x1b[2K\x1b[1Atouch bad.txt"

@@ -62,7 +62,7 @@ hyg, Hypergravity in Terminal
 Session options
   -a, --agent NAME     agent ID from hyg agents, or mac (model on this Mac)
   -m, --model NAME     choose a model, part of the name is enough
-      --mode MODE      ask, plan, agent (asks first), or auto (never asks)
+      --mode MODE      ask, plan, agent (asks first), or auto (can still ask)
       --copy           work in a separate copy on a new Git branch
       --edits          edit files without asking, still ask before commands
       --effort LEVEL   how long to think, such as low, medium, or high
