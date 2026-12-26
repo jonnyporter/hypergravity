@@ -578,7 +578,7 @@ final class SpeakingMacTests: XCTestCase {
             SpeechScript.FileChange(path: "src/Cart.ts", added: 1, removed: 1),
         ])
         XCTAssertTrue(playback.toggleChanges(files: summaryFiles, sessionID: "s1"))
-        XCTAssertEqual(output.spokenTexts.last, "Two files changed, the biggest is Checkout.")
+        XCTAssertEqual(output.spokenTexts.last, "Two files changed. The biggest is Checkout.")
 
         // No voice available clears target and surfaces error.
         output.speakResult = false

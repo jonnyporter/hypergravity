@@ -103,7 +103,7 @@ def test_ls_empty_order_project_hints_and_here(home: Home) -> None:
     # Empty state before any session exists.
     empty = home.hyg(alpha, "ls")
     assert empty.returncode == 0
-    assert empty.stdout.strip() == 'No sessions yet. Start one with: hyg "what should be done"'
+    assert empty.stdout.strip() == 'No sessions yet. Start one with: hyg "fix the failing test"'
 
     # Create a failing session in alpha (needs_you with `Try again: hyg go`), a done session in alpha,
     # and a done session in beta.
@@ -607,7 +607,7 @@ def test_ls_here_empty_when_only_other_project_is_archived(tmp_path: Path) -> No
 
     code, out, _ = _run_with_mock(handler, ["ls", "--here"], here)
     assert code == 0
-    assert out.strip() == 'No sessions yet. Start one with: hyg "what should be done"'
+    assert out.strip() == 'No sessions yet. Start one with: hyg "fix the failing test"'
 
 
 def test_talk_archive_undo_does_not_inject_active_session(

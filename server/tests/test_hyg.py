@@ -263,7 +263,7 @@ def test_approve_a_change_with_a_key(home: Home) -> None:
     there.press("y")
     there.sees("Changed days.py +1 -1")
     there.sees("Updated days.py")
-    there.sees("Uncommitted changes in 1 file, +1 -1. View it with hyg diff")
+    there.sees("Uncommitted changes in 1 file, +1 -1. View them with hyg diff")
     assert there.ends() == 0
     assert 'row.get("date")' in (folder / "days.py").read_text()
 
@@ -465,7 +465,7 @@ def test_a_copy_of_its_own_and_back(home: Home) -> None:
     assert home.hyg(folder, "merge").returncode == 3
     assert 'row["date"]' in (folder / "days.py").read_text()
     merged = home.hyg(folder, "merge", "--yes")
-    assert merged.stdout.startswith("1 commit merged into main in "), merged.stderr
+    assert merged.stdout.startswith("Merged 1 commit into main in "), merged.stderr
     assert 'row.get("date")' in (folder / "days.py").read_text()
 
 
@@ -735,7 +735,7 @@ def test_the_code_for_a_phone_stays_in_the_terminal(home: Home) -> None:
     there = home.terminal(home.root, "pair")
     there.sees("[y/N]")
     there.press("y")
-    there.sees("Anyone with this code can use this Mac.")
+    there.sees("Anyone with this QR code can use this Mac.")
     assert there.ends() == 0
 
 

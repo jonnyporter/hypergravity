@@ -91,7 +91,7 @@ struct QuestionTests {
         }
         #expect(words(false, false, false).contains("Wi-Fi"))
         #expect(!words(false, false, true).contains("Wi-Fi"))
-        #expect(words(true, false, false).contains("this code has no relay"))
+        #expect(words(true, false, false).contains("this QR code or link has no relay"))
         #expect(!words(true, false, true).contains("no relay"))
         #expect(!words(true, true, true).contains("same Wi-Fi"))
         #expect(words(true, true, false).contains("same Wi-Fi"))

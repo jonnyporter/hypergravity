@@ -2056,7 +2056,7 @@ async def downloads(desk: Desk) -> int:
         for row in rows:
             desk.screen.tell(f"{row['display_name']}  {desk.screen.dim(row['line'])}")
         if not rows:
-            desk.screen.tell(i18n.t("hyg.commands.downloads.2", "No downloads in progress"))
+            desk.screen.tell(i18n.t("hyg.commands.downloads.2", "No downloads in progress."))
         return DONE
     if do not in _CHANGES:
         raise HygProblem(i18n.t("hyg.commands.downloads", "Use hyg downloads pause, resume, or cancel followed by a model name."))

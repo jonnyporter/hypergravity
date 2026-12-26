@@ -340,7 +340,7 @@ def test_night_status_plan_add_rm_reorder_settings(tmp_path: Path) -> None:
     assert code == 0
     assert words.NIGHT_DISK_FULL_PAUSE in out
     assert "Last night: 2 ready, 1 needs you, 1 not done" in out
-    assert "about $0.42 est." in out
+    assert "about $0.42" in out
     assert hyg_words.NIGHT_UNREAD in out
     assert "\x1b" not in out and "\u202e" not in out
     assert "\\u202e" in out and "\\u000aSpoof" in out and "\\u000aLine" in out

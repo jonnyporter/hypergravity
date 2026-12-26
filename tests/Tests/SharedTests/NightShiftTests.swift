@@ -90,7 +90,7 @@ struct NightShiftDecodingTests {
         #expect(report.homeUnreadLine == "Last night: 1 ready, 1 needs you, Open report")
         #expect(report.cost.totalTimeLine == "Total time 1 h 48 min")
         #expect(report.cost.byAgent[0].line(displayName: "Codex") == "Codex, 1 task, about $0.42")
-        #expect(Copy.Night.localCost(tasks: report.cost.localTasks) == "This Mac, 2 tasks, $0")
+        #expect(Copy.Night.localCost(tasks: report.cost.localTasks) == "Model on this Mac, 2 tasks, $0")
 
         let allDecisions = DecisionsResponse(items: [
             DecisionItem(sessionID: "s-3", title: "Handle empty invoice", why: "question", questionID: "q-3", options: ["0", "null"], canDecide: true),
@@ -215,7 +215,7 @@ struct NightShiftDecodingTests {
         #expect(report.waiting.topBlockerLine == "Sessions waited 3 h 10 min for you, mostly for `npm test`. Always allow it in harbor-api?")
         #expect(report.waiting.userWaitLine == "You waited 2 h 04 min for agents, 11 min median")
         #expect(report.caughtByChecks[0].line == "pytest caught 5 failures in 4 sessions, 1 test removal stopped")
-        #expect(report.reworkByAgent[0].line == "Codex: 7 in main, 2 needed follow-up fixes, 1 undone")
+        #expect(report.reworkByAgent[0].line == "Codex: 7 in main, 2 needed fixes, 1 undone")
         #expect(report.spent[0].line == "Claude Code: 1.1M read, 82% cached, about $12.40")
         #expect(report.spent[1].line == "This Mac: 540K read, $0")
 

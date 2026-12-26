@@ -1368,7 +1368,7 @@
   "hyg.commands.diff.1": "No uncommitted changes in {value1}",
   "hyg.commands.downloads": "Use hyg downloads pause, resume, or cancel followed by a model name.",
   "hyg.commands.downloads.1": "No matching download. List all with hyg downloads.",
-  "hyg.commands.downloads.2": "No downloads in progress",
+  "hyg.commands.downloads.2": "No downloads in progress.",
   "hyg.commands.find_download": "Multiple downloads: {value1}. Specify a model: hyg downloads {do} {value3}",
   "hyg.commands.find_model": "“{named}” matches multiple models: {names}.",
   "hyg.commands.folder": "Folder not found: {shown}{value2}",

@@ -244,7 +244,7 @@ struct SpeechScriptTests {
         """
 
         let spoken = SpeechScript.diff(rawDiff)
-        #expect(spoken == "Three files changed, the biggest is Checkout.")
+        #expect(spoken == "Three files changed. The biggest is Checkout.")
         #expect(!spoken.contains("/"))
         #expect(!spoken.contains("a1b2c3d"))
         #expect(!spoken.contains("const"))
