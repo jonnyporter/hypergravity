@@ -1496,7 +1496,7 @@ async def test_remote_api_sends_agreed_state_and_project_instructions(
         lander = _FakeLander()
 
         def record_of(self, session_id: str) -> Any:
-            return SimpleNamespace(project=str(harness.folder), agreed=agreed)
+            return SimpleNamespace(project=str(harness.folder), agreed=agreed, can_go_back=False)
 
         def project_of(self, session: SessionSummary) -> str:
             return str(harness.folder)
@@ -1509,6 +1509,18 @@ async def test_remote_api_sends_agreed_state_and_project_instructions(
 
         async def noted(self, session_id: str, is_noted: bool) -> None:
             return None
+
+        async def _wait_record_taint_tasks(self, session_id: str) -> None:
+            return None
+
+        def tainted_by(self, session_id: str) -> list[str]:
+            return []
+
+        def is_rule_session(self, session_id: str) -> bool:
+            return False
+
+        async def is_rule_session_async(self, session_id: str) -> bool:
+            return False
 
     harness.runner.keeper = _FakeKeeper()  # type: ignore[assignment]
 

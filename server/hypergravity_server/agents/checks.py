@@ -337,9 +337,6 @@ async def check(
             _too_old(info, place)
         else:
             info.state, info.detail = "problem", _no_longer_has(info, str(exc))
-    except (AttributeError, LookupError, TypeError, ValueError):
-        info.state = "problem"
-        info.detail = words.answers_differently(info.name, info.version or "on your Mac")
     except TimeoutError:
         info.state, info.detail = "problem", words.does_not_answer(info.name)
     except OSError as exc:
@@ -350,6 +347,9 @@ async def check(
             info.detail = as_sentence(exc) or info.detail
         elif reason := in_short(str(exc)):
             info.detail = words.has_a_problem(info.name, reason)
+    except (AttributeError, LookupError, TypeError, ValueError):
+        info.state = "problem"
+        info.detail = words.answers_differently(info.name, info.version or "on your Mac")
     if info.state == "ready" and words.EXTERNAL_TAINT_BOUNDARY not in info.notes:
         info.notes.append(words.EXTERNAL_TAINT_BOUNDARY)
     return info

@@ -208,7 +208,7 @@ def failure(run: LastRun) -> tuple[str, bool]:
         _, _, said = detail.partition(". It said: ")
         if said:
             detail = said
-    sentence = re.split(r"(?<=[.!?])\s", detail, maxsplit=1)[0]
+    sentence = re.split(r"(?:(?<!\.\.\.)|(?<=\.\.\.\.))(?<=[.!?])\s", detail, maxsplit=1)[0]
     return words.failed(sentence) if sentence else words.FAILED, True
 
 

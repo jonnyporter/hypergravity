@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -222,7 +223,8 @@ def test_claude_code_denies_mcp_token_and_mcp_json(tmp_path: Path, monkeypatch: 
         str((cfg_dir / "mcp-token").resolve()),
         str((cfg_dir / "mcp.json").resolve()),
     ]
-    claude = ClaudeCode("claude", {}, None, None)  # type: ignore[arg-type]
+    turn = SimpleNamespace(_runner=SimpleNamespace(tainted_by=lambda _sid: []))
+    claude = ClaudeCode("claude", {}, turn, None)  # type: ignore[arg-type]
 
     auto_session = SessionSummary(
         id="s1",

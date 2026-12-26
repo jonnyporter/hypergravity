@@ -35,14 +35,24 @@ from hypergravity_server.work_details import failure
 SECRET = "sk-proj1234567890abcdefghij1234"
 
 
+async def _no_wait(_sid: str) -> None:
+    return None
+
+
 def _turn() -> Any:
     session = SimpleNamespace(
+        id="s1",
         agent_mode="agent",
         sandbox_policy="workspace",
         model_id="default",
         reasoning_effort="medium",
     )
+    runner = SimpleNamespace(
+        tainted_by=lambda _sid: [],
+        _wait_pending_taint=_no_wait,
+    )
     return SimpleNamespace(
+        _runner=runner,
         session=session,
         has_spoken=False,
         folder=".",
@@ -69,7 +79,40 @@ def test_program_failed_cleans_ansi_empty_lines_secrets_and_word_bounds() -> Non
     assert "my_private_val_99" not in msg
     assert SECRET not in msg
     assert failure(LastRun(outcome="error", detail=msg)) == (
-        "Stopped: Claude Code couldn’t finish the turn.",
+        "Stopped: Error: line one API_KEY=... ...",
+        True,
+    )
+
+    key_err = words.program_failed(
+        "Claude Code couldn’t finish the turn.",
+        "API_KEY=my_private_val_99 connection refused. Try again.",
+    )
+    assert failure(LastRun(outcome="error", detail=key_err)) == (
+        "Stopped: API_KEY=... connection refused.",
+        True,
+    )
+    email_err = words.program_failed(
+        "Codex couldn’t finish the turn.",
+        "Cannot save the login of sam@example.com because disk is full.",
+    )
+    assert failure(LastRun(outcome="error", detail=email_err)) == (
+        "Stopped: Cannot save the login of ... because disk is full.",
+        True,
+    )
+    email_end_err = words.program_failed(
+        "Codex couldn’t finish the turn.",
+        "Cannot save sam@example.com. Try again.",
+    )
+    assert failure(LastRun(outcome="error", detail=email_end_err)) == (
+        "Stopped: Cannot save ....",
+        True,
+    )
+    four_dot_err = words.program_failed(
+        "Codex couldn’t finish the turn.",
+        "Failed.... Next step.",
+    )
+    assert failure(LastRun(outcome="error", detail=four_dot_err)) == (
+        "Stopped: Failed....",
         True,
     )
 

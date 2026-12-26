@@ -19,6 +19,7 @@ from hypergravity_server import words
 from hypergravity_server.agents import AgentInfo, catalog, checks, programs, setup
 from hypergravity_server.agents.claude_code import ClaudeCode
 from hypergravity_server.agents.programs import Place
+from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database
 from hypergravity_server.main import create_app
@@ -415,6 +416,25 @@ def test_unknown_and_added_agent_sign_in(mac: Mac) -> None:
         assert (answer.status_code, answer.json()) == (422, {"detail": "Invalid agent ID."})
 
     added_id = "custom:mine"
+    script = mac.folder / "my-agent"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(
+        f"#!{sys.executable}\n"
+        + """import json, sys
+if "--version" in sys.argv:
+    sys.exit(print("1.0.0"))
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("method") == "initialize":
+        reply = {"result": {"protocolVersion": 1, "agentCapabilities": {}}}
+    elif msg.get("method") == "session/new":
+        reply = {"error": {"code": -32000, "message": "Authentication required"}}
+    else:
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], **reply}), flush=True)
+"""
+    )
+    script.chmod(0o755)
     info = AgentInfo(
         id=added_id,
         name="My Agent",
@@ -422,7 +442,9 @@ def test_unknown_and_added_agent_sign_in(mac: Mac) -> None:
         kind="acp",
         detail=words.sign_in_with_program("My Agent"),
     )
-    mac.helper.app.state.agent.agents._known[added_id] = catalog._Known(info)  # type: ignore[union-attr]
+    mac.helper.app.state.agent.agents._known[added_id] = catalog._Known(  # type: ignore[union-attr]
+        info, program_path=str(script), acp_args=("acp",)
+    )
     refused = mac.sign_in(added_id)
     assert (refused.status_code, refused.json()["detail"]) == (409, info.detail)
     stopped = mac.ask("DELETE", f"/{added_id}/sign-in")
@@ -509,7 +531,7 @@ def test_goes_on_without_what_it_can_do_without(mac: Mac, id: str, gone: str, no
     mac.install(id)
     mac.put(id, "gone", gone)
     agent = mac.becomes(id, "ready")
-    assert agent["notes"] == [note]
+    assert agent["notes"] == [note, words.EXTERNAL_TAINT_BOUNDARY]
     if note == words.TELLS_NO_MODELS:  # There is always something to choose.
         assert [model["id"] for model in agent["models"]] == [agent["default_model"]] == ["default"]
 
@@ -536,7 +558,7 @@ async def test_knows_every_word_claude_code_is_started_with(desk: Desk) -> None:
     for mode in ("agent", "auto", "ask", "plan"):
         for policy in ("workspace", "read_only"):
             session = await desk.session("claude", agent_mode=mode, sandbox_policy=policy, model_id="opus")
-            arguments = ClaudeCode("claude", {}, None, "ref")._arguments(session)  # type: ignore[arg-type]
+            arguments = ClaudeCode("claude", {}, AgentTurn(desk.runner, session, "ref"), "ref")._arguments(session)
             used |= {word for word in arguments if word.startswith("--")}
             assert arguments[arguments.index("--permission-mode") + 1] in checks.CLAUDE_MODES
     assert used - {"--permission-prompt-tool"} == set(checks.CLAUDE_OPTIONS) - {"--resume"}

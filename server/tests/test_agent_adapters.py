@@ -485,7 +485,9 @@ async def test_missing_optional_agent_does_not_thrash_login_shell(
 
         clock = 100.0
         monkeypatch.setattr(catalog_mod, "search_path", empty_path)
-        monkeypatch.setattr(catalog_mod, "time", SimpleNamespace(monotonic=lambda: clock))
+        monkeypatch.setattr(
+            catalog_mod, "time", SimpleNamespace(monotonic=lambda: clock, time=lambda: 1000.0)
+        )
 
         for _ in range(3):
             with pytest.raises(AgentProblem, match="OpenCode isn’t installed on your Mac"):

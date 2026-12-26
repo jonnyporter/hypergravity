@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
+from hypergravity_server import words
 from hypergravity_server.agents import AgentCatalog, AgentInfo, catalog as catalog_mod, checks as checks_mod
 from hypergravity_server.agents.checks import AgentUsage
 from hypergravity_server.agents.claude_code import ClaudeCode
@@ -366,7 +367,7 @@ async def test_catalog_forgets_plan_via_real_checks_restart_and_problem(
     }
     claude_mode = "ok"
 
-    async def fake_run(argv: list[str], env: dict[str, str]) -> tuple[int, str, str]:
+    async def fake_run(argv: list[str], env: dict[str, str], limit: float = 20) -> tuple[int, str, str]:
         if argv[1:] == ["--version"]:
             return 0, "2.2.0 (Claude Code)", ""
         if argv[-1] == "--help":
@@ -465,6 +466,35 @@ async def test_catalog_forgets_plan_via_real_checks_restart_and_problem(
     await restarted._check("claude")
     assert restarted.pacer.outlook("claude", now + 20) is None
     assert restarted.pacer.outlook("codex", now + 20) is not None
+
+
+async def test_check_catches_embedded_null_byte_in_version_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for agent_id, name, binary in (
+        ("claude", "Claude Code", "/tmp/bad\x00claude"),
+        ("opencode", "OpenCode", "/tmp/bad\x00opencode"),
+    ):
+        info = await checks_mod.check(agent_id, Place(binary), {})
+        assert info.state == "problem"
+        assert info.detail == words.answers_differently(name, "on your Mac")
+
+    async def fake_path() -> str:
+        return str(tmp_path)
+
+    monkeypatch.setattr(catalog_mod, "search_path", fake_path)
+    monkeypatch.setattr(
+        catalog_mod,
+        "find_places",
+        lambda name, path: [Place("/tmp/bad\x00claude")] if name == "claude" else [],
+    )
+    monkeypatch.setattr(catalog_mod, "marks_of", lambda name, path: (name,))
+    catalog = AgentCatalog()
+    await catalog._check("claude")
+    known = catalog._known["claude"]
+    assert known.info.state == "problem"
+    assert known.info.detail == words.answers_differently("Claude Code", "on your Mac")
+    assert known.checked_at is not None
 
 
 async def test_antigravity_driver_open_and_close_refresh_throttled(
