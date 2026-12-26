@@ -96,6 +96,14 @@ def register_multi_routes(app: FastAPI, require_auth: Callable[..., Any]) -> Non
         if failure is not None:
             return failure
         latest = keeper.multi.latest[session.id]
-        await keeper.refresh_repos(session.id, keeper.records[session.id])
-        return {"reverted": latest.reverted_repos, "phase": latest.phase, "work": keeper.work_for(session),
-                "skipped": {k: v for k, v in latest.states.items() if v in ("dirty", "moved")}}
+        record = keeper.records[session.id]
+        await keeper.refresh_repos(session.id, record)
+        result = {
+            "reverted": latest.reverted_repos, "phase": latest.phase, "work": keeper.work_for(session).model_dump(),
+            "skipped": {k: v for k, v in latest.states.items() if v != "not_merged"},
+        }
+        if latest.applied_repos:
+            names = [r.name for r in record.repos if r.id in latest.applied_repos]
+            detail = keeper._scrub_text(session.id, words.multi_undo_incomplete(names))
+            return JSONResponse(status_code=409, content={"detail": detail, **result})
+        return result

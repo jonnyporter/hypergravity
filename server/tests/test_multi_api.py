@@ -3,11 +3,14 @@
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from office import client, git, make_repo, own_surroundings, put  # noqa: F401
 
 
-def test_choose_commit_land_and_undo(client: TestClient, tmp_path: Path) -> None:
+@pytest.mark.parametrize("locked", [None, "app", "api"])
+def test_choose_commit_land_and_undo(client: TestClient, tmp_path: Path, locked: str | None) -> None:
     root = tmp_path / "project"
     names = ["api", "app"]
     before = {name: git(make_repo(root / name), "rev-parse", "HEAD") for name in names}
@@ -56,12 +59,40 @@ def test_choose_commit_land_and_undo(client: TestClient, tmp_path: Path) -> None
     assert work["main"]["state"] == "in_main", work
     merged = {ids[name]: git(root / name, "rev-parse", "HEAD") for name in names}
     assert all(merged[ids[name]] != before[name] for name in names)
-    body = {"landing_id": work["landing_id"], "expected_tips": merged}
-    proposed = {"method": "POST", "path": url + "/undo-merge", "body": body}
-    approved = client.post("/api/sure", json=proposed).json()
-    headers = {"X-Hypergravity-Sure": "1", "X-Hypergravity-Code": approved["code"]}
-    undo = client.post(url + "/undo-merge", json=body, headers=headers)
-    assert undo.status_code == 200, undo.text
+
+    def undo(tips: dict[str, str], *, only_safe: bool = False) -> Response:
+        body = {"landing_id": work["landing_id"], "expected_tips": tips}
+        if only_safe:
+            body["only_safe"] = True
+        proposed = {"method": "POST", "path": url + "/undo-merge", "body": body}
+        approved = client.post("/api/sure", json=proposed).json()
+        headers = {"X-Hypergravity-Sure": "1", "X-Hypergravity-Code": approved["code"]}
+        return client.post(url + "/undo-merge", json=body, headers=headers)
+
+    remaining = merged
+    if locked:
+        # Undo visits app before api. Either ref can be locked when Git tries to write it.
+        lock = root / locked / ".git/refs/heads/main.lock"
+        lock.touch(exist_ok=False)
+        try:
+            stopped = undo(merged)
+        finally:
+            lock.unlink()
+        remaining = merged if locked == "app" else {ids["api"]: merged[ids["api"]]}
+        for name in names:
+            assert git(root / name, "rev-parse", "HEAD") == remaining.get(ids[name], before[name])
+            assert git(root / name, "status", "--porcelain") == ""
+        state = stopped.json()
+        assert stopped.status_code == 409 and locked in state["detail"]
+        assert set(state["skipped"]) == set(remaining)
+        assert set(state["reverted"]) == set(merged) - set(remaining)
+        assert state["work"]["landing_id"] == work["landing_id"]
+        rows = state["work"]["repos"]
+        assert {r["id"]: r["target_tip"] for r in rows if r["landing_state"] == "merged"} == remaining
+
+    result = undo(remaining, only_safe=remaining != merged)
+    assert result.status_code == 200, result.text
+    assert result.json()["phase"] == "rolled_back" and not result.json()["skipped"]
     assert all(git(root / name, "status", "--porcelain") == "" for name in names)
     assert all(git(root / name, "rev-parse", "HEAD") == before[name] for name in names)
 

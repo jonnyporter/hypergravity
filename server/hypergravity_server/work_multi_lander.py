@@ -310,6 +310,9 @@ class WorkMultiLander:
                 raise GitProblem(words.NOT_OFFERED)
             await self.save(j, "applying")
             await self._revert(repos, j)
+            # If the first write failed, verify the whole merge again so a fresh Undo can retry it.
+            if not only_safe and len(j.applied_repos) == len(repos):
+                await self._prove(repos, j)
             await self.finish(record, j)
 
     def record(self, sid: str) -> WorkRecord:

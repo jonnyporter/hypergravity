@@ -1992,6 +1992,7 @@
   "multi_running_checks.2": "{prefix}{_short_repo_name}",
   "multi_unclear": "Merged, couldn’t verify all lines in ",
   "multi_unclear.2": "{prefix}{_short_repo_name}",
+  "multi_undo_incomplete": "Undo stopped. Still merged in {names}. Review each repository.",
   "multi_undo_moved_blocked": "the target branch",
   "multi_undo_moved_blocked.2": "Couldn’t undo merge because {target} moved in {_short_repo_name}. Nothing was changed.",
   "multi_undo_push_blocked": "Can’t undo after pushing {_short_repo_name} to {_short_repo_name2}.",

@@ -3664,6 +3664,13 @@ def multi_undo_push_blocked(repo_name: str, remote_name: str) -> Sentence:
     )
 
 
+# words: draft
+def multi_undo_incomplete(names: list[str]) -> Sentence:
+    return _fit_sentence(_i.t(
+        "multi_undo_incomplete", "Undo stopped. Still merged in {names}. Review each repository.", names=_repo_list(names, 80)
+    ))
+
+
 # Explains why Undo merge refused because a target branch moved.
 # words: draft
 def multi_undo_moved_blocked(repo_name: str, branch: str | None) -> Sentence:
