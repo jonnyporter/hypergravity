@@ -172,8 +172,11 @@ private struct PreviewPageContent<Proof: View>: View {
             Rule()
             inspectorDrawer
         }
-        Rule()
-        statusStrip
+        // Nothing loaded, nothing to say about it.
+        if controller.currentURL != nil || controller.runningPort != nil || controller.consoleErrorCount > 0 || controller.failedRequestCount > 0 {
+            Rule()
+            statusStrip
+        }
     }
 
     @ViewBuilder

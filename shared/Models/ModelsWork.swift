@@ -2043,10 +2043,11 @@ enum ModelSettingsModel {
         minutes == 0 ? Copy.Models.idleNever : Copy.Models.idleMinutes(minutes)
     }
 
-    /// Shown beside the heading only when the helper holds a value outside the five standard stops.
-    static func customIdleText(for minutes: Int) -> String? {
-        guard !idleChoices.contains(minutes), minutes > 0 else { return nil }
-        return Copy.Models.idleMinutes(minutes)
+    /// The five stops, and the value that holds when it is none of them (set with `hyg`, or by an
+    /// older version), in its place before "never", so that one choice is always marked.
+    static func idleChoices(holding minutes: Int) -> [Int] {
+        guard minutes > 0, !idleChoices.contains(minutes) else { return idleChoices }
+        return (idleChoices.filter { $0 > 0 } + [minutes]).sorted() + [0]
     }
 
     static func keepReadLabel(for gigabytes: Int) -> String {

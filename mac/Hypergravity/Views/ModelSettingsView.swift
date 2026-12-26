@@ -352,10 +352,7 @@ struct ModelSettingsView: View {
 
     @ViewBuilder
     private func idleSection(_ modelSettings: ModelSettings, work: ModelsWork) -> some View {
-        MacLabel(
-            Copy.Models.unloadAfter,
-            trailing: ModelSettingsModel.customIdleText(for: modelSettings.idleMinutes)
-        )
+        MacLabel(Copy.Models.unloadAfter)
         .padding(.top, 24)
         .padding(.bottom, 6)
 
@@ -367,7 +364,7 @@ struct ModelSettingsView: View {
 
             SegmentRow(
                 label: Copy.Models.unloadAfter,
-                options: ModelSettingsModel.idleChoices,
+                options: ModelSettingsModel.idleChoices(holding: modelSettings.idleMinutes),
                 selection: Binding(
                     get: { modelSettings.idleMinutes },
                     set: { next in

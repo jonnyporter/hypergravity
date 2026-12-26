@@ -12,6 +12,8 @@ struct FileState: View {
         case _ where work.text == nil: EmptyView()
         // The question stands below, so this can stay quiet.
         case _ where work.question != nil: word(Copy.Files.notSaved, HG.muted)
+        // What can't be edited has nothing to save, and a line below says why.
+        case .saved where FileNotices.reason(work.file) != nil: EmptyView()
         case .saved: word(Copy.Files.saved, HG.dim)
         case .underWay where work.file?.whyNot == .alone: word(Copy.Files.edited, HG.muted)
         case .underWay: word(Copy.Files.saving, HG.dim)

@@ -342,11 +342,11 @@ struct ModelSettingsTests {
             "60 min",
             "Never",
         ])
-        for stop in ModelSettingsModel.idleChoices {
-            #expect(ModelSettingsModel.customIdleText(for: stop) == nil)
+        for held in ModelSettingsModel.idleChoices + [-5] {
+            #expect(ModelSettingsModel.idleChoices(holding: held) == ModelSettingsModel.idleChoices)
         }
-        #expect(ModelSettingsModel.customIdleText(for: 45) == "45 min")
-        #expect(ModelSettingsModel.customIdleText(for: -5) == nil)
+        #expect(ModelSettingsModel.idleChoices(holding: 10) == [5, 10, 15, 30, 60, 0])
+        #expect(ModelSettingsModel.idleChoices(holding: 90) == [5, 15, 30, 60, 90, 0])
     }
 
     @Test func keepReadLabelsAndParsingHandleValidOutOfRangeAndInvalidInput() {

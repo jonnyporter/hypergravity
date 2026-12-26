@@ -556,8 +556,11 @@ struct ConversationView: View {
                 if !end.isAtEnd, !items.isEmpty {
                     Button(Copy.Screen.labelGoToEnd) { end.go(animated: !reduceMotion) }
                         .buttonStyle(.macPill(isFilled: false, height: 28))
-                        .background { Capsule(style: .circular).fill(HG.background) }
-                        .padding(.bottom, 10)
+                        // On a strip of its own, so that it never lies on a line of the text.
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background { HG.background.allowsHitTesting(false) }
+                        .overlay(alignment: .top) { Rule().allowsHitTesting(false) }
                 }
             }
             .overlay {
