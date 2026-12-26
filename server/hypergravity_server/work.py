@@ -21,6 +21,7 @@ from .models import (
     LeftOut,
     OtherStep,
     RepoKind,
+    ProofStatus,
     SessionSummary,
     ToolCallItem,
     Work,
@@ -36,6 +37,7 @@ from .models import (
     WorkState,
     WorkStep,
 )
+from .preview.store import normalize_origin
 from .projects import MAX_ROUNDS, ChosenCheck, normalize_rel_path
 from .work_details import LONGEST, Guard, Limit, clock, doing, failure, folder_name, line_of, moment, step_of_plan
 
@@ -231,6 +233,36 @@ class ChangeReview(BaseModel):
     notes: list[ReviewNote] = Field(default_factory=list)
 
 
+class ProofRecord(BaseModel):
+    """Persisted metadata for before, after, and recording proof captures."""
+
+    before_id: str | None = None
+    after_id: str | None = None
+    recording_id: str | None = None
+    before_tree: str | None = None
+    after_tree: str | None = None
+    recording_tree: str | None = None
+    source: str | None = None
+    size: str | None = None
+    captured_at: str | None = None
+    had_sign_in: bool = False
+
+    @property
+    def has_proof(self) -> bool:
+        return bool(self.before_id or self.after_id or self.recording_id)
+
+
+def is_proof_stale(proof: ProofRecord | None, current_tree: str | None) -> bool:
+    """Whether an after capture or recording no longer matches `current_tree`."""
+    if proof is None or not proof.has_proof or not current_tree:
+        return False
+    if proof.after_tree and proof.after_tree != current_tree:
+        return True
+    if proof.recording_tree and proof.recording_tree != current_tree:
+        return True
+    return False
+
+
 # Max unique external sources kept on a session's taint list.
 MAX_TAINT_SOURCES = 10
 _MAX_TAINT_SOURCE_CHARS = 120
@@ -336,6 +368,21 @@ class WorkRecord(BaseModel):
     landing_id: str | None = None
     # Per-repository files changed by hand since the last message, keyed by `RepoRecord.id`.
     repo_by_hand: dict[str, dict[str, str | None]] = Field(default_factory=dict)
+    # Preview state and proof metadata for this session.
+    preview_url: str | None = None
+    allowed_origins: list[str] = Field(default_factory=list)
+    simulator_udid: str | None = None
+    proof: ProofRecord | None = None
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def _clean_allowed_origins(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw in value:
+            origin = normalize_origin(raw)
+            if origin is not None and origin not in cleaned:
+                cleaned.append(origin)
+        return cleaned
 
     @field_validator("failed_tries")
     @classmethod
@@ -416,6 +463,8 @@ class Now:
     repo_now: dict[str, RepoNow] = field(default_factory=dict)
     # Optional summary of the session's `multi_landings` row for multi-repo sessions.
     multi_landing: MultiLandingState | None = None
+    # Current Git tree or non-Git folder digest when known outside `record.facts`.
+    current_tree: str | None = None
 
 
 _ORDER = (
@@ -486,6 +535,8 @@ def work_of(
         if now.unseen and known.facts is not None:
             known = known.model_copy(update={"facts": _with_unseen(known.facts, now.unseen)})
         work = _case(session, known, now, is_from_before=record is None, scrub=scrub)
+    if work.proof is None and (proof_status := _proof_status(known, now)) is not None:
+        work.proof = proof_status
     work.order = order_of(work.state, work.why, session.updated_at)
     work.seen = known.seen
     if is_multi and not known.by_hand and known.repo_by_hand:
@@ -637,9 +688,11 @@ def _with_unseen(facts: Facts, files: int) -> Facts:
     """What the last look has seen, with the files that were changed after it."""
     if _has_arrived(facts):
         # That was the work before.
-        return facts.model_copy(update={"files": files, "open_files": files, "landed": Landed(state="open"), "results": []})
+        return facts.model_copy(
+            update={"files": files, "open_files": files, "landed": Landed(state="open"), "results": [], "tree": None}
+        )
     both = {"files": facts.files + files, "open_files": facts.open_files + files}
-    return facts.model_copy(update={**both, "results": []})
+    return facts.model_copy(update={**both, "results": [], "tree": None})
 
 
 def _quiet(step: WorkStep) -> WorkStep:
@@ -664,28 +717,72 @@ def _asking(record: WorkRecord, now: Now) -> Work:
     )  # fmt: skip
 
 
+def has_unseen_proof_changes(
+    record: WorkRecord,
+    *,
+    unseen_count: int = 0,
+    is_looking: bool = False,
+) -> bool:
+    """Whether pending edits mean tracked proof captures are already out of date."""
+    return unseen_count > 0 or (
+        record.facts is not None
+        and not record.facts.files
+        and is_looking
+        and bool(record.touched)
+    )
+
+
+def _proof_status(record: WorkRecord, now: Now) -> ProofStatus | None:
+    proof = record.proof
+    if proof is None or not proof.has_proof:
+        return None
+    has_tracked = bool(proof.after_tree or proof.recording_tree)
+    unseen_changes = has_unseen_proof_changes(
+        record,
+        unseen_count=now.unseen,
+        is_looking=now.is_looking,
+    )
+    current_tree = (
+        now.current_tree
+        if now.current_tree is not None
+        else (record.facts.tree if record.facts is not None else None)
+    )
+    return ProofStatus(
+        has_proof=True,
+        proof_stale=has_tracked and (unseen_changes or is_proof_stale(proof, current_tree)),
+        had_sign_in=proof.had_sign_in,
+    )
+
+
 def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
     """The four facts, only for a session that changed files. Without the engine nobody knows."""
+    proof_status = _proof_status(record, now)
+    base: dict[str, Any] = {"proof": proof_status} if proof_status is not None else {}
     facts = record.facts
     if not now.has_engine:
-        return {}
+        return base
     if facts is None or (record.touched and not facts.files and now.is_looking):
         if not record.touched:
-            return {}
+            return base
         changes = WorkChanges(files=len(record.touched), open_files=len(record.touched))
         if facts is not None and not facts.is_repo:
-            return {"changes": changes}
+            return {**base, "changes": changes}
         looking: dict[str, Any] = {
+            **base,
             "changes": changes,
-            "checks": WorkChecks(state="looking"),
+            "checks": WorkChecks(
+                state="looking",
+                has_proof=proof_status.has_proof if proof_status is not None else False,
+                proof_stale=proof_status.proof_stale if proof_status is not None else False,
+            ),
             "clash": WorkClash(state="looking"),
             "main": WorkMain(state="looking"),
         }
         return looking
     if not facts.is_repo:
-        return {"changes": WorkChanges(files=facts.files)} if facts.files else {}
+        return {**base, "changes": WorkChanges(files=facts.files)} if facts.files else base
     if not facts.files:
-        return {}
+        return base
     others = list(now.others)
     if facts.clash or facts.same_files:
         others.insert(0, ClashWith(
@@ -695,12 +792,13 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
     kinds = {other.kind for other in others}
     states: dict[str, Any] = {"nothing": "open", "arrived": "in_main" if record.is_in_main else "open"}
     return {
+        **base,
         "request": record.request,
         "changes": WorkChanges(
             files=facts.files, added=facts.added, removed=facts.removed, open_files=facts.open_files,
             commits=facts.commits, left_out=facts.left_out,
         ),
-        "checks": _checks(facts, now, record),
+        "checks": _checks(facts, now, record, proof_status),
         "clash": WorkClash(
             state="lines" if "lines" in kinds else "same_file" if kinds else "looking" if now.is_looking else "none",
             others=others,
@@ -730,7 +828,14 @@ def _known_results(facts: Facts, now: Now) -> list[CheckResult]:
     return [found[check.id] for check in now.checks if check.id in found]
 
 
-def _checks(facts: Facts, now: Now, record: WorkRecord | None = None) -> WorkChecks:
+def _checks(
+    facts: Facts,
+    now: Now,
+    record: WorkRecord | None = None,
+    proof_status: ProofStatus | None = None,
+) -> WorkChecks:
+    has_proof = proof_status.has_proof if proof_status is not None else False
+    proof_stale = proof_status.proof_stale if proof_status is not None else False
     known = _known_results(facts, now)
     bad = [result for result in known if result.state != "passed"]
     findings = active_guard_findings(record)
@@ -747,13 +852,20 @@ def _checks(facts: Facts, now: Now, record: WorkRecord | None = None) -> WorkChe
         guard_warned=warned,
         fix_round=fix_round,
         fix_rounds=fix_rounds,
+        has_proof=has_proof,
+        proof_stale=proof_stale,
     )
     if (run := now.checking) is not None:
         seen.state, seen.at = "waiting" if run.is_waiting else "running", run.at or None
         seen.name = (run.open_ones or run.checks)[0].name
         return seen
     if not now.checks and not blocked and not warned:
-        return WorkChecks(fix_round=fix_round, fix_rounds=fix_rounds)
+        return WorkChecks(
+            fix_round=fix_round,
+            fix_rounds=fix_rounds,
+            has_proof=has_proof,
+            proof_stale=proof_stale,
+        )
     if now.is_looking:
         return WorkChecks(
             state="looking",
@@ -761,6 +873,8 @@ def _checks(facts: Facts, now: Now, record: WorkRecord | None = None) -> WorkChe
             guard_warned=warned,
             fix_round=fix_round,
             fix_rounds=fix_rounds,
+            has_proof=has_proof,
+            proof_stale=proof_stale,
         )
     if not now.checks:
         seen.state = "failed" if blocked else "none"

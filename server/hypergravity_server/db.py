@@ -36,6 +36,7 @@ from .models import (
     ToolCallItem,
     UserQuestion,
 )
+from .preview.store import decode_pins, encode_pins, merge_pins_json
 
 T = TypeVar("T")
 
@@ -84,6 +85,7 @@ CREATE TABLE IF NOT EXISTS messages (
     instructions_json TEXT,
     catalog_json TEXT,
     by_hand_json TEXT,
+    pins_json TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -357,6 +359,7 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("instructions_json", "TEXT"),
     ("catalog_json", "TEXT"),
     ("by_hand_json", "TEXT"),
+    ("pins_json", "TEXT"),
 )
 
 _APPROVAL_MIGRATIONS: tuple[tuple[str, str], ...] = (
@@ -1625,13 +1628,17 @@ class Database:
 
         return await self._run_write(_op)
 
-    def _said(self, msg: ChatMessage) -> tuple[str, str | None, str]:
-        """The words and the steps, as they are kept. What a person writes stays as it is."""
+    def _said(self, msg: ChatMessage) -> tuple[str, str | None, str, str | None]:
+        """The words, steps, and pins as they are kept. Pins are scrubbed even on user messages."""
         said = [msg.content, msg.reasoning_content, [tc.model_dump() for tc in msg.tool_calls]]
         is_handover = msg.asked is not None and msg.asked.do == "hand_over"
         if msg.role != "user" or is_handover:
             said = self.without_values(msg.session_id, said)
-        return said[0], said[1], json.dumps(said[2])
+        pins_json = encode_pins(
+            msg.pins,
+            scrub=lambda text: self.without_values(msg.session_id, text),
+        )
+        return said[0], said[1], json.dumps(said[2]), pins_json
 
     async def add_line_comment(
         self,
@@ -1809,7 +1816,7 @@ class Database:
         if self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
         is_handover = msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"
-        content, reasoning, tool_calls = self._said(msg)
+        content, reasoning, tool_calls, pins_json = self._said(msg)
         catalog_json = (
             json.dumps(
                 {
@@ -1847,8 +1854,8 @@ class Database:
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
                             thinking_seconds, image_data_urls_json, tool_calls_json,
-                            agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json, pins_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -1866,6 +1873,7 @@ class Database:
                             json.dumps(dict(msg.instructions)) if msg.instructions else None,
                             catalog_json,
                             json.dumps(msg.by_hand) if msg.by_hand else None,
+                            pins_json,
                         ),
                     )
                     attached: list[LineComment] = []
@@ -1932,19 +1940,21 @@ class Database:
                     with suppress(sqlite3.OperationalError):
                         await conn.execute("ROLLBACK")
                     raise
-            if attach_comments or is_handover:
-                updates: dict[str, Any] = {}
-                if attach_comments:
-                    updates["comments"] = attached
-                if is_handover:
-                    updates["content"] = content
-                    updates["reasoning_content"] = reasoning
-                    if msg.tool_calls:
-                        updates["tool_calls"] = [
-                            ToolCallItem.model_validate(tc) for tc in json.loads(tool_calls)
-                        ]
-                return msg.model_copy(update=updates)
-            return msg
+            msg_updates: dict[str, Any] = {}
+            if attach_comments:
+                msg_updates["comments"] = attached
+            if is_handover:
+                msg_updates["content"] = content
+                msg_updates["reasoning_content"] = reasoning
+                if msg.tool_calls:
+                    msg_updates["tool_calls"] = [
+                        ToolCallItem.model_validate(tc) for tc in json.loads(tool_calls)
+                    ]
+            if pins_json is not None:
+                scrubbed_pins = decode_pins(pins_json)
+                if scrubbed_pins != msg.pins:
+                    msg_updates["pins"] = scrubbed_pins
+            return msg.model_copy(update=msg_updates) if msg_updates else msg
 
         return await self._run_write(_op)
 
@@ -1952,20 +1962,30 @@ class Database:
         if self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
         is_handover = msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"
-        content, reasoning, tool_calls = self._said(msg)
+        content, reasoning, tool_calls, _ = self._said(msg)
 
         async def _op() -> None:
             async with self._connect(isolation_level=None) as conn:
                 await self._configure_conn(conn)
                 await conn.execute("BEGIN IMMEDIATE")
                 try:
+                    async with conn.execute(
+                        "SELECT pins_json FROM messages WHERE id = ?", (msg.id,)
+                    ) as cur:
+                        row = await cur.fetchone()
+                    existing_pins_json = row[0] if row is not None else None
+                    pins_json = merge_pins_json(
+                        existing_pins_json,
+                        msg.pins,
+                        scrub=lambda text: self.without_values(msg.session_id, text),
+                    )
                     await conn.execute(
                         """
                         UPDATE messages
-                        SET content = ?, reasoning_content = ?, thinking_seconds = ?, tool_calls_json = ?
+                        SET content = ?, reasoning_content = ?, thinking_seconds = ?, tool_calls_json = ?, pins_json = ?
                         WHERE id = ?
                         """,
-                        (content, reasoning, msg.thinking_seconds, tool_calls, msg.id),
+                        (content, reasoning, msg.thinking_seconds, tool_calls, pins_json, msg.id),
                     )
                     if msg.role in ("user", "assistant"):
                         indexed_body = self.scrub_search(
@@ -2012,6 +2032,7 @@ class Database:
             catalog=_catalog(row["catalog_json"]),
             by_hand=json.loads(row["by_hand_json"] or "[]"),
             comments=list(comments) if comments is not None else [],
+            pins=decode_pins(row["pins_json"]),
         )
 
     async def last_instructions(self, session_id: str) -> Instructions | None:

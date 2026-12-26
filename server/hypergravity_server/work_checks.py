@@ -27,12 +27,23 @@ from .db import utc_now
 from .engine import Engine, EngineProblem
 from .files.hiding import looks_secret
 from .git_run import GitProblem
-from .models import Asked, SessionSummary
+from .git_run import ask as git_ask
+from .models import Asked, ProofSummary, SessionSummary
+from .preview.proof import folder_tree_digest, proof_summary
 from .projects import MAX_ROUNDS, ChosenCheck, Projects
 from .tests_guard import Finding, compare
 from .tests_guard.compare import _CODE, _HELPS, _SHELL, _is_test
 from .tools import WorkspaceSecurityError, command_profile
-from .work import Checking, CheckResult, Facts, GuardFinding, WorkRecord, active_guard_findings, said_by
+from .work import (
+    Checking,
+    CheckResult,
+    Facts,
+    GuardFinding,
+    WorkRecord,
+    active_guard_findings,
+    has_unseen_proof_changes,
+    said_by,
+)
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -105,6 +116,7 @@ class CheckList(BaseModel):
     by_itself: bool
     rounds: int = MAX_ROUNDS
     guard_findings: list[GuardFinding] = Field(default_factory=list)
+    proof: ProofSummary | None = None
 
 
 class WorkChecker:
@@ -131,7 +143,8 @@ class WorkChecker:
 
     async def listed(self, session: SessionSummary) -> CheckList:
         found = await self.listed_in(self._keeper.project_of(session), session.workspace_path)
-        if run := self._keeper.live(session.id).checking:
+        live = self._keeper.live(session.id)
+        if run := live.checking:
             for check in found.checks:
                 if any(check.id == one.id for one in run.open_ones):
                     is_waiting = check.id in run.waiting
@@ -139,7 +152,22 @@ class WorkChecker:
                         state="waiting" if is_waiting else "running", at=run.at or None, output=run.output.get(check.id, ""),
                         line=words.WAITS_FOR_CHECKS if is_waiting else words.runs_checks(check.name, 0),
                     )  # fmt: skip
-        found.guard_findings = active_guard_findings(self._keeper.record_of(session.id))
+        record = self._keeper.record_of(session.id)
+        found.guard_findings = active_guard_findings(record)
+        if record is not None and record.proof is not None and record.proof.has_proof:
+            has_tracked = bool(record.proof.after_tree or record.proof.recording_tree)
+            unseen_changes = has_tracked and has_unseen_proof_changes(
+                record,
+                unseen_count=len(live.unseen),
+                is_looking=bool(live.is_looking),
+            )
+            current_tree = (
+                None if unseen_changes else await self._current_tree_for_proof(session, record)
+            )
+            summary = proof_summary(session.id, record.proof, current_tree=current_tree)
+            if summary is not None and unseen_changes:
+                summary = summary.model_copy(update={"is_stale": True})
+            found.proof = summary
         return found
 
     async def listed_in(self, root: str, folder: str) -> CheckList:
@@ -605,6 +633,54 @@ class WorkChecker:
         message = words.fix_checks_message(failed, findings or None)
         with self._keeper.sending(session.id, asked):
             await self._agent.handle_user_message(session.id, message, asked=asked)
+
+    async def _current_tree_for_proof(self, session: SessionSummary, record: WorkRecord) -> str | None:
+        proof = record.proof
+        if proof is None or not (proof.after_tree or proof.recording_tree):
+            return None
+        facts = record.facts
+        if facts is not None:
+            if not facts.is_repo:
+                return await asyncio.to_thread(folder_tree_digest, session.workspace_path)
+            if facts.tree:
+                return facts.tree
+            return await self._ask_engine_tree(session, record)
+        has_dir = any(
+            tree and tree.startswith("dir:")
+            for tree in (proof.after_tree, proof.recording_tree)
+        )
+        if has_dir:
+            return await asyncio.to_thread(folder_tree_digest, session.workspace_path)
+        if not os.path.isdir(session.workspace_path):
+            return None
+        if await git_ask(session.workspace_path, "rev-parse", "--show-toplevel") is None:
+            return await asyncio.to_thread(folder_tree_digest, session.workspace_path)
+        return await self._ask_engine_tree(session, record)
+
+    async def _ask_engine_tree(self, session: SessionSummary, record: WorkRecord) -> str | None:
+        if not self._engine.is_there:
+            return None
+        folder = record.folder or session.workspace_path
+        if not folder or not os.path.isdir(folder):
+            return None
+        asked: dict[str, Any] = {"path": folder}
+        if record.target is not None:
+            asked["target"] = record.target
+        if record.start is not None:
+            asked["from"] = record.start
+        if not record.is_copy and record.touched:
+            asked["files"] = list(record.touched)
+        try:
+            answer = await self._engine.ask("facts", limit=5, **asked)
+        except EngineProblem as exc:
+            logger.info("Could not read proof tree for %s: %s", session.id, exc)
+            return None
+        if not isinstance(answer, dict):
+            return None
+        if answer.get("is_repo") is False:
+            return await asyncio.to_thread(folder_tree_digest, session.workspace_path)
+        tree = answer.get("tree")
+        return tree if isinstance(tree, str) and tree else None
 
 
 def _can_auto_fix_result(result: CheckResult) -> bool:

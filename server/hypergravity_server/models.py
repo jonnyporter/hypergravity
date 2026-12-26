@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from enum import StrEnum
 from typing import Annotated, Any, Literal
@@ -46,7 +47,7 @@ ToolCallStatus = Literal[
     "error",
 ]
 ApprovalDecision = Literal[
-    "approve", "reject", "approve_session", "approve_always", "approve_hook"
+    "approve", "reject", "approve_session", "approve_always", "approve_hook", "allow_site"
 ]
 MessageRole = Literal["user", "assistant", "tool", "steer"]
 RunOutcome = Literal[
@@ -221,6 +222,34 @@ class LineComment(BaseModel):
     created_at: str
 
 
+PreviewPinKind = Literal["dom", "simulator"]
+MAX_PREVIEW_PINS = 8
+
+
+class PreviewPin(BaseModel):
+    """An element or simulator region pointed at in Preview and sent with a message."""
+
+    id: str = ""
+    kind: PreviewPinKind = "dom"
+    label: str = ""
+    source_file: str | None = None
+    source_line: int | None = None
+    selector: str | None = None
+    role: str | None = None
+    text: str | None = None
+    rect: list[float] | None = None
+    image_data_url: str | None = None
+
+    @field_validator("rect")
+    @classmethod
+    def _check_rect(cls, value: list[float] | None) -> list[float] | None:
+        if value is None:
+            return None
+        if len(value) != 4 or not all(math.isfinite(item) for item in value):
+            raise ValueError("rect must contain 4 finite numbers [x, y, w, h].")
+        return value
+
+
 class ChatMessage(BaseModel):
     id: str
     session_id: str
@@ -244,6 +273,13 @@ class ChatMessage(BaseModel):
     by_hand: list[str] = Field(default_factory=list)
     # Comments left on changed lines that were sent with this message.
     comments: list[LineComment] = Field(default_factory=list)
+    # Elements or simulator regions pointed at in Preview and sent with this message.
+    pins: list[PreviewPin] = Field(default_factory=list)
+
+    @field_validator("pins")
+    @classmethod
+    def _cap_pins(cls, value: list[PreviewPin]) -> list[PreviewPin]:
+        return value[:MAX_PREVIEW_PINS]
 
 
 class ApprovalRequest(BaseModel):
@@ -360,6 +396,29 @@ class WorkChecks(BaseModel):
     guard_warned: int = 0
     fix_round: int = 0
     fix_rounds: int = 3
+    has_proof: bool = False
+    proof_stale: bool = False
+
+
+class ProofStatus(BaseModel):
+    """Proof availability and freshness emitted on Work even when checks are absent."""
+
+    has_proof: bool = False
+    proof_stale: bool = False
+    had_sign_in: bool = False
+
+
+class ProofSummary(BaseModel):
+    """API summary of before, after, and recording proof captures for a session."""
+
+    before_url: str | None = None
+    after_url: str | None = None
+    recording_url: str | None = None
+    before_tree: str | None = None
+    after_tree: str | None = None
+    is_stale: bool = False
+    captured_at: str | None = None
+    had_sign_in: bool = False
 
 
 class ClashWith(BaseModel):
@@ -499,6 +558,7 @@ class Work(BaseModel):
     asks: WorkAsks | None = None
     changes: WorkChanges | None = None
     checks: WorkChecks | None = None
+    proof: ProofStatus | None = None
     clash: WorkClash | None = None
     main: WorkMain | None = None
     request: WorkRequest | None = None
