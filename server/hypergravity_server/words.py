@@ -2321,3 +2321,26 @@ SPARSE_NEEDS_NEWER_GIT: Part = "Sparse patterns need Git 2.35 or newer"
 # Strict running-program check could not reach the engine.
 # words: draft
 ENGINE_UNAVAILABLE: Sentence = "Can’t check running programs right now. Try again shortly."
+
+
+# ------------------------------------------------------------- preview
+
+# A booted simulator is already free when another simulator boot is requested.
+# words: draft
+def simulator_already_booted(name: str) -> Sentence:
+    return f"{name} is already booted and free. Use it to save memory."
+
+
+# No iOS simulator or simctl tool is available on this Mac.
+# words: draft
+NO_SIMULATOR: Sentence = "No iOS simulator is available on this Mac."
+
+# Accessibility permission is missing when dispatching simulator taps or typing.
+# words: draft
+SIMULATOR_ACCESSIBILITY_MISSING: Sentence = (
+    "Allow Accessibility for Hypergravity in System Settings to tap or type in the simulator."
+)
+
+# The booted simulator window could not be found or did not respond to input.
+# words: draft
+SIMULATOR_NOT_RESPONDING: Sentence = "Simulator isn’t responding."
