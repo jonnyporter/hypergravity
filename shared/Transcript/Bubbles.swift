@@ -409,3 +409,32 @@ struct QueuedMessage: View {
         .padding(.leading, 40)
     }
 }
+
+
+/// Each window shows one notice, even when several requests fail together.
+struct DiskSpaceBanner: View {
+    let client: APIClient?
+    @State private var line: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let line {
+                Text(line)
+                    .font(.callout)
+                    .foregroundStyle(HG.bad)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                Rule()
+            }
+        }
+        .task(id: client.map(ObjectIdentifier.init)) {
+            line = nil
+            guard let client else { return }
+            for await notice in await client.diskNotices() {
+                guard !Task.isCancelled else { return }
+                line = notice
+            }
+        }
+    }
+}

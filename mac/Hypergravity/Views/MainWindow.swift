@@ -57,6 +57,7 @@ struct MainWindow: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .safeAreaInset(edge: .top, spacing: 0) { DiskSpaceBanner(client: app.client) }
         .ignoresSafeArea()
         .frame(minWidth: window.isSingle ? 480 : 720, minHeight: 480)
         .overlay {

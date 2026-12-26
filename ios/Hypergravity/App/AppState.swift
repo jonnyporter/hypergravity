@@ -116,7 +116,7 @@ final class AppState: ObservableObject {
     let liveActivity = LiveActivityController()
     #endif
 
-    private(set) var apiClient: APIClient?
+    @Published private(set) var apiClient: APIClient?
     private var projectWorks: [String: ProjectWork] = [:]
     private var projectActionsModels: [String: ProjectActionsSpaceModel] = [:]
     private var shouldResetProjectCapabilities = false
@@ -373,7 +373,7 @@ final class AppState: ObservableObject {
     /// Wording for an error shown next to the action that caused it. `nil` when there is
     /// nothing to say because the work was simply cancelled.
     func message(for error: Error) -> String? {
-        guard !error.isCancellation else { return nil }
+        guard !error.isCancellation, (error as? APIError)?.statusCode != 507 else { return nil }
         if let issue = ConnectionIssue(error: error, network: network, config: connectionConfig) {
             return "\(issue.title). \(issue.message)"
         }

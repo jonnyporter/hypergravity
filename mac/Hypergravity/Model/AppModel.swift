@@ -217,7 +217,7 @@ final class AppModel {
         }
     }
 
-    @ObservationIgnored private(set) var client: APIClient?
+    private(set) var client: APIClient?
     @ObservationIgnored private var events: EventsSocket?
     @ObservationIgnored private var lastPurge: SessionPurged?
     /// The files that people have open, in all windows.
@@ -568,7 +568,7 @@ final class AppModel {
     }
 
     private func lost(_ error: Error) {
-        guard !error.isCancellation else { return }
+        guard !error.isCancellation, (error as? APIError)?.statusCode != 507 else { return }
         isConnected = false
         if case APIError.unauthorized? = error as? APIError {
             // New secrets were made, perhaps in Terminal. They are in the settings file.
@@ -3247,7 +3247,7 @@ final class AppModel {
     }
 
     private func say(_ error: Error) {
-        guard !error.isCancellation else { return }
+        guard !error.isCancellation, (error as? APIError)?.statusCode != 507 else { return }
         deleteKeptNotice = nil
         if case let APIError.serverError(_, message)? = error as? APIError, !message.isEmpty {
             problem = message

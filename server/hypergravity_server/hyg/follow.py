@@ -204,6 +204,11 @@ class Follower:
             case "turn_completed":
                 self._turn_over(event["message"])
             case "error":
+                if event.get("status_code") == 507:
+                    self._screen.status(None)
+                    if not self._as_json:
+                        self._note(self._screen.bad(plain(event["message"])))
+                    return False
                 if not self._has_begun:
                     self._note(self._screen.bad(plain(event.get("message") or "Couldn’t start.")))
                     return False

@@ -25,7 +25,7 @@ import httpx
 from fastapi import WebSocket
 from pydantic import BaseModel, ValidationError
 
-from . import conversation, guards, instructions, mcp_client, skills, tools_web
+from . import conversation, disk_space, guards, instructions, mcp_client, skills, tools_web
 from . import words as app_words
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.process import AgentProblem
@@ -1175,6 +1175,7 @@ class AgentRunner:
         self.approvals = approvals
         self.questions = questions or QuestionManager()
         self._runtimes: dict[str, _SessionRuntime] = {}
+        self._disk_inputs: dict[str, Callable[[], Awaitable[None]]] = {}
         self._load_tasks: dict[str, asyncio.Task[None]] = {}
         self._vision_cache: dict[str, bool] = {}
         self._closing: set[asyncio.Task[None]] = set()
@@ -2635,6 +2636,10 @@ class AgentRunner:
             except Exception as exc:
                 if self._move_lock_reason(session_id):
                     return
+                if disk_space.is_disk_full_error(exc, self.db.db_path):
+                    await self._report_disk_error(session_id)
+                    await _set_load_status("idle", "")
+                    return
                 is_ours = self.lmstudio.is_ours(validated.model_id)
                 who, action = (
                     ("The model", "couldn’t load")
@@ -3607,6 +3612,9 @@ class AgentRunner:
 
         # Reserve session atomically under per-session lock BEFORE any suspending write (H05).
         async with rt.lock:
+            if session_id in self.db.disk_paused:
+                await self.broadcaster.broadcast(session_id, {"type": "error", "message": app_words.DISK_PAUSED})
+                return
             if lock_reason := self._move_lock_reason(session_id):
                 await self.broadcaster.broadcast(
                     session_id, {"type": "error", "message": lock_reason}
@@ -3653,6 +3661,7 @@ class AgentRunner:
             rt.guard_cancelled_secrets.clear()
             rt.guard_cancelled_steers.clear()
 
+        saving = False
         try:
             session = await self.db.get_session(session_id)
             if session is None or session.agent_id == "phone":
@@ -3783,6 +3792,7 @@ class AgentRunner:
                 pins=scrubbed_pins,
                 attachments=scrubbed_attachments,
             )
+            saving = True
             saved = await self.db.add_message(
                 user_msg, attach_comments=attach_comments, scrub=scrub_comment
             )
@@ -3860,7 +3870,15 @@ class AgentRunner:
         except GitProblem as exc:
             # Without a folder of its own it must not begin.
             await self.finish_run(session_id, run_id, "error", str(exc))
-        except Exception:
+        except Exception as exc:
+            if disk_space.is_disk_full_error(exc, self.db.db_path):
+                if not saving and asked is None:
+                    self._disk_inputs[session_id] = partial(
+                        self._handle_user_message_validated, session_id, content, images,
+                        audio_input=audio_input, pins=pins, attachments=attachments,
+                    )
+                await self._pause_for_disk(session_id, run_id)
+                return
             await self._end_run(session_id, "error", run_id=run_id)
             async with rt.lock:
                 if rt.active_run_id == run_id:
@@ -3870,6 +3888,35 @@ class AgentRunner:
                     rt.active_state = "idle"
                     rt.active_started_at = None
             raise
+
+    async def _pause_for_disk(self, session_id: str, run_id: str) -> None:
+        rt = self._rt(session_id)
+        async with rt.lock:
+            if rt.active_run_id not in (None, run_id):
+                return
+            self.db.disk_paused.add(session_id)
+            self._clear_run_audio(session_id, run_id=run_id)
+            rt.active_run_id = None
+            rt.active_state = "idle"
+            rt.active_started_at = None
+        await self._report_disk_error(session_id)
+        await self._set_status_and_broadcast(session_id, "idle", "")
+
+    async def _report_disk_error(self, session_id: str) -> None:
+        self.db.disk_warning = True
+        line = app_words.disk_full(disk_space.free_bytes(self.db.db_path))
+        await self.broadcaster.broadcast(session_id, {"type": "error", "message": line, "status_code": 507})
+
+    async def resume_after_disk(self, session_id: str) -> bool:
+        """Finish the interrupted save before accepting a new turn."""
+        disk_space.require_room(self.db.db_path)
+        await self.db.flush_messages(session_id)
+        await self.db.end_run(session_id, "error", app_words.DISK_PAUSED)
+        self.db.disk_paused.discard(session_id)
+        if retry := self._disk_inputs.pop(session_id, None):
+            await retry()
+            return True
+        return False
 
     def _cleanup_task(
         self, session_id: str, run_id: str, task: asyncio.Task[None]
@@ -4881,6 +4928,8 @@ class AgentRunner:
                 return
             raise
         except Exception as exc:
+            if disk_space.is_disk_full_error(exc, self.db.db_path):
+                raise
             if (tripped := self.guard_trip_of(session_id, run_id)) is not None:
                 cancel_output = self.guard_line(session_id, tripped)
                 if current_assistant is not None:
@@ -4985,6 +5034,9 @@ class AgentRunner:
                 return
             raise
         except Exception as exc:
+            if disk_space.is_disk_full_error(exc, self.db.db_path):
+                await self._pause_for_disk(session_id, run_id)
+                return
             if self.has_guard_trip(session_id, run_id):
                 await asyncio.shield(self._finalize_guard_stop(session_id, run_id, session))
                 return

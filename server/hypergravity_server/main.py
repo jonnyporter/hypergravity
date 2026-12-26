@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import socket
+import sqlite3
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -26,11 +27,13 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.requests import HTTPConnection
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
-from . import __version__, words
+from . import __version__, disk_space, words
 from .actions_api import register_actions_routes
 from .agent import (
     MAX_WS_FRAME_BYTES,
@@ -1362,6 +1365,24 @@ def create_app(
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan, openapi_url=None)
 
+    @app.exception_handler(HTTPException)
+    @app.exception_handler(RuntimeError)
+    @app.exception_handler(sqlite3.Error)
+    @app.exception_handler(OSError)
+    async def disk_error(request: Request, exc: Exception) -> Response:
+        database: Database | None = getattr(request.app.state, "db", db)
+        path = database.db_path if database else None
+        if not disk_space.is_disk_full_error(exc, path):
+            if isinstance(exc, HTTPException):
+                return await http_exception_handler(request, exc)
+            raise exc
+        if database:
+            database.disk_warning = True
+        return JSONResponse(
+            {"detail": words.disk_full(disk_space.free_bytes(path))}, status_code=507,
+            headers={"Cache-Control": "no-store"},
+        )
+
     app.state.devices, app.state.before, app.state.callers = devices, before, callers
     app.state.mac_app_secret = mac_app_secret
     if simulators is not None:
@@ -1586,6 +1607,10 @@ def create_app(
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
         database: Database = request.app.state.db
+        if database.disk_warning:
+            disk_space.require_room(database.db_path)
+        await database.flush_messages()
+        database.disk_warning = False
         archived_count = await database.count_archived_sessions()
         if archived_only:
             page_limit = limit if limit is not None else ARCHIVED_PAGE_SIZE

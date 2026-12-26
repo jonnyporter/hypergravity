@@ -17,6 +17,7 @@ struct HypergravityApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(pushDelegate: pushDelegate, openNotification: openNotification)
+                .safeAreaInset(edge: .top, spacing: 0) { DiskSpaceBanner(client: appState.apiClient) }
                 .environmentObject(appState)
                 .environmentObject(tipJar)
                 .environmentObject(navigator)

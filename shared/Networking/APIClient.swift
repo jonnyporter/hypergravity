@@ -158,6 +158,30 @@ enum SessionTransportTarget: Sendable {
 }
 
 actor APIClient {
+    private(set) var diskLine: String?
+    private var diskListeners: [UUID: AsyncStream<String?>.Continuation] = [:]
+
+    func diskNotices() -> AsyncStream<String?> {
+        let id = UUID()
+        let (stream, listener) = AsyncStream<String?>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        diskListeners[id] = listener
+        listener.yield(diskLine)
+        listener.onTermination = { [weak self] _ in
+            Task { await self?.removeDiskListener(id) }
+        }
+        return stream
+    }
+
+    private func removeDiskListener(_ id: UUID) {
+        diskListeners[id] = nil
+    }
+
+    func showDiskNotice(_ line: String?) {
+        guard line != diskLine else { return }
+        diskLine = line
+        for listener in diskListeners.values { listener.yield(line) }
+    }
+
     private var config: ConnectionConfig
     private let session: URLSession
     private let redirectDelegate: StrictRedirectDelegate
@@ -584,6 +608,11 @@ actor APIClient {
             method, path, queryItems: queryItems, bodyData: bodyData, on: route,
             timeout: route == .wormhole ? max(timeout, 12) : timeout
         )
+        if status == 507 {
+            showDiskNotice(extractErrorMessage(from: data))
+        } else if diskLine != nil, method == "GET", path == "/api/sessions", status == 200 {
+            showDiskNotice(nil)
+        }
         switch status {
         case 300...399:
             isVerifiedHere = false

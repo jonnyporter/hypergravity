@@ -7,7 +7,6 @@ All run and step state goes through the shared write-ahead journal in `rules_sto
 from __future__ import annotations
 
 import asyncio
-import errno
 import hashlib
 import hmac
 import json
@@ -26,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 import aiosqlite
 
+from .disk_space import is_disk_full_error
 from . import words
 from .agents.catalog import LOCAL_AGENT
 from .files.hiding import Values, without_secrets
@@ -52,7 +52,6 @@ DISK_RESUME_HYSTERESIS_GB = 0.5
 READ_ONLY_BACKOFF_SECONDS: tuple[float, ...] = (10.0, 30.0)
 EXTERNAL_BUDGET_NOTE = words.RULE_EXTERNAL_BUDGET
 _MAX_POLL_SECONDS = 0.05
-_MAX_CAUSE_DEPTH = 6
 
 
 class RuleRunnerError(RuntimeError):
@@ -165,31 +164,6 @@ EventFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 def _utc_iso(dt: datetime) -> str:
     return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def is_disk_full_error(exc: BaseException) -> bool:
-    """Return True when `exc` or a bounded cause chain indicates ENOSPC / disk full."""
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    for _ in range(_MAX_CAUSE_DEPTH):
-        if current is None or id(current) in seen:
-            return False
-        seen.add(id(current))
-        if isinstance(current, OSError):
-            if current.errno in (errno.ENOSPC, errno.EDQUOT):
-                return True
-            if "no space left" in str(current).lower():
-                return True
-        if isinstance(current, Refused) and current.status == 507:
-            return True
-        if isinstance(current, sqlite3.OperationalError):
-            if getattr(current, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
-                return True
-            low = str(current).lower()
-            if "disk full" in low or "disk is full" in low or "no space left" in low:
-                return True
-        current = current.__cause__ if current.__cause__ is not None else current.__context__
-    return False
 
 
 def canonical_payload_sha256(payload: Mapping[str, Any]) -> tuple[str, str]:

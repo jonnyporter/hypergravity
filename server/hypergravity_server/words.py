@@ -4378,3 +4378,12 @@ MULTI_PRIVATE = "Remove private values first."  # words: draft
 MULTI_REQUEST_FAILED = "Pushed, couldn’t open the pull request."  # words: draft
 MULTI_PUSH_FAILED = "Couldn’t push. Check the remote branch."  # words: draft
 MULTI_LINK_FAILED = "Opened, couldn’t add links to the other requests."  # words: draft
+
+
+def disk_full(free: int | None) -> str:
+    if free is None:
+        return "Free some space on your Mac to keep working."  # words: draft
+    return f"Your Mac has {free // 1_000_000:,} MB free and needs more space to keep working."  # words: draft
+
+
+DISK_PAUSED = "Stopped because your Mac ran out of space"  # words: draft

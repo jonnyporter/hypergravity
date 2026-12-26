@@ -2586,7 +2586,7 @@ enum ServerEvent: Decodable, Sendable {
     case checkOutput(check: String, text: String)
     case downloadUpdated(ModelDownload)
     case browserCommand(BrowserCommand)
-    case error(message: String)
+    case error(message: String, statusCode: Int? = nil)
     case pong
     case unknown(String)
 
@@ -2602,6 +2602,7 @@ enum ServerEvent: Decodable, Sendable {
         case steer
         case steerID = "steer_id"
         case message
+        case statusCode = "status_code"
         case messageID = "message_id"
         case delta
         case toolCall = "tool_call"
@@ -2722,7 +2723,7 @@ enum ServerEvent: Decodable, Sendable {
             self = .browserCommand(try BrowserCommand(from: decoder))
         case "error":
             let message = try c.decodeIfPresent(String.self, forKey: .message) ?? "Failed with no details."
-            self = .error(message: message)
+            self = .error(message: message, statusCode: try c.decodeIfPresent(Int.self, forKey: .statusCode))
         case "pong":
             self = .pong
         default:

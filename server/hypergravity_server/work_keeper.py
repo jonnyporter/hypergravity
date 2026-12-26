@@ -55,6 +55,7 @@ from .models import (
     WorkAsks,
     WorkHandover,
     WorkLanding,
+    WorkStep,
 )
 from .pacing import Piece
 from .preview.browser_tools import (
@@ -372,6 +373,9 @@ class WorkKeeper:
 
     def work_for(self, session: SessionSummary) -> Work:
         """From what is known already, so it is quick for any number of sessions."""
+        if session.id in self._db.disk_paused:
+            return Work(state="needs_you", why="stopped", line=words.DISK_PAUSED,
+                        next=WorkStep(do="go_on", title=words.GO_ON))
         record = self._records.get(session.id)
         live = self.live(session.id)
         live.title = session.title

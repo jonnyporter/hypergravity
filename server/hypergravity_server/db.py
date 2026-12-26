@@ -19,7 +19,7 @@ from typing import Any, Literal, TypeVar
 import aiosqlite
 from pydantic import ValidationError
 
-from . import git_run
+from . import disk_space, git_run
 from .config import get_db_path, is_config_file
 from .conversation import is_secret_path
 from .files import text as texts
@@ -1350,10 +1350,22 @@ def _row_to_kept_key(row: aiosqlite.Row) -> KeptKey:
     )
 
 
+@dataclass(frozen=True)
+class _PendingMessage:
+    message: ChatMessage
+    insert: bool = False
+    attach_comments: bool = False
+    scrub: Callable[[str], str] | None = None
+
+
 class Database:
     def __init__(self, db_path: Path | str | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
         self._write_lock = asyncio.Lock()
+        self._flush_lock = asyncio.Lock()
+        self.disk_paused: set[str] = set()
+        self.disk_warning = False
+        self._unsaved: dict[str, _PendingMessage] = {}
         # Takes the values of `.env` out of what is kept for a session, when there is somebody who knows them.
         self.without_values: Callable[..., Any] = lambda session_id, thing, key="": thing
         # Takes secrets out of strings indexed for full-text search (including user messages).
@@ -2791,7 +2803,41 @@ class Database:
 
         return await self._run_write(_op)
 
+    async def flush_messages(self, session_id: str | None = None) -> None:
+        """Retry writes in order. A commit may have succeeded before SQLite reported an error."""
+        if not self._unsaved:
+            return
+        async with self._flush_lock:
+            for mid, pending in list(self._unsaved.items()):
+                msg = pending.message
+                if session_id is not None and msg.session_id != session_id:
+                    continue
+                async with self._connect() as conn:
+                    async with conn.execute("SELECT 1 FROM messages WHERE id = ?", (mid,)) as cur:
+                        saved = await cur.fetchone()
+                if saved:
+                    await self._update_message(msg)
+                elif pending.insert:
+                    await self._add_message(msg, attach_comments=pending.attach_comments, scrub=pending.scrub)
+                if self._unsaved.get(mid) is pending:
+                    del self._unsaved[mid]
+
     async def add_message(
+        self,
+        msg: ChatMessage,
+        *,
+        attach_comments: bool = False,
+        scrub: Callable[[str], str] | None = None,
+    ) -> ChatMessage | None:
+        try:
+            return await self._add_message(msg, attach_comments=attach_comments, scrub=scrub)
+        except Exception as exc:
+            if disk_space.is_disk_full_error(exc, self.db_path) and msg.asked is None:
+                self._unsaved[msg.id] = _PendingMessage(msg.model_copy(deep=True), True, attach_comments, scrub)
+                self.disk_paused.add(msg.session_id)
+            raise
+
+    async def _add_message(
         self,
         msg: ChatMessage,
         *,
@@ -2960,6 +3006,19 @@ class Database:
         return await self._run_write(_op)
 
     async def update_message(self, msg: ChatMessage) -> None:
+        try:
+            await self._update_message(msg)
+        except Exception as exc:
+            if disk_space.is_disk_full_error(exc, self.db_path):
+                before = self._unsaved.get(msg.id)
+                self._unsaved[msg.id] = _PendingMessage(
+                    msg.model_copy(deep=True), before.insert if before else False,
+                    before.attach_comments if before else False, before.scrub if before else None,
+                )
+                self.disk_paused.add(msg.session_id)
+            raise
+
+    async def _update_message(self, msg: ChatMessage) -> None:
         if self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
         is_handover = msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"

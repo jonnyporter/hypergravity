@@ -234,6 +234,12 @@ class WorkSteps:
             case "stop":
                 await self._stop(session)
             case "go_on" | "retry":
+                if session.id in self._agent.db.disk_paused:
+                    if self._agent.is_running(session.id):
+                        raise StepRefused(words.NOT_OFFERED)
+                    if not await self._agent.resume_after_disk(session.id):
+                        await self._go_on(session, fail_on_error=True)
+                    return None
                 record = self._keeper.record_of(session.id)
                 if wanted.do == "go_on" and work.why == "guard" and record is not None and record.guard is not None:
                     prev_guard = record.guard

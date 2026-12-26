@@ -10,7 +10,6 @@ reads, standalone journal appends, and `ENOSPC` (`rule_globals.disk_paused`) sta
 from __future__ import annotations
 
 import asyncio
-import errno
 import json
 import math
 import os
@@ -25,6 +24,7 @@ from typing import Any, TypeVar
 
 import aiosqlite
 
+from .disk_space import is_disk_full_error as is_enospc_error
 from . import git_work, words
 from .db import Database, utc_now
 from .files import text as texts
@@ -79,7 +79,6 @@ PENDING_KINDS: frozenset[str] = frozenset(
 
 _MOST_SECRET_FOLDERS = 40
 _IS_ELSEWHERE = 0x40000000
-_SQLITE_FULL = getattr(sqlite3, "SQLITE_FULL", 13)
 _SKIP_SCRUB_KEYS: frozenset[str] = frozenset(
     {
         "type",
@@ -219,25 +218,6 @@ class NightValidationError(NightStoreError):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
         self.detail = detail
-
-
-def is_enospc_error(exc: BaseException) -> bool:
-    """Return True when `exc` (or its `__cause__` chain) signals out-of-disk-space."""
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, Refused) and current.status == 507:
-            return True
-        if isinstance(current, OSError) and current.errno in (errno.ENOSPC, errno.EDQUOT):
-            return True
-        if isinstance(current, sqlite3.OperationalError):
-            code = getattr(current, "sqlite_errorcode", None)
-            msg = str(current).lower()
-            if code == _SQLITE_FULL or "database or disk is full" in msg or "disk full" in msg:
-                return True
-        current = current.__cause__
-    return False
 
 
 def _learn_secret_file(values: Values, seen: set[str], path: str) -> None:

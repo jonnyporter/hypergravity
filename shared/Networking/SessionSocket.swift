@@ -2058,11 +2058,16 @@ final class SessionSocket: ObservableObject {
         case let .browserCommand(command):
             onBrowserCommand?(command)
 
-        case let .error(message):
+        case let .error(message, statusCode):
             flushPendingDeltas()
             // Without words there is nothing to show. The run's own line says that it failed.
             let words = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            lastError = words.isEmpty ? nil : words
+            if statusCode == 507 {
+                lastError = nil
+                Task { await apiClient.showDiskNotice(words) }
+            } else {
+                lastError = words.isEmpty ? nil : words
+            }
             onRunInterruptedOrFailed?()
             if let failedModel = activeLoadModelID {
                 activeLoadModelID = nil

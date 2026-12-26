@@ -521,6 +521,34 @@ struct LimitsTests {
         }
     }
 
+    @Test func diskNoticeClearsOnlyAfterTheSessionListRecovers() async throws {
+        let port = 19490
+        let (client, _) = makeClient(port: port) { request in
+            switch request.url?.path {
+            case "/health":
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            case "/api/sessions":
+                return (200, Data(#"{"sessions":[]}"#.utf8))
+            default:
+                return (507, Data(#"{"detail":"Only 42 MB free."}"#.utf8))
+            }
+        }
+        defer { StubURLProtocol.unregister(port: port) }
+        for _ in 0..<2 {
+            do {
+                _ = try await client.fetchWorkers()
+                Issue.record("Unexpected success")
+            } catch let error as APIError {
+                #expect(error.statusCode == 507)
+            }
+        }
+        #expect(await client.diskLine == "Only 42 MB free.")
+        let _: HealthResponse = try await client.send(method: "GET", path: "/health")
+        #expect(await client.diskLine == "Only 42 MB free.")
+        _ = try await client.fetchSessions()
+        #expect(await client.diskLine == nil)
+    }
+
     // MARK: - APIClient probe before sending agent/clean
 
     @Test func apiClientProbesWorkersBeforeSendingAgentOrClean() async throws {
