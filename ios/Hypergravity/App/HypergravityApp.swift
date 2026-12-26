@@ -327,6 +327,8 @@ struct RouteScreen: View {
         case .notifications: NotificationsScreen()
         case .pairAgain: PairByCamera()
         case .byHand: ManualScreen()
+        case .phoneLocal: PhoneLocalScreen()
+        case .phoneEndpoints: PhoneEndpointsScreen()
         case .colors: ColorsScreen()
         case .language: LanguageScreen()
         case .trackers: TrackersScreen()

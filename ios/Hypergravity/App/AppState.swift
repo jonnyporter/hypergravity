@@ -113,6 +113,20 @@ final class AppState: ObservableObject {
     @Published private(set) var pushUnsupported = false
     @Published private(set) var pushError: String?
     @Published private(set) var isSyncingPush = false
+    @Published private(set) var phoneLocalSessions: [PhoneLocalSession] = []
+    @Published private(set) var phoneLocalEndpoints: [PhoneLocalEndpoint] = []
+    @Published private(set) var phoneLocalKeyPresence: [String: Bool] = [:]
+    @Published private(set) var phoneLocalAutoCopy = false
+    @Published private(set) var phoneLocalDailyUsage = 0
+    @Published private(set) var phoneLocalIsCopying = false
+    @Published private(set) var phoneLocalImportUnsupported = false
+    @Published private(set) var phoneLocalLastCopyError: String?
+    @Published private(set) var phoneLocalLoadError: String?
+    @Published private(set) var phoneLocalAppleAvailability: AppleModelAvailability = AppleModelRunner().availability()
+    @Published private(set) var hasLoadedPhoneLocal = false
+
+    let phoneLocalStore = PhoneLocalStore()
+    let phoneEndpointKeychain: any PhoneEndpointKeyStoring = PhoneEndpointKeychain.shared
     @Published private(set) var glanceUnsupported = false
     @Published private(set) var widgetsUnsupported = false
     @Published private(set) var agentWidgets: [AgentWidget] = []
@@ -164,6 +178,8 @@ final class AppState: ObservableObject {
     private var needsReconcileDelivered = false
     private var presenceLoopTask: Task<Void, Never>?
     private var presenceTask: Task<Void, Never>?
+    private var phoneLocalCopyTask: Task<Void, Never>?
+    private var phoneLocalCopyID: UInt64 = 0
     private var presenceSequencer = PhonePresenceSequencer()
     private var activeSessionID: String?
     private var lastSupportsPinLater = false
@@ -248,6 +264,9 @@ final class AppState: ObservableObject {
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "net.oovra.hypergravity.path"))
+        Task { [weak self] in
+            await self?.reloadPhoneLocal()
+        }
     }
 
     deinit {
@@ -297,7 +316,9 @@ final class AppState: ObservableObject {
         }
         #endif
         needsReconcileDelivered = true
+        phoneLocalAppleAvailability = AppleModelRunner().availability()
         Task { await refreshNotificationPermission() }
+        Task { await loadPhoneLocalIfNeeded() }
         startPresenceLoop()
         if wasInBackground {
             wasInBackground = false
@@ -335,6 +356,8 @@ final class AppState: ObservableObject {
         pushUnsupported = false
         glanceUnsupported = false
         widgetsUnsupported = false
+        phoneLocalImportUnsupported = false
+        phoneLocalLastCopyError = nil
         presenceTask?.cancel()
         presenceTask = nil
         presenceSequencer.reset()
@@ -360,8 +383,14 @@ final class AppState: ObservableObject {
         }
         lastHeardAt = now
         missedAnswers = 0
-        if !isConnected { isConnected = true }
+        let didReconnect = !isConnected
+        if didReconnect { isConnected = true }
         if connectionIssue != nil { connectionIssue = nil }
+        if didReconnect {
+            Task { [weak self] in
+                await self?.maybeAutoCopyPhoneLocal()
+            }
+        }
     }
 
     /// When this pairing was made. Not known for one from an older version of the app.
@@ -794,6 +823,7 @@ final class AppState: ObservableObject {
         self.importsGeneration &+= 1
         self.trackersSupport.reset()
         self.trackersGeneration &+= 1
+        self.resetPhoneLocalCopyState()
         forgetLoad()
         defaults.set(Date(), forKey: Key.pairedAt)
         connectionSucceeded()
@@ -932,6 +962,7 @@ final class AppState: ObservableObject {
         importsGeneration &+= 1
         trackersSupport.reset()
         trackersGeneration &+= 1
+        resetPhoneLocalCopyState()
         forgetLoad()
         lastHeardAt = nil
         defaults.removeObject(forKey: Key.lastHeard)
@@ -3871,6 +3902,226 @@ extension APIClient {
         } catch let error as APIError where error.statusCode == 404 {
             return .unsupported
         }
+    }
+}
+
+// MARK: - Standalone iPhone conversations
+
+extension AppState {
+    var phoneLocalViewState: PhoneLocalViewState {
+        PhoneLocalViewState(
+            sessions: phoneLocalSessions,
+            endpoints: phoneLocalEndpoints,
+            endpointKeyPresence: phoneLocalKeyPresence,
+            appleAvailability: phoneLocalAppleAvailability,
+            isPaired: isPaired,
+            isConnectedToMac: isConnected,
+            autoCopyEnabled: phoneLocalAutoCopy,
+            isCopying: phoneLocalIsCopying,
+            macImportUnsupported: phoneLocalImportUnsupported,
+            lastCopyError: phoneLocalLastCopyError,
+            dailyUsageCount: phoneLocalDailyUsage
+        )
+    }
+
+    private func resetPhoneLocalCopyState() {
+        phoneLocalCopyTask?.cancel()
+        phoneLocalCopyTask = nil
+        phoneLocalCopyID &+= 1
+        phoneLocalIsCopying = false
+        phoneLocalImportUnsupported = false
+        phoneLocalLastCopyError = nil
+    }
+
+    func loadPhoneLocalIfNeeded() async {
+        phoneLocalAppleAvailability = AppleModelRunner().availability()
+        if !hasLoadedPhoneLocal {
+            await reloadPhoneLocal()
+        }
+    }
+
+    func reloadPhoneLocal() async {
+        phoneLocalAppleAvailability = AppleModelRunner().availability()
+        do {
+            _ = try await phoneLocalStore.load()
+            let sessions = try await phoneLocalStore.allSessions()
+            let endpoints = try await phoneLocalStore.endpoints()
+            let autoCopy = try await phoneLocalStore.autoCopy()
+            let dailyUsage = try await phoneLocalStore.dailyUsage()
+            var presence: [String: Bool] = [:]
+            for endpoint in endpoints {
+                presence[endpoint.id] = phoneEndpointKeychain.hasKey(for: endpoint.keyAccount)
+            }
+            phoneLocalSessions = sessions
+            phoneLocalEndpoints = endpoints
+            phoneLocalKeyPresence = presence
+            phoneLocalAutoCopy = autoCopy
+            phoneLocalDailyUsage = dailyUsage
+            phoneLocalLoadError = nil
+            hasLoadedPhoneLocal = true
+        } catch {
+            phoneLocalLoadError = error.localizedDescription
+            hasLoadedPhoneLocal = true
+        }
+    }
+
+    func dismissPhoneLocalCopyError() {
+        phoneLocalLastCopyError = nil
+    }
+
+    func setPhoneLocalAutoCopy(_ enabled: Bool) async -> String? {
+        do {
+            try await phoneLocalStore.setAutoCopy(enabled)
+            phoneLocalAutoCopy = enabled
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func deletePhoneLocalSession(id: String) async -> String? {
+        do {
+            try await phoneLocalStore.deleteSession(id: id)
+            await reloadPhoneLocal()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func savePhoneLocalEndpoint(
+        _ endpoint: PhoneLocalEndpoint,
+        isNew: Bool,
+        newKey: String?
+    ) async -> String? {
+        if isNew {
+            guard let newKey else {
+                return Copy.PhoneLocal.endpointEmptyKeyError
+            }
+            do {
+                try phoneEndpointKeychain.saveKey(newKey, for: endpoint.keyAccount)
+            } catch {
+                return error.localizedDescription
+            }
+            do {
+                _ = try await phoneLocalStore.saveEndpoint(endpoint)
+            } catch {
+                try? phoneEndpointKeychain.deleteKey(for: endpoint.keyAccount)
+                return error.localizedDescription
+            }
+        } else {
+            do {
+                _ = try await phoneLocalStore.saveEndpoint(endpoint)
+            } catch {
+                return error.localizedDescription
+            }
+            if let newKey {
+                do {
+                    try phoneEndpointKeychain.saveKey(newKey, for: endpoint.keyAccount)
+                } catch {
+                    await reloadPhoneLocal()
+                    return error.localizedDescription
+                }
+            }
+        }
+        await reloadPhoneLocal()
+        return nil
+    }
+
+    func removePhoneLocalEndpointKey(id: String) async -> String? {
+        guard let endpoint = phoneLocalEndpoints.first(where: { $0.id == id }) else {
+            return nil
+        }
+        do {
+            try phoneEndpointKeychain.deleteKey(for: endpoint.keyAccount)
+            await reloadPhoneLocal()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func deletePhoneLocalEndpoint(id: String) async -> String? {
+        let keyAccount = phoneLocalEndpoints.first(where: { $0.id == id })?.keyAccount
+        do {
+            try await phoneLocalStore.deleteEndpoint(id: id)
+        } catch {
+            return error.localizedDescription
+        }
+        var keyError: String?
+        if let keyAccount {
+            do {
+                try phoneEndpointKeychain.deleteKey(for: keyAccount)
+            } catch {
+                keyError = error.localizedDescription
+            }
+        }
+        await reloadPhoneLocal()
+        return keyError
+    }
+
+    private func maybeAutoCopyPhoneLocal() async {
+        await loadPhoneLocalIfNeeded()
+        guard phoneLocalViewState.shouldAutoCopy else { return }
+        await copyPhoneLocalToMac(isAutomatic: true)
+    }
+
+    func copyPhoneLocalToMac(isAutomatic: Bool = false) async {
+        guard !phoneLocalIsCopying, isPaired, isConnected, !phoneLocalImportUnsupported, let client = apiClient else {
+            return
+        }
+        if isAutomatic {
+            guard phoneLocalViewState.shouldAutoCopy else { return }
+        }
+        let expectedGeneration = pairingGeneration
+        phoneLocalCopyID &+= 1
+        let copyID = phoneLocalCopyID
+        phoneLocalIsCopying = true
+        phoneLocalLastCopyError = nil
+
+        let store = phoneLocalStore
+        let task = Task { [weak self] in
+            let outcome = await PhoneLocalCopyCoordinator.copyPending(
+                from: store,
+                isPaired: true,
+                isConnectedToMac: true,
+                macImportUnsupported: false,
+                isStillCurrent: { @MainActor [weak self] in
+                    guard let self else { return false }
+                    return self.pairingGeneration == expectedGeneration
+                        && self.apiClient === client
+                        && self.isPaired
+                        && self.isConnected
+                        && self.phoneLocalCopyID == copyID
+                },
+                send: { request in
+                    try await client.importPhoneSessions(request)
+                }
+            )
+            guard let self, self.phoneLocalCopyID == copyID else { return }
+            self.phoneLocalIsCopying = false
+            self.phoneLocalCopyTask = nil
+            guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+            switch outcome {
+            case .nothingPending:
+                await self.reloadPhoneLocal()
+            case .unsupported:
+                self.phoneLocalImportUnsupported = true
+                self.phoneLocalLastCopyError = nil
+            case let .failed(message):
+                self.phoneLocalLastCopyError = message
+            case let .copied(added, updated, deleted, partialError):
+                self.phoneLocalLastCopyError = partialError
+                await self.reloadPhoneLocal()
+                if added + updated + deleted > 0 {
+                    await self.refreshSessions()
+                }
+            case .cancelled:
+                break
+            }
+        }
+        phoneLocalCopyTask = task
+        await task.value
     }
 }
 

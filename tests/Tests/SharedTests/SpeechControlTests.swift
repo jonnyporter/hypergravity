@@ -876,3 +876,15 @@ struct SpeakingCopyTests {
         }
     }
 }
+
+struct AudioStopsTests {
+    @Test func testACallAndPulledHeadphonesEndItAndNothingElseDoes() {
+        #expect(AudioStops.endsForInterruption(type: 1))
+        #expect(!AudioStops.endsForInterruption(type: 0))
+        #expect(!AudioStops.endsForInterruption(type: nil))
+        #expect(AudioStops.endsForRouteChange(reason: 2))
+        // A category change, as listening itself makes, ends nothing.
+        #expect(!AudioStops.endsForRouteChange(reason: 3))
+        #expect(!AudioStops.endsForRouteChange(reason: nil))
+    }
+}

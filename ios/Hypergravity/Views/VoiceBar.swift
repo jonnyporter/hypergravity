@@ -7,6 +7,8 @@ struct VoiceStatusStrip: View {
     let acceptsAudio: Bool
     let source: DictationSource
     var imported = false
+    /// A conversation on this iPhone alone: no words are asked from the Mac.
+    var local = false
 
     @EnvironmentObject private var app: AppState
     @Environment(\.scenePhase) private var phase
@@ -66,8 +68,8 @@ struct VoiceStatusStrip: View {
         .onDisappear { voice.detach() }
         .onChange(of: app.pairingGeneration) { _, _ in voice.cancelAll() }
         .task(id: "\(app.pairingGeneration)|\(source.fallbackKey)") {
-            voice.updateSystem(.live(client: app.apiClient))
-            if !imported { await voice.loadDictionary(for: source) }
+            voice.updateSystem(.live(client: local ? nil : app.apiClient))
+            if !imported && !local { await voice.loadDictionary(for: source) }
         }
     }
 

@@ -107,6 +107,15 @@ struct HomeScreen: View {
             } else if let news = appState.news {
                 NoticeLine(text: news) { appState.news = nil }
             }
+            if appState.isConnected, appState.phoneLocalViewState.copyBanner != .hidden {
+                PhoneLocalCopyBanner(
+                    banner: appState.phoneLocalViewState.copyBanner,
+                    onCopy: { Task { await appState.copyPhoneLocalToMac() } },
+                    onOpen: { navigator.open(.phoneLocal) },
+                    onDismissError: { appState.dismissPhoneLocalCopyError() }
+                )
+                .padding(.top, 4)
+            }
         }
         .padding(.horizontal, Space.side)
         .frame(maxWidth: ScreenWidth.column)
@@ -3570,6 +3579,9 @@ private struct OfflineHome: View {
                         .buttonStyle(.pill(.outlined, height: 48))
                 }
                 .padding(.top, 22)
+                Button(Copy.PhoneLocal.entry) { navigator.open(.phoneLocal) }
+                    .buttonStyle(.pill(.outlined, height: 48))
+                    .padding(.top, 10)
 
                 if appState.sessions.contains(where: \.isActive) {
                     NoteBox(text: Copy.Screen.labelSessionsThatWereWorkingContinueOnYour)

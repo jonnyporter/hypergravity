@@ -92,6 +92,8 @@ struct PairScreen: View {
                     .buttonStyle(.pill())
                 Button(Copy.Screen.labelPastePairingLink) { navigator.open(.byHand) }
                     .buttonStyle(.pill(.outlined))
+                Button(Copy.PhoneLocal.entry) { navigator.open(.phoneLocal) }
+                    .buttonStyle(.quiet(HG.muted, .small))
             }
             Text(Copy.Phrase.pairPermissions("\(PermissionHint.iosCamera.text)", "\(PermissionHint.iosLocalNetwork.text)"))
                 .type(.label)

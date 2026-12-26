@@ -11015,6 +11015,89 @@ extension Copy {
         static func connectionIfItDoesnTOpenAfter(_ value: String) -> String { tr("ConnectionNotice.connectionIfItDoesnTOpenAfter", " If it doesn’t open after a restart, turn on “{1}” in Hypergravity on your Mac.", "\(value)") }
         static var connectionScanCode: String { tr("ConnectionNotice.connectionScanCode", "Scan code") }
         static var connectionPairAgain: String { tr("ConnectionNotice.connectionPairAgain", "Pair again") }
+
+    }
+}
+
+// MARK: - Talking on the iPhone
+
+/// Draft UI text for standalone iPhone screens and Keychain address settings.
+enum PhoneLocalExtraCopy {
+    static var start: String { tr("PhoneLocalExtra.start", "Start") } // words: draft
+    static var newConversation: String { tr("PhoneLocalExtra.newConversation", "New conversation") } // words: draft
+    static var askPrompt: String { tr("PhoneLocalExtra.askPrompt", "Ask a short question") } // words: draft
+    static var send: String { tr("PhoneLocalExtra.send", "Send") } // words: draft
+    static var stop: String { tr("PhoneLocalExtra.stop", "Stop") } // words: draft
+    static var thinking: String { tr("PhoneLocalExtra.thinking", "Thinking") } // words: draft
+    static var you: String { tr("PhoneLocalExtra.you", "You") } // words: draft
+    static var addresses: String { tr("PhoneLocalExtra.addresses", "Addresses") } // words: draft
+    static var manageAddresses: String { tr("PhoneLocalExtra.manageAddresses", "Manage addresses") } // words: draft
+    static var addAddress: String { tr("PhoneLocalExtra.addAddress", "Add address") } // words: draft
+    static var editAddress: String { tr("PhoneLocalExtra.editAddress", "Edit address") } // words: draft
+    static var save: String { tr("PhoneLocalExtra.save", "Save") } // words: draft
+    static var saving: String { tr("PhoneLocalExtra.saving", "Saving") } // words: draft
+    static var cancel: String { tr("PhoneLocalExtra.cancel", "Cancel") } // words: draft
+    static var done: String { tr("PhoneLocalExtra.done", "Done") } // words: draft
+    static var delete: String { tr("PhoneLocalExtra.delete", "Delete") } // words: draft
+    static var deleteConversationTitle: String { tr("PhoneLocalExtra.deleteConversationTitle", "Delete this conversation?") } // words: draft
+    static var deleteConversationLocalNote: String { tr("PhoneLocalExtra.deleteConversationLocalNote", "Deletes this conversation from this iPhone.") } // words: draft
+    static var deleteConversationSyncedNote: String { tr("PhoneLocalExtra.deleteConversationSyncedNote", "Deletes this copy from this iPhone. Any copy on your Mac stays there.") } // words: draft
+    static var deleteAddressTitle: String { tr("PhoneLocalExtra.deleteAddressTitle", "Remove this address?") } // words: draft
+    static var deleteAddressNote: String { tr("PhoneLocalExtra.deleteAddressNote", "Removes this address and deletes its key from this iPhone’s Keychain. Existing conversations stay on this iPhone.") } // words: draft
+    static var chooseModel: String { tr("PhoneLocalExtra.chooseModel", "Choose model") } // words: draft
+    static var appleSection: String { tr("PhoneLocalExtra.appleSection", "Apple’s model") } // words: draft
+    static var addressesSection: String { tr("PhoneLocalExtra.addressesSection", "Keyed HTTPS addresses") } // words: draft
+    static var noAddressesYet: String { tr("PhoneLocalExtra.noAddressesYet", "No addresses saved yet.") } // words: draft
+    static var copySection: String { tr("PhoneLocalExtra.copySection", "Copy to Mac") } // words: draft
+    static var nameLabel: String { tr("PhoneLocalExtra.nameLabel", "Name") } // words: draft
+    static var namePlaceholder: String { tr("PhoneLocalExtra.namePlaceholder", "OpenRouter") } // words: draft
+    static var formatLabel: String { tr("PhoneLocalExtra.formatLabel", "Format") } // words: draft
+    static var urlLabel: String { tr("PhoneLocalExtra.urlLabel", "Address") } // words: draft
+    static var urlPlaceholder: String { tr("PhoneLocalExtra.urlPlaceholder", "https://openrouter.ai/api/v1") } // words: draft
+    static var modelLabel: String { tr("PhoneLocalExtra.modelLabel", "Model") } // words: draft
+    static var modelPlaceholder: String { tr("PhoneLocalExtra.modelPlaceholder", "gpt-4o-mini") } // words: draft
+    static var keyLabel: String { tr("PhoneLocalExtra.keyLabel", "API key") } // words: draft
+    static var keyNewPlaceholder: String { tr("PhoneLocalExtra.keyNewPlaceholder", "Enter API key") } // words: draft
+    static var keyKeepPlaceholder: String { tr("PhoneLocalExtra.keyKeepPlaceholder", "Leave blank to keep saved key") } // words: draft
+    static var removeSavedKey: String { tr("PhoneLocalExtra.removeSavedKey", "Remove saved key") } // words: draft
+    static var deletedOnMacNote: String { tr("PhoneLocalExtra.deletedOnMacNote", "This conversation was removed on your Mac. New messages stay on this iPhone.") } // words: draft
+    static var modelFixedNote: String { tr("PhoneLocalExtra.modelFixedNote", "Start a new conversation to switch models.") } // words: draft
+    static var keyInMessageWarning: String { tr("PhoneLocalExtra.keyInMessageWarning", "This message looks like it contains a key. Remove it before sending.") } // words: draft
+    static var sendAnyway: String { tr("PhoneLocalExtra.sendAnyway", "Send anyway") } // words: draft
+    static var dismiss: String { tr("PhoneLocalExtra.dismiss", "Dismiss") } // words: draft
+    static var open: String { tr("PhoneLocalExtra.open", "Open") } // words: draft
+    static var messageLabel: String { tr("PhoneLocalExtra.messageLabel", "Message") } // words: draft
+
+    // words: draft
+    static func addressesSummary(count: Int, usage: Int) -> String {
+        if count <= 0 && usage <= 0 {
+            return tr("PhoneLocalExtra.noneSaved", "No addresses saved") // words: draft
+        }
+        if count <= 0 {
+            return Copy.PhoneLocal.dailyUsage(usage)
+        }
+        let countText = trPlural("PhoneLocalExtra.addressCount", count, "{1} address", "{1} addresses", CountWords.number(count))
+        if usage <= 0 {
+            return countText
+        }
+        return "\(countText), \(Copy.PhoneLocal.dailyUsage(usage))"
+    }
+
+    // words: draft
+    static func endpointRowNote(protocolName: String, host: String?, modelID: String) -> String {
+        let parts = [protocolName, host ?? "", modelID]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.joined(separator: ", ")
+    }
+
+    // words: draft
+    static func pendingCopyNote(count: Int, unsupported: Bool) -> String? {
+        guard count > 0 else { return nil }
+        if unsupported {
+            return Copy.PhoneLocal.olderMacCopyError
+        }
+        return Copy.PhoneLocal.copyToMacBanner(count)
     }
 }
 

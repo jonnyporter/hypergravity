@@ -57,6 +57,7 @@ struct ConnectionScreen: View {
                     }
                     link(Copy.Screen.labelAddressAndKeys, address, to: .byHand)
                     link(NotificationCopy.title, notificationsNote, to: .notifications)
+                    link(Copy.PhoneLocal.screenTitle, phoneLocalNote, to: .phoneEndpoints)
                     Button { showsWidgets = true } label: {
                         LinkRowLabel(title: GlanceCopy.privacyHeading, note: widgetsNote)
                     }
@@ -96,6 +97,7 @@ struct ConnectionScreen: View {
         }
         .screen()
         .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration)") { await measure() }
+        .task { await appState.loadPhoneLocalIfNeeded() }
         .task {
             showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
             await appState.refreshNotificationPermission()
@@ -233,6 +235,13 @@ struct ConnectionScreen: View {
         return showTitlesLocked
             ? Copy.Screen.labelTitlesShownOnLockScreen // words: draft
             : Copy.Screen.labelTitlesHiddenOnLockScreen // words: draft
+    }
+
+    private var phoneLocalNote: String {
+        PhoneLocalExtraCopy.addressesSummary(
+            count: appState.phoneLocalEndpoints.count,
+            usage: appState.phoneLocalDailyUsage
+        )
     }
 
     private func link(_ title: String, _ note: String, to route: Route) -> some View {

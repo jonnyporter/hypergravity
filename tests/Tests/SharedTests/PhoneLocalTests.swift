@@ -981,3 +981,311 @@ struct AppleModelAndViewStateTests {
         }
     }
 }
+
+struct PhoneLocalCopyCoordinatorAndDraftTests {
+    private func makeTempFileURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("PhoneLocalCopyTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("sessions.json", isDirectory: false)
+    }
+
+    private func cleanup(_ fileURL: URL) {
+        try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent())
+    }
+
+    @Test func copyCoordinatorGuardsMissingImportRoute404And405() async throws {
+        let codes = [404, 405]
+        for statusCode in codes {
+            let url = makeTempFileURL()
+            defer { cleanup(url) }
+
+            let store = PhoneLocalStore(fileURL: url)
+            _ = try await store.createSession(title: "Offline note", clientSessionID: "sess-1")
+            _ = try await store.appendMessage(
+                sessionID: "sess-1",
+                role: .user,
+                content: "Summarize error.",
+                clientMessageID: "m-1"
+            )
+
+            let outcome = await PhoneLocalCopyCoordinator.copyPending(
+                from: store,
+                isPaired: true,
+                isConnectedToMac: true,
+                macImportUnsupported: false
+            ) { _ in
+                throw APIError.serverError(statusCode: statusCode, message: "Not Found")
+            }
+
+            #expect(outcome == .unsupported)
+            let session = try await store.session(id: "sess-1")
+            #expect(session?.syncState == .pendingSync)
+            #expect(session?.messages[0].synced == false)
+
+            let state = PhoneLocalViewState(
+                sessions: session.map { [$0] } ?? [],
+                isPaired: true,
+                isConnectedToMac: true,
+                autoCopyEnabled: true,
+                macImportUnsupported: true
+            )
+            #expect(state.copyBanner == .olderMac(count: 1, message: Copy.PhoneLocal.olderMacCopyError))
+            #expect(state.statusLabel(for: session!) == Copy.PhoneLocal.waitingForUpdatedMac)
+            #expect(!state.shouldAutoCopy)
+        }
+    }
+
+    @Test func copyCoordinatorHandlesTombstonesFollowUpsAndUnacknowledgedResults() async throws {
+        let url = makeTempFileURL()
+        defer { cleanup(url) }
+
+        let store = PhoneLocalStore(fileURL: url)
+        _ = try await store.createSession(title: "Removed", clientSessionID: "sess-del")
+        _ = try await store.appendMessage(sessionID: "sess-del", role: .user, content: "One", clientMessageID: "d-1")
+        _ = try await store.createSession(title: "Active", clientSessionID: "sess-ok")
+        _ = try await store.appendMessage(sessionID: "sess-ok", role: .user, content: "Two", clientMessageID: "o-1")
+        _ = try await store.createSession(title: "Unknown", clientSessionID: "sess-unk")
+        _ = try await store.appendMessage(sessionID: "sess-unk", role: .user, content: "Three", clientMessageID: "u-1")
+
+        let outcome = await PhoneLocalCopyCoordinator.copyPending(
+            from: store,
+            isPaired: true,
+            isConnectedToMac: true,
+            macImportUnsupported: false
+        ) { _ in
+            // Follow-up appended while the import request is in flight stays pending_sync.
+            _ = try await store.appendMessage(
+                sessionID: "sess-ok",
+                role: .user,
+                content: "Follow-up",
+                clientMessageID: "o-2"
+            )
+            return PhoneImportResponse(imported: [
+                PhoneImportResult(clientSessionID: "sess-del", sessionID: nil, status: .deleted, messagesAdded: 0),
+                PhoneImportResult(clientSessionID: "sess-ok", sessionID: "mac-ok", status: .created, messagesAdded: 1),
+                PhoneImportResult(clientSessionID: "sess-unk", sessionID: nil, status: .unknown, messagesAdded: 0),
+            ])
+        }
+
+        #expect(
+            outcome
+                == .copied(
+                    addedSessions: 1,
+                    updatedSessions: 0,
+                    deletedTombstones: 1,
+                    partialError: Copy.PhoneLocal.copyFailedNote
+                )
+        )
+
+        let deleted = try await store.session(id: "sess-del")
+        #expect(deleted?.deletedOnMac == true)
+        #expect(deleted?.isPendingCopy == false)
+
+        let active = try await store.session(id: "sess-ok")
+        #expect(active?.remoteSessionID == "mac-ok")
+        #expect(active?.syncState == .pendingSync)
+        #expect(active?.messages.map(\.synced) == [true, false])
+
+        let unknown = try await store.session(id: "sess-unk")
+        #expect(unknown?.syncState == .pendingSync)
+        #expect(unknown?.messages[0].synced == false)
+
+        let all = try await store.allSessions()
+        let viewState = PhoneLocalViewState(
+            sessions: all,
+            isPaired: true,
+            isConnectedToMac: true,
+            autoCopyEnabled: true,
+            lastCopyError: Copy.PhoneLocal.copyFailedNote
+        )
+        #expect(!viewState.shouldAutoCopy)
+    }
+
+    @Test func copyCoordinatorDropsResponseWhenPairingChangesInFlight() async throws {
+        let url = makeTempFileURL()
+        defer { cleanup(url) }
+
+        let store = PhoneLocalStore(fileURL: url)
+        _ = try await store.createSession(title: "Switch", clientSessionID: "sess-switch")
+        _ = try await store.appendMessage(sessionID: "sess-switch", role: .user, content: "Keep", clientMessageID: "m-1")
+
+        let outcome = await PhoneLocalCopyCoordinator.copyPending(
+            from: store,
+            isPaired: true,
+            isConnectedToMac: true,
+            macImportUnsupported: false,
+            isStillCurrent: { false }
+        ) { _ in
+            PhoneImportResponse(imported: [
+                PhoneImportResult(clientSessionID: "sess-switch", sessionID: nil, status: .deleted, messagesAdded: 0),
+            ])
+        }
+
+        #expect(outcome == .cancelled)
+        let after = try await store.session(id: "sess-switch")
+        #expect(after?.deletedOnMac == false)
+        #expect(after?.syncState == .pendingSync)
+        #expect(after?.messages[0].synced == false)
+    }
+
+    @Test func copyCoordinatorSkipsWhenOfflineUnpairedOrUnsupported() async throws {
+        let url = makeTempFileURL()
+        defer { cleanup(url) }
+
+        let store = PhoneLocalStore(fileURL: url)
+        _ = try await store.createSession(title: "Pending", clientSessionID: "sess-p")
+        _ = try await store.appendMessage(sessionID: "sess-p", role: .user, content: "Hi", clientMessageID: "m-1")
+
+        let checks: [(Bool, Bool, Bool)] = [
+            (false, false, false),
+            (true, false, false),
+            (true, true, true),
+        ]
+        for (paired, connected, unsupported) in checks {
+            let outcome = await PhoneLocalCopyCoordinator.copyPending(
+                from: store,
+                isPaired: paired,
+                isConnectedToMac: connected,
+                macImportUnsupported: unsupported
+            ) { _ in
+                Issue.record("Must not hit import-phone when guarded")
+                throw URLError(.badURL)
+            }
+            #expect(outcome == .nothingPending)
+        }
+    }
+
+    @Test func endpointDraftValidatesFieldsAndRedactsKey() {
+        let secret = "sk-draft-secret-9999"
+        let newDraft = PhoneEndpointDraft(
+            name: "  OpenRouter  ",
+            endpointProtocol: .openai,
+            baseURL: "https://openrouter.ai/api/v1/",
+            modelID: "  anthropic/claude-sonnet-4  ",
+            apiKey: "  \(secret)  ",
+            hasExistingKey: false
+        )
+        #expect(!newDraft.description.contains(secret))
+        #expect(!newDraft.debugDescription.contains(secret))
+
+        let validated = newDraft.validate(newID: "endpoint:fixed")
+        guard case let .success(ok) = validated else {
+            Issue.record("Expected valid draft")
+            return
+        }
+        #expect(ok.endpoint.id == "endpoint:fixed")
+        #expect(ok.endpoint.name == "OpenRouter")
+        #expect(ok.endpoint.baseURL == "https://openrouter.ai/api/v1")
+        #expect(ok.endpoint.modelID == "anthropic/claude-sonnet-4")
+        #expect(ok.newKey == secret)
+
+        #expect(PhoneEndpointDraft(name: " ", endpointProtocol: .openai, baseURL: "https://example.com/v1", modelID: "m", apiKey: secret).validate() == .failure(.emptyName))
+        #expect(PhoneEndpointDraft(name: "Bad", endpointProtocol: .openai, baseURL: "http://example.com/v1", modelID: "m", apiKey: secret).validate() == .failure(.invalidURL))
+        #expect(PhoneEndpointDraft(name: "Bad", endpointProtocol: .openai, baseURL: "https://example.com/v1?api_key=\(secret)", modelID: "m", apiKey: secret).validate() == .failure(.invalidURL))
+        #expect(PhoneEndpointDraft(name: "Bad", endpointProtocol: .openai, baseURL: "https://example.com/v1", modelID: " ", apiKey: secret).validate() == .failure(.emptyModel))
+        #expect(PhoneEndpointDraft(name: "New", endpointProtocol: .openai, baseURL: "https://example.com/v1", modelID: "m", apiKey: " ").validate() == .failure(.missingKey))
+
+        let editKeepKey = PhoneEndpointDraft(
+            id: "endpoint:keep",
+            name: "Anthropic",
+            endpointProtocol: .anthropic,
+            baseURL: "https://api.anthropic.com/v1",
+            modelID: "claude-sonnet-4",
+            apiKey: "",
+            hasExistingKey: true
+        )
+        guard case let .success(edited) = editKeepKey.validate() else {
+            Issue.record("Expected editing with existing key and blank input to succeed")
+            return
+        }
+        #expect(edited.endpoint.id == "endpoint:keep")
+        #expect(edited.newKey == nil)
+
+        let fallbackApple = PhoneLocalCopyCoordinator.defaultBackendID(
+            appleAvailability: .unavailable(reason: .unsupportedOS),
+            endpoints: [ok.endpoint],
+            keyPresence: [ok.endpoint.id: false]
+        )
+        #expect(fallbackApple == PhoneLocalBackendID.appleFoundation)
+
+        let fallbackEndpoint = PhoneLocalCopyCoordinator.defaultBackendID(
+            appleAvailability: .unavailable(reason: .unsupportedOS),
+            endpoints: [ok.endpoint],
+            keyPresence: [ok.endpoint.id: true]
+        )
+        #expect(fallbackEndpoint == ok.endpoint.id)
+    }
+
+    @Test func phoneLocalExtraCopyFollowsVoiceRules() {
+        let samples = [
+            PhoneLocalExtraCopy.start,
+            PhoneLocalExtraCopy.newConversation,
+            PhoneLocalExtraCopy.askPrompt,
+            PhoneLocalExtraCopy.send,
+            PhoneLocalExtraCopy.stop,
+            PhoneLocalExtraCopy.thinking,
+            PhoneLocalExtraCopy.you,
+            PhoneLocalExtraCopy.addresses,
+            PhoneLocalExtraCopy.manageAddresses,
+            PhoneLocalExtraCopy.addAddress,
+            PhoneLocalExtraCopy.editAddress,
+            PhoneLocalExtraCopy.save,
+            PhoneLocalExtraCopy.saving,
+            PhoneLocalExtraCopy.cancel,
+            PhoneLocalExtraCopy.done,
+            PhoneLocalExtraCopy.delete,
+            PhoneLocalExtraCopy.deleteConversationTitle,
+            PhoneLocalExtraCopy.deleteConversationLocalNote,
+            PhoneLocalExtraCopy.deleteConversationSyncedNote,
+            PhoneLocalExtraCopy.deleteAddressTitle,
+            PhoneLocalExtraCopy.deleteAddressNote,
+            PhoneLocalExtraCopy.chooseModel,
+            PhoneLocalExtraCopy.appleSection,
+            PhoneLocalExtraCopy.addressesSection,
+            PhoneLocalExtraCopy.noAddressesYet,
+            PhoneLocalExtraCopy.copySection,
+            PhoneLocalExtraCopy.nameLabel,
+            PhoneLocalExtraCopy.namePlaceholder,
+            PhoneLocalExtraCopy.formatLabel,
+            PhoneLocalExtraCopy.urlLabel,
+            PhoneLocalExtraCopy.urlPlaceholder,
+            PhoneLocalExtraCopy.modelLabel,
+            PhoneLocalExtraCopy.modelPlaceholder,
+            PhoneLocalExtraCopy.keyLabel,
+            PhoneLocalExtraCopy.keyNewPlaceholder,
+            PhoneLocalExtraCopy.keyKeepPlaceholder,
+            PhoneLocalExtraCopy.removeSavedKey,
+            PhoneLocalExtraCopy.deletedOnMacNote,
+            PhoneLocalExtraCopy.modelFixedNote,
+            PhoneLocalExtraCopy.keyInMessageWarning,
+            PhoneLocalExtraCopy.sendAnyway,
+            PhoneLocalExtraCopy.dismiss,
+            PhoneLocalExtraCopy.open,
+            PhoneLocalExtraCopy.messageLabel,
+            PhoneLocalExtraCopy.addressesSummary(count: 0, usage: 0),
+            PhoneLocalExtraCopy.addressesSummary(count: 0, usage: 2),
+            PhoneLocalExtraCopy.addressesSummary(count: 1, usage: 0),
+            PhoneLocalExtraCopy.addressesSummary(count: 2, usage: 3),
+            PhoneLocalExtraCopy.endpointRowNote(protocolName: "OpenAI", host: "openrouter.ai", modelID: "gpt-4o-mini"),
+        ]
+
+        let banned = [
+            "on-device", "worker", "chat", "thread", "job", "llm", "context", "token",
+            "quota", "conflict", "worktree", "helper", "server", "syncing", "land",
+            "rebase", "diff", "repo", "workspace", "picture", "please", "oops", "successfully",
+        ]
+
+        for text in samples {
+            #expect(!text.isEmpty)
+            #expect(!text.contains("\u{2014}"))
+            #expect(!text.contains("--"))
+            #expect(!text.contains("!"))
+            #expect(!text.contains("'"))
+            #expect(!text.contains("\u{00B7}"))
+            #expect(!text.contains("|"))
+            for word in banned {
+                #expect(!text.localizedCaseInsensitiveContains(word), "Found banned word \(word) in: \(text)")
+            }
+        }
+    }
+}

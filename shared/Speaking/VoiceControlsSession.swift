@@ -183,9 +183,16 @@ final class SpeechPlayback {
     @ObservationIgnored private let output: any SpeechSpeaking
     @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
     @ObservationIgnored private var playbackListeners: [UUID: (Bool) -> Void] = [:]
+    @ObservationIgnored private var outsideStops: [NSObjectProtocol] = []
     @ObservationIgnored private var answerProviders: [String: (token: UUID, read: () -> String?)] = [:]
 
     init(output: (any SpeechSpeaking)? = nil) {
+        defer {
+            outsideStops = AudioStops.observe { [weak self] in
+                self?.capture?.cancelAll()
+                self?.stop()
+            }
+        }
         let resolvedOutput = output ?? SpeechOutput()
         self.output = resolvedOutput
         resolvedOutput.onFinished = { [weak self] _ in
