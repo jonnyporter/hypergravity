@@ -9,16 +9,20 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from .conversation import as_told
+from .files import spots
+from .files import text as texts
 from .files.hiding import looks_secret
 from .models import Instructions
 
 # Of each folder only the first that is there. The others say the same to another agent.
 _NAMES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
+RULE_NAMES = ("AGENTS.md", "CLAUDE.md")
 # In letters, about 6,000 tokens. Of a short conversation it may take only a sixth.
 MOST = 24_000
 MOST_BELOW = 8_000
@@ -26,6 +30,7 @@ _SHARE = 6
 # A piece that is shorter than this helps nobody.
 _LEAST = 400
 _LARGEST_FILE = 256 * 1024
+_MAX_RULE_FILE = 2 * 1024 * 1024
 _MOST_IMPORTS = 12
 
 _CODE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`", re.DOTALL)
@@ -98,6 +103,53 @@ def below(folder: str, path: str, is_told: Callable[[str], bool]) -> str:
 
 def heading(name: str) -> str:
     return f"\n# {name}\n"
+
+
+def rule_lines(
+    folder: str,
+    *,
+    names: tuple[str, ...] = RULE_NAMES,
+    max_bytes: int = _MAX_RULE_FILE,
+) -> list[str]:
+    """Non-empty lines from top-level instruction files, skipping symlinks, binary, and secret paths."""
+    lines: list[str] = []
+    for name in names:
+        try:
+            spot = spots.find(folder, name, follows=False)
+            if not spot.path or looks_secret(spot.path):
+                continue
+            with spots.held(spot) as opened:
+                info = os.stat(spot.name, dir_fd=opened, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+                    continue
+                fd = os.open(spot.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=opened)
+                try:
+                    data = _read_all(fd, max_bytes)
+                finally:
+                    os.close(fd)
+        except (spots.Refused, OSError):
+            continue
+        if len(data) > max_bytes:
+            continue
+        try:
+            text, _ = texts.read(data)
+        except texts.NotText:
+            continue
+        text = _COMMENT.sub(lambda found: found[1] or "\n" * found[0].count("\n"), text)
+        lines.extend(line.strip() for line in text.split("\n") if line.strip())
+    return lines
+
+
+def _read_all(fd: int, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = max_bytes + 1
+    while remaining > 0:
+        chunk = os.read(fd, min(remaining, 1 << 20))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
 
 
 def _written(means: str, groups: list[list[_File]], room: int) -> Instructions:
