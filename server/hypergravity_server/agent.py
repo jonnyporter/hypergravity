@@ -92,6 +92,7 @@ from .tools import (
     WEB_TOOLS,
     FilePreimageMismatchError,
     ToolExecutionResult,
+    WorkspaceSecurityError,
     build_tool_preview,
     execute_tool_detailed,
     is_rule_protected_path,
@@ -6626,6 +6627,8 @@ class AgentRunner:
         except Exception as exc:
             await _flush_output_delta()
             tc.status = "error"
+            if tc.name == "run_command" and isinstance(exc, WorkspaceSecurityError):
+                tc.stop_reason = "Blocked"
             tc.output = scrub(f"Error: {exc}")
 
         self.note_guard_activity(session_id)

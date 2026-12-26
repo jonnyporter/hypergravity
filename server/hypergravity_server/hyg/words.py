@@ -271,7 +271,7 @@ def step_of(tool: dict[str, Any]) -> Step:
         code = value("tool") or plain(name).replace("_", " ")
 
     step = Step(words, code, added=added, removed=removed)
-    if status == "error":
+    if status == "error" and tool.get("stop_reason") != "Blocked":
         step.is_bad, step.rest, step.added, step.removed = True, _i.t("hyg.step_of.41", ", failed"), 0, 0
         timed_out = tool.get("timed_out")
         if timed_out is True or (timed_out is None and output.startswith("Command timed out")):
@@ -279,7 +279,8 @@ def step_of(tool: dict[str, Any]) -> Step:
         elif name == "run_command":
             failed = next((n for m in _FAILED.finditer(output) if (n := int(m[1].replace(",", "")))), 0)
             step.rest = _i.t("hyg.step_of.43", ", {failed} failed", failed=_i.number(failed, ",")) if failed else _i.t("hyg.step_of.44", ", failed")
-    elif status == "rejected":
+    elif status in ("rejected", "error"):
+        step.is_bad = status == "error"
         cut = tool.get("stop_reason") or next((start for start in __getattr__("_CUT") if output.startswith(start)), None)
         if cut not in __getattr__("_CUT"):
             step.words, step.rest = _i.t("hyg.step_of.45", "Denied"), ""  # words: draft

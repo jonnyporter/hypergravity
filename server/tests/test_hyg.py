@@ -762,6 +762,13 @@ def test_steps_in_words() -> None:
     assert step("read_file") == "Read a file"
 
 
+def test_a_command_blocked_before_launch_does_not_say_it_ran() -> None:
+    tool = {"name": "run_command", "arguments_json": '{"command":"echo hello"}', "status": "error"}
+    step = words.step_of({**tool, "stop_reason": "Blocked"})
+    assert step.is_bad and str(step) == "Didn’t run echo hello, not allowed"
+    assert str(words.step_of({**tool, "output": "Blocked"})) == "Ran echo hello, failed"
+
+
 def test_counts_lines_that_look_like_headers() -> None:
     assert words.lines_changed("--- a\n+++ b\n@@ -1,2 +1,2 @@\n--- not a header\n+++ nor this\n x") == (1, 1)
     assert words.lines_changed(None) == (0, 0)

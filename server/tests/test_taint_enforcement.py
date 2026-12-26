@@ -22,7 +22,7 @@ from hypergravity_server.agents.programs import surroundings
 from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.mcp_secrets import SecretValues
 from hypergravity_server.models import ApprovalRequest, ChatMessage, SessionSummary, ToolCallItem
-from hypergravity_server.tools import ToolExecutionResult, ToolPreview
+from hypergravity_server.tools import ToolExecutionResult, ToolPreview, WorkspaceSecurityError
 from hypergravity_server.tools_store import ServerRecord, ToolRecord
 
 
@@ -87,6 +87,26 @@ async def _cancel_task(task: asyncio.Task[Any]) -> None:
     if not task.done():
         task.cancel()
     await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_workspace_refusal_tells_the_apps_the_command_never_started(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise WorkspaceSecurityError("The workspace is unavailable.")
+
+    monkeypatch.setattr("hypergravity_server.tools.command_profile", refuse)
+    session = await rig.session(agent_id="local", agent_mode="auto", sandbox_policy="workspace")
+    call = _tool_call("run_command", {"command": "echo hello"})
+    message = await _assistant_message(rig.desk.runner, session, call)
+    async with asyncio.timeout(10):
+        await rig.desk.runner._execute_single_tool_call(
+            session_id=session.id, run_id="local", assistant_msg=message, tc=call
+        )
+    assert rig.desk.event("approval_required") is None
+    update = rig.desk.event("tool_call_updated")
+    assert update and update["tool_call"]["stop_reason"] == "Blocked"
+    assert call.status == "error" and call.output == "Error: The workspace is unavailable."
 
 
 @pytest.mark.parametrize("policy", ["workspace", "unrestricted"])
