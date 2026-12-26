@@ -726,6 +726,7 @@ async def test_passwords_are_for_the_person(work: Work) -> None:
     done = await work.do("hand_over", what="Type your password.")
     assert done.status == "OK" and "The person did their part." in done.text and "APP Hands Test" in done.text
     # The mark goes while the person works there, and comes back with the next look.
+    assert work.stage.asked("watch")[1]["handOver"]
     assert seen == [("hand_over", [True, False])] and work.person.waits == ['In Hands Test: "Type your password."']
     assert [question["on"] for question in work.stage.asked("watch")] == [True, False, True]
     assert in_short(work.last)["line"] == "You did a part"
@@ -1411,6 +1412,7 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 async def test_a_script_that_reads_runs_at_once(work: Work, ran: list[str]) -> None:
     script = 'tell application "Hands Test" to get name of every document'
     done = await work.do("app_script", text=script)
+    assert work.computer.active()[0]["name"] == "Hands Test"
     assert done.text == "OK It gave back: A row" and ran == [script] and work.person.kinds() == ["app"]
     assert (work.last["do"], work.last["given"], work.last["app"]["name"]) == ("script", {"text": script}, "Hands Test")
 
@@ -1433,6 +1435,7 @@ async def test_every_other_script_is_shown_whole(work: Work, ran: list[str]) -> 
     work.person.answers.clear()
     script += "\n"
     assert (await work.do("app_script", text=script)).status == "OK" and ran == [script]
+    assert work.computer.active()[0]["name"] == "Hands Test, Mail"
     done = await work.do("app_script", text=script + " -- fail")
     assert done.status == "ERROR" and "Parts of it may be done" in done.text and work.last["notes"] == ["maybe_done"]
 

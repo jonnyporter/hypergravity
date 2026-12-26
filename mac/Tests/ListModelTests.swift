@@ -700,3 +700,34 @@ final class ListModelTests: XCTestCase {
         XCTAssertEqual(encoded?["archived"] as? Bool, false)
     }
 }
+
+extension ListModelTests {
+    func testStopHasItsOwnSpaceEvenWhenThePanelCoversTheConversation() throws {
+        let (_, app, _) = try makeDesk()
+        app.setClientForTesting(APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:1", token: "test")))
+        app.take([session("a", isActive: true), session("b")], PendingWork(), archivedCount: 0)
+        let activity = ComputerActivity(session: "a", name: "Hands Test", now: "Press Send in Hands Test?")
+        app.activeApps = [activity]
+        XCTAssertEqual(app.appName(for: "a", beside: "Waiting"), "Hands Test")
+        XCTAssertNil(app.appName(for: "a", beside: activity.now))
+        XCTAssertNil(app.appName(for: "b", beside: "Waiting"))
+
+        func size(_ content: some View, width: CGFloat) -> CGSize {
+            NSHostingView(rootView: ComputerWindow(content: content).frame(width: width).environment(app)).fittingSize
+        }
+        let settings = size(SettingsView(), width: 780)
+        XCTAssertGreaterThan(settings.height, 580)
+        let bar = settings.height - 560
+        for (id, width, panel) in [("a", 480.0, false), ("a", 480, true), ("a", 980, true), ("b", 480, false)] {
+            let window = WindowModel(session: id)
+            if panel { window.open(.workList) }
+            let layout = WindowSpace(width: width, showsSidebar: false, hasSide: window.hasSide, wanted: 440)
+            XCTAssertEqual(layout.sideCovers, panel && width == 480)
+            let measured = size(MainWindow(window: window).frame(height: 480 - bar), width: width)
+            XCTAssertEqual(measured.height, 480, accuracy: 1)
+            XCTAssertEqual(measured.width, width)
+        }
+        app.activeApps = []
+        XCTAssertEqual(size(SettingsView(), width: 780).height, 560)
+    }
+}

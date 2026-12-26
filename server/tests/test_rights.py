@@ -189,6 +189,10 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "DELETE /api/agents/{id}/sign-in": "all",
     "POST /api/sure": "look",
     # computer/api.py
+    "GET /api/computer/active": "mac_only",
+    "POST /api/computer/stop": "mac_only",
+    "GET /api/computer/grants": "mac_only",
+    "POST /api/computer/revoke": "mac_only",
     "GET /api/computer": "look",
     "POST /api/computer/permissions": "mac_only",
     "GET /api/computer/apps": "look",
@@ -437,6 +441,10 @@ async def test_computer_rights_on_paired_phones(tmp_path: Path) -> None:
                 assert (await phone.get(path)).json()["is_on"] is False
                 assert (await phone.get(path + "/pictures/1-before.jpg")).status == 200
                 assert (await phone.request("POST", "/api/computer/permissions", json={"ask": "screen"})).status == 403
+                for route in ("active", "grants"):
+                    assert (await phone.get(f"/api/computer/{route}")).status == 403
+                for route in ("stop", "revoke"):
+                    assert (await phone.request("POST", f"/api/computer/{route}", json={})).status == 403
                 proposed = {"method": "PATCH", "path": path, "body": {"is_on": True}}
                 preview = await phone.request("POST", "/api/sure", json=proposed)
                 assert preview.status == (200 if level == "all" else 403)

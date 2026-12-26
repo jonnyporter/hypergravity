@@ -44,6 +44,7 @@ ROUTES = {
     "PATCH /api/devices/{device_id}": "rights",
     "DELETE /api/devices/{device_id}": "device",
     "DELETE /api/devices/me": "unpair",
+    "POST /api/computer/revoke": "revoke_app",
     "PUT /api/sessions/{session_id}/computer/allowed/{what}": "allow_app",
     "DELETE /api/sessions/{session_id}/computer/allowed/{what:path}": "revoke_app",
     "DELETE /api/tools/servers/{id}/sign-in": "disconnect",

@@ -949,3 +949,31 @@ def test_the_plan_says_what_the_screens_get(helper: Helper) -> None:
     for example in (work_list, changed, picture):
         have_same_fields(example, heard[example["type"]], example["type"])
     assert heard["approval_required"] and heard["question_required"] and set(heard["computer_step"]["step"]) == set(step)
+
+
+def test_stop_from_another_window(helper: Helper, stage: Stage) -> None:
+    helper.asks("PATCH", helper.place, is_on=True)
+    helper.says("Send it")
+    helper.answer(helper.question("app_look"), "approve_always")
+    helper.question("app_press")
+    assert helper.asks("GET", "/api/computer/active?wait=true").json()["active"] == [
+        {"session": helper.id, "name": "Hands Test", "now": "Press Send in Hands Test?"}
+    ]
+    assert helper.asks("POST", "/api/computer/stop").status_code == 200
+    helper.until(helper.has_ended)
+    assert not helper.asks("GET", "/api/computer/active").json()["active"]
+    assert not stage.did("sent")
+
+
+def test_settings_keeps_each_yes_even_without_a_project(helper: Helper) -> None:
+    for until in ("project", "session", "run"):
+        helper.computer.allowed.allow(helper.id, "/gone", MAIL, "Mail", until)
+    rows = helper.asks("GET", "/api/computer/grants").json()["grants"]
+    assert {row["allowed"]["until"] for row in rows} == {"project", "session", "run"}
+    assert {row["title"] for row in rows} == {"Expenses", ""}
+    assert any(row["project"] == "/gone" for row in rows)
+    for left in (2, 1, 0):
+        row = rows[0]
+        rows = helper.asks("POST", "/api/computer/revoke", owner=row["owner"], until=row["allowed"]["until"],
+                           what=row["allowed"]["what"]).json()["grants"]
+        assert len(rows) == left and row not in rows

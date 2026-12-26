@@ -361,9 +361,43 @@ final class AppModel {
 
     // MARK: - Start and stop
 
+    @ObservationIgnored private var activityTask: Task<Void, Never>?
+    var activeApps: [ComputerActivity] = []
+
+    /// The session can be on a phone or in a closed window. Keep Stop through a brief connection loss.
+    private func readActivity() async -> Duration {
+        guard let client else { return .seconds(1) }
+        do {
+            guard let result = try await client.activeComputer(wait: activeApps.isEmpty) else { return .seconds(30) }
+            if activeApps != result.active { activeApps = result.active }
+        } catch {
+            return .seconds(1)
+        }
+        return .milliseconds(activeApps.isEmpty ? 50 : 400)
+    }
+
+    func stopApps() {
+        guard let client else { return }
+        Task {
+            do { activeApps = try await client.stopComputer().active }
+            catch { problem = error.localizedDescription }
+        }
+    }
+
+    func appName(for session: String, beside line: String) -> String? {
+        guard let name = activeApps.first(where: { $0.session == session })?.name,
+              !name.isEmpty, !line.contains(name) else { return nil }
+        return name
+    }
+
     func start() {
         guard loop == nil else { return }
         supervisor.start()
+        activityTask = Task { [weak self] in
+            while !Task.isCancelled, let delay = await self?.readActivity() {
+                try? await Task.sleep(for: delay)
+            }
+        }
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let seconds = await self?.lookAndPlan() else { return }
@@ -375,6 +409,7 @@ final class AppModel {
     }
 
     func stop() async {
+        activityTask?.cancel()
         loop?.cancel()
         pause?.cancel()
         undoExpiryTask?.cancel()

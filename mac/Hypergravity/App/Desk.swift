@@ -200,7 +200,7 @@ final class Desk: NSObject {
     }
 
     private func makeWindow(_ content: some View, title: String, size: NSSize?, least: NSSize?, saved: String?) -> NSWindow {
-        let host = NSHostingController(rootView: content.environment(app).appLanguage())
+        let host = NSHostingController(rootView: ComputerWindow(content: content).environment(app).appLanguage())
         // The content has its own margins up to the edge, under the window's buttons too.
         host.safeAreaRegions = []
         host.sizingOptions = size == nil ? [.preferredContentSize] : []

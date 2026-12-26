@@ -2,7 +2,52 @@ import Foundation
 
 // The routes of the work in other apps. `docs/plan/computer.md` lists them.
 
+struct ComputerActivity: Decodable, Equatable, Sendable {
+    let session: String
+    let name: String
+    let now: String
+}
+
+struct ComputerActive: Decodable, Sendable {
+    let active: [ComputerActivity]
+}
+
+struct ComputerGrant: Decodable, Identifiable, Sendable {
+    let owner: String
+    let project: String
+    let title: String
+    let allowed: ComputerAllowed
+    var id: [String] { [owner, allowed.until, allowed.what] }
+}
+
+struct ComputerGrants: Decodable, Sendable {
+    let grants: [ComputerGrant]
+}
+
 extension APIClient {
+    func activeComputer(wait: Bool) async throws -> ComputerActive? {
+        try await unlessOlder {
+            try await send(method: "GET", path: "/api/computer/active",
+                           queryItems: wait ? [URLQueryItem(name: "wait", value: "true")] : [], timeout: 12)
+        }
+    }
+
+    func stopComputer() async throws -> ComputerActive {
+        try await send(method: "POST", path: "/api/computer/stop")
+    }
+
+    func computerGrants() async throws -> ComputerGrants? {
+        try await unlessOlder {
+            try await send(method: "GET", path: "/api/computer/grants")
+        }
+    }
+
+    func revokeComputer(_ grant: ComputerGrant) async throws -> ComputerGrants {
+        try await send(method: "POST", path: "/api/computer/revoke",
+                       body: ["owner": grant.owner, "until": grant.allowed.until, "what": grant.allowed.what])
+    }
+
+
     /// `nil` from a helper that does not know the work in other apps yet.
     func fetchComputerAbout() async throws -> ComputerAbout? {
         try await unlessOlder {

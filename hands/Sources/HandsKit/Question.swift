@@ -33,6 +33,7 @@ public struct Question: Decodable, Sendable {
     public var search: String?
     public var ask: String?
     public var on: Bool?
+    public var handOver: Bool?
     /// The person allowed the clipboard for this.
     public var clipboard: Bool?
     /// The longest side of a picture.

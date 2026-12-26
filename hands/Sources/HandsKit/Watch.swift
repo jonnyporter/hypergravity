@@ -27,6 +27,7 @@ final class Watch: Sendable {
     private struct State {
         /// Sessions that work. Before that they may only look.
         var watched: Set<String> = []
+        var handedOver: Set<String> = []
         var places: [String: Place] = [:]
         /// Sessions that were stopped.
         var halted: Set<String> = []
@@ -89,7 +90,24 @@ final class Watch: Sendable {
     }
 
     /// A session begins to work. From now on it can be stopped.
-    func begin(_ session: String) { state.withLock { _ = $0.watched.insert(session) } }
+    func begin(_ session: String, isTimed: Bool = false) {
+        state.withLock { state in
+            state.handedOver.remove(session)
+            state.watched.insert(session)
+            if isTimed { listen(&state) }
+        }
+    }
+
+    /// Escape also works before the first window and while a script runs.
+    private func listen(_ state: inout State) {
+        guard state.timer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        // Often enough to see a short press of Escape.
+        timer.schedule(deadline: .now(), repeating: .milliseconds(25), leeway: .milliseconds(5))
+        timer.setEventHandler { [weak self] in self?.look(at: ProcessInfo.processInfo.systemUptime) }
+        timer.resume()
+        state.timer = timer
+    }
 
     /// Throws when nobody could see and stop what a session does.
     func mustBeWatched(_ session: String) throws {
@@ -116,13 +134,7 @@ final class Watch: Sendable {
             // What the person did before does not count.
             if state.places.isEmpty, state.openings == 0 { (state.keys, state.clicks, state.front, state.isTaken) = (keys, clicks, front, false) }
             state.places[place.session] = place
-            guard isTimed, state.timer == nil else { return }
-            let timer = DispatchSource.makeTimerSource(queue: queue)
-            // Often enough to see a short press of Escape.
-            timer.schedule(deadline: .now(), repeating: .milliseconds(25), leeway: .milliseconds(5))
-            timer.setEventHandler { [weak self] in self?.look(at: ProcessInfo.processInfo.systemUptime) }
-            timer.resume()
-            state.timer = timer
+            if isTimed { listen(&state) }
         }
     }
 
@@ -138,11 +150,12 @@ final class Watch: Sendable {
     func endOpening() { state.withLock { $0.openings -= 1 } }
 
     /// A session is done. A stop holds until somebody says that it may go on, and so does the person at the window.
-    func rest(_ session: String) {
+    func rest(_ session: String, handOver: Bool = false) {
         state.withLock { state in
             state.watched.remove(session)
             state.places[session] = nil
-            guard state.places.isEmpty else { return }
+            if handOver { state.handedOver.insert(session) } else { state.handedOver.remove(session) }
+            guard state.watched.isEmpty, state.handedOver.isEmpty else { return }
             state.timer?.cancel()
             state.timer = nil
             state.escapes = []
@@ -163,7 +176,7 @@ final class Watch: Sendable {
     /// Ends the work of one session, or of all that work now. Each goes on only when somebody says so for this one.
     func stop(_ session: String?, by whom: String) {
         let new = state.withLock { state in
-            let new = (session.map { [$0] } ?? state.watched).subtracting(state.halted)
+            let new = (session.map { [$0] } ?? state.watched.union(state.handedOver)).subtracting(state.halted)
             state.halted.formUnion(new)
             return new.sorted()
         }

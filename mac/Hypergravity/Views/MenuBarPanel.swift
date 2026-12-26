@@ -33,6 +33,7 @@ struct MenuBarPanel: View {
             }
             model
 
+            ComputerStopBar()
             pendingBar(liveGroups)
 
             VStack(spacing: 0) {
@@ -302,7 +303,8 @@ private struct MenuBarSession: View {
             if case let .work(plan) = actions { return plan.note }
             return nil
         }()
-        let extraValues = [approvalDetails?.exactCommand, approvalDetails?.sameCommandNote, workNote]
+        let appName = app.appName(for: session.id, beside: line.plain)
+        let extraValues = [appName, approvalDetails?.exactCommand, approvalDetails?.sameCommandNote, workNote]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
         let helpText = SessionRow.helpText(title: session.title, line: line.plain, extras: extraValues)
@@ -314,6 +316,9 @@ private struct MenuBarSession: View {
                         StatusMark(kind: session.mark, size: 16)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            if let appName {
+                                Text(verbatim: appName).type(.macNote).foregroundStyle(HG.ink)
+                            }
                             SessionReason(
                                 line: line,
                                 code: .macMonoSmall,

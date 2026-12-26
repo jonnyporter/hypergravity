@@ -50965,6 +50965,28 @@
           }
         }
       }
+    },
+    "Computer.grants": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What agents may use"
+          }
+        }
+      }
+    },
+    "Computer.noneAllowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is allowed yet."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

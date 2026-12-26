@@ -59,7 +59,7 @@ struct MainWindow: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { DiskSpaceBanner(client: app.client) }
         .ignoresSafeArea()
-        .frame(minWidth: window.isSingle ? 480 : 720, minHeight: 480)
+        .frame(minWidth: window.isSingle ? 480 : 720, minHeight: app.activeApps.isEmpty ? 480 : 400)
         .overlay {
             if window.isSearching { SearchPanel() }
             if let finding = window.finding, let id = window.sessionID, let files = app.files {

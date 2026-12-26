@@ -45,6 +45,7 @@ class Computer:
         self._desks: dict[str, Desk] = {}
         self._owners: dict[str, Desk] = {}
         self._own: dict[str, Own] = {}
+        self.began = asyncio.Event()
         self._is_unlocked = asyncio.Event()
         self._is_unlocked.set()
         self._can_photograph = True
@@ -156,15 +157,20 @@ class Computer:
         self.desk(session).regain(app["id"])
         self.changed(session)
 
-    async def forbid(self, session: str, project: str, what: str) -> None:
+    async def forbid(self, session: str, project: str, what: str, until: Until | None = None) -> None:
         """The person takes a yes back. Every session that works with it ends that at once."""
         had = [desk for desk in self._desks.values() if desk.is_working and desk.has_yes(what)]
-        self.allowed.forbid(session, project, what)
+        self.allowed.forbid(session, project, what, until)
         lost = {desk for desk in had if not desk.has_yes(what)}
-        if (desk := self._desks.get(session)) is not None and desk.waits_for == "yes":
+        if until is None and (desk := self._desks.get(session)) is not None and desk.waits_for == "yes":
             lost.add(desk)
         await asyncio.gather(*(desk.lose(what) for desk in lost))
-        self.changed(session)
+        for sid in {item.session for item in lost} | ({session} if session else set()):
+            self.changed(sid)
+
+    def active(self) -> list[dict[str, str]]:
+        return [{"session": sid, "name": desk.active_name, "now": desk.now}
+                for sid, desk in self._desks.items() if desk.is_working]
 
     # ------------------------------------------------------------ the hands
 

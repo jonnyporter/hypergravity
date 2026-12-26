@@ -1137,7 +1137,8 @@ struct SessionRow: View {
         // The quietest gray is hard to read on the ground of the open one.
         let quiet = isOpen ? HG.muted : HG.dim
         let spokenTitle = "\(session.title), \(session.pinned ? "\(Copy.List.pinned), " : "")\(session.mark.spoken)"
-        let extraValues = [approvalDetails?.exactCommand, approvalDetails?.sameCommandNote, workNote]
+        let appName = app.appName(for: session.id, beside: line.plain)
+        let extraValues = [appName, approvalDetails?.exactCommand, approvalDetails?.sameCommandNote, workNote]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
         let spokenValue = ((MessageDrafts.shared.keys.contains(session.id) ? [Copy.Screen.labelDraft] : []) + [line.plain] + extraValues).joined(separator: ". ")
@@ -1163,6 +1164,9 @@ struct SessionRow: View {
                                 SessionTime(session: session, color: quiet)
                                     .hidden()
                                     .accessibilityHidden(true)
+                            }
+                            if let appName {
+                                Text(verbatim: appName).type(.macNote).foregroundStyle(HG.ink)
                             }
                             SessionReason(
                                 line: line,

@@ -260,6 +260,10 @@ What the Mac app, the iPhone and `hyg` get from the helper, and what they send. 
 
 | Route | What it does | Answer |
 | --- | --- | --- |
+| `GET /api/computer/active` | Mac only. Work in progress. With wait=true waits up to eight seconds when idle | active with session, name and now |
+| `POST /api/computer/stop` | Mac only. Stop all work in apps | Same as active |
+| `GET /api/computer/grants` | Mac only. Every lasting permission | grants with owner (project path or session id), project, title and allowed |
+| `POST /api/computer/revoke` | Mac only. Take back one by owner, until and what | Same as grants |
 | `GET /api/computer` | Can agents work in other apps here, and what does macOS allow | See below |
 | `POST /api/computer/permissions` with `{"ask": "accessibility"}` or `"screen"` | Brings up the question of macOS. Only from this Mac, otherwise 403 | The same |
 | `GET /api/computer/apps?search=num` | The apps that can be used. Without `search` those that run, with it also others on this Mac | `{"apps": [{"id": "com.example.expenses", "name": "Expenses", "is_running": true}]}` |

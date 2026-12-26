@@ -23,11 +23,9 @@ final class Badge {
             let made = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             made.button?.image = NSImage(systemSymbolName: "stop.circle", accessibilityDescription: words.stop)
             made.button?.toolTip = words.stop
-            let menu = NSMenu()
-            let stop = NSMenuItem(title: words.stop, action: #selector(stopFromMenu), keyEquivalent: "")
-            stop.target = self
-            menu.addItem(stop)
-            made.menu = menu
+            made.button?.target = self
+            made.button?.action = #selector(stopFromMenu)
+            made.button?.setAccessibilityLabel(words.stop)
             item = made
             listen()
         }

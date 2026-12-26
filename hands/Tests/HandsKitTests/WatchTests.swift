@@ -96,6 +96,21 @@ import Testing
         for session in ["a", "b"] { #expect(throws: Trouble(.stopped, "The work was stopped.")) { try watch.check(session) } }
     }
 
+    @Test func handOverHidesTheMarkButKeepsStop() {
+        watch.rest("a", handOver: true)
+        #expect(watch.places.isEmpty)
+        #expect(throws: Trouble.self) { try watch.mustBeWatched("a") }
+        for time in [0, 0.3, 0.6] { escape(at: time) }
+        #expect(heard.all == [.stopped(by: "escape", sessions: ["a"])])
+    }
+
+    @Test(arguments: ["key", "menu"]) func stopWithoutAWindow(_ by: String) {
+        watch.rest("a")
+        watch.begin("b")
+        watch.stop(nil, by: by)
+        #expect(heard.all == [.stopped(by: by, sessions: ["b"])])
+    }
+
     @Test func aStopOfAllIsLiftedForEachAlone() throws {
         watch.begin("b")
         watch.stop(nil, by: "menu")

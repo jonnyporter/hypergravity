@@ -485,6 +485,11 @@ async def look(
         view.afterwards = words.SURE_AFTER_COPY
         view.facts.append(view.afterwards)
     specific = path.get("what") or (body.get("model_id") if kind == "model" else None)
+    if kind == "revoke_app" and body.get("owner"):
+        specific = body.get("what")
+        owner = str(body["owner"])
+        session = await state.db.get_session(owner, include_deleted=True) if body.get("until") != "project" else None
+        view.facts.append(_short(session.title if session else owner))
     if not view.subject:
         view.subject = _short(body.get("name") or body.get("pid"))
     if specific:

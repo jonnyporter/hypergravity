@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any, Literal
 
@@ -13,6 +14,7 @@ from ..git_api import Session
 from ..rights import allow as scope, writable_session
 from ..models import SessionSummary
 from . import words
+from .allowed import Until
 from .computer import Computer, in_short
 from .desk import Project
 from .hands import HandsGone, HandsProblem
@@ -27,6 +29,12 @@ class AskForPermission(BaseModel):
 
 class Switch(BaseModel):
     is_on: bool
+
+
+class Revoke(BaseModel):
+    owner: str
+    until: Until
+    what: str
 
 
 class Allow(BaseModel):
@@ -68,6 +76,44 @@ def _shown(computer: Computer, session: SessionSummary) -> dict[str, Any]:
 def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     guards = [Depends(require_auth), scope("look")]
     changes = [Depends(require_auth), scope("all"), Depends(writable_session)]
+
+    local = [Depends(require_auth), scope("mac_only")]
+
+    @app.get("/api/computer/active", dependencies=local)
+    async def active(computer: Its, wait: bool = False) -> dict[str, Any]:
+        # An idle Mac can wait for the first step without asking several times a second.
+        if wait and not computer.active():
+            computer.began.clear()
+            try:
+                await asyncio.wait_for(computer.began.wait(), timeout=8)
+            except TimeoutError:
+                pass
+        return {"active": computer.active()}
+
+    @app.post("/api/computer/stop", dependencies=local)
+    async def stop(computer: Its) -> dict[str, Any]:
+        await asyncio.gather(*(computer.stop_session(row["session"]) for row in computer.active()))
+        return {"active": computer.active()}
+
+    @app.get("/api/computer/grants", dependencies=local)
+    async def grants(request: Request, computer: Its) -> dict[str, Any]:
+        owners = {}
+        rows = []
+        for owner, allowed in computer.allowed.grants():
+            project, title = owner, ""
+            if allowed["until"] != "project":
+                if owner not in owners:
+                    owners[owner] = await request.app.state.db.get_session(owner, include_deleted=True)
+                session = owners[owner]
+                project, title = (Project.of(session).home, session.title) if session else ("", owner)
+            rows.append({"owner": owner, "project": project, "title": title, "allowed": allowed})
+        return {"grants": rows}
+
+    @app.post("/api/computer/revoke", dependencies=local)
+    async def revoke(request: Request, body: Revoke, computer: Its) -> dict[str, Any]:
+        session, project = ("", body.owner) if body.until == "project" else (body.owner, "")
+        await _tried(computer.forbid(session, project, body.what, body.until))
+        return await grants(request, computer)
 
     @app.get("/api/computer", dependencies=guards)
     async def get_computer(computer: Its) -> dict[str, Any]:

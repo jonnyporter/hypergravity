@@ -215,6 +215,7 @@ class Desk:
         self._generation = 0
         # Since the first step in an app until the work on the message is over.
         self._is_working = False
+        self.active_name = ""
         # Whether the hands know that the person lets this session go on.
         self._may_go_on = False
         self._refused: set[str] = set()
@@ -839,6 +840,7 @@ class Desk:
         await self._may(app.id, asking.use_app(app), name=app.name)
         if not self._computer.take(app.id, self):
             raise Refusal("busy", f"{words.APP_IS_BUSY} Do something else first.")
+        self.active_name = app.name
         await self._begin(is_fresh=is_fresh)
         await self._hands.allow(self.session, app.id)
         await self._say(words.looks_at(app.name) if self._entry.do == "look" else words.works_in(app.name))
@@ -847,6 +849,7 @@ class Desk:
         """Before the first question of a run, after every "Go on", and before the first question to new hands. `is_fresh`
         says that no number of an earlier look is in the question."""
         self._is_working = True
+        self._computer.began.set()
         generation = await self._hands.started()
         if not self._may_go_on:
             # Only a message of the person starts a run, so this lifts their stop.
@@ -941,7 +944,7 @@ class Desk:
         entry.window = {"n": before["window"], "title": before["title"]}
         entry.files["before"] = self.record.keep_look(before)
         # Without the mark on the window nobody takes their hands there for a sign to stop.
-        await self._hands.unwatch(self.session)
+        await self._hands.hand_over(self.session)
         await self._wait("hand_over", words.please_do(app.name, what))
         self._may_go_on = False
         return Done("\n".join(["OK The person did their part.", *self._told_now(await self._look_now())]))
@@ -959,6 +962,7 @@ class Desk:
         apps = [await self._find_app(name) for name in names]
         for app in apps:
             await self._enter(app, is_fresh=True)
+        self.active_name = ", ".join(app.name for app in apps)
         entry.app = apps[0] if apps else None
         # Without an app it asks macOS itself, and nobody was asked about that.
         is_quiet = bool(apps) and scripts.is_reading(script)
@@ -974,6 +978,8 @@ class Desk:
             self._still_may(*apps)
         entry.is_begun = bool(entry.stakes)
         self._still_may(*apps)
+        if not apps:
+            await self._begin(is_fresh=True)
         self._script_apps = {app.id.casefold() for app in apps}
         self._script_revoked.clear()
         try:

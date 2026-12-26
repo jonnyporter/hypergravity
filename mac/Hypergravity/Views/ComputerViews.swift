@@ -194,12 +194,50 @@ struct ComputerStepLines: View {
     }
 }
 
+/// The conversation and its panels share the space above Stop in every window.
+struct ComputerWindow<Content: View>: View {
+    let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content
+            ComputerStopBar()
+        }
+    }
+}
+
+struct ComputerStopBar: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if !app.activeApps.isEmpty {
+            HStack(spacing: 12) {
+                let names = app.activeApps.map { $0.name.isEmpty ? Copy.Computer.switchName : $0.name }
+                Text(verbatim: names.joined(separator: ", ")).type(.macRow).foregroundStyle(HG.ink)
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+                Button(Copy.Computer.stop, action: app.stopApps)
+                    .buttonStyle(.macPill(isFilled: false))
+                    .fixedSize()
+                    .accessibilityIdentifier("computer.stop")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .overlay(alignment: .top) { Rule() }
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
+        }
+    }
+}
+
 /// While an agent works in an app, or waits for something there: which one, and Stop.
 struct ComputerStrip: View {
+    @Environment(AppModel.self) private var app
     @ObservedObject var socket: SessionSocket
 
     var body: some View {
-        if let state = socket.computer.state, state.appAtWork != nil || state.waitsFor != nil {
+        let covered = app.activeApps.contains { $0.session == socket.sessionID }
+        if let state = socket.computer.state, state.waitsFor == .permission || (!covered && (state.appAtWork != nil || state.waitsFor != nil)) {
             HStack(spacing: 10) {
                 Text(verbatim: state.now.isEmpty ? state.app?.name ?? "" : state.now)
                     .type(.macNote)
@@ -210,8 +248,10 @@ struct ComputerStrip: View {
                     Button(Copy.Computer.allow) { Task { await socket.askForComputerPermission("accessibility") } }
                         .buttonStyle(.macQuiet(HG.ink))
                 }
-                Button(Copy.Computer.stop) { Task { await socket.stopGeneration() } }
-                    .buttonStyle(.macQuiet(HG.ink))
+                if !covered {
+                    Button(Copy.Computer.stop) { Task { await socket.stopGeneration() } }
+                        .buttonStyle(.macQuiet(HG.ink))
+                }
             }
             .accessibilityElement(children: .contain)
         }
@@ -252,18 +292,43 @@ struct ComputerWorkListPage: View {
     }
 }
 
-/// Settings: what macOS allows, and what agents may always use.
+struct ComputerGrantRows: View {
+    let grants: [ComputerGrant]
+    let onRevoke: (ComputerGrant) -> Void
+
+    var body: some View {
+        MacLabel(Copy.Computer.grants).padding(.top, 24).padding(.bottom, 6)
+        if grants.isEmpty {
+            Text(Copy.Computer.noneAllowed).type(.macNote).foregroundStyle(HG.muted)
+        }
+        ForEach(grants) { one in
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: one.allowed.line).type(.macRow).foregroundStyle(HG.ink)
+                    if one.allowed.kind == "files" {
+                        Text(verbatim: String(one.allowed.what.split(separator: " ", maxSplits: 2).last ?? ""))
+                            .type(.macNote).foregroundStyle(HG.muted)
+                    }
+                    Text(verbatim: [one.allowed.untilWords ?? "", one.title, one.project]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .type(.macNote).foregroundStyle(HG.muted)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button(Copy.Computer.takeBack) { onRevoke(one) }.buttonStyle(.macQuiet()).fixedSize()
+            }
+            .padding(.vertical, 8)
+            .overlay(alignment: .top) { Rule() }
+        }
+    }
+}
+
+/// Settings for macOS permissions and the choices made in every session.
 struct ComputerSettingsPage: View {
     @Environment(AppModel.self) private var app
-
-    private struct Always: Identifiable {
-        let session: SessionSummary
-        let allowed: ComputerAllowed
-        var id: String { "\(session.id) \(allowed.what)" }
-    }
-
     @State private var about: ComputerAbout?
-    @State private var always: [Always] = []
+    @State private var grants: [ComputerGrant]?
+    @State private var legacy = false
     @State private var problem: String?
     @State private var isOlder = false
 
@@ -276,23 +341,22 @@ struct ComputerSettingsPage: View {
                     Text(verbatim: about.text).type(.macRow).foregroundStyle(HG.muted)
                 } else {
                     permissions(about.permissions)
-                    MacLabel(Copy.Computer.always).padding(.top, 24).padding(.bottom, 6)
-                    if always.isEmpty {
-                        Text(Copy.Computer.nothingAlways).type(.macNote).foregroundStyle(HG.muted)
-                    }
-                    ForEach(always) { one in
-                        HStack(spacing: 12) {
-                            MacRowText(title: one.allowed.line, note: PathWords.short(one.session.copyOf ?? one.session.workspacePath))
-                            Button(Copy.Computer.takeBack) { Task { await takeBack(one) } }.buttonStyle(.macQuiet())
-                        }
-                        .frame(minHeight: 48)
-                        .overlay(alignment: .top) { Rule() }
-                    }
                 }
+            }
+            if let grants {
+                ComputerGrantRows(grants: grants) { one in Task { await takeBack(one) } }
             }
             if let problem { Text(verbatim: problem).type(.macNote).foregroundStyle(HG.bad) }
         }
-        .task { await load() }
+        .task {
+            await load()
+            while !Task.isCancelled && !legacy && !isOlder {
+                do {
+                    try await Task.sleep(for: .seconds(2))
+                    if let result = try await app.client?.computerGrants() { grants = result.grants }
+                } catch { return }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await load() }
         }
@@ -321,16 +385,25 @@ struct ComputerSettingsPage: View {
         do {
             guard let found = try await client.fetchComputerAbout() else { isOlder = true; return }
             about = found
-            guard found.isThere else { return }
-            // What is allowed for a project is asked of one session in each.
-            var byProject: [String: SessionSummary] = [:]
-            for session in app.sessions { byProject[session.copyOf ?? session.workspacePath] = session }
-            var list: [Always] = []
-            for session in byProject.values.sorted(by: { $0.workspacePath < $1.workspacePath }) {
-                let state = try await client.fetchComputer(sessionID: session.id, last: 0)
-                list += (state?.allowed ?? []).filter { $0.until == "project" }.map { Always(session: session, allowed: $0) }
+            if let result = try await client.computerGrants() {
+                grants = result.grants
+                legacy = false
+            } else {
+                legacy = true
+                var rows: [ComputerGrant] = []
+                for session in app.sessions {
+                    let state = try await client.fetchComputer(sessionID: session.id, last: 0)
+                    for allowed in state?.allowed ?? [] {
+                        let project = session.copyOf ?? session.workspacePath
+                        if allowed.until == "project", rows.contains(where: {
+                            $0.project == project && $0.allowed.what == allowed.what && $0.allowed.until == "project"
+                        }) { continue }
+                        rows.append(ComputerGrant(owner: session.id, project: project,
+                                                  title: allowed.until == "project" ? "" : session.title, allowed: allowed))
+                    }
+                }
+                grants = rows
             }
-            always = list
             problem = nil
         } catch {
             problem = error.localizedDescription
@@ -346,11 +419,16 @@ struct ComputerSettingsPage: View {
         }
     }
 
-    private func takeBack(_ one: Always) async {
+    private func takeBack(_ one: ComputerGrant) async {
         guard let client = app.client else { return }
         do {
-            _ = try await client.forbidComputer(sessionID: one.session.id, what: one.allowed.what)
-            await load()
+            if legacy {
+                _ = try await client.forbidComputer(sessionID: one.owner, what: one.allowed.what)
+                await load()
+            } else {
+                grants = try await client.revokeComputer(one).grants
+                problem = nil
+            }
         } catch is CancellationError {
             return
         } catch {

@@ -86,10 +86,30 @@ class Allowed:
             return "session"
         return "run" if what in self._runs.get(session, {}) else None
 
-    def forbid(self, session: str, project: str, what: str) -> None:
+    def grants(self) -> list[tuple[str, dict[str, str]]]:
+        """Include every duration, even for projects without a session."""
+        rows = []
+        for until, places in (("project", self._projects), ("session", self._sessions), ("run", self._runs)):
+            for owner, place in places.items():
+                apps = place.get("apps", {}) if until == "session" else place
+                seen = set()
+                for key, name in apps.items():
+                    what = key.removesuffix(AFTER_OUTSIDE)
+                    if what not in seen:
+                        rows.append((owner, self._row(what, name, until)))
+                        seen.add(what)
+        return rows
+
+    @staticmethod
+    def _row(what: str, name: str, until: str) -> dict[str, str]:
+        return {"what": what, "kind": kind(what), "name": name, "line": words.may(kind(what), name), "until": until}
+
+    def forbid(self, session: str, project: str, what: str, until: Until | None = None) -> None:
         """Takes back every yes for it that this session has, also the one for the whole project."""
         what = what.casefold().removesuffix(AFTER_OUTSIDE)
-        for place in (self._projects.get(project, {}), self._sessions.get(session, {}).get("apps", {}), self._runs.get(session, {})):
+        places = {"project": self._projects.get(project, {}), "session": self._sessions.get(session, {}).get("apps", {}),
+                  "run": self._runs.get(session, {})}
+        for place in places.values() if until is None else [places[until]]:
             for key in (what, what + AFTER_OUTSIDE):
                 place.pop(key, None)
         self._save()
@@ -102,7 +122,7 @@ class Allowed:
         for until, allowed in places:
             for key, name in allowed.items():
                 what = key.removesuffix(AFTER_OUTSIDE)
-                found[what] = {"what": what, "kind": kind(what), "name": name, "line": words.may(kind(what), name), "until": until}
+                found[what] = self._row(what, name, until)
         return sorted(found.values(), key=lambda one: (one["kind"] != "app", one["line"].casefold()))
 
     def end_run(self, session: str) -> None:

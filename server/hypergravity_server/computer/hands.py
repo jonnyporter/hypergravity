@@ -74,6 +74,7 @@ class Hands:
         self._ends: deque[float] = deque(maxlen=_MOST_ENDS)
         # What new hands have to know before anybody asks them something: the apps of each session, and the words of its mark.
         self._allowed: defaultdict[str, set[str]] = defaultdict(set)
+        self._handed_over: set[str] = set()
         self._watched: dict[str, dict[str, str]] = {}
         self._work: set[asyncio.Task[Any]] = set()
         self._is_closed = False
@@ -114,10 +115,19 @@ class Hands:
         if self._watched.get(session) != words:
             await self.ask("watch", session=session, on=True, words=words)
             self._watched[session] = words
+            self._handed_over.discard(session)
+
+    async def hand_over(self, session: str) -> None:
+        """Remove the mark and access to this window, keeping the menu and keys."""
+        self._watched.pop(session, None)
+        self._handed_over.add(session)
+        await self.ask("watch", session=session, on=False, handOver=True)
 
     async def unwatch(self, session: str) -> None:
         """The mark goes, and nothing can be done in this session until the next `watch`."""
-        if self._watched.pop(session, None) is not None and self.is_running:
+        watched = self._watched.pop(session, None) is not None or session in self._handed_over
+        self._handed_over.discard(session)
+        if watched and self.is_running:
             await self.ask("watch", session=session, on=False)
 
     async def ask(self, what: str, *, limit: float = 30, of: int | None = None, **given: Any) -> dict[str, Any]:

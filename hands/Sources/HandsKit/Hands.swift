@@ -105,11 +105,12 @@ public final class Hands: Sendable {
         case "watch":
             let session = try session(question)
             if question.on ?? true {
-                watch.begin(session)
+                watch.begin(session, isTimed: true)
                 if let words = question.words { Task { @MainActor in badge.show(session, words) } }
             } else {
-                watch.rest(session)
-                Task { @MainActor in badge.hide(session) }
+                let handOver = question.handOver == true
+                watch.rest(session, handOver: handOver)
+                if !handOver { Task { @MainActor in badge.hide(session) } }
                 let busy = Set(watch.places.map(\.pid))
                 for desk in state.withLock({ Array($0.desks.values) }) where !busy.contains(desk.pid) { desk.queue.async { desk.sleep() } }
             }
