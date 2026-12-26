@@ -14,8 +14,8 @@ final class StatusItem {
 
     /// Follows the setting and whether something waits.
     func follow() {
-        let (shows, waits) = withObservationTracking {
-            (desk.app.preferences.showsMenuBarItem, !desk.app.groups.waiting.isEmpty)
+        let (shows, waitingCount) = withObservationTracking {
+            (desk.app.preferences.showsMenuBarItem, desk.app.groups.waiting.count)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
@@ -28,9 +28,14 @@ final class StatusItem {
             return
         }
         let item = item ?? make()
-        item.button?.image = MenuBarMark.image(isWaiting: waits)
+        let waits = waitingCount > 0
+        let label = waits ? Copy.List.menuBarNeedYou(waitingCount) : "Hypergravity"
+        let image = MenuBarMark.image(isWaiting: waits)
+        image.accessibilityDescription = label
+        item.button?.image = image
+        item.button?.toolTip = label
         #else
-        _ = (shows, waits)
+        _ = (shows, waitingCount)
         #endif
     }
 

@@ -1,17 +1,33 @@
+import AppKit
+import Observation
 import SwiftUI
 
-/// The name, this Mac with its black hole, and all sessions by how they stand.
+/// The name, this Mac with its black hole, list order toggle, and all sessions.
 struct Sidebar: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// Of what is done, only the newest few are shown at first.
-    @State private var showsAllDone = false
+    @State private var freeze = MacListFreeze()
+    @State private var workOverrides = MacWorkOverrides()
+    @State private var expandedGroups: Set<String> = []
+    @State private var collapsedProjects: Set<String> = []
+    @State private var showsLater = false
+    @State private var showsArchived = false
+    @State private var lastScrollOffset: CGFloat?
+    @State private var undoingSessionID: String?
+    @State private var rowProblems: [String: String] = [:]
+    @State private var menuObservers: [NSObjectProtocol] = []
     @State private var showsAllProjects = false
 
     static let fewProjects = 4
 
     var body: some View {
+        let displayed = freeze.hasDisplayed ? freeze.groups : app.groups.groups
+        let showsOrderToggle = !displayed.isEmpty || !app.groups.later.isEmpty || (app.archivedCount ?? 0) > 0
+        let showsFooterDisclosures = app.supportsOrganization && (!app.groups.later.isEmpty || (app.archivedCount ?? 0) > 0)
+
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Spacer()
@@ -28,25 +44,112 @@ struct Sidebar: View {
             }
             .padding(.horizontal, 20)
 
+            mac.padding(.horizontal, 20).padding(.top, 14)
+
+            if showsOrderToggle {
+                orderToggle
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+            }
+
+            pendingBar
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    mac.padding(.horizontal, 20).padding(.top, 14)
+                    scrollProbe
                     if app.supportsProjects, !app.projects.isEmpty {
-                        projects.padding(.top, 20)
+                        projects
+                            .padding(.top, 4)
+                            .padding(.bottom, 18)
                     }
-                    lists.padding(.top, 22)
+                    lists(displayed)
+                    if showsFooterDisclosures {
+                        footerDisclosures
+                            .padding(.top, displayed.isEmpty ? 0 : 18)
+                    }
                 }
-                .padding(.bottom, 16)
+                .padding(.bottom, app.listUndo.current != nil ? 64 : 16)
+            }
+            .coordinateSpace(name: "sidebarScroll")
+            .onPreferenceChange(SidebarScrollOffsetKey.self) { offset in
+                if let previous = lastScrollOffset, abs(offset - previous) > 0.5 {
+                    freeze.beganScrolling()
+                }
+                lastScrollOffset = offset
             }
             .scrollBounceBehavior(.basedOnSize)
+            .overlay(alignment: .bottom) {
+                if let entry = app.listUndo.current {
+                    undoStrip(entry)
+                }
+            }
 
             foot
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sessions")
+        .onHover { hovering in
+            if hovering {
+                freeze.begin(.hover)
+            } else {
+                freeze.end(.hover)
+            }
+        }
+        .onAppear {
+            freeze.sync(app.groups, reduceMotion: reduceMotion)
+            installMenuObservers()
+        }
+        .onDisappear {
+            freeze.stop()
+            removeMenuObservers()
+        }
+        .onChange(of: reduceMotion) { _, newValue in
+            freeze.setReduceMotion(newValue)
+        }
+        .onChange(of: app.groups) { _, newGroups in
+            freeze.sync(newGroups, reduceMotion: reduceMotion)
+            workOverrides.reconcile(with: newGroups.all)
+            let validIDs = Set(newGroups.all.map(\.id))
+            rowProblems = rowProblems.filter { validIDs.contains($0.key) }
+        }
+        .onChange(of: app.listUndo.current?.token) { _, _ in
+            if let entry = app.listUndo.current {
+                freeze.applyUserChange(app.groups, sessionID: entry.sessionID)
+            }
+        }
+        .onChange(of: app.listUndo.isUndoing) { _, isUndoing in
+            if isUndoing {
+                undoingSessionID = app.listUndo.current?.sessionID
+            } else if app.listUndo.current != nil {
+                // Failed undo keeps `current` in place and drops `isUndoing`; clear so expiry never jumps the row.
+                undoingSessionID = nil
+            }
+        }
+        .onChange(of: app.listUndo.current) { old, next in
+            guard next == nil, let old else {
+                if !app.listUndo.isUndoing {
+                    undoingSessionID = nil
+                }
+                return
+            }
+            if let sessionID = undoingSessionID, sessionID == old.sessionID {
+                undoingSessionID = nil
+                freeze.applyUserChange(app.groups, sessionID: sessionID)
+            } else if !app.listUndo.isUndoing, Date() < old.expiresAt {
+                if case .delete = old.action { return }
+                // Early dismissal before expiry comes from a failed organization PATCH in AppModel.
+                freeze.applyUserChange(app.groups, sessionID: old.sessionID)
+            }
+        }
+        .onChange(of: app.groups.later.isEmpty) { _, isEmpty in
+            if isEmpty { showsLater = false }
+        }
+        .onChange(of: app.archivedCount ?? 0) { _, count in
+            if count == 0 { showsArchived = false }
+        }
     }
 
-    // MARK: - This Mac
+    // MARK: - Fixed header
 
     private var mac: some View {
         Button { window.showMac() } label: {
@@ -97,38 +200,311 @@ struct Sidebar: View {
         return top + [open]
     }
 
+    private var orderToggle: some View {
+        SegmentRow(
+            label: "Session order", // words: draft
+            options: ListOrder.allCases,
+            selection: Binding(
+                get: { app.preferences.listOrder },
+                set: { app.setListOrder($0) }
+            ),
+            minHeight: typeSize.isAccessibilitySize ? 38 : 28
+        ) { $0.title }
+    }
+
+    /// Reserves a fixed height above the scroll area so pending updates never push rows down.
+    private var pendingBar: some View {
+        Group {
+            if freeze.pendingCount > 0 {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(Copy.List.updatesPending(freeze.pendingCount))
+                        .type(.macNote)
+                        .foregroundStyle(HG.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Button(Copy.List.reorder) { freeze.reorder(app.groups, reduceMotion: reduceMotion) }
+                        .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 22))
+                        .fixedSize()
+                }
+                .padding(.horizontal, 20)
+                .frame(maxHeight: .infinity)
+                .overlay(alignment: .bottom) { Rule() }
+            } else {
+                Color.clear
+            }
+        }
+        .frame(height: 26)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var scrollProbe: some View {
+        Color.clear
+            .frame(height: 0)
+            .background {
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: SidebarScrollOffsetKey.self,
+                        value: geo.frame(in: .named("sidebarScroll")).minY
+                    )
+                }
+            }
+            .accessibilityHidden(true)
+    }
+
     // MARK: - Sessions
 
-    private var lists: some View {
+    private func lists(_ displayed: [SessionGroups.Group]) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            ForEach(app.groups.groups) { group in
+            ForEach(displayed) { group in
+                let isProject: Bool = {
+                    if case .project = group.kind { return true }
+                    return false
+                }()
+                let isCollapsed = isProject && collapsedProjects.contains(group.id)
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    MacLabel(group.title).padding(.horizontal, 20).padding(.bottom, 4)
-                    ForEach(shown(group)) { session in
-                        SessionRow(session: session, isOpen: window.sessionID == session.id, lines: group.state == .done ? 1 : 3) {
-                            window.show(session.id)
+                    groupHeading(group, isProject: isProject, isCollapsed: isCollapsed)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, isCollapsed ? 0 : 4)
+                    if !isCollapsed {
+                        ForEach(shown(group)) { session in
+                            let effective = workOverrides.effective(session)
+                            let isDone = effective.work.map { $0.state == .done } ?? (!effective.isActive && !effective.isWaiting)
+                            SessionRow(
+                                session: effective,
+                                liveWork: session.work,
+                                isOpen: window.sessionID == session.id,
+                                lines: isDone ? 1 : 3,
+                                showsActions: true,
+                                isFirstFilled: false,
+                                rowProblem: rowProblems[session.id],
+                                onProblem: { rowProblems[session.id] = $0 },
+                                onWork: { updated, basedOn in
+                                    workOverrides.apply(updated, for: session.id, basedOn: basedOn)
+                                },
+                                onInteract: { freeze.touch() },
+                                onEditingChange: { freeze.setEditing(session.id, isEditing: $0) },
+                                onOpenApproval: { approval in
+                                    window.show(session.id)
+                                    window.look(at: approval)
+                                },
+                                onOpenQuestion: {
+                                    window.show(session.id)
+                                    window.askForAnswer()
+                                },
+                                onOpenPlace: { place in
+                                    window.show(session.id)
+                                    window.open(WindowModel.Side(place))
+                                },
+                                onOpenRestore: {
+                                    window.show(session.id)
+                                    window.ask = .restore(session.id, before: nil)
+                                },
+                                onOpenPullRequest: {
+                                    window.show(session.id)
+                                    window.open(.changes)
+                                    window.gitForm = .pullRequest
+                                },
+                                onUserChange: { sessionID in
+                                    freeze.applyUserChange(app.groups, sessionID: sessionID)
+                                },
+                                onOpen: {
+                                    freeze.touch()
+                                    window.show(session.id)
+                                }
+                            )
+                            .padding(.horizontal, 10)
                         }
-                        .padding(.horizontal, 10)
-                    }
-                    if group.hidesSome {
-                        Button(showsAllDone ? Copy.List.fewer : Copy.List.all(group.sessions.count)) { showsAllDone.toggle() }
+                        if group.hidesSome(with: window.sessionID) {
+                            let isExpanded = expandedGroups.contains(group.id)
+                            Button(isExpanded ? Copy.List.fewer : Copy.List.all(group.sessions.count)) {
+                                freeze.touch()
+                                if isExpanded {
+                                    expandedGroups.remove(group.id)
+                                } else {
+                                    expandedGroups.insert(group.id)
+                                }
+                            }
                             .buttonStyle(.macQuiet())
                             .padding(.leading, 46)
+                        }
                     }
                 }
             }
-            if app.hasSessions, app.groups.groups.isEmpty {
-                Text("Your sessions will be listed here.")
+            if app.hasSessions, displayed.isEmpty, !app.supportsOrganization || (app.groups.later.isEmpty && (app.archivedCount ?? 0) == 0) {
+                Text(Copy.List.searchEmpty)
                     .type(.macNote)
                     .foregroundStyle(HG.muted)
                     .padding(.horizontal, 20)
             }
         }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private func groupHeading(_ group: SessionGroups.Group, isProject: Bool, isCollapsed: Bool) -> some View {
+        if isProject {
+            Button {
+                freeze.touch()
+                if isCollapsed {
+                    collapsedProjects.remove(group.id)
+                } else {
+                    collapsedProjects.insert(group.id)
+                }
+            } label: {
+                HStack(alignment: .center, spacing: 6) {
+                    Chevron(direction: isCollapsed ? .forward : .down, width: 5, lineWidth: 1.3)
+                        .foregroundStyle(HG.dim)
+                    MacLabel(group.title, trailing: CountWords.number(group.count))
+                }
+            }
+            .buttonStyle(.row)
+            .accessibilityHint(isCollapsed ? "Shows sessions" : "Hides sessions") // words: draft
+        } else {
+            MacLabel(group.title)
+        }
     }
 
     /// The one that is open always has its place, however old it is.
     private func shown(_ group: SessionGroups.Group) -> [SessionSummary] {
-        showsAllDone ? group.sessions : group.few(with: window.sessionID)
+        expandedGroups.contains(group.id) ? group.sessions : group.few(with: window.sessionID)
+    }
+
+    // MARK: - Later and Archived
+
+    private var footerDisclosures: some View {
+        let laterCount = app.groups.later.count
+        let archivedCount = app.archivedCount ?? 0
+        let activeIDs = Set(app.sessions.map(\.id))
+        let visibleArchived = app.archivedSessions.filter { !activeIDs.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 10) {
+            FlowRow(spacing: 16, lineSpacing: 4) {
+                if laterCount > 0 {
+                    Button(Copy.List.laterCount(laterCount)) {
+                        freeze.touch()
+                        showsLater.toggle()
+                    }
+                    .buttonStyle(.macQuiet(showsLater ? HG.ink : HG.muted, .macNote, height: 24))
+                    .accessibilityAddTraits(showsLater ? .isSelected : [])
+                }
+                if archivedCount > 0 {
+                    Button(Copy.List.archivedCount(archivedCount)) {
+                        freeze.touch()
+                        showsArchived.toggle()
+                        if showsArchived {
+                            Task { await app.loadArchivedSessions(reset: true) }
+                        }
+                    }
+                    .buttonStyle(.macQuiet(showsArchived ? HG.ink : HG.muted, .macNote, height: 24))
+                    .accessibilityAddTraits(showsArchived ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 20)
+
+            if showsLater && laterCount > 0 {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    MacLabel(Copy.List.later)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
+                    ForEach(app.groups.later) { session in
+                        LaterRow(
+                            session: session,
+                            isOpen: window.sessionID == session.id,
+                            onBringBack: {
+                                freeze.touch()
+                                app.setLater(session.id, "off")
+                                freeze.applyUserChange(app.groups, sessionID: session.id)
+                            },
+                            onUserChange: { freeze.applyUserChange(app.groups, sessionID: $0) },
+                            onOpen: {
+                                freeze.touch()
+                                window.show(session.id)
+                            }
+                        )
+                        .padding(.horizontal, 10)
+                    }
+                }
+            }
+
+            if showsArchived && archivedCount > 0 {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    MacLabel(Copy.List.archived)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
+                    if let error = app.archivedError {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ProblemLine(text: error) { app.archivedError = nil }
+                            Button("Try again") { // words: draft
+                                Task { await app.loadArchivedSessions(reset: app.archivedSessions.isEmpty) }
+                            }
+                            .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 22))
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    if app.isLoadingArchived && app.archivedSessions.isEmpty {
+                        Text("Loading") // words: draft
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 6)
+                    }
+                    ForEach(visibleArchived) { session in
+                        ArchivedRow(
+                            session: session,
+                            isOpen: window.sessionID == session.id,
+                            onUnarchive: {
+                                freeze.touch()
+                                app.setArchived(session.id, false)
+                                freeze.applyUserChange(app.groups, sessionID: session.id)
+                            },
+                            onUserChange: { freeze.applyUserChange(app.groups, sessionID: $0) },
+                            onOpen: {
+                                freeze.touch()
+                                app.cacheSession(session)
+                                window.show(session.id)
+                            }
+                        )
+                        .padding(.horizontal, 10)
+                    }
+                    if app.archivedHasMore {
+                        Button("Show more") { // words: draft
+                            Task { await app.loadArchivedSessions(reset: false) }
+                        }
+                        .buttonStyle(.macQuiet())
+                        .disabled(app.isLoadingArchived)
+                        .padding(.leading, 46)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Undo overlay
+
+    private func undoStrip(_ entry: ListUndo.Entry) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(entry.summary)
+                .type(.macNote)
+                .foregroundStyle(HG.ink)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(app.listUndo.isUndoing ? Copy.List.undoing : Copy.List.undo) {
+                let sessionID = entry.sessionID
+                Task {
+                    await app.undoLastListAction()
+                    freeze.applyUserChange(app.groups, sessionID: sessionID)
+                }
+            }
+            .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
+            .disabled(app.listUndo.isUndoing)
+            .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background { RoundedRectangle(cornerRadius: 10).fill(HG.raised) }
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(HG.rule, lineWidth: 1) }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .contain)
     }
 
     private var foot: some View {
@@ -142,6 +518,320 @@ struct Sidebar: View {
         .padding(.horizontal, 20)
         .frame(height: 44)
         .overlay(alignment: .top) { Rule() }
+    }
+
+    private func installMenuObservers() {
+        guard menuObservers.isEmpty else { return }
+        let controller = freeze
+        let begin = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in controller.menuDidBegin() }
+        }
+        let end = NotificationCenter.default.addObserver(
+            forName: NSMenu.didEndTrackingNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in controller.menuDidEnd() }
+        }
+        menuObservers = [begin, end]
+    }
+
+    private func removeMenuObservers() {
+        menuObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        menuObservers = []
+    }
+}
+
+private struct SidebarScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// Owns `ListFreeze` timing and cooldown wakeups for a Mac session list view.
+@MainActor
+@Observable
+final class MacListFreeze {
+    private var freeze = ListFreeze()
+    private(set) var groups: [SessionGroups.Group] = []
+    private(set) var pendingCount = 0
+    private(set) var hasDisplayed = false
+    @ObservationIgnored private var latestLive = SessionGroups([])
+    @ObservationIgnored private var reduceMotion = false
+    @ObservationIgnored private var thawTask: Task<Void, Never>?
+    @ObservationIgnored private var scrollEndTask: Task<Void, Never>?
+    @ObservationIgnored private var editingRows: Set<String> = []
+
+    func setReduceMotion(_ value: Bool) {
+        reduceMotion = value
+    }
+
+    func sync(_ live: SessionGroups, reduceMotion: Bool? = nil, animatedOnThaw: Bool = false) {
+        if let reduceMotion {
+            self.reduceMotion = reduceMotion
+        }
+        latestLive = live
+        let previousPending = pendingCount
+        let next = freeze.display(live)
+        let nextPending = freeze.pendingCount
+        hasDisplayed = true
+        if animatedOnThaw && !self.reduceMotion && previousPending > 0 && nextPending == 0 {
+            withAnimation(.snappy(duration: 0.2)) {
+                groups = next
+            }
+        } else if groups != next {
+            groups = next
+        }
+        if pendingCount != nextPending {
+            pendingCount = nextPending
+        }
+        scheduleThawIfNeeded()
+    }
+
+    func begin(_ reason: ListFreeze.Reason) {
+        thawTask?.cancel()
+        thawTask = nil
+        freeze.begin(reason)
+    }
+
+    func end(_ reason: ListFreeze.Reason, withCooldown: Bool = true) {
+        freeze.end(reason, withCooldown: withCooldown)
+        sync(latestLive)
+    }
+
+    func setEditing(_ rowID: String, isEditing: Bool) {
+        if isEditing {
+            if editingRows.insert(rowID).inserted {
+                begin(.editing)
+            }
+        } else if editingRows.remove(rowID) != nil, editingRows.isEmpty {
+            end(.editing)
+        }
+    }
+
+    func beganScrolling() {
+        scrollEndTask?.cancel()
+        thawTask?.cancel()
+        thawTask = nil
+        freeze.begin(.scrolling)
+        scrollEndTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            self?.end(.scrolling)
+        }
+    }
+
+    func touch() {
+        freeze.touch()
+        scheduleThawIfNeeded()
+    }
+
+    func reorder(_ live: SessionGroups, reduceMotion: Bool? = nil) {
+        if let reduceMotion {
+            self.reduceMotion = reduceMotion
+        }
+        latestLive = live
+        freeze.reorder(with: live)
+        let next = freeze.display(live)
+        hasDisplayed = true
+        if self.reduceMotion {
+            groups = next
+        } else {
+            withAnimation(.snappy(duration: 0.2)) {
+                groups = next
+            }
+        }
+        pendingCount = freeze.pendingCount
+        scheduleThawIfNeeded()
+    }
+
+    func applyUserChange(_ live: SessionGroups, sessionID: String) {
+        latestLive = live
+        freeze.applyUserChange(live, sessionID: sessionID)
+        let next = freeze.display(live)
+        hasDisplayed = true
+        if groups != next {
+            groups = next
+        }
+        pendingCount = freeze.pendingCount
+        scheduleThawIfNeeded()
+    }
+
+    func menuDidBegin() {
+        if freeze.reasons.contains(.hover) {
+            begin(.menu)
+        }
+    }
+
+    func menuDidEnd() {
+        if freeze.reasons.contains(.menu) {
+            end(.menu)
+        }
+    }
+
+    func stop() {
+        thawTask?.cancel()
+        thawTask = nil
+        scrollEndTask?.cancel()
+        scrollEndTask = nil
+    }
+
+    private func scheduleThawIfNeeded() {
+        thawTask?.cancel()
+        thawTask = nil
+        guard freeze.reasons.isEmpty, let until = freeze.cooldownUntil else { return }
+        let wait = max(0, until.timeIntervalSinceNow)
+        thawTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            self.sync(self.latestLive, animatedOnThaw: true)
+        }
+    }
+}
+
+/// Holds newer `Work` replies from `/do` until the next `AppModel` poll moves past `basedOn`.
+@MainActor
+@Observable
+final class MacWorkOverrides {
+    private struct Entry: Equatable {
+        let work: Work
+        let basedOn: Work?
+    }
+
+    private var entries: [String: Entry] = [:]
+
+    func apply(_ work: Work, for sessionID: String, basedOn: Work?) {
+        entries[sessionID] = Entry(work: work, basedOn: basedOn)
+    }
+
+    func effective(_ session: SessionSummary) -> SessionSummary {
+        guard let entry = entries[session.id] else { return session }
+        var copy = session
+        copy.work = entry.work
+        return copy
+    }
+
+    func reconcile(with sessions: [SessionSummary]) {
+        guard !entries.isEmpty else { return }
+        let liveByID = Dictionary(sessions.map { ($0.id, $0.work) }, uniquingKeysWith: { first, _ in first })
+        entries = entries.filter { id, entry in
+            guard let liveWork = liveByID[id] else { return false }
+            return liveWork == entry.basedOn && liveWork != entry.work
+        }
+    }
+}
+
+/// Runs inline `/do` steps and `Stop` consistently for `Sidebar` and `MenuBarPanel`.
+enum MacStepRunner {
+    @MainActor
+    static func run(
+        _ action: Work.Action,
+        session: SessionSummary,
+        liveWork: Work?,
+        app: AppModel,
+        onWork: (Work, Work?) -> Void,
+        onProblem: (String?) -> Void
+    ) async {
+        guard let client = app.client else { return }
+        let shown = action == .stop ? nil : session.work
+        do {
+            let updated: Work?
+            if action == .switch || action == .cleanSwitch {
+                let agent = shown?.offers(action)?.agentID ?? shown?.next?.agentID
+                updated = try await client.carryOutStep(
+                    action,
+                    sessionID: session.id,
+                    shown: shown,
+                    agent: agent,
+                    clean: action == .cleanSwitch
+                )
+            } else {
+                updated = try await client.carryOut(action, sessionID: session.id, shown: shown)
+            }
+            if let updated {
+                onWork(updated, liveWork)
+            }
+            app.refresh()
+        } catch APIError.refused(_, let updated) {
+            onWork(updated, liveWork)
+            onProblem(Copy.Row.changedMeanwhile)
+            app.refresh()
+        } catch {
+            let message = error.localizedDescription
+            let fallback = action == .stop
+                ? "Couldn’t stop session. Try again." // words: draft
+                : "Couldn’t run that step. Try again." // words: draft
+            onProblem(message.isEmpty ? fallback : message)
+            app.refresh()
+        }
+    }
+}
+
+/// Wraps inline buttons across lines so narrow sidebars never clip controls.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let limit = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: limit.isFinite ? limit : nil, height: nil))
+            if x > 0, x + size.width > limit + 0.5 {
+                maxWidth = max(maxWidth, x - spacing)
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        if x > 0 {
+            maxWidth = max(maxWidth, x - spacing)
+        }
+        let finalWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? maxWidth
+        return CGSize(width: finalWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        var row: [(LayoutSubview, CGSize)] = []
+
+        func flush() {
+            guard !row.isEmpty else { return }
+            var cursor = bounds.minX
+            for (view, size) in row {
+                let midY = y + (rowHeight - size.height) / 2
+                view.place(at: CGPoint(x: cursor, y: midY), proposal: ProposedViewSize(size))
+                cursor += size.width + spacing
+            }
+            y += rowHeight + lineSpacing
+            rowHeight = 0
+            row.removeAll(keepingCapacity: true)
+        }
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            if x > bounds.minX, x + size.width > bounds.maxX + 0.5 {
+                flush()
+                x = bounds.minX
+            }
+            row.append((subview, size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        flush()
     }
 }
 
@@ -229,48 +919,751 @@ struct MacLines: View {
 
 struct SessionRow: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     let session: SessionSummary
+    var liveWork: Work?
     let isOpen: Bool
     /// The reason is whole as long as someone may have to do something.
     var lines = 1
+    var showsActions = false
+    var isFirstFilled = false
+    var rowProblem: String?
+    var onProblem: (String?) -> Void = { _ in }
+    var onWork: (Work, Work?) -> Void = { _, _ in }
+    var onInteract: () -> Void = {}
+    var onEditingChange: (Bool) -> Void = { _ in }
+    var onOpenApproval: ((ApprovalRequest) -> Void)?
+    var onOpenQuestion: (() -> Void)?
+    var onOpenPlace: ((WorkPlace) -> Void)?
+    var onOpenRestore: (() -> Void)?
+    var onOpenPullRequest: (() -> Void)?
+    var onUserChange: ((String) -> Void)?
+    let onOpen: () -> Void
+
+    @State private var isOver = false
+    @State private var isStopping = false
+
+    var body: some View {
+        let approval = app.approval(for: session.id)
+        let question = app.question(for: session.id)
+        let line = SessionLine(session, approval: approval, question: question)
+        let actions: ListRowActions = showsActions
+            ? ListRowActions.resolve(
+                for: session,
+                approval: approval,
+                question: question,
+                sameInProject: approval.map { app.sameCommands(for: $0.id) } ?? [],
+                lineReason: line.reason
+            )
+            : .none
+        let trailingStop = showsActions && Self.hasOnlyStop(actions) && !typeSize.isAccessibilitySize
+        let approvalDetails: ListRowActions.ApprovalPlan? = {
+            if case let .approval(plan) = actions { return plan }
+            return nil
+        }()
+        let workNote: String? = {
+            if case let .work(plan) = actions { return plan.note }
+            return nil
+        }()
+        // The quietest gray is hard to read on the ground of the open one.
+        let quiet = isOpen ? HG.muted : HG.dim
+        let spokenTitle = "\(session.title), \(session.pinned ? "\(Copy.List.pinned), " : "")\(session.mark.spoken)"
+        let extraValues = [approvalDetails?.exactCommand, approvalDetails?.sameCommandNote, workNote]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+        let spokenValue = ([line.plain] + extraValues).joined(separator: ". ")
+        let helpText = Self.helpText(title: session.title, line: line.plain, extras: extraValues)
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 11) {
+                Button(action: onOpen) {
+                    HStack(alignment: .firstTextBaseline, spacing: 11) {
+                        StatusMark(kind: session.mark, size: 13)
+                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(session.title)
+                                .type(.macRow)
+                                .foregroundStyle(HG.ink)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            SessionReason(
+                                line: line,
+                                code: .macMonoSmall,
+                                lines: typeSize.isAccessibilitySize || approvalDetails?.canApproveInline == true ? nil : lines,
+                                folder: quiet
+                            )
+                            .type(.macNote)
+                            .multilineTextAlignment(.leading)
+                            if let command = approvalDetails?.exactCommand {
+                                Text(verbatim: command)
+                                    .type(.macMonoSmall)
+                                    .foregroundStyle(HG.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let sameNote = approvalDetails?.sameCommandNote {
+                                Text(sameNote)
+                                    .type(.macNote)
+                                    .foregroundStyle(HG.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let workNote {
+                                Text(workNote)
+                                    .type(.macNote)
+                                    .foregroundStyle(HG.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .buttonStyle(.row)
+                .help(helpText)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenTitle)
+                .accessibilityValue(spokenValue)
+                .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
+
+                if trailingStop && (isOver || isStopping) {
+                    Button(isStopping ? Copy.List.stopping : Copy.Row.stop) {
+                        stopSession()
+                    }
+                    .buttonStyle(.macQuiet(HG.bad, .macNote, height: 18))
+                    .disabled(isStopping)
+                    .fixedSize()
+                    .accessibilityLabel(Copy.Row.stopSpoken)
+                } else {
+                    SessionTime(session: session, color: quiet)
+                        .allowsHitTesting(false)
+                }
+            }
+
+            if showsActions && !trailingStop && Self.hasControls(actions, problem: rowProblem) {
+                SessionActionControls(
+                    session: session,
+                    liveWork: liveWork,
+                    approval: approval,
+                    question: question,
+                    actions: actions,
+                    indent: 24,
+                    isFirstFilled: isFirstFilled,
+                    isHovered: isOver,
+                    showsDiffCounts: true,
+                    pillHeight: typeSize.isAccessibilitySize ? 44 : 26,
+                    problem: rowProblem,
+                    onProblem: onProblem,
+                    onWork: onWork,
+                    onInteract: onInteract,
+                    onEditingChange: onEditingChange,
+                    onOpen: onOpen,
+                    onOpenApproval: { approval in
+                        if let onOpenApproval { onOpenApproval(approval) } else { onOpen() }
+                    },
+                    onOpenQuestion: {
+                        if let onOpenQuestion { onOpenQuestion() } else { onOpen() }
+                    },
+                    onOpenPlace: { place in
+                        if let onOpenPlace { onOpenPlace(place) } else { onOpen() }
+                    },
+                    onOpenRestore: {
+                        if let onOpenRestore { onOpenRestore() } else { onOpen() }
+                    },
+                    onOpenPullRequest: {
+                        if let onOpenPullRequest { onOpenPullRequest() } else { onOpen() }
+                    }
+                )
+            } else if showsActions, let rowProblem {
+                ProblemLine(text: rowProblem) { onProblem(nil) }
+                    .padding(.leading, 24)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(minHeight: 48)
+        .background { RoundedRectangle(cornerRadius: 9).fill(isOpen ? HG.accentSoft : isOver ? HG.raised : .clear) }
+        .contentShape(Rectangle())
+        .onHover { isOver = $0 }
+        .contextMenu { SessionMenu(session: session, onUserChange: onUserChange) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: Copy.Row.stopSpoken) {
+            if trailingStop && !isStopping { stopSession() }
+        }
+    }
+
+    static func hasOnlyStop(_ actions: ListRowActions) -> Bool {
+        guard case let .work(plan) = actions, plan.showsStop else { return false }
+        let hasPrimary = plan.next.map { $0.action != .stop } ?? false
+        let hasOther = plan.also.contains { $0.action != .stop }
+        return !hasPrimary && !hasOther
+    }
+
+    static func hasControls(_ actions: ListRowActions, problem: String?) -> Bool {
+        if problem != nil { return true }
+        switch actions {
+        case .approval, .question, .work:
+            return true
+        case .secret, .none:
+            return false
+        }
+    }
+
+    static func helpText(title: String, line: String, extras: [String]) -> String {
+        ([title, line] + extras)
+            .reduce(into: [String]()) { result, part in
+                if !part.isEmpty, !result.contains(part) { result.append(part) }
+            }
+            .joined(separator: "\n")
+    }
+
+    private func stopSession() {
+        guard !isStopping, app.client != nil else { return }
+        isStopping = true
+        onProblem(nil)
+        onInteract()
+        let baseWork = liveWork
+        Task {
+            defer { isStopping = false }
+            await MacStepRunner.run(
+                .stop,
+                session: session,
+                liveWork: baseWork,
+                app: app,
+                onWork: onWork,
+                onProblem: onProblem
+            )
+        }
+    }
+}
+
+/// Shared inline controls for `Sidebar` and `MenuBarPanel`, enforcing `RowActionGuard`.
+struct SessionActionControls: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    let session: SessionSummary
+    var liveWork: Work?
+    let approval: ApprovalRequest?
+    let question: UserQuestion?
+    let actions: ListRowActions
+    let indent: CGFloat
+    let isFirstFilled: Bool
+    let isHovered: Bool
+    var showsDiffCounts = false
+    var pillHeight: CGFloat = 26
+    var problem: String?
+    let onProblem: (String?) -> Void
+    var onWork: (Work, Work?) -> Void = { _, _ in }
+    let onInteract: () -> Void
+    let onEditingChange: (Bool) -> Void
+    let onOpen: () -> Void
+    let onOpenApproval: (ApprovalRequest) -> Void
+    let onOpenQuestion: () -> Void
+    let onOpenPlace: (WorkPlace) -> Void
+    let onOpenRestore: () -> Void
+    let onOpenPullRequest: () -> Void
+
+    @State private var guardState = RowActionGuard()
+    @State private var busyLabel: String?
+    @State private var showsOther = false
+    @State private var customAnswer = ""
+    @FocusState private var isEditingCustom: Bool
+
+    private var guardKeys: [RowActionGuard.Key] {
+        switch actions {
+        case let .approval(plan):
+            var keys = [ListRowActions.guardKey(for: session, action: .refuse, approval: plan.approval)]
+            if plan.canApproveInline {
+                keys.append(ListRowActions.guardKey(
+                    for: session,
+                    action: .allow,
+                    approval: plan.approval,
+                    alsoAsks: plan.alsoAsks
+                ))
+                if plan.alwaysTitle != nil {
+                    keys.append(ListRowActions.guardKey(for: session, action: .alwaysAllow, approval: plan.approval))
+                }
+            }
+            return keys
+        case let .question(plan):
+            return [ListRowActions.guardKey(for: session, action: .answer, question: plan.question)]
+        case let .work(plan):
+            return ([plan.next].compactMap { $0 } + plan.also)
+                .compactMap(\.action)
+                .filter { $0 != .stop }
+                .map { ListRowActions.guardKey(for: session, action: $0) }
+        case .secret, .none:
+            return []
+        }
+    }
+
+    var body: some View {
+        let isBusy = busyLabel != nil
+        VStack(alignment: .leading, spacing: 6) {
+            switch actions {
+            case let .approval(plan):
+                approvalControls(plan, isBusy: isBusy)
+            case let .question(plan):
+                questionControls(plan, isBusy: isBusy)
+            case let .work(plan):
+                workControls(plan, isBusy: isBusy)
+            case .secret, .none:
+                EmptyView()
+            }
+            if let problem {
+                ProblemLine(text: problem) { onProblem(nil) }
+            }
+        }
+        .padding(.leading, indent)
+        .task(id: guardKeys) {
+            let now = ContinuousClock.now
+            let activeSlots = Set(guardKeys.map { "\($0.sessionID)|\($0.action)" })
+            if activeSlots.isEmpty {
+                guardState.clear(sessionID: session.id)
+            } else {
+                for key in guardKeys {
+                    guardState.update(key, now: now)
+                }
+                for action in Work.Action.allCases where !activeSlots.contains("\(session.id)|\(action.rawValue)") {
+                    guardState.clear(sessionID: session.id, action: action)
+                }
+            }
+        }
+        .onChange(of: isEditingCustom) { _, focused in
+            onEditingChange(focused)
+        }
+        .onChange(of: question?.id) { _, nextID in
+            showsOther = false
+            customAnswer = ""
+            if nextID == nil || isEditingCustom {
+                isEditingCustom = false
+                onEditingChange(false)
+            }
+        }
+        .onDisappear {
+            if isEditingCustom {
+                onEditingChange(false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func approvalControls(_ plan: ListRowActions.ApprovalPlan, isBusy: Bool) -> some View {
+        let allowKey = ListRowActions.guardKey(
+            for: session,
+            action: .allow,
+            approval: plan.approval,
+            alsoAsks: plan.alsoAsks
+        )
+        let refuseKey = ListRowActions.guardKey(for: session, action: .refuse, approval: plan.approval)
+        let alwaysKey = ListRowActions.guardKey(for: session, action: .alwaysAllow, approval: plan.approval)
+        let diff = showsDiffCounts ? ApprovalText(plan.approval).diff : nil
+
+        HStack(alignment: .center, spacing: 8) {
+            FlowRow(spacing: 8, lineSpacing: 6) {
+                if plan.canApproveInline {
+                    Button(busyLabel == Copy.List.allowing ? Copy.List.allowing : plan.allowTitle) {
+                        guard guardState.allows(.allow, for: allowKey, at: .now) else { return }
+                        decide(plan.approval, .approve, alsoAsks: plan.alsoAsks, label: Copy.List.allowing)
+                    }
+                    .buttonStyle(.macPill(isFilled: isFirstFilled, height: pillHeight))
+                    .disabled(isBusy)
+
+                    Button(plan.refuseTitle) {
+                        guard guardState.allows(.refuse, for: refuseKey, at: .now) else { return }
+                        decide(plan.approval, .reject, alsoAsks: [], label: Copy.List.sending)
+                    }
+                    .buttonStyle(.macQuiet(HG.muted, .macNote, height: pillHeight))
+                    .disabled(isBusy)
+
+                    if let alwaysTitle = plan.alwaysTitle {
+                        Button(alwaysTitle) {
+                            guard guardState.allows(.alwaysAllow, for: alwaysKey, at: .now) else { return }
+                            decide(plan.approval, .approveAlways, alsoAsks: [], label: Copy.List.allowing)
+                        }
+                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: pillHeight))
+                        .help(Copy.Row.alwaysNote)
+                        .disabled(isBusy)
+                    }
+                } else {
+                    Button(plan.allowTitle) {
+                        onInteract()
+                        onOpenApproval(plan.approval)
+                    }
+                    .buttonStyle(.macPill(isFilled: isFirstFilled, height: pillHeight))
+                    .disabled(isBusy)
+
+                    Button(plan.refuseTitle) {
+                        guard guardState.allows(.refuse, for: refuseKey, at: .now) else { return }
+                        decide(plan.approval, .reject, alsoAsks: [], label: Copy.List.sending)
+                    }
+                    .buttonStyle(.macQuiet(HG.muted, .macNote, height: pillHeight))
+                    .disabled(isBusy)
+                }
+            }
+            if let diff {
+                Spacer(minLength: 4)
+                ChangeCounts(added: diff.added, removed: diff.removed, style: .macMono)
+                    .fixedSize()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func questionControls(_ plan: ListRowActions.QuestionPlan, isBusy: Bool) -> some View {
+        let answerKey = ListRowActions.guardKey(for: session, action: .answer, question: plan.question)
+        VStack(alignment: .leading, spacing: 6) {
+            switch plan.layout {
+            case let .pills(options, offersOther):
+                FlowRow(spacing: 8, lineSpacing: 6) {
+                    ForEach(options, id: \.self) { option in
+                        Button(option) {
+                            guard guardState.allows(.answer, for: answerKey, at: .now) else { return }
+                            sendAnswer(option, questionID: plan.question.id)
+                        }
+                        .buttonStyle(.macPill(isFilled: false, height: pillHeight))
+                        .disabled(isBusy)
+                    }
+                    if offersOther {
+                        Button(Copy.List.otherOption) {
+                            onInteract()
+                            showsOther = true
+                        }
+                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: pillHeight))
+                        .disabled(isBusy)
+                    }
+                    if isBusy, let busyLabel {
+                        Text(busyLabel).type(.macNote).foregroundStyle(HG.dim)
+                    }
+                }
+                if offersOther && showsOther {
+                    inlineQuestionField(plan.question.id, answerKey: answerKey, isBusy: isBusy)
+                }
+
+            case let .stacked(options, offersOther):
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(options, id: \.self) { option in
+                        Button {
+                            guard guardState.allows(.answer, for: answerKey, at: .now) else { return }
+                            sendAnswer(option, questionID: plan.question.id)
+                        } label: {
+                            Text(option)
+                                .type(.macRow)
+                                .foregroundStyle(HG.ink)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: max(pillHeight, 28), alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background { RoundedRectangle(cornerRadius: 14).strokeBorder(HG.dim, lineWidth: 1) }
+                        }
+                        .buttonStyle(.row)
+                        .disabled(isBusy)
+                        .opacity(isBusy ? 0.5 : 1)
+                    }
+                    if offersOther {
+                        Button(Copy.List.otherOption) {
+                            onInteract()
+                            showsOther = true
+                        }
+                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: pillHeight))
+                        .disabled(isBusy)
+                        if showsOther {
+                            inlineQuestionField(plan.question.id, answerKey: answerKey, isBusy: isBusy)
+                        }
+                    }
+                    if isBusy, let busyLabel {
+                        Text(busyLabel).type(.macNote).foregroundStyle(HG.dim)
+                    }
+                }
+
+            case .inlineField:
+                inlineQuestionField(plan.question.id, answerKey: answerKey, isBusy: isBusy)
+
+            case let .openForm(title):
+                Button(title) {
+                    onInteract()
+                    onOpenQuestion()
+                }
+                .buttonStyle(.macPill(isFilled: isFirstFilled, height: pillHeight))
+                .disabled(isBusy)
+            }
+        }
+    }
+
+    private func inlineQuestionField(_ questionID: String, answerKey: RowActionGuard.Key, isBusy: Bool) -> some View {
+        let canSend = !isBusy && !customAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 8) {
+            TextField("", text: $customAnswer, prompt: Text(Copy.List.typeAnswer).foregroundStyle(HG.dim))
+                .textFieldStyle(.plain)
+                .type(.macNote)
+                .foregroundStyle(HG.ink)
+                .focused($isEditingCustom)
+                .padding(.horizontal, 10)
+                .frame(minHeight: max(pillHeight, 28))
+                .background { RoundedRectangle(cornerRadius: 8).fill(HG.code) }
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(isEditingCustom ? HG.accent : HG.dim, lineWidth: 1) }
+                .disabled(isBusy)
+                .onAppear {
+                    if showsOther {
+                        isEditingCustom = true
+                    }
+                }
+                .onSubmit {
+                    guard canSend, guardState.allows(.answer, for: answerKey, at: .now) else { return }
+                    sendAnswer(customAnswer, questionID: questionID)
+                }
+            Button(isBusy ? Copy.List.sending : Copy.List.sendAnswer) {
+                guard canSend, guardState.allows(.answer, for: answerKey, at: .now) else { return }
+                sendAnswer(customAnswer, questionID: questionID)
+            }
+            .buttonStyle(.macPill(isFilled: false, height: pillHeight))
+            .disabled(!canSend)
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private func workControls(_ plan: ListRowActions.WorkPlan, isBusy: Bool) -> some View {
+        let nextIsStop = plan.next?.action == .stop
+        let alsoHasStop = plan.also.contains { $0.action == .stop }
+        let showsExtraStop = plan.showsStop && !nextIsStop && !alsoHasStop && (isHovered || busyLabel == Copy.List.stopping || typeSize.isAccessibilitySize)
+        if plan.next != nil || !plan.also.isEmpty || showsExtraStop {
+            FlowRow(spacing: 8, lineSpacing: 6) {
+                if let next = plan.next {
+                    stepButton(next, isPrimary: true, isBusy: isBusy)
+                }
+                ForEach(plan.also) { step in
+                    stepButton(step, isPrimary: false, isBusy: isBusy)
+                }
+                if showsExtraStop {
+                    stopButton(isBusy: isBusy)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func stepButton(_ step: Work.Step, isPrimary: Bool, isBusy: Bool) -> some View {
+        if step.action == .stop {
+            stopButton(isBusy: isBusy)
+        } else if isPrimary && !step.isQuiet {
+            Button(step.title) {
+                runStep(step)
+            }
+            .buttonStyle(.macPill(isFilled: isFirstFilled, height: pillHeight))
+            .disabled(isBusy)
+        } else {
+            Button(step.title) {
+                runStep(step)
+            }
+            .buttonStyle(.macQuiet(HG.muted, .macNote, height: pillHeight))
+            .disabled(isBusy)
+        }
+    }
+
+    private func stopButton(isBusy: Bool) -> some View {
+        Button(busyLabel == Copy.List.stopping ? Copy.List.stopping : Copy.Row.stop) {
+            runStop()
+        }
+        .buttonStyle(.macQuiet(HG.bad, .macNote, height: pillHeight))
+        .disabled(isBusy)
+        .accessibilityLabel(Copy.Row.stopSpoken)
+    }
+
+    private func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision, alsoAsks: [String], label: String) {
+        guard busyLabel == nil else { return }
+        let previousRowProblem = problem
+        let previousAppProblem = app.problem
+        busyLabel = label
+        onProblem(nil)
+        onInteract()
+        Task {
+            defer { busyLabel = nil }
+            guard app.client != nil else {
+                onProblem("Couldn’t send decision. Try again.") // words: draft
+                return
+            }
+            let ok = await app.decide(approval, decision, alsoAsks: alsoAsks)
+            if !ok {
+                // Only surface `app.problem` when `decide` wrote a new error; never leak another session's warning.
+                if let current = app.problem, current != previousAppProblem || current == previousRowProblem {
+                    onProblem(current)
+                } else {
+                    onProblem("Couldn’t send decision. Try again.") // words: draft
+                }
+            }
+        }
+    }
+
+    private func sendAnswer(_ text: String, questionID: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, busyLabel == nil, let client = app.client else { return }
+        busyLabel = Copy.List.sending
+        onProblem(nil)
+        onInteract()
+        Task {
+            defer { busyLabel = nil }
+            do {
+                _ = try await client.submitQuestionAnswer(questionID: questionID, answer: trimmed)
+                customAnswer = ""
+                showsOther = false
+                isEditingCustom = false
+                onEditingChange(false)
+                app.refresh()
+            } catch let error as APIError where error.statusCode == 409 {
+                onProblem(Copy.Row.changedMeanwhile)
+                app.refresh()
+            } catch {
+                onProblem("Couldn’t send answer. Try again.") // words: draft
+            }
+        }
+    }
+
+    private func runStep(_ step: Work.Step) {
+        if let place = WorkSteps.place(of: step, in: session.work) {
+            onInteract()
+            switch place {
+            case .answer: onOpenQuestion()
+            case let .work(target): onOpenPlace(target)
+            case .goBack: onOpenRestore()
+            case .pullRequest: onOpenPullRequest()
+            case let .web(url): Outside.open(url)
+            }
+            return
+        }
+        guard let action = step.action else { return }
+        if action != .stop {
+            let key = ListRowActions.guardKey(for: session, action: action)
+            guard guardState.allows(action, for: key, at: .now) else { return }
+        }
+        guard busyLabel == nil, app.client != nil else { return }
+        busyLabel = action == .stop ? Copy.List.stopping : step.title
+        onProblem(nil)
+        onInteract()
+        let baseWork = liveWork
+        Task {
+            defer { busyLabel = nil }
+            await MacStepRunner.run(
+                action,
+                session: session,
+                liveWork: baseWork,
+                app: app,
+                onWork: onWork,
+                onProblem: onProblem
+            )
+        }
+    }
+
+    private func runStop() {
+        guard busyLabel == nil, app.client != nil else { return }
+        busyLabel = Copy.List.stopping
+        onProblem(nil)
+        onInteract()
+        let baseWork = liveWork
+        Task {
+            defer { busyLabel = nil }
+            await MacStepRunner.run(
+                .stop,
+                session: session,
+                liveWork: baseWork,
+                app: app,
+                onWork: onWork,
+                onProblem: onProblem
+            )
+        }
+    }
+}
+
+private struct LaterRow: View {
+    let session: SessionSummary
+    let isOpen: Bool
+    let onBringBack: () -> Void
+    let onUserChange: (String) -> Void
+    let onOpen: () -> Void
+
+    @State private var isOver = false
+
+    private var wakeText: String? {
+        guard let raw = session.laterUntil, !raw.isEmpty else { return nil }
+        if raw == "needs_you" { return Copy.List.untilNeedsYou }
+        let formatted = TimestampFormatter.short(raw)
+        return formatted.isEmpty ? Copy.List.untilNeedsYou : Copy.List.untilTime(formatted)
+    }
+
+    var body: some View {
+        let quiet = isOpen ? HG.muted : HG.dim
+        VStack(alignment: .leading, spacing: 2) {
+            Button(action: onOpen) {
+                HStack(alignment: .firstTextBaseline, spacing: 11) {
+                    StatusMark(kind: session.mark, size: 13)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let wakeText {
+                            Text(wakeText).type(.macNote).foregroundStyle(quiet)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .buttonStyle(.row)
+
+            Button(Copy.List.bringBack, action: onBringBack)
+                .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 22))
+                .padding(.leading, 24)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background { RoundedRectangle(cornerRadius: 9).fill(isOpen ? HG.accentSoft : isOver ? HG.raised : .clear) }
+        .onHover { isOver = $0 }
+        .contextMenu { SessionMenu(session: session, onUserChange: onUserChange) }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct ArchivedRow: View {
+    let session: SessionSummary
+    let isOpen: Bool
+    let onUnarchive: () -> Void
+    let onUserChange: (String) -> Void
     let onOpen: () -> Void
 
     @State private var isOver = false
 
     var body: some View {
-        let line = SessionLine(session, approval: app.approval(for: session.id), question: app.question(for: session.id))
-        // The quietest gray is hard to read on the ground of the open one.
         let quiet = isOpen ? HG.muted : HG.dim
-        Button(action: onOpen) {
-            HStack(alignment: .firstTextBaseline, spacing: 11) {
-                StatusMark(kind: session.mark, size: 13)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        SessionTime(session: session, color: quiet)
+        let line = SessionLine(session)
+        VStack(alignment: .leading, spacing: 2) {
+            Button(action: onOpen) {
+                HStack(alignment: .firstTextBaseline, spacing: 11) {
+                    StatusMark(kind: session.mark, size: 13)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            SessionTime(session: session, color: quiet)
+                        }
+                        SessionReason(line: line, code: .macMonoSmall, lines: 1, folder: quiet)
+                            .type(.macNote)
+                            .multilineTextAlignment(.leading)
                     }
-                    SessionReason(line: line, code: .macMonoSmall, lines: lines, folder: quiet)
-                        .type(.macNote)
-                        .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(minHeight: 48)
-            .background { RoundedRectangle(cornerRadius: 9).fill(isOpen ? HG.accentSoft : isOver ? HG.raised : .clear) }
+            .buttonStyle(.row)
+
+            Button(Copy.List.unarchive, action: onUnarchive)
+                .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 22))
+                .padding(.leading, 24)
         }
-        .buttonStyle(.row)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background { RoundedRectangle(cornerRadius: 9).fill(isOpen ? HG.accentSoft : isOver ? HG.raised : .clear) }
         .onHover { isOver = $0 }
-        .contextMenu { SessionMenu(session: session) }
-        .help(line.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(session.title), \(session.mark.spoken)")
-        .accessibilityValue(line.plain)
-        .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
+        .contextMenu { SessionMenu(session: session, onUserChange: onUserChange) }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -357,6 +1750,7 @@ struct SessionMenu: View {
     @Environment(WindowModel.self) private var window
 
     let session: SessionSummary
+    var onUserChange: ((String) -> Void)?
 
     var body: some View {
         Button("Open in separate window") { Desk.shared.openAlone(session.id) }
@@ -365,6 +1759,36 @@ struct SessionMenu: View {
                 let path = session.effectiveProjectPath
                 if window.isSingle { Desk.shared.showProject(path) } else { window.showProject(path) }
             }
+        }
+
+        if app.supportsOrganization {
+            Divider()
+            if !session.isArchived {
+                Button(session.pinned ? Copy.List.unpin : Copy.List.pin) {
+                    app.setPinned(session.id, !session.pinned)
+                    onUserChange?(session.id)
+                }
+                Menu(Copy.List.later) {
+                    if session.isLater {
+                        Button(Copy.List.bringBack) {
+                            app.setLater(session.id, "off")
+                            onUserChange?(session.id)
+                        }
+                        Divider()
+                    }
+                    ForEach(LaterPreset.options(), id: \.self) { preset in
+                        Button(preset.title) {
+                            app.setLater(session.id, preset.value())
+                            onUserChange?(session.id)
+                        }
+                    }
+                }
+            }
+            Button(session.isArchived ? Copy.List.unarchive : Copy.List.archive) {
+                app.setArchived(session.id, !session.isArchived)
+                onUserChange?(session.id)
+            }
+            .disabled(!session.isArchived && !ListRowActions.canArchive(session))
         }
         Divider()
         Button("Show folder in Finder") { Outside.showInFinder(session.workspacePath) }

@@ -141,6 +141,72 @@ struct ListOrderTests {
         #expect(byProject.menuBarSessions.map(\.id) == ["n1", "n2", "r1", "r2", "w1"])
     }
 
+    @Test func freezingFullActivePoolPreservesMenuBarRowsAndOverflowCount() throws {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        var freeze = ListFreeze()
+        let working = try (1...5).map { idx in
+            try session("w\(idx)", state: "working", order: idx)
+        }
+        let initialPool = SessionGroups(working, order: .state)
+        let initialShown = freeze.display(initialPool, at: t0).flatMap(\.sessions).prefix(SessionGroups.mostInMenuBar)
+        #expect(initialShown.map(\.id) == ["w1", "w2", "w3", "w4", "w5"])
+
+        freeze.begin(.hover)
+        let oneUrgent = [try session("n1", state: "needs_you", order: 1)] + working
+        let afterOne = freeze.display(SessionGroups(oneUrgent, order: .state), at: t0).flatMap(\.sessions)
+        let shownAfterOne = Array(afterOne.prefix(SessionGroups.mostInMenuBar))
+        #expect(shownAfterOne.map(\.id) == ["w1", "w2", "w3", "w4", "w5"])
+        #expect(freeze.pendingCount == 1)
+        #expect(oneUrgent.count - shownAfterOne.count == 1)
+
+        let fiveUrgent = try (1...5).map { idx in
+            try session("n\(idx)", state: "needs_you", order: idx)
+        } + working
+        let afterFive = freeze.display(SessionGroups(fiveUrgent, order: .state), at: t0).flatMap(\.sessions)
+        let shownAfterFive = Array(afterFive.prefix(SessionGroups.mostInMenuBar))
+        #expect(shownAfterFive.map(\.id) == ["w1", "w2", "w3", "w4", "w5"])
+        #expect(freeze.pendingCount == 5)
+        #expect(fiveUrgent.count - shownAfterFive.count == 5)
+
+        freeze.reorder(with: SessionGroups(fiveUrgent, order: .state))
+        let reordered = freeze.display(SessionGroups(fiveUrgent, order: .state), at: t0).flatMap(\.sessions).prefix(SessionGroups.mostInMenuBar)
+        #expect(reordered.map(\.id) == ["n1", "n2", "n3", "n4", "n5"])
+        #expect(freeze.pendingCount == 0)
+    }
+
+    @Test func listFreezeApplyUserChangeRestoresRevertedSessionWithoutFlushingPending() throws {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        var freeze = ListFreeze()
+        let initial = SessionGroups([
+            try session("s1", state: "ready"),
+            try session("s2", state: "working"),
+        ])
+        _ = freeze.display(initial, at: t0)
+        freeze.begin(.hover)
+
+        let withArrival = SessionGroups([
+            try session("s3", state: "needs_you"),
+            try session("s1", state: "ready"),
+            try session("s2", state: "working"),
+        ])
+        _ = freeze.display(withArrival, at: t0)
+        #expect(freeze.pending.map(\.id) == ["s3"])
+
+        let archived = SessionGroups([
+            try session("s3", state: "needs_you"),
+            try session("s1", state: "ready", more: ["archived_at": "2026-12-25T13:00:00Z"]),
+            try session("s2", state: "working"),
+        ])
+        freeze.applyUserChange(archived, sessionID: "s1")
+        #expect(freeze.display(archived, at: t0).flatMap { $0.sessions.map(\.id) } == ["s2"])
+        #expect(freeze.pending.map(\.id) == ["s3"])
+
+        // When the archive PATCH fails with 409, applying the reverted session brings back only s1.
+        freeze.applyUserChange(withArrival, sessionID: "s1")
+        #expect(freeze.display(withArrival, at: t0).flatMap { $0.sessions.map(\.id) } == ["s1", "s2"])
+        #expect(freeze.pending.map(\.id) == ["s3"])
+    }
+
     // MARK: - ListFreeze
 
     @Test func listFreezeHoldsSlotsQueuesArrivalsAndReordersAfterCooldown() throws {

@@ -1,16 +1,26 @@
 import SwiftUI
 
-/// What the menu bar item shows: the model, the sessions that wait or work, the phone.
+/// What the menu bar item shows: the model, up to five active sessions, and the phone.
 struct MenuBarPanel: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Opened by itself, the first time the last window was closed.
     var isIntroduction = false
 
-    private static let most = 5
+    @State private var freeze = MacListFreeze()
+    @State private var workOverrides = MacWorkOverrides()
+    @State private var rowProblems: [String: String] = [:]
 
     var body: some View {
         @Bindable var preferences = app.preferences
-        let busy = app.groups.waiting + app.groups[.working]
+        // Freeze the full active non-Done pool without a Pinned bucket so pinned Working rows never displace Ready rows.
+        let (liveGroups, pinnedIDs) = Self.menuBarPool(from: app.groups)
+        let allDisplayed = freeze.hasDisplayed ? freeze.groups.flatMap(\.sessions) : liveGroups.all
+        let shown = Array(allDisplayed.prefix(SessionGroups.mostInMenuBar))
+        let effectiveShown = shown.map { Self.restoringPinned($0, pinnedIDs: pinnedIDs, overrides: workOverrides) }
+        let hiddenCount = max(0, liveGroups.all.count - shown.count)
+        let firstActionableID = Self.firstActionableID(in: effectiveShown, app: app)
+
         VStack(alignment: .leading, spacing: 0) {
             if isIntroduction {
                 VStack(alignment: .leading, spacing: 3) {
@@ -22,17 +32,36 @@ struct MenuBarPanel: View {
                 Rule().padding(.bottom, 16)
             }
             model
+
+            pendingBar(liveGroups)
+
             VStack(spacing: 0) {
-                ForEach(busy.prefix(Self.most)) { session in
-                    MenuBarSession(session: session, isFirst: session.id == busy.first?.id) { Desk.shared.show(session.id) }
+                ForEach(shown) { session in
+                    let effective = Self.restoringPinned(session, pinnedIDs: pinnedIDs, overrides: workOverrides)
+                    MenuBarSession(
+                        session: effective,
+                        liveWork: session.work,
+                        isFirstFilled: session.id == firstActionableID,
+                        rowProblem: rowProblems[session.id],
+                        onProblem: { rowProblems[session.id] = $0 },
+                        onWork: { updated, basedOn in
+                            workOverrides.apply(updated, for: session.id, basedOn: basedOn)
+                        },
+                        onInteract: { freeze.touch() },
+                        onEditingChange: { freeze.setEditing(session.id, isEditing: $0) },
+                        onOpen: {
+                            freeze.touch()
+                            Desk.shared.show(session.id)
+                        }
+                    )
                 }
-                if busy.count > Self.most {
-                    Button("\(busy.count - Self.most) more") { Desk.shared.openMain() }
+                if hiddenCount > 0 {
+                    Button("\(hiddenCount) more") { Desk.shared.openMain() }
                         .buttonStyle(.macQuiet())
                         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                         .overlay(alignment: .top) { Rule() }
                 }
-                if busy.isEmpty {
+                if shown.isEmpty {
                     Text(app.isConnected ? "No sessions working" : HelperNotice(app.supervisor.state) == nil ? "Starting" : "Open the window to see what went wrong.")
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
@@ -41,7 +70,6 @@ struct MenuBarPanel: View {
                 }
                 Rule()
             }
-            .padding(.top, 18)
 
             phone.padding(.vertical, 14)
             OpenAtStartRow()
@@ -68,7 +96,51 @@ struct MenuBarPanel: View {
         .frame(width: 360)
         .windowLife(isPanel: true)
         .macLook()
-        .onAppear { app.refresh(all: true) }
+        .onHover { hovering in
+            if hovering {
+                freeze.begin(.hover)
+            } else {
+                freeze.end(.hover)
+            }
+        }
+        .onAppear {
+            app.refresh(all: true)
+            freeze.sync(liveGroups, reduceMotion: reduceMotion)
+        }
+        .onDisappear {
+            freeze.stop()
+        }
+        .onChange(of: reduceMotion) { _, newValue in
+            freeze.setReduceMotion(newValue)
+        }
+        .onChange(of: liveGroups) { _, next in
+            freeze.sync(next, reduceMotion: reduceMotion)
+            workOverrides.reconcile(with: next.all)
+            let validIDs = Set(next.all.map(\.id))
+            rowProblems = rowProblems.filter { validIDs.contains($0.key) }
+        }
+    }
+
+    /// Reserves a fixed band above the rows so pending update notices never push rows down.
+    private func pendingBar(_ liveGroups: SessionGroups) -> some View {
+        Group {
+            if freeze.pendingCount > 0 {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(Copy.List.updatesPending(freeze.pendingCount))
+                        .type(.macNote)
+                        .foregroundStyle(HG.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Button(Copy.List.reorder) { freeze.reorder(liveGroups, reduceMotion: reduceMotion) }
+                        .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 20))
+                        .fixedSize()
+                }
+            } else {
+                Color.clear
+            }
+        }
+        .frame(height: 24)
+        .accessibilityElement(children: .contain)
     }
 
     private var model: some View {
@@ -105,66 +177,259 @@ struct MenuBarPanel: View {
                 .buttonStyle(.macPill(isFilled: false, height: 30))
         }
     }
+
+    private static func menuBarPool(from source: SessionGroups) -> (groups: SessionGroups, pinnedIDs: Set<String>) {
+        var pinnedIDs: Set<String> = []
+        var kept: [String: Work] = [:]
+        let readyIDs = Set(source[.ready].map(\.id))
+        let active = (source[.needsYou] + source[.ready] + source[.working]).map { session -> SessionSummary in
+            if session.pinned { pinnedIDs.insert(session.id) }
+            if readyIDs.contains(session.id), let work = session.work, work.state == .done {
+                kept[session.id] = Work(
+                    state: .ready,
+                    why: work.why,
+                    line: work.line,
+                    next: work.next,
+                    also: work.also,
+                    order: work.order,
+                    isSeen: work.isSeen,
+                    asks: work.asks,
+                    changes: work.changes,
+                    checks: work.checks,
+                    clash: work.clash,
+                    main: work.main,
+                    request: work.request,
+                    limit: work.limit,
+                    landing: work.landing,
+                    guard: work.`guard`,
+                    handover: work.handover,
+                    race: work.race,
+                    group: work.group,
+                    byHand: work.byHand,
+                    eventID: work.eventID,
+                    outsideRead: work.outsideRead
+                )
+            }
+            var copy = session
+            copy.pinned = false
+            return copy
+        }
+        return (SessionGroups(active, kept: kept, order: .state), pinnedIDs)
+    }
+
+    private static func restoringPinned(
+        _ session: SessionSummary,
+        pinnedIDs: Set<String>,
+        overrides: MacWorkOverrides
+    ) -> SessionSummary {
+        var effective = overrides.effective(session)
+        if pinnedIDs.contains(effective.id) { effective.pinned = true }
+        return effective
+    }
+
+    private static func firstActionableID(in sessions: [SessionSummary], app: AppModel) -> String? {
+        for session in sessions {
+            let approval = app.approval(for: session.id)
+            let question = app.question(for: session.id)
+            let line = SessionLine(session, approval: approval, question: question)
+            let actions = ListRowActions.resolve(
+                for: session,
+                approval: approval,
+                question: question,
+                sameInProject: approval.map { app.sameCommands(for: $0.id) } ?? [],
+                lineReason: line.reason
+            )
+            if isEligibleForFill(actions) {
+                return session.id
+            }
+        }
+        return nil
+    }
+
+    private static func isEligibleForFill(_ actions: ListRowActions) -> Bool {
+        switch actions {
+        case .approval:
+            return true
+        case let .question(plan):
+            if case .openForm = plan.layout { return true }
+            return false
+        case let .work(plan):
+            guard let next = plan.next, let action = next.action else { return false }
+            return action != .stop && !next.isQuiet
+        case .secret, .none:
+            return false
+        }
+    }
 }
 
-/// A session that waits or works. A short command, or a change with its size, can be approved
-/// right here; anything longer has to be looked at first.
+/// A session that waits, is ready, or works, with inline actions when safe.
 private struct MenuBarSession: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     let session: SessionSummary
-    /// Only the first one has a filled button.
-    let isFirst: Bool
+    let liveWork: Work?
+    /// Only the first actionable session holds the panel's filled button.
+    let isFirstFilled: Bool
+    let rowProblem: String?
+    let onProblem: (String?) -> Void
+    let onWork: (Work, Work?) -> Void
+    let onInteract: () -> Void
+    let onEditingChange: (Bool) -> Void
     let onOpen: () -> Void
 
-    @State private var armedID: String?
+    @State private var isOver = false
+    @State private var isStopping = false
 
     var body: some View {
         let approval = app.approval(for: session.id)
-        let line = SessionLine(session, approval: approval, question: app.question(for: session.id))
-        let canAllow = approval.map { ApprovalText($0).canApproveFromCard($0) } ?? false
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: onOpen) {
-                HStack(spacing: 12) {
-                    StatusMark(kind: session.mark, size: 16)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(1)
-                        SessionReason(line: line, code: .macMonoSmall, lines: canAllow ? nil : 3)
+        let question = app.question(for: session.id)
+        let line = SessionLine(session, approval: approval, question: question)
+        let actions = ListRowActions.resolve(
+            for: session,
+            approval: approval,
+            question: question,
+            sameInProject: approval.map { app.sameCommands(for: $0.id) } ?? [],
+            lineReason: line.reason
+        )
+        let trailingStop = SessionRow.hasOnlyStop(actions) && !typeSize.isAccessibilitySize
+        let showsControls = !trailingStop && SessionRow.hasControls(actions, problem: rowProblem)
+        let approvalDetails: ListRowActions.ApprovalPlan? = {
+            if case let .approval(plan) = actions { return plan }
+            return nil
+        }()
+        let workNote: String? = {
+            if case let .work(plan) = actions { return plan.note }
+            return nil
+        }()
+        let extraValues = [approvalDetails?.exactCommand, approvalDetails?.sameCommandNote, workNote]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+        let helpText = SessionRow.helpText(title: session.title, line: line.plain, extras: extraValues)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Button(action: onOpen) {
+                    HStack(spacing: 12) {
+                        StatusMark(kind: session.mark, size: 16)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(session.title).type(.macRow).foregroundStyle(HG.ink).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            SessionReason(
+                                line: line,
+                                code: .macMonoSmall,
+                                lines: typeSize.isAccessibilitySize || approvalDetails?.canApproveInline == true ? nil : 3
+                            )
                             .type(.macNote)
-                        // Whatever can be allowed here is shown whole.
-                        if canAllow, let command = approval.flatMap({ ApprovalText($0).command(besides: line.reason) }) {
-                            Text(verbatim: command).type(.macMonoSmall).foregroundStyle(HG.ink).fixedSize(horizontal: false, vertical: true)
+                            // Whatever can be allowed here is shown whole.
+                            if let command = approvalDetails?.exactCommand {
+                                Text(verbatim: command)
+                                    .type(.macMonoSmall)
+                                    .foregroundStyle(HG.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let sameNote = approvalDetails?.sameCommandNote {
+                                Text(sameNote)
+                                    .type(.macNote)
+                                    .foregroundStyle(HG.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let workNote {
+                                Text(workNote)
+                                    .type(.macNote)
+                                    .foregroundStyle(HG.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.row)
+                .help(helpText)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Opens the session")
+
+                if trailingStop && (isOver || isStopping) {
+                    Button(isStopping ? Copy.List.stopping : Copy.Row.stop) {
+                        stopSession()
+                    }
+                    .buttonStyle(.macQuiet(HG.bad, .macNote, height: 18))
+                    .disabled(isStopping)
+                    .fixedSize()
+                    .accessibilityLabel(Copy.Row.stopSpoken)
+                } else {
                     SessionTime(session: session)
+                        .allowsHitTesting(false)
                 }
-                .padding(.vertical, 6)
-                .frame(minHeight: 50)
             }
-            .buttonStyle(.row)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint("Opens the session")
-            if let approval, canAllow {
-                HStack(spacing: 8) {
-                    Button(Copy.Row.look, action: onOpen).buttonStyle(.macPill(isFilled: false, height: 28))
-                    Button(session.work?.offers(.allow)?.title ?? Copy.Row.allow) {
-                        guard armedID == approval.id else { return }
-                        Task { await app.decide(approval, .approve) }
+            .padding(.top, 6)
+
+            if showsControls {
+                SessionActionControls(
+                    session: session,
+                    liveWork: liveWork,
+                    approval: approval,
+                    question: question,
+                    actions: actions,
+                    indent: 28,
+                    isFirstFilled: isFirstFilled,
+                    isHovered: isOver,
+                    showsDiffCounts: true,
+                    pillHeight: typeSize.isAccessibilitySize ? 44 : 28,
+                    problem: rowProblem,
+                    onProblem: onProblem,
+                    onWork: onWork,
+                    onInteract: onInteract,
+                    onEditingChange: onEditingChange,
+                    onOpen: onOpen,
+                    onOpenApproval: { openSession(session.id).look(at: $0) },
+                    onOpenQuestion: { openSession(session.id).askForAnswer() },
+                    onOpenPlace: { openSession(session.id).open(WindowModel.Side($0)) },
+                    onOpenRestore: { openSession(session.id).ask = .restore(session.id, before: nil) },
+                    onOpenPullRequest: {
+                        let target = openSession(session.id)
+                        target.open(.changes)
+                        target.gitForm = .pullRequest
                     }
-                    .buttonStyle(.macPill(isFilled: isFirst, height: 28))
-                    Spacer(minLength: 0)
-                    if let diff = ApprovalText(approval).diff { ChangeCounts(added: diff.added, removed: diff.removed, style: .macMono) }
-                }
-                .padding(.leading, 28)
-                .padding(.bottom, 12)
+                )
+            } else if let rowProblem {
+                ProblemLine(text: rowProblem) { onProblem(nil) }
+                    .padding(.leading, 28)
             }
         }
+        .padding(.bottom, showsControls || rowProblem != nil ? 10 : 6)
+        .frame(minHeight: 50)
         .overlay(alignment: .top) { Rule() }
-        .task(id: approval?.id) {
-            armedID = nil
-            try? await Task.sleep(for: ApprovalGuard.delay)
-            if !Task.isCancelled { armedID = approval?.id }
+        .contentShape(Rectangle())
+        .onHover { isOver = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: Copy.Row.stopSpoken) {
+            if trailingStop && !isStopping { stopSession() }
+        }
+    }
+
+    @MainActor
+    private func openSession(_ id: String) -> WindowModel {
+        Desk.shared.show(id)
+        return Desk.shared.model(.session(id)) ?? Desk.shared.openMain()
+    }
+
+    private func stopSession() {
+        guard !isStopping, app.client != nil else { return }
+        isStopping = true
+        onProblem(nil)
+        onInteract()
+        let baseWork = liveWork
+        Task {
+            defer { isStopping = false }
+            await MacStepRunner.run(
+                .stop,
+                session: session,
+                liveWork: baseWork,
+                app: app,
+                onWork: onWork,
+                onProblem: onProblem
+            )
         }
     }
 }
