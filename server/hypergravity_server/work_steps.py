@@ -48,6 +48,10 @@ class StepRefused(RuntimeError):
 
 
 def _is_offered(wanted: StepRequest, work: Work) -> bool:
+    if wanted.do == "land" and (
+        work.why == "tests_bent" or (work.checks is not None and work.checks.guard_blocked > 0)
+    ):
+        return False
     offered = {step.do for step in (work.next, *work.also) if step is not None}
     return wanted.do in offered and wanted.why in (None, work.why)
 
@@ -230,9 +234,12 @@ class WorkSteps:
                 await self._keeper.notifications.on_events_resolved(event_ids, session_id=sid)
 
     async def _go_on(self, session: SessionSummary) -> None:
-        await self._agent.handle_user_message(session.id, words.GO_ON_MESSAGE, asked=Asked(do="go_on"))
+        asked = Asked(do="go_on")
+        with self._keeper.sending(session.id, asked):
+            await self._agent.handle_user_message(session.id, words.GO_ON_MESSAGE, asked=asked)
 
     async def _stop(self, session: SessionSummary) -> None:
+        self._keeper.live(session.id).auto_fix_eligible = False
         if self._agent.is_running(session.id):
             await self._agent.stop(session.id)
         else:

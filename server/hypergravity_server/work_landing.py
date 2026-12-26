@@ -274,6 +274,7 @@ class WorkLander:
     async def _checked(self, entry: _Entry, facts: Facts) -> Facts | None:
         """Once every chosen check has passed for exactly these files. `None` when one has failed,
         which is a state of its own."""
+        self._keeper.live(entry.session_id).auto_fix_eligible = False
         session = await self._agent.db.get_session(entry.session_id)
         assert session is not None
         chosen = self._projects.of(self._keeper.project_of(session)).checks
@@ -292,6 +293,13 @@ class WorkLander:
         for check in chosen:
             if check.id not in results:
                 raise _NotLanded(words.said_nothing(check.name))
+        if facts.tree:
+            findings = await self._keeper.checker.guard(session, facts.tree, facts=facts)
+            if findings is None:
+                raise _NotLanded(words.COULD_NOT_LOOK)
+            if any(finding.clear for finding in findings):
+                self._keeper.is_news(entry.session_id)
+                return None
         return facts
 
 

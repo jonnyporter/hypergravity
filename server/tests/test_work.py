@@ -328,7 +328,7 @@ GIVEN: dict[str, list[Any]] = {
     "app": ["ChatGPT"], "cause": ["Missing optional dependency. " * 3], "maker": ["OpenAI", "Google"], "minutes": [10],
     "part": ["--include-partial-messages"], "version": ["2.1.352"],
     "typed": ["claude auth login", "/Applications/Gemini.app/Contents/Helpers/agy login"],
-    "host": ["example.com", None], "phones": [1, 2],
+    "host": ["example.com", None], "phones": [1, 2], "rounds": [1, 3],
 }  # fmt: skip
 
 
@@ -369,6 +369,19 @@ SPECIAL: dict[str, dict[str, list[Any]]] = {
     "uses_on": {"tool": ["list_issues", None], "server": ["Linear", None]},
     "loads_skill": {"skill": ["swift-checks", None]},
     "read_outside_text": {"source": ["docs.rs", "example.com"]},
+    "fix_checks_message": {
+        "findings": [None, [words.guard_finding_note("auth.test.ts", "test_valid", "always_true", True, 42, "assert x", "assert True", "Passes regardless.")]],
+        "round_number": [None, 2],
+        "of_rounds": [None, 3],
+    },
+    "guard_finding_note": {
+        "clear": [True, False],
+        "line": [42, None],
+        "before": ["expect(valid).toBe(true)", ""],
+        "after": ["expect(true).toBe(true)", ""],
+        "fact": ["Passes regardless.", ""],
+        "kind": ["always_true"],
+    },
 }
 
 

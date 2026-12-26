@@ -15,8 +15,8 @@ import secrets
 import sqlite3
 import time
 import unicodedata
-from collections.abc import AsyncIterator, Coroutine
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Coroutine, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -28,7 +28,7 @@ from .files.hiding import without_secrets
 from .git_merge import with_marks
 from .git_work import current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
-from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
+from .models import ApprovalRequest, Asked, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
 from .projects import AllowedTool, Project, Projects
 from .work import (
     GOES_TO_ITS_END,
@@ -36,9 +36,11 @@ from .work import (
     Checking,
     CheckResult,
     Facts,
+    GuardFinding,
     Landed,
     Now,
     WorkRecord,
+    active_guard_findings,
     can_bundle_approval,
     clean_taint_source,
     work_of,
@@ -78,6 +80,13 @@ _LONG_LOOKS, _LONG_LOOK = 2, 120.0
 # So many folders at once, however many projects there are.
 _SIDE_BY_SIDE = 3
 _MOST_PATHS = 200
+
+
+@dataclass
+class _SendStatus:
+    asked: Asked | None = None
+    started: bool = False
+    failed: bool = False
 
 
 @dataclass
@@ -121,6 +130,11 @@ class Live:
     checking: Checking | None = None
     checks_were_stopped: bool = False
     checks_follow: bool = False
+    # Eligible to start an automatic check fix round after this check run finishes.
+    auto_fix_eligible: bool = False
+    # The `Asked` metadata and outcome marker for an in-flight `handle_user_message` call.
+    pending_asked: Asked | None = None
+    pending_send: _SendStatus | None = None
     # A run is under way, and how the folder was before it is noted.
     has_begun: bool = False
     # When a person changed a file by hand the last time. Such changes are noted one after the other.
@@ -155,7 +169,10 @@ class WorkKeeper:
         # Per-process key for raw command matching so scrubbed secrets never collide in memory.
         self._hmac_key = secrets.token_bytes(32)
         self._approval_digests: dict[str, tuple[str, str]] = {}
-        self.checker = WorkChecker(agent, engine, projects, self)
+        from .work_agreed import WorkAgreed
+
+        self.agreed = WorkAgreed(agent, projects, self)
+        self.checker = WorkChecker(agent, engine, projects, self, agreed=self.agreed)
         self.checkpoints = WorkCheckpoints(agent, engine, self)
         self.clashes = WorkClashes(agent, engine, self)
         self.lander = WorkLander(agent, projects, self)
@@ -237,6 +254,7 @@ class WorkKeeper:
             may_always=may_always and session.agent_mode not in ("ask", "plan") and not (record is not None and record.tainted_by),
             same_count=same_count,
             checks=project.checks, checking=live.checking, checks_were_stopped=live.checks_were_stopped,
+            rounds=project.rounds,
             landing=live.landing, lands_by_request=project.lands_by == "pull_request",
             others=(
                 [other for other in self.clashes.others_of(record) if other.id not in self._paused]
@@ -461,13 +479,13 @@ class WorkKeeper:
         if self.notifications is not None:
             await self.notifications.on_session_seen(session_id)
 
-    async def look(self, session_id: str) -> Facts | None:
+    async def look(self, session_id: str, *, run_guard: bool = False) -> Facts | None:
         """Right now, for someone who has just done something with the folder, or is about to. `None`
         when nobody can say how it is."""
         record = self._records.get(session_id)
         if record is None or not self._engine.is_there or not _has_work(record):
             return None
-        return await self._look_now(session_id)
+        return await self._look_now(session_id, run_guard=run_guard)
 
     def look_soon(self, session_id: str) -> None:
         self._look_later(session_id)
@@ -984,7 +1002,22 @@ class WorkKeeper:
         if self.notifications is not None:
             self.in_background(self.notifications.on_session_deleted(session_id))
 
-    async def before_message(self, session: SessionSummary, *, begins_run: bool) -> None:
+    @contextmanager
+    def sending(self, session_id: str, asked: Asked) -> Iterator[_SendStatus]:
+        """Carries `asked` into `before_message` and records silent send errors while `handle_user_message` runs."""
+        live = self.live(session_id)
+        status = _SendStatus(asked=asked)
+        previous_asked, live.pending_asked = live.pending_asked, asked
+        previous_send, live.pending_send = live.pending_send, status
+        try:
+            yield status
+        finally:
+            live.pending_asked = previous_asked
+            live.pending_send = previous_send
+
+    async def before_message(
+        self, session: SessionSummary, *, begins_run: bool, asked: Asked | None = None
+    ) -> None:
         """Before an agent hears a message. Notes how the folder is, so that what it changes can be
         told from what others did before."""
         if session.id in self._paused:
@@ -1002,12 +1035,23 @@ class WorkKeeper:
             if session.id in self._paused:
                 return
             if begins_run:
+                effective_asked = asked if asked is not None else live.pending_asked
+                live.pending_asked = None
+                if (
+                    live.pending_send is not None
+                    and effective_asked is not None
+                    and live.pending_send.asked == effective_asked
+                ):
+                    live.pending_send.started = True
                 live.has_begun = True
                 live.run.clear()
                 self.checker.drop(session.id)
                 # Whoever writes has read what was there.
                 record.seen, record.run_files, record.limit, record.not_landed = True, 0, None, None
                 record.landing_pending = False
+                if effective_asked is None:
+                    record.fix_round = 0
+                    record.fix_tree = None
                 if live.is_stale and record.facts is not None:
                     await self._look_now(session.id, limit=_MOST_WAIT)
             elif live.steps:
@@ -1026,7 +1070,13 @@ class WorkKeeper:
         record.root = found["root"]
         if is_new and not _has_open_files(record) and (record.facts is not None or not record.touched):
             # The work before this is settled. What comes now is a new piece, and starts here.
-            record.start, record.touched, record.facts, record.proven = found.get("tip") or "", [], None, None
+            new_start = found.get("tip") or ""
+            if new_start != record.start:
+                record.fix_round = 0
+                record.fix_tree = None
+                record.guard_tree = None
+                record.guard_findings = []
+            record.start, record.touched, record.facts, record.proven = new_start, [], None, None
             record.others, record.sorted_out, record.request = [], [], None
 
     async def noted(self, session_id: str, can_go_back: bool) -> None:
@@ -1101,6 +1151,7 @@ class WorkKeeper:
                 if event.get("state") == "idle":
                     live.detail = None
                     if "last_run" in event:
+                        live.pending_asked = None
                         self._ended(session_id, event["last_run"])
             case "tool_call_started" | "tool_call_updated":
                 self._note_step(session_id, event["tool_call"])
@@ -1129,8 +1180,27 @@ class WorkKeeper:
                 self.live(session_id).asking.pop(removed_id, None)
                 if removed_id and self.notifications is not None:
                     self.in_background(self.notifications.on_events_resolved([f"secret:{removed_id}"], session_id=session_id))
-            case "plan_updated" | "message_created":
+            case "plan_updated":
                 pass
+            case "message_created":
+                message = event.get("message")
+                if isinstance(message, dict) and message.get("role") == "user":
+                    live = self.live(session_id)
+                    raw_asked = message.get("asked")
+                    if raw_asked:
+                        try:
+                            parsed = Asked.model_validate(raw_asked)
+                            live.pending_asked = parsed
+                            if live.pending_send is not None and live.pending_send.asked == parsed:
+                                live.pending_send.started = True
+                        except ValueError:
+                            pass
+                    else:
+                        live.pending_asked = None
+            case "error":
+                if (live := self._lives.get(session_id)) is not None and live.pending_send is not None:
+                    live.pending_send.failed = True
+                return
             case _:
                 return
         self.tell(session_id)
@@ -1350,6 +1420,7 @@ class WorkKeeper:
                 record.limit = record.limit.model_copy(update={"goes_on": True, "is_again": True})
         await self.save(session_id)
         if (checking := live.checking) is None:
+            live.auto_fix_eligible = False
             self._look(session_id)
         else:
             if record.run_files:
@@ -1357,6 +1428,7 @@ class WorkKeeper:
                 await self.checker.go_on(session_id, checking)
             elif live.checking is checking:
                 live.checking = None
+                live.auto_fix_eligible = False
                 self._look(session_id)
         self.tell(session_id)
 
@@ -1402,7 +1474,7 @@ class WorkKeeper:
         live.is_looking = live.is_looking or record.facts is None
         self.in_background(self._look_now(session_id))
 
-    async def _look_now(self, session_id: str, limit: float = 60) -> Facts | None:
+    async def _look_now(self, session_id: str, limit: float = 60, *, run_guard: bool = False) -> Facts | None:
         if session_id in self._paused:
             return None
         live, record = self.live(session_id), self._records[session_id]
@@ -1431,6 +1503,7 @@ class WorkKeeper:
                 logger.info("The folder of %s was not looked at: %s", session_id, exc)
                 answer, facts, live.is_stale = {}, None, True
             live.looked_at, live.look_took = time.monotonic(), time.monotonic() - began
+            facts_before_guard = record.facts
         try:
             if session_id in self._paused or self._records.get(session_id) is not record:
                 if session_id in self._paused:
@@ -1440,6 +1513,45 @@ class WorkKeeper:
                 # A new piece of work began meanwhile, and this is about the one before.
                 self._look_later(session_id)
                 return None
+            guard_update: tuple[str, list[GuardFinding]] | None = None
+            if run_guard and facts is not None and facts.is_repo and facts.tree:
+                session = await self._db.get_session(session_id)
+                if session_id in self._paused or self._records.get(session_id) is not record:
+                    if session_id in self._paused:
+                        live.is_stale = True
+                    return None
+                if session is not None:
+                    guard_input = (record.start, record.is_copy, tuple(record.touched))
+                    found = await self.checker.compute_guard(session, record, facts.tree, facts=facts)
+                    if session_id in self._paused or self._records.get(session_id) is not record:
+                        if session_id in self._paused:
+                            live.is_stale = True
+                        return None
+                    if (record.start, record.is_copy, tuple(record.touched)) != guard_input:
+                        self._look_later(session_id)
+                        return None
+                    if found is not None:
+                        guard_update = (facts.tree, found)
+                if record.facts is not facts_before_guard:
+                    # Another look or a hand edit updated record.facts while compute_guard ran.
+                    before_guard = (record.guard_tree, record.guard_findings)
+                    if (
+                        live.typed_at <= began
+                        and guard_update is not None
+                        and record.facts is not None
+                        and record.facts.tree == guard_update[0]
+                    ):
+                        record.guard_tree, record.guard_findings = guard_update
+                        if (record.guard_tree, record.guard_findings) != before_guard:
+                            await self.save(session_id)
+                    if record.facts is None or (facts is not None and record.facts.tree != facts.tree) or live.typed_at > began:
+                        self._look_later(session_id)
+                    self.tell(session_id)
+                    return record.facts
+                if facts is not None and live.typed_at > began:
+                    facts.results = []
+                    live.is_stale = True
+                    self._look_later(session_id)
             if facts is not None:
                 live.too_short = 0 if facts.landed.is_complete else live.too_short + 1
                 live.is_stale = live.is_stale or not facts.landed.is_complete
@@ -1459,14 +1571,31 @@ class WorkKeeper:
                     # The helper ended after the merge and before it could say so.
                     record.landing_pending = False
                 before, record.facts = record.facts, facts
-                record.project = answer.get("project") or record.project
+                before_guard = (record.guard_tree, record.guard_findings)
+                if guard_update is not None:
+                    record.guard_tree, record.guard_findings = guard_update
+                before_round = (record.fix_round, record.fix_tree)
+                project = answer.get("project") or record.project
+                chosen = self._chosen.of(project or "").checks
+                if live.typed_at <= began and chosen and facts.is_repo and facts.tree and record.guard_tree == facts.tree:
+                    results = {result.check: result for result in facts.results}
+                    all_passed = all(check.id in results and results[check.id].state == "passed" for check in chosen)
+                    guard_clear = any(finding.clear for finding in active_guard_findings(record))
+                    if all_passed and not guard_clear:
+                        record.fix_round = 0
+                        record.fix_tree = None
+                record.project = project
                 if before is not None and record.request is not None:
                     # Another branch has a request of its own, and what was merged or closed was about just that commit.
                     is_over = record.request.state != "open" and before.tip != facts.tip
                     record.request = None if is_over or before.branch != facts.branch else record.request
                 if _needs_a_person(facts) and not _needs_a_person(before):
                     self.is_news(session_id)
-                if facts != before:
+                if (
+                    facts != before
+                    or (record.guard_tree, record.guard_findings) != before_guard
+                    or (record.fix_round, record.fix_tree) != before_round
+                ):
                     await self.save(session_id)
                     self._watch()
                     if record.project:

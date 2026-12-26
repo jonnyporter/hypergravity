@@ -409,6 +409,20 @@ def said_nothing(check: str) -> Part:
     return f"{check} didn’t finish"
 
 
+# Clear test-guard findings stopped landing and auto-fix.
+# words: draft
+def tests_bent(checks: int, paths: list[str]) -> Line:
+    if checks == 1:
+        return f"Stopped: 1 check removed in {files_named(paths)}"
+    return f"Stopped: {checks} checks changed in {files_named(paths)}"
+
+
+# Chosen checks still fail after all automatic fix rounds ran.
+# words: draft
+def rounds_exhausted(failed: int, checks: int, rounds: int) -> Line:
+    return f"{failed} of {count(checks, 'check')} failed after {count(rounds, 'round')}"
+
+
 LANDING_INTERRUPTED: Line = "Merge interrupted, check files before retrying"
 
 
@@ -1177,13 +1191,42 @@ def failed_check(command: str, folder: str, failed: int, of: int, failure: str |
     return f"- `{command}`{where}: {numbers}" + (f"\n\n```\n{failure}\n```" if failure else "")
 
 
+# One test-guard finding formatted for `fix_checks_message`.
+# words: draft
+def guard_finding_note(
+    path: str, name: str, kind: str, clear: bool, line: int | None, before: str, after: str, fact: str
+) -> Message:
+    level = "blocked" if clear else "warning"
+    where = f"{path}:{line}" if line is not None else path
+    head = f"- `{where}` ({name}, {kind}, {level}): {fact}" if fact else f"- `{where}` ({name}, {kind}, {level})"
+    lines = [head]
+    if before:
+        lines.append(f"  Before: `{before}`")
+    if after:
+        lines.append(f"  After: `{after}`")
+    return "\n".join(lines)
+
+
 # The person pressed "Fix checks". `failures` has a text of `failed_check` for each check that failed.
-def fix_checks_message(failures: list[str]) -> Message:
-    return (
-        "These checks failed:\n\n" + "\n".join(failures) + "\n\n"
+def fix_checks_message(
+    failures: list[str],
+    findings: list[str] | None = None,
+    round_number: int | None = None,
+    of_rounds: int | None = None,
+) -> Message:
+    sections: list[str] = []
+    if failures:
+        sections.append("These checks failed:\n\n" + "\n".join(failures))
+    if findings:
+        sections.append("These test changes weakened checks:\n\n" + "\n".join(findings))  # words: draft
+    closing = (
         "Find the cause and fix it. Do not remove, skip, or weaken any test. "
         "If a test itself is wrong, explain why before changing it. The checks will run again when you finish."
     )
+    if round_number is not None and of_rounds is not None:
+        closing += f"\n\nRound {round_number} of {of_rounds}. Keep agreed decisions and do not weaken tests."  # words: draft
+    sections.append(closing)
+    return "\n\n".join(sections)
 
 
 # A file in which both changes stand, or one that Git cannot join at all. Goes into

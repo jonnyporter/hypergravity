@@ -35,7 +35,7 @@ from .models import (
     WorkState,
     WorkStep,
 )
-from .projects import ChosenCheck
+from .projects import MAX_ROUNDS, ChosenCheck
 from .work_details import LONGEST, Guard, Limit, clock, doing, failure, folder_name, line_of, moment, step_of_plan
 
 # What is kept about a session's work
@@ -361,6 +361,7 @@ class Now:
     checks: list[ChosenCheck] = field(default_factory=list)
     checking: Checking | None = None
     checks_were_stopped: bool = False
+    rounds: int = MAX_ROUNDS
     # It is on its way into main, or waits for its turn.
     landing: WorkLanding | None = None
     # The project prefers pull requests to merging right away.
@@ -372,7 +373,7 @@ class Now:
 
 
 _ORDER = (
-    "approval", "question", "secret", "limit", "guard", "lost", "not_landed", "clash", "checks_failed", "failed", "stopped",
+    "approval", "question", "secret", "limit", "guard", "lost", "tests_bent", "not_landed", "clash", "checks_failed", "failed", "stopped",
 )  # fmt: skip
 _READY, _WORKING, _DONE = len(_ORDER), len(_ORDER) + 1, len(_ORDER) + 2
 _FAR = 10**13
@@ -381,6 +382,15 @@ _FAR = 10**13
 def can_bundle_approval(tool_name: str | None, command: str | None, sandboxed: bool | None) -> bool:
     """Whether an approval is a sandboxed command eligible for same-project batching."""
     return tool_name == "run_command" and sandboxed is True and bool(command and command.strip())
+
+
+def active_guard_findings(record: WorkRecord | None) -> list[GuardFinding]:
+    """Findings stored for the exact content tree in `record.facts`."""
+    if record is None or record.facts is None or not record.facts.tree:
+        return []
+    if record.guard_tree != record.facts.tree:
+        return []
+    return list(record.guard_findings)
 
 
 def order_of(state: WorkState, why: str, updated_at: str) -> int:
@@ -466,6 +476,9 @@ def _event_id(session: SessionSummary, record: WorkRecord, work: Work) -> str | 
             )
         case "lost" if facts is not None:
             raw = f"{facts.target or ''}:{facts.landed.tip or facts.tip or ''}:{facts.landed.missing}"
+        case "tests_bent" if facts is not None:
+            ids = ",".join(sorted(finding.id for finding in active_guard_findings(record) if finding.clear))
+            raw = f"{facts.tree or facts.tip or ''}:{ids}"
         case "not_landed" if facts is not None:
             raw = f"{facts.target or ''}:{facts.tip or ''}:{record.not_landed or ('pending' if record.landing_pending else '')}"
         case "clash" if facts is not None:
@@ -527,6 +540,8 @@ def _case(
     if record.limit is not None and record.limit.goes_on:
         return _waiting_for_limit(record.limit, facts)
     if work := _lost(record, facts):
+        return work
+    if work := _tests_bent(record, facts):
         return work
     if work := _not_landed(record, facts):
         return work
@@ -625,7 +640,7 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
             files=facts.files, added=facts.added, removed=facts.removed, open_files=facts.open_files,
             commits=facts.commits, left_out=facts.left_out,
         ),
-        "checks": _checks(facts, now),
+        "checks": _checks(facts, now, record),
         "clash": WorkClash(
             state="lines" if "lines" in kinds else "same_file" if kinds else "looking" if now.is_looking else "none",
             others=others,
@@ -655,27 +670,45 @@ def _known_results(facts: Facts, now: Now) -> list[CheckResult]:
     return [found[check.id] for check in now.checks if check.id in found]
 
 
-def _checks(facts: Facts, now: Now) -> WorkChecks:
+def _checks(facts: Facts, now: Now, record: WorkRecord | None = None) -> WorkChecks:
     known = _known_results(facts, now)
     bad = [result for result in known if result.state != "passed"]
+    findings = active_guard_findings(record)
+    blocked = sum(1 for finding in findings if finding.clear)
+    warned = sum(1 for finding in findings if not finding.clear)
+    fix_round = record.fix_round if record is not None else 0
+    fix_rounds = now.rounds
     seen = WorkChecks(
         passed=sum(result.passed if result.is_counted else result.state == "passed" for result in known),
         failed=sum(max(result.failed, 1) for result in bad),
         first_failure=next((result.first_failure for result in bad if result.first_failure), None),
         where=None if not known else "folder" if any(result.where == "folder" for result in known) else "copy",
+        guard_blocked=blocked,
+        guard_warned=warned,
+        fix_round=fix_round,
+        fix_rounds=fix_rounds,
     )
     if (run := now.checking) is not None:
         seen.state, seen.at = "waiting" if run.is_waiting else "running", run.at or None
         seen.name = (run.open_ones or run.checks)[0].name
         return seen
-    if not now.checks:
-        return WorkChecks()
+    if not now.checks and not blocked and not warned:
+        return WorkChecks(fix_round=fix_round, fix_rounds=fix_rounds)
     if now.is_looking:
-        return WorkChecks(state="looking")
+        return WorkChecks(
+            state="looking",
+            guard_blocked=blocked,
+            guard_warned=warned,
+            fix_round=fix_round,
+            fix_rounds=fix_rounds,
+        )
+    if not now.checks:
+        seen.state = "failed" if blocked else "none"
+        return seen
     seen.name = bad[0].name if bad else now.checks[0].name if len(now.checks) == 1 else None
     seen.seconds = round(sum(result.seconds for result in known), 1) if known else None
     seen.at = max((result.ended_at or "" for result in known), default="") or None
-    if bad:
+    if blocked or bad:
         seen.state = "failed"
     elif len(known) == len(now.checks):
         seen.state = "passed"
@@ -743,6 +776,24 @@ def said_by(check: ChosenCheck, result: CheckResult) -> str:
     return words.check_failed(check.name, 0)
 
 
+def _tests_bent(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
+    known = record.facts
+    if known is None or _has_arrived(known):
+        return None
+    blocked = [finding for finding in active_guard_findings(record) if finding.clear]
+    if not blocked:
+        return None
+    paths = list(dict.fromkeys(finding.path for finding in blocked))
+    return Work(
+        state="needs_you",
+        why="tests_bent",
+        line=words.tests_bent(len(blocked), paths),
+        next=_FIX_CHECKS,
+        also=[_beside(_SHOW_CHANGES), _SHOW_CHECKS],
+        **facts,
+    )
+
+
 def _failed_checks(record: WorkRecord, now: Now, facts: dict[str, Any]) -> Work | None:
     checks: WorkChecks | None = facts.get("checks")
     known = record.facts
@@ -750,7 +801,13 @@ def _failed_checks(record: WorkRecord, now: Now, facts: dict[str, Any]) -> Work 
         return None
     chosen = {check.id: check for check in now.checks}
     bad = [result for result in _known_results(known, now) if result.state != "passed"]
-    if any(result.is_counted for result in bad):
+    if not bad:
+        return None
+    if now.rounds > 0 and record.fix_round >= now.rounds and any(result.is_counted for result in bad):
+        line = words.rounds_exhausted(checks.failed, checks.passed + checks.failed, record.fix_round)
+    elif now.rounds > 0 and record.fix_round >= now.rounds:
+        line = words.rounds_exhausted(len(bad), len(now.checks), record.fix_round)
+    elif any(result.is_counted for result in bad):
         line = words.checks_failed(checks.failed, checks.passed + checks.failed)
     elif len(bad) == 1:
         line = said_by(chosen[bad[0].check], bad[0])
