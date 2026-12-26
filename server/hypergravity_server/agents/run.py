@@ -9,6 +9,7 @@ from ..conversation import AGREED_MAX_CHARS, told_agreed, told_by_hand, told_com
 from ..models import ChatMessage, SessionSummary
 from .catalog import AGENT_NAMES, Driver
 from .process import SessionGone
+from .remote_api import resolve_endpoint, run_remote_api
 from .turn import AgentTurn, Ending
 
 if TYPE_CHECKING:
@@ -61,6 +62,10 @@ def catching_up(
 async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -> None:
     """Raises what goes wrong. The caller writes it down, as it does for a local model."""
     session_id, agent_id = session.id, session.agent_id
+    endpoint = resolve_endpoint(runner, agent_id)
+    if endpoint is not None:
+        await run_remote_api(runner, session, run_id, endpoint)
+        return
     turn = AgentTurn(runner, session, run_id)
     await turn.status("thinking", f"Starting {AGENT_NAMES.get(agent_id, agent_id)}")
     ref, seen = await runner.db.get_agent_ref(session_id, agent_id)

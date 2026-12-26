@@ -10,7 +10,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from functools import partial
@@ -164,12 +164,15 @@ def in_words(
     *,
     who: str = "LM Studio",
     action: str = "couldn’t complete the request",
+    sanitize: Callable[[str], str] | None = None,
 ) -> str:
     """What went wrong, never empty. Many network errors come without a text of their own."""
     who_mid = who[:1].lower() + who[1:] if who.startswith("The ") else who
     if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
         return f"Couldn’t reach {who_mid}. Check that it’s running."  # words: draft
     raw = str(exc).strip()
+    if sanitize is not None and raw:
+        raw = sanitize(raw).strip()
     if isinstance(exc, httpx.TimeoutException | TimeoutError):
         if not raw:
             return f"{who} timed out. Try again."  # words: draft
@@ -195,11 +198,14 @@ def in_words(
     )
 
 
-def draft_words(tool: str, arguments: str, silent_for: float = 0.0) -> str:
+def draft_words(
+    tool: str, arguments: str, silent_for: float = 0.0, *, who: str = "LM Studio"
+) -> str:
     """What it is writing, from a tool call that is not finished yet."""
     if silent_for >= DRAFT_SILENT_AFTER and not arguments.strip():
+        who_mid = who[:1].lower() + who[1:] if who.startswith("The ") else who
         what = {"run_command": "a command", "write_file": "a file", "edit_file": "a change"}
-        return f"Writing {what.get(tool, 'the next step')}, LM Studio sends it when done"
+        return f"Writing {what.get(tool, 'the next step')}, {who_mid} sends it when done"
     found = _DRAFT_PATH_RE.search(arguments)
     name = found.group(1).rsplit("/", 1)[-1] if found else ""
     if tool == "run_command":
@@ -216,6 +222,15 @@ class StepResult(NamedTuple):
 
     tool_calls: list[AccumulatedToolCall]
     finish_reason: str | None
+
+
+@dataclass
+class PreparedTurn:
+    """One model step prepared for the shared tool and approval loop."""
+
+    events: Callable[[], AsyncIterator[StreamEvent]]
+    status_detail: str = "Thinking"
+    on_completed: Callable[[ChatMessage], None] | None = None
 
 
 @dataclass
@@ -851,12 +866,31 @@ class AgentRunner:
         except Exception as exc:
             logger.warning("Could not record outcome for run: %s", type(exc).__name__)
 
+    def _is_api_agent(self, agent_id: str) -> bool:
+        known_map = getattr(self.agents, "_known", None)
+        known = known_map.get(agent_id) if isinstance(known_map, dict) else None
+        return known is not None and known.info.kind == "api"
+
+    def _turn_owner(self, session: SessionSummary | None) -> str:
+        if session is not None and session.agent_id != LOCAL_AGENT:
+            return self._agent_display_name(session.agent_id) or session.agent_id
+        if session is not None and self.lmstudio.is_ours(session.model_id):
+            return "The model"
+        return "LM Studio"
+
+    def _agent_display_name(self, agent_id: str) -> str | None:
+        known_map = getattr(self.agents, "_known", None)
+        known = known_map.get(agent_id) if isinstance(known_map, dict) else None
+        if known is not None and known.info.name:
+            return known.info.name
+        return AGENT_NAMES.get(agent_id)
+
     async def _after_run(self, session_id: str, run_id: str) -> None:
         if self.losses is None:
             return
         try:
             session = await self.db.get_session(session_id)
-            who = AGENT_NAMES.get(session.agent_id) if session is not None else None
+            who = self._agent_display_name(session.agent_id) if session is not None else None
             async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
                 await self.losses.after(session_id, run_id, who)
         except Exception as exc:
@@ -1482,12 +1516,20 @@ class AgentRunner:
         if not await asyncio.to_thread(instructions.below, session.workspace_path, path, lambda heading: False):
             return ""
         history = await self.db.list_messages(session.id)
-        known = [
-            str(m["content"])
-            for m in self._write_out(
-                session, history, is_vision=False, nudge=False, agreed=None, agreed_loaded=True
-            )
-        ]
+        if self._is_api_agent(session.agent_id):
+            known = [
+                str(entry["content"])
+                for group in conversation.groups_of(history, is_vision=False)
+                for entry in group
+                if isinstance(entry.get("content"), str)
+            ]
+        else:
+            known = [
+                str(m["content"])
+                for m in self._write_out(
+                    session, history, is_vision=False, nudge=False, agreed=None, agreed_loaded=True
+                )
+            ]
 
         def is_told(heading: str) -> bool:
             return any(heading in text and conversation.INSTRUCTIONS_BEGIN in text for text in known)
@@ -2013,8 +2055,9 @@ class AgentRunner:
         self,
         *,
         session: SessionSummary,
-        write_out: Callable[[], list[dict[str, Any]]],
+        write_out: Callable[[], list[dict[str, Any]]] | None = None,
         assistant_msg: ChatMessage,
+        events_of: Callable[[], AsyncIterator[StreamEvent]] | None = None,
     ) -> StepResult:
         finish_reason: str | None = None
         reasoning_chunks: list[str] = []
@@ -2038,6 +2081,8 @@ class AgentRunner:
                     session.id, {**told, "message_id": assistant_msg.id}
                 )
 
+        who = self._turn_owner(session)
+
         async def tell_what_it_writes() -> None:
             told: str | None = None
             while True:
@@ -2045,7 +2090,10 @@ class AgentRunner:
                     told = None
                 else:
                     words = draft_words(
-                        draft.tool_name, draft.text, time.monotonic() - draft_mono
+                        draft.tool_name,
+                        draft.text,
+                        time.monotonic() - draft_mono,
+                        who=who,
                     )
                     if words != told:
                         told = words
@@ -2054,77 +2102,83 @@ class AgentRunner:
                 await asyncio.sleep(DRAFT_CHECK_EVERY)
 
         teller = asyncio.create_task(tell_what_it_writes())
+        stream = (
+            events_of()
+            if events_of is not None
+            else self._events_of(session, write_out)  # type: ignore[arg-type]
+        )
         try:
-            async for event in self._events_of(session, write_out):
-                if event.kind in ("waiting", "loading", "remembering", "reading"):
-                    await self._tell_before_words(session, event)
-                elif event.kind == "speed":
-                    rt = self._rt(session.id)
-                    kept = max(0, int(event.figures.get("kept") or 0))
-                    read = max(0, int(event.figures.get("read") or 0))
-                    written = max(0, int(event.figures.get("written") or 0))
-                    rt.run_tokens_in += kept + read
-                    rt.run_tokens_cached += kept
-                    rt.run_tokens_out += written
-                    rt.run_saw_usage = True
-                    await self.broadcaster.broadcast(
-                        session.id,
-                        {"type": "model_speed", "message_id": assistant_msg.id, **event.figures},
-                    )
-                elif event.kind == "reasoning_delta":
-                    if event.text and reasoning_started_mono is None:
-                        reasoning_started_mono = time.monotonic()
-                        await self._set_status_and_broadcast(session.id, "thinking", "Thinking")
-                    reasoning_chunks.append(event.text)
-                    assistant_msg.reasoning_content = "".join(reasoning_chunks)
-                    await self.broadcaster.broadcast(
-                        session.id,
-                        {
-                            "type": "reasoning_delta",
-                            "message_id": assistant_msg.id,
-                            "delta": event.text,
-                        },
-                    )
-                elif event.kind == "content_delta":
-                    if (
-                        event.text
-                        and reasoning_started_mono is not None
-                        and reasoning_ended_mono is None
-                    ):
-                        reasoning_ended_mono = time.monotonic()
-                    if not streaming_started:
-                        streaming_started = True
-                        await self._set_status_and_broadcast(
+            async with aclosing(stream) as events:  # type: ignore[type-var]
+                async for event in events:
+                    if event.kind in ("waiting", "loading", "remembering", "reading"):
+                        await self._tell_before_words(session, event)
+                    elif event.kind == "speed":
+                        rt = self._rt(session.id)
+                        kept = max(0, int(event.figures.get("kept") or 0))
+                        read = max(0, int(event.figures.get("read") or 0))
+                        written = max(0, int(event.figures.get("written") or 0))
+                        rt.run_tokens_in += kept + read
+                        rt.run_tokens_cached += kept
+                        rt.run_tokens_out += written
+                        rt.run_saw_usage = True
+                        await self.broadcaster.broadcast(
                             session.id,
-                            "streaming",
-                            "Writing",
+                            {"type": "model_speed", "message_id": assistant_msg.id, **event.figures},
                         )
-                    content_chunks.append(event.text)
-                    assistant_msg.content = "".join(content_chunks)
-                    await self.broadcaster.broadcast(
-                        session.id,
-                        {
-                            "type": "content_delta",
-                            "message_id": assistant_msg.id,
-                            "delta": event.text,
-                        },
-                    )
-                elif event.kind == "tool_draft":
-                    if reasoning_started_mono is not None and reasoning_ended_mono is None:
-                        reasoning_ended_mono = time.monotonic()
-                    draft, draft_mono = event, time.monotonic()
-                    await tell_draft(follower.feed(event.tool_name, event.text))
-                elif event.kind == "tool_calls":
-                    await tell_draft(follower.rest())
-                    if (
-                        event.tool_calls
-                        and reasoning_started_mono is not None
-                        and reasoning_ended_mono is None
-                    ):
-                        reasoning_ended_mono = time.monotonic()
-                    accumulated_calls = event.tool_calls
-                elif event.kind == "done":
-                    finish_reason = event.finish_reason
+                    elif event.kind == "reasoning_delta":
+                        if event.text and reasoning_started_mono is None:
+                            reasoning_started_mono = time.monotonic()
+                            await self._set_status_and_broadcast(session.id, "thinking", "Thinking")
+                        reasoning_chunks.append(event.text)
+                        assistant_msg.reasoning_content = "".join(reasoning_chunks)
+                        await self.broadcaster.broadcast(
+                            session.id,
+                            {
+                                "type": "reasoning_delta",
+                                "message_id": assistant_msg.id,
+                                "delta": event.text,
+                            },
+                        )
+                    elif event.kind == "content_delta":
+                        if (
+                            event.text
+                            and reasoning_started_mono is not None
+                            and reasoning_ended_mono is None
+                        ):
+                            reasoning_ended_mono = time.monotonic()
+                        if not streaming_started:
+                            streaming_started = True
+                            await self._set_status_and_broadcast(
+                                session.id,
+                                "streaming",
+                                "Writing",
+                            )
+                        content_chunks.append(event.text)
+                        assistant_msg.content = "".join(content_chunks)
+                        await self.broadcaster.broadcast(
+                            session.id,
+                            {
+                                "type": "content_delta",
+                                "message_id": assistant_msg.id,
+                                "delta": event.text,
+                            },
+                        )
+                    elif event.kind == "tool_draft":
+                        if reasoning_started_mono is not None and reasoning_ended_mono is None:
+                            reasoning_ended_mono = time.monotonic()
+                        draft, draft_mono = event, time.monotonic()
+                        await tell_draft(follower.feed(event.tool_name, event.text))
+                    elif event.kind == "tool_calls":
+                        await tell_draft(follower.rest())
+                        if (
+                            event.tool_calls
+                            and reasoning_started_mono is not None
+                            and reasoning_ended_mono is None
+                        ):
+                            reasoning_ended_mono = time.monotonic()
+                        accumulated_calls = event.tool_calls
+                    elif event.kind == "done":
+                        finish_reason = event.finish_reason
         finally:
             teller.cancel()
             await asyncio.gather(teller, return_exceptions=True)
@@ -2143,7 +2197,7 @@ class AgentRunner:
     async def _hint(self, session: SessionSummary, path: str) -> None:
         """A model that changes a file mostly repeats what is in it. An engine that knows the file
         can guess that, and is faster."""
-        if not self.lmstudio.is_ours(session.model_id):
+        if session.agent_id != LOCAL_AGENT or not self.lmstudio.is_ours(session.model_id):
             return
         try:
             text = await asyncio.to_thread(text_of_file, session.workspace_path, path, MAX_HINT_BYTES)
@@ -2151,7 +2205,49 @@ class AgentRunner:
             return  # A new file, or none that is text.
         self.lmstudio.hint(session.id, path, text)
 
-    async def _run_loop(self, session_id: str, run_id: str) -> None:
+    async def _prepare_local_step(
+        self, session: SessionSummary, history: list[ChatMessage], nudge: bool
+    ) -> PreparedTurn:
+        # Our own engines load a model by themselves, when it is this session's turn.
+        await self.lmstudio.look_for(session.model_id)
+        is_ours = self.lmstudio.is_ours(session.model_id)
+        if not is_ours:
+            await self._ensure_model_loaded(session)
+        is_vision = await self._is_model_vision_capable(session.model_id)
+        agreed = await self._prepare_agreed(session)
+        write_out = partial(
+            self._write_out, session, history,
+            is_vision=is_vision, nudge=nudge,
+            agreed=agreed, agreed_loaded=True,
+        )
+        # Our own engines say how far they are with reading, LM Studio does not.
+        tokens = 0 if is_ours else self._estimate_group_tokens(write_out())
+        detail = f"Reading {tokens // 1000}K tokens" if tokens >= LONG_PROMPT_TOKENS else "Thinking"
+        on_completed = (
+            (lambda msg: self._read_ahead(session, [*history, msg], is_vision, agreed=agreed))
+            if is_ours
+            else None
+        )
+        return PreparedTurn(
+            events=lambda: self._events_of(session, write_out),
+            status_detail=detail,
+            on_completed=on_completed,
+        )
+
+    async def run_tool_loop(
+        self,
+        session_id: str,
+        run_id: str,
+        *,
+        prepare_step: Callable[
+            [SessionSummary, list[ChatMessage], bool], Awaitable[PreparedTurn]
+        ],
+        parse_fallback_calls: bool = True,
+        sanitize_error: Callable[[str], str] | None = None,
+        scrub_text: Callable[[str], str] | None = None,
+        delta_scrubber_factory: Callable[[], Any] | None = None,
+    ) -> None:
+        """Shared multi-step tool and approval loop for local models and HTTP endpoints."""
         rt = self._rt(session_id)
         session: SessionSummary | None = None
         current_assistant: ChatMessage | None = None
@@ -2159,13 +2255,6 @@ class AgentRunner:
         turn = 0
         empty_replies = 0
         try:
-            session = await self.db.get_session(session_id)
-            if session is None:
-                return
-            if session.agent_id != LOCAL_AGENT:
-                await run_agent(self, session, run_id)
-                return
-
             while turn < max_turns:
                 # Apply any queued steering updates before starting the next LLM step.
                 await self._drain_steers(session_id)
@@ -2174,29 +2263,13 @@ class AgentRunner:
                 if session is None:
                     return
 
-                # Our own engines load a model by themselves, when it is this session's turn.
-                await self.lmstudio.look_for(session.model_id)
-                is_ours = self.lmstudio.is_ours(session.model_id)
-                if not is_ours:
-                    await self._ensure_model_loaded(session)
-                is_vision = await self._is_model_vision_capable(session.model_id)
-
                 history = await self.db.list_messages(session_id)
-                agreed = await self._prepare_agreed(session)
-                write_out = partial(
-                    self._write_out, session, history,
-                    is_vision=is_vision, nudge=bool(empty_replies),
-                    agreed=agreed, agreed_loaded=True,
-                )
+                prepared = await prepare_step(session, history, bool(empty_replies))
 
-                # Our own engines say how far they are with reading, LM Studio does not.
-                tokens = 0 if is_ours else self._estimate_group_tokens(write_out())
                 await self._set_status_and_broadcast(
                     session_id,
                     "thinking",
-                    f"Reading {tokens // 1000}K tokens"
-                    if tokens >= LONG_PROMPT_TOKENS
-                    else "Thinking",
+                    prepared.status_detail,
                 )
 
                 assistant_msg = ChatMessage(
@@ -2220,8 +2293,8 @@ class AgentRunner:
                     run_id,
                     self._stream_llm_step(
                         session=session,
-                        write_out=write_out,
                         assistant_msg=assistant_msg,
+                        events_of=prepared.events,
                     ),
                 )
 
@@ -2245,7 +2318,7 @@ class AgentRunner:
                 accumulated_calls: list[AccumulatedToolCall] = list(step.tool_calls) if step else []
 
                 # Dedicated-block ATEM fallback only (inert for prose/fenced code).
-                if not accumulated_calls and assistant_msg.content:
+                if parse_fallback_calls and not accumulated_calls and assistant_msg.content:
                     cleaned_content, fallback_calls = parse_atem_fallback_tool_calls(
                         assistant_msg.content
                     )
@@ -2322,8 +2395,8 @@ class AgentRunner:
                     )
                     if end_task is not None:
                         await asyncio.shield(end_task)
-                    if is_ours:
-                        self._read_ahead(session, [*history, assistant_msg], is_vision, agreed=agreed)
+                    if prepared.on_completed is not None:
+                        prepared.on_completed(assistant_msg)
                     return
 
                 empty_replies = 0
@@ -2351,6 +2424,8 @@ class AgentRunner:
                             run_id=run_id,
                             assistant_msg=assistant_msg,
                             tc=tc,
+                            scrub_text=scrub_text,
+                            delta_scrubber_factory=delta_scrubber_factory,
                         ),
                     )
                     if tool_interrupted:
@@ -2489,14 +2564,18 @@ class AgentRunner:
                         "outcome": "error",
                     },
                 )
-            if session is not None and session.agent_id != LOCAL_AGENT:
-                who = AGENT_NAMES.get(session.agent_id, session.agent_id)
-            elif session is not None and self.lmstudio.is_ours(session.model_id):
-                who = "The model"
-            else:
-                who = "LM Studio"
-            words = in_words(exc, who=who, action="couldn’t finish the turn")[:500]
-            last_run = await self._end_run(session_id, "error", words, run_id=run_id)
+            who = self._turn_owner(session)
+            effective_sanitize = sanitize_error or scrub_text
+            detail = in_words(
+                exc,
+                who=who,
+                action="couldn’t finish the turn",
+                sanitize=effective_sanitize,
+            )
+            if effective_sanitize is not None:
+                detail = effective_sanitize(detail)
+            detail = detail[:500]
+            last_run = await self._end_run(session_id, "error", detail, run_id=run_id)
             async with rt.lock:
                 if rt.active_run_id == run_id:
                     rt.active_run_id = None
@@ -2505,7 +2584,7 @@ class AgentRunner:
                     rt.active_started_at = None
             await self.broadcaster.broadcast(
                 session_id,
-                {"type": "error", "message": words},
+                {"type": "error", "message": detail},
             )
             await self.broadcaster.broadcast(
                 session_id,
@@ -2517,6 +2596,54 @@ class AgentRunner:
                     "last_run": last_run,
                 },
             )
+
+    async def _run_loop(self, session_id: str, run_id: str) -> None:
+        rt = self._rt(session_id)
+        session: SessionSummary | None = None
+        try:
+            session = await self.db.get_session(session_id)
+            if session is None:
+                return
+            if session.agent_id != LOCAL_AGENT:
+                await run_agent(self, session, run_id)
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if session is not None and session.agent_id != LOCAL_AGENT:
+                who = self._agent_display_name(session.agent_id) or session.agent_id
+            else:
+                who = "LM Studio"
+            detail = in_words(exc, who=who, action="couldn’t finish the turn")[:500]
+            last_run = await self._end_run(session_id, "error", detail, run_id=run_id)
+            async with rt.lock:
+                if rt.active_run_id == run_id:
+                    rt.active_run_id = None
+                    rt.active_task = None
+                    rt.active_state = "idle"
+                    rt.active_started_at = None
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": detail},
+            )
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "status",
+                    "state": "idle",
+                    "detail": "",
+                    "started_at": None,
+                    "last_run": last_run,
+                },
+            )
+            return
+
+        await self.run_tool_loop(
+            session_id,
+            run_id,
+            prepare_step=self._prepare_local_step,
+            parse_fallback_calls=True,
+        )
 
     async def _execute_coordination_tool(
         self,
@@ -2704,7 +2831,7 @@ class AgentRunner:
                 )
 
             session = await self.db.get_session(session_id)
-            who = AGENT_NAMES.get(session.agent_id) if session is not None else None
+            who = self._agent_display_name(session.agent_id) if session is not None else None
             answer = await self.asked.ask(session_id, name, why, who)
 
             tc.status = "completed"
@@ -2754,7 +2881,10 @@ class AgentRunner:
         run_id: str,
         assistant_msg: ChatMessage,
         tc: ToolCallItem,
+        scrub_text: Callable[[str], str] | None = None,
+        delta_scrubber_factory: Callable[[], Any] | None = None,
     ) -> None:
+        scrub = scrub_text or (lambda text: text)
         session = await self.db.get_session(session_id)
         if session is None:
             tc.status = "error"
@@ -2763,7 +2893,7 @@ class AgentRunner:
 
         if tc.name not in ALL_TOOLS:
             await self._emit_tool_validation_error(
-                session_id, assistant_msg, tc, f"Unknown tool: {tc.name}"
+                session_id, assistant_msg, tc, scrub(f"Unknown tool: {tc.name}")
             )
             return
 
@@ -2772,7 +2902,7 @@ class AgentRunner:
             arguments = validate_tool_arguments(tc.name, raw_arguments)
         except (json.JSONDecodeError, ValueError) as exc:
             await self._emit_tool_validation_error(
-                session_id, assistant_msg, tc, f"Invalid tool arguments: {exc}"
+                session_id, assistant_msg, tc, scrub(f"Invalid tool arguments: {exc}")
             )
             return
 
@@ -2836,11 +2966,13 @@ class AgentRunner:
                 )
             except Exception as exc:
                 await self._emit_tool_validation_error(
-                    session_id, assistant_msg, tc, f"Error: {exc}"
+                    session_id, assistant_msg, tc, scrub(f"Error: {exc}")
                 )
                 return
 
-            tc.diff_preview = preview.diff_preview
+            tc.diff_preview = (
+                scrub(preview.diff_preview) if preview.diff_preview is not None else None
+            )
             mutation_plan = preview.mutation_plan
 
             # C01: In `agent` mode, `auto_approve` only auto-approves file edits;
@@ -2864,10 +2996,10 @@ class AgentRunner:
                     session_id=session_id,
                     tool_call_id=tc.id,
                     tool_name=tc.name,
-                    summary=preview.summary,
-                    arguments_json=tc.arguments_json,
-                    diff_preview=preview.diff_preview,
-                    command=preview.command,
+                    summary=scrub(preview.summary),
+                    arguments_json=scrub(tc.arguments_json),
+                    diff_preview=tc.diff_preview,
+                    command=scrub(preview.command) if preview.command is not None else None,
                     sandboxed=preview.sandboxed,
                     created_at=utc_now(),
                 )
@@ -3000,16 +3132,42 @@ class AgentRunner:
             session_id, "running_tool", f"Running {tc.name}..."
         )
 
+        delta_scrubber = (
+            delta_scrubber_factory()
+            if delta_scrubber_factory is not None and tc.name == "run_command"
+            else None
+        )
+
         async def _on_output_delta(delta: str) -> None:
+            if delta_scrubber is not None:
+                safe_delta = delta_scrubber.feed(delta)
+                if not safe_delta:
+                    return
+            else:
+                safe_delta = scrub(delta)
             await self.broadcaster.broadcast(
                 session_id,
                 {
                     "type": "tool_output_delta",
                     "message_id": assistant_msg.id,
                     "tool_call_id": tc.id,
-                    "delta": delta,
+                    "delta": safe_delta,
                 },
             )
+
+        async def _flush_output_delta() -> None:
+            if delta_scrubber is None:
+                return
+            if tail := delta_scrubber.flush():
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "tool_output_delta",
+                        "message_id": assistant_msg.id,
+                        "tool_call_id": tc.id,
+                        "delta": tail,
+                    },
+                )
 
         def _is_cancelled() -> bool:
             return rt.stopping_run_id == run_id or rt.pending_interrupt
@@ -3047,20 +3205,22 @@ class AgentRunner:
                     # Where nobody looked at the command, less is possible.
                     is_alone=session.agent_mode == "auto",
                 )
+                await _flush_output_delta()
 
             tc.status = "error" if exec_res.is_error else "completed"
-            tc.output = exec_res.output
+            tc.output = scrub(exec_res.output)
             if tc.name in ("read_file", "edit_file", "write_file") and not exec_res.is_error:
                 if told := await self._instructions_below(session, str(arguments.get("path") or "")):
-                    tc.output += f"\n\n{told}"
+                    tc.output += f"\n\n{scrub(told)}"
         except FilePreimageMismatchError as exc:
             tc.status = "error"
-            tc.output = f"Error: {exc}"
+            tc.output = scrub(f"Error: {exc}")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            await _flush_output_delta()
             tc.status = "error"
-            tc.output = f"Error: {exc}"
+            tc.output = scrub(f"Error: {exc}")
 
         await self.db.update_message(assistant_msg)
         await self.broadcaster.broadcast(

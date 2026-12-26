@@ -1590,6 +1590,57 @@ ENDPOINT_MISSING_KEY: Sentence = "No API key is saved for this endpoint."
 # words: draft
 ENDPOINT_NOT_READY: Sentence = "Custom endpoints aren’t ready to run yet."
 
+# A custom endpoint record is missing its protocol or address.
+# words: draft
+ENDPOINT_NOT_CONFIGURED: Sentence = "This endpoint isn’t set up completely. Check its settings on your Mac."
+
+# A custom endpoint session has no model configured.
+# words: draft
+ENDPOINT_NO_MODEL: Sentence = "Choose a model for this endpoint before starting a session."
+
+
+# A custom endpoint has no API key saved in Keychain.
+# words: draft
+def endpoint_key_missing(name: str) -> Sentence:
+    return f"No API key is saved for {name}. Add one in Settings, Agents."
+
+
+# A custom endpoint replied with a redirect, which Hypergravity refuses to follow.
+# words: draft
+def endpoint_redirected(name: str, status: int) -> Sentence:
+    return f"{name} returned a redirect (HTTP {status}). Redirects aren’t followed to keep your API key safe."
+
+
+# A custom endpoint returned an HTTP error status.
+# words: draft
+def endpoint_http_failed(name: str, status: int, detail: str) -> Sentence:
+    opening = f"{name} returned HTTP {status}."
+    return program_failed(opening, detail, empty=opening)
+
+
+# A custom endpoint could not be reached over the network.
+# words: draft
+def endpoint_unreachable(name: str) -> Sentence:
+    return f"Couldn’t reach {name}. Check the address and your connection."
+
+
+# A custom endpoint did not answer before the timeout.
+# words: draft
+def endpoint_timed_out(name: str) -> Sentence:
+    return f"{name} timed out. Try again."
+
+
+# A custom endpoint closed the stream before finishing.
+# words: draft
+def endpoint_disconnected(name: str) -> Sentence:
+    return f"{name} disconnected mid-response. Try again."
+
+
+# A custom endpoint returned JSON that isn’t a completion or event stream.
+# words: draft
+def endpoint_not_stream(name: str) -> Sentence:
+    return f"{name} didn’t return an event stream."
+
 
 # ------------------------------------------------------------- notifications
 
