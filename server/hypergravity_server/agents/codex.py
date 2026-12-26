@@ -8,6 +8,7 @@ import shlex
 from typing import Any
 
 from .. import __version__
+from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
 from ..words import sign_in_first
@@ -97,6 +98,7 @@ class Codex:
                 "model": model,
                 "approvalPolicy": asks,
                 "sandbox": kinds.get(sandbox, "danger-full-access"),
+                "developerInstructions": FOR_AGENTS,
             }
             if self.ref:
                 try:

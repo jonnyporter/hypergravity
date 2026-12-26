@@ -9,10 +9,12 @@ import os
 import re
 import tempfile
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 from ..config import get_config_path
+from ..files.rules import claude_config_folder, for_claude_code
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
 from ..words import sign_in_first
@@ -26,6 +28,8 @@ _HIDDEN = {"ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "T
 _LOOK_ONLY = "This session may only look at things. Say what you would do instead."
 # So many seconds a question waits for the words before it.
 _PATIENCE = 2.0
+# Same bound as snapshots, so a slow Git call never stalls or aborts a turn.
+_SCAN_TIMEOUT = 8.0
 
 
 class ClaudeCode:
@@ -68,7 +72,7 @@ class ClaudeCode:
             Path(self._config).unlink(missing_ok=True)
             self._config = None
 
-    def _arguments(self, session: SessionSummary) -> list[str]:
+    def _arguments(self, session: SessionSummary, found: Iterable[str] = ()) -> list[str]:
         mode, policy = session.agent_mode, session.sandbox_policy
         # With the key it could approve its own steps.
         key = str(get_config_path().resolve())
@@ -97,17 +101,40 @@ class ClaudeCode:
             "--settings", json.dumps(settings),
             "--effort", session.reasoning_effort,
         ]  # fmt: skip
+        disallowed: list[str] = []
         if mode == "ask":
             # Commands too: the person's own settings may let some through without a question.
-            words += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit,Bash"]
+            disallowed = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"]
         elif policy == "read_only":
-            words += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]
+            disallowed = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+        # Kept out of `--settings` so the sandbox still lets programs read `.env`.
+        disallowed += for_claude_code(claude_config_folder(self._env), found)
+        if disallowed:
+            words += ["--disallowedTools", ",".join(disallowed)]
         if session.model_id and session.model_id != "default":
             words += ["--model", session.model_id]
         return words
 
+    async def _key_file_names(self) -> list[str]:
+        # Imported here because `files.where` imports `git_work`, which imports `agents`.
+        from ..files.where import files_with_keys
+        from ..git_run import GitProblem, ask
+
+        home = Path(self._env["HOME"]) if self._env.get("HOME") else Path.home()
+        try:
+            async with asyncio.timeout(_SCAN_TIMEOUT):
+                top = await ask(self._turn.folder, "rev-parse", "--show-toplevel")
+                root = top or self._turn.folder
+                # Never walk a whole home folder on every prompt.
+                if top is None and home.resolve().is_relative_to(Path(root).resolve()):
+                    return []
+                kept = await files_with_keys(root)
+                return [Path(path).name for path in kept.paths]
+        except (TimeoutError, GitProblem, OSError):
+            return []
+
     async def prompt(self, text: str, images: list[str]) -> Ending:
-        arguments = self._arguments(self._turn.session)
+        arguments = self._arguments(self._turn.session, await self._key_file_names())
         if self._process is not None and (
             arguments != self._started_with or not self._process.is_running
         ):

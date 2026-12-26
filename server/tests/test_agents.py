@@ -19,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hypergravity_server import git_work
+from hypergravity_server.git_run import GitProblem
 from hypergravity_server.agent import (
     AgentRunner,
     ApprovalManager,
@@ -36,6 +37,7 @@ from hypergravity_server.agents.programs import surroundings
 from hypergravity_server.agents.run import catching_up
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database, utc_now
+from hypergravity_server.files import rules, where
 from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ChatMessage, SessionSummary
@@ -114,6 +116,10 @@ class Desk:
 
 @pytest.fixture
 async def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Desk]:
+    if not (home := os.environ.get("HOME")) or not Path(home).is_relative_to(tmp_path):
+        (tmp_path / "home").mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     programs = tmp_path / "programs"  # The only place where agents are looked for, see conftest.py.
     for name in ("claude", "codex", "agy", "open"):
         put_stand_in(programs / name)
@@ -378,7 +384,9 @@ async def test_claude_gets_its_limits(desk: Desk) -> None:
     session = await desk.session("claude", agent_mode="ask", model_id="haiku")
     await desk.says(session, "hello")
     args = desk.notes("args")[0]
-    assert args[args.index("--disallowedTools") + 1] == "Edit,Write,MultiEdit,NotebookEdit,Bash"
+    disallowed = args[args.index("--disallowedTools") + 1].split(",")
+    assert disallowed[:5] == ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"]
+    assert "Read(//**/.env)" in disallowed[5:]
     refused = json.loads(args[args.index("--settings") + 1])["permissions"]["deny"]
     assert refused[0].startswith("Read(//") and refused[0].endswith("config.json)")
     assert args[args.index("--model") + 1] == "haiku"
@@ -597,3 +605,174 @@ def test_missing_temp_folder_does_not_fail_cleanup(
 
     monkeypatch.setattr(tempfile, "gettempdir", no_tempdir)
     assert remove_leftovers() == 0
+
+
+def test_rules_for_claude_code(tmp_path: Path) -> None:
+    found = rules.for_claude_code(tmp_path, ["config/prod.env", "a_1-b.env", "a, b.env", "bad)name.env", "..", "."])
+    expected = [
+        f"Read(//**/{name})"
+        for name in (
+            ".env", ".env.local", ".env.development", ".env.production",
+            ".env.staging", ".env.test", ".env.*.local", ".envrc",
+        )
+    ]
+    assert found[: len(expected)] == expected
+    assert found[len(expected) :] == ["Read(//**/prod.env)", "Read(//**/a_1-b.env)"]
+    non_key_allows = (
+        ["Read(./.env.example)"],
+        ["Read(.env.example*)"],
+        ["Read(//**/.env.sample*)"],
+        ["Read(example*.env)"],
+        ["Read(tests/*.test)"],
+        ["Read(config/*.local)"],
+        ["Read(.*rc)"],
+        ["Read(.*.*)"],
+        ["Read(*.*.*)"],
+        ["Read(config/prod.*)"],
+        ["Read(src/*env*)"],
+        ["Read(src/*env)"],
+        ["Read(**)"],
+        ["Bash(cat .env)"],
+        ["Read(//Users/me/Dropbox (Personal)/app/.env.example)"],
+    )
+    for allow in non_key_allows:
+        (tmp_path / "settings.json").write_text(json.dumps({"permissions": {"allow": allow}}))
+        assert rules.for_claude_code(tmp_path, ["prod.env"]) == [*expected, "Read(//**/prod.env)"]
+    key_allows = (
+        ["Read(.env*)"],
+        ["Read(.env.*)"],
+        ["Read(.env.*.local)"],
+        ["Read(*.env)"],
+        ["Read(//**/.env.local)"],
+        ["Read(//Users/me/Dropbox (Personal)/app/.env)"],
+    )
+    for allow in key_allows:
+        (tmp_path / "settings.json").write_text(json.dumps({"permissions": {"allow": allow}}))
+        assert rules.for_claude_code(tmp_path, []) == []
+
+
+async def test_agent_rules_follow_config_dir_and_resume(
+    desk: Desk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    cfg = tmp_path / "claude-cfg"
+    cfg.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    read_only = await desk.session("claude", sandbox_policy="read_only")
+    await desk.says(read_only, "hello")
+    args = desk.notes("args")[-1]
+    disallowed = args[args.index("--disallowedTools") + 1].split(",")
+    assert disallowed[:4] == ["Edit", "Write", "MultiEdit", "NotebookEdit"] and "Read(//**/.env)" in disallowed[4:]
+    (cfg / "settings.json").write_text(json.dumps({"permissions": {"allow": ["Read(.env)"]}}))
+    await desk.says(await desk.session("claude"), "hello")
+    assert "--disallowedTools" not in desk.notes("args")[-1]
+
+    codex = await desk.session("codex")
+    await desk.says(codex, "hello")
+    await desk.says(codex, "again")
+    lines = [json.loads(line) for line in desk.notes_file.read_text().splitlines()]
+    resumed = [line["params"] for line in lines if line.get("method") == "thread/resume"]
+    assert [one["developerInstructions"] for one in resumed] == [rules.FOR_AGENTS]
+
+    desk.seen.events.clear()
+    agy = await desk.session("antigravity")
+    await desk.runner.handle_user_message(agy.id, "long")
+    await desk.until(desk.words("Working on it"), "the first words")
+    await desk.runner.handle_steer(agy.id, "other", mode="interrupt")
+    assert await desk.done(agy) == "completed"
+    lines = [json.loads(line) for line in desk.notes_file.read_text().splitlines()]
+    prompts = [line["params"]["prompt"][0]["text"] for line in lines if line.get("method") == "session/prompt"]
+    assert len(prompts) == 2 and rules.FOR_AGENTS in prompts[0] and prompts[1] == "other"
+
+
+async def test_claude_rules_in_subfolder_home_and_on_scan_error(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A session inside a repository subfolder still blocks custom env files at the root and in siblings.
+    await (await asyncio.create_subprocess_exec("git", "init", "-q", cwd=desk.folder)).wait()
+    (desk.folder / "prod.env").write_text("A=1\n")
+    (desk.folder / "apps" / "api").mkdir(parents=True)
+    (desk.folder / "apps" / "api" / "api.env").write_text("B=2\n")
+    web = desk.folder / "apps" / "web"
+    web.mkdir(parents=True)
+    sub = await desk.runner.db.create_session(
+        title="Sub", workspace_path=str(web), agent_id="claude", agent_mode="agent", model_id="default"
+    )
+    desk.runner.broadcaster.connect(sub.id, desk.seen)  # type: ignore[arg-type]
+    assert await desk.says(sub, "hello") == "completed"
+    args = desk.notes("args")[-1]
+    disallowed = set(args[args.index("--disallowedTools") + 1].split(","))
+    assert {"Read(//**/prod.env)", "Read(//**/api.env)"} <= disallowed
+
+    # A failing or slow scan falls back to the usual names without aborting the turn.
+    async def broken(_: str) -> Any:
+        raise GitProblem("git timed out")
+
+    monkeypatch.setattr(where, "files_with_keys", broken)
+    assert await desk.says(await desk.session("claude"), "hello") == "completed"
+    args = desk.notes("args")[-1]
+    assert "Read(//**/.env)" in args[args.index("--disallowedTools") + 1].split(",")
+
+
+async def test_claude_skips_walking_home_folder(
+    desk: Desk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "fake-home"
+    home.mkdir()
+    (home / "custom.env").write_text("A=1\n")
+    monkeypatch.setenv("HOME", str(home))
+    session = await desk.runner.db.create_session(
+        title="Home", workspace_path=str(home), agent_id="claude", agent_mode="agent", model_id="default"
+    )
+    desk.runner.broadcaster.connect(session.id, desk.seen)  # type: ignore[arg-type]
+    assert await desk.says(session, "hello") == "completed"
+    args = desk.notes("args")[-1]
+    disallowed = args[args.index("--disallowedTools") + 1].split(",")
+    assert "Read(//**/.env)" in disallowed and "Read(//**/custom.env)" not in disallowed
+
+
+async def test_antigravity_keeps_rules_when_interrupted_before_first_prompt(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = AgentTurn.status
+    interrupted = False
+
+    async def steer_before_prompt(self: AgentTurn, state: str, words: str) -> None:
+        nonlocal interrupted
+        if not interrupted and words == "Thinking":
+            interrupted = True
+            asyncio.create_task(desk.runner.handle_steer(self.session.id, "other", mode="interrupt"))
+            await asyncio.sleep(5)
+        await original(self, state, words)
+
+    monkeypatch.setattr(AgentTurn, "status", steer_before_prompt)
+    agy = await desk.session("antigravity")
+    assert await desk.says(agy, "hello") == "completed"
+    lines = [json.loads(line) for line in desk.notes_file.read_text().splitlines()]
+    prompts = [line["params"]["prompt"][0]["text"] for line in lines if line.get("method") == "session/prompt"]
+    assert len(prompts) == 1 and rules.FOR_AGENTS in prompts[0] and prompts[0].endswith("\nother")
+
+    stopped = False
+    stopper: asyncio.Task[None] | None = None
+
+    async def stop_before_prompt(self: AgentTurn, state: str, words: str) -> None:
+        nonlocal stopped, stopper
+        if not stopped and words == "Thinking":
+            stopped = True
+            stopper = asyncio.create_task(desk.runner.stop(self.session.id))
+            await asyncio.sleep(5)
+        await original(self, state, words)
+
+    monkeypatch.setattr(AgentTurn, "status", stop_before_prompt)
+    desk.notes_file.unlink()
+    agy2 = await desk.session("antigravity")
+    await desk.runner.handle_user_message(agy2.id, "hello")
+    await desk.until(lambda: stopper is not None, "the stop")
+    assert stopper is not None
+    await stopper
+    assert await desk.done(agy2) == "stopped"
+    assert await desk.runner.db.get_agent_ref(agy2.id, "antigravity") == (None, None)
+    assert await desk.says(agy2, "again") == "completed"
+    lines = [json.loads(line) for line in desk.notes_file.read_text().splitlines()]
+    prompts = [line["params"]["prompt"][0]["text"] for line in lines if line.get("method") == "session/prompt"]
+    assert len(prompts) == 1 and rules.FOR_AGENTS in prompts[0] and prompts[0].endswith("\nagain")

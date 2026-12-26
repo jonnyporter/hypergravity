@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from .. import __version__
+from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
@@ -53,8 +54,10 @@ class AcpAgent:
         self._env = env
         self._turn = turn
         self.ref = ref
+        self._session_id = ref
         self._peer: RpcPeer | None = None
         self._is_open = False
+        self._needs_rules = not ref
         self._modes: set[str] = set()
         self._set: dict[str, str] = {}
         self._steps: dict[str, dict[str, Any]] = {}
@@ -96,11 +99,11 @@ class AcpAgent:
             await self.open()
         if not self._is_open:
             place = {"cwd": self._turn.folder, "mcpServers": []}
-            if self.ref:
-                opened = await self._ask("session/resume", {**place, "sessionId": self.ref})
+            if self._session_id:
+                opened = await self._ask("session/resume", {**place, "sessionId": self._session_id})
             else:
                 opened = await self._ask("session/new", place)
-                self.ref = str(opened["sessionId"])
+                self._session_id = str(opened["sessionId"])
             modes = (opened or {}).get("modes") or {}
             self._modes = {str(m.get("id")) for m in modes.get("availableModes") or []}
             self._options = {
@@ -109,20 +112,27 @@ class AcpAgent:
             self._is_open = True
         await self._settle_choices(session)
 
+        self._speaks = False
+        await self._turn.status("thinking", "Thinking")
+        if self._needs_rules:
+            text = f"{FOR_AGENTS}\n\n{text}" if text else FOR_AGENTS
         content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
         for url in images:
             if match := re.match(r"data:([\w/+.-]+);base64,(.*)", url, re.S):
                 content.append({"type": "image", "mimeType": match[1], "data": match[2]})
-        self._speaks = False
-        await self._turn.status("thinking", "Thinking")
+        # Only mark sent once `session/prompt` is dispatched with no `await` in between.
+        self._needs_rules = False
+        self.ref = self._session_id
         work = asyncio.create_task(
-            self._ask("session/prompt", {"sessionId": self.ref, "prompt": content}, limit=None)
+            self._ask(
+                "session/prompt", {"sessionId": self._session_id, "prompt": content}, limit=None
+            )
         )
         try:
             answer = await asyncio.shield(work)
         except asyncio.CancelledError:
             assert self._peer is not None
-            await self._peer.tell("session/cancel", {"sessionId": self.ref})
+            await self._peer.tell("session/cancel", {"sessionId": self._session_id})
             # It says that it has stopped, and its last steps, before the next message goes out.
             done, _ = await asyncio.shield(asyncio.wait({work}, timeout=3))
             work.cancel()
@@ -141,7 +151,7 @@ class AcpAgent:
     async def _settle_choices(self, session: SessionSummary) -> None:
         mode = self._mode(session)
         if mode in self._modes and self._set.get("mode") != mode:
-            await self._ask("session/set_mode", {"sessionId": self.ref, "modeId": mode})
+            await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
             self._set["mode"] = mode
         wanted = {"model": session.model_id, "thought_level": session.reasoning_effort}
         for id, value in wanted.items():
@@ -150,7 +160,8 @@ class AcpAgent:
             if value not in option_values(self._options.get(id) or {}):
                 continue
             await self._ask(
-                "session/set_config_option", {"sessionId": self.ref, "configId": id, "value": value}
+                "session/set_config_option",
+                {"sessionId": self._session_id, "configId": id, "value": value},
             )
             self._set[id] = value
 
