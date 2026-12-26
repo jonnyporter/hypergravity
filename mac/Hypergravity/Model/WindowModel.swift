@@ -117,6 +117,9 @@ final class WindowModel {
     /// File and line to jump to in Changes (for example from a pending line comment summary).
     var changesTarget: ChangesTarget?
     private var changesTargetNonce: UInt64 = 0
+    /// Message to reveal and scroll to once the transcript loads (for example from a search hit).
+    private(set) var targetMessageID: String?
+    private(set) var targetMessageNonce: UInt64 = 0
 
     var showsSidebar = true
     var isSearching = false
@@ -185,6 +188,7 @@ final class WindowModel {
             file = nil
             target = nil
             changesTarget = nil
+            targetMessageID = nil
             finding = nil
             gitForm = .commit
             // These are about something that the other session may not have.
@@ -195,6 +199,36 @@ final class WindowModel {
         focus()
     }
 
+    func show(_ id: String, messageID: String?) {
+        isSearching = false
+        if isSingle {
+            if sessionID == id { setTargetMessage(messageID) }
+            return
+        }
+        show(id)
+        setTargetMessage(messageID)
+    }
+
+    func setTargetMessage(_ messageID: String?) {
+        let trimmed = messageID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let trimmed, !trimmed.isEmpty else {
+            targetMessageID = nil
+            return
+        }
+        targetMessageNonce &+= 1
+        targetMessageID = trimmed
+    }
+
+    func clearTargetMessage() {
+        targetMessageID = nil
+    }
+
+    func clearTargetMessage(ifMatching messageID: String, nonce: UInt64? = nil) {
+        guard targetMessageID == messageID else { return }
+        if let nonce, targetMessageNonce != nonce { return }
+        targetMessageID = nil
+    }
+
     func showProject(_ path: String) {
         isSearching = false
         guard !isSingle else { return }
@@ -203,6 +237,7 @@ final class WindowModel {
             projectSide = nil
         }
         openApproval = nil
+        targetMessageID = nil
         place = .project(normalized)
     }
 
@@ -213,6 +248,7 @@ final class WindowModel {
         if new.text.isEmpty, new.pictures.isEmpty { new.mode = mode }
         openApproval = nil
         projectSide = nil
+        targetMessageID = nil
         place = .start
         focus()
     }
@@ -221,6 +257,8 @@ final class WindowModel {
         isSearching = false
         guard !isSingle else { return }
         projectSide = nil
+        openApproval = nil
+        targetMessageID = nil
         macPage = page
         place = .mac
     }

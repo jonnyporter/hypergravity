@@ -14,8 +14,11 @@ struct ConversationView: View {
 
     @State private var end = PageEnd()
     @State private var earlier = TranscriptWindow()
+    @State private var completedRefreshTargetKey: String?
+    @State private var expandedActivityIDs: Set<String> = []
 
     static let column: CGFloat = 720
+    static let defaultVisibleStepCount = 7
 
     private var isWorking: Bool { socket.agentState.isActive }
 
@@ -163,62 +166,299 @@ struct ConversationView: View {
         )
     }
 
+    private struct JumpKey: Equatable {
+        let messageID: String?
+        let nonce: UInt64
+        let itemCount: Int
+        let hasHistory: Bool
+        let isLoadingHistory: Bool
+        let isAttached: Bool
+    }
+
+    enum MissingTargetAction: Equatable {
+        case wait
+        case refresh
+        case clear
+    }
+
+    static func missingTargetAction(
+        connectionState: SocketConnectionState,
+        needsManualRetry: Bool,
+        isLoadingHistory: Bool,
+        hasHistory: Bool,
+        hasAttemptedRefresh: Bool,
+        hasConnectionError: Bool
+    ) -> MissingTargetAction {
+        guard connectionState != .disconnected else { return .wait }
+        if needsManualRetry { return .wait }
+        if hasAttemptedRefresh {
+            return hasHistory && !hasConnectionError ? .clear : .wait
+        }
+        if isLoadingHistory { return .wait }
+        return .refresh
+    }
+
+    static func shouldPauseFollowing(forTargetIndex index: Int, itemCount: Int) -> Bool {
+        guard itemCount > 0 else { return false }
+        return index < itemCount - 1
+    }
+
+    static func shouldJumpToEndOnMessagesChange(
+        targetMessageID: String?,
+        isFollowing: Bool,
+        oldCount: Int,
+        newCount: Int,
+        lastRole: MessageRole?
+    ) -> Bool {
+        targetMessageID == nil && newCount > oldCount && (oldCount > 0 || isFollowing) && lastRole == .user
+    }
+
+    static func shouldJumpToEndOnQueuedSteersChange(
+        targetMessageID: String?,
+        isFollowing: Bool,
+        oldCount: Int,
+        newCount: Int
+    ) -> Bool {
+        targetMessageID == nil && newCount > oldCount && (oldCount > 0 || isFollowing)
+    }
+
+    static func visibleStepCount(for activity: TranscriptActivity, expandedActivityIDs: Set<String>) -> Int {
+        expandedActivityIDs.contains(activity.id)
+            ? max(defaultVisibleStepCount, activity.steps.count)
+            : defaultVisibleStepCount
+    }
+
+    private static func activityIndex(for messageID: String, in items: [TranscriptItem]) -> Int? {
+        let stepPrefix = "STEP_\(messageID)_"
+        let thoughtID = "THOUGHT_\(messageID)"
+        let activityID = "ACTIVITY_\(messageID)"
+        let toolsActivityID = "ACTIVITY_\(messageID)_TOOLS"
+        return items.firstIndex { item in
+            guard case let .activity(activity) = item else { return false }
+            if activity.id == activityID || activity.id == toolsActivityID { return true }
+            return activity.steps.contains { step in
+                step.id.hasPrefix(stepPrefix) || step.thoughts.contains { $0.id == thoughtID }
+            }
+        }
+    }
+
+    static func transcriptItemIndex(
+        for messageID: String,
+        in items: [TranscriptItem],
+        messages: [ChatMessage] = []
+    ) -> Int? {
+        if let exact = items.firstIndex(where: { $0.id == messageID }) {
+            return exact
+        }
+        if let directActivity = activityIndex(for: messageID, in: items) {
+            return directActivity
+        }
+        // Short assistant remarks whose tool calls are all pending carry no ID in TranscriptItem;
+        // walk back through the same assistant run to locate the enclosing activity.
+        let visible = messages.filter { $0.role != .tool }
+        guard let msgIndex = visible.firstIndex(where: { $0.id == messageID }) else { return nil }
+        let message = visible[msgIndex]
+        guard message.role == .assistant,
+              !message.toolCalls.isEmpty,
+              msgIndex + 1 < visible.count,
+              visible[msgIndex + 1].role == .assistant,
+              !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        var back = msgIndex - 1
+        while back >= 0 && visible[back].role == .assistant {
+            let prev = visible[back]
+            if let found = activityIndex(for: prev.id, in: items) {
+                return found
+            }
+            if prev.toolCalls.isEmpty && !prev.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                break
+            }
+            back -= 1
+        }
+        return nil
+    }
+
     private func transcript(_ now: Standing) -> some View {
         let items = items
         let hidden = earlier.hidden(of: items.count)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                if hidden > 0 {
-                    EarlierMessages(count: hidden) {
-                        end.keepPlace()
-                        earlier.showEarlier(of: items.count)
+        let jumpKey = JumpKey(
+            messageID: window.targetMessageID,
+            nonce: window.targetMessageNonce,
+            itemCount: items.count,
+            hasHistory: socket.hasHistory,
+            isLoadingHistory: socket.isLoadingHistory,
+            isAttached: socket.connectionState != .disconnected
+        )
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if hidden > 0 {
+                        EarlierMessages(count: hidden) {
+                            end.keepPlace()
+                            earlier.showEarlier(of: items.count)
+                        }
+                    }
+                    ForEach(items.dropFirst(hidden)) { item in
+                        let visibleSteps: Int = {
+                            if case let .activity(activity) = item {
+                                return Self.visibleStepCount(for: activity, expandedActivityIDs: expandedActivityIDs)
+                            }
+                            return Self.defaultVisibleStepCount
+                        }()
+                        TranscriptItemView(
+                            sessionID: session.id,
+                            item: item,
+                            seconds: conversation.seconds,
+                            visibleStepCount: visibleSteps
+                        )
+                        .id(item.id)
+                    }
+                    // The buttons for both stand in the row above the message box.
+                    if let approval = now.approval, window.openApproval != approval.id {
+                        ApprovalBox(approval: approval, folder: session.workspacePath, isInSight: inSight(approval.id)) { window.look(at: approval) }
+                    }
+                    if let question = now.question {
+                        QuestionForm(question: question, draft: conversation.answer, focusRequest: window.answerRequest)
+                            .disabled(now.sending != nil)
+                            .padding(.top, 8)
+                    }
+                    ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
+                        QueuedMessage(
+                            text: steer.content,
+                            pictureCount: steer.imageDataURLs.count,
+                            place: index == 0 ? "Next in queue" : "Number \(index + 1) in queue",
+                            isBusy: socket.cancellingSteerIDs.contains(steer.id),
+                            onSendNow: { Task { await conversation.sendNow(steer) } },
+                            onRemove: { Task { await socket.cancelSteer(steerID: steer.id) } }
+                        )
                     }
                 }
-                ForEach(items.dropFirst(hidden)) { item in
-                    TranscriptItemView(sessionID: session.id, item: item, seconds: conversation.seconds)
+                .frame(maxWidth: Self.column)
+                .padding(.horizontal, 24)
+                .padding(.top, 24)
+                .padding(.bottom, 35)
+                .frame(maxWidth: .infinity)
+                .standsAt(end)
+            }
+            .keeps(end)
+            .onChange(of: items.count, initial: true) { _, count in earlier.changed(count: count, isAtEnd: end.isAtEnd) }
+            .onChange(of: socket.messages.count) { old, new in
+                if Self.shouldJumpToEndOnMessagesChange(
+                    targetMessageID: window.targetMessageID,
+                    isFollowing: end.isFollowing,
+                    oldCount: old,
+                    newCount: new,
+                    lastRole: socket.messages.last?.role
+                ) {
+                    end.go(animated: false)
                 }
-                // The buttons for both stand in the row above the message box.
-                if let approval = now.approval, window.openApproval != approval.id {
-                    ApprovalBox(approval: approval, folder: session.workspacePath, isInSight: inSight(approval.id)) { window.look(at: approval) }
+            }
+            .onChange(of: socket.queuedSteers.count) { old, new in
+                if Self.shouldJumpToEndOnQueuedSteersChange(
+                    targetMessageID: window.targetMessageID,
+                    isFollowing: end.isFollowing,
+                    oldCount: old,
+                    newCount: new
+                ) {
+                    end.go(animated: false)
                 }
-                if let question = now.question {
-                    QuestionForm(question: question, draft: conversation.answer, focusRequest: window.answerRequest)
-                        .disabled(now.sending != nil)
-                        .padding(.top, 8)
+            }
+            .task(id: jumpKey) {
+                await jumpToTargetMessage(in: items, proxy: proxy)
+            }
+            .overlay(alignment: .bottom) {
+                if !end.isAtEnd, !items.isEmpty {
+                    Button("Go to end") { end.go(animated: !reduceMotion) }
+                        .buttonStyle(.macPill(isFilled: false, height: 28))
+                        .background { Capsule(style: .circular).fill(HG.background) }
+                        .padding(.bottom, 10)
                 }
-                ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
-                    QueuedMessage(
-                        text: steer.content,
-                        pictureCount: steer.imageDataURLs.count,
-                        place: index == 0 ? "Next in queue" : "Number \(index + 1) in queue",
-                        isBusy: socket.cancellingSteerIDs.contains(steer.id),
-                        onSendNow: { Task { await conversation.sendNow(steer) } },
-                        onRemove: { Task { await socket.cancelSteer(steerID: steer.id) } }
+            }
+            .overlay {
+                if isBlank { BlankSession(session: session) } else if items.isEmpty, !socket.hasHistory { OpeningSession() }
+            }
+        }
+    }
+
+    private func jumpToTargetMessage(in items: [TranscriptItem], proxy: ScrollViewProxy) async {
+        guard let targetID = window.targetMessageID else {
+            completedRefreshTargetKey = nil
+            return
+        }
+        let nonce = window.targetMessageNonce
+        let refreshKey = "\(nonce):\(targetID)"
+        guard let index = Self.transcriptItemIndex(for: targetID, in: items, messages: socket.messages) else {
+            let action = Self.missingTargetAction(
+                connectionState: socket.connectionState,
+                needsManualRetry: socket.needsManualRetry,
+                isLoadingHistory: socket.isLoadingHistory,
+                hasHistory: socket.hasHistory,
+                hasAttemptedRefresh: completedRefreshTargetKey == refreshKey,
+                hasConnectionError: socket.connectionError != nil
+            )
+            switch action {
+            case .wait:
+                return
+            case .clear:
+                window.clearTargetMessage(ifMatching: targetID, nonce: nonce)
+                completedRefreshTargetKey = nil
+                return
+            case .refresh:
+                await socket.refreshHistoryNow()
+                guard !Task.isCancelled,
+                      window.targetMessageID == targetID,
+                      window.targetMessageNonce == nonce else {
+                    return
+                }
+                completedRefreshTargetKey = refreshKey
+                let refreshedItems = self.items
+                if let refreshedIndex = Self.transcriptItemIndex(for: targetID, in: refreshedItems, messages: socket.messages) {
+                    await revealAndScroll(
+                        targetID: targetID,
+                        nonce: nonce,
+                        index: refreshedIndex,
+                        in: refreshedItems,
+                        proxy: proxy
                     )
+                } else if socket.hasHistory && socket.connectionError == nil {
+                    window.clearTargetMessage(ifMatching: targetID, nonce: nonce)
+                    completedRefreshTargetKey = nil
                 }
-            }
-            .frame(maxWidth: Self.column)
-            .padding(.horizontal, 24)
-            .padding(.top, 24)
-            .padding(.bottom, 35)
-            .frame(maxWidth: .infinity)
-            .standsAt(end)
-        }
-        .keeps(end)
-        .onChange(of: items.count, initial: true) { _, count in earlier.changed(count: count, isAtEnd: end.isAtEnd) }
-        .onChange(of: socket.messages.count) { _, _ in if socket.messages.last?.role == .user { end.go(animated: false) } }
-        .onChange(of: socket.queuedSteers.count) { old, new in if new > old { end.go(animated: false) } }
-        .overlay(alignment: .bottom) {
-            if !end.isAtEnd, !items.isEmpty {
-                Button("Go to end") { end.go(animated: !reduceMotion) }
-                    .buttonStyle(.macPill(isFilled: false, height: 28))
-                    .background { Capsule(style: .circular).fill(HG.background) }
-                    .padding(.bottom, 10)
+                return
             }
         }
-        .overlay {
-            if isBlank { BlankSession(session: session) } else if items.isEmpty, !socket.hasHistory { OpeningSession() }
+        await revealAndScroll(targetID: targetID, nonce: nonce, index: index, in: items, proxy: proxy)
+    }
+
+    private func revealAndScroll(
+        targetID: String,
+        nonce: UInt64,
+        index: Int,
+        in items: [TranscriptItem],
+        proxy: ScrollViewProxy
+    ) async {
+        let item = items[index]
+        let targetItemID = item.id
+        let pauses = Self.shouldPauseFollowing(forTargetIndex: index, itemCount: items.count)
+        if pauses {
+            end.pauseFollowing()
         }
+        if case let .activity(activity) = item, activity.steps.count > Self.defaultVisibleStepCount {
+            expandedActivityIDs.insert(activity.id)
+        }
+        earlier.reveal(index: index, of: items.count)
+        // Let SwiftUI lay out newly revealed earlier items or expanded steps before jumping.
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(40))
+        guard !Task.isCancelled,
+              window.targetMessageID == targetID,
+              window.targetMessageNonce == nonce else {
+            return
+        }
+        proxy.scrollTo(targetItemID, anchor: pauses ? .center : .bottom)
+        window.clearTargetMessage(ifMatching: targetID, nonce: nonce)
+        completedRefreshTargetKey = nil
     }
 
     /// Nothing was said in it yet. Before the Mac has answered, only its count of messages tells.
@@ -773,6 +1013,7 @@ private struct TranscriptItemView: View {
     let sessionID: String
     let item: TranscriptItem
     let seconds: [String: Double]
+    var visibleStepCount: Int = ConversationView.defaultVisibleStepCount
 
     var body: some View {
         switch item {
@@ -791,7 +1032,7 @@ private struct TranscriptItemView: View {
                 Button("Restore files to before this…") { window.ask = .restore(sessionID, before: message.id) }
             }
         case let .activity(activity):
-            StepList(steps: activity.steps, seconds: seconds)
+            StepList(steps: activity.steps, seconds: seconds, visibleCount: visibleStepCount)
         }
     }
 }
