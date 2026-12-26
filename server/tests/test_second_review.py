@@ -1477,6 +1477,18 @@ def test_changes_for_withholds_stale_guard_findings_after_ephemeral_refresh(
         assert changes["guard_findings"] == []
         assert changes["review"]["is_stale"] is True
 
+        # Neither a failed disk check nor old engine facts establish that the review still applies.
+        async def unavailable(workspace_path: str) -> None:
+            return None
+
+        monkeypatch.setattr(work_review, "_ephemeral_tree", unavailable)
+        record.review = ChangeReview(state="done", agent_id="claude", tree=old_tree, summary="Old.")
+        app.state.work.live(sid).is_stale = True
+        unknown = client.get(f"/api/sessions/{sid}/changes").json()
+        assert unknown["tree"] is None
+        assert unknown["guard_findings"] == []
+        assert unknown["review"]["is_stale"] is True
+
 
 def test_review_redacts_hardcoded_secrets_without_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

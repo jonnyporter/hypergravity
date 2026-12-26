@@ -20,7 +20,7 @@ from office import Asks, Office, client, desk, git, make_repo, needs_engine, off
 
 from hypergravity_server import git_work, words, work_review
 from hypergravity_server.db import Database, utc_now
-from hypergravity_server.engine import Engine
+from hypergravity_server.engine import Engine, EngineProblem
 from hypergravity_server.files.hiding import looks_secret
 from hypergravity_server.files.net import Nets
 from hypergravity_server.models import Asked, LastRun, SessionSummary, WorkLanding
@@ -418,6 +418,40 @@ def test_parts_undo_saves_snapshot_and_restores(client: TestClient, tmp_path: Pa
     assert restored.status_code == 200
     assert "first edit" in (copy / "a.txt").read_text()
     assert "second edit" in (copy / "a.txt").read_text()
+
+
+@needs_engine
+def test_lost_reply_after_discard_keeps_the_only_copy_of_an_edit(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repo(tmp_path / "repo")
+    made = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
+    sid, copy = made["id"], Path(made["workspace_path"])
+    base = f"/api/sessions/{sid}"
+    put(copy, 2, "unsaved edit")
+    entry = next(f for f in client.get(f"{base}/changes").json()["files"] if f["path"] == "a.txt")
+    engine = client.app.state.work._engine  # type: ignore[attr-defined]
+    ask = engine.ask
+
+    async def lose_reply(what: str, **given: Any) -> dict[str, Any]:
+        result = await ask(what, **given)
+        if what == "undo_part":
+            raise EngineProblem("The engine stopped.")
+        return result
+
+    monkeypatch.setattr(engine, "ask", lose_reply)
+    response = client.post(
+        f"{base}/parts/undo",
+        json={"path": "a.txt", "part_id": entry["parts"][0]["id"], "expected_hash": entry["content_hash"]},
+    )
+    assert response.status_code == 409
+    assert "unsaved edit" not in (copy / "a.txt").read_text()
+    saved = git(repo, "for-each-ref", "--format=%(refname)", f"refs/hypergravity/{sid}/part-*")
+    assert saved and "unsaved edit" in git(repo, "show", f"{saved}:a.txt")
+    undo_ref = saved.rsplit("/", 1)[-1]
+    assert undo_ref in response.json()["detail"]
+    assert client.post(f"{base}/restore", json={"message_id": undo_ref}).status_code == 200
+    assert "unsaved edit" in (copy / "a.txt").read_text()
 
 
 @needs_engine

@@ -310,15 +310,13 @@ async def changes_for(
     comments = [item.model_dump() for item in await db.list_line_comments(session.id, pending_only=True)]
     review_payload: dict[str, Any] | None = None
     if record is not None and record.review is not None:
-        # Verify against disk when the engine has no fresh look or disagrees, so stale facts never hide edits.
-        if changes["is_git_repo"] and record.review.tree and (
-            tree is None
-            or keeper.live(session.id).is_stale
-            or record.review.tree != tree
-        ):
-            ephemeral = await _ephemeral_tree(session.workspace_path)
-            if ephemeral is not None:
-                tree = ephemeral
+        # With no engine, Git can supply the tree. A failed refresh leaves it unknown.
+        if changes["is_git_repo"] and record.review.tree:
+            if tree is None:
+                if not keeper._engine.is_there:
+                    tree = await _ephemeral_tree(session.workspace_path)
+            elif keeper.live(session.id).is_stale or record.review.tree != tree:
+                tree = await _ephemeral_tree(session.workspace_path)
         stale = bool(record.review.is_stale or tree is None or record.review.tree != tree)
         review_payload = record.review.model_copy(update={"is_stale": stale}).model_dump()
 
@@ -448,8 +446,8 @@ async def undo_part(
             expected_hash=expected_hash,
         )
     except EngineProblem as exc:
-        await git_run.ask(session.workspace_path, "update-ref", "-d", f"refs/hypergravity/{session.id}/{undo_ref}")
-        raise ReviewConflict(str(exc)) from exc
+        # The engine may have applied the change before its reply was lost.
+        raise ReviewConflict(f"{exc} The undo copy is {undo_ref}.") from exc  # words: draft
 
     record = keeper.record_of(session.id)
     if record is not None:
