@@ -12,41 +12,45 @@ struct ModeChoice: View {
 
     var body: some View {
         ChoiceButton(choice: .mode, title: mode.label, label: Copy.Screen.labelAgentMode2, width: 380) { close in
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 10) {
-                    MacLabel(Copy.Screen.labelAgentMode2)
-                    ReachPicker(mode: mode, asksForFiles: !approvesFiles) { chosen in
-                        // Auto asks first, and the question needs the room.
-                        if chosen == .auto { close() }
-                        onChoose(chosen)
-                    }
-                    Toggle(isOn: Binding(get: { !approvesFiles }, set: { approvesFiles = !$0 })) {
-                        MacRowText(title: Copy.Freely.asksForFiles, note: mode == .agent ? nil : Copy.Freely.asksForFilesRests)
-                    }
-                    .toggleStyle(MacSwitchStyle())
-                    .disabled(mode != .agent)
-                    .frame(minHeight: 38)
+            options(close: close)
+        }
+    }
+
+    func options(close: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 10) {
+                MacLabel(Copy.Screen.labelAgentMode2)
+                ReachPicker(mode: mode, asksForFiles: !approvesFiles) { chosen in
+                    // Auto asks first, and the question needs the room.
+                    if chosen == .auto { close() }
+                    onChoose(chosen)
                 }
-                if let computer {
-                    ComputerSwitchRows(socket: computer) {
-                        close()
-                        Desk.shared.openSettings(.computer)
-                    } onTurnOn: {
-                        close()
-                        Task {
-                            // The sheet belongs to the window, not to the popover that is closing.
-                            try? await Task.sleep(for: .milliseconds(300))
-                            await computer.setComputer(isOn: true)
-                        }
+                Toggle(isOn: Binding(get: { !approvesFiles }, set: { approvesFiles = !$0 })) {
+                    MacRowText(title: Copy.Freely.asksForFiles, note: mode == .agent ? nil : Copy.Freely.asksForFilesRests)
+                }
+                .toggleStyle(MacSwitchStyle())
+                .disabled(mode != .agent)
+                .frame(minHeight: 38)
+            }
+            if let computer {
+                ComputerSwitchRows(socket: computer) {
+                    close()
+                    Desk.shared.openSettings(.computer)
+                } onTurnOn: {
+                    close()
+                    Task {
+                        // The sheet belongs to the window, not to the popover that is closing.
+                        try? await Task.sleep(for: .milliseconds(300))
+                        await computer.setComputer(isOn: true)
                     }
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    MacLabel(Copy.Screen.labelWhereCommandsCanWrite)
-                    VStack(spacing: 0) {
-                        ForEach(SandboxPolicy.allCases) { policy in
-                            MacChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, hasRule: policy != .workspace) {
-                                sandbox = policy
-                            }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                MacLabel(Copy.Screen.labelWhereCommandsCanWrite)
+                VStack(spacing: 0) {
+                    ForEach(SandboxPolicy.allCases) { policy in
+                        MacChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, hasRule: policy != .workspace) {
+                            sandbox = policy
                         }
                     }
                 }

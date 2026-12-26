@@ -47,6 +47,14 @@ final class SessionSocket: ObservableObject {
     @Published var pendingApprovals: [ApprovalRequest] = []
     /// What the agent does in other apps of the Mac, and what it was allowed.
     @Published private(set) var computer = ComputerModel()
+    #if HG_TESTING
+    var examplePicture: Data?
+
+    func setComputerForTesting(_ about: ComputerAbout, _ state: ComputerState) {
+        computer.about = about
+        computer.take(state)
+    }
+    #endif
     /// Pictures of windows, in memory only.
     let computerPictures = ComputerPictures()
     @Published var pendingQuestions: [UserQuestion] = []

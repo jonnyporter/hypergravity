@@ -711,6 +711,10 @@ extension ListModelTests {
         XCTAssertEqual(app.appName(for: "a", beside: "Waiting"), "Hands Test")
         XCTAssertNil(app.appName(for: "a", beside: activity.now))
         XCTAssertNil(app.appName(for: "b", beside: "Waiting"))
+        let working = session("a", workState: "working", isActive: true)
+        let socket = try XCTUnwrap(app.conversation("a")?.socket)
+        let open = WindowModel(session: working.id)
+        XCTAssertFalse(Standing(working, socket, open, app).row?.actions.contains(.stop) == true)
 
         func size(_ content: some View, width: CGFloat) -> CGSize {
             NSHostingView(rootView: ComputerWindow(content: content).frame(width: width).environment(app)).fittingSize
@@ -728,6 +732,19 @@ extension ListModelTests {
             XCTAssertEqual(measured.width, width)
         }
         app.activeApps = []
+        XCTAssertTrue(Standing(working, socket, open, app).row?.actions.contains(.stop) == true)
         XCTAssertEqual(size(SettingsView(), width: 780).height, 560)
+    }
+}
+
+extension ListModelTests {
+    func testComputerSheet() throws {
+        let data = try Driver.computerSheet()
+        let image = try XCTUnwrap(NSBitmapImageRep(data: data))
+        XCTAssertGreaterThan(image.pixelsWide, 1800)
+        XCTAssertGreaterThan(image.pixelsHigh, 1400)
+        if let path = ProcessInfo.processInfo.environment["HG_COMPUTER_SHEET"] {
+            try data.write(to: URL(fileURLWithPath: path))
+        }
     }
 }

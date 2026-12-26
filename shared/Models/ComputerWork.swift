@@ -389,12 +389,19 @@ struct ComputerQuestion: Equatable, Sendable {
         picture = raw.picture
         frame = raw.frame.flatMap(Self.place)
         var filled = false
-        self.choices = choices.compactMap { choice in
+        var seen = Set<String>()
+        var known = choices.compactMap { choice -> Choice? in
+            guard !choice.words.isEmpty, seen.insert(choice.decision).inserted else { return nil }
             guard let decision = ApprovalDecision(rawValue: choice.decision) else { return nil }
             let isFilled = !filled && decision != .reject
             if isFilled { filled = true }
             return Choice(decision: decision, words: choice.words, isFilled: isFilled)
         }
+        // Never invent a yes for a newer helper's question.
+        if !known.contains(where: { $0.decision == .reject }) {
+            known.append(Choice(decision: .reject, words: Copy.Models.no, isFilled: false))
+        }
+        self.choices = known
     }
 
     private static func place(_ parts: [Double]) -> CGRect? {

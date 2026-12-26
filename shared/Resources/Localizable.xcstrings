@@ -51010,6 +51010,28 @@
           }
         }
       }
+    },
+    "Computer.before": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent can list apps. In apps you allow, it can read and use windows. With Screen Recording, it can also see pictures."
+          }
+        }
+      }
+    },
+    "Computer.stopAll": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop all"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

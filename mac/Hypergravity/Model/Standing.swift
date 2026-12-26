@@ -36,6 +36,10 @@ struct Standing {
         ))
         // The card of work in another app has its own buttons, so no second row asks the same.
         if approval.flatMap(ComputerQuestion.init) != nil { row = nil }
+        if app.activeApps.contains(where: { $0.session == session.id }) {
+            if row?.next?.action == .stop { row?.next = nil }
+            row?.also.removeAll { $0.action == .stop }
+        }
         if window.openApproval == nil, let place = window.side?.place { row?.leaveOut(place, of: work) }
         self.row = row
     }

@@ -14,15 +14,14 @@ struct ComputerSwitchRows: View {
         let value = ComputerSwitch(about: socket.computer.about, state: socket.computer.state)
         if value != .hidden {
             VStack(alignment: .leading, spacing: 6) {
-                MacLabel(Copy.Computer.switchName)
                 switch value {
                 case let .unavailable(why):
                     MacRowText(title: Copy.Computer.switchName, note: why, noteLines: nil)
                 case let .permissionMissing(isOn, permission):
-                    toggle(isOn, note: permission.text)
+                    toggle(isOn, note: (isOn ? "" : Copy.Computer.before + " ") + permission.text)
                     Button(Copy.Computer.openSettings, action: onSetUp).buttonStyle(.macQuiet())
                 default:
-                    toggle(value.isOn, note: value.isOn ? Copy.Computer.switchOn : Copy.Computer.switchOff)
+                    toggle(value.isOn, note: value.isOn ? Copy.Computer.switchOn : Copy.Computer.before)
                 }
             }
         }
@@ -47,7 +46,7 @@ struct ComputerCard: View {
     let onDecide: (ApprovalDecision) -> Void
 
     // A button that has just appeared is not pressed by a click meant for something else.
-    @State private var isReady = false
+    @State var isReady = false
 
     var body: some View {
         let standing = ComputerStanding(shown: approval, pending: socket.pendingApprovals)
@@ -92,17 +91,13 @@ struct ComputerCard: View {
 
     private var buttons: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { choices }
+            HStack(spacing: 10) { choices }.fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: 6) { choices }
         }
     }
 
     @ViewBuilder
     private var choices: some View {
-        // A question without any choice the app knows is still answered with yes or no.
-        if question.choices.isEmpty {
-            Button(Copy.Row.allow) { onDecide(.approve) }.buttonStyle(.macPill())
-        }
         ForEach(question.choices) { choice in
             Button(choice.words) { onDecide(choice.decision) }.buttonStyle(.macPill(isFilled: choice.isFilled))
         }
@@ -121,7 +116,7 @@ struct ComputerPicture: View {
 
     var body: some View {
         Group {
-            if let image {
+            if let image = shown {
                 Button { isLarge = true } label: { marked(image).frame(maxHeight: 260, alignment: .leading) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(frame == nil ? Copy.Computer.pictureOfWindow : Copy.Computer.pictureMarked)
@@ -139,6 +134,7 @@ struct ComputerPicture: View {
             if let image {
                 VStack(alignment: .trailing, spacing: 10) {
                     marked(image)
+                    ComputerStopBar()
                     Button(Copy.Computer.close) { isLarge = false }
                         .buttonStyle(.macQuiet())
                         .keyboardShortcut(.cancelAction)
@@ -148,6 +144,13 @@ struct ComputerPicture: View {
                 .macLook()
             }
         }
+    }
+
+    private var shown: NSImage? {
+        #if HG_TESTING
+        if let data = socket.examplePicture { return NSImage(data: data) }
+        #endif
+        return image
     }
 
     private func marked(_ image: NSImage) -> some View {
@@ -175,7 +178,10 @@ struct ComputerStepLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(steps) { step in
+            ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+                if let app = step.app, !app.name.isEmpty, index == 0 || steps[index - 1].app?.id != app.id {
+                    MacLabel(app.name)
+                }
                 if let picture = step.pictures.best {
                     Button { open = open == step.n ? nil : step.n } label: { line(step) }
                         .buttonStyle(.row)
@@ -190,7 +196,10 @@ struct ComputerStepLines: View {
     }
 
     private func line(_ step: ComputerStep) -> some View {
-        Text(verbatim: step.line).type(.macNote).foregroundStyle(HG.muted).frame(maxWidth: .infinity, alignment: .leading)
+        Text(verbatim: step.line.isEmpty ? step.action : step.line)
+            .type(.macNote)
+            .foregroundStyle(HG.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -216,7 +225,7 @@ struct ComputerStopBar: View {
                 Text(verbatim: names.joined(separator: ", ")).type(.macRow).foregroundStyle(HG.ink)
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
-                Button(Copy.Computer.stop, action: app.stopApps)
+                Button(names.count > 1 ? Copy.Computer.stopAll : Copy.Computer.stop, action: app.stopApps)
                     .buttonStyle(.macPill(isFilled: false))
                     .fixedSize()
                     .accessibilityIdentifier("computer.stop")
@@ -264,18 +273,25 @@ struct ComputerWorkListPage: View {
 
     var body: some View {
         if let list = socket.computer.workList {
-            let parts = list.parts(isWorking: socket.computer.state?.isWorking == true)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(verbatim: list.words).type(.macRow).foregroundStyle(HG.muted)
-                    group(Copy.Computer.now, parts.now.map { [$0] } ?? [])
-                    group(Copy.Computer.open, parts.open)
-                    group(Copy.Computer.done, parts.done)
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            ScrollView { ComputerWorkRows(list: list, isWorking: socket.computer.state?.isWorking == true) }
         }
+    }
+}
+
+struct ComputerWorkRows: View {
+    let list: ComputerWorkList
+    let isWorking: Bool
+
+    var body: some View {
+        let parts = list.parts(isWorking: isWorking)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(verbatim: list.words).type(.macRow).foregroundStyle(HG.muted)
+            group(Copy.Computer.now, parts.now.map { [$0] } ?? [])
+            group(Copy.Computer.open, parts.open)
+            group(Copy.Computer.done, parts.done)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -323,6 +339,29 @@ struct ComputerGrantRows: View {
     }
 }
 
+struct ComputerPermissions: View {
+    let permissions: [ComputerPermission]
+    let onAsk: (String) -> Void
+
+    var body: some View {
+        // One filled button: the first permission that is still missing.
+        let first = permissions.first { !$0.isGiven }?.name
+        ForEach(permissions) { permission in
+            HStack(spacing: 12) {
+                MacRowText(title: permission.title, note: permission.text, noteLines: nil)
+                Text(permission.isGiven ? Copy.Computer.given : Copy.Computer.notGiven).type(.macNote).foregroundStyle(HG.dim)
+                if !permission.isGiven {
+                    Button(Copy.Computer.allow) { onAsk(permission.name) }
+                        .buttonStyle(.macPill(isFilled: permission.name == first))
+                        .accessibilityLabel("\(Copy.Computer.allow) \(permission.title)")
+                }
+            }
+            .padding(.vertical, 6)
+            .frame(minHeight: 48)
+        }
+    }
+}
+
 /// Settings for macOS permissions and the choices made in every session.
 struct ComputerSettingsPage: View {
     @Environment(AppModel.self) private var app
@@ -340,7 +379,7 @@ struct ComputerSettingsPage: View {
                 if !about.isThere {
                     Text(verbatim: about.text).type(.macRow).foregroundStyle(HG.muted)
                 } else {
-                    permissions(about.permissions)
+                    ComputerPermissions(permissions: about.permissions) { name in Task { await ask(name) } }
                 }
             }
             if let grants {
@@ -359,24 +398,6 @@ struct ComputerSettingsPage: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await load() }
-        }
-    }
-
-    @ViewBuilder
-    private func permissions(_ permissions: [ComputerPermission]) -> some View {
-        // One filled button: the first permission that is still missing.
-        let first = permissions.first { !$0.isGiven }?.name
-        ForEach(permissions) { permission in
-            HStack(spacing: 12) {
-                MacRowText(title: permission.title, note: permission.text, noteLines: nil)
-                Text(permission.isGiven ? Copy.Computer.given : Copy.Computer.notGiven).type(.macNote).foregroundStyle(HG.dim)
-                if !permission.isGiven {
-                    Button(Copy.Computer.allow) { Task { await ask(permission.name) } }
-                        .buttonStyle(.macPill(isFilled: permission.name == first))
-                        .accessibilityLabel("\(Copy.Computer.allow) \(permission.title)")
-                }
-            }
-            .frame(minHeight: 48)
         }
     }
 

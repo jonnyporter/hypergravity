@@ -52,6 +52,10 @@ final class Driver {
         let word = parts.first ?? "", rest = parts.count > 1 ? parts[1] : ""
         let words = rest.split(separator: " ").map(String.init)
         switch word {
+        case "computer":
+            guard let folder else { return "no folder" }
+            do { try Self.computerSheet().write(to: folder.appending(path: "computer.png")) }
+            catch { return error.localizedDescription }
         case "main": desk.openMain()
         case "pair": desk.openPairing()
         case "about": desk.openAbout()
@@ -438,6 +442,123 @@ final class Driver {
         }
         let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         return data.map { String(decoding: $0, as: UTF8.self) } ?? "no state"
+    }
+}
+
+extension Driver {
+    /// A sheet of the Mac controls. No windows, helper, or access to other apps.
+    static func computerSheet() throws -> Data {
+        let app = AppModel()
+        let client = APIClient(config: ConnectionConfig(macName: "Example", lanURL: "http://127.0.0.1:1", token: "fixture"))
+        let socket = SessionSocket(sessionID: "bills", apiClient: client)
+        let decoder = JSONDecoder()
+        let about = try decoder.decode(ComputerAbout.self, from: Data("""
+        {"is_there":true,"permissions":[
+          {"name":"accessibility","is_given":true,"is_needed":true,"title":"Work in other apps",
+           "text":"macOS calls this Accessibility. Without it no agent can use another app."},
+          {"name":"screen","is_given":false,"title":"See windows of other apps",
+           "text":"macOS calls this Screen Recording. Without it there are no pictures, only words."}
+        ]}
+        """.utf8))
+        let state = try decoder.decode(ComputerState.self, from: Data("""
+        {"is_there":true,"is_on":false}
+        """.utf8))
+        socket.setComputerForTesting(about, state)
+        let grants = try decoder.decode([ComputerGrant].self, from: Data("""
+        [
+          {"owner":"bills","project":"/Projects/Travel","title":"April receipts",
+           "allowed":{"what":"example.expenses","line":"Expenses","kind":"app","until":"run"}},
+          {"owner":"bills","project":"/Projects/Travel","title":"April receipts",
+           "allowed":{"what":"clipboard","line":"The clipboard","kind":"clipboard","until":"session"}},
+          {"owner":"/Projects/Archive","project":"/Projects/Archive","title":"",
+           "allowed":{"what":"example.notes","line":"Notes","kind":"app","until":"project"}}
+        ]
+        """.utf8))
+        let steps = try decoder.decode([ComputerStep].self, from: Data("""
+        [{"n":1,"app":{"name":"Expenses"},"line":"Looked at the window"},
+         {"n":2,"app":{"name":"Expenses"},"line":"Pressed New expense"},
+         {"n":3,"app":{"name":"Expenses"},"line":"Wrote in Amount"}]
+        """.utf8))
+        let receipt = "Train receipt"
+        let list = ComputerWorkList(items: [
+            .init(text: "Find the \(receipt.lowercased())", state: "done"),
+            .init(text: "Send the expense report", state: "open"),
+            .init(text: "Save a copy in Travel", state: "open")
+        ], words: "1 done, 2 left")
+        let first = ApprovalRequest(id: "app", sessionID: "bills", toolCallID: "1", toolName: "app_look",
+                                    summary: "Use Expenses?", argumentsJSON: """
+        {"kind":"app","title":"Use Expenses?",
+         "text":"It can read its windows and work in them. It asks again before it sends, buys or deletes something.",
+         "choices":[{"decision":"approve","words":"This time"},{"decision":"approve_session","words":"In this session"},
+                    {"decision":"approve_always","words":"Always here"},{"decision":"reject","words":"Don't allow"}]}
+        """)
+        guard let access = ComputerQuestion(first) else { throw CocoaError(.coderInvalidValue) }
+        let approval = ApprovalRequest(id: "send", sessionID: "bills", toolCallID: "4", toolName: "app_press",
+                                       summary: "Press Send in Expenses?", argumentsJSON: """
+        {"kind":"step","title":"Press Send in Expenses?","window":"April receipts",
+         "text":"This sends something to others.","picture":"example","frame":[0.7,0.65,0.25,0.25],
+         "fields":[{"name":"Amount","value":"$48.00"}],
+         "choices":[{"decision":"approve","words":"Go ahead"},{"decision":"reject","words":"Don't"}]}
+        """)
+        guard let question = ComputerQuestion(approval) else { throw CocoaError(.coderInvalidValue) }
+        socket.pendingApprovals = [first, approval]
+        app.activeApps = [ComputerActivity(session: "bills", name: "Expenses", now: question.title)]
+        let sample = ZStack(alignment: .topLeading) {
+            Color.white
+            Text(verbatim: receipt).font(.headline).foregroundStyle(.black).offset(x: 20, y: 20)
+            Text(verbatim: question.fields.first?.value ?? "").font(.title2).foregroundStyle(.black).offset(x: 20, y: 55)
+            Text(Copy.Screen.labelSend).font(.headline).foregroundStyle(.black)
+                .frame(width: 88, height: 30).background(Color(white: 0.9), in: RoundedRectangle(cornerRadius: 7))
+                .offset(x: 286, y: 109)
+        }
+        .frame(width: 400, height: 160)
+        let preview = ImageRenderer(content: sample)
+        preview.scale = 3
+        guard let image = preview.nsImage else { throw CocoaError(.coderInvalidValue) }
+        socket.examplePicture = image.tiffRepresentation
+
+        func card(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: title).font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 0) { content() }
+                    .padding(20).frame(width: 500, alignment: .leading).macLook()
+            }
+        }
+        let sheet = HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 20) {
+                card("Mode choices") {
+                    ModeChoice(computer: socket, mode: .agent, approvesFiles: .constant(false),
+                               sandbox: .constant(.workspace)) { _ in }.options(close: {}).frame(width: 380)
+                }
+                card("Before the first look") {
+                    ComputerCard(approval: first, question: access, socket: socket, onDecide: { _ in }, isReady: true)
+                }
+                card("Work list and Stop") {
+                    ComputerWindow(content: ComputerWorkRows(list: list, isWorking: true))
+                }
+            }
+            VStack(alignment: .leading, spacing: 20) {
+                card("Question") {
+                    ComputerCard(approval: approval, question: question, socket: socket, onDecide: { _ in }, isReady: true)
+                }
+                card("Steps") { ComputerStepLines(steps: steps, socket: socket) }
+                card("Other apps in Settings") {
+                    ComputerPermissions(permissions: about.permissions) { _ in }
+                    ComputerGrantRows(grants: grants) { _ in }
+                }
+                card("No app permissions yet") { ComputerGrantRows(grants: []) { _ in } }
+            }
+        }
+        .environment(app)
+        .environment(\.colorScheme, .dark)
+        .padding(16)
+        .background(Color(white: 0.22))
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 2
+        guard let picture = renderer.cgImage,
+              let data = NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])
+        else { throw CocoaError(.coderInvalidValue) }
+        return data
     }
 }
 #endif

@@ -5023,6 +5023,8 @@ enum Copy {
         // words: draft
         static var grants: String { tr("Computer.grants", "What agents may use") } // words: draft
         static var noneAllowed: String { tr("Computer.noneAllowed", "Nothing is allowed yet.") } // words: draft
+        static var before: String { tr("Computer.before", "The agent can list apps. In apps you allow, it can read and use windows. With Screen Recording, it can also see pictures.") } // words: draft
+        static var stopAll: String { tr("Computer.stopAll", "Stop all") } // words: draft
         static var switchName: String { tr("Computer.switchName", "Work in other apps") }
         // words: draft
         static var switchOff: String { tr("Computer.switchOff", "The agent can't see or use your apps.") }

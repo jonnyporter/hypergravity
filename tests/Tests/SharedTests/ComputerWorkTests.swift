@@ -44,6 +44,13 @@ final class ComputerWorkTests: XCTestCase {
         XCTAssertNil(ComputerQuestion(json: #"{"command":"ls"}"#))
     }
 
+    func testUnknownChoicesOfferOnlyNo() throws {
+        let json = #"{"kind":"step","title":"Continue?","choices":[{"decision":"maybe","words":"Later"}]}"#
+        let question = try XCTUnwrap(ComputerQuestion(json: json))
+        XCTAssertEqual(question.choices.map(\.decision), [.reject])
+        XCTAssertFalse(question.choices[0].isFilled)
+    }
+
     func testAListNeverAnswersIt() throws {
         let one = try approval("a1", step)
         let text = ApprovalText(one)
