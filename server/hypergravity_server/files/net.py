@@ -7,6 +7,7 @@ models get their history. What a person writes in a message stays as it is.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
@@ -169,6 +170,7 @@ class Nets:
         self._of: dict[str, _Net] = {}
         # Keeps streams for sessions that have not called `begin` yet without changing `knows`.
         self._fallback: OrderedDict[str, tuple[float, _Net]] = OrderedDict()
+        self._begin_locks: dict[str, list[Any]] = {}
         self._shared = shared
 
     def _shared_values(self) -> Values | None:
@@ -184,23 +186,40 @@ class Nets:
 
     async def begin(self, session_id: str, *folders: str) -> None:
         """Before an agent hears a message. The folder of the session comes first, then the one of its project."""
-        net = self._of.setdefault(session_id, _Net())
-        if (prior := self._fallback.pop(session_id, None)) is not None:
-            for stream_key, (stream, field, last) in prior[1]._streams.items():
-                # Adopted streams must read from the session's live map to see `.env` and later global secrets.
-                stream._values = net.values
-                net._streams[stream_key] = (stream, field, last)
-        net.sync(self._shared_values())
-        net.folders |= set(folders)
-        net.look(now=True)
-        for folder in folders:
-            root = await ask(folder, "rev-parse", "--show-toplevel") or folder
-            kept = await files_with_keys(root)
-            within = [os.path.dirname(os.path.join(root, path)) for path in kept.paths]
-            net.folders |= {root, *within[:_MOST_FOLDERS]}
-            # An agent that takes everything along in a commit must not take these.
-            await keep_out_of_git(root, kept)
-        net.look(now=True)
+        entry = self._begin_locks.get(session_id)
+        if entry is None:
+            entry = [asyncio.Lock(), 0, False]
+            self._begin_locks[session_id] = entry
+        entry[1] += 1
+        try:
+            async with entry[0]:
+                # Keep the net out of `self._of` until scanning completes so `knows()` never lies mid-flight.
+                existing = self._of.get(session_id)
+                net = _Net() if existing is None else existing
+                net.sync(self._shared_values())
+                net.folders |= set(folders)
+                net.look(now=True)
+                for folder in folders:
+                    root = await ask(folder, "rev-parse", "--show-toplevel") or folder
+                    kept = await files_with_keys(root)
+                    within = [os.path.dirname(os.path.join(root, path)) for path in kept.paths]
+                    net.folders |= {root, *within[:_MOST_FOLDERS]}
+                    # An agent that takes everything along in a commit must not take these.
+                    await keep_out_of_git(root, kept)
+                net.look(now=True)
+                if entry[2]:
+                    return
+                if existing is None:
+                    if (prior := self._fallback.pop(session_id, None)) is not None:
+                        for stream_key, (stream, field, last) in prior[1]._streams.items():
+                            # Adopted streams must read from the session's live map to see `.env` and later global secrets.
+                            stream._values = net.values
+                            net._streams[stream_key] = (stream, field, last)
+                    self._of[session_id] = net
+        finally:
+            entry[1] -= 1
+            if entry[1] == 0 and self._begin_locks.get(session_id) is entry:
+                del self._begin_locks[session_id]
 
     def hear(self, session_id: str, given: dict[str, Any] | str) -> None:
         """What somebody is about to do. What they write into a file with keys is a value from now on."""
@@ -230,7 +249,11 @@ class Nets:
     def events(self, session_id: str, event: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """What the apps hear instead. The end of a text may wait for the next piece, when a value could begin there."""
         net, message = self._of.get(session_id), event.get("message")
-        is_from_a_person = isinstance(message, dict) and message.get("role") == "user"
+        asked = message.get("asked") if isinstance(message, dict) else None
+        is_handover = isinstance(asked, dict) and asked.get("do") == "hand_over"
+        is_from_a_person = (
+            isinstance(message, dict) and message.get("role") == "user" and not is_handover
+        )
         if is_from_a_person or "steer" in str(event["type"]):
             yield event
             return
@@ -263,5 +286,7 @@ class Nets:
         yield from net.events(event)
 
     def forget(self, session_id: str) -> None:
+        if (entry := self._begin_locks.pop(session_id, None)) is not None:
+            entry[2] = True
         self._of.pop(session_id, None)
         self._fallback.pop(session_id, None)

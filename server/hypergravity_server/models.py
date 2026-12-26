@@ -153,13 +153,15 @@ class ToolCallItem(BaseModel):
 class Asked(BaseModel):
     """What a button asked the agent for. Its message is a long one that nobody has typed."""
 
-    do: Literal["fix_checks", "fix_clash", "go_on"]
+    do: Literal["fix_checks", "fix_clash", "go_on", "hand_over"]
     # Only for `fix_clash`: the branch that changed the same lines.
     branch: str | None = None
     # Only for automatic check fix rounds.
     round: int | None = None
     of_rounds: int | None = None
     auto: bool = False
+    # Only for `hand_over`: starts fresh with agreed state and progress, dropping failed tries and earlier thread.
+    clean: bool = False
 
     @model_serializer(mode="wrap")
     def _dump(self, handler: Any, info: Any) -> dict[str, Any]:
@@ -171,6 +173,8 @@ class Asked(BaseModel):
             out.pop("of_rounds", None)
         if not self.auto:
             out.pop("auto", None)
+        if not self.clean:
+            out.pop("clean", None)
         return out
 
 
@@ -401,6 +405,18 @@ class WorkGuard(BaseModel):
     line: str
 
 
+class WorkHandover(BaseModel):
+    """A hand-over from one agent to another."""
+
+    from_agent: str
+    to_agent: str
+    step: str | None = None
+    kept_attempts: int = 0
+    clean: bool = False
+    auto: bool = False
+    at: str
+
+
 class WorkRequest(BaseModel):
     """A pull request that belongs to the work."""
 
@@ -448,6 +464,7 @@ class Work(BaseModel):
     request: WorkRequest | None = None
     limit: WorkLimit | None = None
     guard: WorkGuard | None = None
+    handover: WorkHandover | None = None
     landing: WorkLanding | None = None
     race: WorkRace | None = None
     # Files that the person has changed by hand since the last message. The next one takes them along.

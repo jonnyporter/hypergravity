@@ -471,6 +471,36 @@ def first_that_fits(groups: list[Group], available: int) -> int:
     return first
 
 
+def _is_clean_handover(msg: ChatMessage) -> bool:
+    return (
+        msg.role == "user"
+        and msg.asked is not None
+        and msg.asked.do == "hand_over"
+        and msg.asked.clean
+    )
+
+
+def _after_clean_handover(history: list[ChatMessage]) -> list[ChatMessage]:
+    clean_at = next(
+        (i for i in range(len(history) - 1, -1, -1) if _is_clean_handover(history[i])),
+        None,
+    )
+    if clean_at is None:
+        return history
+    prior = history[:clean_at]
+    trimmed = list(history[clean_at:])
+    first_msg = trimmed[0]
+    updates: dict[str, Any] = {}
+    # Keep active project instructions and catalog when dropping turns before a clean hand-over.
+    if first_msg.instructions is None and (prev_instructions := last_told(prior)) is not None:
+        updates["instructions"] = prev_instructions
+    if first_msg.catalog is None and (prev_catalog := last_catalog(prior)) is not None:
+        updates["catalog"] = prev_catalog
+    if updates:
+        trimmed[0] = first_msg.model_copy(update=updates)
+    return trimmed
+
+
 def write_out(
     session: SessionSummary,
     history: list[ChatMessage],
@@ -483,6 +513,7 @@ def write_out(
 ) -> Group:
     """`room` is the longest conversation in tokens, `stretch` how many real tokens there are for
     each one that is estimated here, and `modes` what to tell the model about each mode."""
+    history = _after_clean_handover(history)
     groups = groups_of(history, is_vision=is_vision, with_thoughts=True)
     beginning = {"role": "system", "content": BEGINNING}
     reserve = max(512, min(_ANSWER, room // 4))

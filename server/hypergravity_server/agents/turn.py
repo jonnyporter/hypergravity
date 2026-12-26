@@ -8,8 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
+import sqlite3
 import time
 import uuid
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from .. import words
 from ..db import utc_now
 from ..files import env
+from ..git_run import GitProblem
 from ..models import (
     ApprovalRequest,
     ChatMessage,
@@ -28,13 +33,47 @@ from ..models import (
     UserQuestion,
 )
 from ..tools import starts_programs, truncate_output
+from ..work_agreed import AgreedMissing, WorkAgreed
 
 if TYPE_CHECKING:
     from ..agent import AgentRunner
 
+logger = logging.getLogger(__name__)
 _OPEN = ("running", "pending_approval", "waiting_answer")
 _CHANGES = ("edit_file", "write_file")
 _SAVE_EVERY_SECONDS = 2.0
+_AGREED_BY_KEEPER: weakref.WeakKeyDictionary[Any, WorkAgreed] = weakref.WeakKeyDictionary()
+
+
+def _agreed_for(runner: AgentRunner, keeper: Any) -> WorkAgreed:
+    agreed = _AGREED_BY_KEEPER.get(keeper)
+    if agreed is None or agreed._agent is not runner:
+        agreed = WorkAgreed(runner, keeper._chosen, keeper)
+        _AGREED_BY_KEEPER[keeper] = agreed
+    return agreed
+
+
+def _failed_try_details(tool: ToolCallItem) -> tuple[str, str, list[str], str]:
+    try:
+        loaded = json.loads(tool.arguments_json or "{}")
+        given = loaded if isinstance(loaded, dict) else {}
+    except ValueError:
+        given = {}
+    raw_others = given.get("others")
+    others = raw_others if isinstance(raw_others, list) else ()
+    files = [
+        str(path)
+        for path in (given.get("path"), *others)
+        if isinstance(path, str) and path.strip()
+    ]
+    if tool.name == "run_command":
+        detail = str(given.get("command") or "").strip()
+    else:
+        detail = files[0] if files else ""
+    # Defer length clipping until after `.env` values are scrubbed so no prefix survives.
+    summary = words.clean_said(f"{tool.name}: {detail}" if detail else tool.name)
+    reason = words.clean_said(tool.output or "")
+    return summary, reason, list(dict.fromkeys(files)), tool.name
 
 
 @dataclass
@@ -139,8 +178,28 @@ class AgentTurn:
         if self._message is not None and self._message.content and not self._message.tool_calls:
             await self.say("\n\n")
 
+    async def _ensure_nets(self) -> None:
+        if self._runner.nets.knows(self.session.id):
+            return
+        record = (
+            self._runner.keeper.record_of(self.session.id)
+            if self._runner.keeper is not None
+            else None
+        )
+        candidates = (
+            self.session.workspace_path,
+            self.session.copy_of,
+            record.project if record is not None else None,
+        )
+        folders = tuple(
+            dict.fromkeys(folder for folder in candidates if folder and os.path.isdir(folder))
+        )
+        if folders:
+            await self._runner.nets.begin(self.session.id, *folders)
+
     async def _begin_message(self) -> ChatMessage:
         await self.end_message()
+        await self._ensure_nets()
         message = ChatMessage(
             id=str(uuid.uuid4()), session_id=self.session.id, role="assistant", created_at=utc_now()
         )
@@ -215,6 +274,7 @@ class AgentTurn:
         helper_name: str | None = None,
     ) -> None:
         """A tool it uses. Called again for one that is known, it completes what is known."""
+        await self._ensure_nets()
         self._runner.nets.hear(self.session.id, arguments)
         written = json.dumps(arguments, ensure_ascii=False)
         parent = parent_call_id if parent_call_id and parent_call_id != id else None
@@ -290,6 +350,34 @@ class AgentTurn:
             tool.output = truncate_output(output)
         tool.diff_preview = diff or tool.diff_preview
         await self._changed(message, tool)
+        if not worked:
+            await self._record_failed_try(tool)
+
+    async def _record_failed_try(self, tool: ToolCallItem) -> None:
+        keeper = self._runner.keeper
+        if keeper is None or keeper.is_paused(self.session.id):
+            return
+        raw_summary, raw_reason, files, kind = _failed_try_details(tool)
+        try:
+            # Ensure the record exists in keeper._records because WorkAgreed._ensure_record writes to a copy.
+            if keeper.record_of(self.session.id) is None:
+                if await self._runner.db.get_session(self.session.id) is None:
+                    return
+                await keeper.created(self.session)
+            agreed = _agreed_for(self._runner, keeper)
+            scrub = await agreed._scrubber(self.session)
+            summary = words.clean_error(scrub(raw_summary), 200)
+            reason = words.clean_error(scrub(raw_reason), 300)
+            await agreed.record_failed_try(
+                self.session,
+                summary=summary,
+                reason=reason,
+                files=files,
+                kind=kind,
+                agent_id=self.session.agent_id,
+            )
+        except (AgreedMissing, GitProblem, OSError, sqlite3.OperationalError) as exc:
+            logger.warning("Could not record failed tool call: %s", type(exc).__name__)
 
     async def refuse_step(self, id: str, why: str) -> None:
         known = self._steps.get(id)

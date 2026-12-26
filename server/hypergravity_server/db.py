@@ -1113,6 +1113,40 @@ class Database:
 
         await self._run_write(_op)
 
+    async def clear_agent_ref(self, session_id: str, agent_id: str | None = None) -> None:
+        """Clears the stored conversation ref for one agent, or all agents when `agent_id` is None."""
+
+        async def _op() -> None:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    if agent_id is None:
+                        await conn.execute(
+                            "UPDATE sessions SET agent_refs_json = '{}' WHERE id = ?",
+                            (session_id,),
+                        )
+                    else:
+                        async with conn.execute(
+                            "SELECT agent_refs_json FROM sessions WHERE id = ?",
+                            (session_id,),
+                        ) as cur:
+                            row = await cur.fetchone()
+                        if row is not None:
+                            known = json.loads(row[0] or "{}")
+                            if isinstance(known, dict) and agent_id in known:
+                                known.pop(agent_id, None)
+                                await conn.execute(
+                                    "UPDATE sessions SET agent_refs_json = ? WHERE id = ?",
+                                    (json.dumps(known), session_id),
+                                )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        await self._run_write(_op)
+
     async def update_session(
         self, session_id: str, **updates: Any
     ) -> SessionSummary | None:
@@ -1581,7 +1615,8 @@ class Database:
     def _said(self, msg: ChatMessage) -> tuple[str, str | None, str]:
         """The words and the steps, as they are kept. What a person writes stays as it is."""
         said = [msg.content, msg.reasoning_content, [tc.model_dump() for tc in msg.tool_calls]]
-        if msg.role != "user":
+        is_handover = msg.asked is not None and msg.asked.do == "hand_over"
+        if msg.role != "user" or is_handover:
             said = self.without_values(msg.session_id, said)
         return said[0], said[1], json.dumps(said[2])
 
@@ -1760,6 +1795,7 @@ class Database:
     ) -> ChatMessage | None:
         if self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
+        is_handover = msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"
         content, reasoning, tool_calls = self._said(msg)
         catalog_json = (
             json.dumps(
@@ -1861,7 +1897,9 @@ class Database:
                                 updates,
                             )
                     if msg.role in ("user", "assistant"):
-                        indexed_body = self.scrub_search(msg.session_id, msg.content)
+                        indexed_body = self.scrub_search(
+                            msg.session_id, content if is_handover else msg.content
+                        )
                         if indexed_body.strip():
                             await _upsert_search_row(
                                 conn, msg.session_id, "message", msg.id, "", "", indexed_body
@@ -1881,13 +1919,26 @@ class Database:
                     with suppress(sqlite3.OperationalError):
                         await conn.execute("ROLLBACK")
                     raise
-            return msg.model_copy(update={"comments": attached}) if attach_comments else msg
+            if attach_comments or is_handover:
+                updates: dict[str, Any] = {}
+                if attach_comments:
+                    updates["comments"] = attached
+                if is_handover:
+                    updates["content"] = content
+                    updates["reasoning_content"] = reasoning
+                    if msg.tool_calls:
+                        updates["tool_calls"] = [
+                            ToolCallItem.model_validate(tc) for tc in json.loads(tool_calls)
+                        ]
+                return msg.model_copy(update=updates)
+            return msg
 
         return await self._run_write(_op)
 
     async def update_message(self, msg: ChatMessage) -> None:
         if self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
+        is_handover = msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"
         content, reasoning, tool_calls = self._said(msg)
 
         async def _op() -> None:
@@ -1904,7 +1955,9 @@ class Database:
                         (content, reasoning, msg.thinking_seconds, tool_calls, msg.id),
                     )
                     if msg.role in ("user", "assistant"):
-                        indexed_body = self.scrub_search(msg.session_id, msg.content)
+                        indexed_body = self.scrub_search(
+                            msg.session_id, content if is_handover else msg.content
+                        )
                         if indexed_body.strip():
                             await _upsert_search_row(
                                 conn, msg.session_id, "message", msg.id, "", "", indexed_body

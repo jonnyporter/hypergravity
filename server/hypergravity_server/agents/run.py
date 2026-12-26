@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import re
+import unicodedata
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from ..conversation import AGREED_MAX_CHARS, told_agreed, told_by_hand, told_comments
-from ..models import ChatMessage, SessionSummary
+from ..models import ChatMessage, PlanStep, SessionSummary
 from .catalog import AGENT_NAMES, Driver
 from .process import SessionGone
 from .remote_api import resolve_endpoint, run_remote_api
@@ -14,16 +19,203 @@ from .turn import AgentTurn, Ending
 
 if TYPE_CHECKING:
     from ..agent import AgentRunner
-    from ..work import Agreed
+    from ..work import Agreed, FailedTry
 
 # What was said with others before is told in at most this many characters, the newest first.
 _MOST_CATCHING_UP = 40_000
+_MOST_PROGRESS = 4_000
+_MOST_FAILED_TRIES = 6_000
+_MOST_TOUCHED = 30
+PROGRESS_BEGIN = "<progress>"
+PROGRESS_END = "</progress>"
+FAILED_TRIES_BEGIN = "<failed_tries>"
+FAILED_TRIES_END = "</failed_tries>"
+_TRUNCATED = "[...]"
+_TAG_OPEN_RE = re.compile(r"<(?=\s*/?\s*(?:agreed|progress|failed_tries|earlier)\b)", re.IGNORECASE)
+
+
+def _is_handover(msg: ChatMessage) -> bool:
+    return msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"
+
+
+def _is_clean_handover(msg: ChatMessage) -> bool:
+    return _is_handover(msg) and msg.asked is not None and msg.asked.clean
+
+
+def _latest_clean_index(messages: Sequence[ChatMessage]) -> int | None:
+    return next(
+        (i for i in range(len(messages) - 1, -1, -1) if _is_clean_handover(messages[i])),
+        None,
+    )
+
+
+def _timestamp(value: str) -> float | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.timestamp()
+
+
+def _after_clean_tries(
+    failed_tries: Sequence[FailedTry], messages: Sequence[ChatMessage]
+) -> tuple[FailedTry, ...]:
+    """Keep only failed attempts recorded after the latest clean hand-over message."""
+    clean_at = _latest_clean_index(messages)
+    if clean_at is None:
+        return tuple(failed_tries)
+    cutoff = _timestamp(messages[clean_at].created_at)
+    if cutoff is None:
+        return ()
+    return tuple(
+        item
+        for item in failed_tries
+        if (when := _timestamp(item.at)) is not None and when > cutoff
+    )
+
+
+def _clean_block_text(value: str) -> str:
+    spaced = "".join(" " if ch.isspace() else ch for ch in value)
+    cleaned = "".join(
+        ch
+        for ch in spaced
+        if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+    )
+    return _TAG_OPEN_RE.sub("&lt;", " ".join(cleaned.split()))
+
+
+def _bounded_block(begin: str, end: str, blocks: list[str], max_chars: int) -> str:
+    full = f"{begin}\n" + "\n".join(blocks) + f"\n{end}"
+    if len(full) <= max_chars:
+        return full
+    overhead = len(begin) + len(end) + len(_TRUNCATED) + 4
+    budget = max(0, max_chars - overhead)
+    kept: list[str] = []
+    used = 0
+    for line in (sub for block in blocks for sub in block.splitlines()):
+        need = len(line) + (1 if kept else 0)
+        if used + need <= budget:
+            kept.append(line)
+            used += need
+        elif not kept and budget > 0:
+            kept.append(line[:budget].rstrip())
+            break
+        else:
+            break
+    if kept and kept[-1] == "Plan:":
+        kept.pop()
+    kept.append(_TRUNCATED)
+    return f"{begin}\n" + "\n".join(kept) + f"\n{end}"
+
+
+def told_progress(
+    plan_steps: Sequence[PlanStep] = (),
+    touched: Sequence[str] = (),
+    *,
+    max_chars: int = _MOST_PROGRESS,
+    scrub: Callable[[str], str] | None = None,
+) -> str:
+    """Current plan progress and changed files for a hand-over."""
+    apply_scrub = scrub or (lambda text: text)
+    blocks: list[str] = []
+    step_lines = [
+        f"- [{step.status}] {title}"
+        for step in plan_steps
+        if (title := _clean_block_text(apply_scrub(step.title)))
+    ]
+    if step_lines:
+        blocks.append("Plan:\n" + "\n".join(step_lines))
+    file_names = [
+        name for raw in touched[:_MOST_TOUCHED] if (name := _clean_block_text(apply_scrub(raw)))
+    ]
+    if file_names:
+        extra = len(touched) - _MOST_TOUCHED
+        suffix = f" (+{extra} more)" if extra > 0 else ""
+        blocks.append("Changed files: " + ", ".join(file_names) + suffix)
+    if not blocks:
+        return ""
+    return _bounded_block(PROGRESS_BEGIN, PROGRESS_END, blocks, max_chars)
+
+
+def told_failed_tries(
+    failed_tries: Sequence[FailedTry] = (),
+    *,
+    max_chars: int = _MOST_FAILED_TRIES,
+    scrub: Callable[[str], str] | None = None,
+) -> str:
+    """Recent failed attempts so the next agent avoids repeating them."""
+    if not failed_tries:
+        return ""
+    apply_scrub = scrub or (lambda text: text)
+    entries: list[str] = []
+    for item in reversed(failed_tries):
+        head_parts = [
+            part
+            for part in (
+                _clean_block_text(apply_scrub(item.kind)),
+                _clean_block_text(apply_scrub(item.summary)),
+            )
+            if part
+        ]
+        line = f"- {': '.join(head_parts) if head_parts else 'Failed attempt'}"
+        if reason := _clean_block_text(apply_scrub(item.reason)):
+            line += f": {reason}"
+        files = [
+            name for raw in item.files[:10] if (name := _clean_block_text(apply_scrub(raw)))
+        ]
+        if files:
+            line += f" (files: {', '.join(files)})"
+        entries.append(line)
+    overhead = len(FAILED_TRIES_BEGIN) + len(FAILED_TRIES_END) + len(_TRUNCATED) + 4
+    budget = max(0, max_chars - overhead)
+    kept: list[str] = []
+    used = 0
+    truncated = False
+    for line in entries:
+        need = len(line) + (1 if kept else 0)
+        if used + need <= budget:
+            kept.append(line)
+            used += need
+        elif not kept and budget > 0:
+            kept.append(line[:budget].rstrip())
+            truncated = True
+            break
+        else:
+            truncated = True
+            break
+    kept.reverse()
+    if truncated:
+        kept.insert(0, _TRUNCATED)
+    return f"{FAILED_TRIES_BEGIN}\n" + "\n".join(kept) + f"\n{FAILED_TRIES_END}"
 
 
 def catching_up(
-    messages: list[ChatMessage], seen: str | None, *, agreed: Agreed | None = None
+    messages: list[ChatMessage],
+    seen: str | None,
+    *,
+    agreed: Agreed | None = None,
+    plan_steps: Sequence[PlanStep] = (),
+    touched: Sequence[str] = (),
+    failed_tries: Sequence[FailedTry] = (),
+    clean: bool = False,
+    scrub: Callable[[str], str] | None = None,
 ) -> str:
     """What was said since this agent was last asked, for one that joins or comes back."""
+    apply_scrub = scrub or (lambda text: text)
+    agreed_text = told_agreed(agreed, max_chars=AGREED_MAX_CHARS)
+    progress_text = told_progress(plan_steps, touched, scrub=scrub)
+    if clean:
+        parts = [part for part in (agreed_text, progress_text) if part]
+        return ("\n\n".join(parts) + "\n\n") if parts else ""
+
+    filtered_tries = _after_clean_tries(failed_tries, messages)
+    clean_at = _latest_clean_index(messages)
+    if clean_at is not None:
+        messages = messages[clean_at:]
     start = next((n + 1 for n, m in enumerate(messages) if m.id == seen), 0)
     lines: list[str] = []
     size = 0
@@ -40,16 +232,19 @@ def catching_up(
             words = "\n".join([words, *(f"[did: {d}]" for d in done)]).strip()
         if not words:
             continue
+        words = _TAG_OPEN_RE.sub("&lt;", apply_scrub(words))
         line = f"{'Assistant' if message.role == 'assistant' else 'Person'}: {words}"
         size += len(line)
         if size > _MOST_CATCHING_UP:
             lines.append("[Earlier parts are left out.]")
             break
         lines.append(line)
-    agreed_text = told_agreed(agreed, max_chars=AGREED_MAX_CHARS)
+
+    failed_text = told_failed_tries(filtered_tries, scrub=scrub)
+    head_parts = [part for part in (agreed_text, progress_text, failed_text) if part]
+    prefix = ("\n\n".join(head_parts) + "\n\n") if head_parts else ""
     if not lines:
-        return f"{agreed_text}\n\n" if agreed_text else ""
-    prefix = f"{agreed_text}\n\n" if agreed_text else ""
+        return prefix
     return (
         prefix
         + "Another assistant worked in this folder before you. This is what was said, and what it "
@@ -57,6 +252,63 @@ def catching_up(
         + "\n\n".join(reversed(lines))
         + "\n</earlier>\n\nThe person now says:\n\n"
     )
+
+
+async def _ensure_nets(runner: AgentRunner, session: SessionSummary) -> None:
+    if runner.nets.knows(session.id):
+        return
+    record = runner.keeper.record_of(session.id) if runner.keeper is not None else None
+    candidates = (session.workspace_path, session.copy_of, record.project if record else None)
+    folders = tuple(
+        dict.fromkeys(folder for folder in candidates if folder and os.path.isdir(folder))
+    )
+    if folders:
+        await runner.nets.begin(session.id, *folders)
+
+
+async def _handover_context(
+    runner: AgentRunner,
+    session: SessionSummary,
+    *,
+    include_failed: bool,
+    messages: Sequence[ChatMessage] = (),
+) -> tuple[
+    tuple[PlanStep, ...],
+    tuple[str, ...],
+    tuple[FailedTry, ...],
+    Callable[[str], str],
+] | None:
+    def net_scrub(text: str) -> str:
+        return runner.nets.out_of(session.id, text)
+
+    record = runner.keeper.record_of(session.id) if runner.keeper is not None else None
+    plan_steps = tuple(session.plan_steps)
+    touched = tuple(record.touched) if record is not None else ()
+    failed_tries = (
+        _after_clean_tries(record.failed_tries, messages)
+        if include_failed and record is not None
+        else ()
+    )
+    if not (plan_steps or touched or failed_tries):
+        return (), (), (), net_scrub
+    fresh_values = await runner._refresh_comment_nets(session)
+    if await runner.db.get_session(session.id) is None:
+        runner.nets.forget(session.id)
+        return None
+    if fresh_values is None:
+        return (), (), (), net_scrub
+
+    def scrub(text: str) -> str:
+        return runner.nets.out_of(session.id, fresh_values.out_of(text))
+
+    return plan_steps, touched, failed_tries, scrub
+
+
+async def _session_gone(runner: AgentRunner, session_id: str) -> bool:
+    if await runner.db.get_session(session_id) is None:
+        runner.nets.forget(session_id)
+        return True
+    return False
 
 
 async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -> None:
@@ -67,36 +319,137 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         await run_remote_api(runner, session, run_id, endpoint)
         return
     turn = AgentTurn(runner, session, run_id)
+    # Finish scanning `.env` values before any run status or transcript text is stored.
+    await _ensure_nets(runner, session)
     await turn.status("thinking", f"Starting {AGENT_NAMES.get(agent_id, agent_id)}")
+    history = await runner.db.list_messages(session_id)
+    new, before = history[-1:], history[:-1]
     ref, seen = await runner.db.get_agent_ref(session_id, agent_id)
+    is_clean_start = any(_is_clean_handover(m) for m in new)
+    clean_index = _latest_clean_index(before)
+    seen_index = (
+        next((i for i, m in enumerate(before) if m.id == seen), None)
+        if seen is not None
+        else None
+    )
+    if is_clean_start:
+        ref, seen = None, None
+        await runner.db.clear_agent_ref(session_id)
+    elif clean_index is not None and (seen_index is None or seen_index < clean_index):
+        ref, seen = None, None
+        await runner.db.clear_agent_ref(session_id, agent_id)
     driver: Driver = await runner.agents.driver(agent_id, turn, ref)
 
-    async def prompt(new: list[ChatMessage], before: list[ChatMessage]) -> Ending:
+    async def prompt(new: list[ChatMessage], before: list[ChatMessage]) -> Ending | None:
         nonlocal driver
-        agreed_text = told_agreed(
-            await runner._prepare_agreed(turn.session), max_chars=AGREED_MAX_CHARS
-        )
+        agreed = await runner._prepare_agreed(turn.session)
+        # Abort before sending anything when the session was deleted and nets were forgotten.
+        if agreed is None and await _session_gone(runner, session_id):
+            return None
+        agreed_text = told_agreed(agreed, max_chars=AGREED_MAX_CHARS)
+        is_clean_turn = any(_is_clean_handover(m) for m in new)
+        is_handover_turn = any(_is_handover(m) for m in new)
+        has_missed = bool(before) and (seen is None or before[-1].id != seen)
+        include_context = is_clean_turn or is_handover_turn or has_missed
+        if include_context:
+            context = await _handover_context(
+                runner,
+                turn.session,
+                include_failed=not is_clean_turn,
+                messages=before,
+            )
+            if context is None:
+                return None
+            plan_steps, touched, failed_tries, scrub = context
+        else:
+            plan_steps, touched, failed_tries = (), (), ()
+            scrub = lambda text: runner.nets.out_of(session_id, text)
         body = "\n\n".join(
             part
             for m in new
             for part in (told_by_hand(m), told_comments(m), m.content)
             if part
         )
+        if is_handover_turn:
+            body = scrub(body)
 
         def _full(earlier: str) -> str:
             return "\n\n".join(part for part in (agreed_text, earlier + body) if part)
 
         images = [url for m in new for url in m.image_data_urls]
         try:
-            return await driver.prompt(_full(catching_up(before, seen)), images)
+            earlier = catching_up(
+                [] if is_clean_turn else before,
+                None if is_clean_turn else seen,
+                plan_steps=plan_steps,
+                touched=touched,
+                failed_tries=failed_tries,
+                clean=is_clean_turn,
+                scrub=scrub,
+            )
+            return await driver.prompt(_full(earlier), images)
         except SessionGone:
-            # It has forgotten the conversation, so it hears about all of it.
             await driver.close()
-            driver = await runner.agents.driver(agent_id, turn, None)
-            await driver.open()
+            if await _session_gone(runner, session_id):
+                return None
+            if is_clean_turn:
+                if not include_context:
+                    context = await _handover_context(
+                        runner, turn.session, include_failed=False
+                    )
+                    if context is None:
+                        return None
+                    plan_steps, touched, failed_tries, scrub = context
+                if await _session_gone(runner, session_id):
+                    return None
+                driver = await runner.agents.driver(agent_id, turn, None)
+                await driver.open()
+                if await _session_gone(runner, session_id):
+                    return None
+                return await driver.prompt(
+                    _full(
+                        catching_up(
+                            [],
+                            None,
+                            plan_steps=plan_steps,
+                            touched=touched,
+                            clean=True,
+                            scrub=scrub,
+                        )
+                    ),
+                    images,
+                )
             ids = {m.id for m in new}
             before = [m for m in await runner.db.list_messages(session_id) if m.id not in ids]
-            return await driver.prompt(_full(catching_up(before, None)), images)
+            if not include_context:
+                context = await _handover_context(
+                    runner, turn.session, include_failed=True, messages=before
+                )
+                if context is None:
+                    return None
+                plan_steps, touched, failed_tries, scrub = context
+            else:
+                failed_tries = _after_clean_tries(failed_tries, before)
+            if await _session_gone(runner, session_id):
+                return None
+            driver = await runner.agents.driver(agent_id, turn, None)
+            await driver.open()
+            if await _session_gone(runner, session_id):
+                return None
+            return await driver.prompt(
+                _full(
+                    catching_up(
+                        before,
+                        None,
+                        plan_steps=plan_steps,
+                        touched=touched,
+                        failed_tries=failed_tries,
+                        clean=False,
+                        scrub=scrub,
+                    )
+                ),
+                images,
+            )
 
     async def remember() -> None:
         nonlocal seen
@@ -107,8 +460,6 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
 
     try:
         await driver.open()
-        history = await runner.db.list_messages(session_id)
-        new, before = history[-1:], history[:-1]
         while True:
             fresh = await runner.db.get_session(session_id)
             if fresh is None:
@@ -117,6 +468,8 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             interrupted, ending = await runner._run_cancellable_step(
                 session_id, run_id, prompt(new, before)
             )
+            if not interrupted and ending is None:
+                return
             if interrupted:
                 if runner.asked is not None:
                     await runner.asked.stop(session_id)
