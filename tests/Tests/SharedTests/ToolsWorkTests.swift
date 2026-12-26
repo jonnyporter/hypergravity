@@ -64,7 +64,7 @@ struct ToolsWorkTests {
 
         #expect(!snapshot.isLooking)
         #expect(!snapshot.needsPolling)
-        #expect(snapshot.summaryLine == "Web off, 1 server, 1 skill")
+        #expect(snapshot.summaryLine == "Web access off, 1 server, 1 skill")
         #expect(snapshot.web.provider == .duckDuckGo)
         #expect(snapshot.web.domainsSummary == "None yet")
         #expect(snapshot.servers.count == 1)
@@ -72,7 +72,7 @@ struct ToolsWorkTests {
         #expect(snapshot.servers[0].mark == .ready)
         #expect(snapshot.servers[0].agentSupport?.coverageLine == "Used by 4 of 4 agents")
         #expect(snapshot.skills[0].cues == [.commands])
-        #expect(snapshot.skills[0].rowNote == "2 scripts, mentions commands, project")
+        #expect(snapshot.skills[0].rowNote == "2 scripts, mentions commands, Project")
         #expect(snapshot.skillFolders[0].name == "Claude Code")
         #expect(try JSONDecoder().decode(ToolsSnapshot.self, from: JSONEncoder().encode(snapshot)) == snapshot)
     }
@@ -210,7 +210,7 @@ struct ToolsWorkTests {
         #expect(ToolsList.serversTrailing([ToolServer(id: "s1", state: .connecting)]) == "1 connecting")
         #expect(ToolsList.serversTrailing([ToolServer(id: "s1", state: .signingIn)]) == "1 waiting for sign-in")
         #expect(ToolsList.serversTrailing([ToolServer(id: "s1", state: .unknown)]) == "1 unknown")
-        #expect(ToolsList.serversTrailing([ToolServer(id: "a", state: .ready), ToolServer(id: "b", state: .tooManyTools)]) == "1 active, 1 needs attention")
+        #expect(ToolsList.serversTrailing([ToolServer(id: "a", state: .ready), ToolServer(id: "b", state: .tooManyTools)]) == "1 ready, 1 needs attention")
         #expect(ToolsList.serversTrailing([ToolServer(id: "s1", state: .ready, schemaChangedCount: 1)]) == "1 needs attention")
         #expect(ToolsList.serversTrailing([ToolServer(id: "a", state: .signInNeeded), ToolServer(id: "b", state: .signInNeeded)]) == "2 need sign-in")
     }
@@ -275,7 +275,7 @@ struct ToolsWorkTests {
 
         let looking = ToolsOverview.make(snapshot: ToolsSnapshot(isLooking: true), hasLoaded: false, device: .phone)
         #expect(looking.isLooking)
-        #expect(looking.lookingLine == "Checking servers and skills")
+        #expect(looking.lookingLine == "Checking MCP servers and skills")
         #expect(looking.serversState == .looking)
         #expect(looking.primaryAction == .addServer(isFilled: false, isRemoteOnly: true))
         #expect(!looking.showsAddFolder)
@@ -308,7 +308,7 @@ struct ToolsWorkTests {
         #expect(!one.servers.showsToggle)
         #expect(!one.skills.showsToggle)
         #expect(!one.showsSearch)
-        #expect(one.serversTrailing == "1 active")
+        #expect(one.serversTrailing == "1 ready")
         #expect(one.skillsTrailing == "1 on")
 
         let failedSnapshot = ToolsSnapshot(servers: [
@@ -363,7 +363,7 @@ struct ToolsWorkTests {
         #expect(!phone.canSignInOAuth)
         #expect(!phone.canManageSkillFolders)
         #expect(!phone.canRevealSkillInFinder)
-        #expect(phone.macOnlyNote == "Finish on your Mac.")
+        #expect(phone.macOnlyNote == "Use Hypergravity on your Mac for this.")
         #expect(ToolsCapabilities.isAllowedServerURL("https://mcp.linear.app/mcp", on: .phone))
         #expect(!ToolsCapabilities.isAllowedServerURL("https://127.0.0.1:8443/mcp", on: .phone))
         #expect(!ToolsCapabilities.isAllowedServerURL("https://localhost/mcp", on: .phone))

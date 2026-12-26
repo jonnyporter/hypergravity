@@ -39,7 +39,7 @@ struct StatusWidget: Widget {
             StatusWidgetView(entry: entry)
         }
         .configurationDisplayName("Hypergravity") // words: draft
-        .description("See what needs you, what runs, and plan limits.") // words: draft
+        .description("See what needs you, what’s running, and plan limits.") // words: draft
         #if os(macOS)
         .supportedFamilies([.systemSmall, .systemMedium])
         #else

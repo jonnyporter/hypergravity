@@ -71,7 +71,7 @@ struct CustomAgentWidget: Widget {
             CustomAgentWidgetView(entry: entry)
         }
         .configurationDisplayName("Agent widgets") // words: draft
-        .description("Show one agent-updated metric, progress bar, list, or status.") // words: draft
+        .description("Show a metric, progress bar, list, or status updated by an agent.") // words: draft
         #if os(macOS)
         .supportedFamilies([.systemSmall, .systemMedium])
         #else

@@ -413,7 +413,7 @@ async def test_unit_states_add_flows_missing_fields_and_errors(tmp_path: Path) -
     assert "1 on" in text and "0 off" not in text
     assert "\x1b" not in text and "\u202e" not in text and "\u200b" not in text
     assert "\\u200b" in text
-    assert "Checking servers and skills" in err.getvalue()
+    assert "Checking MCP servers and skills" in err.getvalue()
 
     # Search miss escapes invisible characters from user target.
     with pytest.raises(HygProblem) as miss_exc:

@@ -338,7 +338,7 @@ struct GlanceSnapshotTests {
         snapshot.recordRefreshFailure(at: base.addingTimeInterval(18 * 60))
         #expect(snapshot.updatedAt == base.timeIntervalSince1970)
         #expect(snapshot.lastFailedAt == base.addingTimeInterval(18 * 60).timeIntervalSince1970)
-        #expect(snapshot.statusTimeLine(now: base.addingTimeInterval(18 * 60), formatTime: format) == "As of 2:14 PM, couldn’t refresh")
+        #expect(snapshot.statusTimeLine(now: base.addingTimeInterval(18 * 60), formatTime: format) == "Couldn’t refresh, as of 2:14 PM")
 
         var neverLoaded = GlanceSnapshot.empty
         neverLoaded.recordRefreshFailure(at: base)

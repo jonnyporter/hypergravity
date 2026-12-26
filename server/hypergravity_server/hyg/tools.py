@@ -42,7 +42,7 @@ _REMOVE_NOTE = "Stops its connection and deletes saved keys. Existing sessions k
 _ENV_VALUE_CLI = "Don’t pass environment values on the command line. Use --env-key NAME with variable names only."  # words: draft
 _HEADER_VALUE_CLI = "Don’t pass header values on the command line. Use --header NAME with the header name only."  # words: draft
 _URL_CREDENTIALS = "Web addresses can’t include sign-in credentials."  # words: draft
-_LOOKING = "Checking servers and skills"  # words: draft
+_LOOKING = "Checking MCP servers and skills"  # words: draft
 _SERVER_ACTIONS = frozenset({"stop", "remove", "retry"})
 _ADD_ATTRS = ("name", "transport", "url", "command", "server_args", "env_keys", "header_name", "auth", "client_id", "scope", "timeout")
 # Matches _HEADER_NAME_RE in tools_store.py so header values fail before reaching the helper.

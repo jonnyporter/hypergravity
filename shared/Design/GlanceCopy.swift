@@ -20,7 +20,7 @@ enum GlanceCopy {
     }
 
     static func refreshFailed(_ time: String) -> String {
-        tr("GlanceCopy.refreshFailed", "As of {1}, couldn’t refresh", "\(time)") // words: draft
+        tr("GlanceCopy.refreshFailed", "Couldn’t refresh, as of {1}", "\(time)") // words: draft
     }
 
     static var refreshFailedNoTime: String { tr("GlanceCopy.refreshFailedNoTime", "Couldn’t refresh") } // words: draft
@@ -68,9 +68,9 @@ enum GlanceCopy {
     }
 
     // Empty, loading, and locked states
-    static var noSessions: String { tr("GlanceCopy.noSessions", "No sessions waiting") } // words: draft
+    static var noSessions: String { tr("GlanceCopy.noSessions", "No current sessions") } // words: draft
     static var noLimits: String { tr("GlanceCopy.noLimits", "No limits reported yet") } // words: draft
-    static var noCustom: String { tr("GlanceCopy.noCustom", "No agent widget configured") } // words: draft
+    static var noCustom: String { tr("GlanceCopy.noCustom", "No agent widget set up") } // words: draft
     static var lockedCustomNoTime: String { tr("GlanceCopy.lockedCustomNoTime", "Agent widget") } // words: draft
 
     static func lockedCustom(_ time: String) -> String {
@@ -103,10 +103,10 @@ enum GlanceCopy {
     // Settings
     static var privacyHeading: String { tr("GlanceCopy.privacyHeading", "Widgets and Lock Screen") } // words: draft
     static var privacyToggle: String { tr("GlanceCopy.privacyToggle", "Show titles and file names on Lock Screen") } // words: draft
-    static var privacyNote: String { tr("GlanceCopy.privacyNote", "Hides code, commands, file names, and titles on locked screens.") } // words: draft
+    static var privacyNote: String { tr("GlanceCopy.privacyNote", "When off, hides code, commands, file names, and titles on locked screens.") } // words: draft
     static var noCustomSaved: String { tr("GlanceCopy.noCustomSaved", "No agent widgets saved") } // words: draft
     static var removeButton: String { tr("GlanceCopy.removeButton", "Remove") } // words: draft
-    static var removeFailed: String { tr("GlanceCopy.removeFailed", "Couldn’t remove widget.") } // words: draft
+    static var removeFailed: String { tr("GlanceCopy.removeFailed", "Couldn’t remove the widget.") } // words: draft
 
     static func updatedBy(_ by: String, _ time: String) -> String {
         tr("GlanceCopy.updatedBy", "Updated by {1}, {2}", "\(by)", "\(time)") // words: draft
@@ -122,7 +122,7 @@ enum GlanceCopy {
 
     // Links and prepared prompts
     static func linkSource(_ from: String) -> String {
-        tr("GlanceCopy.linkSource", "Draft filled from link. Source not verified: {1}. Review before sending.", "\(from)") // words: draft
+        tr("GlanceCopy.linkSource", "Draft filled from a link. Source not verified: {1}. Review before sending.", "\(from)") // words: draft
     }
 
     static var linkSourceUnknown: String { tr("GlanceCopy.linkSourceUnknown", "Draft filled from an external link. Source not verified. Review before sending.") } // words: draft
@@ -141,13 +141,13 @@ enum GlanceCopy {
 
     // Shortcuts and Siri
     static var intentAlreadyAnswered: String { tr("GlanceCopy.intentAlreadyAnswered", "Already answered. Nothing changed.") } // words: draft
-    static var intentNoAgent: String { tr("GlanceCopy.intentNoAgent", "No ready agent on this Mac.") } // words: draft
-    static var intentNotPaired: String { tr("GlanceCopy.intentNotPaired", "Not paired with a Mac yet.") } // words: draft
+    static var intentNoAgent: String { tr("GlanceCopy.intentNoAgent", "No ready agent on your Mac.") } // words: draft
+    static var intentNotPaired: String { tr("GlanceCopy.intentNotPaired", "Not paired with a Mac yet. Pair your Mac in Hypergravity.") } // words: draft
     static var intentNeedsScreen: String { tr("GlanceCopy.intentNeedsScreen", "Review this action in Hypergravity before allowing it.") } // words: draft
     static var intentRequestFailed: String { tr("GlanceCopy.intentRequestFailed", "Couldn’t reach your Mac.") } // words: draft
 
     static func intentCreateOnly(_ id: String) -> String {
-        tr("GlanceCopy.intentCreateOnly", "Created session, couldn’t send message.") // words: draft
+        tr("GlanceCopy.intentCreateOnly", "Created the session, but couldn’t send your message.") // words: draft
     }
 
     static func intentStarted(_ title: String, _ project: String) -> String {
@@ -155,7 +155,7 @@ enum GlanceCopy {
     }
 
     static func intentAllowed(_ cmd: String, _ title: String) -> String {
-        tr("GlanceCopy.intentAllowed", "Allowed `{1}` in {2}", "\(cmd)", "\(title)") // words: draft
+        tr("GlanceCopy.intentAllowed", "Allowed `{1}` in “{2}”", "\(cmd)", "\(title)") // words: draft
     }
 
     private static func number(_ count: Int) -> String {

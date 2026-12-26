@@ -198,7 +198,7 @@ struct AgentWidgetSlotQuery: EntityQuery {
 
 struct CustomAgentWidgetConfigurationIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Agent widget" // words: draft
-    static var description: IntentDescription? = IntentDescription("Show one agent-updated widget slot.") // words: draft
+    static var description: IntentDescription? = IntentDescription("Show a widget slot updated by an agent.") // words: draft
 
     @Parameter(title: "Slot") // words: draft
     var slot: AgentWidgetSlotEntity?

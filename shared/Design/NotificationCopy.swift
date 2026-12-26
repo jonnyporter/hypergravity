@@ -15,17 +15,17 @@ enum NotificationCopy {
     static var off: String { tr("NotificationCopy.off", "Off") } // words: draft
 
     // Notes under the three-stop choice
-    static var needsYouNote: String { tr("NotificationCopy.needsYouNote", "Alerts only when a session waits for your decision or hits a problem.") } // words: draft
-    static var alsoReadyNote: String { tr("NotificationCopy.alsoReadyNote", "Alerts when a session needs you or finishes ready for review.") } // words: draft
+    static var needsYouNote: String { tr("NotificationCopy.needsYouNote", "Alerts only when a session is waiting for your decision or hits a problem.") } // words: draft
+    static var alsoReadyNote: String { tr("NotificationCopy.alsoReadyNote", "Alerts when a session needs you or is ready for review.") } // words: draft
     static var offNote: String { tr("NotificationCopy.offNote", "No alerts or badges on this device.") } // words: draft
 
     // Closed-app status
-    static var closedHeading: String { tr("NotificationCopy.closedHeading", "While app is closed") } // words: draft
+    static var closedHeading: String { tr("NotificationCopy.closedHeading", "While the app is closed") } // words: draft
     static var readyRelay: String { tr("NotificationCopy.readyRelay", "Ready through the relay, encrypted end to end.") } // words: draft
-    static var checking: String { tr("NotificationCopy.checking", "Checking notification status.") } // words: draft
-    static var relayOff: String { tr("NotificationCopy.relayOff", "Turn on “Reach this Mac from anywhere” on your Mac for alerts away from home.") } // words: draft
-    static var relayNoKey: String { tr("NotificationCopy.relayNoKey", "Push notifications aren’t active on the relay yet.") } // words: draft
-    static var oldMac: String { tr("NotificationCopy.oldMac", "Update Hypergravity on your Mac for notifications while closed.") } // words: draft
+    static var checking: String { tr("NotificationCopy.checking", "Checking notification status") } // words: draft
+    static var relayOff: String { tr("NotificationCopy.relayOff", "Turn on “Reach this Mac from anywhere” on your Mac for alerts while the app is closed.") } // words: draft
+    static var relayNoKey: String { tr("NotificationCopy.relayNoKey", "Push notifications aren’t set up on the relay yet.") } // words: draft
+    static var oldMac: String { tr("NotificationCopy.oldMac", "Update Hypergravity on your Mac to get notifications while the app is closed.") } // words: draft
 
     // System permission
     static var osOff: String { tr("NotificationCopy.osOff", "Notifications are off in Settings.") } // words: draft
@@ -34,7 +34,7 @@ enum NotificationCopy {
 
     // Lock Screen
     static var lockHeading: String { tr("NotificationCopy.lockHeading", "Lock Screen") } // words: draft
-    static var lockNote: String { tr("NotificationCopy.lockNote", "Live Activity shows active work while sessions run or wait for you.") } // words: draft
+    static var lockNote: String { tr("NotificationCopy.lockNote", "Live Activity shows your sessions while they’re working or waiting for you.") } // words: draft
     static var liveStale: String { tr("NotificationCopy.liveStale", "Can’t reach your Mac") } // words: draft
 
     // Banner actions
@@ -45,7 +45,7 @@ enum NotificationCopy {
     static var answer: String { tr("NotificationCopy.answer", "Answer") } // words: draft
 
     // Errors and prompts
-    static var fallbackBody: String { tr("NotificationCopy.fallbackBody", "Open Hypergravity to view update.") } // words: draft
+    static var fallbackBody: String { tr("NotificationCopy.fallbackBody", "Open Hypergravity to view the update.") } // words: draft
     static var actionFailed: String { tr("NotificationCopy.actionFailed", "Couldn’t reach your Mac. Open Hypergravity to try again.") } // words: draft
     static var faceReason: String { tr("NotificationCopy.faceReason", "Confirm this approval") } // words: draft
     static var noPasscode: String { tr("NotificationCopy.noPasscode", "Set a passcode on this iPhone to approve this action.") } // words: draft
@@ -76,9 +76,9 @@ enum NotificationCopy {
 }
 
 extension NotificationCopy {
-    static var pushKeychain: String { tr("NotificationCopy.pushKeychain", "Couldn’t access the shared Keychain group.") }
-    static func pushSaveError(_ value: String) -> String { tr("NotificationCopy.pushSaveError", "Couldn’t save push keys on this device ({1}).", "\(value)") }
+    static var pushKeychain: String { tr("NotificationCopy.pushKeychain", "Couldn’t access this device’s Keychain for push notifications.") }
+    static func pushSaveError(_ value: String) -> String { tr("NotificationCopy.pushSaveError", "Couldn’t save push notification keys on this device (Keychain error {1}).", "\(value)") }
     static var widgetCredentials: String { tr("NotificationCopy.widgetCredentials", "Couldn’t prepare widget connection details.") }
-    static var widgetKeychain: String { tr("NotificationCopy.widgetKeychain", "Couldn’t access the shared Keychain group.") }
-    static func widgetSaveError(_ value: String) -> String { tr("NotificationCopy.widgetSaveError", "Couldn’t save widget credentials on this device ({1}).", "\(value)") }
+    static var widgetKeychain: String { tr("NotificationCopy.widgetKeychain", "Couldn’t access this device’s Keychain for widgets.") }
+    static func widgetSaveError(_ value: String) -> String { tr("NotificationCopy.widgetSaveError", "Couldn’t save widget connection details on this device (Keychain error {1}).", "\(value)") }
 }

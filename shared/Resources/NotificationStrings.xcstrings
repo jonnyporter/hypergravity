@@ -73,7 +73,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Alerts only when a session waits for your decision or hits a problem."
+            "value": "Alerts only when a session is waiting for your decision or hits a problem."
           }
         }
       }
@@ -84,7 +84,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Alerts when a session needs you or finishes ready for review."
+            "value": "Alerts when a session needs you or is ready for review."
           }
         }
       }
@@ -106,7 +106,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "While app is closed"
+            "value": "While the app is closed"
           }
         }
       }
@@ -128,7 +128,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking notification status."
+            "value": "Checking notification status"
           }
         }
       }
@@ -139,7 +139,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn on “Reach this Mac from anywhere” on your Mac for alerts away from home."
+            "value": "Turn on “Reach this Mac from anywhere” on your Mac for alerts while the app is closed."
           }
         }
       }
@@ -150,7 +150,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Push notifications aren’t active on the relay yet."
+            "value": "Push notifications aren’t set up on the relay yet."
           }
         }
       }
@@ -161,7 +161,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Hypergravity on your Mac for notifications while closed."
+            "value": "Update Hypergravity on your Mac to get notifications while the app is closed."
           }
         }
       }
@@ -216,7 +216,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live Activity shows active work while sessions run or wait for you."
+            "value": "Live Activity shows your sessions while they’re working or waiting for you."
           }
         }
       }
@@ -293,7 +293,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Hypergravity to view update."
+            "value": "Open Hypergravity to view the update."
           }
         }
       }
@@ -546,7 +546,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "As of {1}, couldn’t refresh"
+            "value": "Couldn’t refresh, as of {1}"
           }
         }
       }
@@ -722,7 +722,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No sessions waiting"
+            "value": "No current sessions"
           }
         }
       }
@@ -744,7 +744,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No agent widget configured"
+            "value": "No agent widget set up"
           }
         }
       }
@@ -953,7 +953,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hides code, commands, file names, and titles on locked screens."
+            "value": "When off, hides code, commands, file names, and titles on locked screens."
           }
         }
       }
@@ -986,7 +986,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t remove widget."
+            "value": "Couldn’t remove the widget."
           }
         }
       }
@@ -1030,7 +1030,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Draft filled from link. Source not verified: {1}. Review before sending."
+            "value": "Draft filled from a link. Source not verified: {1}. Review before sending."
           }
         }
       }
@@ -1151,7 +1151,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No ready agent on this Mac."
+            "value": "No ready agent on your Mac."
           }
         }
       }
@@ -1162,7 +1162,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not paired with a Mac yet."
+            "value": "Not paired with a Mac yet. Pair your Mac in Hypergravity."
           }
         }
       }
@@ -1195,7 +1195,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Created session, couldn’t send message."
+            "value": "Created the session, but couldn’t send your message."
           }
         }
       }
@@ -1217,7 +1217,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allowed `{1}` in {2}"
+            "value": "Allowed `{1}` in “{2}”"
           }
         }
       }
@@ -1384,7 +1384,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t access the shared Keychain group."
+            "value": "Couldn’t access this device’s Keychain for push notifications."
           }
         }
       }
@@ -1395,7 +1395,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t save push keys on this device ({1})."
+            "value": "Couldn’t save push notification keys on this device (Keychain error {1})."
           }
         }
       }
@@ -1417,7 +1417,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t access the shared Keychain group."
+            "value": "Couldn’t access this device’s Keychain for widgets."
           }
         }
       }
@@ -1428,7 +1428,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t save widget credentials on this device ({1})."
+            "value": "Couldn’t save widget connection details on this device (Keychain error {1})."
           }
         }
       }

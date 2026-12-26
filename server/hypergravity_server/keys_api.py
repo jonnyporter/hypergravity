@@ -31,11 +31,11 @@ CONTEXTS: tuple[str, ...] = ("everywhere", "composer", "changes", "files", "chec
 CONTEXT_SET: frozenset[str] = frozenset(CONTEXTS)
 CONTEXT_LABELS: dict[str, str] = {
     "everywhere": "Everywhere",  # words: draft
-    "composer": "In message box",  # words: draft
+    "composer": "In the message box",  # words: draft
     "changes": "In Changes",  # words: draft
     "files": "In Files",  # words: draft
     "checks": "In Checks",  # words: draft
-    "list": "In session list",  # words: draft
+    "list": "In the session list",  # words: draft
 }
 
 JSON_MODIFIER_ORDER: tuple[str, ...] = ("command", "option", "control", "shift")

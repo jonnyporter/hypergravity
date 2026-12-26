@@ -499,7 +499,7 @@ struct ToolSkill: Codable, Equatable, Identifiable, Sendable {
 
         var label: String {
             switch self {
-            case .project: return "project" // words: draft
+            case .project: return Copy.Screen.labelProject // words: draft
             case .claude: return Copy.Screen.labelClaudeCode // words: draft
             case .codex: return Copy.Screen.labelCodex // words: draft
             case .antigravity: return Copy.Screen.labelAntigravity // words: draft

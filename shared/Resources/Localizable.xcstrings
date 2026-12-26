@@ -16092,7 +16092,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking servers and skills"
+            "value": "Checking MCP servers and skills"
           }
         }
       },
@@ -16104,7 +16104,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finish on your Mac."
+            "value": "Use Hypergravity on your Mac for this."
           }
         }
       }
@@ -21731,7 +21731,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finish on your Mac."
+            "value": "Use Hypergravity on your Mac for this."
           }
         }
       }
@@ -26976,7 +26976,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In message box"
+            "value": "In the message box"
           }
         }
       }
@@ -27020,7 +27020,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In session list"
+            "value": "In the session list"
           }
         }
       }
@@ -30639,7 +30639,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Mac isn’t responding."
+            "value": "Couldn’t reach your Mac."
           }
         }
       },
@@ -33972,7 +33972,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Searching"
+            "value": "Loading"
           }
         }
       },
@@ -34236,7 +34236,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Authentication"
+            "value": "Sign-in"
           }
         }
       },
@@ -34344,7 +34344,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Server URL"
+            "value": "Server address"
           }
         }
       },
@@ -34428,7 +34428,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No tools listed yet."
+            "value": "No tools listed yet"
           }
         }
       },
@@ -34440,7 +34440,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved."
+            "value": "Saved"
           }
         }
       },
@@ -34452,7 +34452,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t remove this server."
+            "value": "Couldn’t remove this MCP server."
           }
         }
       },
@@ -34596,7 +34596,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only remote https:// addresses can be added from your iPhone."
+            "value": "Only remote HTTPS addresses can be added from your iPhone."
           }
         }
       },
@@ -34644,7 +34644,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Custom URL"
+            "value": "Search address"
           }
         }
       },
@@ -34656,7 +34656,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only remote https:// addresses can be set from your iPhone."
+            "value": "Only remote HTTPS addresses can be set from your iPhone."
           }
         }
       },
@@ -34894,7 +34894,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pair a phone"
+            "value": "Pair a device"
           }
         }
       },
@@ -35590,7 +35590,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pair a phone…"
+            "value": "Pair a device…"
           }
         }
       },
@@ -35698,7 +35698,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Put session aside"
+            "value": "Set session aside"
           }
         }
       },
@@ -35782,7 +35782,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Switch between By state and By project"
+            "value": "Switch between “By state” and “By project”"
           }
         }
       },
@@ -35842,7 +35842,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check guard limits and try again."
+            "value": "Invalid guard limits. Check the values and try again."
           }
         }
       },
@@ -36430,7 +36430,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t reach Hypergravity on this Mac. Original tool files stayed unchanged."
+            "value": "Couldn’t reach Hypergravity on this Mac. Your original files are unchanged."
           }
         }
       },
@@ -36442,7 +36442,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t load imported conversations. Original tool files stayed unchanged."
+            "value": "Couldn’t load the scanned conversation list. Your original files are unchanged."
           }
         }
       },
@@ -36454,7 +36454,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t finish scanning external tools. Original tool files stayed unchanged."
+            "value": "Couldn’t finish scanning for conversations. Your original files are unchanged."
           }
         }
       },
@@ -36490,7 +36490,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t clear the imported conversation list. Original tool files stayed unchanged."
+            "value": "Couldn’t clear the scanned conversation list. Your original files are unchanged."
           }
         }
       },
@@ -36538,7 +36538,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Look again"
+            "value": "Refresh"
           }
         }
       },
@@ -36970,7 +36970,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Create code"
+            "value": "Create QR code"
           }
         }
       },
@@ -36982,7 +36982,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cancel code"
+            "value": "Cancel QR code"
           }
         }
       },
@@ -36994,7 +36994,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy this link into Places on the other Mac. Keep it private."
+            "value": "Copy the pairing link and paste it into Places on the other Mac. Keep it private."
           }
         }
       },
@@ -37042,7 +37042,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hypergravity on your Mac is an older version started in Terminal. Create a new code there."
+            "value": "Hypergravity on your Mac is an older version started in Terminal. Create a new QR code there."
           }
         }
       },
@@ -37054,7 +37054,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The connection to your iPhone is encrypted now. Update Hypergravity on your iPhone, then scan this code once. Anyone with this code can access this Mac’s sessions, so keep it private."
+            "value": "The connection to your iPhone is encrypted now. Update Hypergravity on your iPhone, then scan this QR code to pair again. Anyone with this QR code can access this Mac’s sessions, so keep it private."
           }
         }
       },
@@ -37114,7 +37114,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Every paired device will be disconnected at once and must pair again. Sessions and settings stay unchanged."
+            "value": "All paired devices will be disconnected and must pair again. Sessions and settings won’t change."
           }
         }
       },
@@ -37234,7 +37234,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t open pull request session. Try again."
+            "value": "Couldn’t open the pull request session. Try again."
           }
         }
       },
@@ -37594,7 +37594,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove {1}? Sessions stay."
+            "value": "Remove {1}? Your sessions won’t be deleted."
           }
         }
       },
@@ -37966,7 +37966,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t send decision. Try again."
+            "value": "Couldn’t send your decision. Try again."
           }
         }
       },
@@ -38182,7 +38182,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t remove server."
+            "value": "Couldn’t remove this MCP server."
           }
         }
       },
@@ -38266,7 +38266,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter new key to replace"
+            "value": "Enter a new key to replace the saved one"
           }
         }
       },
@@ -38410,7 +38410,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Mac"
+            "value": "Model on this Mac"
           }
         }
       },
@@ -38518,7 +38518,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose two ready agents to start a race."
+            "value": "Choose 2 ready agents to start a race."
           }
         }
       },
@@ -38530,7 +38530,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose two different agents or models."
+            "value": "Choose 2 different agents or models."
           }
         }
       },
@@ -38554,7 +38554,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add at least one part before starting."
+            "value": "Add at least 1 part before starting."
           }
         }
       },
@@ -38590,7 +38590,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Selected agent isn’t ready for “{1}”."
+            "value": "The selected agent isn’t ready for “{1}”."
           }
         }
       },
@@ -38698,7 +38698,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Emptied file min lines (20 to 5,000)"
+            "value": "Emptied file, minimum lines (20 to 5,000)"
           }
         }
       },
@@ -38710,7 +38710,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Emptied file min bytes (512 to 1,048,576)"
+            "value": "Emptied file, minimum bytes (512 to 1,048,576)"
           }
         }
       },
@@ -38722,7 +38722,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Minimum free disk, GB (0.5 to 50)"
+            "value": "Minimum free disk space, GB (0.5 to 50)"
           }
         }
       },
@@ -38734,7 +38734,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Max disk drop per run, GB (1 to 100)"
+            "value": "Maximum disk space drop per session, GB (1 to 100)"
           }
         }
       },
@@ -38746,7 +38746,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hand-over order"
+            "value": "Handover order"
           }
         }
       },
@@ -38782,7 +38782,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not in order"
+            "value": "Not in handover order"
           }
         }
       },
@@ -38890,7 +38890,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking race"
+            "value": "Loading race"
           }
         }
       },
@@ -38902,7 +38902,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No active race for this session."
+            "value": "No race for this session"
           }
         }
       },
@@ -38914,7 +38914,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove losing copy?"
+            "value": "Remove the other copy?"
           }
         }
       },
@@ -38926,7 +38926,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Moves the losing copy out of disk and archives its session while keeping race metrics."
+            "value": "Removes the other copy from disk and sets its session aside. The race results won’t be deleted."
           }
         }
       },
@@ -39262,7 +39262,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge this work?"
+            "value": "Merge these changes?"
           }
         }
       },
@@ -39694,7 +39694,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In message box"
+            "value": "In the message box"
           }
         }
       },
@@ -39742,7 +39742,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In session list"
+            "value": "In the session list"
           }
         }
       },
@@ -39838,7 +39838,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shortcut for {1} is listed more than once."
+            "value": "More than one shortcut is listed for {1}."
           }
         }
       },
@@ -39886,7 +39886,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} can only be used without modifiers in message box, session list, or Checks."
+            "value": "{1} needs a modifier key outside the message box, the session list, and Checks."
           }
         }
       },
@@ -39898,7 +39898,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} can only be used without modifiers in session list."
+            "value": "{1} needs a modifier key outside the session list."
           }
         }
       },
@@ -39910,7 +39910,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} can only be used without modifiers in session list or Checks."
+            "value": "{1} needs a modifier key outside the session list and Checks."
           }
         }
       },
@@ -40410,7 +40410,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Has clash"
+            "value": "Has a clash"
           }
         }
       },
@@ -40986,7 +40986,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mentions network"
+            "value": "Mentions network access"
           }
         }
       },
@@ -41022,7 +41022,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "mentions network"
+            "value": "mentions network access"
           }
         }
       },
@@ -41046,7 +41046,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Web on"
+            "value": "Web access on"
           }
         }
       },
@@ -41058,7 +41058,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Web off"
+            "value": "Web access off"
           }
         }
       },
@@ -41070,7 +41070,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finish on your Mac."
+            "value": "Use Hypergravity on your Mac for this."
           }
         }
       },
@@ -41106,7 +41106,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} active"
+            "value": "{1} ready"
           }
         }
       },
@@ -41226,7 +41226,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking servers and skills"
+            "value": "Checking MCP servers and skills"
           }
         }
       },
@@ -41332,7 +41332,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The reply did not match this request."
+            "value": "The response didn’t match this request."
           }
         }
       },
@@ -42610,13 +42610,13 @@
       },
       "comment": "System language"
     },
-    "Show one agent-updated metric, progress bar, list, or status.": {
+    "Show a metric, progress bar, list, or status updated by an agent.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show one agent-updated metric, progress bar, list, or status."
+            "value": "Show a metric, progress bar, list, or status updated by an agent."
           }
         }
       },
@@ -42694,13 +42694,13 @@
       },
       "comment": "System language"
     },
-    "Show one agent-updated widget slot.": {
+    "Show a widget slot updated by an agent.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show one agent-updated widget slot."
+            "value": "Show a widget slot updated by an agent."
           }
         }
       },
@@ -42754,13 +42754,13 @@
       },
       "comment": "System language"
     },
-    "See what needs you, what runs, and plan limits.": {
+    "See what needs you, what’s running, and plan limits.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "See what needs you, what runs, and plan limits."
+            "value": "See what needs you, what’s running, and plan limits."
           }
         }
       },
@@ -45604,7 +45604,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} unresolved note"
+            "value": "{1} unresolved comment"
           }
         }
       }
@@ -45615,7 +45615,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} unresolved notes"
+            "value": "{1} unresolved comments"
           }
         }
       }
@@ -45626,7 +45626,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} unresolved notes"
+            "value": "{1} unresolved comments"
           }
         }
       }
@@ -45637,7 +45637,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} unresolved notes"
+            "value": "{1} unresolved comments"
           }
         }
       }
@@ -46330,7 +46330,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show less"
+            "value": "Hide details"
           }
         }
       }
@@ -46649,7 +46649,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Mac isn’t responding."
+            "value": "Couldn’t reach your Mac."
           }
         }
       }
@@ -49368,6 +49368,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open guest link in your browser?"
+          }
+        }
+      }
+    },
+    "Screen.labelYourMacIsnTResponding.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach Hypergravity on this Mac."
           }
         }
       }

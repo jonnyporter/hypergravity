@@ -84,7 +84,7 @@ struct RelayProblemTests {
 
     @Test func theWordsForDevelopersStayAway() {
         for error in [MacChannelError.ended, .timedOut, .closed(code: 1011, reason: "Traceback")] {
-            #expect(APIError.from(error).localizedDescription == "Your Mac isn’t responding.")
+            #expect(APIError.from(error).localizedDescription == "Couldn’t reach your Mac.")
         }
         #expect(APIError.untrustedServer("Port 80").localizedDescription == "Something else responded instead of your Mac.")
     }

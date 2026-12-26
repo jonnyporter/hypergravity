@@ -350,7 +350,7 @@ def test_hyg_keys_end_to_end_and_help(home: MovingInHome) -> None:
     assert defaults.returncode == 0, defaults.stderr
     assert "changes" in defaults.stdout
     assert "⌥⌘1" in defaults.stdout
-    assert "In message box" in defaults.stdout
+    assert "In the message box" in defaults.stdout
 
     no_custom = home.hyg(home.root, "keys", "--custom")
     assert no_custom.returncode == 0, no_custom.stderr

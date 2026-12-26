@@ -1059,8 +1059,8 @@ struct AgentManagementRequestsTests {
         let verbatim = EndpointTestResponse(ok: false, rawMessage: Copy.Agents.olderHelper)
         #expect(verbatim.statusMessage(hasKey: true) == Copy.Agents.olderHelper)
         #expect(verbatim.statusMessage(hasKey: false) == Copy.Agents.olderHelper)
-        let offline = EndpointTestResponse(ok: false, rawMessage: "Your Mac isn’t responding.")
-        #expect(offline.statusMessage(hasKey: true) == "Your Mac isn’t responding.")
+        let offline = EndpointTestResponse(ok: false, rawMessage: "Couldn’t reach your Mac.")
+        #expect(offline.statusMessage(hasKey: true) == "Couldn’t reach your Mac.")
     }
 }
 
@@ -1128,7 +1128,7 @@ struct ExternalMCPAndRouteGuardTests {
         )
         #expect(
             AgentManagementSupport.errorMessage(for: APIError.networkError("offline"), fallback: Copy.Agents.acpProbeFailed)
-                == "Your Mac isn’t responding."
+                == "Couldn’t reach your Mac."
         )
         #expect(
             AgentManagementSupport.errorMessage(for: APIError.unauthorized, fallback: Copy.Agents.acpProbeFailed)

@@ -2085,7 +2085,7 @@ final class ModelTests: XCTestCase {
             autoMerge: false
         )
         XCTAssertEqual(PullRequestPanelPolicy.hostName(for: open), "GitHub")
-        XCTAssertEqual(PullRequestPanelPolicy.stateSummary(for: open), "Open on GitHub, 1 check failed, 1 unresolved note")
+        XCTAssertEqual(PullRequestPanelPolicy.stateSummary(for: open), "Open on GitHub, 1 check failed, 1 unresolved comment")
         XCTAssertEqual(PullRequestPanelPolicy.baseLine(for: open), "Into hyg/parent, auto-merge off")
         XCTAssertEqual(PullRequestPanelPolicy.availableActions(for: open), [.merge, .squash, .autoMerge, .close, .updateBase])
         XCTAssertEqual(PullRequestPanelPolicy.actionTitle(.autoMerge, autoMerge: true), "Disable auto-merge")
@@ -2278,7 +2278,7 @@ final class ModelTests: XCTestCase {
         await store.loadSnapshot()
         XCTAssertTrue(store.isSupported)
         XCTAssertTrue(store.showsOverviewRow)
-        XCTAssertEqual(store.snapshot?.summaryLine, "Web off, 1 server, 1 skill")
+        XCTAssertEqual(store.snapshot?.summaryLine, "Web access off, 1 server, 1 skill")
     }
 
     func testMacToolsStoreMutationsRollbackAndRedactSecrets() async {
