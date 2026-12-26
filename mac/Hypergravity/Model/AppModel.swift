@@ -955,6 +955,68 @@ final class AppModel {
         if rows != models { models = rows }
     }
 
+    func loadModelSettings() async {
+        guard let work = modelsWork else { return }
+        if !work.hasLoaded {
+            await work.refresh(again: false)
+            syncModelsFromWork()
+            await work.loadSettings()
+        } else {
+            async let settingsLoad: Void = work.loadSettings()
+            await work.refresh(again: false)
+            syncModelsFromWork()
+            await settingsLoad
+        }
+    }
+
+    func changeModelSettings(_ change: ModelSettingsChange) async {
+        guard let work = modelsWork else { return }
+        await work.changeSettings(change)
+        syncModelsFromWork()
+        if change.runWith != nil {
+            modelEpoch += 1
+            lastLoadedContext = nil
+            modelLoadedContexts = [:]
+            statusLoadedContext = nil
+            reading = nil
+            refresh(all: true)
+        }
+    }
+
+    func addModelPlace(_ path: String) async {
+        guard let work = modelsWork else { return }
+        await work.addPlace(path)
+        syncModelsFromWork()
+    }
+
+    func forgetModelPlace(_ path: String) async {
+        guard let work = modelsWork else { return }
+        await work.forgetPlace(path)
+        syncModelsFromWork()
+    }
+
+    /// Saves a new LM Studio address and returns the helper's refusal line if it fails.
+    func changeLMStudioURL(_ url: String) async -> String? {
+        guard let client else { return nil }
+        do {
+            settings = try await client.changeHelperSettings(HelperSettingsChange(lmStudioURL: url))
+            refresh(all: true)
+            if let work = modelsWork {
+                Task { [weak self] in
+                    await work.refresh(again: false)
+                    self?.syncModelsFromWork()
+                }
+            }
+            return nil
+        } catch {
+            guard !error.isCancellation else { return nil }
+            if case let APIError.serverError(_, message)? = error as? APIError, !message.isEmpty {
+                return message
+            }
+            return error.localizedDescription
+        }
+    }
+
     /// Asks the helper to start LM Studio's server, or opens the app when that is not enough.
     func startLMStudio() async {
         guard LMStudio.app != nil else {

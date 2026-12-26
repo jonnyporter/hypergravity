@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, agents, colors, connection, keyboard
+    case general, agents, models, colors, connection, keyboard
 
     var id: String { rawValue }
 
@@ -9,6 +9,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "General"
         case .agents: return Copy.Agents.name
+        case .models: return Copy.Models.settingsName
         case .colors: return "Colors"
         case .connection: return "Connection"
         case .keyboard: return "Keyboard"
@@ -40,6 +41,7 @@ struct SettingsView: View {
                 switch page {
                 case .general: GeneralPage()
                 case .agents: AgentsPage()
+                case .models: ModelSettingsView()
                 case .colors: ColorsPage()
                 case .connection: ConnectionPage()
                 case .keyboard: KeyboardPage()
@@ -73,7 +75,7 @@ private struct PageRow: View {
 }
 
 /// A page's own margins, and scrolling when the text is set large.
-private struct PageScroll<Content: View>: View {
+struct PageScroll<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -318,34 +320,11 @@ private struct ColorsPage: View {
 
 private struct ConnectionPage: View {
     @Environment(AppModel.self) private var app
-    @State private var address = ""
 
     var body: some View {
         PageScroll {
             helper
             if let settings = app.settings {
-                MacLabel("Models").padding(.top, 24).padding(.bottom, 6)
-                VStack(alignment: .leading, spacing: 8) {
-                    MacRowText(title: "LM Studio address", note: "LM Studio can also run on another Mac on your network.")
-                    HStack(spacing: 10) {
-                        TextField("", text: $address)
-                            .textFieldStyle(.plain)
-                            .type(.macMono)
-                            .foregroundStyle(HG.ink)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(HG.dim, lineWidth: 1) }
-                            .accessibilityLabel("LM Studio address")
-                            .onSubmit(save)
-                        Button("Save", action: save)
-                            .buttonStyle(.macPill(isFilled: false))
-                            .disabled(address == settings.lmStudioURL || address.isEmpty)
-                    }
-                }
-                .padding(.vertical, 10)
-                .overlay(alignment: .top) { Rule() }
-                .onAppear { address = settings.lmStudioURL }
-
                 MacLabel("Phones").padding(.top, 24).padding(.bottom, 6)
                 SwitchRow(
                     title: "Reach this Mac from anywhere",
@@ -387,13 +366,6 @@ private struct ConnectionPage: View {
                 }
                 Button("Show log") { Outside.showInFinder(app.supervisor.files.log.path) }.buttonStyle(.macQuiet())
             }
-        }
-    }
-
-    private func save() {
-        Task {
-            await app.change(HelperSettingsChange(lmStudioURL: address.trimmingCharacters(in: .whitespaces)))
-            if let settings = app.settings { address = settings.lmStudioURL }
         }
     }
 }

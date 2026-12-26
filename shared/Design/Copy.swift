@@ -1501,5 +1501,119 @@ enum Copy {
         static let showsDetails = "Shows model details"
         // words: draft
         static let hidesDetails = "Hides model details"
+
+        // MARK: Settings
+
+        // words: draft
+        /// Where: entry in the settings sidebar of the Mac app. Longest: 12.
+        static let settingsName = "Models"
+        // words: draft
+        /// Where: quiet line in model settings while settings are loading from this Mac. Longest: 24.
+        static let loadingSettings = "Loading settings"
+
+        // words: draft
+        /// Where: heading of the folders section in model settings. Longest: 16.
+        static let foldersHeading = "Folders"
+        // words: draft
+        /// Where: count beside a folder name in model settings. Longest: 18.
+        static func folderModelCount(_ count: Int) -> String {
+            count == 0 ? "No models" : CountWords.number(count, "model", "models")
+        }
+        // words: draft
+        /// Where: fallback line on a folder row when macOS blocks access and the helper sent no line.
+        /// Longest: 50.
+        static let placeNoAccess = "macOS doesn’t allow access to this folder"
+        // words: draft
+        /// Where: in place of the folder list when no model folders exist yet. Longest: 44.
+        static let noFolders = "No model folders found yet."
+        // words: draft
+        /// Where: button under the list of folders in model settings. Longest: 18.
+        static let addFolder = "Add a folder"
+        // words: draft
+        /// Where: confirm button and message of the folder panel for adding a model folder.
+        static let addFolderPrompt = "Add"
+        // words: draft
+        static let addFolderMessage = "Choose a folder that holds models."
+        // words: draft
+        /// Where: quiet button on a folder row that the person added in Hypergravity. Longest: 12.
+        static let forgetFolder = "Forget"
+        // words: draft
+        /// Where: quiet line below added folders in model settings. True: forgetting only removes
+        /// the folder from Hypergravity's list and never touches files. Longest: 100.
+        static let forgetFolderNote = "Forgetting a folder stops Hypergravity from looking there. Its files stay on disk."
+
+        // words: draft
+        /// Where: heading above the download destination folder in model settings. Longest: 24.
+        static let newModelsGoTo = "New models go to"
+        // words: draft
+        /// Where: button beside the download destination folder in model settings. Longest: 12.
+        static let changeFolder = "Change"
+        // words: draft
+        /// Where: confirm button and message of the folder panel for choosing where new models go.
+        static let chooseFolderPrompt = "Choose"
+        // words: draft
+        static let chooseFolderMessage = "Choose where new models are saved."
+        // words: draft
+        /// Where: button shown beside Change only after the person chose a custom folder. Longest: 16.
+        static let useDefaultFolder = "Use default"
+
+        // words: draft
+        /// Where: heading above the idle unload picker in model settings. Longest: 28.
+        static let unloadAfter = "Unload a model after"
+        // words: draft
+        /// Where: one sentence below the idle unload heading in model settings. Longest: 90.
+        static let unloadAfterNote = "Frees memory for other apps when no session is using the model."
+        // words: draft
+        /// Where: option in the idle unload picker in model settings. Longest: 10.
+        static func idleMinutes(_ minutes: Int) -> String { "\(CountWords.number(minutes)) min" }
+        // words: draft
+        static let idleNever = "Never"
+
+        // words: draft
+        /// Where: heading above the disk space setting for saved conversation state in model settings.
+        /// Longest: 44.
+        static let keepReadHeading = "Disk space for what models have read"
+        // words: draft
+        /// Where: one sentence below the disk space heading in model settings. Longest: 110.
+        static let keepReadNote = "Lets a long conversation continue right away after a pause instead of being read again."
+        // words: draft
+        /// Where: VoiceOver label for the GB text field in model settings. Longest: 44.
+        static let keepReadFieldLabel = "Disk space in gigabytes"
+        // words: draft
+        /// Where: unit beside the GB text field in model settings. Longest: 4.
+        static let gigabytesUnit = "GB"
+        // words: draft
+        /// Where: options in the disk space picker in model settings. Longest: 10.
+        static let keepReadOff = "Off"
+        // words: draft
+        static func keepReadAmount(_ gigabytes: Int) -> String { "\(CountWords.number(gigabytes)) GB" }
+
+        // words: draft
+        /// Where: heading above the choice of program that runs models in model settings. Longest: 24.
+        static let runWithHeading = "Run models with"
+        // words: draft
+        /// Where: option in model settings for Hypergravity's built-in model runner. This is the only
+        /// place in the app where the name Perigee appears. Longest: 12.
+        static let runnerPerigee = "Perigee"
+        // words: draft
+        /// Where: one sentence below Perigee in model settings. Longest: 90.
+        static let runnerPerigeeNote = "Runs models directly in Hypergravity without another app."
+        // words: draft
+        /// Where: option in model settings when LM Studio is installed or chosen. Longest: 14.
+        static let runnerLMStudio = "LM Studio"
+        // words: draft
+        /// Where: one sentence below LM Studio in model settings. Longest: 90.
+        static let runnerLMStudioNote = "Uses LM Studio to run models from its folder."
+
+        // words: draft
+        /// Where: heading above the LM Studio address field in model settings, shown only when
+        /// LM Studio is chosen or installed. Longest: 24.
+        static let lmStudioAddress = "LM Studio address"
+        // words: draft
+        /// Where: note below LM Studio address in model settings. Longest: 70.
+        static let lmStudioAddressNote = "LM Studio can also run on another Mac on your network."
+        // words: draft
+        /// Where: button beside the LM Studio address field in model settings. Longest: 10.
+        static let save = "Save"
     }
 }

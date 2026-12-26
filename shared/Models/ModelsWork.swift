@@ -223,7 +223,31 @@ final class ModelsWork {
     private(set) var query = ""
     private(set) var isSearching = false
 
+    /// Which section of model settings a refusal or error belongs to.
+    enum SettingsSection: Hashable, Sendable {
+        case folders
+        case folderForNew
+        case idleMinutes
+        case keepReadGB
+        case runWith
+    }
+
+    private struct PendingSettingsChange {
+        let id: UInt64
+        let change: ModelSettingsChange
+    }
+
     private(set) var settings: ModelSettings?
+    private(set) var isLoadingSettings = false
+    private(set) var settingsUnsupported = false
+    /// One-line error from `loadSettings()`, kept separate so a concurrent `refresh()` cannot wipe it.
+    private(set) var settingsLoadProblem: String?
+    /// One-line refusal or error per model settings section.
+    private(set) var settingsProblems: [SettingsSection: String] = [:]
+    /// Folder paths currently being added or forgotten.
+    private(set) var busyPlaces: Set<String> = []
+    /// Folder paths forgotten on the helper while its background scan updates `places`.
+    private(set) var forgettingPlaces: Set<String> = []
     /// What the loaded or loading model does at this moment, from `/api/status`.
     private(set) var now: ModelNow?
     /// The model that was loaded before, and why it was unloaded.
@@ -279,8 +303,12 @@ final class ModelsWork {
     @ObservationIgnored private var activeLoad: ActiveLoad?
     @ObservationIgnored private var cancelledLoads: Set<UUID> = []
     @ObservationIgnored private var activeCancelLoad: ActiveCancelLoad?
-    @ObservationIgnored private var busyPlaces: Set<String> = []
-    @ObservationIgnored private var isChangingSettings = false
+    @ObservationIgnored private var confirmedSettings: ModelSettings?
+    @ObservationIgnored private var pendingSettings: [PendingSettingsChange] = []
+    @ObservationIgnored private var nextSettingsChangeID: UInt64 = 0
+    @ObservationIgnored private var settingsGeneration: UInt64 = 0
+    @ObservationIgnored private var latestSettingsLoadGeneration: UInt64 = 0
+    @ObservationIgnored private var settingsSaveTask: Task<Void, Never>?
     @ObservationIgnored private var lastSuggestedFailed = false
     @ObservationIgnored private var lastSearchFailed = false
 
@@ -318,6 +346,7 @@ final class ModelsWork {
         searchTask?.cancel()
         suggestedTask?.cancel()
         refreshTask?.cancel()
+        settingsSaveTask?.cancel()
     }
 
     /// True when the helper runs models on this Mac itself, false for older or LM Studio only helpers.
@@ -347,6 +376,9 @@ final class ModelsWork {
 
     func isBusy(_ rowID: String) -> Bool { busy.contains(rowID) }
     func isBusy(_ model: ModelInfo) -> Bool { busy.contains(model.id) }
+    func isPlaceBusy(_ path: String) -> Bool {
+        busyPlaces.contains(path) || forgettingPlaces.contains(path)
+    }
 
     /// True while any model is going into memory, whether started here or on another device.
     var isAnyModelLoading: Bool {
@@ -373,11 +405,28 @@ final class ModelsWork {
     func problem(forOffer repo: String, variant: String? = nil) -> String? {
         offerProblems[Self.offerKey(repo: repo, variant: variant)]
     }
+    func settingsProblem(for section: SettingsSection) -> String? { settingsProblems[section] }
 
-    func dismissProblem() { problem = nil }
+    /// Top-level error not already displayed inside one of the model settings sections.
+    var generalSettingsProblem: String? {
+        if let settingsLoadProblem { return settingsLoadProblem }
+        guard let problem, !settingsProblems.values.contains(problem) else { return nil }
+        return problem
+    }
+
+    func dismissProblem() {
+        problem = nil
+        settingsLoadProblem = nil
+    }
     func dismissProblem(for rowID: String) { rowProblems[rowID] = nil }
     func dismissOfferProblem(for repo: String, variant: String? = nil) {
         offerProblems[Self.offerKey(repo: repo, variant: variant)] = nil
+    }
+    func dismissSettingsProblem(for section: SettingsSection) {
+        let removed = settingsProblems.removeValue(forKey: section)
+        if let removed, problem == removed {
+            problem = nil
+        }
     }
 
     nonisolated static func offerKey(repo: String, variant: String?) -> String {
@@ -900,7 +949,10 @@ final class ModelsWork {
     func take(_ settings: ModelSettings, ifVersion version: UInt64? = nil) {
         if let version, settingsGeneration != version { return }
         settingsGeneration &+= 1
-        self.settings = settings
+        settingsUnsupported = false
+        settingsLoadProblem = nil
+        confirmedSettings = settings
+        recomputeSettings()
     }
 
     /// Takes live loading progress from `/api/models/loading` while a model goes into memory.
@@ -1038,6 +1090,14 @@ final class ModelsWork {
             pendingArrivals = pendingArrivals.filter { id in
                 guard let arrived = download(id: id)?.modelID else { return refreshTask != nil }
                 return !listedModelIDs.contains(arrived) && refreshTask != nil
+            }
+        }
+        if !forgettingPlaces.isEmpty {
+            if !isLooking {
+                forgettingPlaces.removeAll()
+            } else {
+                let remaining = Set(response.places.map(\.path))
+                forgettingPlaces = forgettingPlaces.intersection(remaining)
             }
         }
         updateLooking()
@@ -1415,67 +1475,171 @@ final class ModelsWork {
     func addPlace(_ path: String) async {
         guard busyPlaces.insert(path).inserted else { return }
         defer { busyPlaces.remove(path) }
-        problem = nil
+        dismissSettingsProblem(for: .folders)
         do {
             try await helper.addModelPlace(path: path)
             await refreshModels(again: false)
         } catch {
             guard !error.isCancellation else { return }
-            problem = Self.errorLine(error)
+            let message = Self.errorLine(error)
+            problem = message
+            settingsProblems[.folders] = message
         }
     }
 
     func forgetPlace(_ path: String) async {
-        guard busyPlaces.insert(path).inserted else { return }
+        guard !isPlaceBusy(path), busyPlaces.insert(path).inserted else { return }
         defer { busyPlaces.remove(path) }
-        problem = nil
+        dismissSettingsProblem(for: .folders)
         do {
             try await helper.forgetModelPlace(path: path)
+            forgettingPlaces.insert(path)
             await refreshModels(again: false)
+            if !isLooking {
+                forgettingPlaces.remove(path)
+            }
         } catch {
             guard !error.isCancellation else { return }
-            problem = Self.errorLine(error)
+            let message = Self.errorLine(error)
+            problem = message
+            settingsProblems[.folders] = message
         }
     }
 
     func loadSettings() async {
-        let version = settingsGeneration
+        settingsGeneration &+= 1
+        let generation = settingsGeneration
+        latestSettingsLoadGeneration = generation
+        isLoadingSettings = true
+        settingsLoadProblem = nil
+        defer {
+            if latestSettingsLoadGeneration == generation {
+                isLoadingSettings = false
+            }
+        }
         do {
             let fetched = try await helper.fetchModelSettings()
-            guard settingsGeneration == version else { return }
-            settingsGeneration &+= 1
-            settings = fetched
+            guard settingsGeneration == generation else { return }
+            settingsUnsupported = false
+            settingsLoadProblem = nil
+            confirmedSettings = fetched
+            recomputeSettings()
+            if generalSettingsProblem != nil {
+                problem = nil
+            }
         } catch {
-            guard !error.isCancellation else { return }
-            if Self.isUnsupportedRoute(error), !supportsLocalModels { return }
-            problem = Self.errorLine(error)
+            guard !error.isCancellation, settingsGeneration == generation else { return }
+            if Self.isUnsupportedRoute(error) {
+                settingsUnsupported = true
+                settingsLoadProblem = nil
+                if !supportsLocalModels { return }
+            }
+            let message = Self.errorLine(error)
+            settingsLoadProblem = message
+            problem = message
         }
     }
 
+    /// Shows the chosen value immediately, saves changes in order, and reverts with the helper's
+    /// line if the helper refuses.
     func changeSettings(_ change: ModelSettingsChange) async {
-        guard !isChangingSettings else { return }
-        isChangingSettings = true
-        defer { isChangingSettings = false }
-        problem = nil
+        let sections = Self.sections(for: change)
         settingsGeneration &+= 1
-        do {
-            let updated = try await helper.changeModelSettings(change)
-            settingsGeneration &+= 1
-            settings = updated
-            if change.runWith != nil {
-                now = nil
-            }
-            if change.runWith != nil || change.folder != nil {
-                await refreshModels(again: false)
-            }
-        } catch {
-            guard !error.isCancellation else { return }
-            problem = Self.errorLine(error)
+        nextSettingsChangeID &+= 1
+        let changeID = nextSettingsChangeID
+        pendingSettings.append(PendingSettingsChange(id: changeID, change: change))
+        recomputeSettings()
+
+        for section in sections {
+            dismissSettingsProblem(for: section)
         }
+        if sections.isEmpty { problem = nil }
+
+        let previousTask = settingsSaveTask
+        let task = Task { [weak self] in
+            await previousTask?.value
+            guard let self else { return }
+            for section in sections {
+                self.dismissSettingsProblem(for: section)
+            }
+            do {
+                let updated = try await self.helper.changeModelSettings(change)
+                self.settingsGeneration &+= 1
+                self.settingsUnsupported = false
+                self.settingsLoadProblem = nil
+                self.pendingSettings.removeAll { $0.id == changeID }
+                self.confirmedSettings = updated
+                self.recomputeSettings()
+                if change.runWith != nil {
+                    self.now = nil
+                }
+                if change.runWith != nil || change.folder != nil {
+                    await self.refreshModels(again: change.folder != nil)
+                }
+            } catch {
+                self.pendingSettings.removeAll { $0.id == changeID }
+                self.recomputeSettings()
+                guard !error.isCancellation else { return }
+                let message = Self.errorLine(error)
+                let remainingSections = Set(self.pendingSettings.flatMap { Self.sections(for: $0.change) })
+                let unsupersededSections = sections.filter { !remainingSections.contains($0) }
+                if !unsupersededSections.isEmpty {
+                    self.problem = message
+                    for section in unsupersededSections {
+                        self.settingsProblems[section] = message
+                    }
+                } else if sections.isEmpty {
+                    self.problem = message
+                }
+            }
+            if self.pendingSettings.isEmpty, self.nextSettingsChangeID == changeID {
+                self.settingsSaveTask = nil
+            }
+        }
+        settingsSaveTask = task
+        await task.value
     }
 
-    /// Waits until in-flight background refreshes, searches, and suggestion loads finish.
+    private func recomputeSettings() {
+        guard var current = confirmedSettings else {
+            settings = nil
+            return
+        }
+        for pending in pendingSettings {
+            current = Self.apply(pending.change, to: current)
+        }
+        settings = current
+    }
+
+    private static func apply(_ change: ModelSettingsChange, to base: ModelSettings) -> ModelSettings {
+        var next = base
+        if let idle = change.idleMinutes { next.idleMinutes = idle }
+        if let folder = change.folder {
+            next.folder = folder
+            if !folder.isEmpty {
+                next.folderForNew = folder
+            }
+        }
+        if let keep = change.keepReadGB { next.keepReadGB = keep }
+        if let runWith = change.runWith { next.runWith = runWith }
+        return next
+    }
+
+    private static func sections(for change: ModelSettingsChange) -> [SettingsSection] {
+        var result: [SettingsSection] = []
+        if change.folder != nil { result.append(.folderForNew) }
+        if change.idleMinutes != nil { result.append(.idleMinutes) }
+        if change.keepReadGB != nil { result.append(.keepReadGB) }
+        if change.runWith != nil { result.append(.runWith) }
+        return result
+    }
+
+    /// Waits until in-flight background refreshes, searches, suggestion loads, and settings saves finish.
     func settled() async {
+        while let task = settingsSaveTask {
+            await task.value
+            if task == settingsSaveTask { break }
+        }
         while let task = refreshTask {
             await task.value
             if task == refreshTask { break }
@@ -1509,5 +1673,348 @@ final class ModelsWork {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
+    }
+}
+
+/// Pure formatting, visibility, and parsing rules for the Models settings page.
+enum ModelSettingsModel {
+    struct PlaceRow: Identifiable, Equatable, Sendable {
+        var id: String { path }
+        let path: String
+        let name: String
+        let displayPath: String
+        let countText: String?
+        let problemLine: String?
+        let offersOpenSetting: Bool
+        let canForget: Bool
+    }
+
+    struct Destination: Equatable, Sendable {
+        let path: String
+        let displayPath: String
+        let isCustom: Bool
+    }
+
+    struct RunnerRow: Identifiable, Equatable, Sendable {
+        var id: ModelSettings.RunWith { runWith }
+        let runWith: ModelSettings.RunWith
+        let title: String
+        let note: String
+        let isSelected: Bool
+    }
+
+    /// Tracks focus and uncommitted edits in the GB disk-space text field so Return resigns cleanly,
+    /// refusals revert without re-submitting on blur, and preset clicks never send duplicate saves.
+    struct KeepReadFieldState: Equatable, Sendable {
+        var text = ""
+        var isFocused = false
+        var hasPendingEdit = false
+
+        mutating func sync(confirmed: Int) {
+            guard !isFocused else { return }
+            text = String(confirmed)
+            hasPendingEdit = false
+        }
+
+        mutating func focusChanged(isFocused: Bool, current: Int) -> Int? {
+            let wasFocused = self.isFocused
+            self.isFocused = isFocused
+            if isFocused {
+                hasPendingEdit = true
+                return nil
+            }
+            guard wasFocused, hasPendingEdit else {
+                hasPendingEdit = false
+                return nil
+            }
+            return commit(current: current)
+        }
+
+        mutating func submit(current: Int) -> Int? {
+            isFocused = false
+            return commit(current: current)
+        }
+
+        mutating func selectPreset(_ gigabytes: Int) {
+            hasPendingEdit = false
+            isFocused = false
+            text = String(gigabytes)
+        }
+
+        mutating func syncAfterSave(confirmed: Int) {
+            guard !isFocused else { return }
+            text = String(confirmed)
+            hasPendingEdit = false
+        }
+
+        private mutating func commit(current: Int) -> Int? {
+            hasPendingEdit = false
+            guard let parsed = ModelSettingsModel.parseKeepReadGB(text) else {
+                text = String(current)
+                return nil
+            }
+            text = String(parsed)
+            return parsed == current ? nil : parsed
+        }
+    }
+
+    /// Tracks LM Studio address edits and serializes pending saves so slow refreshes or in-flight
+    /// requests never drop corrections, overwrite active typing, or save abandoned edits.
+    struct LMStudioAddressFieldState: Equatable, Sendable {
+        var text = ""
+        var isFocused = false
+        var hasPendingEdit = false
+        var inFlight: String?
+        var queued: String?
+        var saved = ""
+        var problem: String?
+
+        var canSave: Bool {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return false }
+            let target = queued ?? inFlight ?? saved
+            return trimmed != target
+        }
+
+        mutating func sync(saved: String) {
+            self.saved = saved
+            guard !isFocused, inFlight == nil, queued == nil else { return }
+            text = saved
+            hasPendingEdit = false
+        }
+
+        mutating func focusChanged(isFocused: Bool) -> String? {
+            let wasFocused = self.isFocused
+            self.isFocused = isFocused
+            if isFocused {
+                hasPendingEdit = true
+                return nil
+            }
+            guard wasFocused, hasPendingEdit else {
+                hasPendingEdit = false
+                return nil
+            }
+            return requestSave()
+        }
+
+        mutating func submit() -> String? {
+            isFocused = false
+            return requestSave()
+        }
+
+        /// Discards an uncommitted edit (such as when switching away from LM Studio to Perigee).
+        mutating func discardEdit() {
+            isFocused = false
+            hasPendingEdit = false
+            queued = nil
+            problem = nil
+            if inFlight == nil {
+                text = saved
+            }
+        }
+
+        /// Finishes the active save and returns the next queued address to send, if any.
+        mutating func finishSave(sent: String, saved: String, error: String?) -> String? {
+            self.saved = saved
+            if inFlight == sent {
+                inFlight = nil
+            }
+            if let next = queued {
+                queued = nil
+                if next != saved {
+                    inFlight = next
+                    problem = nil
+                    return next
+                }
+                problem = nil
+                if !isFocused {
+                    text = saved
+                    hasPendingEdit = false
+                }
+                return nil
+            }
+            problem = error
+            if !isFocused && text.trimmingCharacters(in: .whitespacesAndNewlines) == sent {
+                text = saved
+                hasPendingEdit = false
+            }
+            return nil
+        }
+
+        private mutating func requestSave() -> String? {
+            hasPendingEdit = false
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                text = queued ?? inFlight ?? saved
+                return nil
+            }
+            if let inFlight {
+                text = trimmed
+                queued = trimmed == inFlight ? nil : trimmed
+                return nil
+            }
+            guard trimmed != saved else {
+                text = trimmed
+                return nil
+            }
+            text = trimmed
+            inFlight = trimmed
+            problem = nil
+            return trimmed
+        }
+    }
+
+    /// Minutes after which an unused model is unloaded. 0 means never.
+    static let idleChoices = [5, 15, 30, 60, 0]
+
+    /// Quick choices for disk space used to keep what models have read, in GB. 0 turns it off.
+    static let keepReadChoices = [0, 4, 8, 16, 32]
+    static let maxKeepReadGB = 500
+
+    static func placeRow(
+        for place: ModelPlace,
+        customDestination: String? = nil
+    ) -> PlaceRow {
+        let name = place.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = name.isEmpty ? PathWords.name(place.path) : name
+        let countText: String?
+        if place.state == .there {
+            countText = Copy.Models.folderModelCount(place.models)
+        } else {
+            countText = place.models > 0 ? Copy.Models.folderModelCount(place.models) : nil
+        }
+
+        let trimmedLine = place.line?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let problemLine: String?
+        if let trimmedLine, !trimmedLine.isEmpty {
+            problemLine = trimmedLine
+        } else {
+            switch place.state {
+            case .there: problemLine = nil
+            case .driveMissing: problemLine = Copy.Models.driveMissing
+            case .noAccess: problemLine = Copy.Models.placeNoAccess
+            }
+        }
+
+        let customPath = customDestination.map(normalizedPath) ?? ""
+        let isCustomDestination = !customPath.isEmpty && normalizedPath(place.path) == customPath
+
+        return PlaceRow(
+            path: place.path,
+            name: displayName,
+            displayPath: PathWords.short(place.path),
+            countText: countText,
+            problemLine: problemLine,
+            offersOpenSetting: place.state == .noAccess,
+            canForget: place.kind == .added && !isCustomDestination
+        )
+    }
+
+    static func hasAddedPlaces(
+        _ places: [ModelPlace],
+        customDestination: String? = nil
+    ) -> Bool {
+        places.contains { placeRow(for: $0, customDestination: customDestination).canForget }
+    }
+
+    /// Starting directory for the folder panel, or nil when the path is on an external volume or
+    /// an unavailable place so opening the panel never stalls on a silent drive.
+    static func panelStartPath(for path: String, places: [ModelPlace]) -> String? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let normalized = normalizedPath(trimmed)
+        if normalized == "/Volumes" || normalized.hasPrefix("/Volumes/") {
+            return nil
+        }
+        for place in places where place.state != .there {
+            let placePath = normalizedPath(place.path)
+            let prefix = placePath == "/" ? "/" : placePath + "/"
+            if normalized == placePath || normalized.hasPrefix(prefix) {
+                return nil
+            }
+        }
+        // Avoid main-thread filesystem checks: open the folder if known to exist, else its parent.
+        if places.contains(where: { $0.state == .there && normalizedPath($0.path) == normalized }) {
+            return trimmed
+        }
+        let parent = (normalized as NSString).deletingLastPathComponent
+        return parent.isEmpty ? nil : parent
+    }
+
+    private static func normalizedPath(_ path: String) -> String {
+        var trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.count > 1, trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        return trimmed
+    }
+
+    static func destination(for settings: ModelSettings) -> Destination {
+        let custom = settings.folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        let active = settings.folderForNew.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = active.isEmpty ? custom : active
+        return Destination(
+            path: resolved,
+            displayPath: PathWords.short(resolved),
+            isCustom: !custom.isEmpty
+        )
+    }
+
+    static func idleLabel(for minutes: Int) -> String {
+        minutes == 0 ? Copy.Models.idleNever : Copy.Models.idleMinutes(minutes)
+    }
+
+    /// Shown beside the heading only when the helper holds a value outside the five standard stops.
+    static func customIdleText(for minutes: Int) -> String? {
+        guard !idleChoices.contains(minutes), minutes > 0 else { return nil }
+        return Copy.Models.idleMinutes(minutes)
+    }
+
+    static func keepReadLabel(for gigabytes: Int) -> String {
+        gigabytes == 0 ? Copy.Models.keepReadOff : Copy.Models.keepReadAmount(gigabytes)
+    }
+
+    /// Parses typed GB input (such as "16", "16 GB", "0", or "off") and clamps to 0...500.
+    /// Returns nil when the input is unreadable or negative so the field restores its old value.
+    static func parseKeepReadGB(_ text: String) -> Int? {
+        var raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        if raw.caseInsensitiveCompare("off") == .orderedSame
+            || raw.caseInsensitiveCompare("none") == .orderedSame {
+            return 0
+        }
+        if raw.lowercased().hasSuffix("gb") {
+            raw = String(raw.dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !raw.isEmpty, raw.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        guard let value = Int(raw) else { return maxKeepReadGB }
+        return min(value, maxKeepReadGB)
+    }
+
+    static func runners(
+        current: ModelSettings.RunWith,
+        isLMStudioInstalled: Bool
+    ) -> [RunnerRow] {
+        var choices: [ModelSettings.RunWith] = [.own]
+        if isLMStudioInstalled || current == .lmstudio {
+            choices.append(.lmstudio)
+        }
+        return choices.map { choice in
+            RunnerRow(
+                runWith: choice,
+                title: choice == .own ? Copy.Models.runnerPerigee : Copy.Models.runnerLMStudio,
+                note: choice == .own ? Copy.Models.runnerPerigeeNote : Copy.Models.runnerLMStudioNote,
+                isSelected: choice == current
+            )
+        }
+    }
+
+    static func showsLMStudioAddress(
+        runWith: ModelSettings.RunWith?,
+        isLMStudioInstalled: Bool,
+        supportsLocalModels: Bool = true
+    ) -> Bool {
+        guard supportsLocalModels else { return true }
+        return isLMStudioInstalled || runWith == .lmstudio
     }
 }

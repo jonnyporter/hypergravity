@@ -325,7 +325,7 @@ private struct MacOverview: View {
     @ViewBuilder
     private func placesFooter(_ places: [ModelPlace]) -> some View {
         let summary = ModelPlacesSummary.line(places: places)
-        let foldersButton = Button(Copy.Models.folders) { Desk.shared.openSettings() }
+        let foldersButton = Button(Copy.Models.folders) { Desk.shared.openSettings(.models) }
             .buttonStyle(.macQuiet(HG.accentText))
             .fixedSize()
 
