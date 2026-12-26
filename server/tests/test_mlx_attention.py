@@ -125,3 +125,14 @@ def test_whole_groups_of_mixture_heads_give_identical_attention(monkeypatch: pyt
     assert mx.array_equal(actual, expected)
     window._mixture_attention(q[:, :, :729], k, v, scale=0.0625, mask="causal")
     assert calls[-1] == 16
+
+
+@pytest.mark.parametrize("length", [2048, 4096, 4171])
+def test_full_mixture_piece_matches_the_library(length: int) -> None:
+    mx.random.seed(length)
+    q = mx.random.normal((1, 2048, 16, 256)).astype(mx.bfloat16).transpose(0, 2, 1, 3)
+    k, v = (mx.random.normal((1, 2, length + 64, 256)).astype(mx.bfloat16)[:, :, :length] for _ in range(2))
+    expected = window._usual(q, k, v, scale=0.0625, mask="causal")
+    mx.eval(expected)
+    actual = window._mixture_attention(q, k, v, scale=0.0625, mask="causal", sinks=None)
+    assert mx.array_equal(actual, expected)

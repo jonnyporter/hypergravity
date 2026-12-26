@@ -50,6 +50,21 @@ def causal(q: mx.array, k: mx.array, v: mx.array, *, scale: float, window: int) 
     return _usual(q, k, v, scale=scale, mask="causal" if q.shape[2] > 1 else None)
 
 
+def _full_piece(q: mx.array, k: mx.array, v: mx.array, scale: float) -> mx.array:
+    """A full piece after earlier keys. All heads share one mask for the future."""
+    rows, keys = q.shape[2], k.shape[2]
+    visible = mx.arange(keys) <= mx.arange(keys - rows, keys)[:, None]
+
+    def group(i: int) -> mx.array:
+        scores = (q[:, i * 8 : i * 8 + 8] * scale) @ k[:, i : i + 1].swapaxes(-1, -2)
+        weights = mx.softmax(mx.where(visible, scores, -mx.inf), axis=-1, precise=True)
+        return weights @ v[:, i : i + 1]
+
+    first = group(0)
+    mx.eval(first)
+    return mx.concatenate([first, group(1)], axis=1)
+
+
 def _mixture_attention(q: mx.array, k: Any, v: Any, *, scale: float, mask: Any = None, **more: Any) -> mx.array:
     # For long reads MLX can build the entire score matrix. Finish one group of
     # heads before allocating the other, without cutting any of the sums.
@@ -60,6 +75,10 @@ def _mixture_attention(q: mx.array, k: Any, v: Any, *, scale: float, mask: Any =
         and q.shape[-1] == k.shape[-1] == 256 and q.dtype == k.dtype == v.dtype == mx.bfloat16
         and q.shape[2] >= 1024 and q.shape[2] * k.shape[2] >= 8 * 1024**2
     ):
+        # Use one mask only for the full rectangular products. Square and short
+        # products can have different sums in MLX.
+        if q.shape[2] == 2048 and scale == 0.0625 and more.keys() <= {"sinks"}:
+            return _full_piece(q, k, v, scale)
         first = _usual(q[:, :8], k[:, :1], v[:, :1], scale=scale, mask=mask, **more)
         mx.eval(first)
         second = _usual(q[:, 8:], k[:, 1:], v[:, 1:], scale=scale, mask=mask, **more)
