@@ -186,6 +186,7 @@ final class WindowModel {
     }
     var isSearching = false
     var isImporting = false
+    var isSharing = false
     var ask: Ask?
     @ObservationIgnored lazy var startVoice = VoiceControlsModel()
     @ObservationIgnored private(set) weak var visibleVoice: VoiceControlsModel?

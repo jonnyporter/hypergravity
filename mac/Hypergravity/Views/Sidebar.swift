@@ -316,7 +316,7 @@ struct Sidebar: View {
                             ForEach(entries) { entry in
                                 switch entry {
                                 case let .session(session):
-                                    sidebarSessionRow(session, indent: 0)
+                                    sidebarSessionRow(session, indent: 0, showsFolder: !isProject)
                                 case let .plan(roof):
                                     let isPlanOpen = expandedPlanGroups.contains(roof.id)
                                     let liveLine = app.group(id: roof.id)?.line
@@ -336,7 +336,7 @@ struct Sidebar: View {
                                     .padding(.horizontal, 10)
                                     if isPlanOpen {
                                         ForEach(roof.sessions) { child in
-                                            sidebarSessionRow(child, indent: 18)
+                                            sidebarSessionRow(child, indent: 18, showsFolder: !isProject)
                                         }
                                     }
                                 }
@@ -371,7 +371,7 @@ struct Sidebar: View {
         .padding(.top, 4)
     }
 
-    private func sidebarSessionRow(_ session: SessionSummary, indent: CGFloat) -> some View {
+    private func sidebarSessionRow(_ session: SessionSummary, indent: CGFloat, showsFolder: Bool) -> some View {
         let effective = workOverrides.effective(session)
         let isDone = effective.work.map { $0.state == .done } ?? (!effective.isActive && !effective.isWaiting)
         return SessionRow(
@@ -380,6 +380,7 @@ struct Sidebar: View {
             isOpen: window.sessionID == session.id,
             lines: isDone ? 1 : 3,
             showsActions: true,
+            showsFolder: showsFolder,
             isFirstFilled: false,
             rowProblem: rowProblems[session.id],
             onProblem: { rowProblems[session.id] = $0 },
@@ -1049,6 +1050,8 @@ struct SessionRow: View {
     /// The reason is whole as long as someone may have to do something.
     var lines = 1
     var showsActions = false
+    /// Not under a heading that says the folder already.
+    var showsFolder = true
     var isFirstFilled = false
     var rowProblem: String?
     var onProblem: (String?) -> Void = { _ in }
@@ -1071,7 +1074,11 @@ struct SessionRow: View {
     var body: some View {
         let approval = app.approval(for: session.id)
         let question = app.question(for: session.id)
-        let line = SessionLine(session, approval: approval, question: question)
+        let line: SessionLine = {
+            var line = SessionLine(session, approval: approval, question: question)
+            if !showsFolder, line.folder == session.workspaceName { line.folder = nil }
+            return line
+        }()
         let actions: ListRowActions = showsActions
             ? ListRowActions.resolve(
                 for: session,
@@ -1577,8 +1584,8 @@ struct SessionActionControls: View {
             } else {
                 // The others stay in the right click and in the session.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { workButtons(visibleNext, visibleAlso, stop: showsExtraStop, isBusy: isBusy) }
-                    HStack(spacing: 8) { workButtons(visibleNext, [], stop: showsExtraStop, isBusy: isBusy) }
+                    HStack(spacing: 8) { workButtons(visibleNext, visibleAlso, stop: showsExtraStop, isBusy: isBusy) }.fixedSize()
+                    HStack(spacing: 8) { workButtons(visibleNext, [], stop: showsExtraStop, isBusy: isBusy) }.fixedSize()
                     HStack(spacing: 8) { workButtons(visibleNext, [], stop: false, isBusy: isBusy) }
                 }
             }

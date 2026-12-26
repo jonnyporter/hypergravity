@@ -110,7 +110,6 @@ struct SessionPlacesMenu: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     let session: SessionSummary
-    @State private var sharing = false
     @State private var supported = false
     @State private var canShare = false
     @State private var destinations: [PlaceInfo] = []
@@ -124,7 +123,7 @@ struct SessionPlacesMenu: View {
         Group {
             if supported || canShare {
                 Menu(Copy.Places.title) {
-                    if canShare { Button(Copy.Places.share) { sharing = true } }
+                    if canShare { Button(Copy.Places.share) { window.isSharing = true } }
                     if committed || session.move?.moveState == .committed {
                         Button(Copy.Places.forkHere) { fork = true }
                     } else if supported {
@@ -150,7 +149,9 @@ struct SessionPlacesMenu: View {
             destinations = places?.places.filter { !$0.isLocal } ?? []
             canShare = (try? await client.fetchGuestLinksStatus().isSupported) == true
         }
-        .sheet(isPresented: $sharing) { GuestShareSheet(session: session) }
+        .sheet(isPresented: Binding(get: { window.isSharing == true }, set: { window.isSharing = $0 })) {
+            GuestShareSheet(session: session)
+        }
         .confirmationDialog(Copy.Places.moveConfirmTitle(target?.name ?? ""), isPresented: Binding(
             get: { target != nil }, set: { if !$0 { target = nil } }
         ), titleVisibility: .visible, presenting: target) { place in

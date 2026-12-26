@@ -98,6 +98,7 @@ final class Driver {
             }
         case "rules": desk.current?.showRules(tab: rest == "night" ? .night : rest == "week" ? .week : .active)
         case "import": desk.current?.isImporting = rest != "off"
+        case "share": desk.current?.isSharing = rest != "off"
         case "alone": if let id = desk.current?.sessionID { desk.openAlone(id) }
         case "do":
             guard let command = AppCommand(rawValue: rest) else { return "unknown command" }

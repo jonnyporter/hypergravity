@@ -1047,7 +1047,7 @@ class TerminalManager:
             id=terminal_id,
             session_id=session_id,
             cwd="",
-            title=terminal_id,
+            title=Path(resolve_shell(None)).name,
             cols=DEFAULT_COLS,
             rows=DEFAULT_ROWS,
             status="exited",
