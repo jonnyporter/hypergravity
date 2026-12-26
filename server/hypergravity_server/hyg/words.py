@@ -379,7 +379,55 @@ Files
   hyg edit FILE        open a file in Hypergravity
   hyg env              list .env names and what is missing
   hyg env set NAME     set a value without showing it, or pipe it in
-  hyg env rm NAME      remove a name from .env"""
+  hyg env rm NAME      remove a name from .env
+  hyg doc info FILE    show document format and size
+  hyg doc read FILE [--page N | --rows A:B]  read a page or rows"""
+
+# `hyg doc` usage and validation messages.
+# words: draft
+DOC_USAGE = "Use hyg doc info FILE or hyg doc read FILE [--page N | --rows A:B]."
+
+# words: draft
+DOC_EMPTY_PATH = "Name a file: hyg doc info FILE or hyg doc read FILE."
+
+# words: draft
+DOC_PAGE_INVALID = "Use a positive page number, such as --page 1."
+
+# words: draft
+DOC_ROWS_INVALID = "Use a 1-based row range, such as --rows 1:50."
+
+# words: draft
+DOC_PAGE_AND_ROWS = "Use either --page or --rows, not both."
+
+# words: draft
+DOC_PAGE_ON_INFO = "--page and --rows can only be used with hyg doc read."
+
+# words: draft
+DOC_PAGE_ONLY_DOCUMENT = "Use --rows A:B for tables instead of --page."
+
+# words: draft
+DOC_ROWS_ONLY_TABLE = "Use --page N for documents instead of --rows."
+
+# words: draft
+UPDATE_FOR_DOCS = "Update Hypergravity on your Mac for previews."
+
+# words: draft
+DOC_SHEET_EMPTY = "This sheet is empty."
+
+# words: draft
+DOC_SECRET_REFUSED = "Secret and .env files can’t be read with hyg doc. Use hyg env instead."
+
+
+# Shown when `hyg doc read` receives a row range past the end of a table.
+# words: draft
+def doc_no_rows_from(row_start: int) -> str:
+    return f"No rows starting at {row_start:,}."
+
+
+# Shown on stderr when `hyg doc read --rows` exceeds the per-page limit in --json mode.
+# words: draft
+def doc_rows_capped(limit: int) -> str:
+    return f"Showing up to {limit:,} rows per call."
 
 # Someone passed a value on the command line to `hyg env set` or `hyg env NAME=VALUE`.
 # words: draft

@@ -15,7 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import files, mcp, tools, work
+from . import docs, files, mcp, tools, work
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -273,6 +273,7 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     mcp_parser = _Parser(prog="hyg mcp", add_help=False, allow_abbrev=False)
     mcp_parser.add_argument("--skill", action="store_true")
     made["mcp"] = (mcp_parser, mcp.run)
+    docs.add_parser(add)
     return made
 
 
