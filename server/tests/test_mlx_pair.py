@@ -17,9 +17,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pytest
 
+np = pytest.importorskip("numpy")
 mx = pytest.importorskip("mlx.core")
 nn = pytest.importorskip("mlx.nn")
 
