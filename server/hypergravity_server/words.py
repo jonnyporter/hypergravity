@@ -3079,3 +3079,22 @@ DECISION_SANDBOX_NOTE: Sentence = "Can only write inside this folder and build c
 
 # words: draft
 DECISION_UNSANDBOXED_NOTE: Sentence = "Can write anywhere on your Mac."
+
+
+# ------------------------------------------------------------- glance
+
+# Updating an agent widget slot faster than the 15-second limit.
+# words: draft
+WIDGET_TOO_FAST: Sentence = "Wait 15 seconds before updating this widget."
+
+# Trying to create a 7th agent widget slot.
+# words: draft
+WIDGET_TOO_FULL: Sentence = "Limit of 6 agent widgets reached. Remove one first."
+
+# Agent widget payload does not match metric, progress, list, or status.
+# words: draft
+WIDGET_BAD_FORM: Sentence = "Widget data doesn’t match one of the 4 allowed forms."
+
+# Author name uses a reserved label or invalid value.
+# words: draft
+WIDGET_BAD_BY: Sentence = "Choose a different author name for this widget."

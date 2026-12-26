@@ -311,6 +311,15 @@ CREATE TABLE IF NOT EXISTS external_mcp_requests (
 
 CREATE INDEX IF NOT EXISTS idx_external_mcp_requests_status
     ON external_mcp_requests(status);
+
+CREATE TABLE IF NOT EXISTS agent_widgets (
+    slot TEXT PRIMARY KEY,
+    form TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    expires_at INTEGER
+);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -3741,5 +3750,131 @@ class Database:
                 except Exception:
                     await conn.execute("ROLLBACK")
                     raise
+
+        return await self._run_write(_op)
+
+    # ------------------------------------------------------------------
+    # Agent glance widgets
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _row_to_agent_widget(row: aiosqlite.Row) -> dict[str, Any]:
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        raw_items = payload.get("items")
+        items = raw_items if isinstance(raw_items, list) else []
+        raw_expires = row["expires_at"]
+        return {
+            "slot": str(row["slot"]),
+            "form": str(row["form"]),
+            "title": str(payload.get("title") or ""),
+            "value": payload.get("value"),
+            "progress": payload.get("progress"),
+            "note": payload.get("note"),
+            "status": payload.get("status"),
+            "items": items,
+            "by": str(row["by"]),
+            "updated_at": int(row["updated_at"]),
+            "expires_at": int(raw_expires) if raw_expires is not None else None,
+        }
+
+    async def list_agent_widgets(self) -> list[dict[str, Any]]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM agent_widgets ORDER BY updated_at DESC, slot ASC"
+            ) as cur:
+                rows = await cur.fetchall()
+            return [self._row_to_agent_widget(row) for row in rows]
+
+    async def get_agent_widget(self, slot: str) -> dict[str, Any] | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM agent_widgets WHERE slot = ?",
+                (slot,),
+            ) as cur:
+                row = await cur.fetchone()
+            return self._row_to_agent_widget(row) if row is not None else None
+
+    async def put_agent_widget(
+        self,
+        *,
+        slot: str,
+        form: str,
+        payload_json: str,
+        by: str,
+        updated_at: int,
+        expires_at: int | None,
+        max_slots: int = 6,
+        min_interval: int = 15,
+    ) -> tuple[Literal["ok", "too_fast", "full"], dict[str, Any] | None]:
+        """Atomically enforce the 6-slot cap and per-slot 15-second update interval."""
+
+        async def _op() -> tuple[Literal["ok", "too_fast", "full"], dict[str, Any] | None]:
+            async with self._connect(isolation_level=None) as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT updated_at FROM agent_widgets WHERE slot = ?",
+                        (slot,),
+                    ) as cur:
+                        existing = await cur.fetchone()
+                    if existing is None:
+                        async with conn.execute("SELECT COUNT(*) FROM agent_widgets") as count_cur:
+                            count_row = await count_cur.fetchone()
+                        if (int(count_row[0]) if count_row is not None else 0) >= max_slots:
+                            await conn.execute("ROLLBACK")
+                            return "full", None
+                    else:
+                        prev = int(existing["updated_at"])
+                        if 0 <= updated_at - prev < min_interval:
+                            await conn.execute("ROLLBACK")
+                            return "too_fast", None
+                    await conn.execute(
+                        """
+                        INSERT INTO agent_widgets (slot, form, payload_json, by, updated_at, expires_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (slot) DO UPDATE SET
+                            form = excluded.form,
+                            payload_json = excluded.payload_json,
+                            by = excluded.by,
+                            updated_at = excluded.updated_at,
+                            expires_at = excluded.expires_at
+                        """,
+                        (slot, form, payload_json, by, int(updated_at), expires_at),
+                    )
+                    async with conn.execute(
+                        "SELECT * FROM agent_widgets WHERE slot = ?",
+                        (slot,),
+                    ) as found:
+                        row = await found.fetchone()
+                    await conn.execute("COMMIT")
+                    assert row is not None
+                    return "ok", self._row_to_agent_widget(row)
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def delete_agent_widget(self, slot: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    "DELETE FROM agent_widgets WHERE slot = ?",
+                    (slot,),
+                )
+                await conn.commit()
+                return (cur.rowcount or 0) > 0
 
         return await self._run_write(_op)

@@ -26,6 +26,7 @@ from ..files.hiding import looks_secret, without_secrets
 from ..files.net import Nets
 from ..git_run import GitProblem
 from ..git_work import _main_branch, current_branch, project_of
+from ..glance import MAX_WIDGET_BYTES, WidgetError, WidgetScrubber, save_widget
 from ..tools import WorkspaceSecurityError, _quoted, _write_only_here, command_profile
 from ..work_agreed import _fresh_values, _merge_net_values
 from ..work_checkpoints import CheckpointConflict, CheckpointNotFound
@@ -46,6 +47,7 @@ EXTERNAL_MCP_TOOLS: tuple[str, ...] = (
     "make_checkpoint",
     "ask_person",
     "bring_in",
+    "update_widget",
 )
 _CHECK_TEXT_FIELDS = {"output", "first_failure", "failures", "name"}
 _START_MERGE_FAILED = "Could not start the merge."
@@ -243,6 +245,41 @@ def _tool_definitions() -> list[dict[str, Any]]:
             },
             "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
         },
+        {
+            "name": "update_widget",
+            "description": "Update one of up to 6 agent status widgets shown in Hypergravity.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slot": {"type": "string", "description": "Widget slot ID (lowercase letters, digits, hyphens, or underscores, up to 32 chars)."},
+                    "form": {"type": "string", "enum": ["metric", "progress", "list", "status"]},
+                    "title": {"type": "string", "description": "Short widget title (up to 40 chars)."},
+                    "value": {"type": "string", "description": "Value text for metric (up to 16 chars) or progress (up to 20 chars)."},
+                    "progress": {"type": "number", "description": "Progress fraction from 0.0 to 1.0 for the progress form."},
+                    "note": {"type": "string", "description": "Optional note (up to 60 chars) for metric, progress, or status."},
+                    "status": {"type": "string", "enum": ["waiting", "ready", "working", "done", "failed"]},
+                    "items": {
+                        "type": "array",
+                        "description": "Up to 4 label/value rows for the list form.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": {"type": "string"},
+                                "value": {"type": "string"},
+                            },
+                            "required": ["label", "value"],
+                        },
+                    },
+                    "by": {"type": "string", "description": "Optional author check; derived from the caller identity."},
+                    "path": {"type": "string", "description": "Optional project folder path for secret scrubbing."},
+                    "project": {"type": "string", "description": "Optional project folder path for secret scrubbing."},
+                    "session_id": {"type": "string", "description": "Optional session ID for secret scrubbing."},
+                    "expires_in_seconds": {"type": "integer", "description": "Seconds until the widget counts as out of date (default 21600)."},
+                },
+                "required": ["slot", "form", "title"],
+            },
+            "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+        },
     ]
 
 
@@ -298,7 +335,7 @@ class ExternalMcpBridge(PermissionBridge):
 
 
 class ExternalMcpServer:
-    """Manages the external MCP listener lifecycle, five tools, and pending person requests."""
+    """Manages the external MCP listener lifecycle, six tools, and pending person requests."""
 
     def __init__(
         self,
@@ -313,6 +350,7 @@ class ExternalMcpServer:
         self._engine = engine
         self._keeper = keeper
         self._callers_factory = callers_factory
+        self.widget_scrubber: WidgetScrubber | None = None
         self._started_by_app = False
         self._bridge: ExternalMcpBridge | None = None
         self._bridge_started_by_app: bool | None = None
@@ -509,6 +547,8 @@ class ExternalMcpServer:
                     return await self._ask_person(args)
                 case "bring_in":
                     return await self._bring_in(args)
+                case "update_widget":
+                    return await self._update_widget(args)
         except CheckpointNotFound as exc:
             raise ExternalMcpError(404, await self._scrub_error_for(args, str(exc))) from exc
         except (EngineProblem, GitProblem, CheckProblem, CheckpointConflict) as exc:
@@ -738,6 +778,43 @@ class ExternalMcpServer:
             message=message,
             folder=folder,
         )
+
+    async def _update_widget(self, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            raw_bytes = len(json.dumps(args, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        except (TypeError, ValueError) as exc:
+            raise ExternalMcpError(422, words.WIDGET_BAD_FORM) from exc
+        if raw_bytes > MAX_WIDGET_BYTES:
+            raise ExternalMcpError(422, words.WIDGET_BAD_FORM)
+        slot = args.get("slot")
+        if not isinstance(slot, str):
+            raise ExternalMcpError(422, words.WIDGET_BAD_FORM)
+        raw_path = args.get("path")
+        raw_project = args.get("project")
+        if raw_path is not None and raw_project is not None and raw_path != raw_project:
+            raise ExternalMcpError(422, words.WIDGET_BAD_FORM)
+        project_arg = raw_project if raw_project is not None else raw_path
+        resolved_project: str | None = None
+        if project_arg is not None:
+            _, resolved_project, _ = await self._resolve_project(project_arg)
+        payload = {k: v for k, v in args.items() if k not in ("slot", "path")}
+        if resolved_project is not None:
+            payload["project"] = resolved_project
+        scrubber = self.widget_scrubber
+        if scrubber is None:
+            scrubber = WidgetScrubber(self._db, work=self._keeper, agent=self._agent)
+            self.widget_scrubber = scrubber
+        try:
+            return await save_widget(
+                self._db,
+                scrubber,
+                slot,
+                payload,
+                caller_by="External agent",
+                default_by="External agent",
+            )
+        except WidgetError as exc:
+            raise ExternalMcpError(exc.status, exc.detail) from exc
 
     async def _create_and_await(
         self,

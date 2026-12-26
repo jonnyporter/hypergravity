@@ -66,6 +66,8 @@ from .files.pages import Files
 from .files.where import bring_keys
 from .first_start import register_first_start_routes
 from .git_api import register_git_routes
+from .glance import WidgetScrubber
+from .glance_api import register_glance_routes
 from .git_work import (
     GitProblem,
     forget_snapshots,
@@ -756,12 +758,17 @@ def create_app(
         app.state.asked = asked = Asked(agent, keys)
         agent.asked = asked
         app.state.search = search = SearchIndex(database, work=work, agent=agent)
+        app.state.glance_scrubber = glance_scrubber = WidgetScrubber(database, work=work, agent=agent)
+        work.external_mcp.widget_scrubber = glance_scrubber
 
         async def on_keys_change(full: str, before: env.Env, now: env.Env) -> None:
             try:
                 await losses.by_person(full, before, now)
             finally:
-                await search.on_keys_change(full, before, now)
+                try:
+                    await search.on_keys_change(full, before, now)
+                finally:
+                    await glance_scrubber.on_keys_change(full, before, now)
 
         keys.on_change = on_keys_change
         await search.start()
@@ -788,6 +795,7 @@ def create_app(
             work=work,
             devices=devices,
             relay=relay,
+            scrubber=glance_scrubber,
         )
         await notifications.start()
         devices.on_rights_downgraded = notifications._handle_device_removed
@@ -902,6 +910,7 @@ def create_app(
     register_model_routes(app, require_auth, require_this_mac)
     register_tools_routes(app, require_auth, require_this_mac)
     register_first_start_routes(app, require_auth)
+    register_glance_routes(app, require_auth)
 
     @app.get("/health", dependencies=[allow("public")])
     async def health(request: Request) -> dict[str, str]:

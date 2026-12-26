@@ -28,6 +28,14 @@ from .config import ServerConfig, decode_key
 from .db import Database, utc_now
 from .devices import Devices
 from .files.hiding import without_secrets
+from .glance import (
+    MAX_PUSH_LIMITS,
+    WidgetScrubber,
+    build_top_dict,
+    collect_limits,
+    is_later_active,
+    scrub_text,
+)
 from .models import SessionSummary, Work
 from .push_crypto import collapse_id, seal_box
 from .relay import HEALTH_PROBE_TIMEOUT, resolve_push_url
@@ -191,6 +199,7 @@ class Notifications:
         work: WorkKeeper,
         devices: Devices,
         relay: PushRelay,
+        scrubber: WidgetScrubber | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
@@ -200,6 +209,7 @@ class Notifications:
         self._work = work
         self._devices_book = devices
         self._relay = relay
+        self._scrubber = scrubber if scrubber is not None else WidgetScrubber(db, work=work, agent=agent)
         self._clock = clock
         self._wall_clock = wall_clock
 
@@ -507,15 +517,13 @@ class Notifications:
     # ------------------------------------------------------------- scrubbing
 
     async def scrub(self, session_id: str, session: SessionSummary | None, text: str) -> str:
-        """Scrub `.env` values and secret-like strings from outgoing notification text."""
+        """Scrub `.env` values via `files_with_keys`, session nets, and secret patterns."""
         if not text:
             return text
-        if not self._agent.nets.knows(session_id) and session is not None:
-            folders = [folder for folder in (session.workspace_path, session.copy_of) if folder]
-            if folders:
-                await self._agent.nets.begin(session_id, *folders)
-        cleaned = str(self._agent.nets.out_of(session_id, text))
-        return without_secrets(cleaned)
+        if session is None:
+            return without_secrets(str(self._agent.nets.out_of(session_id, text)))
+        values = await self._scrubber.values_for(session_id=session.id)
+        return scrub_text(values, text)
 
     # ------------------------------------------------------------ work hooks
 
@@ -712,6 +720,14 @@ class Notifications:
                 )
                 snapshot = await self._snapshot()
                 live_dict = _alert_live(snapshot)
+                glance_top = await self._build_push_top(
+                    snapshot.top_session,
+                    snapshot.top_work,
+                    known=(session_id, event_id, title, project, body),
+                )
+                glance_limits = collect_limits(
+                    self._agent.agents, now=self._wall_clock(), limit=MAX_PUSH_LIMITS
+                )
 
                 send_now = self._clock()
                 for row in eligible:
@@ -758,6 +774,9 @@ class Notifications:
                             "dismiss_ids": [],
                             "live": live_dict,
                         }
+                        _pack_glance_fields(
+                            payload, top=glance_top, limits=glance_limits, push_type="alert"
+                        )
                         dismiss_ids = _pack_dismiss_ids(
                             payload, list(self._pending_dismiss.get(dev_id, ())), "alert"
                         )
@@ -953,6 +972,11 @@ class Notifications:
             "dismiss_ids": [],
             "live": _alert_live(snapshot),
         }
+        # Summary alerts omit `top` so receivers never overwrite a specific top session.
+        glance_limits = collect_limits(
+            self._agent.agents, now=self._wall_clock(), limit=MAX_PUSH_LIMITS
+        )
+        _pack_glance_fields(payload, top=None, limits=glance_limits, push_type="alert")
         dismiss_ids = _pack_dismiss_ids(
             payload, list(self._pending_dismiss.get(dev_id, ())), "alert"
         )
@@ -1039,10 +1063,22 @@ class Notifications:
             return
         snapshot = await self._snapshot()
         live = _alert_live(snapshot)
+        known_top: tuple[str, str | None, str, str | None, str] | None = None
         if snapshot.top_session is not None and snapshot.top_work is not None:
             top_id = snapshot.top_session.id
-            live["title"] = line_of(await self.scrub(top_id, snapshot.top_session, snapshot.top_session.title), _TITLE_LIMIT)
-            live["body"] = await self.scrub(top_id, snapshot.top_session, snapshot.top_work.line)
+            top_title = line_of(await self.scrub(top_id, snapshot.top_session, snapshot.top_session.title), _TITLE_LIMIT)
+            top_body = await self.scrub(top_id, snapshot.top_session, snapshot.top_work.line)
+            live["title"] = top_title
+            live["body"] = top_body
+            known_top = (top_id, snapshot.top_work.event_id, top_title, None, top_body)
+        glance_top = await self._build_push_top(
+            snapshot.top_session,
+            snapshot.top_work,
+            known=known_top,
+        )
+        glance_limits = collect_limits(
+            self._agent.agents, now=self._wall_clock(), limit=MAX_PUSH_LIMITS
+        )
         payload: dict[str, Any] = {
             "v": 1,
             "kind": "clear",
@@ -1050,7 +1086,14 @@ class Notifications:
             "badge": snapshot.needs_you,
             "live": live,
         }
+        _pack_glance_fields(payload, top=glance_top, limits=glance_limits, push_type="background")
         dismiss_ids = _pack_dismiss_ids(payload, candidates, "background")
+        if not dismiss_ids:
+            payload.pop("limits", None)
+            dismiss_ids = _pack_dismiss_ids(payload, candidates, "background")
+        if not dismiss_ids:
+            payload.pop("top", None)
+            dismiss_ids = _pack_dismiss_ids(payload, candidates, "background")
         if not dismiss_ids:
             self._clear_sent_dismiss(dev_id, candidates[:1])
             if self._pending_dismiss.get(dev_id):
@@ -1175,12 +1218,39 @@ class Notifications:
 
     # ------------------------------------------------------------- snapshots
 
+    async def _build_push_top(
+        self,
+        session: SessionSummary | None,
+        work: Work | None,
+        *,
+        known: tuple[str, str | None, str, str | None, str] | None = None,
+    ) -> dict[str, Any] | None:
+        if session is None or work is None:
+            return None
+        if (
+            known is not None
+            and known[0] == session.id
+            and known[1] is not None
+            and known[1] == work.event_id
+        ):
+            _, _, title, project, line = known
+            if project is None:
+                project = await self.scrub(session.id, session, folder_name(session))
+        else:
+            title = await self.scrub(session.id, session, session.title)
+            project = await self.scrub(session.id, session, folder_name(session))
+            line = await self.scrub(session.id, session, work.line)
+        return build_top_dict(session, work, title=title, project=project, line=line)
+
     async def _snapshot(self) -> _LiveSnapshot:
-        sessions = await self._db.list_sessions()
+        sessions = await self._db.list_sessions(include_archived=False)
+        now_dt = datetime.fromtimestamp(self._wall_clock(), UTC)
         needs_you = working = ready = 0
         earliest: datetime | None = None
         top_pair: tuple[SessionSummary, Work] | None = None
         for session in sessions:
+            if session.archived_at is not None or is_later_active(session.later_until, now_dt):
+                continue
             live_session = self._agent.with_status(session)
             work = self._work.work_for(live_session)
             if work.state == "needs_you":
@@ -1330,6 +1400,24 @@ def _estimated_apns_bytes(payload: dict[str, Any], push_type: str) -> int:
     box_len = ((plaintext_len + _PUSH_BOX_OVERHEAD_BYTES) * 4 + 2) // 3
     wrapper = _APNS_ALERT_WRAPPER_BYTES if push_type == "alert" else _APNS_BACKGROUND_WRAPPER_BYTES
     return wrapper + box_len
+
+
+def _pack_glance_fields(
+    payload: dict[str, Any],
+    *,
+    top: dict[str, Any] | None,
+    limits: list[dict[str, Any]],
+    push_type: str,
+) -> None:
+    """Attach optional `top` and `limits`, dropping `limits` first then `top` to fit APNs."""
+    if top is not None:
+        payload["top"] = top
+    if limits:
+        payload["limits"] = limits[:MAX_PUSH_LIMITS]
+    if _estimated_apns_bytes(payload, push_type) > _APNS_PAYLOAD_BUDGET:
+        payload.pop("limits", None)
+    if _estimated_apns_bytes(payload, push_type) > _APNS_PAYLOAD_BUDGET:
+        payload.pop("top", None)
 
 
 def _pack_dismiss_ids(
