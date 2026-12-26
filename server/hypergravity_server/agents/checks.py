@@ -142,6 +142,7 @@ class AgentModel(BaseModel):
     default_effort: str | None = None
     is_older: bool = False
     stands_for: str | None = None
+    accepts_audio: bool = False
 
 
 class AgentUsage(BaseModel):

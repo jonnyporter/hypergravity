@@ -33,6 +33,7 @@ from .models import (
     Asked,
     AgentMode,
     ApprovalRequest,
+    AudioClip,
     CatalogSnapshot,
     ChatMessage,
     CommentSide,
@@ -92,6 +93,7 @@ CREATE TABLE IF NOT EXISTS messages (
     reasoning_content TEXT,
     thinking_seconds REAL,
     image_data_urls_json TEXT NOT NULL DEFAULT '[]',
+    audio_clips_json TEXT NOT NULL DEFAULT '[]',
     tool_calls_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     seq INTEGER NOT NULL,
@@ -650,6 +652,7 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("by_hand_json", "TEXT"),
     ("pins_json", "TEXT"),
     ("attachments_json", "TEXT"),
+    ("audio_clips_json", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 _APPROVAL_MIGRATIONS: tuple[tuple[str, str], ...] = (
@@ -1062,6 +1065,35 @@ def _merge_attachments_json(
             next_idx += 1
     merged.extend(new_dicts[next_idx:])
     return json.dumps(merged) if merged else None
+
+
+def _encode_audio_clips(
+    clips: list[AudioClip],
+    *,
+    scrub: Callable[[str], str],
+) -> str:
+    if not clips:
+        return "[]"
+    return json.dumps([clip.model_dump() for clip in clips])
+
+
+def _decode_audio_clips(raw: str | None) -> list[AudioClip]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    out: list[AudioClip] = []
+    for entry in parsed:
+        try:
+            clip = entry if isinstance(entry, AudioClip) else AudioClip.model_validate(entry)
+        except ValidationError:
+            continue
+        out.append(clip)
+    return out
 
 
 def _row_to_line_comment(row: aiosqlite.Row) -> LineComment:
@@ -2741,6 +2773,14 @@ class Database:
             await self.prepare_search(msg.session_id)
         is_handover = msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"
         content, reasoning, tool_calls, pins_json, attachments_json = self._said(msg)
+        scrubbed_audio_clips = [
+            clip
+            if (clean_id := without_secrets(str(self.without_values(msg.session_id, clip.id))))
+            == clip.id
+            else clip.model_copy(update={"id": clean_id})
+            for clip in msg.audio_clips
+        ]
+        audio_clips_json = _encode_audio_clips(scrubbed_audio_clips, scrub=lambda s: s)
         catalog_json = (
             json.dumps(
                 {
@@ -2777,9 +2817,9 @@ class Database:
                         """
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
-                            thinking_seconds, image_data_urls_json, tool_calls_json,
+                            thinking_seconds, image_data_urls_json, audio_clips_json, tool_calls_json,
                             agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json, pins_json, attachments_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -2789,6 +2829,7 @@ class Database:
                             reasoning,
                             msg.thinking_seconds,
                             json.dumps(msg.image_data_urls),
+                            audio_clips_json,
                             tool_calls,
                             msg.agent_mode,
                             msg.created_at,
@@ -2883,6 +2924,8 @@ class Database:
                 scrubbed_attachments = _decode_attachments(attachments_json)
                 if scrubbed_attachments != msg.attachments:
                     msg_updates["attachments"] = scrubbed_attachments
+            if scrubbed_audio_clips != msg.audio_clips:
+                msg_updates["audio_clips"] = scrubbed_audio_clips
             return msg.model_copy(update=msg_updates) if msg_updates else msg
 
         return await self._run_write(_op)
@@ -2950,6 +2993,7 @@ class Database:
         comments: list[LineComment] | None = None,
     ) -> ChatMessage:
         raw_images = json.loads(row["image_data_urls_json"] or "[]")
+        audio_clips = _decode_audio_clips(row["audio_clips_json"])
         raw_tools = json.loads(row["tool_calls_json"] or "[]")
         raw_thinking = row["thinking_seconds"]
         return ChatMessage(
@@ -2960,6 +3004,7 @@ class Database:
             reasoning_content=row["reasoning_content"],
             thinking_seconds=float(raw_thinking) if raw_thinking is not None else None,
             image_data_urls=raw_images,
+            audio_clips=audio_clips,
             tool_calls=[ToolCallItem.model_validate(tc) for tc in raw_tools],
             agent_mode=row["agent_mode"],
             created_at=row["created_at"],

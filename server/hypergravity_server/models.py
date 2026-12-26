@@ -98,6 +98,7 @@ class ModelInfo(BaseModel):
     loaded: bool = False
     is_abliterated: bool = False
     is_vision: bool = False
+    accepts_audio: bool = False
     fits_in_memory: bool = True
     state: ModelState = "ready"
     line: str | None = None
@@ -158,11 +159,21 @@ class MessageAttachment(BaseModel):
     text: str = ""
 
 
+class AudioClip(BaseModel):
+    """Metadata for a recorded audio clip attached to a message. Never holds raw bytes."""
+
+    id: str
+    mime: str = "audio/mp4"
+    duration_seconds: float = Field(default=0.0, ge=0.0)
+    size_bytes: int = Field(default=0, ge=0)
+
+
 class QueuedSteer(BaseModel):
     id: str
     content: str
     mode: SteerMode = "queue"
     image_data_urls: list[str] = Field(default_factory=list)
+    audio_clips: list[AudioClip] = Field(default_factory=list)
     created_at: str
     attachments: list[MessageAttachment] = Field(default_factory=list)
 
@@ -294,6 +305,7 @@ class ChatMessage(BaseModel):
     reasoning_content: str | None = None
     thinking_seconds: float | None = None
     image_data_urls: list[str] = Field(default_factory=list)
+    audio_clips: list[AudioClip] = Field(default_factory=list)
     tool_calls: list[ToolCallItem] = Field(default_factory=list)
     # The mode that a message of a person was sent in.
     agent_mode: AgentMode | None = None

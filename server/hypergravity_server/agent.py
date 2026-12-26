@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import base64
+import binascii
+import inspect
 import json
 import logging
 import math
@@ -20,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import httpx
 from fastapi import WebSocket
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from . import conversation, guards, instructions, mcp_client, skills, tools_web
 from . import words as app_words
@@ -58,6 +61,7 @@ from .models import (
     UNNAMED_TITLES,
     title_for,
     ApprovalRequest,
+    AudioClip,
     ChatMessage,
     Instructions,
     LastRun,
@@ -118,6 +122,18 @@ SUBSCRIBER_QUEUE_MAXSIZE = 256
 SUBSCRIBER_SEND_TIMEOUT_SECONDS = 5.0
 _GUARD_POLL_SECONDS = 5.0
 _GUARD_PAUSE_STATES = frozenset({"waiting_approval", "waiting_answer", "loading_model"})
+
+MAX_AUDIO_BYTES = 4 * 1024 * 1024
+MAX_AUDIO_BASE64_CHARS = ((MAX_AUDIO_BYTES + 2) // 3) * 4
+MAX_AUDIO_DURATION_SECONDS = 5 * 60
+# Keep 4 MB headroom below the 16 MB channel and socket limits so `_part` never drops phones.
+MAX_WS_FRAME_BYTES = 12 * 1024 * 1024
+SUPPORTED_AUDIO_MIMES = frozenset({"audio/mp4"})
+_AUDIO_DATA_URL_RE = re.compile(
+    r"^data:([^;,]+)(?:;[^,]*)?;base64,(.*)$", re.DOTALL | re.IGNORECASE
+)
+_MAX_AUDIO_ID_CHARS = 128
+_AUDIO_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}", re.ASCII)
 
 _APPROVAL_INVALIDATED = "__invalidated__"
 
@@ -749,6 +765,275 @@ class QuestionManager:
         return cancelled
 
 
+@dataclass(frozen=True)
+class AudioPayload:
+    """Validated recorded audio clip metadata and decoded bytes kept in memory only."""
+
+    clip: AudioClip
+    # Excluded from repr so raw audio bytes never reach logs or tracebacks.
+    data: bytes = field(repr=False)
+
+
+def _jsonable_items(items: Any) -> Any:
+    if isinstance(items, (list, tuple)):
+        return [
+            item.model_dump(mode="json") if isinstance(item, BaseModel) else item
+            for item in items
+        ]
+    return items
+
+
+def _message_frame(
+    content: str,
+    images: Any,
+    audio: Any,
+    pins: Any,
+    attachments: Any,
+) -> dict[str, Any]:
+    frame: dict[str, Any] = {"content": content, "images": images or []}
+    if audio is not None:
+        frame["audio"] = audio
+    if pins is not None:
+        frame["pins"] = _jsonable_items(pins)
+    if attachments is not None:
+        frame["attachments"] = _jsonable_items(attachments)
+    return frame
+
+
+def check_frame_size(payload: dict[str, Any]) -> int:
+    """Return UTF-8 serialized JSON byte size, raising ValueError over 12 MB."""
+    try:
+        encoded = json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(app_words.MESSAGE_INVALID) from exc
+    size = len(encoded)
+    if size > MAX_WS_FRAME_BYTES:
+        raise ValueError(app_words.MESSAGE_TOO_LARGE)
+    return size
+
+
+def parse_audio_clip(raw: Any) -> AudioPayload:
+    """Validate and decode an incoming WebSocket `audio` payload into metadata and bytes."""
+    if not isinstance(raw, dict):
+        raise ValueError(app_words.AUDIO_INVALID)
+
+    raw_id = raw.get("id")
+    if raw_id is None:
+        clip_id = str(uuid.uuid4())
+    elif isinstance(raw_id, str):
+        clip_id = raw_id
+        if not _AUDIO_ID_RE.fullmatch(clip_id):
+            raise ValueError(app_words.AUDIO_INVALID)
+    else:
+        raise ValueError(app_words.AUDIO_INVALID)
+
+    raw_mime = raw.get("mime")
+    base_mime: str | None = None
+    if raw_mime is not None:
+        if not isinstance(raw_mime, str):
+            raise ValueError(app_words.AUDIO_BAD_FORMAT)
+        base_mime = raw_mime.split(";", 1)[0].strip().lower()
+        if base_mime not in SUPPORTED_AUDIO_MIMES:
+            raise ValueError(app_words.AUDIO_BAD_FORMAT)
+
+    raw_data = raw.get("data")
+    if not isinstance(raw_data, str):
+        raise ValueError(app_words.AUDIO_INVALID)
+
+    if raw_data.lstrip().lower().startswith("data:"):
+        match = _AUDIO_DATA_URL_RE.match(raw_data.strip())
+        if match is None:
+            raise ValueError(app_words.AUDIO_INVALID)
+        url_mime = match.group(1).strip().lower()
+        if url_mime not in SUPPORTED_AUDIO_MIMES:
+            raise ValueError(app_words.AUDIO_BAD_FORMAT)
+        if base_mime is not None and base_mime != url_mime:
+            raise ValueError(app_words.AUDIO_BAD_FORMAT)
+        effective_mime = url_mime
+        b64_text = match.group(2)
+    else:
+        if base_mime is None:
+            raise ValueError(app_words.AUDIO_BAD_FORMAT)
+        effective_mime = base_mime
+        b64_text = raw_data
+
+    raw_duration = raw.get("duration_seconds")
+    if raw_duration is None:
+        duration_seconds = 0.0
+    elif isinstance(raw_duration, bool) or not isinstance(raw_duration, (int, float)):
+        raise ValueError(app_words.AUDIO_INVALID)
+    elif isinstance(raw_duration, int):
+        # Compare huge integers before float() so OverflowError never drops the socket.
+        if raw_duration < 0:
+            raise ValueError(app_words.AUDIO_INVALID)
+        if raw_duration > MAX_AUDIO_DURATION_SECONDS:
+            raise ValueError(app_words.AUDIO_CLIP_TOO_LONG)
+        duration_seconds = float(raw_duration)
+    else:
+        duration_seconds = float(raw_duration)
+        if not math.isfinite(duration_seconds) or duration_seconds < 0.0:
+            raise ValueError(app_words.AUDIO_INVALID)
+        if duration_seconds > MAX_AUDIO_DURATION_SECONDS:
+            raise ValueError(app_words.AUDIO_CLIP_TOO_LONG)
+
+    raw_size = raw.get("size_bytes")
+    if raw_size is not None:
+        if isinstance(raw_size, bool) or not isinstance(raw_size, int) or raw_size < 0:
+            raise ValueError(app_words.AUDIO_INVALID)
+        if raw_size > MAX_AUDIO_BYTES:
+            raise ValueError(app_words.AUDIO_CLIP_TOO_LARGE)
+
+    compact = "".join(b64_text.split())
+    if not compact:
+        raise ValueError(app_words.AUDIO_INVALID)
+    # Reject oversized base64 before decoding into memory.
+    if len(compact) > MAX_AUDIO_BASE64_CHARS:
+        raise ValueError(app_words.AUDIO_CLIP_TOO_LARGE)
+    try:
+        decoded = base64.b64decode(compact, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError(app_words.AUDIO_INVALID) from exc
+    if not decoded:
+        raise ValueError(app_words.AUDIO_INVALID)
+    if len(decoded) > MAX_AUDIO_BYTES:
+        raise ValueError(app_words.AUDIO_CLIP_TOO_LARGE)
+
+    return AudioPayload(
+        clip=AudioClip(
+            id=clip_id,
+            mime=effective_mime,
+            duration_seconds=duration_seconds,
+            size_bytes=len(decoded),
+        ),
+        data=decoded,
+    )
+
+
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    if fn is None:
+        return False
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    param = sig.parameters.get(name)
+    if param is not None:
+        return param.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
+def _driver_supports_audio(driver: Any) -> bool:
+    return bool(getattr(driver, "supports_audio", False)) and _accepts_kwarg(
+        getattr(driver, "prompt", None), "audio"
+    )
+
+
+class _AudioDriverProxy:
+    """Forwards decoded audio bytes for the current turn into a supporting driver."""
+
+    def __init__(
+        self,
+        driver: Any,
+        runner: AgentRunner,
+        session_id: str,
+        agents_proxy: _AudioAgentsProxy,
+    ) -> None:
+        self._driver = driver
+        self._runner = runner
+        self._session_id = session_id
+        self._agents_proxy = agents_proxy
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._driver, name)
+
+    @property
+    def ref(self) -> str | None:
+        return self._driver.ref
+
+    @ref.setter
+    def ref(self, value: str | None) -> None:
+        self._driver.ref = value
+
+    async def prompt(self, text: str, images: list[str]) -> Any:
+        audio = self._runner._turn_audio_for_nonlocal(self._session_id)
+        if audio:
+            fresh = await self._runner.db.get_session(self._session_id)
+            if (
+                fresh is None
+                or not _driver_supports_audio(self._driver)
+                or not await self._runner._session_accepts_audio(fresh)
+            ):
+                self._agents_proxy.suppress_recheck()
+                raise AgentProblem(app_words.AUDIO_UNSUPPORTED)
+            return await self._driver.prompt(text, images, audio=audio)
+        return await self._driver.prompt(text, images)
+
+
+class _AudioAgentsProxy:
+    def __init__(
+        self, agents: Any, runner: AgentRunner, session_id: str, run_id: str
+    ) -> None:
+        self._agents = agents
+        self._runner = runner
+        self._session_id = session_id
+        self._run_id = run_id
+        self._skip_recheck = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._agents, name)
+
+    def suppress_recheck(self) -> None:
+        self._skip_recheck = True
+
+    def recheck(self, agent_id: str) -> None:
+        if self._skip_recheck:
+            self._skip_recheck = False
+            return
+        self._agents.recheck(agent_id)
+
+    async def driver(self, agent_id: str, turn: Any, ref: str | None) -> Any:
+        drv = await self._agents.driver(agent_id, turn, ref)
+        supports_audio = _driver_supports_audio(drv)
+        rt = self._runner._rt(self._session_id)
+        async with rt.lock:
+            if rt.active_run_id == self._run_id and rt.stopping_run_id != self._run_id:
+                rt.active_driver_supports_audio = supports_audio
+        if self._runner._turn_audio_for_nonlocal(self._session_id):
+            fresh = await self._runner.db.get_session(self._session_id)
+            if (
+                not supports_audio
+                or fresh is None
+                or not await self._runner._session_accepts_audio(fresh)
+            ):
+                await drv.close()
+                self.suppress_recheck()
+                raise AgentProblem(app_words.AUDIO_UNSUPPORTED)
+        return _AudioDriverProxy(drv, self._runner, self._session_id, self)
+
+
+class _AudioRunnerProxy:
+    def __init__(self, runner: AgentRunner, session_id: str, run_id: str) -> None:
+        self._runner = runner
+        self._run_id = run_id
+        self.agents = _AudioAgentsProxy(runner.agents, runner, session_id, run_id)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._runner, name)
+
+    async def _drain_steers(self, session_id: str) -> list[ChatMessage]:
+        try:
+            return await self._runner._drain_steers(session_id, run_id=self._run_id)
+        except AgentProblem as exc:
+            if str(exc) == app_words.AUDIO_UNSUPPORTED:
+                self.agents.suppress_recheck()
+            raise
+
+
 @dataclass
 class _SessionRuntime:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -764,10 +1049,15 @@ class _SessionRuntime:
     active_started_at: str | None = None
     policy_revision: int = 0
     session_policy_revision: int = 0
+    model_revision: int = 0
     in_flight_commit: asyncio.Task[Any] | None = None
     steer_queue: list[QueuedSteer] = field(default_factory=list)
     # Held beside steer_queue because QueuedSteer has no pins field in models.py.
     steer_pins: dict[str, list[PreviewPin]] = field(default_factory=dict)
+    pending_steer_audio: dict[str, list[AudioPayload]] = field(default_factory=dict)
+    pending_audio: dict[str, list[AudioPayload]] = field(default_factory=dict)
+    active_turn_audio: list[AudioPayload] = field(default_factory=list)
+    active_driver_supports_audio: bool | None = None
     # How many tokens its conversation really has for each one that is estimated.
     stretch: float = 1.0
     run_tokens_in: int = 0
@@ -1182,6 +1472,7 @@ class AgentRunner:
             cancelled_steers = list(rt.steer_queue)
             rt.steer_queue.clear()
             rt.steer_pins.clear()
+            rt.pending_steer_audio.clear()
             rt.guard_cancelled_steers.extend(cancelled_steers)
             self.approvals.cancel_for_session(session_id)
             self.questions.cancel_for_session(session_id)
@@ -1215,6 +1506,7 @@ class AgentRunner:
             rt.guard_cancelled_steers.clear()
             rt.steer_queue.clear()
             rt.steer_pins.clear()
+            rt.pending_steer_audio.clear()
             fut_app_ids = self.approvals.cancel_for_session(session_id)
             fut_q_ids = self.questions.cancel_for_session(session_id)
             fut_secret_ids = list(rt.guard_cancelled_secrets)
@@ -1258,6 +1550,7 @@ class AgentRunner:
         )
         async with rt.lock:
             if rt.active_run_id == run_id:
+                self._clear_run_audio(session_id, run_id=run_id)
                 rt.active_run_id = None
                 rt.active_task = None
             if rt.stopping_run_id == run_id:
@@ -1364,6 +1657,39 @@ class AgentRunner:
             },
         )
 
+    async def _drop_unsupported_audio_steers(self, session_id: str) -> None:
+        rt = self._rt(session_id)
+        async with rt.lock:
+            if not rt.pending_steer_audio and not any(
+                s.audio_clips for s in rt.steer_queue
+            ):
+                return
+        session = await self.db.get_session(session_id)
+        if session is not None and await self._session_accepts_audio(session):
+            return
+        removed_ids: list[str] = []
+        async with rt.lock:
+            kept: list[QueuedSteer] = []
+            for steer in rt.steer_queue:
+                if steer.audio_clips or steer.id in rt.pending_steer_audio:
+                    removed_ids.append(steer.id)
+                    rt.pending_steer_audio.pop(steer.id, None)
+                    rt.steer_pins.pop(steer.id, None)
+                else:
+                    kept.append(steer)
+            rt.steer_queue = kept
+            rt.pending_steer_audio.clear()
+        for steer_id in removed_ids:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "steer_cancelled", "steer_id": steer_id},
+            )
+        if removed_ids:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": app_words.AUDIO_UNSUPPORTED},
+            )
+
     async def notify_session_updated(
         self,
         session_id: str,
@@ -1371,8 +1697,14 @@ class AgentRunner:
         mode_changed_to_readonly: bool = False,
         workspace_changed: bool = False,
         sandbox_policy_changed: bool = False,
+        model_or_agent_changed: bool = False,
     ) -> None:
         """Invalidate pending approvals when session mode becomes read-only, workspace changes, or sandbox policy changes."""
+        if model_or_agent_changed:
+            rt = self._rt(session_id)
+            async with rt.lock:
+                rt.model_revision += 1
+            await self._drop_unsupported_audio_steers(session_id)
         if not (
             mode_changed_to_readonly
             or workspace_changed
@@ -1561,6 +1893,7 @@ class AgentRunner:
                 session_id, outcome, detail, run_id=run_id
             )
             if rt.active_run_id == run_id:
+                self._clear_run_audio(session_id, run_id=run_id)
                 rt.active_run_id = None
                 rt.active_task = None
                 rt.active_state = "idle"
@@ -1629,6 +1962,7 @@ class AgentRunner:
             cancelled_steers = list(rt.steer_queue)
             rt.steer_queue.clear()
             rt.steer_pins.clear()
+            self._clear_run_audio(session_id, steers=True)
 
             fut_app_ids = self.approvals.cancel_for_session(session_id)
             fut_q_ids = self.questions.cancel_for_session(session_id)
@@ -2184,11 +2518,15 @@ class AgentRunner:
                     progress_cb=_on_progress,
                 )
                 # Persist session model/context ONLY AFTER loading succeeds (M04).
-                await self.db.update_session(
+                updated = await self.db.update_session(
                     session_id,
                     model_id=validated.model_id,
                     context_length=validated.context_length,
                 )
+                if updated is not None:
+                    await self.notify_session_updated(
+                        session_id, model_or_agent_changed=True
+                    )
                 await _set_load_status("idle", f"Loaded {validated.model_id}")
             except asyncio.CancelledError:
                 raise
@@ -2285,6 +2623,48 @@ class AgentRunner:
         mode: str = "queue",
         images: list[str] | None = None,
         *,
+        audio: dict[str, Any] | None = None,
+        pins: list[PreviewPin | dict[str, Any]] | None = None,
+        attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
+    ) -> None:
+        try:
+            check_frame_size(_message_frame(content, images, audio, pins, attachments))
+        except ValueError as exc:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": str(exc)},
+            )
+            return
+
+        audio_input: AudioPayload | None = None
+        if audio is not None:
+            try:
+                audio_input = parse_audio_clip(audio)
+            except ValueError as exc:
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "error", "message": str(exc)},
+                )
+                return
+
+        await self._handle_steer_validated(
+            session_id,
+            content,
+            mode=mode,
+            images=images,
+            audio_input=audio_input,
+            pins=pins,
+            attachments=attachments,
+        )
+
+    async def _handle_steer_validated(
+        self,
+        session_id: str,
+        content: str,
+        mode: str = "queue",
+        images: list[str] | None = None,
+        *,
+        audio_input: AudioPayload | None = None,
         pins: list[PreviewPin | dict[str, Any]] | None = None,
         attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
     ) -> None:
@@ -2318,7 +2698,13 @@ class AgentRunner:
                 {"type": "error", "message": _invalid_attachment_message(exc)},
             )
             return
-        if not cleaned and not cleaned_images and not normalized_pins and not raw_attachments:
+        if (
+            not cleaned
+            and not cleaned_images
+            and not normalized_pins
+            and not raw_attachments
+            and audio_input is None
+        ):
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "error", "message": "Message can’t be empty."},
@@ -2347,7 +2733,7 @@ class AgentRunner:
                     logger.info("Omitting preview pins from steer because secret scan failed.")
                 if raw_attachments:
                     logger.info("Omitting attachments from steer because secret scan failed.")
-                if not cleaned and not cleaned_images:
+                if not cleaned and not cleaned_images and audio_input is None:
                     error_msg = (
                         _ATTACHMENTS_SCAN_FAILED_ERROR
                         if raw_attachments and not normalized_pins
@@ -2360,6 +2746,24 @@ class AgentRunner:
                     return
 
         rt = self._rt(session_id)
+        audio_checked_for: tuple[str, str] | None = None
+        checked_model_rev: int | None = None
+        if audio_input is not None:
+            async with rt.lock:
+                checked_model_rev = rt.model_revision
+                driver_rejected = (
+                    rt.active_run_id is not None
+                    and session.agent_id != LOCAL_AGENT
+                    and rt.active_driver_supports_audio is False
+                )
+            if driver_rejected or not await self._session_accepts_audio(session):
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "error", "message": app_words.AUDIO_UNSUPPORTED},
+                )
+                return
+            audio_checked_for = (session.agent_id, session.model_id)
+
         steer_mode = "interrupt" if mode == "interrupt" else "queue"
         fut_app_ids: list[str] = []
         fut_q_ids: list[str] = []
@@ -2377,20 +2781,44 @@ class AgentRunner:
                 )
                 return
 
+            if (
+                audio_input is not None
+                and checked_model_rev is not None
+                and rt.model_revision != checked_model_rev
+            ):
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "error", "message": app_words.AUDIO_UNSUPPORTED},
+                )
+                return
+
             if rt.active_run_id is None:
                 start_fresh = True
             else:
+                if (
+                    audio_input is not None
+                    and session.agent_id != LOCAL_AGENT
+                    and rt.active_driver_supports_audio is False
+                ):
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {"type": "error", "message": app_words.AUDIO_UNSUPPORTED},
+                    )
+                    return
                 steer = QueuedSteer(
                     id=str(uuid.uuid4()),
                     content=cleaned,
                     mode=steer_mode,
                     image_data_urls=cleaned_images,
+                    audio_clips=[audio_input.clip] if audio_input is not None else [],
                     created_at=utc_now(),
                     attachments=scrubbed_attachments,
                 )
                 rt.steer_queue.append(steer)
                 if scrubbed_pins:
                     rt.steer_pins[steer.id] = list(scrubbed_pins)
+                if audio_input is not None:
+                    rt.pending_steer_audio[steer.id] = [audio_input]
 
                 if steer_mode == "interrupt":
                     # Capture exact active step task & mark generation BEFORE any await (H06).
@@ -2403,12 +2831,14 @@ class AgentRunner:
                     fut_secret_ids = self.asked.cancel_for_session(session_id) if self.asked is not None else []
 
         if start_fresh:
-            await self.handle_user_message(
+            await self._handle_user_message_validated(
                 session_id,
                 cleaned,
                 images=cleaned_images,
                 pins=scrubbed_pins,
                 attachments=scrubbed_attachments,
+                audio_input=audio_input,
+                audio_checked_for=audio_checked_for,
             )
             return
 
@@ -2447,6 +2877,7 @@ class AgentRunner:
                 if item.id == steer_id:
                     rt.steer_queue.pop(idx)
                     rt.steer_pins.pop(steer_id, None)
+                    rt.pending_steer_audio.pop(steer_id, None)
                     removed = True
                     break
         if removed:
@@ -2456,10 +2887,16 @@ class AgentRunner:
             )
         return removed
 
-    async def _drain_steers(self, session_id: str) -> list[ChatMessage]:
+    async def _drain_steers(
+        self, session_id: str, *, run_id: str | None = None
+    ) -> list[ChatMessage]:
         rt = self._rt(session_id)
         async with rt.lock:
             if not rt.steer_queue:
+                return []
+            if run_id is not None and (
+                rt.active_run_id != run_id or rt.stopping_run_id == run_id
+            ):
                 return []
 
         session = await self.db.get_session(session_id)
@@ -2474,8 +2911,10 @@ class AgentRunner:
             if await self.db.get_session(session_id) is None:
                 self.nets.forget(session_id)
                 async with rt.lock:
-                    rt.steer_queue.clear()
-                    rt.steer_pins.clear()
+                    if run_id is None or rt.active_run_id == run_id:
+                        rt.steer_queue.clear()
+                        rt.steer_pins.clear()
+                        self._clear_run_audio(session_id, steers=True, run_id=run_id)
                 return []
             if fresh_values is not None:
                 attach_comments = True
@@ -2484,9 +2923,17 @@ class AgentRunner:
                 pins_scan_failed = True
             scan_done = True
 
+        pending: list[QueuedSteer] = []
+        pending_pins: dict[str, list[PreviewPin]] = {}
+        pending_audio: dict[str, list[AudioPayload]] = {}
+
         while True:
             async with rt.lock:
                 if not rt.steer_queue:
+                    return []
+                if run_id is not None and (
+                    rt.active_run_id != run_id or rt.stopping_run_id == run_id
+                ):
                     return []
                 needs_scan = (
                     not scan_done
@@ -2496,26 +2943,138 @@ class AgentRunner:
                         for item in rt.steer_queue
                     )
                 )
-                if not needs_scan:
+                has_audio = any(
+                    steer.audio_clips or steer.id in rt.pending_steer_audio
+                    for steer in rt.steer_queue
+                )
+                model_rev = rt.model_revision
+                if not needs_scan and not has_audio:
                     pending = list(rt.steer_queue)
                     pending_pins = {item.id: rt.steer_pins.pop(item.id, []) for item in pending}
                     rt.steer_queue.clear()
                     rt.steer_pins.clear()
                     break
-            if not await self._learn_keys(session):
-                pins_scan_failed = True
-            if await self.db.get_session(session_id) is None:
+
+            if needs_scan:
+                if not await self._learn_keys(session):
+                    pins_scan_failed = True
+                if await self.db.get_session(session_id) is None:
+                    self.nets.forget(session_id)
+                    async with rt.lock:
+                        if run_id is None or rt.active_run_id == run_id:
+                            rt.steer_queue.clear()
+                            rt.steer_pins.clear()
+                            self._clear_run_audio(session_id, steers=True, run_id=run_id)
+                    return []
+                scan_done = True
+                continue
+
+            # Re-fetch session right before checking audio so mid-drain model switches cannot slip through.
+            session = await self.db.get_session(session_id)
+            if session is None:
                 self.nets.forget(session_id)
                 async with rt.lock:
-                    rt.steer_queue.clear()
-                    rt.steer_pins.clear()
+                    if run_id is None or rt.active_run_id == run_id:
+                        rt.steer_queue.clear()
+                        rt.steer_pins.clear()
+                        self._clear_run_audio(session_id, steers=True, run_id=run_id)
                 return []
-            scan_done = True
+            async with rt.lock:
+                if run_id is not None and (
+                    rt.active_run_id != run_id or rt.stopping_run_id == run_id
+                ):
+                    return []
+                if rt.model_revision != model_rev:
+                    continue
+                driver_rejected = (
+                    session.agent_id != LOCAL_AGENT
+                    and rt.active_driver_supports_audio is False
+                )
+            audio_ok = (
+                not driver_rejected
+                and await self._session_accepts_audio(session)
+            )
+            rejected_steers: list[QueuedSteer] = []
+            has_remaining = False
+            retry = False
+            async with rt.lock:
+                if not rt.steer_queue:
+                    return []
+                if run_id is not None and (
+                    rt.active_run_id != run_id or rt.stopping_run_id == run_id
+                ):
+                    return []
+                if rt.model_revision != model_rev or (
+                    not scan_done
+                    and any(
+                        bool(rt.steer_pins.get(item.id)) or bool(item.attachments)
+                        for item in rt.steer_queue
+                    )
+                ):
+                    retry = True
+                else:
+                    if (
+                        audio_ok
+                        and session.agent_id != LOCAL_AGENT
+                        and rt.active_driver_supports_audio is False
+                    ):
+                        audio_ok = False
+                    all_pending = list(rt.steer_queue)
+                    if not audio_ok:
+                        rejected_steers = [
+                            steer
+                            for steer in all_pending
+                            if steer.audio_clips or steer.id in rt.pending_steer_audio
+                        ]
+                        if not rejected_steers:
+                            # Audio steers were cancelled during the check; retry to drain text steers.
+                            retry = True
+                        else:
+                            remaining = [
+                                steer
+                                for steer in all_pending
+                                if not (steer.audio_clips or steer.id in rt.pending_steer_audio)
+                            ]
+                            rt.steer_queue = remaining
+                            has_remaining = bool(remaining)
+                            for steer in rejected_steers:
+                                rt.pending_steer_audio.pop(steer.id, None)
+                                rt.steer_pins.pop(steer.id, None)
+                    else:
+                        pending = all_pending
+                        pending_pins = {item.id: rt.steer_pins.pop(item.id, []) for item in pending}
+                        rt.steer_queue.clear()
+                        rt.steer_pins.clear()
+                        pending_audio = {
+                            steer.id: rt.pending_steer_audio.pop(steer.id)
+                            for steer in pending
+                            if steer.id in rt.pending_steer_audio
+                        }
+            if retry:
+                continue
+            if rejected_steers:
+                for steer in rejected_steers:
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {"type": "steer_cancelled", "steer_id": steer.id},
+                    )
+                if has_remaining:
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {"type": "error", "message": app_words.AUDIO_UNSUPPORTED},
+                    )
+                    continue
+                raise AgentProblem(app_words.AUDIO_UNSUPPORTED)
+            break
 
         applied: list[ChatMessage] = []
+        drained_audio: list[AudioPayload] = []
+        superseded = False
+        deleted = False
         took_by_hand = False
         has_pending_comments = attach_comments
         for steer in pending:
+            steer_audio = pending_audio.get(steer.id, [])
             raw_pins = pending_pins.get(steer.id) or []
             pins_dropped = False
             if raw_pins and (pins_scan_failed or not self.nets.knows(session_id)):
@@ -2544,6 +3103,7 @@ class AgentRunner:
                 (pins_dropped or attachments_dropped)
                 and not steer.content.strip()
                 and not steer.image_data_urls
+                and not steer_audio
                 and not scrubbed_pins
                 and not scrubbed_attachments
                 and not has_pending_comments
@@ -2573,6 +3133,7 @@ class AgentRunner:
                 role="steer",
                 content=steer.content,
                 image_data_urls=list(steer.image_data_urls),
+                audio_clips=[item.clip for item in steer_audio],
                 agent_mode=session.agent_mode if session else None,
                 created_at=utc_now(),
                 by_hand=by_hand,
@@ -2585,12 +3146,22 @@ class AgentRunner:
                 scrub=scrub_comment,
             )
             if saved is None:
+                deleted = True
                 break
             took_by_hand = True
             has_pending_comments = False
             if saved.attachments and self.keeper is not None:
                 for attachment in saved.attachments:
                     await self.keeper.taint(session_id, conversation.attachment_source(attachment))
+            async with rt.lock:
+                if run_id is not None and (
+                    rt.active_run_id != run_id or rt.stopping_run_id == run_id
+                ):
+                    superseded = True
+                    break
+                if steer_audio:
+                    rt.pending_audio[saved.id] = list(steer_audio)
+                    drained_audio.extend(steer_audio)
             await self.broadcaster.broadcast(
                 session_id,
                 {
@@ -2600,6 +3171,17 @@ class AgentRunner:
                 },
             )
             applied.append(saved)
+        if deleted:
+            async with rt.lock:
+                if run_id is None or rt.active_run_id == run_id:
+                    self._clear_run_audio(session_id, steers=True, run_id=run_id)
+            return []
+        if not superseded:
+            async with rt.lock:
+                if run_id is None or (
+                    rt.active_run_id == run_id and rt.stopping_run_id != run_id
+                ):
+                    rt.active_turn_audio = drained_audio
         if applied and (session := await self.db.get_session(session_id)):
             await self._note_files(session, applied[-1].id, begins_run=False)
         return applied
@@ -2837,6 +3419,49 @@ class AgentRunner:
         images: list[str] | None = None,
         *,
         asked: Asked | None = None,
+        audio: dict[str, Any] | None = None,
+        pins: list[PreviewPin | dict[str, Any]] | None = None,
+        attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
+    ) -> None:
+        try:
+            check_frame_size(_message_frame(content, images, audio, pins, attachments))
+        except ValueError as exc:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": str(exc)},
+            )
+            return
+
+        audio_input: AudioPayload | None = None
+        if audio is not None:
+            try:
+                audio_input = parse_audio_clip(audio)
+            except ValueError as exc:
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "error", "message": str(exc)},
+                )
+                return
+
+        await self._handle_user_message_validated(
+            session_id,
+            content,
+            images=images,
+            asked=asked,
+            audio_input=audio_input,
+            pins=pins,
+            attachments=attachments,
+        )
+
+    async def _handle_user_message_validated(
+        self,
+        session_id: str,
+        content: str,
+        images: list[str] | None = None,
+        *,
+        asked: Asked | None = None,
+        audio_input: AudioPayload | None = None,
+        audio_checked_for: tuple[str, str] | None = None,
         pins: list[PreviewPin | dict[str, Any]] | None = None,
         attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
     ) -> None:
@@ -2888,6 +3513,9 @@ class AgentRunner:
             rt.active_started_at = started_at
             rt.pending_interrupt = False
             rt.interrupted_step_gen = 0
+            rt.active_driver_supports_audio = None
+            rt.pending_audio.clear()
+            rt.active_turn_audio.clear()
             rt.run_tokens_in = 0
             rt.run_tokens_cached = 0
             rt.run_tokens_out = 0
@@ -2916,9 +3544,26 @@ class AgentRunner:
                     session_id, {"type": "error", "message": message}
                 )
                 return
+            if audio_input is not None and (
+                audio_checked_for is None
+                or (session.agent_id, session.model_id) != audio_checked_for
+            ):
+                if not await self._session_accepts_audio(session):
+                    async with rt.lock:
+                        if rt.active_run_id == run_id:
+                            self._clear_run_audio(session_id, run_id=run_id)
+                            rt.active_run_id = None
+                            rt.active_state = "idle"
+                            rt.active_started_at = None
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {"type": "error", "message": app_words.AUDIO_UNSUPPORTED},
+                    )
+                    return
             if not await self.db.begin_run(session_id, started_at):
                 async with rt.lock:
                     if rt.active_run_id == run_id:
+                        self._clear_run_audio(session_id, run_id=run_id)
                         rt.active_run_id = None
                         rt.active_state = "idle"
                         rt.active_started_at = None
@@ -2946,6 +3591,7 @@ class AgentRunner:
                     self.nets.forget(session_id)
                     async with rt.lock:
                         if rt.active_run_id == run_id:
+                            self._clear_run_audio(session_id, run_id=run_id)
                             rt.active_run_id = None
                             rt.active_state = "idle"
                             rt.active_started_at = None
@@ -2983,6 +3629,7 @@ class AgentRunner:
                 (pins_dropped or attachments_dropped)
                 and not content.strip()
                 and not cleaned_images
+                and audio_input is None
                 and not scrubbed_pins
                 and not scrubbed_attachments
                 and not attach_comments
@@ -3001,6 +3648,7 @@ class AgentRunner:
                 role="user",
                 content=content,
                 image_data_urls=cleaned_images,
+                audio_clips=[audio_input.clip] if audio_input is not None else [],
                 agent_mode=session.agent_mode,
                 created_at=utc_now(),
                 asked=asked,
@@ -3015,6 +3663,7 @@ class AgentRunner:
             if saved is None:
                 async with rt.lock:
                     if rt.active_run_id == run_id:
+                        self._clear_run_audio(session_id, run_id=run_id)
                         rt.active_run_id = None
                         rt.active_state = "idle"
                         rt.active_started_at = None
@@ -3025,6 +3674,13 @@ class AgentRunner:
                     await self.keeper.taint(
                         session_id, conversation.attachment_source(attachment)
                     )
+            async with rt.lock:
+                if rt.active_run_id == run_id and rt.stopping_run_id != run_id:
+                    if audio_input is not None:
+                        rt.pending_audio[user_msg.id] = [audio_input]
+                        rt.active_turn_audio = [audio_input]
+                    else:
+                        rt.active_turn_audio = []
 
             if session.title in UNNAMED_TITLES and content.strip():
                 if not keys_learned or not self.nets.knows(session_id):
@@ -3069,6 +3725,8 @@ class AgentRunner:
                         lambda t, sid=session_id, rid=run_id: self._cleanup_task(sid, rid, t)
                     )
             if stopped:
+                async with rt.lock:
+                    self._clear_run_audio(session_id, run_id=run_id)
                 await self._after_run(session_id, run_id)
                 return
         except GitProblem as exc:
@@ -3078,6 +3736,7 @@ class AgentRunner:
             await self._end_run(session_id, "error", run_id=run_id)
             async with rt.lock:
                 if rt.active_run_id == run_id:
+                    self._clear_run_audio(session_id, run_id=run_id)
                     rt.active_run_id = None
                     rt.active_task = None
                     rt.active_state = "idle"
@@ -3093,9 +3752,77 @@ class AgentRunner:
         if rt.active_task is task:
             rt.active_task = None
         if rt.active_run_id == run_id:
+            self._clear_run_audio(session_id, run_id=run_id)
             rt.active_run_id = None
             rt.active_state = "idle"
             rt.active_started_at = None
+
+    def _clear_run_audio(
+        self, session_id: str, *, steers: bool = False, run_id: str | None = None
+    ) -> None:
+        rt = self._runtimes.get(session_id)
+        if rt is None:
+            return
+        if run_id is not None and rt.active_run_id != run_id:
+            return
+        rt.pending_audio.clear()
+        rt.active_turn_audio.clear()
+        rt.active_driver_supports_audio = None
+        if steers:
+            rt.pending_steer_audio.clear()
+
+    def _turn_audio_for_nonlocal(self, session_id: str) -> list[AudioPayload]:
+        rt = self._runtimes.get(session_id)
+        return list(rt.active_turn_audio) if rt is not None else []
+
+    def _lmstudio_supports_audio(self) -> bool:
+        return bool(getattr(self.lmstudio, "supports_audio", False)) and _accepts_kwarg(
+            getattr(self.lmstudio, "stream_chat_completion", None), "audio"
+        )
+
+    def _agent_model_accepts_audio(self, session: SessionSummary) -> bool:
+        known_map = getattr(self.agents, "_known", None)
+        known = known_map.get(session.agent_id) if isinstance(known_map, dict) else None
+        if known is None:
+            return False
+        info = known.info
+        wanted = (
+            session.model_id
+            if session.model_id not in ("", "default")
+            else info.default_model
+        )
+        model = next((m for m in info.models if m.id == wanted), None)
+        if model is None and session.model_id in ("", "default"):
+            model = next((m for m in info.models if m.id == "default"), None)
+        return model is not None and bool(model.accepts_audio)
+
+    def _agents_supports_audio(self, agent_id: str) -> bool:
+        known_map = getattr(self.agents, "_known", None)
+        known = known_map.get(agent_id) if isinstance(known_map, dict) else None
+        if known is None or known.info.kind == "api":
+            return False
+        supports = getattr(self.agents, "supports_audio", None)
+        if callable(supports):
+            return bool(supports(agent_id))
+        return bool(supports) if supports is not None else False
+
+    async def _local_model_accepts_audio(self, model_id: str) -> bool:
+        # Fail closed when audio support is absent or listing fails.
+        try:
+            models = await self.lmstudio.list_models()
+        except Exception:
+            return False
+        match = next((m for m in models if m.id == model_id), None)
+        return match is not None and bool(match.accepts_audio)
+
+    async def _session_accepts_audio(self, session: SessionSummary) -> bool:
+        if session.agent_id == LOCAL_AGENT:
+            return self._lmstudio_supports_audio() and await self._local_model_accepts_audio(
+                session.model_id
+            )
+        return self._agent_model_accepts_audio(session) and self._agents_supports_audio(
+            session.agent_id
+        )
 
     async def _is_model_vision_capable(self, model_id: str) -> bool:
         if model_id in self._vision_cache:
@@ -3291,12 +4018,24 @@ class AgentRunner:
             await self._set_status_and_broadcast(session.id, "thinking", "Thinking")
 
     async def _events_of(
-        self, session: SessionSummary, write_out: Callable[[], list[dict[str, Any]]]
+        self,
+        session: SessionSummary,
+        write_out: Callable[[], list[dict[str, Any]]],
+        *,
+        audio: list[AudioPayload] | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """What the model sends. `write_out` gives the conversation as it should read it."""
+        audio_arg = (
+            {"audio": audio}
+            if audio and self._lmstudio_supports_audio()
+            else {}
+        )
         if not self.lmstudio.is_ours(session.model_id):
             answer = self.lmstudio.stream_chat_completion(
-                model_id=session.model_id, messages=write_out(), tools=TOOL_DEFINITIONS
+                model_id=session.model_id,
+                messages=write_out(),
+                tools=TOOL_DEFINITIONS,
+                **audio_arg,
             )
             async with aclosing(answer) as events:  # type: ignore[type-var]
                 async for event in events:
@@ -3312,9 +4051,13 @@ class AgentRunner:
 
         for is_last_try in (False, True):
             answer = self.lmstudio.stream_chat_completion(
-                model_id=session.model_id, messages=write, tools=TOOL_DEFINITIONS,
-                conversation=session.id, effort=session.reasoning_effort,
+                model_id=session.model_id,
+                messages=write,
+                tools=TOOL_DEFINITIONS,
+                conversation=session.id,
+                effort=session.reasoning_effort,
                 context_length=session.context_length,
+                **audio_arg,
             )
             try:
                 async with aclosing(answer) as events:  # type: ignore[type-var]
@@ -3590,8 +4333,16 @@ class AgentRunner:
             if is_ours
             else None
         )
+        rt = self._rt(session.id)
+        turn_audio = [
+            item for msg in history for item in rt.pending_audio.get(msg.id, ())
+        ]
+        if turn_audio and not await self._session_accepts_audio(session):
+            raise AgentProblem(app_words.AUDIO_UNSUPPORTED)
         return PreparedTurn(
-            events=lambda: self._events_of(session, write_out),
+            events=lambda: self._events_of(
+                session, write_out, audio=turn_audio or None
+            ),
             status_detail=detail,
             on_completed=on_completed,
         )
@@ -3638,7 +4389,7 @@ class AgentRunner:
                 self.note_guard_activity(session_id)
 
                 # Apply any queued steering updates before starting the next LLM step.
-                await self._drain_steers(session_id)
+                await self._drain_steers(session_id, run_id=run_id)
 
                 session = await self.db.get_session(session_id)
                 if session is None:
@@ -3764,6 +4515,7 @@ class AgentRunner:
                                 session_id, outcome, run_id=run_id
                             )
                             if rt.active_run_id == run_id:
+                                self._clear_run_audio(session_id, run_id=run_id)
                                 rt.active_run_id = None
                                 rt.active_task = None
                                 rt.active_state = "idle"
@@ -3924,6 +4676,7 @@ class AgentRunner:
                                 session_id, "turn_limit", str(turn + 1), run_id=run_id
                             )
                             if rt.active_run_id == run_id:
+                                self._clear_run_audio(session_id, steers=True, run_id=run_id)
                                 rt.active_run_id = None
                                 rt.active_task = None
                                 rt.active_state = "idle"
@@ -4055,6 +4808,7 @@ class AgentRunner:
             last_run = await self._end_run(session_id, "error", detail, run_id=run_id)
             async with rt.lock:
                 if rt.active_run_id == run_id:
+                    self._clear_run_audio(session_id, run_id=run_id)
                     rt.active_run_id = None
                     rt.active_task = None
                     rt.active_state = "idle"
@@ -4089,7 +4843,7 @@ class AgentRunner:
                 await self._finalize_guard_stop(session_id, run_id, session)
                 return
             if session.agent_id != LOCAL_AGENT:
-                await run_agent(self, session, run_id)
+                await run_agent(_AudioRunnerProxy(self, session_id, run_id), session, run_id)
                 return
             await self.run_tool_loop(
                 session_id,
@@ -4114,6 +4868,7 @@ class AgentRunner:
             last_run = await self._end_run(session_id, "error", detail, run_id=run_id)
             async with rt.lock:
                 if rt.active_run_id == run_id:
+                    self._clear_run_audio(session_id, run_id=run_id)
                     rt.active_run_id = None
                     rt.active_task = None
                     rt.active_state = "idle"

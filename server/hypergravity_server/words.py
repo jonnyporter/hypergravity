@@ -4153,3 +4153,48 @@ GUEST_RATE_LIMITED: Sentence = "Too many suggestions. Wait a minute and try agai
 # Pairing keys rotated while a guest link was being created.
 # words: draft
 GUEST_PAIRING_ROTATED: Sentence = "Pairing keys changed while creating this guest link. Try again."
+
+
+# ------------------------------------------------------------- speaking
+
+# A message with images, audio, pins, or attachments exceeds the 12 MB frame cap.
+# words: draft
+MESSAGE_TOO_LARGE: Sentence = (
+    "This message exceeds the 12 MB limit. Remove an image or shorten the clip."
+)
+
+# A message could not be serialized because of invalid characters or values.
+# words: draft
+MESSAGE_INVALID: Sentence = (
+    "This message couldn’t be sent because it contains invalid data."
+)
+
+# An audio clip exceeds the 4 MB raw byte limit.
+# words: draft
+AUDIO_CLIP_TOO_LARGE: Sentence = (
+    "This audio clip exceeds the 4 MB limit. Shorten the clip and try again."
+)
+
+# An audio clip exceeds the 5 minute duration limit.
+# words: draft
+AUDIO_CLIP_TOO_LONG: Sentence = (
+    "This audio clip is longer than 5 minutes. Shorten the clip and try again."
+)
+
+# The active model or agent driver does not accept audio input.
+# words: draft
+AUDIO_UNSUPPORTED: Sentence = (
+    "This model can’t listen to audio. Choose another model or dictate instead."
+)
+
+# The uploaded audio clip could not be parsed or is empty.
+# words: draft
+AUDIO_INVALID: Sentence = (
+    "This audio clip couldn’t be read. Record it again or dictate instead."
+)
+
+# The uploaded audio clip uses a format other than audio/mp4.
+# words: draft
+AUDIO_BAD_FORMAT: Sentence = (
+    "Only audio/mp4 clips are supported. Record a clip again or dictate instead."
+)

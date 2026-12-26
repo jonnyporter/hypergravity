@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shutil
@@ -30,7 +31,15 @@ from fastapi.requests import HTTPConnection
 from pydantic import BaseModel, ValidationError
 
 from . import __version__, words
-from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
+from .agent import (
+    MAX_WS_FRAME_BYTES,
+    AgentRunner,
+    ApprovalManager,
+    QuestionManager,
+    SessionBroadcaster,
+    check_frame_size,
+    parse_audio_clip,
+)
 from .agents import LOCAL_AGENT
 from .agents.leftovers import remove_leftovers
 from .agents_api import register_agent_routes
@@ -542,6 +551,11 @@ async def dispatch_ws_client_event(
         if not has_rights(rights, "all"):
             await deny()
             return
+        try:
+            check_frame_size(payload)
+        except ValueError as exc:
+            await send_json({"type": "error", "message": str(exc)})
+            return
         content = str(payload.get("content") or "")
         images = payload.get("images") or []
         if not isinstance(images, list):
@@ -554,15 +568,39 @@ async def dispatch_ws_client_event(
         if raw_attachments is not None and not isinstance(raw_attachments, list):
             await send_json({"type": "error", "message": "Invalid message attachment."})  # words: draft
             return
+        audio = payload.get("audio")
+        audio_input = None
+        if audio is not None:
+            try:
+                audio_input = parse_audio_clip(audio)
+            except ValueError as exc:
+                await send_json({"type": "error", "message": str(exc)})
+                return
         extra: dict[str, Any] = {}
         if raw_pins:
             extra["pins"] = raw_pins
         if raw_attachments:
             extra["attachments"] = raw_attachments
-        await agent.handle_user_message(session_id, content, images, **extra)
+        if isinstance(agent, AgentRunner):
+            await agent._handle_user_message_validated(
+                session_id,
+                content,
+                images,
+                audio_input=audio_input,
+                **extra,
+            )
+        else:
+            if audio is not None:
+                extra["audio"] = audio
+            await agent.handle_user_message(session_id, content, images, **extra)
     elif msg_type == "steer":
         if not has_rights(rights, "all"):
             await deny()
+            return
+        try:
+            check_frame_size(payload)
+        except ValueError as exc:
+            await send_json({"type": "error", "message": str(exc)})
             return
         content = str(payload.get("content") or "")
         mode = str(payload.get("mode") or "queue")
@@ -577,12 +615,32 @@ async def dispatch_ws_client_event(
         if raw_attachments is not None and not isinstance(raw_attachments, list):
             await send_json({"type": "error", "message": "Invalid message attachment."})  # words: draft
             return
+        audio = payload.get("audio")
+        audio_input = None
+        if audio is not None:
+            try:
+                audio_input = parse_audio_clip(audio)
+            except ValueError as exc:
+                await send_json({"type": "error", "message": str(exc)})
+                return
         extra = {}
         if raw_pins:
             extra["pins"] = raw_pins
         if raw_attachments:
             extra["attachments"] = raw_attachments
-        await agent.handle_steer(session_id, content, mode=mode, images=images, **extra)
+        if isinstance(agent, AgentRunner):
+            await agent._handle_steer_validated(
+                session_id,
+                content,
+                mode=mode,
+                images=images,
+                audio_input=audio_input,
+                **extra,
+            )
+        else:
+            if audio is not None:
+                extra["audio"] = audio
+            await agent.handle_steer(session_id, content, mode=mode, images=images, **extra)
     elif msg_type == "cancel_steer":
         if not has_rights(rights, "all"):
             await deny()
@@ -1614,12 +1672,22 @@ def create_app(
                     work.restore_later(session_id, *previous_later)
                 raise HTTPException(status_code=404, detail="Session not found")
 
-            if mode_changed_to_readonly or workspace_changed or sandbox_policy_changed:
+            model_or_agent_changed = (
+                updated.model_id != existing.model_id
+                or updated.agent_id != existing.agent_id
+            )
+            if (
+                mode_changed_to_readonly
+                or workspace_changed
+                or sandbox_policy_changed
+                or model_or_agent_changed
+            ):
                 await agent.notify_session_updated(
                     session_id,
                     mode_changed_to_readonly=mode_changed_to_readonly,
                     workspace_changed=workspace_changed,
                     sandbox_policy_changed=sandbox_policy_changed,
+                    model_or_agent_changed=model_or_agent_changed,
                 )
 
             shown = _as_it_is_now(updated, request)
@@ -1948,7 +2016,26 @@ def create_app(
         live_sockets.add(websocket)
         try:
             while True:
-                payload = await websocket.receive_json()
+                raw_text = await websocket.receive_text()
+                try:
+                    raw_size = len(raw_text.encode("utf-8"))
+                except UnicodeEncodeError:
+                    await websocket.send_json(
+                        {"type": "error", "message": words.MESSAGE_INVALID}
+                    )
+                    continue
+                if raw_size > MAX_WS_FRAME_BYTES:
+                    await websocket.send_json(
+                        {"type": "error", "message": words.MESSAGE_TOO_LARGE}
+                    )
+                    continue
+                try:
+                    payload = json.loads(raw_text)
+                except ValueError:
+                    await websocket.send_json(
+                        {"type": "error", "message": words.MESSAGE_INVALID}
+                    )
+                    continue
                 await dispatch_ws_client_event(
                     session_id=session_id,
                     payload=payload,
