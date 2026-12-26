@@ -118,6 +118,16 @@ final class Driver {
         case "session-mode":
             if let id = desk.current?.sessionID, let mode = AgentMode(rawValue: rest) { await desk.app.update(id, SessionChanges(mode: mode)) }
         case "file": desk.current?.file = rest
+        case "page":
+            switch words.first {
+            case "getmodel": desk.current?.showMac(.getModel)
+            case "model": desk.current?.showMac(.model(words.count > 1 ? words[1] : ""))
+            case "mac": desk.current?.showMac(.overview)
+            case "tools": desk.current?.showMac(.tools)
+            case "imports": desk.current?.openImports()
+            case "pr": desk.current?.open(.changes); desk.current?.gitForm = .pullRequest
+            default: return "page getmodel|model id|mac|tools|imports|pr"
+            }
         case "worker":
             guard words.count == 2 else { return "worker agent model" }
             let worker = Worker(agentID: words[0], modelID: words[1])

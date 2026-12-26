@@ -488,6 +488,78 @@ enum MarkdownBlockParser {
     }
 }
 
+/// A table as the model writes one, taken apart into its cells.
+struct MarkdownTable: Equatable, Sendable {
+    let header: [String]
+    let rows: [[String]]
+
+    /// `nil` without the line of dashes under the first one, as while it is still being written.
+    init?(_ text: String) {
+        let lines = text.split(separator: "\n").map { Self.cells(String($0)) }
+        guard lines.count > 1, !lines[1].isEmpty,
+              lines[1].allSatisfy({ !$0.isEmpty && $0.contains("-") && $0.allSatisfy { "-:".contains($0) } })
+        else { return nil }
+        let width = lines[0].count
+        header = lines[0]
+        rows = lines.dropFirst(2).map { row in (0..<width).map { $0 < row.count ? row[$0] : "" } }
+    }
+
+    private static func cells(_ line: String) -> [String] {
+        var parts = [""]
+        var escaped = false
+        var inCode = false
+        for character in line.trimmingCharacters(in: .whitespaces) {
+            if character == "`" { inCode.toggle() }
+            if character == "|", !escaped, !inCode {
+                parts.append("")
+            } else {
+                if character == "|", escaped { parts[parts.count - 1].removeLast() }
+                parts[parts.count - 1].append(character)
+            }
+            escaped = character == "\\"
+        }
+        if parts.first == "" { parts.removeFirst() }
+        if parts.count > 1, parts.last == "" { parts.removeLast() }
+        return parts.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+}
+
+/// Thin lines between the rows. Up to four columns share the width, more of them scroll sideways.
+private struct MarkdownTableView: View {
+    let table: MarkdownTable
+
+    var body: some View {
+        if table.header.count > 4 {
+            ScrollView(.horizontal) { grid.fixedSize() }
+        } else {
+            grid
+        }
+    }
+
+    private var grid: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 7) {
+            GridRow {
+                ForEach(Array(table.header.enumerated()), id: \.offset) { cell($1, color: HG.muted) }
+            }
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
+                Rule().gridCellUnsizedAxes(.horizontal)
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { cell($1, color: HG.ink) }
+                }
+            }
+        }
+    }
+
+    private func cell(_ text: String, color: Color) -> some View {
+        let inline = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return Text((try? AttributedString(markdown: text, options: inline)) ?? AttributedString(text))
+            .type(Sized.row)
+            .foregroundStyle(color)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// What the model wrote: paragraphs, lists, headings, quotes, tables, code, math, images,
 /// and sandboxed HTML or MCP App previews.
 struct MessageText: View, Equatable {
@@ -557,15 +629,14 @@ private struct MarkdownBlockView: View {
                 .padding(.leading, 14)
                 .overlay(alignment: .leading) { HG.dim.frame(width: 2) }
         case let .table(text):
-            ScrollView(.horizontal) {
+            if let table = MarkdownTable(text) {
+                MarkdownTableView(table: table)
+            } else {
                 Text(text)
                     .type(.monoSmall)
                     .foregroundStyle(HG.ink)
                     .textSelection(.enabled)
-                    .padding(12)
             }
-            .scrollIndicators(.hidden)
-            .codeSurface()
         case .rule:
             Rule().padding(.vertical, 4)
         case let .code(language, code):

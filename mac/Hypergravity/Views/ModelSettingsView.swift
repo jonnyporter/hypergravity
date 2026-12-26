@@ -56,13 +56,23 @@ struct ModelSettingsView: View {
 
     @ViewBuilder
     private func content(_ work: ModelsWork) -> some View {
-        if let problem = work.generalSettingsProblem {
-            ProblemLine(text: problem) { work.dismissProblem() }
-                .padding(.bottom, 16)
-        }
-
         let isUnsupported = work.settingsUnsupported
             || (work.hasLoaded && !work.supportsLocalModels && work.settings == nil)
+
+        if let problem = work.generalSettingsProblem {
+            // Without our own engine this says why the page holds so little. Nothing failed.
+            if isUnsupported {
+                Text(verbatim: problem)
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 16)
+            } else {
+                ProblemLine(text: problem) { work.dismissProblem() }
+                    .padding(.bottom, 16)
+            }
+        }
 
         if isUnsupported {
             if let helperSettings = app.settings {
@@ -462,6 +472,11 @@ struct ModelSettingsView: View {
         }
         .onAppear {
             keepReadFieldState.sync(confirmed: app.modelsWork?.settings?.keepReadGB ?? current)
+            // Opening the page is no wish to type here, though macOS takes the first field.
+            Task {
+                try? await Task.sleep(for: .milliseconds(100))
+                keepReadFocused = false
+            }
         }
         .onChange(of: current) { _, next in
             keepReadFieldState.sync(confirmed: next)

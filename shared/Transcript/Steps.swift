@@ -406,6 +406,15 @@ enum StepWords {
                 link: Copy.Transcript.labelFor, name: value("task").map(shortCommand)
             )
         default:
+            // `mcp__server__tool`, as other agents name what a connected tool does.
+            let parts = tool.name.components(separatedBy: "__")
+            if parts.count > 2, parts[0] == "mcp" {
+                return Doing(
+                    now: "Using", past: "Used", plain: "use",
+                    name: parts.dropFirst(2).joined(separator: " ").replacingOccurrences(of: "_", with: " "),
+                    after: " on \(parts[1])"
+                )
+            }
             let name = value("tool") ?? tool.name.replacingOccurrences(of: "_", with: " ")
             return Doing(now: Copy.Transcript.labelUsing, past: Copy.Transcript.labelUsed, plain: Copy.Transcript.labelUse, name: name)
         }

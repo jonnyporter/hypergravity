@@ -324,8 +324,13 @@ struct TablePreviewView: View {
         )
     }
 
-    private var columnWidth: CGFloat {
-        typeSize.isAccessibilitySize ? 200 : 140
+    /// As wide as what is in the column, within bounds, so that a cell stays on one line.
+    private func columnWidth(_ col: Int) -> CGFloat {
+        let sample = (0..<min(30, model.totalRows)).compactMap { model.row(at: $0) }
+        let longest = sample.map { col < $0.count ? $0[col].count : 0 }.max() ?? 0
+        let letters = max(longest, model.header(at: col).count)
+        let scale: CGFloat = typeSize.isAccessibilitySize ? 1.5 : 1
+        return min(300, max(64, CGFloat(letters) * 7.4 + 4)) * scale
     }
 
     private var rowNumberWidth: CGFloat {
@@ -480,7 +485,7 @@ struct TablePreviewView: View {
                     .foregroundStyle(HG.ink)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(width: columnWidth, alignment: .leading)
+                    .frame(width: columnWidth(col), alignment: .leading)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 8)
                     .help(title)
@@ -505,7 +510,8 @@ struct TablePreviewView: View {
                 Text(verbatim: value)
                     .type(.monoSmall)
                     .foregroundStyle(cells == nil ? HG.dim : HG.ink)
-                    .frame(width: columnWidth, alignment: .leading)
+                    .lineLimit(1)
+                    .frame(width: columnWidth(col), alignment: .leading)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                     .textSelection(.enabled)

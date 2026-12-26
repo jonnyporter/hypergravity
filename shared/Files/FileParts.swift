@@ -76,12 +76,13 @@ struct FileNotices: View {
                     Button(Copy.Files.intoBranch(branch)) { work.answerBranch(keepsMine: true) }
                     Button(Copy.Files.discard) { work.answerBranch(keepsMine: false) }
                 }
-            case .gone:
+            // A file that was never read has no text to keep: the page says that it wasn’t found.
+            case .gone where work.text != nil:
                 FileNotice(text: Copy.Files.gone(work.key.name)) {
                     Button(Copy.Files.makeAgain) { work.makeAgain() }
                     if let onClose { Button(Copy.Files.letGo, action: onClose) }
                 }
-            case .clash, nil: EmptyView()
+            case .gone, .clash, nil: EmptyView()
             }
             if case .stopped(let why) = work.saving, work.question == nil {
                 FileNotice(text: why, isBad: true) { Button(Copy.Files.tryAgain) { work.retry() } }
