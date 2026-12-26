@@ -11,7 +11,9 @@ from support.reading_corpus import test_hidden_mistakes  # noqa: F401
 from support.reading_risks import test_covered_branch, test_reading_risks, test_reading_risks_without_a_hazard
 
 from support.reading_touches import test_semantic_touches  # noqa: F401
+from hypergravity_server.files.hiding import looks_secret
 from hypergravity_server.reading import Reading, read_first
+from hypergravity_server.reading import revisions as reading_revisions
 
 
 def _snapshot(ref: str, files: dict[str, str]) -> bytes:
@@ -224,3 +226,57 @@ def test_five_thousand_lines(compare: Compare) -> None:
             if scenario == "move":
                 assert result.places[0].first == 1235
         print(f"\n5,000 lines ({scenario}), ms {timings}")
+
+
+def test_only_and_ignore_filter_before_blobs_total_and_places(
+    compare: Compare, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = {
+        "keep.py": "value = 1\n",
+        "skip.py": "login()\n" + "".join(f"item_{i}()\n" for i in range(10)),
+        ".env": "API_KEY=old-value\n",
+        "gone.py": "old = 1\n",
+    }
+    after = {
+        "keep.py": "value = 2\n",
+        "skip.py": "authenticate()\n" + "".join(f"changed_{i}()\n" for i in range(10)),
+        ".env": "API_KEY=secret-value\n",
+    }
+    compare.prepare([(before, after)])
+    base, head = (compare.trees[_snapshot("tree", files)] for files in (before, after))
+
+    fetched_blobs: list[set[bytes]] = []
+    real_blobs = reading_revisions._blobs
+
+    def spy_blobs(project: Path, objects: set[bytes]) -> dict[bytes, tuple[str, ...]]:
+        fetched_blobs.append(set(objects))
+        return real_blobs(project, objects)
+
+    monkeypatch.setattr(reading_revisions, "_blobs", spy_blobs)
+
+    # only includes .env, ignore removes .env, and skip.py/gone.py are outside only.
+    result = read_first(compare.folder, base, head, most=1, only=["keep.py", ".env"], ignore=looks_secret)
+    assert result.total == 2
+    assert [p.path for p in result.places] == ["keep.py"]
+    assert all(t.path == "keep.py" for t in result.touches)
+    assert len(fetched_blobs) == 1 and len(fetched_blobs[0]) == 2
+
+    # ignore alone excludes secret files before reading blobs or counting total.
+    fetched_blobs.clear()
+    no_secrets = read_first(compare.folder, base, head, ignore=looks_secret)
+    assert all(p.path != ".env" for p in no_secrets.places)
+    assert all(t.path != ".env" for t in no_secrets.touches)
+    assert no_secrets.total == 25  # keep.py (2) + skip.py (22) + gone.py (1)
+    assert len(fetched_blobs) == 1 and len(fetched_blobs[0]) == 5
+
+    # Filtering everything out avoids calling _blobs altogether.
+    fetched_blobs.clear()
+    assert read_first(compare.folder, base, head, only=()) == Reading(0, (), (), ())
+    assert read_first(compare.folder, base, head, only=[".env"], ignore=looks_secret) == Reading(0, (), (), ())
+    assert fetched_blobs == []
+
+    # Direct changes() call also omits filtered files from before, after, and hunks.
+    diff = reading_revisions.changes(compare.folder, base, head, only=["keep.py", ".env"], ignore=looks_secret)
+    assert set(diff.before) == {"keep.py"}
+    assert set(diff.after) == {"keep.py"}
+    assert all(line.path == "keep.py" for old, new in diff.hunks for line in (*old, *new))

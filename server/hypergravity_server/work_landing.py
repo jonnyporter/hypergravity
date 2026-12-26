@@ -195,13 +195,13 @@ class WorkLander:
                 record.landing_pending = False
         except git_merge.Clash:
             # Main has moved on after the last look, so the next one sees it.
-            await self._keeper.look(entry.session_id)
+            await self._keeper.look(entry.session_id, update_read_first=False)
             self._keeper.is_news(entry.session_id)
             record.landing_pending = False
         except (_NotLanded, GitProblem) as exc:
             logger.info("%s is not in main yet: %s", entry.session_id, exc)
             record.not_landed = _reason(exc)
-            await self._keeper.look(entry.session_id)
+            await self._keeper.look(entry.session_id, update_read_first=False)
             self._keeper.is_news(entry.session_id)
             record.landing_pending = False
         finally:
@@ -216,19 +216,31 @@ class WorkLander:
     async def _land(self, entry: _Entry, record: WorkRecord, message: str) -> None:
         id, root = entry.session_id, record.root or record.folder
         branch = "main"
+
+        def abort_if_excluded() -> dict[str, list[str]]:
+            excluded = {path: list(ids) for path, ids in record.excluded_parts.items() if ids}
+            if excluded:
+                total = sum(len(ids) for ids in excluded.values())
+                raise _NotLanded(words.part_excluded_reason(total, list(excluded)))
+            return excluded
+
         for _ in range(_TRIES):
-            facts = await self._look(id)
+            facts = await self._look(id, update_read_first=False)
             branch = facts.target or branch
             if facts.clash:
                 # Also a merge that is under way here. Committing it now would take both sides for decided.
                 self._keeper.is_news(id)
                 return
+            abort_if_excluded()
             if not facts.open_files:
                 await git_work.check_repositories(root, None if record.is_copy else record.touched)
             if facts.open_files:
+                excluded = abort_if_excluded()
                 self._say(entry, "commit", words.commits_files(facts.open_files))
                 try:
-                    await git_work.commit(root, message, only=None if record.is_copy else record.touched)
+                    await git_work.commit(
+                        root, message, only=None if record.is_copy else record.touched, excluded_parts=excluded
+                    )
                 except git_work.NothingToCommit:
                     pass
                 facts = await self._look(id)
@@ -254,6 +266,7 @@ class WorkLander:
                 continue  # Someone has changed files in the meantime.
             if not checked.tip or not facts.target_tip:
                 raise _NotLanded(words.COULD_NOT_LOOK)
+            abort_if_excluded()
             self._say(entry, "merge", words.merges_into(branch))
             try:
                 await git_merge.put_into(root, branch, facts.target_tip, checked.tip)
@@ -265,8 +278,8 @@ class WorkLander:
             return
         raise _NotLanded(words.kept_moving(branch))
 
-    async def _look(self, session_id: str) -> Facts:
-        facts = await self._keeper.look(session_id)
+    async def _look(self, session_id: str, *, update_read_first: bool = True) -> Facts:
+        facts = await self._keeper.look(session_id, update_read_first=update_read_first)
         if facts is None or not facts.is_repo:
             raise _NotLanded(words.COULD_NOT_LOOK)
         return facts

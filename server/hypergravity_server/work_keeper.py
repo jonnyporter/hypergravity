@@ -13,11 +13,13 @@ import logging
 import os
 import secrets
 import sqlite3
+import subprocess
 import time
 import unicodedata
 from collections.abc import AsyncIterator, Coroutine, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -25,8 +27,9 @@ from . import words
 from .agents.catalog import AGENT_NAMES
 from .agents.external_mcp import ExternalMcpServer
 from .engine import Engine, EngineProblem
-from .files.hiding import without_secrets
+from .files.hiding import looks_secret, without_secrets
 from .git_merge import with_marks
+from .git_run import GitProblem
 from .git_work import _main_branch, current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
 from .models import ApprovalRequest, Asked, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
@@ -40,6 +43,11 @@ from .work import (
     GuardFinding,
     Landed,
     Now,
+    ReadFact,
+    ReadFirst,
+    ReadFolded,
+    ReadPlace,
+    ReadTouch,
     WorkRecord,
     active_guard_findings,
     can_bundle_approval,
@@ -53,6 +61,7 @@ from .work_details import Limit, fits_banner, is_at_stake, limit_of, line_of, qu
 from .work_landing import WorkLander
 from .work_projects import WorkProjects
 from .work_requests import WorkRequests
+from .work_review import run_read_first
 
 if TYPE_CHECKING:
     from .agent import AgentRunner, ResolveOutcome
@@ -520,13 +529,20 @@ class WorkKeeper:
         if self.notifications is not None:
             await self.notifications.on_session_seen(session_id)
 
-    async def look(self, session_id: str, *, run_guard: bool = False) -> Facts | None:
+    async def look(
+        self, session_id: str, *, run_guard: bool = False, update_read_first: bool = True
+    ) -> Facts | None:
         """Right now, for someone who has just done something with the folder, or is about to. `None`
         when nobody can say how it is."""
         record = self._records.get(session_id)
-        if record is None or not self._engine.is_there or not _has_work(record):
+        if record is None or not self._engine.is_there:
             return None
-        return await self._look_now(session_id, run_guard=run_guard)
+        if not _has_work(record):
+            if update_read_first and session_id not in self._paused and record.read_first is not None:
+                record.read_first = None
+                await self.save(session_id)
+            return None
+        return await self._look_now(session_id, run_guard=run_guard, update_read_first=update_read_first)
 
     def look_soon(self, session_id: str) -> None:
         self._look_later(session_id)
@@ -565,6 +581,7 @@ class WorkKeeper:
                         ]
                         record.root = canonical
                         record.touched = list(dict.fromkeys(rebased))
+                        record.read_first = None
                         record_changed = True
                     elif record.root != canonical:
                         record.root = canonical
@@ -1119,6 +1136,9 @@ class WorkKeeper:
                 record.fix_tree = None
                 record.guard_tree = None
                 record.guard_findings = []
+                record.excluded_parts = {}
+                record.fine_marks = {}
+            record.read_first = None
             record.start, record.touched, record.facts, record.proven = new_start, [], None, None
             record.others, record.sorted_out, record.request = [], [], None
 
@@ -1401,6 +1421,8 @@ class WorkKeeper:
         record, live = self._records[session_id], self.live(session_id)
         new = [path for path in paths if path not in record.touched]
         record.touched += new
+        if new and not record.is_copy:
+            record.read_first = None
         if not by_hand:
             live.run.update(paths)
         live.unseen.update(new)
@@ -1542,7 +1564,14 @@ class WorkKeeper:
         live.is_looking = live.is_looking or record.facts is None
         self.in_background(self._look_now(session_id))
 
-    async def _look_now(self, session_id: str, limit: float = 60, *, run_guard: bool = False) -> Facts | None:
+    async def _look_now(
+        self,
+        session_id: str,
+        limit: float = 60,
+        *,
+        run_guard: bool = False,
+        update_read_first: bool = True,
+    ) -> Facts | None:
         if session_id in self._paused:
             return None
         live, record = self.live(session_id), self._records[session_id]
@@ -1581,7 +1610,31 @@ class WorkKeeper:
                 # A new piece of work began meanwhile, and this is about the one before.
                 self._look_later(session_id)
                 return None
+            async def _apply_on_replaced_facts(
+                pending_guard: tuple[str, list[GuardFinding]] | None,
+                pending_rf: tuple[bool, ReadFirst | None] | None,
+            ) -> Facts | None:
+                before_guard = (record.guard_tree, record.guard_findings)
+                before_rf = record.read_first
+                if live.typed_at <= began and record.facts is not None:
+                    if pending_guard is not None and record.facts.tree == pending_guard[0]:
+                        record.guard_tree, record.guard_findings = pending_guard
+                    if pending_rf is not None and (
+                        pending_rf[1] is None or record.facts.tree == pending_rf[1].tree
+                    ):
+                        record.read_first = pending_rf[1]
+                    if (
+                        (record.guard_tree, record.guard_findings) != before_guard
+                        or record.read_first != before_rf
+                    ):
+                        await self.save(session_id)
+                if record.facts is None or (facts is not None and record.facts.tree != facts.tree) or live.typed_at > began:
+                    self._look_later(session_id)
+                self.tell(session_id)
+                return record.facts
+
             guard_update: tuple[str, list[GuardFinding]] | None = None
+            session: SessionSummary | None = None
             if run_guard and facts is not None and facts.is_repo and facts.tree:
                 session = await self._db.get_session(session_id)
                 if session_id in self._paused or self._records.get(session_id) is not record:
@@ -1601,25 +1654,46 @@ class WorkKeeper:
                     if found is not None:
                         guard_update = (facts.tree, found)
                 if record.facts is not facts_before_guard:
-                    # Another look or a hand edit updated record.facts while compute_guard ran.
-                    before_guard = (record.guard_tree, record.guard_findings)
-                    if (
-                        live.typed_at <= began
-                        and guard_update is not None
-                        and record.facts is not None
-                        and record.facts.tree == guard_update[0]
-                    ):
-                        record.guard_tree, record.guard_findings = guard_update
-                        if (record.guard_tree, record.guard_findings) != before_guard:
-                            await self.save(session_id)
-                    if record.facts is None or (facts is not None and record.facts.tree != facts.tree) or live.typed_at > began:
-                        self._look_later(session_id)
-                    self.tell(session_id)
-                    return record.facts
+                    return await _apply_on_replaced_facts(guard_update, None)
                 if facts is not None and live.typed_at > began:
                     facts.results = []
                     live.is_stale = True
                     self._look_later(session_id)
+            read_first_update: tuple[bool, ReadFirst | None] | None = None
+            if update_read_first and facts is not None and facts.is_repo and live.typed_at <= began:
+                base = record.start or facts.base or ""
+                head = facts.tree or ""
+                if not base or not head or (not record.is_copy and not record.touched):
+                    if record.read_first is not None:
+                        read_first_update = (True, None)
+                elif record.read_first is None or record.read_first.base != base or record.read_first.tree != head:
+                    if session is None:
+                        session = await self._db.get_session(session_id)
+                    if session_id in self._paused or self._records.get(session_id) is not record:
+                        if session_id in self._paused:
+                            live.is_stale = True
+                        return None
+                    if session is not None:
+                        rf_input = (record.start, record.is_copy, tuple(record.touched))
+                        computed_rf = await self.compute_read_first(session, record, base, head)
+                        if session_id in self._paused or self._records.get(session_id) is not record:
+                            if session_id in self._paused:
+                                live.is_stale = True
+                            return None
+                        if (record.start, record.is_copy) != rf_input[:2]:
+                            self._look_later(session_id)
+                            return None
+                        if tuple(record.touched) != rf_input[2]:
+                            self._look_later(session_id)
+                        elif computed_rf is not None:
+                            read_first_update = (True, computed_rf)
+                    if record.facts is not facts_before_guard:
+                        return await _apply_on_replaced_facts(guard_update, read_first_update)
+                    if live.typed_at > began:
+                        facts.results = []
+                        read_first_update = None
+                        live.is_stale = True
+                        self._look_later(session_id)
             if facts is not None:
                 live.too_short = 0 if facts.landed.is_complete else live.too_short + 1
                 live.is_stale = live.is_stale or not facts.landed.is_complete
@@ -1642,6 +1716,9 @@ class WorkKeeper:
                 before_guard = (record.guard_tree, record.guard_findings)
                 if guard_update is not None:
                     record.guard_tree, record.guard_findings = guard_update
+                before_rf = record.read_first
+                if read_first_update is not None:
+                    record.read_first = read_first_update[1]
                 before_round = (record.fix_round, record.fix_tree)
                 project = answer.get("project") or record.project
                 chosen = self._chosen.of(project or "").checks
@@ -1662,6 +1739,7 @@ class WorkKeeper:
                 if (
                     facts != before
                     or (record.guard_tree, record.guard_findings) != before_guard
+                    or record.read_first != before_rf
                     or (record.fix_round, record.fix_tree) != before_round
                 ):
                     await self.save(session_id)
@@ -1674,6 +1752,107 @@ class WorkKeeper:
             live.is_looking = False
         self.tell(session_id)
         return facts
+
+    async def compute_read_first(
+        self, session: SessionSummary, record: WorkRecord, base: str, head: str
+    ) -> ReadFirst | None:
+        """Compute and scrub `read_first` for `(base, head)`, scoped on shared folders."""
+        if not base or not head or (not record.is_copy and not record.touched):
+            return None
+        if not os.path.isdir(session.workspace_path):
+            return None
+        candidates = (
+            (session.workspace_path, session.copy_of)
+            if session.copy_of and session.copy_of != session.workspace_path
+            else (session.workspace_path,)
+        )
+        from .work_agreed import _fresh_values, _merge_net_values
+
+        folders = tuple(folder for folder in candidates if os.path.isdir(folder))
+        try:
+            # Avoid re-running nets.begin on known sessions so unignored .env files are not written
+            # into .git/info/exclude behind git_work.commit's secret check.
+            if folders and not self._agent.nets.knows(session.id):
+                await self._agent.nets.begin(session.id, *folders)
+            merged = await _fresh_values(folders)
+            _merge_net_values(merged, self._agent.nets, session.id)
+        except (OSError, TimeoutError, GitProblem) as exc:
+            logger.warning("read_first could not initialize secret net (%s)", type(exc).__name__)
+            return None
+        project = Path(record.root or record.folder or session.workspace_path)
+        if not project.is_dir():
+            return None
+        only = None if record.is_copy else list(record.touched)
+        try:
+            reading = await run_read_first(project, base, head, only=only, ignore=looks_secret)
+        except (OSError, TimeoutError, GitProblem, subprocess.SubprocessError) as exc:
+            logger.info("read_first failed for %s: %s", session.id, type(exc).__name__)
+            return None
+        if reading is None:
+            return None
+        scrub = lambda text: str(self._agent.nets.out_of(session.id, merged.out_of(text)))
+        return ReadFirst(
+            total=reading.total,
+            places=[
+                ReadPlace(
+                    path=place.path,
+                    first=place.first,
+                    last=place.last,
+                    reason=scrub(place.reason),
+                    facts=[ReadFact(reason=scrub(fact.reason), weight=fact.weight) for fact in place.facts],
+                    weight=place.weight,
+                    side=place.side,
+                )
+                for place in reading.places
+            ],
+            folded=[
+                ReadFolded(
+                    path=entry.path,
+                    lines=entry.lines,
+                    why=entry.why,
+                    detail=scrub(entry.detail),
+                )
+                for entry in reading.folded
+            ],
+            touches=[
+                ReadTouch(
+                    kind=touch.kind,
+                    path=touch.path,
+                    line=touch.line,
+                    detail=scrub(touch.detail),
+                    callers=[scrub(caller) for caller in touch.callers],
+                )
+                for touch in reading.touches
+            ],
+            base=base,
+            tree=head,
+        )
+
+    async def ensure_read_first(self, session: SessionSummary) -> ReadFirst | None:
+        """Return cached `read_first` for `(base, tree)`, computing and saving it when missing or stale."""
+        record = self._records.get(session.id)
+        if record is None or record.facts is None or not record.facts.is_repo:
+            return None
+        base = record.start or record.facts.base or ""
+        head = record.facts.tree or ""
+        if not base or not head or (not record.is_copy and not record.touched):
+            return None
+        cached = record.read_first
+        if cached is not None and cached.base == base and cached.tree == head:
+            return cached
+        rf_input = (record.start, record.is_copy, tuple(record.touched))
+        computed = await self.compute_read_first(session, record, base, head)
+        if (
+            computed is not None
+            and session.id not in self._paused
+            and self._records.get(session.id) is record
+            and (record.start, record.is_copy, tuple(record.touched)) == rf_input
+            and record.facts is not None
+            and record.facts.tree == head
+        ):
+            record.read_first = computed
+            await self.save(session.id)
+        return computed
 
     async def _add_proven(self, record: WorkRecord, facts: Facts, limit: float, asked: dict[str, Any]) -> None:
         """The folder shows nothing of the work any more, for example because it was put where main is. What was

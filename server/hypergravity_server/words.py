@@ -1590,6 +1590,56 @@ CHECK_HAS_SECRET: Sentence = "Check commands and folders can’t include secret 
 # words: draft
 COMMENT_ALREADY_SENT: Sentence = "This comment was already sent and can’t be changed."
 
+# ------------------------------------------------------------ changes and parts
+
+# Reason appended to `not_landed` when parts of changed files are left out.
+# words: draft
+def part_excluded_reason(parts: int, paths: list[str]) -> Part:
+    return f"{count(parts, 'part')} left out in {files_named(paths)}"
+
+
+# Full line when landing stops because parts are left out.
+# words: draft
+def part_excluded(branch: str | None, parts: int, paths: list[str]) -> Line:
+    return not_landed(branch, part_excluded_reason(parts, paths))
+
+
+# Someone tried to mark a file fine or clear it after its content changed.
+# words: draft
+NOT_FINE_CHANGED: Sentence = "File changed since it was marked fine."
+
+# Someone tried to undo a part after the file changed on disk.
+# words: draft
+PART_CHANGED: Sentence = "This part changed on disk. Reload changes before taking it back."
+
+# Taking back a part could not save an undo snapshot first.
+# words: draft
+COULD_NOT_SAVE_UNDO: Sentence = "Couldn’t save an undo copy for this part. Nothing was changed."
+
+# Someone tried to leave out a part ID that is no longer in the file.
+# words: draft
+PART_NOT_FOUND: Sentence = "This part is not in the file anymore."
+
+# Someone tried to leave out a part while a merge into main is already running.
+# words: draft
+PART_LANDING_IN_PROGRESS: Sentence = "A merge is in progress. Wait for it to finish before leaving out a part."
+
+# Someone targeted a secret file with part or fine actions.
+# words: draft
+SECRET_FILE_PARTS: Sentence = "Parts of a secret file can’t be changed or marked fine here."
+
+# Someone tried to undo a single part of a deleted file.
+# words: draft
+PART_DELETED_WHOLE: Sentence = "This file was deleted. Restore the file as a whole instead of taking back one part."
+
+# Someone tried to undo a part while the agent is still running.
+# words: draft
+AGENT_RUNNING_UNDO: Sentence = "The agent is still working. Stop it first."
+
+# Someone passed a path that leaves the workspace or points inside `.git`.
+# words: draft
+BAD_FILE_PATH: Sentence = "This path isn’t valid in this project."
+
 
 # ------------------------------------------------------ custom endpoints
 

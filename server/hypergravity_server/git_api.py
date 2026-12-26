@@ -19,6 +19,7 @@ from .models import (
     SessionSummary,
 )
 from .rights import allow
+from .work_review import part_keys_for_excluded, shift_excluded_after_commit
 
 logger = logging.getLogger(__name__)
 _RECORD_TIMEOUT_SECONDS = 8.0
@@ -56,8 +57,28 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
 
     @app.post("/api/sessions/{session_id}/git/commit", dependencies=all_guards)
     async def commit(session: Session, body: CommitRequest, request: Request) -> dict[str, str | None]:
-        name = await tried(git_work.commit(session.workspace_path, body.message))
-        request.app.state.work.look_soon(session.id)
+        keeper = request.app.state.work
+        record = keeper.record_of(session.id)
+        only = None if session.is_in_copy else keeper.own_files(session.id)
+        excluded_parts = (
+            {path: list(ids) for path, ids in record.excluded_parts.items() if ids}
+            if record is not None
+            else {}
+        )
+        before_keys = await part_keys_for_excluded(session.workspace_path, excluded_parts, only=only)
+        name = await tried(
+            git_work.commit(
+                session.workspace_path, body.message, only=only, excluded_parts=excluded_parts or None
+            )
+        )
+        await shift_excluded_after_commit(
+            session.id,
+            workspace_path=session.workspace_path,
+            before_keys=before_keys,
+            committed_excluded=excluded_parts,
+            keeper=keeper,
+        )
+        keeper.look_soon(session.id)
         pushed: str | None = None
         if body.push:
             try:

@@ -64,6 +64,13 @@ from .work_projects import (
     Stopped,
     StopRequest,
 )
+from .work_review import (
+    ReviewConflict,
+    ReviewForbidden,
+    set_fine,
+    set_part_included,
+    undo_part,
+)
 from .work_steps import StepRefused, StepRequest, WorkSteps
 
 
@@ -128,6 +135,24 @@ class UpdateCommentRequest(BaseModel):
         if not cleaned:
             raise ValueError("Comment cannot be empty.")
         return cleaned
+
+
+class UndoPartRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    part_id: str = Field(min_length=1, max_length=128)
+    expected_hash: str | None = Field(default=None, max_length=128)
+
+
+class IncludePartRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    part_id: str = Field(min_length=1, max_length=128)
+    included: bool
+
+
+class FineMarkRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    content_hash: str = Field(min_length=1, max_length=128)
+    fine: bool
 
 
 async def _checked_project(path: str, request: Request) -> str:
@@ -284,6 +309,58 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         if status == "sent":
             raise HTTPException(status_code=409, detail=words.COMMENT_ALREADY_SENT)
         return {"deleted": True}
+
+    @app.post("/api/sessions/{session_id}/parts/undo", dependencies=all_guards)
+    async def undo_session_part(
+        session: Session, body: UndoPartRequest, request: Request
+    ) -> dict[str, Any]:
+        try:
+            return await undo_part(
+                session,
+                path=body.path,
+                part_id=body.part_id,
+                expected_hash=body.expected_hash,
+                agent=request.app.state.agent,
+                keeper=request.app.state.work,
+            )
+        except ReviewForbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (ReviewConflict, GitProblem) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.patch("/api/sessions/{session_id}/parts/include", dependencies=all_guards)
+    async def include_session_part(
+        session: Session, body: IncludePartRequest, request: Request
+    ) -> dict[str, Any]:
+        try:
+            return await set_part_included(
+                session,
+                path=body.path,
+                part_id=body.part_id,
+                included=body.included,
+                keeper=request.app.state.work,
+            )
+        except ReviewForbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (ReviewConflict, GitProblem) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.put("/api/sessions/{session_id}/fine", dependencies=all_guards)
+    async def put_session_fine(
+        session: Session, body: FineMarkRequest, request: Request
+    ) -> dict[str, Any]:
+        try:
+            return await set_fine(
+                session,
+                path=body.path,
+                content_hash=body.content_hash,
+                fine=body.fine,
+                keeper=request.app.state.work,
+            )
+        except ReviewForbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (ReviewConflict, GitProblem) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/sessions/{session_id}/checks", dependencies=look_guards)
     async def get_checks(session: Session, request: Request) -> CheckAnswer:

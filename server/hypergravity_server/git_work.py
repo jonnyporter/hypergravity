@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import tempfile
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -662,12 +663,14 @@ async def commit(
     message: str,
     *,
     only: list[str] | None = None,
+    excluded_parts: Mapping[str, Sequence[str]] | None = None,
     strip_agent_names: bool = False,
     approved_hooks: Mapping[str, str] | None = None,
     skip_hooks: bool = False,
 ) -> str:
     """Commits everything that has changed in the folder, and gives back its full 40-char commit SHA.
-    With `only`, just these files, as seen from the root. Everything else stays as it is."""
+    With `only`, just these files, as seen from the root. With `excluded_parts`, leaves those canonical
+    hunk IDs out by committing through a temporary index. Everything else stays as it is."""
     if strip_agent_names:
         message = without_agent_names(message)
     message = message.strip()
@@ -680,6 +683,14 @@ async def commit(
         # Git takes a file that is added for decided, also when both sides still stand in it.
         if left := await with_marks(await _do(folder, "rev-parse", "--show-toplevel"), undecided):
             raise BothSides(left)
+    excluded = {
+        path: set(ids) for path, ids in (excluded_parts or {}).items() if ids
+    }
+    if excluded:
+        return await _commit_with_parts(
+            folder, message, only=only, excluded=excluded,
+            approved_hooks=approved_hooks, skip_hooks=skip_hooks,
+        )
     if only is not None:
         return await _commit_only(folder, message, only, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
     new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
@@ -818,6 +829,615 @@ async def _commit_only(
     await _do(root, "add", "--all", *from_list, given=listed)
     await _do(root, *hook_args, "commit", "--only", f"--message={message}", *from_list, given=listed, limit=600)
     return await _do(root, "rev-parse", "HEAD")
+
+
+# Canonical parts and partial commits
+
+
+_UNTRACKED_PART_LIMIT = 512 * 1024
+
+
+@dataclass(frozen=True)
+class _ParsedHunk:
+    removed: tuple[str, ...]
+    added: tuple[str, ...]
+    raw_bytes: bytes
+
+
+@dataclass
+class _ParsedDiffFile:
+    path: str
+    old_path: str | None
+    status: str
+    header_lines: list[str]
+    hunks: list[_ParsedHunk]
+
+
+async def _run_bytes(
+    folder: str | Path,
+    args: Sequence[str],
+    *,
+    given: bytes | None = None,
+    env: dict[str, str] | None = None,
+    limit: float = 60,
+    allow_fail: bool = False,
+) -> tuple[int, bytes, bytes]:
+    process = await _start(["git", *args], folder, takes_input=given is not None, env=env)
+    try:
+        out, err = await asyncio.wait_for(process.communicate(given), limit)
+    except BaseException as exc:
+        await _end_process(process)
+        if isinstance(exc, TimeoutError):
+            raise GitProblem(f"git timed out after {span(limit)}.") from exc
+        raise
+    code = process.returncode or 0
+    if code != 0 and not allow_fail:
+        raise GitProblem(in_words(err.decode("utf-8", "replace") or out.decode("utf-8", "replace")))
+    return code, out, err
+
+
+def _decode_diff_text(raw: bytes) -> str:
+    # Matches Engine's DiffParser.text so part IDs stay identical on non-UTF-8 lines.
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
+
+
+def _normalized_part_line(text: str) -> str:
+    return text[:-1] if text.endswith("\r") else text
+
+
+def _part_key(path: str, removed: Sequence[str], added: Sequence[str]) -> bytes:
+    buf = bytearray()
+
+    def add(tag: int, text: str) -> None:
+        raw = text.encode("utf-8")
+        buf.append(tag)
+        buf.extend(struct.pack(">Q", len(raw)))
+        buf.extend(raw)
+
+    add(0x50, path)
+    for line in removed:
+        add(0x2D, line)
+    for line in added:
+        add(0x2B, line)
+    return bytes(buf)
+
+
+def _part_id(key: bytes, occurrence: int) -> str:
+    return hashlib.sha256(key + b"#" + struct.pack(">Q", occurrence)).hexdigest()
+
+
+def _unquote_git_path(value: str) -> str:
+    if not (len(value) >= 2 and value[0] == '"' and value[-1] == '"'):
+        return value
+    inner = value[1:-1]
+    out = bytearray()
+    simple = {
+        "\\": 0x5C, '"': 0x22, "a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13,
+    }
+    idx = 0
+    while idx < len(inner):
+        ch = inner[idx]
+        if ch != "\\" or idx + 1 >= len(inner):
+            out.extend(ch.encode("utf-8"))
+            idx += 1
+            continue
+        nxt = inner[idx + 1]
+        if nxt in simple:
+            out.append(simple[nxt])
+            idx += 2
+        elif idx + 3 < len(inner) and all(c in "01234567" for c in inner[idx + 1 : idx + 4]):
+            out.append(int(inner[idx + 1 : idx + 4], 8))
+            idx += 4
+        else:
+            out.extend(nxt.encode("utf-8"))
+            idx += 2
+    return out.decode("utf-8", "replace")
+
+
+def _path_field(line: str) -> str:
+    rest = line[4:]
+    if rest.startswith('"'):
+        idx = 1
+        while idx < len(rest):
+            if rest[idx] == "\\":
+                idx += 2
+                continue
+            if rest[idx] == '"':
+                return rest[: idx + 1]
+            idx += 1
+        return rest
+    return rest.split("\t", 1)[0].strip()
+
+
+def _strip_side_prefix(path: str) -> str:
+    if path.startswith(("a/", "b/")):
+        return path[2:]
+    return path
+
+
+def _parse_diff_git_paths(line: str) -> tuple[str | None, str | None]:
+    rest = line[len("diff --git ") :]
+    tokens: list[str] = []
+    idx = 0
+    while idx < len(rest) and len(tokens) < 2:
+        while idx < len(rest) and rest[idx] == " ":
+            idx += 1
+        if idx >= len(rest):
+            break
+        if rest[idx] == '"':
+            start = idx
+            idx += 1
+            while idx < len(rest):
+                if rest[idx] == "\\":
+                    idx += 2
+                    continue
+                if rest[idx] == '"':
+                    idx += 1
+                    break
+                idx += 1
+            tokens.append(_strip_side_prefix(_unquote_git_path(rest[start:idx])))
+        else:
+            end = rest.find(" ", idx)
+            if end < 0:
+                end = len(rest)
+            tokens.append(_strip_side_prefix(rest[idx:end]))
+            idx = end
+    if len(tokens) == 2:
+        return tokens[0], tokens[1]
+    return None, None
+
+
+def _git_path_field(side: str, path: str) -> str:
+    raw = path.encode("utf-8")
+    if not any(byte < 0x20 or byte == 0x7F or byte in (0x22, 0x5C) for byte in raw):
+        return f"{side}/{path}"
+    escaped = {
+        0x5C: b"\\\\", 0x22: b'\\"', 7: b"\\a", 8: b"\\b",
+        9: b"\\t", 10: b"\\n", 11: b"\\v", 12: b"\\f", 13: b"\\r",
+    }
+    out = bytearray(f'"{side}/'.encode("ascii"))
+    for byte in raw:
+        if byte in escaped:
+            out.extend(escaped[byte])
+        elif byte < 0x20 or byte == 0x7F:
+            out.extend(f"\\{byte:03o}".encode("ascii"))
+        else:
+            out.append(byte)
+    out.append(ord('"'))
+    return out.decode("utf-8")
+
+
+def _split_diff_lines(data: bytes) -> list[bytes]:
+    if not data:
+        return []
+    lines = data.split(b"\n")
+    if data.endswith(b"\n"):
+        lines.pop()
+    return lines
+
+
+def _parse_unified_diff_bytes(data: bytes) -> list[_ParsedDiffFile]:
+    if not data:
+        return []
+    byte_lines = _split_diff_lines(data)
+    text_lines = [raw.decode("utf-8", "replace") for raw in byte_lines]
+    files: list[_ParsedDiffFile] = []
+    idx = 0
+    total = len(text_lines)
+    while idx < total:
+        line = text_lines[idx]
+        if not line.startswith("diff --git "):
+            idx += 1
+            continue
+        header_lines = [line]
+        old_path, new_path = _parse_diff_git_paths(line)
+        status = "M"
+        idx += 1
+        while idx < total and not text_lines[idx].startswith(("diff --git ", "@@ ")):
+            current = text_lines[idx]
+            header_lines.append(current)
+            if current.startswith("new file mode"):
+                status = "A"
+            elif current.startswith("deleted file mode"):
+                status = "D"
+            elif current.startswith("rename from "):
+                status = "R"
+                old_path = _unquote_git_path(current[len("rename from ") :])
+            elif current.startswith("rename to "):
+                status = "R"
+                new_path = _unquote_git_path(current[len("rename to ") :])
+            elif current.startswith("--- "):
+                raw = _path_field(current)
+                if raw != "/dev/null":
+                    old_path = _strip_side_prefix(_unquote_git_path(raw))
+            elif current.startswith("+++ "):
+                raw = _path_field(current)
+                if raw != "/dev/null":
+                    new_path = _strip_side_prefix(_unquote_git_path(raw))
+            idx += 1
+        resolved_path = new_path or old_path or "unknown"
+        hunks: list[_ParsedHunk] = []
+        while idx < total and not text_lines[idx].startswith("diff --git "):
+            if not byte_lines[idx].startswith(b"@@ "):
+                idx += 1
+                continue
+            first = idx
+            idx += 1
+            removed: list[str] = []
+            added: list[str] = []
+            while idx < total and not text_lines[idx].startswith(("diff --git ", "@@ ")):
+                raw_line = byte_lines[idx]
+                if raw_line.startswith(b"-"):
+                    removed.append(_normalized_part_line(_decode_diff_text(raw_line[1:])))
+                elif raw_line.startswith(b"+"):
+                    added.append(_normalized_part_line(_decode_diff_text(raw_line[1:])))
+                idx += 1
+            raw_hunk = b"\n".join(byte_lines[first:idx]) + b"\n"
+            hunks.append(_ParsedHunk(tuple(removed), tuple(added), raw_hunk))
+        files.append(
+            _ParsedDiffFile(
+                path=resolved_path,
+                old_path=old_path if old_path != resolved_path else None,
+                status=status,
+                header_lines=header_lines,
+                hunks=hunks,
+            )
+        )
+    return files
+
+
+def _untracked_diff_file(root: str, rel_path: str) -> _ParsedDiffFile | None:
+    root_real = os.path.realpath(root)
+    full = os.path.join(root_real, rel_path)
+    parent_real = os.path.realpath(os.path.dirname(full))
+    if parent_real != root_real and not parent_real.startswith(root_real + "/"):
+        return None
+    try:
+        st = os.lstat(full)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > _UNTRACKED_PART_LIMIT:
+            return None
+        fd = os.open(full, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode) or fst.st_size > _UNTRACKED_PART_LIMIT:
+            return None
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            fd = -1
+            data = fh.read(_UNTRACKED_PART_LIMIT + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(data) > _UNTRACKED_PART_LIMIT or not data or b"\0" in data[:8192]:
+        return None
+    raw_lines = _split_diff_lines(data)
+    old_field = _git_path_field("a", rel_path)
+    new_field = _git_path_field("b", rel_path)
+    mode = "100755" if st.st_mode & 0o111 else "100644"
+    patch = bytearray(
+        f"diff --git {old_field} {new_field}\nnew file mode {mode}\n--- /dev/null\n+++ {new_field}\t\n@@ -0,0 +1,{len(raw_lines)} @@\n".encode()
+    )
+    for raw_line in raw_lines:
+        patch.append(ord("+"))
+        patch.extend(raw_line)
+        patch.append(ord("\n"))
+    if not data.endswith(b"\n"):
+        patch.extend(b"\\ No newline at end of file\n")
+    parsed = _parse_unified_diff_bytes(bytes(patch))
+    return parsed[0] if parsed else None
+
+
+def _assign_part_entries(
+    files: list[_ParsedDiffFile],
+) -> dict[str, list[tuple[_ParsedDiffFile, _ParsedHunk, bytes, int, str]]]:
+    grouped: dict[str, list[_ParsedDiffFile]] = {}
+    for entry in files:
+        grouped.setdefault(entry.path, []).append(entry)
+    result: dict[str, list[tuple[_ParsedDiffFile, _ParsedHunk, bytes, int, str]]] = {}
+    for path in sorted(grouped):
+        occurrences: dict[bytes, int] = {}
+        items: list[tuple[_ParsedDiffFile, _ParsedHunk, bytes, int, str]] = []
+        for entry in grouped[path]:
+            for hunk in entry.hunks:
+                key = _part_key(path, hunk.removed, hunk.added)
+                count = occurrences.get(key, 0)
+                occurrences[key] = count + 1
+                items.append((entry, hunk, key, count, _part_id(key, count)))
+        result[path] = items
+    return result
+
+
+def _assign_part_ids(files: list[_ParsedDiffFile]) -> dict[str, list[tuple[_ParsedDiffFile, _ParsedHunk, str]]]:
+    return {
+        path: [(entry, hunk, pid) for entry, hunk, _, _, pid in items]
+        for path, items in _assign_part_entries(files).items()
+    }
+
+
+def _build_hunk_patch(diff_file: _ParsedDiffFile, hunks: Sequence[_ParsedHunk]) -> bytes:
+    def header(prefix: str) -> str | None:
+        return next((line for line in diff_file.header_lines if line.startswith(prefix)), None)
+
+    if diff_file.status == "R" and diff_file.old_path:
+        old = _git_path_field("a", diff_file.old_path)
+        new = _git_path_field("b", diff_file.path)
+        lines = [f"diff --git {old} {new}"]
+        if old_mode := header("old mode "):
+            lines.append(old_mode)
+        if new_mode := header("new mode "):
+            lines.append(new_mode)
+        if rename_from := header("rename from "):
+            lines.append(rename_from)
+        if rename_to := header("rename to "):
+            lines.append(rename_to)
+        lines.append(f"--- {old}\t")
+        lines.append(f"+++ {new}\t")
+        return ("\n".join(lines) + "\n").encode("utf-8") + b"".join(hunk.raw_bytes for hunk in hunks)
+
+    after_line = header("+++ ")
+    before_line = header("--- ")
+    after = _path_field(after_line) if after_line else None
+    before = _path_field(before_line) if before_line else None
+    if after == "/dev/null":
+        after = None
+    if before == "/dev/null":
+        before = None
+
+    def renamed(field: str, side: str) -> str:
+        if field.startswith('"'):
+            return f'"{side}/' + field[3:]
+        return f"{side}/" + field[2:]
+
+    source = after or before or _git_path_field("b", diff_file.path)
+    old = renamed(source, "a")
+    new = renamed(source, "b")
+    patch_lines = [f"diff --git {old} {new}"]
+    creates = header("new file mode ")
+    deletes = header("deleted file mode ")
+    if mode := (creates or deletes):
+        patch_lines.append(mode)
+    else:
+        if old_mode := header("old mode "):
+            patch_lines.append(old_mode)
+        if new_mode := header("new mode "):
+            patch_lines.append(new_mode)
+    patch_lines.append("--- /dev/null" if creates is not None else f"--- {old}\t")
+    patch_lines.append("+++ /dev/null" if deletes is not None else f"+++ {new}\t")
+    return ("\n".join(patch_lines) + "\n").encode("utf-8") + b"".join(hunk.raw_bytes for hunk in hunks)
+
+
+async def _canonical_diff_bytes(root: str, base_ref: str) -> bytes:
+    _, out, _ = await _run_bytes(
+        root,
+        [
+            "-c", "core.quotePath=false", "diff", base_ref,
+            "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
+            "-U3", "--inter-hunk-context=0", "-M",
+            "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--no-relative",
+        ],
+    )
+    return out
+
+
+async def canonical_part_keys(root: str, rel_path: str) -> list[tuple[bytes, int, str]]:
+    """Return `(part_key, occurrence, part_id)` entries for `rel_path` without depending on the engine."""
+    has_head = await tip_of(root, "HEAD") is not None
+    base_ref = "HEAD" if has_head else await _do(root, "hash-object", "-t", "tree", "--stdin", given="")
+    files = _parse_unified_diff_bytes(await _canonical_diff_bytes(root, base_ref))
+    seen = {entry.path for entry in files}
+    if rel_path not in seen:
+        if untracked := await asyncio.to_thread(_untracked_diff_file, root, rel_path):
+            files.append(untracked)
+    return [(key, occ, pid) for _, _, key, occ, pid in _assign_part_entries(files).get(rel_path, ())]
+
+
+async def canonical_part_ids(root: str, rel_path: str) -> set[str]:
+    """Return canonical part IDs for `rel_path` without depending on the engine."""
+    return {pid for _, _, pid in await canonical_part_keys(root, rel_path)}
+
+
+async def _tree_entries(root: str, ref: str) -> dict[str, tuple[str, str]]:
+    _, out, _ = await _run_bytes(root, ["ls-tree", "-r", "-z", ref])
+    entries: dict[str, tuple[str, str]] = {}
+    for item in out.split(b"\0"):
+        if not item or b"\t" not in item:
+            continue
+        meta, raw_path = item.split(b"\t", 1)
+        fields = meta.decode("ascii", "replace").split()
+        if len(fields) >= 3:
+            entries[os.fsdecode(raw_path)] = (fields[0], fields[2])
+    return entries
+
+
+async def _index_entries(root: str) -> tuple[dict[str, tuple[str, str]], set[str]]:
+    _, out, _ = await _run_bytes(root, ["ls-files", "-s", "-z"])
+    entries: dict[str, tuple[str, str]] = {}
+    conflicted: set[str] = set()
+    for item in out.split(b"\0"):
+        if not item or b"\t" not in item:
+            continue
+        meta, raw_path = item.split(b"\t", 1)
+        fields = meta.decode("ascii", "replace").split()
+        if len(fields) < 3:
+            continue
+        path = os.fsdecode(raw_path)
+        if fields[2] != "0":
+            conflicted.add(path)
+        else:
+            entries[path] = (fields[0], fields[1])
+    return entries, conflicted
+
+
+async def _sync_real_index(
+    root: str,
+    old_head_entries: dict[str, tuple[str, str]],
+    new_head_entries: dict[str, tuple[str, str]],
+    real_entries: dict[str, tuple[str, str]],
+    conflicted: set[str],
+    whole_paths: set[str],
+) -> None:
+    """Update committed paths in the real index, preserving unrelated and partial staged edits."""
+    updates: list[bytes] = []
+    for path in sorted(old_head_entries.keys() | new_head_entries.keys()):
+        old_entry = old_head_entries.get(path)
+        new_entry = new_head_entries.get(path)
+        if old_entry == new_entry or path in conflicted:
+            continue
+        if path not in whole_paths and real_entries.get(path) != old_entry:
+            continue
+        raw_path = os.fsencode(path)
+        if new_entry is not None:
+            mode, oid = new_entry
+            updates.append(f"{mode} {oid}\t".encode("ascii") + raw_path + b"\0")
+        else:
+            assert old_entry is not None
+            updates.append(f"0 {'0' * len(old_entry[1])}\t".encode("ascii") + raw_path + b"\0")
+    if updates:
+        await _run_bytes(root, ["update-index", "-z", "--index-info"], given=b"".join(updates))
+
+
+async def _collect_changed_paths(
+    folder: str, root: str, only: list[str] | None
+) -> tuple[list[str], set[str], set[str]]:
+    changed: list[str] = []
+    seen: set[str] = set()
+    new_paths: set[str] = set()
+    untracked: set[str] = set()
+    if only is None:
+        raw_chunks = [await _do(folder, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames", "--", ".")]
+    else:
+        raw_chunks = [
+            await _do(
+                root, "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=all",
+                "--no-renames", "--", *only[at : at + 500],
+            )
+            for at in range(0, len(only), 500)
+        ]
+    for told in raw_chunks:
+        for entry in filter(None, told.split("\0")):
+            path = entry[2:] if entry[0] == "?" else entry.split(" ", 10 if entry[0] == "u" else 8)[-1]
+            if path not in seen:
+                seen.add(path)
+                changed.append(path)
+            if entry[0] == "?":
+                new_paths.add(path)
+                untracked.add(path)
+            elif "A" in entry[2:4]:
+                new_paths.add(path)
+    return changed, new_paths, untracked
+
+
+async def _refuse_new_keys_in_index(
+    root: str, has_head: bool, path: str, env: dict[str, str]
+) -> None:
+    if not looks_secret(path):
+        return
+    before = b""
+    if has_head:
+        code, out, _ = await _run_bytes(root, ["cat-file", "blob", f"HEAD:./{path}"], allow_fail=True)
+        if code == 0:
+            before = out
+    code, after, _ = await _run_bytes(root, ["cat-file", "blob", f":./{path}"], env=env, allow_fail=True)
+    if code == 0 and brings_keys(path, before, after):
+        raise LooksSecret(path)
+
+
+async def _commit_with_parts(
+    folder: str,
+    message: str,
+    *,
+    only: list[str] | None,
+    excluded: dict[str, set[str]],
+    approved_hooks: Mapping[str, str] | None = None,
+    skip_hooks: bool = False,
+) -> str:
+    root = await _do(folder, "rev-parse", "--show-toplevel")
+    if await _ask(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
+        # words: draft
+        raise GitProblem("A merge is in progress. Include all parts or finish the merge before committing.")
+    changed, new_paths, untracked = await _collect_changed_paths(folder, root, only)
+    if not changed:
+        raise NothingToCommit
+    has_head = await tip_of(root, "HEAD") is not None
+    base_ref = "HEAD" if has_head else await _do(root, "hash-object", "-t", "tree", "--stdin", given="")
+    partial_paths = [path for path in changed if path in excluded]
+    partial_set = set(partial_paths)
+    only_set = set(only) if only is not None else None
+    assigned: dict[str, list[tuple[_ParsedDiffFile, _ParsedHunk, str]]] = {}
+    rename_sources: set[str] = set()
+    if partial_paths:
+        diff_files = _parse_unified_diff_bytes(await _canonical_diff_bytes(root, base_ref))
+        present = {entry.path for entry in diff_files}
+        for path in partial_paths:
+            if path in untracked and path not in present:
+                if synth := await asyncio.to_thread(_untracked_diff_file, root, path):
+                    diff_files.append(synth)
+        assigned = _assign_part_ids(diff_files)
+        # Inspect diff_files directly so hunkless renames also keep old_path out of whole_paths.
+        for entry in diff_files:
+            if entry.path in partial_set and entry.status == "R" and entry.old_path:
+                rename_sources.add(entry.old_path)
+    whole_paths = [path for path in changed if path not in excluded and path not in rename_sources]
+    if whole_paths:
+        refuse_secrets([path for path in whole_paths if path in new_paths])
+        await _refuse_new_keys(root, [path for path in whole_paths if path not in new_paths])
+    with tempfile.TemporaryDirectory(prefix="hg-commit-") as scratch:
+        index_path = os.path.join(scratch, "index")
+        env = {"GIT_INDEX_FILE": index_path}
+        if has_head:
+            await _do(root, "read-tree", "HEAD", env=env)
+        else:
+            await _do(root, "read-tree", "--empty", env=env)
+        if whole_paths:
+            listed = "\0".join(f":(literal){path}" for path in whole_paths)
+            await _do(root, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul", given=listed, env=env)
+        for path in partial_paths:
+            kept = [(entry, hunk) for entry, hunk, pid in assigned.get(path, ()) if pid not in excluded[path]]
+            if not kept:
+                continue
+            if path in new_paths:
+                refuse_secrets([path])
+            by_file: dict[int, tuple[_ParsedDiffFile, list[_ParsedHunk]]] = {}
+            for entry, hunk in kept:
+                bucket = by_file.setdefault(id(entry), (entry, []))
+                bucket[1].append(hunk)
+            for entry, hunks in by_file.values():
+                patch = _build_hunk_patch(entry, hunks)
+                await _run_bytes(root, ["apply", "--cached", "--whitespace=nowarn", "-"], given=patch, env=env)
+                if entry.status == "R" and entry.old_path and only_set is not None and entry.old_path not in only_set and has_head:
+                    await _run_bytes(root, ["--literal-pathspecs", "reset", "HEAD", "--", entry.old_path], env=env)
+            if path not in new_paths:
+                await _refuse_new_keys_in_index(root, has_head, path, env)
+        recreated = [
+            path for path in rename_sources
+            if path in untracked and path not in excluded and (only_set is None or path in only_set)
+        ]
+        if recreated:
+            refuse_secrets(recreated)
+            listed = "\0".join(f":(literal){path}" for path in recreated)
+            await _do(root, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul", given=listed, env=env)
+        if has_head:
+            code, _, _ = await _run_bytes(root, ["diff", "--cached", "--quiet"], env=env, allow_fail=True)
+            if code == 0:
+                raise NothingToCommit
+        else:
+            _, staged, _ = await _run_bytes(root, ["ls-files", "-z"], env=env)
+            if not staged:
+                raise NothingToCommit
+        old_head_entries = await _tree_entries(root, "HEAD") if has_head else {}
+        real_entries, conflicted = await _index_entries(root)
+        hook_args = await hooks_args(root, COMMIT_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
+        await _do(root, *hook_args, "commit", "--file=-", given=message, env=env, limit=600)
+        new_head = await _do(root, "rev-parse", "HEAD")
+        new_head_entries = await _tree_entries(root, new_head)
+    await _sync_real_index(
+        root, old_head_entries, new_head_entries, real_entries, conflicted, set(whole_paths) | set(recreated)
+    )
+    return new_head
 
 
 async def _push_base(folder: str, branch: str, server: str) -> str | None:

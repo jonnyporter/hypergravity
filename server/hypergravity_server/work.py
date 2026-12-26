@@ -921,9 +921,11 @@ def _not_landed(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
         )
     if record.not_landed is None or known is None or "main" not in facts or _has_arrived(known) or known.clash:
         return None
+    has_excluded = any(ids for ids in record.excluded_parts.values())
+    also = [_beside(_SHOW_CHANGES)] if has_excluded else [_PULL_REQUEST] if known.takes_requests else []
     return Work(
         state="needs_you", why="not_landed", line=words.not_landed(known.target, record.not_landed),
-        next=WorkStep(do="land", title=words.TRY_AGAIN), also=[_PULL_REQUEST] if known.takes_requests else [], **facts,
+        next=WorkStep(do="land", title=words.TRY_AGAIN), also=also, **facts,
     )  # fmt: skip
 
 

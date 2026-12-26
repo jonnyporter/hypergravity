@@ -111,7 +111,6 @@ from .tools import (
     BinaryFileError,
     FileTooLargeError,
     WorkspaceSecurityError,
-    get_workspace_git_changes,
     read_workspace_file_raw,
 )
 from .tools_api import prune_allowed_tools, register_tools_routes
@@ -119,6 +118,7 @@ from .tools_store import ToolsStore
 from .work_api import register_work_routes
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
+from .work_review import changes_for
 from .work_steps import WorkSteps
 
 logger = logging.getLogger(__name__)
@@ -1433,20 +1433,23 @@ def create_app(
         "/api/sessions/{session_id}/changes", dependencies=look_guards
     )
     async def get_session_changes(
-        session_id: str, request: Request
+        session_id: str,
+        request: Request,
+        ignore_space: bool = Query(default=False),
     ) -> dict[str, Any]:
         database: Database = request.app.state.db
         session = await database.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         try:
-            changes = await get_workspace_git_changes(session.workspace_path)
+            return await changes_for(
+                session,
+                db=database,
+                keeper=request.app.state.work,
+                ignore_space=ignore_space,
+            )
         except RuntimeError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-        for file in changes["files"]:
-            # `None` when nobody took notes, as in a session from before there were any.
-            file["is_own"] = request.app.state.work.is_own(session, file["path"])
-        return changes
 
     @app.get("/api/sessions/{session_id}/file", dependencies=look_guards)
     async def get_session_file(

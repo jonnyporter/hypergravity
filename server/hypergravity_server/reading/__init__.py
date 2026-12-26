@@ -1,6 +1,6 @@
 """Choose the lines to review in two Git revisions."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 
 from .folds import fold
@@ -21,9 +21,15 @@ _IMPACT = {
 
 
 def read_first(
-    project: Path, base: str, head: str, covered: Mapping[str, set[int]] | None = None, most: int = 40,
+    project: Path,
+    base: str,
+    head: str,
+    covered: Mapping[str, set[int]] | None = None,
+    most: int = 40,
+    only: Collection[str] | None = None,
+    ignore: Callable[[str], bool] | None = None,
 ) -> Reading:
-    diff = changes(project, base, head)
+    diff = changes(project, base, head, only=only, ignore=ignore)
     total = sum(len(old) + len(new) for old, new in diff.hunks)
     edits, folded, findings = fold(diff)
     effects = touches(edits, diff.before, diff.after)

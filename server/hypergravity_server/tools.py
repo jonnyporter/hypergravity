@@ -1336,7 +1336,9 @@ def _preview_untracked_file(ws_root: Path, rel_path: str) -> str:
     return _make_unified_diff("", content, "/dev/null", f"b/{verified_rel}")
 
 
-async def get_workspace_git_changes(workspace_path: str | Path) -> dict[str, Any]:
+async def get_workspace_git_changes(
+    workspace_path: str | Path, *, ignore_space: bool = False
+) -> dict[str, Any]:
     """Return git repo status, branch, and per-file unified diffs scoped to workspace_path."""
     ctx = await _resolve_git_context(workspace_path)
     if ctx is None:
@@ -1356,6 +1358,8 @@ async def get_workspace_git_changes(workspace_path: str | Path) -> dict[str, Any
 
     parsed_entries = _parse_porcelain_v1_z(raw_status_out, ctx.ws_prefix)
     common_diff_flags = ["--no-ext-diff", "--no-textconv", "--relative"]
+    if ignore_space:
+        common_diff_flags.append("-w")
     files: list[dict[str, str]] = []
 
     for xy, rel_path in parsed_entries:

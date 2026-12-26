@@ -341,6 +341,7 @@ SPECIAL: dict[str, dict[str, list[Any]]] = {
     "in_main_and_changed": {"lines": [17, 12_345], "changed": [3, 17]},
     "and_in_trash": {"line": [words.all_in_main(12_345, "main")]},
     "not_landed": {"reason": [words.open_changes_in(["router.ts", "b"]), words.IN_THE_MIDDLE, words.said_nothing("npm test")]},
+    "part_excluded": {"parts": [1, 12], "paths": [["router.ts"]]},
     "copy_in_trash": {"file": ["settings.local.json"]},
     "stash_on": {"branch": ["main", None]},
     "with_command": {"command": ["hyg land"]},
