@@ -10,7 +10,7 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -20,6 +20,7 @@ from .models import (
     ClashWith,
     LeftOut,
     OtherStep,
+    RepoKind,
     SessionSummary,
     ToolCallItem,
     Work,
@@ -35,8 +36,11 @@ from .models import (
     WorkState,
     WorkStep,
 )
-from .projects import MAX_ROUNDS, ChosenCheck
+from .projects import MAX_ROUNDS, ChosenCheck, normalize_rel_path
 from .work_details import LONGEST, Guard, Limit, clock, doing, failure, folder_name, line_of, moment, step_of_plan
+
+if TYPE_CHECKING:
+    from .multi_state import MultiLandingState, RepoNow
 
 # What is kept about a session's work
 
@@ -240,6 +244,38 @@ def clean_taint_source(source: str) -> str:
     return cleaned
 
 
+class RepoRecord(BaseModel):
+    """What the helper keeps about one repository or plain folder inside a multi-repo session."""
+
+    id: str
+    name: str
+    rel_path: str
+    path: str
+    kind: RepoKind = "git"
+    folder: str = ""
+    target: str | None = None
+    start: str | None = None
+    touched: list[str] = Field(default_factory=list)
+    facts: Facts | None = None
+    proven: str | None = None
+    sorted_out: list[str] = Field(default_factory=list)
+    request: WorkRequest | None = None
+    remote: str | None = None
+    read_only: bool = False
+    push_state: str | None = None
+    push_error: str | None = None
+    parent_repo_id: str | None = None
+
+    @field_validator("rel_path")
+    @classmethod
+    def _clean_rel_path(cls, value: str) -> str:
+        return normalize_rel_path(value)
+
+    @property
+    def is_in_main(self) -> bool:
+        return self.facts is not None and self.facts.is_in_main
+
+
 class WorkRecord(BaseModel):
     """What the helper keeps about the work of a session. A session from before there were
     records has none, and counts as read."""
@@ -294,6 +330,12 @@ class WorkRecord(BaseModel):
     excluded_parts: dict[str, list[str]] = Field(default_factory=dict)
     # External sources read in this session (max 10 unique), shared across t5 and s4.
     tainted_by: list[str] = Field(default_factory=list)
+    # Per-repository records for multi-repository sessions; empty for single-repo sessions.
+    repos: list[RepoRecord] = Field(default_factory=list)
+    # Active or latest `multi_landings` row id for multi-repository sessions.
+    landing_id: str | None = None
+    # Per-repository files changed by hand since the last message, keyed by `RepoRecord.id`.
+    repo_by_hand: dict[str, dict[str, str | None]] = Field(default_factory=dict)
 
     @field_validator("failed_tries")
     @classmethod
@@ -370,6 +412,10 @@ class Now:
     others: list[ClashWith] = field(default_factory=list)
     # Who could take over when a limit is used up: id, name, part that is left.
     helpers: list[tuple[str, str, float | None]] = field(default_factory=list)
+    # Optional per-repository runtime state keyed by `RepoRecord.id` for multi-repo sessions.
+    repo_now: dict[str, RepoNow] = field(default_factory=dict)
+    # Optional summary of the session's `multi_landings` row for multi-repo sessions.
+    multi_landing: MultiLandingState | None = None
 
 
 _ORDER = (
@@ -407,7 +453,7 @@ def order_of(state: WorkState, why: str, updated_at: str) -> int:
 
 
 # The steps on the way into main that nobody can stop any more. They take a moment.
-GOES_TO_ITS_END = ("merge", "prove")
+GOES_TO_ITS_END = ("merge", "apply_local", "prove")
 
 _STOP = WorkStep(do="stop", title=words.STOP)
 _GO_ON = WorkStep(do="go_on", title=words.GO_ON)
@@ -431,12 +477,26 @@ def work_of(
 ) -> Work:
     # Without a record nothing is known about which changes are its own, so none are claimed.
     known = record or WorkRecord()
-    if now.unseen and known.facts is not None:
-        known = known.model_copy(update={"facts": _with_unseen(known.facts, now.unseen)})
-    work = _case(session, known, now, is_from_before=record is None, scrub=scrub)
+    is_multi = len(known.repos) >= 2
+    if is_multi:
+        from .multi_state import multi_event_id, multi_work_of
+
+        work = multi_work_of(session, known, now, scrub=scrub)
+    else:
+        if now.unseen and known.facts is not None:
+            known = known.model_copy(update={"facts": _with_unseen(known.facts, now.unseen)})
+        work = _case(session, known, now, is_from_before=record is None, scrub=scrub)
     work.order = order_of(work.state, work.why, session.updated_at)
     work.seen = known.seen
-    work.by_hand = list(known.by_hand)
+    if is_multi and not known.by_hand and known.repo_by_hand:
+        rel_by_id = {repo.id: repo.rel_path for repo in known.repos}
+        work.by_hand = [
+            path if (rel := rel_by_id.get(repo_id, repo_id)) == "." else f"{rel}/{path}"
+            for repo_id, files in known.repo_by_hand.items()
+            for path in files
+        ]
+    else:
+        work.by_hand = list(known.by_hand)
     outside: list[str] = []
     for raw_source in known.tainted_by:
         source = clean_taint_source(scrub(raw_source) if scrub is not None else raw_source)
@@ -453,7 +513,7 @@ def work_of(
     if work.guard is not None:
         clean_file = scrub(work.guard.file) if scrub is not None and work.guard.file is not None else work.guard.file
         work.guard = work.guard.model_copy(update={"line": work.line, "file": clean_file})
-    work.event_id = _event_id(session, known, work)
+    work.event_id = multi_event_id(session, known, work) if is_multi else _event_id(session, known, work)
     if work.next is not None and work.also:
         work.also = [other for other in work.also if other.do != work.next.do][:2]
     return work

@@ -2447,3 +2447,485 @@ GUEST_NO_ACCESS: Sentence = "Guest links only allow viewing and suggesting in th
 
 # An action is only available directly on the Mac running Hypergravity.
 MAC_ONLY: Sentence = "This can only be done on your Mac."
+
+
+# -------------------------------------------------------- several repositories
+
+
+def _fit_short(text: str, limit: int = 60) -> str:
+    cleaned = " ".join(text.split()).rstrip(".")
+    if len(cleaned) <= limit:
+        return cleaned
+    return _trim_words(cleaned, limit)
+
+
+def _trim_sentence_words(text: str, limit: int) -> str:
+    cleaned = " ".join(text.split()).rstrip(" ,;:.…")
+    if len(cleaned) <= limit:
+        return cleaned
+    cut = cleaned[:limit]
+    if limit < len(cleaned) and cleaned[limit].isspace() and len(cut.rstrip()) < limit:
+        short = cut.rstrip()
+    elif " " in cut:
+        short = cut.rsplit(None, 1)[0]
+    else:
+        short = cut
+    return short.rstrip(" ,;:.…")
+
+
+def _fit_sentence(text: str, limit: int = 160) -> str:
+    cleaned = " ".join(text.split()).rstrip(".…")
+    if not cleaned:
+        return ""
+    if len(cleaned) + 1 <= limit:
+        return cleaned + "."
+    return _trim_sentence_words(cleaned, limit - 1) + "."
+
+
+def _cap_sentence_name(name: str) -> str:
+    return (name[0].upper() + name[1:]) if name else "Repository"
+
+
+def _short_repo_name(name: str, room: int) -> str:
+    cleaned = " ".join(name.split())
+    if len(cleaned) <= room:
+        return cleaned
+    if room <= 1:
+        return "…"
+    return cleaned[: room - 1].rstrip(" ,;:-_") + "…"
+
+
+def _repo_list(names: list[str], room: int) -> str:
+    if not names:
+        return "a repository"
+    if len(names) == 1:
+        return _short_repo_name(names[0], room)
+    joined = ", ".join(names)
+    if len(joined) <= room:
+        return joined
+    short = f"{names[0]} and {len(names) - 1} more"
+    if len(short) <= room:
+        return short
+    prefix_room = room - len(f" and {len(names) - 1} more")
+    if prefix_room >= 4:
+        return f"{_short_repo_name(names[0], prefix_room)} and {len(names) - 1} more"
+    return count(len(names), "repository", "repositories")
+
+
+# Shown when no repository in a multi-repository session has changes.
+# words: draft
+MULTI_CHANGES_EMPTY: Note = "No changes"
+
+# Shown beside a repository that has no remote configured.
+# words: draft
+NO_REMOTE_LOCAL_ONLY: Note = "No remote, local only"
+
+# Shown beside a partial multi-repository merge.
+# words: draft
+MULTI_PARTIAL_NOTE: Sentence = "Review per-repository state before retrying."
+
+# Shown when a merge stopped after a crash before any branch moved.
+# words: draft
+MULTI_INTERRUPTED_CLEAN: Sentence = "Merge interrupted before any branch changed. Ready to retry."
+
+# Short session-list line for a clean interrupted multi-repository merge.
+# words: draft
+MULTI_INTERRUPTED_LINE: Line = "Merge interrupted before any branch changed, ready to retry"
+
+# Shown in the confirm sheet before merging several repositories.
+# words: draft
+MULTI_MERGE_NOTE: Sentence = "Merges all or none, verifying every added line."
+
+# Multi-repository buttons.
+# words: draft
+COMMIT_ALL: Button = "Commit all"
+# words: draft
+PUSH_ALL: Button = "Push all"
+# words: draft
+OPEN_PULL_REQUESTS: Button = "Open pull requests"
+# words: draft
+UNDO_MERGE: Button = "Undo merge"
+# words: draft
+REVERT_MERGED: Button = "Revert merged"
+# words: draft
+RETRY_REMAINING: Button = "Retry remaining"
+
+
+# Retries a failed push for one repository.
+# words: draft
+def retry_repo(repo_name: str) -> Button:
+    cleaned = repo_name.strip()
+    if cleaned and len(cleaned.split()) == 1 and len(cleaned) <= 18:
+        return f"Retry {cleaned}"
+    return TRY_AGAIN
+
+
+# Confirm button for merging `repo_count` repositories together.
+# words: draft
+def multi_merge_button(repo_count: int) -> Button:
+    return f"Merge {repo_count}"
+
+
+# Confirm sheet heading for merging several repositories.
+# words: draft
+def multi_merge_title(repo_count: int, branch: str | None) -> Question:
+    target = f" into {branch}" if branch else ""
+    label = count(repo_count, "repository", "repositories")
+    text = f"Merge {label}{target}?"
+    if len(text) <= 160:
+        return text
+    return f"Merge {label}?"
+
+
+# Summary at the top of Changes for a multi-repository session.
+# words: draft
+def multi_changes_summary(changed_count: int, unchanged_count: int) -> Note:
+    if changed_count <= 0:
+        return MULTI_CHANGES_EMPTY
+    changed_part = f"{count(changed_count, 'repository', 'repositories')} changed"
+    if unchanged_count <= 0:
+        return _fit_short(changed_part)
+    return _fit_short(f"{changed_part}, {unchanged_count} unchanged")
+
+
+# Line when repositories changed and checks are not known yet.
+# words: draft
+def multi_changed_repos(repo_count: int) -> Line:
+    return _fit_short(f"{count(repo_count, 'repository', 'repositories')} changed")
+
+
+# Line when changed repositories have no checks chosen.
+# words: draft
+def multi_without_checks(repo_count: int) -> Line:
+    return _fit_short(f"{count(repo_count, 'repository', 'repositories')} changed, no checks chosen")
+
+
+# Line when chosen checks have not run for the current files.
+# words: draft
+def multi_not_checked(repo_count: int) -> Line:
+    return _fit_short(f"{count(repo_count, 'repository', 'repositories')} changed, checks not run")
+
+
+# Line when a person stopped checks for a multi-repository session.
+# words: draft
+def multi_checks_stopped(repo_count: int) -> Line:
+    return _fit_short(f"{count(repo_count, 'repository', 'repositories')} changed, checks stopped")
+
+
+# Line when all chosen checks passed across changed repositories.
+# words: draft
+def multi_checks_passed(passed_count: int, repo_count: int) -> Line:
+    base = checks_passed(passed_count)
+    if repo_count <= 1:
+        return _fit_short(base)
+    return _fit_short(f"{base} across {count(repo_count, 'repository', 'repositories')}")
+
+
+# Active line while checks run in one repository.
+# words: draft
+def multi_running_checks(repo_name: str) -> Line:
+    prefix = "Running checks in "
+    return f"{prefix}{_short_repo_name(repo_name, 60 - len(prefix))}"
+
+
+# Line when one or more repositories clash before any branch moved.
+# words: draft
+def multi_clash(clash_names: list[str], waiting_names: list[str]) -> Line:
+    if not waiting_names:
+        prefix = "Clash in "
+        return f"{prefix}{_repo_list(clash_names, 60 - len(prefix))}"
+    fallback_who = (
+        4 if len(clash_names) <= 1 else len(count(len(clash_names), "repository", "repositories"))
+    )
+    if len(waiting_names) == 1:
+        wait_room = min(18, max(6, 60 - len("Clash in ") - fallback_who - len(",  wasn’t merged")))
+        wait_part = f", {_short_repo_name(waiting_names[0], wait_room)} wasn’t merged"
+    else:
+        joined = ", ".join(waiting_names)
+        max_wait = 60 - len("Clash in ") - fallback_who - len(",  weren’t merged")
+        if len(joined) <= max_wait:
+            wait_part = f", {joined} weren’t merged"
+        else:
+            wait_part = f", {len(waiting_names)} others weren’t merged"
+    room = 60 - len("Clash in ") - len(wait_part)
+    who = _repo_list(clash_names, max(room, 4))
+    return _fit_short(f"Clash in {who}{wait_part}")
+
+
+# Note beside Resolve clash in a multi-repository session.
+# words: draft
+def multi_clash_note(clash_names: list[str], repo_count: int = 2) -> Note:
+    if len(clash_names) == 1:
+        if repo_count == 2:
+            prefix = "Both repositories wait until "
+        elif repo_count > 2:
+            prefix = f"All {repo_count} repositories wait until " if repo_count < 100 else "All repositories wait until "
+        else:
+            prefix = "Waiting until "
+        suffix = " is resolved"
+        who = _short_repo_name(clash_names[0], max(60 - len(prefix) - len(suffix), 4))
+        return _fit_short(f"{prefix}{who}{suffix}")
+    prefix = "Waiting until "
+    suffix = " are resolved"
+    who = _repo_list(clash_names, max(60 - len(prefix) - len(suffix), 4))
+    return _fit_short(f"{prefix}{who}{suffix}")
+
+
+# Line when checks failed in one or more repositories before merging.
+# words: draft
+def multi_checks_failed(failed_names: list[str]) -> Line:
+    prefix = "Checks failed in "
+    suffix = ", nothing merged"
+    who = _repo_list(failed_names, 60 - len(prefix) - len(suffix))
+    return _fit_short(f"{prefix}{who}{suffix}")
+
+
+# Line after a mid-merge failure rolled back every earlier repository.
+# words: draft
+def multi_rolled_back(
+    branch: str | None, failed_names: list[str], reverted_names: list[str]
+) -> Line:
+    prefix = f"Not merged into {_short_repo_name(branch, 16)}, " if branch else "Not merged, "
+    if not reverted_names:
+        who = _repo_list(failed_names, max(60 - len(prefix) - len(" failed"), 4))
+        return _fit_short(f"{prefix}{who} failed")
+    room = 60 - len(prefix) - len(" failed,  reverted")
+    if len(failed_names) == 1 and len(reverted_names) == 1:
+        half = max(room // 2, 4)
+        failed_label = _short_repo_name(failed_names[0], half)
+        reverted_label = _short_repo_name(reverted_names[0], max(room - len(failed_label), 4))
+        return _fit_short(f"{prefix}{failed_label} failed, {reverted_label} reverted")
+    failed_count = str(len(failed_names))
+    reverted_count = str(len(reverted_names))
+    if len(failed_names) == 1:
+        reverted_label = reverted_count
+        failed_room = room - len(reverted_label)
+        failed_label = _short_repo_name(failed_names[0], failed_room) if failed_room >= 4 else failed_count
+    elif len(reverted_names) == 1:
+        failed_label = failed_count
+        reverted_room = room - len(failed_label)
+        reverted_label = _short_repo_name(reverted_names[0], reverted_room) if reverted_room >= 4 else reverted_count
+    else:
+        failed_label, reverted_label = failed_count, reverted_count
+    return _fit_short(f"{prefix}{failed_label} failed, {reverted_label} reverted")
+
+
+# Line when some repositories merged and others did not.
+# words: draft
+def multi_partial(merged_names: list[str], unmerged_names: list[str]) -> Line:
+    if not unmerged_names:
+        return _fit_short(f"{_repo_list(merged_names, 53)} merged")
+    if not merged_names:
+        return _fit_short(f"{_repo_list(unmerged_names, 46)} wasn’t merged")
+    room = 60 - len(" merged,  didn’t")
+    merged_room = max(room // 2, 6)
+    merged_label = _repo_list(merged_names, merged_room)
+    unmerged_label = _repo_list(unmerged_names, max(room - len(merged_label), 6))
+    return _fit_short(f"{merged_label} merged, {unmerged_label} didn’t")
+
+
+# Note when rollback skipped a repository whose target branch moved.
+# words: draft
+def multi_unsafe_note(unsafe_names: list[str], branch: str | None) -> Sentence:
+    target = branch or "target"
+    who = _repo_list(unsafe_names, 48)
+    return _fit_sentence(
+        f"Couldn’t revert {who} because {target} moved. Nothing was overwritten."
+    )
+
+
+# Line when a push was refused after another repository went through.
+# words: draft
+def multi_push_refused(pushed_names: list[str], refused_names: list[str]) -> Line:
+    if not pushed_names:
+        suffix = " push refused" if len(refused_names) == 1 else " pushes refused"
+        return _fit_short(f"{_repo_list(refused_names, 60 - len(suffix))}{suffix}")
+    if len(refused_names) == 1:
+        suffix = " push refused"
+        room = 60 - len("Pushed , ") - len(suffix)
+        pushed_label = _repo_list(pushed_names, max(room // 2, 6))
+        refused_label = _short_repo_name(refused_names[0], max(room - len(pushed_label), 6))
+        return _fit_short(f"Pushed {pushed_label}, {refused_label}{suffix}")
+    tail = f", {len(refused_names)} pushes refused"
+    pushed_label = _repo_list(pushed_names, max(60 - len("Pushed ") - len(tail), 6))
+    return _fit_short(f"Pushed {pushed_label}{tail}")
+
+
+# Note after a partial push refusal confirming what stayed pushed.
+# words: draft
+def multi_push_refused_note(pushed_names: list[str]) -> Sentence:
+    if len(pushed_names) == 1:
+        return _fit_sentence(f"Remote {_short_repo_name(pushed_names[0], 60)} wasn’t changed.")
+    return _fit_sentence(f"Remotes for {_repo_list(pushed_names, 60)} weren’t changed.")
+
+
+# Line after a restart found a push partly finished.
+# words: draft
+def multi_push_interrupted(pushed_names: list[str], remaining_names: list[str]) -> Line:
+    prefix = "Push interrupted, "
+    if not pushed_names:
+        if not remaining_names:
+            return _fit_short("Push interrupted")
+        who = _repo_list(remaining_names, max(60 - len(prefix) - len(" not pushed"), 4))
+        return _fit_short(f"{prefix}{who} not pushed")
+    if not remaining_names:
+        who = _repo_list(pushed_names, max(60 - len(prefix) - len(" pushed"), 4))
+        return _fit_short(f"{prefix}{who} pushed")
+    room = 60 - len(prefix) - len(" pushed,  didn’t")
+    if len(pushed_names) == 1 and len(remaining_names) == 1:
+        pushed_label = _short_repo_name(pushed_names[0], max(room // 2, 4))
+        remaining_label = _short_repo_name(remaining_names[0], max(room - len(pushed_label), 4))
+        return _fit_short(f"{prefix}{pushed_label} pushed, {remaining_label} didn’t")
+    pushed_count = str(len(pushed_names))
+    remaining_count = str(len(remaining_names))
+    if len(pushed_names) == 1:
+        remaining_label = remaining_count
+        pushed_room = room - len(remaining_label)
+        pushed_label = _short_repo_name(pushed_names[0], pushed_room) if pushed_room >= 4 else pushed_count
+    elif len(remaining_names) == 1:
+        pushed_label = pushed_count
+        remaining_room = room - len(pushed_label)
+        remaining_label = _short_repo_name(remaining_names[0], remaining_room) if remaining_room >= 4 else remaining_count
+    else:
+        pushed_label, remaining_label = pushed_count, remaining_count
+    return _fit_short(f"{prefix}{pushed_label} pushed, {remaining_label} didn’t")
+
+
+# Line after a restart found a merge partly applied.
+# words: draft
+def multi_interrupted_partial(merged_names: list[str], unmerged_names: list[str]) -> Line:
+    prefix = "Merge interrupted, "
+    if not unmerged_names:
+        return _fit_short(f"{prefix}{_repo_list(merged_names, max(60 - len(prefix) - len(' merged'), 4))} merged")
+    if not merged_names:
+        return _fit_short(
+            f"{prefix}{_repo_list(unmerged_names, max(60 - len(prefix) - len(' didn’t merge'), 4))} didn’t merge"
+        )
+    if len(merged_names) == 1 and len(unmerged_names) == 1:
+        room = 60 - len(prefix) - len(" merged,  didn’t")
+        merged_label = _short_repo_name(merged_names[0], max(room // 2, 4))
+        unmerged_label = _short_repo_name(unmerged_names[0], max(room - len(merged_label), 4))
+        return _fit_short(f"{prefix}{merged_label} merged, {unmerged_label} didn’t")
+    merged_label = (
+        _short_repo_name(merged_names[0], 8) if len(merged_names) == 1 else f"{len(merged_names)}"
+    )
+    unmerged_label = (
+        _short_repo_name(unmerged_names[0], 8)
+        if len(unmerged_names) == 1
+        else f"{len(unmerged_names)}"
+    )
+    return _fit_short(f"{prefix}{merged_label} merged, {unmerged_label} didn’t")
+
+
+# Aggregate proof line when all participating repositories arrived in main.
+# words: draft
+def multi_all_in_main(lines: int, branch: str | None, repo_count: int) -> Line:
+    if repo_count <= 1:
+        return _fit_short(all_in_main(lines, branch))
+    repos = count(repo_count, "repository", "repositories")
+    return _fit_short(f"{all_in_main(lines, branch)} across {repos}")
+
+
+# Aggregate proof line when lines arrived and some changed later.
+# words: draft
+def multi_in_main_changed(
+    lines: int, changed_count: int, branch: str | None, repo_count: int
+) -> Line:
+    if repo_count <= 1:
+        return _fit_short(in_main_and_changed(lines, changed_count, branch))
+    repos = count(repo_count, "repository", "repositories")
+    if changed_count >= lines:
+        where = f" in {branch}" if branch else ""
+        return _fit_short(f"All changed later{where}, {repos}")
+    where = f" in {branch}" if branch else " merged"
+    return _fit_short(f"{lines - changed_count:,} of {lines:,}{where}, {changed_count:,} changed, {repos}")
+
+
+# Aggregate proof line when the weakest repository could not be fully verified.
+# words: draft
+def multi_unclear(repo_name: str) -> Line:
+    prefix = "Merged, couldn’t verify all lines in "
+    return f"{prefix}{_short_repo_name(repo_name, 60 - len(prefix))}"
+
+
+# Aggregate proof line when lines are missing in one repository.
+# words: draft
+def multi_lines_lost(lines: int, branch: str | None, repo_name: str) -> Line:
+    short_branch = _short_repo_name(branch, 20) if branch else None
+    prefix = f"{lines_lost(lines, short_branch)} in "
+    return _fit_short(f"{prefix}{_short_repo_name(repo_name, max(60 - len(prefix), 4))}")
+
+
+# Aggregate line when a repository failed landing for another reason.
+# words: draft
+def multi_not_landed(branch: str | None, repo_name: str, reason: str) -> Line:
+    prefix = f"Not merged into {_short_repo_name(branch, 16)}, " if branch else "Not merged, "
+    clean_reason = reason.strip().rstrip(".")
+    if not clean_reason:
+        return _fit_short(f"{prefix}{_short_repo_name(repo_name, 60 - len(prefix) - len(' failed'))} failed")
+    room = 60 - len(prefix) - 2
+    who = _short_repo_name(repo_name, max(min(len(repo_name), room // 2), 4))
+    left = max(room - len(who), 6)
+    return _fit_short(f"{prefix}{who}: {clean_reason[:left]}")
+
+
+# Error after committing one repository when a later repository stopped.
+# words: draft
+def multi_commit_partial(committed_names: list[str], failed_name: str, detail: str) -> Sentence:
+    committed = _repo_list(committed_names, 40)
+    prefix = f"Committed {committed}. {_cap_sentence_name(failed_name)} stopped"
+    cleaned = clean_said(detail).rstrip(".…")
+    if not cleaned:
+        return _fit_sentence(prefix)
+    room = 160 - len(prefix) - 3
+    if room < 10:
+        return _fit_sentence(prefix)
+    return _fit_sentence(f"{prefix}: {_trim_sentence_words(cleaned, room)}")
+
+
+# Error after opening one pull request when a sibling failed.
+# words: draft
+def multi_pr_partial(opened_label: str, failed_name: str, detail: str) -> Sentence:
+    prefix = f"Opened {opened_label}. {_cap_sentence_name(failed_name)} failed"
+    cleaned = clean_said(detail).rstrip(".…")
+    if not cleaned:
+        return _fit_sentence(prefix)
+    room = 160 - len(prefix) - 3
+    if room < 10:
+        return _fit_sentence(prefix)
+    return _fit_sentence(f"{prefix}: {_trim_sentence_words(cleaned, room)}")
+
+
+# Explains why Undo merge is blocked after a push.
+# words: draft
+def multi_undo_push_blocked(repo_name: str, remote_name: str) -> Sentence:
+    return _fit_sentence(
+        f"Can’t undo after pushing {_short_repo_name(repo_name, 40)} to {_short_repo_name(remote_name, 40)}."
+    )
+
+
+# Explains why Undo merge refused because a target branch moved.
+# words: draft
+def multi_undo_moved_blocked(repo_name: str, branch: str | None) -> Sentence:
+    target = branch or "target"
+    return _fit_sentence(
+        f"Couldn’t undo merge because {target} moved in {_short_repo_name(repo_name, 40)}. Nothing changed."
+    )
+
+
+# Plain non-Git folder summary row with zero Git terms.
+# words: draft
+def multi_plain_row(repo_name: str, files: int) -> Part:
+    return f"{repo_name}, {count(files, 'file')} changed"
+
+
+# Read-only repository summary row.
+# words: draft
+def multi_readonly_row(repo_name: str) -> Part:
+    return f"{repo_name}, read only, excluded from merges"
+
+
+# Overflow row for collapsed clean repositories.
+# words: draft
+def multi_overflow_row(unchanged_count: int) -> Part:
+    return f"{unchanged_count:,} unchanged, show all"
