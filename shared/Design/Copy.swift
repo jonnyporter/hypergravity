@@ -3978,6 +3978,136 @@ enum Copy {
         static let removeClipHint = "Deletes the attached audio clip"
     }
 
+    // MARK: - Terminal, actions, setup, and disk space
+
+    enum Terminal {
+        // words: draft
+        static let title = "Terminal"
+        // words: draft
+        static let newTab = "New terminal"
+        // words: draft
+        static let close = "Close"
+        // words: draft
+        static let askAbout = "Ask about this"
+        // words: draft
+        static let opening = "Opening shell"
+        // words: draft
+        static let loadingSaved = "Loading saved output"
+        // words: draft
+        static let previousOutput = "Previous output, shell ended"
+        // words: draft
+        static let startShell = "Start shell"
+        // words: draft
+        static let endShellAsk = "End running shell?"
+        // words: draft
+        static let empty = "No terminals yet"
+        // words: draft
+        static let disconnected = "Disconnected"
+        // words: draft
+        static let closing = "Closing"
+        // words: draft
+        static let preparingExcerpt = "Preparing excerpt"
+        // words: draft
+        static let connecting = "Connecting"
+        // words: draft
+        static let phoneOff = "Terminal access is off for this iPhone. Allow it on your Mac under Settings, Connection, Phones."
+        // words: draft
+        static let allowPhone = "Allow terminal"
+        // words: draft
+        static let allowPhoneNote = "Gives this phone full shell access on your Mac. Turn off anytime to disconnect."
+        // words: draft
+        static let updateMac = "Update Hypergravity on your Mac to use the terminal."
+    }
+
+    enum Actions {
+        // words: draft
+        static let title = "Actions"
+        // words: draft
+        static let fromT3 = "From t3.json"
+        // words: draft
+        static let suggested = "Suggested"
+        // words: draft
+        static let empty = "No actions configured. Add t3.json or use suggestions."
+        // words: draft
+        static let run = "Run"
+        // words: draft
+        static let stop = "Stop"
+        // words: draft
+        static let open = "Open"
+        // words: draft
+        static let add = "Add"
+        // words: draft
+        static let addTitle = "Add action"
+        // words: draft
+        static let addSave = "Save action"
+        // words: draft
+        static let addNote = "Saves to t3.json. Asks before first run."
+        // words: draft
+        static func trustAsk(_ name: String) -> String { "Allow “\(name)” to run on your Mac?" }
+        // words: draft
+        static let trustNote = "Runs this exact command in the project folder. Changes to t3.json ask again."
+        // words: draft
+        static let trustRun = "Trust and run"
+        // words: draft
+        static let needsApproval = "Needs approval"
+        // words: draft
+        static let starting = "Starting"
+        // words: draft
+        static let stopping = "Stopping"
+        // words: draft
+        static let saving = "Saving"
+        // words: draft
+        static let showAll = "Show all"
+        // words: draft
+        static let runsOnNewCopy = "runs on new copy"
+    }
+
+    enum Setup {
+        // words: draft
+        static func running(_ step: String) -> String { "Setting up copy, running \(step)" }
+        // words: draft
+        static func failed(_ why: String) -> String { "Setup failed: \(why). Copy is ready." }
+        // words: draft
+        static let openOutput = "Open output"
+        // words: draft
+        static let open = "Open"
+        // words: draft
+        static let retry = "Retry"
+        // words: draft
+        static let dismiss = "Dismiss"
+        // words: draft
+        static let stop = "Stop"
+    }
+
+    enum Space {
+        // words: draft
+        static let title = "Disk space"
+        // words: draft
+        static let clearCaches = "Clear caches"
+        // words: draft
+        static func summary(_ count: Int, _ size: String) -> String {
+            count == 1 ? "1 copy uses \(size)" : "\(CountWords.number(count)) copies use \(size)"
+        }
+        // words: draft
+        static func clearable(_ size: String) -> String {
+            "\(size) in package and build folders, work stays safe"
+        }
+        // words: draft
+        static func clearAsk(_ size: String, _ count: Int) -> String {
+            count == 1 ? "Clear \(size) from 1 copy?" : "Clear \(size) from \(CountWords.number(count)) copies?"
+        }
+        // words: draft
+        static let clearNote = "Removes only reinstallable package and build folders. Uncommitted work stays untouched."
+        // words: draft
+        static let empty = "No extra copies on disk."
+        // words: draft
+        static func andMore(_ count: Int) -> String { "and \(CountWords.number(count)) more" }
+        // words: draft
+        static let measuring = "Measuring copies"
+        // words: draft
+        static let clearing = "Clearing caches"
+    }
+
     // MARK: - Places, device rights, and guest links
 
     enum Places {
