@@ -413,6 +413,7 @@ async def test_claude_gets_its_limits(desk: Desk) -> None:
     args = desk.notes("args")[0]
     disallowed = args[args.index("--disallowedTools") + 1].split(",")
     assert disallowed[:5] == ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"]
+    assert args[args.index("--append-system-prompt") + 1] == rules.FOR_AGENTS
     assert "Read(//**/.env)" in disallowed[5:]
     refused = json.loads(args[args.index("--settings") + 1])["permissions"]["deny"]
     assert refused[0].startswith("Read(//") and refused[0].endswith("config.json)")
