@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import random
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -278,6 +279,38 @@ def test_guesses_change_nothing(tiny: Any, helped: Any, temperature: float) -> N
     assert with_text == alone and writer.guessed > 100
     with_helper, writer = written(helped, tokens, guesser=Guesser(Lookup(), cheap(), 7), **how)
     assert with_helper == alone
+
+
+def guesses_after(machine: Any, tokens: list[int], count: int) -> list[int]:
+    """What the helper says behind these when all but the last one were just read."""
+    state = machine.fresh()
+    machine.read(state, tokens[:-1], lambda done: None)
+    return machine.helper.guess(state, mx.array(tokens[-1:]), count).tolist()
+
+
+def test_a_mark_has_buffers_of_its_own() -> None:
+    """A part of an old one would keep all of that in memory."""
+    from hypergravity_server.localmodels.mlx_worker.state import _copy
+
+    whole = mx.random.normal((1, 1, 4000, 256))
+    mx.eval(whole)
+    part = _copy(whole[..., :10, :])
+    mx.eval(part)
+    before = mx.get_active_memory()
+    del whole
+    mx.synchronize()
+    time.sleep(0.05)
+    assert before - mx.get_active_memory() > 4000 * 256 * 4 * 0.9
+
+
+def test_the_helper_keeps_what_it_has_seen(helped: Any) -> None:
+    """Also when the answer ends while a token that nobody needs is on its way."""
+    tokens, state, new = words(90), helped.fresh(), []
+    first = helped.read(state, tokens, lambda done: None)
+    how = How(Guesser(Lookup(), Costs(), on=False), frozenset(), 50, lambda: len(new) >= 4)
+    for some in helped.write(state, first, how).run():
+        new += some
+    assert helped.helper.guess(state, mx.array(new[-1:]), 7).tolist() == guesses_after(helped, [*tokens, *new], 7)
 
 
 def test_it_ends_where_the_model_ends(tiny: Any) -> None:
