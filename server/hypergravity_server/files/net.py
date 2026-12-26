@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import stat
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Iterator
@@ -38,20 +39,124 @@ def _text_field(kind: str) -> str:
     return "text" if kind in ("tool_draft", "check_output") else "delta"
 
 
+_DEFAULT_SOURCE = "default"
+_GLOBAL_LOCK = threading.Lock()
+_GLOBAL_SOURCES: dict[str, Values] = {}
 _GLOBAL_VALUES: Values | None = None
+_GLOBAL_SEQ = 0
+
+
+class _CombinedValues(Values):
+    """Presents multiple named `Values` registries as one scrubber without overwriting any source."""
+
+    def __init__(self, sources: tuple[tuple[str, Values], ...], initial_version: int) -> None:
+        super().__init__()
+        self._lock = threading.Lock()
+        self._sources = sources
+        self._version = initial_version
+        self._source_marks: tuple[tuple[str, tuple[int, int]], ...] | None = None
+        with self._lock:
+            self._refresh_locked()
+
+    def _refresh_locked(self) -> None:
+        marks: list[tuple[str, tuple[int, int]]] = []
+        snapshots: list[dict[str, str]] = []
+        for name, src in self._sources:
+            mark, entries = _snapshot_values(src)
+            marks.append((name, mark))
+            snapshots.append(entries)
+        mark_tuple = tuple(marks)
+        if mark_tuple == self._source_marks:
+            return
+        merged: dict[str, str] = {}
+        for entries in snapshots:
+            for piece, label in entries.items():
+                merged.setdefault(piece, label)
+        self._names = merged
+        self._longest_first = sorted(merged, key=len, reverse=True)
+        if self._source_marks is not None:
+            self._version += 1
+        self._source_marks = mark_tuple
+
+    @property
+    def version(self) -> int:
+        with self._lock:
+            self._refresh_locked()
+            return self._version
+
+    def has_entries(self) -> bool:
+        with self._lock:
+            self._refresh_locked()
+            return bool(self._names)
+
+    def snapshot_with_version(self) -> tuple[int, dict[str, str]]:
+        with self._lock:
+            self._refresh_locked()
+            return self._version, dict(self._names)
+
+    def out_of(self, text: str, *, only_whole: bool = False) -> str:
+        with self._lock:
+            self._refresh_locked()
+            return super().out_of(text, only_whole=only_whole)
+
+    def begins_at(self, text: str) -> tuple[int, str]:
+        with self._lock:
+            self._refresh_locked()
+            return super().begins_at(text)
+
+
+def _rebuild_global_values() -> None:
+    global _GLOBAL_VALUES, _GLOBAL_SEQ
+    _GLOBAL_SEQ += 1
+    if not _GLOBAL_SOURCES:
+        _GLOBAL_VALUES = None
+    elif len(_GLOBAL_SOURCES) == 1:
+        _GLOBAL_VALUES = next(iter(_GLOBAL_SOURCES.values()))
+    else:
+        _GLOBAL_VALUES = _CombinedValues(tuple(_GLOBAL_SOURCES.items()), _GLOBAL_SEQ)
+
+
+def set_global_source(name: str, values: Values | None) -> None:
+    """Registers or clears one named helper-wide secret source shared by all session nets."""
+    if not isinstance(name, str) or not name:
+        raise ValueError("Global secret source name cannot be empty.")
+    with _GLOBAL_LOCK:
+        if values is None:
+            _GLOBAL_SOURCES.pop(name, None)
+        else:
+            _GLOBAL_SOURCES[name] = values
+        _rebuild_global_values()
 
 
 def set_global_values(values: Values | None) -> None:
-    """Sets the helper-wide scrubber shared by all session nets."""
-    global _GLOBAL_VALUES
-    _GLOBAL_VALUES = values
+    """Sets the default helper-wide scrubber shared by all session nets."""
+    set_global_source(_DEFAULT_SOURCE, values)
 
 
 def get_global_values() -> Values | None:
-    return _GLOBAL_VALUES
+    with _GLOBAL_LOCK:
+        return _GLOBAL_VALUES
+
+
+def combine_values(*sources: Values | None) -> Values | None:
+    """Merges one or more `Values` registries so longest matches win across all of them."""
+    present = [src for src in sources if src is not None]
+    if not present:
+        return None
+    if len(present) == 1:
+        return present[0]
+    merged = Values()
+    for src in present:
+        _, entries = _snapshot_values(src)
+        for piece, label in entries.items():
+            merged._names.setdefault(piece, label)
+    merged._longest_first = sorted(merged._names, key=len, reverse=True)
+    return merged
 
 
 def _has_entries(values: Values) -> bool:
+    if hasattr(values, "has_entries"):
+        return bool(values.has_entries())
     return bool(values._names)
 
 
@@ -305,7 +410,7 @@ class Nets:
         self._shared = shared
 
     def _shared_values(self) -> Values | None:
-        return self._shared if self._shared is not None else _GLOBAL_VALUES
+        return self._shared if self._shared is not None else get_global_values()
 
     def _prune_fallback(self, now: float) -> None:
         cutoff = now - _FALLBACK_TTL

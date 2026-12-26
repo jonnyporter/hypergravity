@@ -49,6 +49,7 @@ T = TypeVar("T")
 
 BUSY_TIMEOUT_MS = 5000
 MAX_WRITE_RETRIES = 5
+_SYNCHRONOUS_MODES = frozenset({"OFF", "NORMAL", "FULL", "EXTRA"})
 
 
 def utc_now() -> str:
@@ -389,6 +390,148 @@ CREATE TABLE IF NOT EXISTS imported_phone_messages (
     client_message_id TEXT NOT NULL,
     message_id TEXT NOT NULL,
     PRIMARY KEY (phone_id, client_session_id, client_message_id)
+);
+
+-- Durable rules and night-shift tables shared by `rules.md` (r7) and `night.md` (g7).
+CREATE TABLE IF NOT EXISTS rule_globals (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    paused_all INTEGER NOT NULL DEFAULT 0,
+    disk_paused INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rules_state (
+    id TEXT PRIMARY KEY,
+    project_path TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    enabled_hash TEXT,
+    hook_id TEXT,
+    last_cursor TEXT,
+    next_due_at TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    alerted_stop INTEGER NOT NULL DEFAULT 0,
+    paused_reason TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_rules_state_hook_id
+    ON rules_state(hook_id)
+    WHERE hook_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS rule_runs (
+    run_id TEXT PRIMARY KEY,
+    owner_kind TEXT NOT NULL DEFAULT 'rule',
+    owner_id TEXT NOT NULL,
+    rule_id TEXT,
+    trigger_kind TEXT NOT NULL,
+    slot_key TEXT,
+    session_id TEXT,
+    copy_path TEXT,
+    state TEXT NOT NULL,
+    has_result INTEGER NOT NULL DEFAULT 0,
+    summary TEXT,
+    tokens_used INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    UNIQUE(owner_kind, owner_id, slot_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_rule_runs_owner_state
+    ON rule_runs(owner_kind, state, started_at);
+
+CREATE INDEX IF NOT EXISTS idx_rule_runs_rule_started
+    ON rule_runs(rule_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS rule_step_runs (
+    step_run_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    owner_kind TEXT NOT NULL DEFAULT 'rule',
+    owner_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    idempotency_key TEXT UNIQUE NOT NULL,
+    kind TEXT NOT NULL,
+    effect TEXT NOT NULL,
+    state TEXT NOT NULL,
+    side_effect_done INTEGER NOT NULL DEFAULT 0,
+    checkpoint_ref TEXT,
+    payload_sha256 TEXT,
+    result_json TEXT,
+    error TEXT,
+    started_at TEXT,
+    ended_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_rule_step_runs_external_once
+    ON rule_step_runs(run_id, step_id)
+    WHERE effect = 'external_once';
+
+CREATE INDEX IF NOT EXISTS idx_rule_step_runs_run
+    ON rule_step_runs(run_id, started_at);
+
+CREATE TABLE IF NOT EXISTS rule_journal_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    owner_kind TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    step_run_id TEXT,
+    event_kind TEXT NOT NULL,
+    detail_json TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rule_journal_events_run_seq
+    ON rule_journal_events(run_id, seq);
+
+CREATE INDEX IF NOT EXISTS idx_rule_journal_events_owner_seq
+    ON rule_journal_events(owner_kind, owner_id, seq);
+
+CREATE TABLE IF NOT EXISTS rule_deliveries (
+    hook_id TEXT NOT NULL,
+    delivery_id TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    PRIMARY KEY(hook_id, delivery_id)
+);
+
+CREATE TABLE IF NOT EXISTS rule_pending_events (
+    id TEXT PRIMARY KEY,
+    rule_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    flush_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rule_pending_events_rule_flush
+    ON rule_pending_events(rule_id, flush_at);
+
+CREATE TABLE IF NOT EXISTS rule_suggestions (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    project_path TEXT NOT NULL,
+    fingerprint TEXT,
+    target TEXT NOT NULL,
+    sentence TEXT NOT NULL,
+    draft_content TEXT NOT NULL,
+    evidence_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    last_offered_at TEXT,
+    snooze_until TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rule_suggestions_project_status
+    ON rule_suggestions(project_path, status, created_at);
+
+CREATE TABLE IF NOT EXISTS rule_dismissals (
+    project_path TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    pattern_json TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    snooze_until TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_path, fingerprint)
 );
 """
 
@@ -929,9 +1072,18 @@ class Database:
             isolation_level=isolation_level,
         )
 
-    async def _configure_conn(self, conn: aiosqlite.Connection) -> None:
+    async def _configure_conn(
+        self,
+        conn: aiosqlite.Connection,
+        synchronous: str | None = None,
+    ) -> None:
         await conn.execute("PRAGMA foreign_keys = ON")
         await conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        if synchronous is not None:
+            level = synchronous.upper()
+            if level not in _SYNCHRONOUS_MODES:
+                raise ValueError(f"Unsupported SQLite synchronous mode: {synchronous!r}")
+            await conn.execute(f"PRAGMA synchronous = {level}")
 
     async def _run_write(self, fn: Callable[[], Awaitable[T]]) -> T:
         async with self._write_lock:

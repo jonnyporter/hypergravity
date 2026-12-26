@@ -3205,3 +3205,14 @@ PHONE_IMPORT_ONLY: Sentence = "Only a paired iPhone can copy sessions to your Ma
 # Tried to send a message to an imported iPhone session before switching agents.
 # words: draft
 PHONE_SESSION_READ_ONLY: Sentence = "Copied from your iPhone. Choose an agent to continue here."
+
+
+# ------------------------------------------------------------- rules
+
+# Creating or rotating a web message secret when Keychain cannot provide the encryption key.
+# words: draft
+RULE_KEY_UNAVAILABLE: Sentence = "Can’t save web message secret because the Mac Keychain key is unavailable."
+
+# Saving a rule file or instruction file whose contents moved since it was reviewed.
+# words: draft
+RULE_TARGET_CHANGED: Sentence = "This file changed elsewhere. Review it before saving."
