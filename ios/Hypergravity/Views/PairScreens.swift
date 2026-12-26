@@ -77,7 +77,12 @@ struct PairScreen: View {
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 14)
-                .padding(.bottom, 26)
+                .padding(.bottom, 16)
+            Text(Copy.FirstStart.pairMacRequirement)
+                .type(.small)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 22)
             if let error = appState.lastError {
                 NoticeLine(text: error, isProblem: true) { appState.lastError = nil }
                     .padding(.bottom, 12)
@@ -88,7 +93,7 @@ struct PairScreen: View {
                 Button("Paste pairing link") { navigator.open(.byHand) }
                     .buttonStyle(.pill(.outlined))
             }
-            Text("Open Hypergravity on your Mac and choose Pair\u{a0}a\u{a0}phone.")
+            Text("\(PermissionHint.iosCamera.text) \(PermissionHint.iosLocalNetwork.text)")
                 .type(.label)
                 .foregroundStyle(HG.dim)
                 .fixedSize(horizontal: false, vertical: true)

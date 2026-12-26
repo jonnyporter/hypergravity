@@ -159,11 +159,26 @@ struct ScanScreen: View {
                     .type(.lead)
                     .foregroundStyle(HG.ink)
                     .multilineTextAlignment(.center)
+                Text(Copy.FirstStart.pairMacRequirement)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(PermissionHint.iosLocalNetwork.text)
+                    .type(.label)
+                    .foregroundStyle(HG.dim)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if cameraPermissionDenied {
                 Text("Camera access is off for Hypergravity.")
                     .type(.lead)
                     .foregroundStyle(HG.ink)
                     .multilineTextAlignment(.center)
+                Text(PermissionHint.iosCamera.text)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Button("Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -178,6 +193,11 @@ struct ScanScreen: View {
                     Text("Connecting to your Mac").type(.lead).foregroundStyle(HG.ink)
                 }
                 .accessibilityElement(children: .combine)
+                Text(PermissionHint.iosLocalNetwork.text)
+                    .type(.label)
+                    .foregroundStyle(HG.dim)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if let problem {
                 Text(problem)
                     .type(.small)
@@ -190,10 +210,17 @@ struct ScanScreen: View {
                     .foregroundStyle(HG.ink)
                     .multilineTextAlignment(.center)
 
-                Text("In Hypergravity on your Mac, choose Pair\u{a0}a\u{a0}phone.")
+                Text(Copy.FirstStart.pairMacRequirement)
                     .type(.small)
                     .foregroundStyle(HG.muted)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(PermissionHint.iosLocalNetwork.text)
+                    .type(.label)
+                    .foregroundStyle(HG.dim)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity)

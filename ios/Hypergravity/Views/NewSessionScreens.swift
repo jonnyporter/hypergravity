@@ -9,6 +9,8 @@ struct NewSessionScreen: View {
     @EnvironmentObject private var navigator: Navigator
 
     @State private var folders: [String] = []
+    @State private var suggestedFolders: [SuggestedFolder] = []
+    @State private var hasLoadedFolders = false
     @State private var asksForAuto = false
     @State private var isStarting = false
     @State private var problem: String?
@@ -20,8 +22,11 @@ struct NewSessionScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     SectionLabel("Folder on your Mac").padding(.top, 12).padding(.bottom, folders.isEmpty ? 0 : 8)
                     ForEach(Array(folders.enumerated()), id: \.element) { index, folder in
+                        let note = suggestedFolders.first(where: { $0.path == folder })
+                            .map { FirstStartState.folderSubtitle(for: $0, compact: true) }
+                            ?? PathWords.short(folder)
                         ChoiceRow(
-                            title: PathWords.name(folder), note: PathWords.short(folder),
+                            title: PathWords.name(folder), note: note,
                             isOn: draft.folder == folder, hasRule: index > 0
                         ) { draft.folder = folder }
                     }
@@ -68,7 +73,7 @@ struct NewSessionScreen: View {
                     if let problem { ProblemText(problem) }
                     Button(isStarting ? "Starting" : "Start", action: start)
                         .buttonStyle(.pill())
-                        .disabled(draft.folder == nil || isStarting)
+                        .disabled(draft.folder == nil || worker == nil || isStarting)
                 }
             }
         }
@@ -86,38 +91,86 @@ struct NewSessionScreen: View {
         }
     }
 
-    private var worker: Worker { draft.worker ?? appState.suggestedWorker }
-    private var model: ModelInfo? { appState.models.first { $0.id == worker.modelID } }
-    private var modelName: String { worker.isLocal && appState.models.isEmpty ? "No models" : appState.name(worker) }
+    private var worker: Worker? { draft.worker ?? appState.suggestedWorker }
+    private var currentModels: [ModelInfo] { appState.modelsWork?.rows ?? appState.models }
+    private var model: ModelInfo? {
+        guard let worker, worker.isLocal else { return nil }
+        return currentModels.first { $0.id == worker.modelID }
+    }
+    private var modelName: String {
+        guard let worker else { return Copy.FirstStart.noAgent }
+        return worker.isLocal && currentModels.isEmpty ? "No models" : appState.name(worker)
+    }
 
     private var modelNote: String {
+        guard let worker else { return Copy.FirstStart.pairNotReadyNote }
         if !worker.isLocal { return "On your Mac with your account" }
         guard let model else {
-            if let line = appState.modelPlaces.first(where: { $0.state != .there })?.problemLine {
+            let places = appState.modelsWork?.listedPlaces ?? appState.modelPlaces
+            if let line = places.first(where: { $0.state != .there })?.problemLine {
                 return line
             }
             return "Download or add one on your Mac"
         }
-        if model.loaded {
-            return MemoryShare(status: appState.serverStatus, models: appState.models)?.isModelMostlyOnDisk == true
+        if model.state == .loaded || model.loaded {
+            return MemoryShare(status: appState.serverStatus, models: currentModels)?.isModelMostlyOnDisk == true
                 ? "Loaded, first reply takes longer" : "Loaded, ready now"
         }
         if !model.fitsInMemory { return "Too large for your Mac" }
         return "Loads on your first message"
     }
 
-    /// The last few folders. On a Mac without sessions, the ones it offers itself.
+    /// Suggested folders from the Mac, falling back to recent session folders and quick paths on 404.
     private func findFolders() async {
-        guard folders.isEmpty else { return }
-        folders = NewSessionDraft.recentFolders(appState.sessions)
-        if folders.isEmpty, let answer = try? await appState.apiClient?.fetchWorkspaces(path: nil) {
-            folders = answer.quickPaths.prefix(3).map(\.path)
+        guard !hasLoadedFolders else { return }
+        hasLoadedFolders = true
+        let recent = NewSessionDraft.recentFolders(appState.sessions)
+        if folders.isEmpty && !recent.isEmpty {
+            folders = recent
+            if draft.folder == nil { draft.folder = folders.first }
         }
-        if draft.folder == nil { draft.folder = folders.first }
+        guard let client = appState.apiClient else { return }
+        for attempt in 0..<6 {
+            guard !Task.isCancelled else {
+                if suggestedFolders.isEmpty { hasLoadedFolders = false }
+                return
+            }
+            if let result = try? await client.loadSuggestedFolders(fallbackPaths: recent, useQuickPaths: true) {
+                guard !Task.isCancelled else {
+                    if suggestedFolders.isEmpty { hasLoadedFolders = false }
+                    return
+                }
+                if !result.folders.isEmpty {
+                    suggestedFolders = result.folders
+                    let top = FirstStartState.topFolders(result.folders).map(\.path)
+                    if let chosen = draft.folder, !top.contains(chosen) {
+                        folders = Array(([chosen] + top).prefix(4))
+                    } else {
+                        folders = top
+                    }
+                    if draft.folder == nil { draft.folder = folders.first }
+                } else if folders.isEmpty && !recent.isEmpty {
+                    folders = recent
+                    if draft.folder == nil { draft.folder = folders.first }
+                }
+                guard result.looking, attempt < 5 else { return }
+                try? await Task.sleep(for: .milliseconds(500))
+            } else {
+                guard !Task.isCancelled else {
+                    if suggestedFolders.isEmpty { hasLoadedFolders = false }
+                    return
+                }
+                if folders.isEmpty && !recent.isEmpty {
+                    folders = recent
+                    if draft.folder == nil { draft.folder = folders.first }
+                }
+                return
+            }
+        }
     }
 
     private func start() {
-        guard let folder = draft.folder, !isStarting else { return }
+        guard let folder = draft.folder, let worker, !isStarting else { return }
         isStarting = true
         problem = nil
         Task {
@@ -147,13 +200,27 @@ struct ModelForNewScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
     @State private var asked: ModelInfo?
+    @State private var tooLarge: ModelInfo?
+
+    /// First-start setup only accepts ready fitting models, never a "Use anyway" override.
+    private var forbidsTooLarge: Bool { appState.sessions.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
             ScreenHead(title: "Agent and model")
             ScreenPage {
                 WorkerPicker(worker: draft.worker ?? appState.suggestedWorker, effort: $draft.effort, context: $draft.context) { model in
-                    if model.fitsInMemory { choose(Worker(modelID: model.id)) } else { asked = model }
+                    if forbidsTooLarge {
+                        if FirstStartState.isEligibleLocalModel(model) {
+                            choose(Worker(modelID: model.id))
+                        } else if !model.fitsInMemory {
+                            tooLarge = model
+                        }
+                    } else if model.fitsInMemory {
+                        choose(Worker(modelID: model.id))
+                    } else {
+                        asked = model
+                    }
                 } onChooseAgent: { choose($0) }
                 .padding(.horizontal, Space.side)
             }
@@ -167,6 +234,14 @@ struct ModelForNewScreen: View {
         .task { await appState.watchAgents() }
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: draft.context, isForNew: true) { _ in choose(Worker(modelID: model.id)) }
+        }
+        .sheet(item: $tooLarge) { model in
+            BottomSheet(title: model.displayName) {
+                SheetText(Copy.Models.fitTooLarge)
+                Button("Done") { tooLarge = nil }
+                    .buttonStyle(.pill(.outlined))
+                    .padding(.top, 26)
+            }
         }
     }
 

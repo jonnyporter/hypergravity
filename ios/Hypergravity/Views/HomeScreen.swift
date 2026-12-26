@@ -1,4 +1,6 @@
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The first screen of a paired phone: the Mac, what waits for you, what runs, what is done.
 struct HomeScreen: View {
@@ -7,14 +9,17 @@ struct HomeScreen: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private var isOnTop: Bool { navigator.path.isEmpty }
+    private var hasLoadedHome: Bool { appState.serverStatus != nil && appState.hasLoadedSessions }
 
     var body: some View {
         VStack(spacing: 0) {
             head
             if let issue = appState.connectionIssue, !appState.isConnected {
                 OfflineHome(issue: issue)
+            } else if !hasLoadedHome {
+                LoadingHome(isCovered: !isOnTop)
             } else if appState.sessions.isEmpty {
-                EmptyHome(isLoading: appState.serverStatus == nil)
+                EmptyHome(isActive: scenePhase == .active && isOnTop, isOnTop: isOnTop)
             } else {
                 BusyHome(isCovered: !isOnTop)
             }
@@ -22,11 +27,19 @@ struct HomeScreen: View {
         .screen()
         .task(id: scenePhase == .active && isOnTop) {
             guard scenePhase == .active, isOnTop else { return }
-            if appState.serverStatus == nil { await appState.refreshAll() } else { await appState.refreshLiveSilently() }
+            if !hasLoadedHome {
+                if !appState.isRefreshing { await appState.refreshAll() }
+            } else {
+                await appState.refreshLiveSilently()
+            }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(3500))
                 guard !Task.isCancelled else { return }
-                await appState.refreshLiveSilently()
+                if !hasLoadedHome && !appState.isRefreshing {
+                    await appState.refreshAll()
+                } else {
+                    await appState.refreshLiveSilently()
+                }
             }
         }
     }
@@ -41,7 +54,7 @@ struct HomeScreen: View {
                     .minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if appState.isConnected || appState.connectionIssue == nil {
+                if hasLoadedHome, appState.isConnected || appState.connectionIssue == nil {
                     if appState.sessions.isEmpty {
                         Button(MacWords.kind(appState.connectionConfig?.macName ?? "")) { navigator.open(.mac) }
                             .buttonStyle(.quiet())
@@ -419,57 +432,1370 @@ struct MacSentence {
     }
 }
 
-// MARK: - Without sessions
+// MARK: - Loading
 
-private struct EmptyHome: View {
-    let isLoading: Bool
-
-    @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var navigator: Navigator
+/// Shown until the first status response lands so returning users never see the empty-Mac setup.
+private struct LoadingHome: View {
+    let isCovered: Bool
 
     var body: some View {
-        ScreenPage {
-            MemoryHole(
-                share: MemoryShare(status: appState.serverStatus, models: appState.models),
-                size: 290,
-                lineWidth: 4,
-                gap: 3,
-                touch: .turnAndRipple,
-                isCovered: !navigator.path.isEmpty
-            )
-            .padding(.top, 38)
-            VStack(spacing: 10) {
-                Text(title)
+        VStack(spacing: 18) {
+            QuietHole(size: 180)
+            VStack(spacing: 6) {
+                Text("Connecting to your Mac")
                     .type(.title)
                     .foregroundStyle(HG.ink)
                     .accessibilityAddTraits(.isHeader)
-                Text(note)
+                Text("This takes a moment.")
                     .type(.body)
                     .foregroundStyle(HG.muted)
             }
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 28)
-            .padding(.top, 34)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityHidden(isCovered)
+    }
+}
+
+// MARK: - Without sessions
+
+private struct EmptyHome: View {
+    let isActive: Bool
+    let isOnTop: Bool
+
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var tipJar: TipJarManager
+    @EnvironmentObject private var navigator: Navigator
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @StateObject private var draft = NewSessionDraft()
+    @State private var selectedDownloadID: String?
+    @State private var queuedStart: QueuedStart?
+    @State private var hasRefreshedDownloads = false
+
+    @State private var suggestedFolders: [SuggestedFolder] = []
+    @State private var isLoadingFolders = false
+    @State private var starters: [FolderStarter] = []
+    @State private var startersPath: String?
+    @State private var isLoadingStarters = false
+    @State private var startersTask: Task<Void, Never>?
+    @State private var startersGeneration: UInt64 = 0
+
+    @State private var text = ""
+    @State private var pictures: [String] = []
+    @State private var isAddingPictures = false
+    @State private var picksPictures = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var addingTask: Task<Void, Never>?
+    @State private var keys = KeyWatch()
+
+    @State private var hasChosenMode = false
+    @State private var hasConfirmedAuto = false
+    @State private var showsReach = false
+    @State private var pendingAutoAction: PendingAutoAction?
+    @State private var isStarting = false
+    @State private var problem: String?
+    @FocusState private var isTyping: Bool
+
+    private enum PendingAutoAction {
+        case start
+        case arm
+    }
+
+    private var work: ModelsWork? { appState.modelsWork }
+
+    private var localRows: [ModelInfo] {
+        work?.rows ?? appState.models
+    }
+
+    private var eligibleModels: [ModelInfo] {
+        localRows.filter(FirstStartState.isEligibleLocalModel)
+    }
+
+    private var activeModelRows: [ModelInfo] {
+        localRows.filter { $0.state == .loading || $0.state == .downloading }
+    }
+
+    private var activeReadyWorker: Worker? {
+        if let chosen = draft.worker, isUsable(chosen) {
+            return chosen
+        }
+        return appState.suggestedWorker
+    }
+
+    private var selectedDownload: ModelDownload? {
+        guard let id = selectedDownloadID, let work else { return nil }
+        guard let dl = work.download(id: id), dl.helperOf == nil, !dl.state.isFinished, dl.state != .failed else {
+            return nil
+        }
+        return dl
+    }
+
+    private var selectedWorkerForDisarm: Worker? {
+        if let id = selectedDownloadID {
+            return Worker(modelID: "download:\(id)")
+        }
+        return activeReadyWorker
+    }
+
+    private var isQueueMode: Bool {
+        selectedDownload != nil || queuedStart?.shouldKeepWatchingModels == true
+    }
+
+    private var currentQueuedDraft: QueuedStart.Draft {
+        QueuedStart.Draft(
+            folder: draft.folder ?? "",
+            mode: draft.mode,
+            text: text,
+            pictures: pictures,
+            ownCopy: draft.ownCopy,
+            sandbox: draft.sandbox,
+            effort: draft.effort,
+            contextLength: draft.context,
+            approvesAll: draft.approvesEverything
+        )
+    }
+
+    private var isWatchingModels: Bool {
+        scenePhase == .active && (isOnTop || queuedStart?.shouldKeepWatchingModels == true)
+    }
+
+    private var visibleFolders: [SuggestedFolder] {
+        let top = FirstStartState.topFolders(suggestedFolders)
+        guard let chosenPath = draft.folder, !top.contains(where: { $0.path == chosenPath }) else {
+            return top
+        }
+        let chosen = suggestedFolders.first(where: { $0.path == chosenPath })
+            ?? SuggestedFolder(path: chosenPath, source: .recent)
+        return Array(([chosen] + top).prefix(FirstStartState.visibleFolderCount))
+    }
+
+    private var canTapPrimary: Bool {
+        guard !isStarting, !isAddingPictures, draft.folder != nil, currentQueuedDraft.hasContent else {
+            return false
+        }
+        if isQueueMode {
+            if let queued = queuedStart,
+               queued.shouldKeepWatchingModels,
+               !queued.shouldDisarm(draft: currentQueuedDraft, selectedWorker: selectedWorkerForDisarm) {
+                return false
+            }
+            return selectedDownload != nil
+        }
+        return activeReadyWorker != nil && appState.isConnected
+    }
+
+    private var whoButtonTitle: String {
+        if let queued = queuedStart, queued.shouldKeepWatchingModels {
+            return queued.modelName
+        }
+        if let dl = selectedDownload {
+            return dl.displayName
+        }
+        if let worker = activeReadyWorker {
+            return worker.shortName(models: localRows, agents: appState.agents)
+        }
+        return Copy.FirstStart.noAgent
+    }
+
+    private var whoAccessibilityValue: String {
+        if let queued = queuedStart, queued.shouldKeepWatchingModels {
+            return queued.modelName
+        }
+        if let dl = selectedDownload {
+            return dl.displayName
+        }
+        if let worker = activeReadyWorker {
+            return worker.name(models: localRows, agents: appState.agents)
+        }
+        return Copy.FirstStart.noAgent
+    }
+
+    var body: some View {
+        ScreenPage {
+            VStack(alignment: .leading, spacing: 0) {
+                whoSection
+                    .padding(.top, 12)
+                whereSection
+                    .padding(.top, 24)
+                if !starters.isEmpty {
+                    startersSection
+                        .padding(.top, 24)
+                }
+            }
+            .padding(.horizontal, Space.side)
         } bottom: {
-            Button("Start session") { navigator.open(.newSession(NewSessionDraft())) }
-                .buttonStyle(.pill())
-                .disabled(isLoading)
+            composerBox
+        }
+        .looksForKeys(in: text, keys)
+        .background {
+            if let work {
+                ModelsWorkWatcher(work: work, isActive: isWatchingModels)
+            }
+        }
+        .task(id: isActive) {
+            guard isActive else { return }
+            await appState.watchAgents()
+        }
+        .task(id: isActive) {
+            guard isActive else { return }
+            await loadFoldersIfNeeded()
+        }
+        .task(id: isActive) {
+            guard isActive else { return }
+            await loadModelsForFirstStart()
+        }
+        .onChange(of: work?.rows) { _, _ in
+            appState.syncModelsFromWork()
+            syncDownloadsAndQueuedStart()
+        }
+        .onChange(of: work?.downloads) { _, _ in
+            syncDownloadsAndQueuedStart()
+        }
+        .onChange(of: work?.cancelledDownloadIDs) { _, _ in
+            syncDownloadsAndQueuedStart()
+        }
+        .onChange(of: isOnTop) { _, nowOnTop in
+            if nowOnTop {
+                syncDownloadsAndQueuedStart()
+            }
+        }
+        .onChange(of: currentQueuedDraft) { _, _ in
+            disarmIfChanged()
+        }
+        .onChange(of: draft.folder) { oldPath, newPath in
+            guard oldPath != newPath else { return }
+            hasConfirmedAuto = false
+            disarmIfChanged()
+            if let path = newPath {
+                if !suggestedFolders.contains(where: { $0.path == path }) {
+                    suggestedFolders.insert(SuggestedFolder(path: path, source: .recent), at: 0)
+                }
+                loadStarters(for: path)
+            }
+        }
+        .onChange(of: draft.sandbox) { oldPolicy, newPolicy in
+            guard oldPolicy != newPolicy else { return }
+            hasConfirmedAuto = false
+        }
+        .onChange(of: draft.worker) { _, newWorker in
+            if newWorker != nil {
+                selectedDownloadID = nil
+            }
+            disarmIfChanged()
+        }
+        .onDisappear {
+            startersTask?.cancel()
+            addingTask?.cancel()
+        }
+        .photosPicker(
+            isPresented: $picksPictures,
+            selection: $picked,
+            maxSelectionCount: max(1, ChatModel.mostPictures - pictures.count),
+            matching: .images
+        )
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            addingTask?.cancel()
+            addingTask = Task { await addPictures(items) }
+        }
+        .sheet(isPresented: $showsReach) {
+            EmptyReachSheet(
+                draft: draft,
+                onChooseMode: { mode in
+                    draft.mode = mode
+                    hasChosenMode = true
+                    if mode != .auto { hasConfirmedAuto = false }
+                },
+                onConfirmAuto: {
+                    hasConfirmedAuto = true
+                    hasChosenMode = true
+                    draft.mode = .auto
+                }
+            )
+            .environmentObject(navigator)
+        }
+        .sheet(isPresented: Binding(
+            get: { pendingAutoAction != nil },
+            set: { if !$0 { pendingAutoAction = nil } }
+        )) {
+            AutoSheet(sandbox: draft.sandbox, folder: draft.folder) {
+                let action = pendingAutoAction
+                pendingAutoAction = nil
+                hasConfirmedAuto = true
+                hasChosenMode = true
+                draft.mode = .auto
+                if action == .arm {
+                    armSelectedDownload(autoConfirmed: true)
+                } else if action == .start {
+                    startReadyWorker(autoConfirmed: true)
+                }
+            } onCancel: {
+                pendingAutoAction = nil
+            }
         }
     }
 
-    private var title: String {
-        guard let status = appState.serverStatus else { return "Connecting to your Mac" }
-        return (!appState.usesLMStudio || status.lmStudioOnline) ? "Your Mac is ready" : "LM Studio isn’t open"
+    // MARK: - Who
+
+    private var whoSection: some View {
+        let listNotice = ModelListNotice.make(
+            modelsCount: localRows.count,
+            places: work?.listedPlaces ?? appState.modelPlaces,
+            usesLMStudio: work?.usesLMStudio ?? appState.usesLMStudio,
+            lmStudioOnline: appState.serverStatus?.lmStudioOnline ?? true,
+            isLooking: work?.isLooking ?? appState.isLookingForModels,
+            hasLoaded: work?.hasLoaded ?? appState.hasLoadedModels,
+            device: .phone
+        )
+
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(Copy.FirstStart.whoHeading)
+                .padding(.bottom, 8)
+
+            if let workProblem = work?.problem {
+                NoticeLine(text: workProblem, isProblem: true) {
+                    work?.dismissProblem()
+                }
+                .padding(.bottom, 8)
+            }
+
+            ForEach(Array(appState.agents.enumerated()), id: \.element.id) { index, agent in
+                agentRow(agent, hasRule: index > 0)
+            }
+
+            if listNotice.hasPlaceIssues {
+                ModelPlacesNoticeView(notice: listNotice)
+                    .padding(.vertical, 10)
+                    .overlay(alignment: .top) { if !appState.agents.isEmpty { Rule() } }
+            }
+
+            localModelSection(hasPreviousRows: !appState.agents.isEmpty || listNotice.hasPlaceIssues)
+        }
     }
 
-    private var note: String {
-        guard let status = appState.serverStatus else { return "This takes a moment." }
-        guard !appState.usesLMStudio || status.lmStudioOnline else { return "Open LM Studio on your Mac to use its models." }
-        guard let name = appState.loadedModelDisplayName else {
-            return "Choose a project and describe the task. A model loads when you start."
+    @ViewBuilder
+    private func agentRow(_ agent: AgentInfo, hasRule: Bool) -> some View {
+        if agent.state == .ready {
+            let usageLines = agent.usage.map { $0.words() }
+            let note = ([agent.standing].compactMap { $0 } + usageLines)
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            ChoiceRow(
+                title: agent.name,
+                note: note.isEmpty ? nil : note,
+                isOn: selectedDownloadID == nil && (activeReadyWorker.map { !$0.isLocal && $0.agentID == agent.id } ?? false),
+                hasRule: hasRule
+            ) {
+                selectWorker(agent.worker)
+            }
+        } else {
+            HStack(alignment: .top, spacing: 14) {
+                ChoiceMark(isOn: false)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(agent.name)
+                        .type(.row)
+                        .foregroundStyle(HG.ink)
+                    AgentSetup(
+                        agent: agent,
+                        isFilled: false,
+                        signIn: { await appState.signIn(to: agent.id) },
+                        stop: { await appState.stopSigningIn(to: agent.id) },
+                        lookAgain: { await appState.lookForAgents(again: true) }
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 10)
+            .frame(minHeight: 58, alignment: .leading)
+            .overlay(alignment: .top) { if hasRule { Rule() } }
         }
-        return "\(name) is loaded. Choose a project and describe the task."
+    }
+
+    @ViewBuilder
+    private func localModelSection(hasPreviousRows: Bool) -> some View {
+        let ready = eligibleModels
+        let active = activeModelRows
+
+        ForEach(Array(ready.enumerated()), id: \.element.id) { index, model in
+            ChoiceRow(
+                title: model.displayName,
+                note: localModelNote(model),
+                isOn: selectedDownloadID == nil && (activeReadyWorker.map { $0.isLocal && $0.modelID == model.id } ?? false),
+                trailing: model.sizeText.isEmpty ? nil : model.sizeText,
+                hasRule: hasPreviousRows || index > 0
+            ) {
+                selectWorker(Worker(modelID: model.id))
+            }
+        }
+
+        ForEach(Array(active.enumerated()), id: \.element.id) { index, model in
+            activeModelRow(model, hasRule: hasPreviousRows || !ready.isEmpty || index > 0)
+        }
+
+        if ready.isEmpty && active.isEmpty {
+            suggestedModelRow(hasRule: hasPreviousRows)
+        }
+    }
+
+    private func localModelNote(_ model: ModelInfo) -> String {
+        if model.state == .loaded,
+           MemoryShare(status: appState.serverStatus, models: localRows)?.isModelMostlyOnDisk == true {
+            return "Loaded, mostly moved to disk"
+        }
+        return ModelRowWords.subtitle(for: model, download: nil)
+    }
+
+    private func activeModelRow(_ model: ModelInfo, hasRule: Bool) -> some View {
+        let dlID = downloadID(for: model)
+        let download = work?.download(for: model)
+        let isSelectable = model.state == .downloading
+            && dlID != nil
+            && download?.helperOf == nil
+            && download?.state.isFinished == false
+            && download?.state != .failed
+        let isSelected = isSelectable && selectedDownloadID == dlID
+        let offers = work.map { phoneOffers($0.offers(for: model)) } ?? []
+        let subtitle = ModelRowWords.subtitle(for: model, download: download)
+        let progress = ModelRowWords.progress(for: model, download: download)
+        let problem = work?.problem(for: model)
+        let rowHeader = activeModelHeader(
+            model: model,
+            subtitle: subtitle,
+            isSelected: isSelected,
+            includesSize: !typeSize.isAccessibilitySize
+        )
+
+        return VStack(alignment: .leading, spacing: 0) {
+            if isSelectable, let dlID {
+                Button { selectDownload(id: dlID) } label: {
+                    rowHeader
+                }
+                .buttonStyle(.row)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(model.sizeText)
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            } else {
+                rowHeader
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(model.sizeText)
+            }
+
+            if !offers.isEmpty || (typeSize.isAccessibilitySize && !model.sizeText.isEmpty) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 18) {
+                        activeModelFooterItems(model: model, offers: offers)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        activeModelFooterItems(model: model, offers: offers)
+                    }
+                }
+                .padding(.leading, typeSize.isAccessibilitySize ? 0 : 32)
+                .padding(.bottom, 6)
+            }
+
+            if let problem, !problem.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(problem)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.bad)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(Copy.Agents.dismiss) {
+                        work?.dismissProblem(for: model.id)
+                    }
+                    .plainButton(HG.muted)
+                }
+                .padding(.leading, typeSize.isAccessibilitySize ? 0 : 32)
+                .padding(.bottom, 10)
+            }
+        }
+        .overlay(alignment: .top) { if hasRule { Rule() } }
+        .overlay(alignment: .bottom) {
+            if let progress { ModelProgressLine(progress: progress) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func activeModelHeader(
+        model: ModelInfo,
+        subtitle: String,
+        isSelected: Bool,
+        includesSize: Bool
+    ) -> some View {
+        HStack(spacing: 14) {
+            ChoiceMark(isOn: isSelected)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(model.displayName)
+                    .type(isSelected ? Sized.strong : Sized.row)
+                    .foregroundStyle(HG.ink)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.muted)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
+            .frame(minHeight: 48)
+
+            if includesSize && !model.sizeText.isEmpty {
+                Text(model.sizeText)
+                    .type(Sized.mono)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func activeModelFooterItems(model: ModelInfo, offers: [ModelsWork.Offer]) -> some View {
+        if typeSize.isAccessibilitySize && !model.sizeText.isEmpty {
+            Text(model.sizeText)
+                .type(Sized.mono)
+                .foregroundStyle(HG.dim)
+                .accessibilityHidden(true)
+        }
+        ForEach(offers, id: \.self) { offer in
+            let title = ModelRowWords.offerTitle(offer)
+            Button(title) { runModelOffer(offer) }
+                .plainButton(HG.accentText)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .disabled(!(work?.canRun(offer) ?? false))
+                .fixedSize()
+                .accessibilityLabel("\(title) \(model.displayName)")
+        }
+    }
+
+    @ViewBuilder
+    private func suggestedModelRow(hasRule: Bool) -> some View {
+        let hasLoadedCatalog = work?.hasLoaded ?? appState.hasLoadedModels
+        let isLooking = work?.isLooking ?? appState.isLookingForModels
+        if !hasLoadedCatalog || isLooking {
+            HStack(spacing: 12) {
+                StatusMark(kind: .working, size: 14)
+                Text(Copy.Models.looking)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+            }
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .overlay(alignment: .top) { if hasRule { Rule() } }
+        } else if let work, !work.supportsLocalModels {
+            let line = work.usesLMStudio
+                ? (appState.serverStatus?.lmStudioOnline == false
+                    ? Copy.Models.lmStudioClosed(on: .phone)
+                    : Copy.Models.noModels(on: .phone))
+                : Copy.FirstStart.localModelsUnavailable(on: .phone)
+            unavailableRow(line: line, showsMoreModels: false, hasRule: hasRule)
+        } else if let work, work.isLoadingSuggested && work.suggested.isEmpty && work.suggestedLine == nil {
+            HStack(spacing: 12) {
+                StatusMark(kind: .working, size: 14)
+                Text(Copy.Models.looking)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+            }
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .overlay(alignment: .top) { if hasRule { Rule() } }
+        } else if let work {
+            let resolved = SuggestedModelRow.make(
+                offers: work.suggested,
+                line: work.suggestedLine,
+                device: .phone
+            )
+            switch resolved {
+            case let .offer(_, displayName, subtitle, _, action):
+                suggestedOfferView(
+                    work: work,
+                    displayName: displayName,
+                    subtitle: subtitle,
+                    action: action,
+                    hasRule: hasRule
+                )
+            case let .unavailable(line):
+                unavailableRow(line: line, showsMoreModels: true, hasRule: hasRule)
+            }
+        }
+    }
+
+    private func suggestedOfferView(
+        work: ModelsWork,
+        displayName: String,
+        subtitle: String,
+        action: OfferAction?,
+        hasRule: Bool
+    ) -> some View {
+        let offerProblem: (text: String, repo: String, variant: String?)? = {
+            if case let .get(repo, variant) = action,
+               let text = work.problem(forOffer: repo, variant: variant) {
+                return (text, repo, variant)
+            }
+            return nil
+        }()
+        let isStartingOffer: Bool = {
+            if case let .get(repo, variant) = action {
+                return work.startingOffers.contains(ModelsWork.offerKey(repo: repo, variant: variant))
+            }
+            return false
+        }()
+
+        return HStack(alignment: .top, spacing: 14) {
+            ChoiceMark(isOn: false)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 8) {
+                RowText(title: displayName, note: subtitle)
+                    .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        suggestedActions(action: action, displayName: displayName, isDisabled: isStartingOffer)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        suggestedActions(action: action, displayName: displayName, isDisabled: isStartingOffer)
+                    }
+                }
+                if let offerProblem {
+                    NoticeLine(text: offerProblem.text, isProblem: true) {
+                        work.dismissOfferProblem(for: offerProblem.repo, variant: offerProblem.variant)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 10)
+        .frame(minHeight: 58, alignment: .leading)
+        .overlay(alignment: .top) { if hasRule { Rule() } }
+    }
+
+    @ViewBuilder
+    private func suggestedActions(action: OfferAction?, displayName: String, isDisabled: Bool) -> some View {
+        if let action {
+            Button(action.title) {
+                handleOfferAction(action)
+            }
+            .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
+            .fixedSize()
+            .disabled(isDisabled)
+            .accessibilityLabel("\(action.title) \(displayName)")
+        }
+        Button(Copy.FirstStart.moreModels) {
+            navigator.open(.getModel)
+        }
+        .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+        .fixedSize()
+    }
+
+    private func unavailableRow(line: String, showsMoreModels: Bool, hasRule: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(line)
+                .type(.small)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if showsMoreModels {
+                Button(Copy.FirstStart.moreModels) {
+                    navigator.open(.getModel)
+                }
+                .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+                .fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { if hasRule { Rule() } }
+    }
+
+    // MARK: - Where
+
+    private var whereSection: some View {
+        let folders = visibleFolders
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(Copy.FirstStart.whereHeading)
+                .padding(.bottom, 8)
+
+            if isLoadingFolders && folders.isEmpty {
+                HStack(spacing: 12) {
+                    StatusMark(kind: .working, size: 14)
+                    Text(Copy.FirstStart.lookingForFolders)
+                        .type(.small)
+                        .foregroundStyle(HG.muted)
+                }
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            } else {
+                ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
+                    ChoiceRow(
+                        title: folder.name,
+                        note: FirstStartState.folderSubtitle(for: folder, compact: true),
+                        isOn: draft.folder == folder.path,
+                        hasRule: index > 0
+                    ) {
+                        selectFolder(folder)
+                    }
+                }
+            }
+
+            Button { navigator.open(.folder(draft)) } label: {
+                LinkRowLabel(
+                    title: folders.isEmpty ? Copy.FirstStart.chooseFolder : "Choose another folder",
+                    minHeight: 50,
+                    titleColor: HG.muted,
+                    hasRule: !folders.isEmpty
+                )
+            }
+            .buttonStyle(.row)
+        }
+    }
+
+    // MARK: - Starters
+
+    private var startersSection: some View {
+        let isStale = isLoadingStarters || startersPath != draft.folder
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(Copy.FirstStart.startersHeading)
+                .padding(.bottom, 4)
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(starters.enumerated()), id: \.element.id) { index, starter in
+                    Button { applyStarter(starter) } label: {
+                        Text("“\(starter.label)”")
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                            .overlay(alignment: .top) { if index > 0 { Rule() } }
+                    }
+                    .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+                }
+            }
+            .disabled(isStale)
+            .opacity(isStale ? 0.5 : 1)
+        }
+    }
+
+    // MARK: - Composer box
+
+    private var composerBox: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let problem {
+                NoticeLine(text: problem, isProblem: true) {
+                    self.problem = nil
+                }
+                .padding(.bottom, 8)
+            }
+            if let queued = queuedStart, queued.shouldKeepWatchingModels {
+                queuedStartLine(queued)
+                    .padding(.bottom, 8)
+            }
+            if let folder = draft.folder, let client = appState.apiClient {
+                KeyNotice(
+                    text: $text,
+                    keys: keys,
+                    env: PhoneFiles.of(client).env(.project(folder))
+                ) {
+                    primaryTapped(autoConfirmed: hasConfirmedAuto)
+                }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                if !pictures.isEmpty || isAddingPictures {
+                    picturesStrip
+                }
+                HStack(alignment: .top, spacing: 8) {
+                    TextField(
+                        "",
+                        text: $text,
+                        prompt: Text(Copy.FirstStart.prompt).foregroundStyle(HG.dim),
+                        axis: .vertical
+                    )
+                    .type(.body)
+                    .foregroundStyle(HG.ink)
+                    .tint(HG.accent)
+                    .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 6))
+                    .focused($isTyping)
+                    .textFieldStyle(.plain)
+                    .accessibilityLabel("Message")
+
+                    addPictureButton
+                        .padding(.vertical, -11)
+                        .padding(.trailing, -11)
+                }
+                boxFooter
+                    .padding(.top, 8)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+            .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+        }
+    }
+
+    private func queuedStartLine(_ queued: QueuedStart) -> some View {
+        let canResume = queued.isPaused && work?.download(id: queued.downloadID)?.state.canResume == true
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(queued.statusLine)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                queuedStartActions(queued, canResume: canResume)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(queued.statusLine)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 14) {
+                    queuedStartActions(queued, canResume: canResume)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func queuedStartActions(_ queued: QueuedStart, canResume: Bool) -> some View {
+        if canResume {
+            Button(Copy.Models.resume) {
+                let rowID = localRows.first(where: { downloadID(for: $0) == queued.downloadID })?.id
+                    ?? "download:\(queued.downloadID)"
+                runModelOffer(.resumeDownload(id: queued.downloadID, rowID: rowID))
+            }
+            .buttonStyle(.quiet(HG.accentText, .small))
+            .fixedSize()
+        }
+        Button(Copy.Agents.cancel) {
+            queuedStart = nil
+        }
+        .buttonStyle(.quiet(HG.muted, .small))
+        .fixedSize()
+    }
+
+    private var picturesStrip: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                ForEach(pictures, id: \.self) { picture in
+                    AttachedPicture(dataURL: picture, width: 72, height: 56)
+                        .overlay(alignment: .topTrailing) {
+                            Button { pictures.removeAll { $0 == picture } } label: {
+                                CrossMark()
+                                    .stroke(HG.ink, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                                    .frame(width: 8, height: 8)
+                                    .frame(width: 22, height: 22)
+                                    .background { Circle().fill(HG.background) }
+                                    .frame(width: 44, height: 44, alignment: .topTrailing)
+                                    .padding(4)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Remove image")
+                        }
+                }
+                if isAddingPictures {
+                    StatusMark(kind: .working, size: 18)
+                        .frame(width: 72, height: 56)
+                        .accessibilityLabel(Copy.Box.addingPicture)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .padding(.bottom, 12)
+    }
+
+    private var addPictureButton: some View {
+        let supportsImages = selectedDownload != nil || (activeReadyWorker?.seesPictures(models: localRows) ?? true)
+        return Button { picksPictures = true } label: {
+            EmptyPictureMark()
+                .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                .frame(width: 20, height: 16)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.row)
+        .disabled(!supportsImages || pictures.count >= ChatModel.mostPictures || isAddingPictures)
+        .accessibilityLabel(Copy.Box.addPicture)
+    }
+
+    private var boxFooter: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                modeButton
+                whoButton
+                    .padding(.leading, 6)
+                    .frame(idealWidth: 84, maxWidth: .infinity, alignment: .leading)
+                primaryButton
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 16) {
+                    modeButton
+                    whoButton
+                }
+                primaryButton
+            }
+        }
+    }
+
+    private var modeButton: some View {
+        Button {
+            isTyping = false
+            showsReach = true
+        } label: {
+            HStack(spacing: 6) {
+                Text(draft.mode.label)
+                Chevron(direction: .down, width: 7, lineWidth: 1.5)
+            }
+            .fixedSize()
+        }
+        .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+        .accessibilityLabel("Agent mode, \(draft.mode.label)")
+    }
+
+    private var whoButton: some View {
+        Button {
+            isTyping = false
+            if selectedDownloadID == nil {
+                draft.worker = activeReadyWorker
+            }
+            navigator.open(.modelForNew(draft))
+        } label: {
+            HStack(spacing: 6) {
+                Text(whoButtonTitle).lineLimit(1)
+                Chevron(direction: .down, width: 7, lineWidth: 1.5)
+            }
+        }
+        .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+        .accessibilityLabel("\(Copy.Box.worker), \(whoAccessibilityValue)")
+    }
+
+    private var primaryButton: some View {
+        let title = isStarting ? "Starting" : (isQueueMode ? Copy.FirstStart.startWhenReady : "Start")
+        return Button(title) {
+            primaryTapped(autoConfirmed: hasConfirmedAuto)
+        }
+        .buttonStyle(.pill(.filled, height: 44, fillsWidth: false))
+        .fixedSize()
+        .disabled(!canTapPrimary)
+    }
+
+    // MARK: - Actions and state sync
+
+    private func isUsable(_ worker: Worker) -> Bool {
+        if worker.isLocal {
+            return localRows.contains { $0.id == worker.modelID && FirstStartState.isEligibleLocalModel($0) }
+        }
+        return appState.agents.contains { $0.id == worker.agentID && $0.state == .ready }
+    }
+
+    private func downloadID(for model: ModelInfo) -> String? {
+        if let id = model.downloadID, !id.isEmpty { return id }
+        if model.id.hasPrefix("download:") {
+            let suffix = String(model.id.dropFirst("download:".count))
+            return suffix.isEmpty ? nil : suffix
+        }
+        return nil
+    }
+
+    private func selectWorker(_ worker: Worker) {
+        draft.worker = worker
+        selectedDownloadID = nil
+        disarmIfChanged()
+    }
+
+    private func selectDownload(id: String) {
+        guard let dl = work?.download(id: id), dl.helperOf == nil, !dl.state.isFinished, dl.state != .failed else {
+            return
+        }
+        draft.worker = nil
+        selectedDownloadID = id
+        disarmIfChanged()
+    }
+
+    private func selectFolder(_ folder: SuggestedFolder) {
+        guard draft.folder != folder.path else { return }
+        draft.folder = folder.path
+    }
+
+    private func applyStarter(_ starter: FolderStarter) {
+        text = starter.prompt
+        if !hasChosenMode {
+            draft.mode = starter.mode
+        }
+        disarmIfChanged()
+        isTyping = true
+    }
+
+    private func disarmIfChanged() {
+        guard let queued = queuedStart, queued.shouldKeepWatchingModels else { return }
+        if queued.shouldDisarm(draft: currentQueuedDraft, selectedWorker: selectedWorkerForDisarm) {
+            queuedStart = nil
+        }
+    }
+
+    private func handleOfferAction(_ action: OfferAction) {
+        switch action {
+        case let .openPage(url):
+            openURL(url)
+        case let .get(repo, variant):
+            Task {
+                guard let started = await appState.downloadModel(repo: repo, variant: variant) else { return }
+                if activeReadyWorker == nil {
+                    selectedDownloadID = started.id
+                }
+            }
+        }
+    }
+
+    private func runModelOffer(_ offer: ModelsWork.Offer) {
+        Task {
+            let outcome = await appState.performModelOffer(offer)
+            if outcome == .succeeded {
+                syncDownloadsAndQueuedStart()
+            }
+        }
+    }
+
+    private func primaryTapped(autoConfirmed: Bool) {
+        guard canTapPrimary else { return }
+        if isQueueMode {
+            armSelectedDownload(autoConfirmed: autoConfirmed)
+        } else {
+            startReadyWorker(autoConfirmed: autoConfirmed)
+        }
+    }
+
+    private func armSelectedDownload(autoConfirmed: Bool) {
+        guard let dl = selectedDownload else {
+            selectedDownloadID = nil
+            return
+        }
+        switch QueuedStart.arm(
+            download: dl,
+            draft: currentQueuedDraft,
+            keys: keys,
+            autoConfirmed: autoConfirmed
+        ) {
+        case let .armed(armed):
+            queuedStart = armed
+            problem = nil
+            isTyping = false
+            syncDownloadsAndQueuedStart()
+        case .needsKeyReview:
+            break
+        case .needsAutoConfirmation:
+            pendingAutoAction = .arm
+        case .emptyDraft:
+            break
+        case .unavailableDownload:
+            selectedDownloadID = nil
+        }
+    }
+
+    private func startReadyWorker(autoConfirmed: Bool) {
+        guard let worker = activeReadyWorker, !isStarting else { return }
+        let snapshot = currentQueuedDraft
+        guard snapshot.hasContent, !snapshot.folder.isEmpty else { return }
+        if snapshot.mode == .auto && !autoConfirmed {
+            // Read without calling maySend so a key already allowed via Send anyway survives Auto confirmation.
+            keys.read(snapshot.text)
+            if keys.found != nil {
+                _ = keys.maySend(snapshot.text)
+                return
+            }
+            pendingAutoAction = .start
+            return
+        }
+        guard keys.maySend(snapshot.text) else { return }
+        isTyping = false
+        startSession(worker: worker, draft: snapshot)
+    }
+
+    private func syncDownloadsAndQueuedStart() {
+        guard let work else { return }
+        let rows = work.rows
+        if var queued = queuedStart {
+            let status = queued.update(
+                downloads: work.downloads,
+                cancelledDownloadIDs: work.cancelledDownloadIDs,
+                models: rows,
+                hasLoadedDownloads: hasRefreshedDownloads,
+                hasLoadedModels: work.hasLoaded
+            )
+            switch status {
+            case .waiting, .paused:
+                queuedStart = queued
+            case let .cancelled(reason):
+                queuedStart = nil
+                selectedDownloadID = nil
+                problem = reason
+            case .readyToStart:
+                guard isOnTop, let worker = queued.startWorker, !isStarting else {
+                    queuedStart = queued
+                    return
+                }
+                let snapshot = queued.draft
+                queuedStart = nil
+                selectedDownloadID = nil
+                draft.worker = worker
+                startSession(worker: worker, draft: snapshot)
+            }
+            return
+        }
+
+        guard let id = selectedDownloadID else { return }
+        if work.cancelledDownloadIDs.contains(id) {
+            selectedDownloadID = nil
+            return
+        }
+        guard let dl = work.download(id: id) else {
+            if hasRefreshedDownloads { selectedDownloadID = nil }
+            return
+        }
+        if dl.state == .done,
+           let arrivedID = dl.modelID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           FirstStartState.isEligibleModelID(arrivedID),
+           rows.contains(where: { $0.id == arrivedID && FirstStartState.isEligibleLocalModel($0) }) {
+            selectedDownloadID = nil
+            draft.worker = Worker(modelID: arrivedID)
+        } else if dl.state == .failed || dl.state == .cancelled {
+            selectedDownloadID = nil
+        }
+    }
+
+    private func startSession(worker: Worker, draft snapshot: QueuedStart.Draft) {
+        guard !isStarting else { return }
+        if worker.isLocal && !FirstStartState.isEligibleModelID(worker.modelID) {
+            return
+        }
+        isStarting = true
+        problem = nil
+        Task {
+            do {
+                let session = try await appState.createSession(
+                    workspacePath: snapshot.folder,
+                    worker: worker,
+                    ownCopy: snapshot.ownCopy,
+                    reasoningEffort: snapshot.effort,
+                    agentMode: snapshot.mode,
+                    sandboxPolicy: snapshot.sandbox,
+                    contextLength: snapshot.contextLength,
+                    autoApprove: snapshot.approvesAll
+                )
+                guard let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else {
+                    isStarting = false
+                    return
+                }
+                // Open and push before sending so a socket send failure restores draft in ChatScreen.
+                chat.draft = snapshot.text
+                chat.pictures = snapshot.pictures
+                chat.open()
+                if navigator.path.isEmpty {
+                    navigator.open(.chat(chat))
+                } else {
+                    navigator.path = [.chat(chat)]
+                }
+                chat.send()
+                text = ""
+                pictures = []
+                queuedStart = nil
+                selectedDownloadID = nil
+                isStarting = false
+            } catch {
+                isStarting = false
+                problem = appState.message(for: error)
+            }
+        }
+    }
+
+    // MARK: - Loading
+
+    private func loadFoldersIfNeeded() async {
+        if suggestedFolders.isEmpty {
+            await loadFolders()
+        } else if let path = draft.folder, startersPath != path {
+            loadStarters(for: path)
+        }
+    }
+
+    private func loadModelsForFirstStart() async {
+        guard let work = appState.modelsWork else { return }
+        if !work.hasLoaded {
+            await appState.refreshModelsAndStatus()
+        }
+        guard !Task.isCancelled else { return }
+        if work.supportsLocalModels || work.hasUnfinishedDownloads {
+            await work.refreshDownloads()
+            guard !Task.isCancelled else { return }
+            hasRefreshedDownloads = true
+            syncDownloadsAndQueuedStart()
+        }
+        if work.supportsLocalModels
+            && (!work.hasLoadedSuggested || (work.suggested.isEmpty && ModelsWork.isRetryableOfferLine(work.suggestedLine))) {
+            await work.loadSuggested()
+        }
+    }
+
+    private func loadFolders() async {
+        guard let client = appState.apiClient else { return }
+        isLoadingFolders = true
+        defer { isLoadingFolders = false }
+        let recent = NewSessionDraft.recentFolders(appState.sessions)
+        for attempt in 0..<6 {
+            guard !Task.isCancelled else { return }
+            if let result = try? await client.loadSuggestedFolders(fallbackPaths: recent, useQuickPaths: true) {
+                guard !Task.isCancelled else { return }
+                suggestedFolders = result.folders
+                if draft.folder == nil, let first = result.folders.first {
+                    draft.folder = first.path
+                }
+                guard result.looking, attempt < 5 else { return }
+                try? await Task.sleep(for: .milliseconds(500))
+            } else {
+                guard !Task.isCancelled else { return }
+                if suggestedFolders.isEmpty {
+                    suggestedFolders = FirstStartState.fallbackFolders(from: recent)
+                    if draft.folder == nil, let first = suggestedFolders.first {
+                        draft.folder = first.path
+                    }
+                }
+                return
+            }
+        }
+    }
+
+    private func loadStarters(for path: String) {
+        startersTask?.cancel()
+        startersGeneration &+= 1
+        let generation = startersGeneration
+        guard let client = appState.apiClient else { return }
+        let folder = suggestedFolders.first(where: { $0.path == path })
+        let kind = folder?.kind ?? .other
+        let openFiles = folder?.openFiles
+        isLoadingStarters = true
+        startersTask = Task {
+            defer {
+                if startersGeneration == generation {
+                    isLoadingStarters = false
+                }
+            }
+            let response: FolderStartersResponse
+            if let result = try? await client.loadFolderStarters(
+                for: path,
+                kind: kind,
+                openFiles: openFiles,
+                hasChecks: false
+            ) {
+                response = result.response
+            } else {
+                response = FirstStartState.fallbackStarters(
+                    for: path,
+                    kind: kind,
+                    openFiles: openFiles,
+                    hasChecks: false
+                )
+            }
+            guard !Task.isCancelled, startersGeneration == generation else { return }
+            starters = Array(response.starters.prefix(3))
+            startersPath = path
+        }
+    }
+
+    private func addPictures(_ items: [PhotosPickerItem]) async {
+        isAddingPictures = true
+        defer { isAddingPictures = false }
+        var failed = 0
+        var skipped = 0
+        for item in items {
+            if Task.isCancelled { return }
+            var data = try? await item.loadTransferable(type: Data.self)
+            if data == nil { data = try? await item.loadTransferable(type: EmptyPickedPicture.self)?.data }
+            guard let data, let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: data) else {
+                failed += 1
+                continue
+            }
+            if Task.isCancelled { return }
+            guard pictures.count < ChatModel.mostPictures else {
+                skipped += 1
+                continue
+            }
+            if !pictures.contains(encoded) { pictures.append(encoded) }
+        }
+        if failed > 0 {
+            problem = failed == 1 ? "Couldn’t read 1 image." : "Couldn’t read \(failed) images."
+        } else if skipped > 0 {
+            problem = "A message can include at most \(ChatModel.mostPictures) images."
+        }
+    }
+}
+
+private struct EmptyReachSheet: View {
+    @ObservedObject var draft: NewSessionDraft
+    let onChooseMode: (AgentMode) -> Void
+    let onConfirmAuto: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var asksForAuto = false
+
+    var body: some View {
+        if asksForAuto {
+            AutoSheet(sandbox: draft.sandbox, folder: draft.folder) {
+                onConfirmAuto()
+            } onCancel: {
+                asksForAuto = false
+            }
+        } else {
+            BottomSheet(title: "Mode and access") {
+                ReachPicker(mode: draft.mode, asksForFiles: !draft.approvesEverything) { mode in
+                    guard mode != draft.mode else { return }
+                    if mode == .auto { asksForAuto = true } else { onChooseMode(mode) }
+                }
+                .padding(.top, 20)
+                FreelyChoices(
+                    mode: draft.mode,
+                    approvesFiles: $draft.approvesEverything,
+                    sandbox: $draft.sandbox
+                )
+                .padding(.top, 16)
+                Toggle(isOn: $draft.ownCopy) {
+                    RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote)
+                }
+                .toggleStyle(SwitchStyle())
+                .padding(.vertical, 12)
+                .overlay(alignment: .top) { Rule() }
+                Button("Done") { dismiss() }
+                    .buttonStyle(.pill(.outlined))
+                    .padding(.top, 16)
+            }
+        }
+    }
+}
+
+private struct EmptyPictureMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * rect.width / 20, y: rect.minY + y * rect.height / 16)
+        }
+        var path = Path(roundedRect: rect, cornerRadius: 3.5)
+        path.addEllipse(in: CGRect(origin: point(4.4, 3.9), size: CGSize(width: 3, height: 3)))
+        path.move(to: point(0.6, 12.6))
+        path.addLines([point(0.6, 12.6), point(6.6, 8.4), point(10, 11), point(13.6, 7.4), point(19.4, 12)])
+        return path
+    }
+}
+
+private struct EmptyPickedPicture: Transferable {
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { EmptyPickedPicture(data: $0) }
     }
 }
 

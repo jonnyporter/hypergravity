@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import Network
+import Observation
 
 @MainActor
 final class AppState: ObservableObject {
@@ -18,6 +19,7 @@ final class AppState: ObservableObject {
     /// Claude Code, Codex and Antigravity on the Mac, whether they can work or not.
     @Published private(set) var agents: [AgentInfo] = []
     @Published var sessions: [SessionSummary] = []
+    @Published private(set) var hasLoadedSessions = false
     @Published private(set) var isConnected: Bool = false
     @Published private(set) var isRefreshing: Bool = false
     @Published private(set) var isSwitchingModel: Bool = false
@@ -62,6 +64,7 @@ final class AppState: ObservableObject {
     private var modelSettingsTask: Task<Void, Never>?
     private var modelSettingsGeneration: UInt64 = 0
     private var modelSettingsUnsupported = false
+    private var modelsWorkObservationID: UInt64 = 0
     private let defaults: UserDefaults
 
     private enum Key {
@@ -75,9 +78,11 @@ final class AppState: ObservableObject {
         if let saved = ConnectionConfigStore.load() {
             if saved.isConfigured {
                 let client = APIClient(config: saved)
+                let work = ModelsWork(client, device: .phone)
                 self.connectionConfig = saved
                 self.apiClient = client
-                self.modelsWork = ModelsWork(client)
+                self.modelsWork = work
+                observeModelsWork(work)
             } else {
                 self.macBefore = MacBefore(name: saved.macName, address: saved.normalizedLANURL, token: saved.token)
             }
@@ -184,21 +189,24 @@ final class AppState: ObservableObject {
         )
     }
 
-    var preferredDefaultModelID: String {
-        if let loaded = serverStatus?.loadedModels.first, !loaded.isEmpty {
+    var preferredDefaultModelID: String? {
+        let eligible = (modelsWork?.rows ?? models).filter(FirstStartState.isEligibleLocalModel)
+        if let loaded = serverStatus?.loadedModels.first,
+           eligible.contains(where: { $0.id == loaded }) {
             return loaded
         }
-        if let loadedModel = models.first(where: { $0.loaded }) {
+        if let loadedModel = eligible.first(where: { $0.state == .loaded }) {
             return loadedModel.id
         }
-        if let standardMuse = models.first(where: { $0.isMuseGlimmer && !$0.isAbliterated }) {
+        if let standardMuse = eligible.first(where: { $0.isMuseGlimmer && !$0.isAbliterated }) {
             return standardMuse.id
         }
-        return models.first?.id ?? "muse-glimmer-1.5-30b-mlx"
+        return eligible.first?.id
     }
 
     var loadedModelDisplayName: String? {
-        if let loaded = models.first(where: { $0.loaded }) {
+        let currentModels = modelsWork?.rows ?? models
+        if let loaded = currentModels.first(where: { $0.state == .loaded || $0.loaded }) {
             return loaded.displayName
         }
         if let loadedID = serverStatus?.loadedModels.first {
@@ -207,12 +215,16 @@ final class AppState: ObservableObject {
         return nil
     }
 
-    func name(_ worker: Worker) -> String { worker.name(models: models, agents: agents) }
+    func name(_ worker: Worker) -> String { worker.name(models: modelsWork?.rows ?? models, agents: agents) }
 
     /// Who works in a new session, until someone chooses.
-    var suggestedWorker: Worker {
-        Worker.suggested(sessions: sessions, agents: agents, local: models.isEmpty ? nil : preferredDefaultModelID)
-            ?? Worker(modelID: preferredDefaultModelID)
+    var suggestedWorker: Worker? {
+        FirstStartState.suggestedWorker(
+            sessions: sessions,
+            agents: agents,
+            models: modelsWork?.rows ?? models,
+            defaultModelID: preferredDefaultModelID
+        )
     }
 
     /// Asks until the Mac has looked at all of them, which takes a few seconds the first time.
@@ -260,7 +272,7 @@ final class AppState: ObservableObject {
     }
 
     func displayName(for modelID: String) -> String {
-        if let found = models.first(where: { $0.id == modelID }) {
+        if let found = (modelsWork?.rows ?? models).first(where: { $0.id == modelID }) {
             return found.displayName
         }
         return modelID
@@ -423,8 +435,10 @@ final class AppState: ObservableObject {
         pairingGeneration += 1
 
         let previousClient = self.apiClient
+        let work = ModelsWork(client, device: .phone)
         self.apiClient = client
-        self.modelsWork = ModelsWork(client)
+        self.modelsWork = work
+        observeModelsWork(work)
         self.connectionConfig = updated
         self.macBefore = nil
         self.serverStatus = status
@@ -446,6 +460,7 @@ final class AppState: ObservableObject {
         self.loadedContexts.reset()
         self.agents = []
         self.sessions = []
+        self.hasLoadedSessions = false
         self.needs = [:]
         forgetLoad()
         defaults.set(Date(), forKey: Key.pairedAt)
@@ -471,6 +486,7 @@ final class AppState: ObservableObject {
         let previousClient = apiClient
         ConnectionConfigStore.clear()
         apiClient = nil
+        modelsWorkObservationID &+= 1
         modelsWork = nil
         if let previousClient {
             Task { await previousClient.leave() }
@@ -496,6 +512,7 @@ final class AppState: ObservableObject {
         loadedContexts.reset()
         agents = []
         sessions = []
+        hasLoadedSessions = false
         needs = [:]
         forgetLoad()
         lastHeardAt = nil
@@ -588,6 +605,7 @@ final class AppState: ObservableObject {
                     )
                 }
                 self.sessions = fetchedSessions
+                self.hasLoadedSessions = true
                 self.connectionSucceeded()
                 self.lastError = nil
                 // Nothing on this screen waits for them.
@@ -692,6 +710,7 @@ final class AppState: ObservableObject {
                   pairingGeneration == expectedGeneration,
                   apiClient === client else { return }
             sessions = fetched
+            if !hasLoadedSessions { hasLoadedSessions = true }
             connectionSucceeded()
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
@@ -785,6 +804,7 @@ final class AppState: ObservableObject {
             if sessions != fetchedSessions {
                 sessions = fetchedSessions
             }
+            if !hasLoadedSessions { hasLoadedSessions = true }
             connectionSucceeded()
             await refreshNeeds()
             guard !Task.isCancelled,
@@ -1038,6 +1058,33 @@ final class AppState: ObservableObject {
                 self.modelSettingsUnsupported = true
             } catch {
                 // Transient errors retry on the next refresh.
+            }
+        }
+    }
+
+    /// Mirrors background `ModelsWork` updates into `appState.models` so screens reading
+    /// `appState.models` directly stay in sync with `modelsWork.rows`.
+    private func observeModelsWork(_ work: ModelsWork) {
+        modelsWorkObservationID &+= 1
+        let observationID = modelsWorkObservationID
+        trackModelsWork(work, observationID: observationID)
+    }
+
+    private func trackModelsWork(_ work: ModelsWork, observationID: UInt64) {
+        withObservationTracking {
+            _ = work.rows
+            _ = work.listedPlaces
+            _ = work.engines
+            _ = work.modelEfforts
+            _ = work.isLooking
+            _ = work.hasLoaded
+        } onChange: { [weak self, weak work] in
+            Task { @MainActor [weak self, weak work] in
+                guard let self, let work,
+                      self.modelsWork === work,
+                      self.modelsWorkObservationID == observationID else { return }
+                self.syncModelsFromWork()
+                self.trackModelsWork(work, observationID: observationID)
             }
         }
     }
