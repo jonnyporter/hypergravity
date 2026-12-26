@@ -687,3 +687,47 @@ async def test_phone_guard_allows_copy_path_and_blocks_unknown(tmp_path: Path) -
             assert mac_init.json()["has_git"] is True
         finally:
             await phone.leave()
+
+
+@pytest.mark.parametrize("timed_out", [False, True])
+async def test_restore_stays_busy_until_the_engine_acknowledges_cancel(tmp_path, monkeypatch, timed_out):
+    from unittest.mock import AsyncMock, Mock
+    from hypergravity_server.engine import Engine
+    from hypergravity_server.work_checkpoints import CheckpointConflict, WorkCheckpoints
+
+    engine = Engine(store=tmp_path)
+    started, cancelled = asyncio.Event(), asyncio.Event()
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+        (cancelled if message["do"] == "cancel" else started).set()
+
+    monkeypatch.setattr(engine, "_running", AsyncMock(return_value=Mock(send=send)))
+    checkpoints = WorkCheckpoints(Mock(), engine, Mock(records={}))
+    monkeypatch.setattr(checkpoints, "_ensure_idle", AsyncMock())
+    monkeypatch.setattr("hypergravity_server.work_checkpoints.project_of", AsyncMock(return_value=str(tmp_path)))
+    if timed_out:
+        ask = engine.ask
+
+        async def short_limit(what, **given):
+            return await ask(what, **{**given, "limit": 0.05})
+
+        monkeypatch.setattr(engine, "ask", short_limit)
+    async with asyncio.timeout(3):
+        request = asyncio.create_task(checkpoints.restore(str(tmp_path), "before"))
+        await started.wait()
+        if not timed_out:
+            request.cancel()
+        with pytest.raises(EngineProblem if timed_out else asyncio.CancelledError):
+            await request
+        await cancelled.wait()
+        assert checkpoints.is_restoring(str(tmp_path / "nested"))
+        with pytest.raises(CheckpointConflict):
+            await checkpoints.restore(str(tmp_path), "again")
+        assert [message["do"] for message in messages] == ["go_back", "cancel"]
+        engine._take({"id": messages[0]["id"], "error": "Stopped."})
+        await asyncio.sleep(0)
+        assert not checkpoints.is_restoring(str(tmp_path))
+        assert not engine._open
+        await engine.close()

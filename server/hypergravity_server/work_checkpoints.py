@@ -144,19 +144,36 @@ class WorkCheckpoints:
         self, path: str, checkpoint_id: str, files: list[str] | None = None, *, is_undo: bool = False
     ) -> CheckpointRestore:
         root = await project_of(path)
-        dispatched = False
+        pending = False
+
+        def finished() -> None:
+            self._restoring.discard(root)
+            self._look_soon_in(root)
+
+        def cancelled(answer: asyncio.Future[dict[str, Any]]) -> None:
+            nonlocal pending
+            pending = True
+
+            def settled(reply: asyncio.Future[dict[str, Any]]) -> None:
+                if not reply.cancelled():
+                    reply.exception()  # The caller has already left.
+                finished()
+
+            answer.add_done_callback(settled)
+
         async with self._locks.setdefault(root, asyncio.Lock()):
+            if self.is_restoring(root):
+                raise CheckpointConflict(words.RESTORE_IN_PROGRESS)
             await self._ensure_idle(root)
             self._restoring.add(root)
             try:
-                dispatched = True
                 answer = await self._ask(
-                    "go_back", path=root, state=checkpoint_id, files=files, is_undo=is_undo, limit=120
+                    "go_back", path=root, state=checkpoint_id, files=files, is_undo=is_undo,
+                    limit=120, on_cancel_pending=cancelled,
                 )
             finally:
-                self._restoring.discard(root)
-                if dispatched:
-                    self._look_soon_in(root)
+                if not pending:
+                    finished()
         return CheckpointRestore(**answer)
 
     def _look_soon_in(self, root: str) -> None:

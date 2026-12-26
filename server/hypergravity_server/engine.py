@@ -95,6 +95,7 @@ class Engine:
         *,
         limit: float | None = 60,
         on_event: Callable[[str, str], None] | None = None,
+        on_cancel_pending: Callable[[asyncio.Future[dict[str, Any]]], None] | None = None,
         **given: Any,
     ) -> dict[str, Any]:
         question = {key: value for key, value in given.items() if value is not None}
@@ -103,20 +104,32 @@ class Engine:
             number = next(self._numbers)
             answer: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
             self._open[number] = _Open(process, answer, on_event)
+            pending = False
             try:
                 async with asyncio.timeout(limit):
-                    await process.send({"id": number, "do": what, **question})
+                    send = process.send({"id": number, "do": what, **question})
+                    if on_cancel_pending is not None:
+                        # The write lock orders the cancel after the submitted request.
+                        await asyncio.shield(send)
+                        return await asyncio.shield(answer)
+                    await send
                     return await answer
             except EngineGone:
                 if is_last:
                     raise
             except (asyncio.CancelledError, TimeoutError) as exc:
+                if on_cancel_pending is not None and not answer.done():
+                    # Swift replies after it has stopped touching the worktree.
+                    pending = True
+                    answer.add_done_callback(lambda _: self._open.pop(number, None))
+                    on_cancel_pending(answer)
                 self._in_background(process.send({"id": number, "do": "cancel"}))
                 if isinstance(exc, TimeoutError):
                     raise EngineProblem(words.TOOK_TOO_LONG) from exc
                 raise
             finally:
-                self._open.pop(number, None)
+                if not pending:
+                    self._open.pop(number, None)
         raise AssertionError("One of the two either answers or raises.")
 
     async def watch(self, paths: list[str]) -> None:
