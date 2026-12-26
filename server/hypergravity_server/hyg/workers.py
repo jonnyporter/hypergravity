@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from ..work_details import clock
 from . import words as hyg_words
 from .commands import (
     DONE,
@@ -215,6 +214,8 @@ def _format_usd(value: float) -> str:
 def _format_reset_time(raw: Any) -> str:
     if raw is None:
         return ""
+    from ..work_details import clock
+
     if _is_num(raw):
         from datetime import UTC, datetime
 

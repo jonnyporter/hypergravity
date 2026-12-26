@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -306,6 +308,19 @@ def _session(
 # ------------------------------------------------------- help, parsing, follow
 
 
+def test_starting_hyg_does_not_load_the_server() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", (
+            "import sys; from hypergravity_server.hyg.__main__ import HELP; "
+            "assert 'fastapi' not in sys.modules and 'hypergravity_server.models' not in sys.modules; "
+            "print(HELP, end='')"
+        )],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == HELP
+
+
 def test_help_lines_and_follow_commands() -> None:
     for expected in (
         "hyg workers",
@@ -353,7 +368,7 @@ def test_help_lines_and_follow_commands() -> None:
             "next": {"do": "clean_switch", "title": "Clean handover", "agent": "codex"},
         },
     )
-    assert "Clean hand-over: hyg go --clean -a codex" in rendered_clean_agent
+    assert "Clean handover: hyg go --clean -a codex" in rendered_clean_agent
 
 
 def test_argument_validation_rejects_bad_invocations() -> None:
@@ -435,7 +450,7 @@ def test_workers_output_json_and_handover_switch() -> None:
     assert "1.2M read, 84% cached, about $14.20 if billed by API" in out
     assert "420K read, $0" in out
     assert "Antigravity" in out and "Doesn’t report cost" in out
-    assert "Auto hand-over when limit is reached: off" in out
+    assert "Hand over automatically when a limit is reached: off" in out
     assert "Suggest a model on this Mac when a limit is low: on" in out
 
     jcode, jout, _ = _run_cli(handler, ["workers", "--json"])

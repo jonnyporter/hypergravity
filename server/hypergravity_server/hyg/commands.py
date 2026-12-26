@@ -21,8 +21,6 @@ from typing import Any, NoReturn
 import httpx
 
 from .. import words as texts
-from ..efforts import is_effort
-from ..models import is_valid_agent_id
 from . import words as hyg_words
 from .follow import DONE, FAILED, Follower, mark_of, proof_of
 from .mac import HygProblem, Mac, NeedsYes, open_app
@@ -66,6 +64,8 @@ def resolve_agent_id(raw: str | None) -> str | None:
     wanted = raw.strip().lower()
     if mapped := AGENTS.get(wanted):
         return mapped
+    from ..models import is_valid_agent_id
+
     if is_valid_agent_id(wanted):
         return wanted
     # words: draft
@@ -77,6 +77,8 @@ def agent_choice(raw: str) -> str:
     wanted = raw.strip().lower()
     if mapped := AGENTS.get(wanted):
         return mapped
+    from ..models import is_valid_agent_id
+
     if is_valid_agent_id(wanted):
         return wanted
     raise argparse.ArgumentTypeError(f"invalid agent ID {plain(raw, strict=True)!r}")
@@ -558,6 +560,8 @@ async def check_effort(mac: Mac, agent_id: str, model_id: str | None, effort: st
                 )
                 _require_effort(str(label), list(chosen.get("efforts") or []), effort, shown)
                 return
+    from ..efforts import is_effort
+
     if not is_effort(effort):
         # words: draft
         raise HygProblem(f"Invalid effort “{shown}”.")
@@ -1837,6 +1841,8 @@ async def _sign_in(desk: Desk, named: str) -> int:
     wanted = named.strip().lower()
     id = AGENTS.get(wanted, wanted)
     shown_name = plain(named, strict=True)
+    from ..models import is_valid_agent_id
+
     if id == "local" or not is_valid_agent_id(id):
         raise HygProblem(f"Unknown agent “{shown_name}”. Choose codex, antigravity, or claude.")
     # From another computer nobody sees a page that opens here.

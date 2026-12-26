@@ -6,7 +6,6 @@ import argparse
 import json
 from typing import Any
 
-from .. import keys_api
 from .. import words as texts
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk
@@ -38,6 +37,8 @@ def _dict_list(raw: Any) -> list[dict[str, Any]]:
 
 
 def _load_local_payload() -> dict[str, Any]:
+    from .. import keys_api
+
     try:
         defaults = keys_api.load_default_keybindings()
     except (OSError, UnicodeDecodeError, ValueError) as exc:
@@ -84,6 +85,8 @@ def _all_issues(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _shortcut_label(row: dict[str, Any]) -> str:
+    from .. import keys_api
+
     raw_key = row.get("key")
     if raw_key is None:
         return hyg_words.KEYS_UNBOUND
@@ -115,6 +118,8 @@ def _shortcut_label(row: dict[str, Any]) -> str:
 
 
 def _context_label(row: dict[str, Any]) -> str:
+    from .. import keys_api
+
     raw_when = str(row.get("when") or "everywhere")
     return keys_api.CONTEXT_LABELS.get(raw_when, plain(raw_when, strict=True))
 

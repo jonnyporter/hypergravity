@@ -18,13 +18,12 @@ from typing import TYPE_CHECKING, Any
 from . import words
 from .files import text as texts
 from .files.hiding import Values, without_secrets
-from .models import SessionSummary, Work
-from .work_details import folder_name, line_of
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
     from .agents.catalog import AgentCatalog
     from .db import Database
+    from .models import SessionSummary, Work
     from .files import env
     from .work_keeper import WorkKeeper
 
@@ -603,6 +602,8 @@ def build_top_dict(
     project: str,
     line: str,
 ) -> dict[str, Any]:
+    from .work_details import line_of
+
     asks = work.asks
     trimmed_line = line_of(line, GLANCE_LINE_LIMIT)
     at_stake = bool(asks.at_stake) if asks is not None else False
@@ -690,6 +691,8 @@ async def build_glance(
 
     top: dict[str, Any] | None = None
     if top_pair is not None:
+        from .work_details import folder_name
+
         top_session, top_work = top_pair
         values = await scrubber.values_for(session_id=top_session.id)
         top = build_top_dict(
