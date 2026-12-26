@@ -749,6 +749,8 @@ class SessionDetail(BaseModel):
 
 
 class CreateSessionRequest(BaseModel):
+    issue_number: int | str | None = None
+    tracker: str | None = Field(default=None, max_length=100)
     title: str | None = None
     workspace_path: str | None = None
     agent_id: AgentID = "local"

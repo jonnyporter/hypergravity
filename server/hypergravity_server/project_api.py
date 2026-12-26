@@ -15,7 +15,7 @@ from .files.pages import Place
 from .git_api import Session
 from .git_run import GitProblem
 from .hosts.base import (
-    HostNotFound, Issue, IssuePage, IssueState, PublishedRepo, PullRequestPage, RequestAction, RequestView,
+    HostAuthError, HostNotFound, Issue, IssuePage, IssueState, PublishedRepo, PullRequestPage, RequestAction, RequestView,
 )
 from .local_api import require_this_mac
 from .models import SessionSummary
@@ -44,13 +44,21 @@ class ActionBody(BaseModel, extra="forbid"):
     base: str | None = None
 
 
-class NewIssue(ProjectBody):
+class IssueBody(ProjectBody):
+    tracker: str | None = None
+
+
+class LinkPR(IssueBody):
+    pr_url: str
+
+
+class NewIssue(IssueBody):
     title: str = Field(min_length=1)
     body: str = ""
     labels: list[str] = Field(default_factory=list)
 
 
-class IssueChange(ProjectBody):
+class IssueChange(IssueBody):
     state: Literal["open", "closed"] | None = None
     labels: list[str] | None = None
 
@@ -64,6 +72,8 @@ class Publish(ProjectBody):
 async def _ask[T](call: Coroutine[Any, Any, T]) -> T:
     try:
         return await call
+    except HostAuthError as exc:
+        raise HTTPException(401, str(exc)) from exc
     except HostNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     except GitProblem as exc:
@@ -109,19 +119,24 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
 
     @app.get("/api/project/issues", dependencies=look)
     async def issues(
-        path: ProjectFolder, q: str = "", state: IssueState = "open", page: int = Query(1, ge=1)
+        path: ProjectFolder, tracker: str | None = None, q: str = "", state: IssueState = "open", page: int = Query(1, ge=1)
     ) -> IssuePage:
-        return await _ask(app.state.work.requests.list_issues(path, query=q, state=state, page=page))
+        return await _ask(app.state.work.requests.list_issues(path, tracker=tracker, query=q, state=state, page=page))
 
     @app.post("/api/project/issues", dependencies=change)
     async def create_issue(body: NewIssue, request: Request) -> Issue:
         path = await _checked_project(body.path, request)
-        return await _ask(app.state.work.requests.create_issue(path, body.title, body.body, labels=body.labels))
+        return await _ask(app.state.work.requests.create_issue(path, body.title, body.body, labels=body.labels, tracker=body.tracker))
 
     @app.patch("/api/project/issues/{number}", dependencies=change)
-    async def update_issue(number: Annotated[int, PathParam(gt=0)], body: IssueChange, request: Request) -> Issue:
+    async def update_issue(number: str, body: IssueChange, request: Request) -> Issue:
         path = await _checked_project(body.path, request)
-        return await _ask(app.state.work.requests.update_issue(path, number, state=body.state, labels=body.labels))
+        return await _ask(app.state.work.requests.update_issue(path, number, state=body.state, labels=body.labels, tracker=body.tracker))
+
+    @app.post("/api/project/issues/{number}/link-pr", dependencies=change)
+    async def link_pr(number: str, body: LinkPR, request: Request) -> dict[str, Any]:
+        path = await _checked_project(body.path, request)
+        return await _ask(app.state.work.requests.link_pr(path, number, body.pr_url, body.tracker))
 
     @app.post("/api/project/publish", dependencies=here)
     async def publish(body: Publish, request: Request) -> PublishedRepo:

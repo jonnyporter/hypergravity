@@ -275,6 +275,7 @@ def _read_threads(payload: dict[str, Any]) -> list[ReviewThread]:
 
 
 class GitHubHost(Host):
+    priority = 10
     kind = "github"
     cli = "gh"
     name = "GitHub"
@@ -593,6 +594,11 @@ class GitHubHost(Host):
             action=f"retarget pull request {number}",
         )
 
+    async def link_pr(self, folder: str, number: int, url: str, *, account: str | None = None) -> None:
+        check_number(number, what="issue")
+        await self._check_account(folder, account)
+        await run_host([self.cli, "issue", "comment", str(number), "--body", url], folder, self, action="link pull request")  # words: draft
+
     async def list_issues(
         self,
         folder: str,
@@ -741,3 +747,6 @@ class GitHubHost(Host):
             host=self.kind,
             account=checked_account,
         )
+
+
+ADAPTER = GitHubHost()

@@ -253,6 +253,7 @@ def _owner_repo_from_url(url: str) -> str | None:
 
 
 class ForgejoHost(Host):
+    priority = 30
     kind = "forgejo"
     cli = "tea"
     name = "Forgejo"
@@ -729,6 +730,11 @@ class ForgejoHost(Host):
             given=payload,
         )
 
+    async def link_pr(self, folder: str, number: int, url: str, *, account: str | None = None) -> None:
+        check_number(number, what="issue")
+        login = await self._optional_login_args(folder, account)
+        await run_host([self.cli, "comment", str(number), url, *login], folder, self, action="link pull request")  # words: draft
+
     async def list_issues(
         self,
         folder: str,
@@ -914,3 +920,6 @@ class ForgejoHost(Host):
             host=self.kind,
             account=checked_account,
         )
+
+
+ADAPTER = ForgejoHost()

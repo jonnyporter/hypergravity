@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from urllib.parse import urlsplit
 from collections.abc import Mapping
 from typing import Any, Literal
 
@@ -219,7 +221,7 @@ def _read_issue(answer: dict[str, Any]) -> Issue:
         for lbl in answer.get("labels") or []
     ]
     return Issue(
-        number=int(answer.get("iid") or answer.get("number") or 0),
+        number=check_number(int(answer.get("iid") or answer.get("number") or 0), what="issue"),
         title=clean_host_text(str(answer.get("title") or ""), single_line=True),
         state="closed" if raw_state == "closed" else "open",
         labels=[label for label in labels if label],
@@ -231,15 +233,31 @@ def _read_issue(answer: dict[str, Any]) -> Issue:
 
 
 class GitLabHost(Host):
+    priority = 20
     kind = "gitlab"
     cli = "glab"
     name = "GitLab"
     login_command = "glab auth login"
 
+    _repo: tuple[str, ...] = ()
+
+    def for_project(self, url: str | None, project: str | None) -> GitLabHost:
+        if not project:
+            return self
+        if not re.fullmatch(r"[\w][\w.-]*(?:/[\w][\w.-]*)+", project):
+            raise HostProblem(words.host_missing_field("a GitLab project"))  # words: draft
+        base = (url or "https://gitlab.com").rstrip("/")
+        if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?", base):
+            raise HostProblem(words.host_missing_field("a GitLab address"))  # words: draft
+        bound = GitLabHost()
+        bound._repo = ("--repo", f"{base}/{project}")
+        return bound
+
     async def _auth_status(self, folder: str) -> tuple[bool, int, str | None, list[str]]:
         if not await cli_installed(self.cli):
             return False, 127, None, []
-        code, out, err = await git_run.run([self.cli, "auth", "status"], folder, limit=15)
+        flags = ["--hostname", urlsplit(self._repo[1]).netloc] if self._repo else []
+        code, out, err = await git_run.run([self.cli, "auth", "status", *flags], folder, limit=15)
         _, active, accounts = parse_auth_accounts(f"{out}\n{err}")
         return True, code, active, accounts
 
@@ -264,7 +282,7 @@ class GitLabHost(Host):
             return HostStatus(kind=self.kind, cli=self.cli, installed=True, signed_in=False, accounts=accounts)
         requested = check_account(account)
         if requested is not None:
-            signed_in = (requested in accounts) if accounts else True
+            signed_in = requested == active
             shown = requested if signed_in else None
             return HostStatus(
                 kind=self.kind,
@@ -351,7 +369,7 @@ class GitLabHost(Host):
         if code != 0:
             if is_auth_error(f"{err}\n{out}"):
                 raise HostAuthError(words.host_not_signed_in(self.name, self.login_command))
-            logger.info("GitLab discussions not read for MR %s: %s", number, words.clean_error(err or out, 200))
+            logger.info("GitLab discussions not read for MR %s", number)
             return []
         try:
             data = parse_json(out, self.cli)
@@ -581,6 +599,11 @@ class GitLabHost(Host):
             action=f"retarget merge request {number}",
         )
 
+    async def link_pr(self, folder: str, number: int, url: str, *, account: str | None = None) -> None:
+        check_number(number, what="issue")
+        await self._check_account(folder, account)
+        await run_host([self.cli, "issue", "note", *self._repo, str(number), "--message", url], folder, self, action="link pull request")  # words: draft
+
     async def list_issues(
         self,
         folder: str,
@@ -595,7 +618,7 @@ class GitLabHost(Host):
         safe_page = max(1, page)
         safe_size = max(1, min(PAGE_SIZE, page_size))
         argv = [
-            self.cli, "issue", "list", "--output", "json",
+            self.cli, "issue", "list", *self._repo, "--output", "json",
             f"--page={safe_page}", f"--per-page={safe_size}",
         ]
         if state == "closed":
@@ -614,7 +637,7 @@ class GitLabHost(Host):
                 continue
             try:
                 items.append(_read_issue(entry))
-            except (KeyError, TypeError, ValueError, AttributeError):
+            except (KeyError, TypeError, ValueError, AttributeError, HostProblem):
                 continue
         if len(items) > safe_size:
             page_items, has_more = slice_page(items, safe_page, safe_size, offset_applied=False)
@@ -624,7 +647,7 @@ class GitLabHost(Host):
 
     async def _view_issue(self, folder: str, number: int) -> Issue:
         _, out, _ = await run_host(
-            [self.cli, "issue", "view", str(number), "--output", "json"],
+            [self.cli, "issue", "view", *self._repo, str(number), "--output", "json"],
             folder,
             self,
             action=f"read issue {number}",
@@ -652,7 +675,7 @@ class GitLabHost(Host):
         refuse_host_secrets(body, what="issue", where="body")
         await self._check_account(folder, account)
         argv = [
-            self.cli, "issue", "create", f"--title={clean_title}",
+            self.cli, "issue", "create", *self._repo, f"--title={clean_title}",
             f"--description={body}", "--yes",
             *[f"--label={lbl}" for lbl in clean_labels],
         ]
@@ -692,15 +715,15 @@ class GitLabHost(Host):
             to_remove = [lbl for lbl in current.labels if lbl not in clean_labels]
             if to_add or to_remove:
                 argv = [
-                    self.cli, "issue", "update", str(number),
+                    self.cli, "issue", "update", *self._repo, str(number),
                     *[f"--label={lbl}" for lbl in to_add],
                     *[f"--unlabel={lbl}" for lbl in to_remove],
                 ]
                 await run_host(argv, folder, self, action=f"update labels on issue {number}")
         if state == "closed":
-            await run_host([self.cli, "issue", "close", str(number)], folder, self, action=f"close issue {number}")
+            await run_host([self.cli, "issue", "close", *self._repo, str(number)], folder, self, action=f"close issue {number}")
         elif state == "open":
-            await run_host([self.cli, "issue", "reopen", str(number)], folder, self, action=f"reopen issue {number}")
+            await run_host([self.cli, "issue", "reopen", *self._repo, str(number)], folder, self, action=f"reopen issue {number}")
         return await self._view_issue(folder, number)
 
     async def publish_repo(
@@ -734,3 +757,6 @@ class GitLabHost(Host):
             host=self.kind,
             account=checked_account,
         )
+
+
+ADAPTER = GitLabHost()

@@ -335,6 +335,13 @@ class Values:
         if len(self._names) > before:
             self._longest_first = sorted(self._names, key=len, reverse=True)
 
+    def remember(self, name: str, secret: str) -> None:
+        """A known key needs no guessing from its length or spelling."""
+        for piece in _pieces(secret):
+            if piece:
+                self._names.setdefault(piece, name)
+        self._longest_first = sorted(self._names, key=len, reverse=True)
+
     def merge(self, other: Values) -> None:
         """Add secrets from another `Values` set, keeping existing names on conflict."""
         if other is self or not other._names:

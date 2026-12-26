@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pkgutil
+from importlib import import_module
+
 from .. import git_run, git_work
 from .base import (
     MAX_WATCH_ROUNDS,
@@ -61,11 +64,22 @@ __all__ = [
     "host_status",
 ]
 
-_HOSTS: dict[HostKind, Host] = {
-    "github": GitHubHost(),
-    "gitlab": GitLabHost(),
-    "forgejo": ForgejoHost(),
-}
+def _discover() -> dict[str, Host]:
+    adapters: dict[str, Host] = {}
+    for module in pkgutil.iter_modules(__path__):
+        if module.name.startswith("_"):
+            continue
+        adapter = getattr(import_module(f"{__name__}.{module.name}"), "ADAPTER", None)
+        if adapter is None:
+            continue
+        if adapter.id in adapters:
+            raise ValueError("Duplicate host adapter")
+        adapters[adapter.id] = adapter
+    return dict(sorted(adapters.items(), key=lambda pair: pair[1].priority))
+
+
+ADAPTERS = _discover()
+_HOSTS = {key: host for key, host in ADAPTERS.items() if host.supports_pull_requests}
 
 
 def host_for_kind(kind: HostKind) -> Host:
@@ -76,8 +90,11 @@ async def host_for_folder(folder: str, *, host_kind: HostKind | None = None) -> 
     branch = await git_work.current_branch(folder)
     server = await git_work._remote_of(folder, branch)
     remote = git_work._plain_remote(await git_run.ask(folder, "remote", "get-url", server or "origin"))
-    kind = git_work._host_of(remote, host_kind)
-    return _HOSTS[kind] if kind is not None else None
+    if not remote:
+        return None
+    if host_kind:
+        return _HOSTS[host_kind]
+    return next((host for host in _HOSTS.values() if host.matches_remote(remote)), None)
 
 
 async def host_status(

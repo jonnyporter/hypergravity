@@ -158,6 +158,8 @@ from .tools import (
 from .tools_api import prune_allowed_tools, register_tools_routes
 from .tools_store import ToolsStore
 from .work_api import register_work_routes
+from .host_api import register_host_routes
+from .host_keys import keys as host_keys
 from .project_api import register_project_routes
 from .work_why import WorkWhy
 from .workers_api import register_worker_routes
@@ -968,6 +970,7 @@ def create_app(
     async def lifespan(app: FastAPI):
         cfg = config
         database = db or Database()
+        await asyncio.to_thread(host_keys.load)
         await database.init()
         lm_client = lmstudio or models_for(cfg)
         await lm_client.start()
@@ -1386,6 +1389,7 @@ def create_app(
     register_worker_routes(app, require_auth, require_this_mac)
     register_work_routes(app, require_auth)
     register_project_routes(app, require_auth)
+    register_host_routes(app, require_auth)
     register_preview_routes(app, require_auth, require_this_mac, socket_is_allowed)
     register_file_routes(app, require_auth, socket_is_allowed)
     register_docs_routes(app, require_auth)
@@ -1600,6 +1604,12 @@ def create_app(
 
         session_id = str(uuid.uuid4())
         folder = str(ws_path.resolve())
+        issue_source = None
+        if body.issue_number is not None:
+            try:
+                issue_source = await request.app.state.work.requests.issue_source(folder, body.issue_number, body.tracker)
+            except GitProblem as exc:
+                raise HTTPException(409, str(exc)) from exc
         copy_of: str | None = None
         if body.own_copy:
             copy_of = folder
@@ -1630,6 +1640,8 @@ def create_app(
                 await request.app.state.work.cancel_setup(session_id, folder)
             raise
         await request.app.state.work.created(session)
+        if issue_source:
+            await request.app.state.work.taint(session.id, issue_source)
         return _as_it_is_now(session, request)
 
     @app.get("/api/sessions/{session_id}", dependencies=look_guards)

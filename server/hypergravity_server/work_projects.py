@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -27,7 +28,9 @@ from .git_work import project_of, takes_pull_requests
 from .models import NEW_SESSION_TITLE
 from .project_config import read_t3_config
 from .outcomes import load_project_values
-from .projects import MAX_ROUNDS, Project, Projects, clamp_rounds
+from . import host_keys
+from .hosts import ADAPTERS
+from .projects import MAX_ROUNDS, HostBinding, Project, Projects, clamp_rounds
 from .work_checks import CheckProblem, ListedCheck, WrittenCheck
 
 if TYPE_CHECKING:
@@ -194,7 +197,29 @@ class Stopped(BaseModel):
     line: str
 
 
-class ProjectChange(BaseModel):
+class ProjectChange(HostBinding):
+    @field_validator("tracker_kind")
+    @classmethod
+    def _tracker(cls, value: str | None) -> str | None:
+        if value is not None and (value not in ADAPTERS or not ADAPTERS[value].supports_issues):
+            raise ValueError(host_keys.INVALID)
+        return value
+
+    @field_validator("host_url", "tracker_url")
+    @classmethod
+    def _origin(cls, value: str | None) -> str | None:
+        if value is not None:
+            host_keys.origin(value)
+        return value or None
+
+    @field_validator("tracker_project", "host_account", "tracker_account")
+    @classmethod
+    def _account(cls, value: str | None) -> str | None:
+        if value and (not re.fullmatch(r"[\w][\w.@/-]{0,199}", value) or not host_keys.safe(value)):
+            raise ValueError(host_keys.INVALID)
+        return value or None
+
+
     # These count from now on, and no others. The same as `trust` in a session.
     checks: list[str | WrittenCheck] | None = Field(default=None, max_length=50)
     checks_by_itself: bool | None = None
@@ -225,7 +250,7 @@ class ProjectChange(BaseModel):
         return None if value is None else clamp_rounds(value)
 
 
-class ProjectPicture(BaseModel):
+class ProjectPicture(HostBinding):
     path: str
     name: str
     has_git: bool
@@ -314,6 +339,7 @@ class WorkProjects:
             else chosen.default_env_mode
         )
         picture = ProjectPicture(
+            **chosen.model_dump(include=set(HostBinding.model_fields)),
             path=root, name=Path(root).name, has_git=has_git is not None, headline=words.NO_GIT_HERE, programs=programs,
             web_pages=web_pages, checks=checks, checks_by_itself=chosen.checks_by_itself, rounds=chosen.rounds, lands_by=chosen.lands_by,
             takes_requests=takes_requests, always_allowed=chosen.always_allowed, default_env_mode=default_env_mode,
@@ -371,6 +397,12 @@ class WorkProjects:
         if wanted.checks is not None:
             await self._keeper.checker.choose_in(root, root, wanted.checks)
         values: dict[str, Any] = wanted.model_dump(include={"checks_by_itself", "lands_by", "rounds"}, exclude_none=True)
+        binding = wanted.model_dump(include=set(HostBinding.model_fields), exclude_unset=True)
+        if binding:
+            local = await load_project_values(root, path)
+            if local and any(v and local.out_of(v) != v for v in binding.values()):
+                raise CheckProblem(host_keys.INVALID)
+            values.update(binding)
         removed = set(wanted.no_longer_allowed or ())
         added: list[str] = []
         if wanted.add_always_allowed:
@@ -400,7 +432,22 @@ class WorkProjects:
                         if command not in allowed:
                             allowed.append(command)
                     updates["always_allowed"] = allowed
-                return current.model_copy(update=updates)
+                changed = current.model_copy(update=updates)
+                for prefix in ("host", "tracker"):
+                    if not any(name.startswith(prefix + "_") for name in binding):
+                        continue
+                    kind = getattr(current, prefix + "_kind")
+                    url = getattr(changed, prefix + "_url")
+                    account = getattr(changed, prefix + "_account")
+                    previous_url = getattr(current, prefix + "_url")
+                    previous_account = getattr(current, prefix + "_account")
+                    if not kind or (previous_url, previous_account) == (url, account):
+                        continue
+                    try:
+                        host_keys.keys.changed(kind, url, account)
+                    except (host_keys.KeychainError, OSError):
+                        raise CheckProblem(host_keys.LOCKED) from None
+                return changed
 
             await self._chosen.update(root, _mutate)
             self._keeper.tell_project(root)

@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -21,7 +22,10 @@ from pydantic import BaseModel, Field
 from . import git_run, git_work, words
 from .git_run import GitProblem
 from .git_work import PullRequest
+from .files.net import get_global_values
+from .hosts.base import clean_host_text, clean_url
 from .hosts import (
+    ADAPTERS,
     MAX_WATCH_ROUNDS,
     PAGE_SIZE,
     CheckItem,
@@ -347,6 +351,64 @@ class WorkRequests:
         await self._keep(session.id, found.to_work_request())
         return session, found
 
+    async def _tracker(self, path: str, tracker: str | None) -> tuple[Host, str | None]:
+        project = self._keeper._chosen.of(path)
+        kind = tracker or project.tracker_kind
+        if not kind:
+            return await self._require_host(path)
+        host = ADAPTERS.get(kind)
+        if not host or not host.supports_issues:
+            raise HostNotFound(words.HOST_NO_REMOTE)
+        if kind == project.tracker_kind:
+            bound = host.for_project(project.tracker_url, project.tracker_project)
+            if bound is not host or not host.supports_pull_requests:
+                return bound, project.tracker_account
+        if not host.supports_pull_requests:
+            return host, None
+        actual, account = await self._require_host(path)
+        if actual.kind != kind:
+            raise HostProblem(words.HOST_NO_REMOTE)
+        if kind == project.tracker_kind:
+            account = project.tracker_account or account
+        return actual, account
+
+    @staticmethod
+    def _issue_id(host: Host, number: str | int) -> int | str:
+        if re.fullmatch(r"[1-9][0-9]{0,17}", str(number)):
+            return int(number)
+        if host.kind not in ("gitlab", "github", "forgejo") and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,48}-[1-9][0-9]{0,17}", str(number)):
+            return str(number)
+        raise HostProblem(words.host_missing_field("a valid issue number"))
+
+    async def issue_source(self, path: str, number: str | int, tracker: str | None) -> str:
+        host, _ = await self._tracker(path, tracker)
+        checked = self._issue_id(host, number)
+        return f"{host.name} issue #{checked}"
+
+    async def link_pr(self, path: str, number: str, url: str, tracker: str | None) -> dict[str, Any]:
+        if (not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[\w./~-]+/(?:pull|pulls|merge_requests|pull-requests|_pullRequest)/[1-9][0-9]*", url)
+                or clean_url(url) != url or ".." in url.split("/")):
+            raise HostProblem(words.host_missing_field("a pull request URL"))  # words: draft
+        scrub = await self._project_scrubber(None, path)
+        if not scrub or scrub(url) != url:
+            raise HostProblem(words.host_secret_in_text("issue", "link"))
+        host, account = await self._tracker(path, tracker)
+        await host.link_pr(path, self._issue_id(host, number), url, account=account)
+        return {"linked": True, "pr_url": url, "tracker": host.kind, "issue": number}
+
+    @staticmethod
+    def _clean_issue(issue: Issue, kind: str, scrub: Callable[[str], str]) -> Issue:
+        def clean(text: str) -> str:
+            return scrub(clean_host_text(text))
+
+        url = clean_url(issue.url)
+        return issue.model_copy(update={
+            "tracker": kind, "title": clean(issue.title), "body_excerpt": clean(issue.body_excerpt),
+            "author": clean(issue.author), "labels": [clean(label) for label in issue.labels],
+            "url": url if scrub(url) == url else "",
+            "updated_at": clean(issue.updated_at) if issue.updated_at else None,
+        })
+
     async def list_issues(
         self,
         path: str,
@@ -354,9 +416,16 @@ class WorkRequests:
         query: str = "",
         state: IssueState = "open",
         page: int = 1,
+        tracker: str | None = None,
     ) -> IssuePage:
-        host, account = await self._require_host(path)
-        return await host.list_issues(path, query=query, state=state, page=page, page_size=PAGE_SIZE, account=account)
+        scrub = await self._project_scrubber(None, path)
+        if not scrub or scrub(query) != query or clean_host_text(query) != query.strip():
+            raise HostProblem(words.host_secret_in_text("issue", "search"))
+        host, account = await self._tracker(path, tracker)
+        result = await host.list_issues(path, query=query, state=state, page=page, page_size=PAGE_SIZE, account=account)
+        result.tracker = host.kind
+        result.issues = [self._clean_issue(issue, host.kind, scrub) for issue in result.issues]
+        return result
 
     async def create_issue(
         self,
@@ -365,6 +434,7 @@ class WorkRequests:
         body: str = "",
         *,
         labels: list[str] | None = None,
+        tracker: str | None = None,
     ) -> Issue:
         refuse_host_secrets(title, what="issue", where="title")
         refuse_host_secrets(body, what="issue", where="body")
@@ -377,30 +447,32 @@ class WorkRequests:
             raise HostProblem(words.host_secret_in_text("issue", "body"))
         if labels and any(scrub(lbl) != lbl for lbl in labels):
             raise HostProblem(words.host_secret_in_text("issue", "labels"))
-        host, account = await self._require_host(path)
-        return await host.create_issue(path, title, body, labels=labels, account=account)
+        host, account = await self._tracker(path, tracker)
+        issue = await host.create_issue(path, title, body, labels=labels, account=account)
+        return self._clean_issue(issue, host.kind, scrub)
 
     async def update_issue(
         self,
         path: str,
-        number: int,
+        number: int | str,
         *,
         state: Literal["open", "closed"] | None = None,
         labels: list[str] | None = None,
+        tracker: str | None = None,
     ) -> Issue:
-        if labels:
-            scrub = await self._project_scrubber(None, path)
-            if scrub is None:
-                raise HostProblem(words.host_secret_scan_failed("issue", "labels"))
-            if any(scrub(lbl) != lbl for lbl in labels):
-                raise HostProblem(words.host_secret_in_text("issue", "labels"))
-        host, account = await self._require_host(path)
-        return await host.update_issue(path, number, state=state, labels=labels, account=account)
+        scrub = await self._project_scrubber(None, path)
+        if scrub is None:
+            raise HostProblem(words.host_secret_scan_failed("issue", "labels"))
+        if labels and any(scrub(lbl) != lbl for lbl in labels):
+            raise HostProblem(words.host_secret_in_text("issue", "labels"))
+        host, account = await self._tracker(path, tracker)
+        issue = await host.update_issue(path, self._issue_id(host, number), state=state, labels=labels, account=account)
+        return self._clean_issue(issue, host.kind, scrub)
 
     async def attach_issue(
         self,
         session_id: str,
-        number: int,
+        number: int | str,
         *,
         path: str | None = None,
         host_name: str | None = None,
@@ -408,7 +480,7 @@ class WorkRequests:
     ) -> str:
         name = host_name
         if not name and path:
-            host, _ = await self._require_host(path)
+            host, _ = await self._tracker(path, issue.tracker if issue else None)
             name = host.name
         source = f"{name} issue #{number}" if name else f"issue #{number}"
         await self._keeper.taint(session_id, source)
@@ -536,6 +608,8 @@ class WorkRequests:
             if not text:
                 return text
             cleaned = merged.out_of(text) if merged is not None else text
+            if values := get_global_values():
+                cleaned = values.out_of(cleaned)
             return str(self._agent.nets.out_of(session_id, cleaned)) if session_id is not None else cleaned
 
         return scrub

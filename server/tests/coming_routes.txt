@@ -3,8 +3,3 @@ POST /api/project/merge-all s4-7
 POST /api/sessions/{}/pull-requests m6-6a
 POST /api/sessions/{}/push-all m6-6a
 POST /api/sessions/{}/undo-merge m6-6a
-GET /api/hosts i8-4a
-POST /api/hosts/{}/sign-in i8-4a
-DELETE /api/hosts/{}/sign-in i8-4a
-POST /api/hosts/{}/token i8-4a
-POST /api/project/issues/{}/link-pr i8-4a

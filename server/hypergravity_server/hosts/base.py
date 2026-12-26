@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from abc import ABC, abstractmethod
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 from .. import git_run, git_work, words
 from ..agents.programs import find_program
 from ..files.hiding import without_secrets
+from ..files.net import get_global_values
 from ..git_run import GitProblem
 from ..hyg.words import plain
 from ..models import WorkRequest
@@ -57,6 +59,8 @@ _AUTH_ERROR_PARTS = (
     "not logged in",
     "no login",
     "http 401",
+    "http 403",
+    "403 forbidden",
     "401 unauthorized",
     "unauthorized",
     "authentication failed",
@@ -184,7 +188,8 @@ class PullRequestPage(BaseModel):
 
 
 class Issue(BaseModel):
-    number: int
+    number: int | str
+    tracker: str | None = None
     title: str
     state: Literal["open", "closed"] = "open"
     labels: list[str] = Field(default_factory=list)
@@ -195,6 +200,7 @@ class Issue(BaseModel):
 
 
 class IssuePage(BaseModel):
+    tracker: str | None = None
     issues: list[Issue] = Field(default_factory=list)
     page: int = 1
     has_more: bool = False
@@ -213,6 +219,9 @@ def clean_host_text(text: str | None, *, limit: int = 0, single_line: bool = Fal
     """Removes terminal escape codes, control chars, and secret-shaped values from host text."""
     if not text:
         return ""
+    text = re.sub(r"<[a-zA-Z/][^<>]*>", "", html.unescape(text)) if "<" in text or "&lt;" in text else text
+    if values := get_global_values():
+        text = values.out_of(text)
     if single_line:
         cleaned = words.clean_said(text)
     else:
@@ -221,6 +230,8 @@ def clean_host_text(text: str | None, *, limit: int = 0, single_line: bool = Fal
         normalized = stripped.replace("\r\n", "\n").replace("\r", "\n")
         safe = "".join(ch if ch.isprintable() or ch in ("\n", "\t") else " " for ch in normalized)
         cleaned = without_secrets(plain(safe, strict=False)).strip()
+    if values:
+        cleaned = values.out_of(cleaned)
     if limit > 0 and len(cleaned) > limit:
         return cleaned[: limit - 1].rstrip() + "…"
     return cleaned
@@ -232,7 +243,12 @@ def clean_url(raw: Any) -> str:
     cleaned = plain(raw.strip(), strict=True)
     if not cleaned or len(cleaned) > _MAX_URL_CHARS or any(ch.isspace() for ch in cleaned):
         return ""
-    parsed = urlparse(cleaned)
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError:
+        return ""
+    if parsed.username is not None or not parsed.hostname or "\\" in cleaned or clean_host_text(cleaned) != cleaned:
+        return ""
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
         return ""
     return cleaned
@@ -306,6 +322,8 @@ def refuse_host_secrets(text: str, *, what: str, where: str) -> None:
     """Blocks outgoing host text that looks like a secret before invoking any CLI."""
     if not text:
         return
+    if (values := get_global_values()) and values.out_of(text) != text:
+        raise HostProblem(words.host_secret_in_text(what, where))
     try:
         git_work.refuse_secrets_in_text(text, where=where)
     except GitProblem as exc:
@@ -416,7 +434,7 @@ async def run_host(
     except FileNotFoundError as exc:
         raise HostProblem(words.host_not_installed(host.name, host.cli)) from exc
     except GitProblem as exc:
-        raise HostProblem(words.host_action_failed(host.name, action, str(exc))) from exc
+        raise HostProblem(words.host_action_failed(host.name, action, clean_host_text(str(exc)))) from exc
     if code == 0:
         return code, out, err
     combined = f"{err}\n{out}"
@@ -425,8 +443,8 @@ async def run_host(
     if allow_not_found and is_not_found_error(combined):
         return code, out, err
     if is_not_found_error(combined):
-        raise HostNotFound(words.host_action_failed(host.name, action, err or out))
-    raise HostProblem(words.host_action_failed(host.name, action, err or out))
+        raise HostNotFound(words.host_action_failed(host.name, action, clean_host_text(err or out)))
+    raise HostProblem(words.host_action_failed(host.name, action, clean_host_text(err or out)))
 
 
 async def cli_installed(cli: str) -> bool:
@@ -443,6 +461,25 @@ class Host(ABC):
     cli: str
     name: str
     login_command: str
+
+    priority = 100
+    supports_issues = True
+    supports_pull_requests = True
+    auth_kind = "cli"
+
+    @property
+    def id(self) -> str:
+        return self.kind
+
+    def matches_remote(self, url: str) -> bool:
+        return git_work._host_of(git_work._plain_remote(url)) == self.kind
+
+    def for_project(self, url: str | None, project: str | None) -> Host:
+        """Issue-only adapters can return a bound copy without mutating the registry."""
+        return self
+
+    async def link_pr(self, folder: str, number: int, url: str, *, account: str | None = None) -> None:
+        raise HostNotSupported(words.HOST_NO_REMOTE)
 
     async def require_head(
         self,

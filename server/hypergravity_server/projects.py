@@ -94,7 +94,17 @@ class AllowedTool(BaseModel):
     schema_hash: str
 
 
-class Project(BaseModel):
+class HostBinding(BaseModel):
+    host_kind: Literal["github", "gitlab", "forgejo"] | None = None
+    host_account: str | None = None
+    host_url: str | None = None
+    tracker_kind: str | None = None
+    tracker_project: str | None = None
+    tracker_url: str | None = None
+    tracker_account: str | None = None
+
+
+class Project(HostBinding):
     # Commands that no session here asks about any more, exactly as they were written.
     always_allowed: list[str] = Field(default_factory=list)
     # MCP tools allowed without asking while their schema hash matches.
@@ -129,8 +139,6 @@ class Project(BaseModel):
     approved_layout: dict[str, str] = Field(default_factory=dict)
     # Default copy mode read from t3.json when the caller does not override it.
     default_env_mode: Literal["copy", "folder"] | None = None
-    host_kind: Literal["github", "gitlab", "forgejo"] | None = None
-    host_account: str | None = None
     branch_style: str | None = None
     repos: list[ProjectRepo] = Field(default_factory=list)
 
