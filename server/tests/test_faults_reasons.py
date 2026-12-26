@@ -71,9 +71,9 @@ def _split_said(message: str) -> tuple[str, str]:
 
 def test_program_failed_cleans_ansi_empty_lines_secrets_and_word_bounds() -> None:
     raw = f"\x1b[31mError:\x1b[0m\n\n\x1b]0;title\x07line\tone\x07\n\nAPI_KEY=my_private_val_99 {SECRET}"
-    msg = words.program_failed("Claude Code couldn’t finish the turn.", raw)
+    msg = words.program_failed("Claude Code couldn’t finish replying.", raw)
     opening, said = _split_said(msg)
-    assert opening == "Claude Code couldn’t finish the turn."
+    assert opening == "Claude Code couldn’t finish replying."
     assert said == "Error: line one API_KEY=... ..."
     assert "title" not in msg
     assert "my_private_val_99" not in msg
@@ -84,7 +84,7 @@ def test_program_failed_cleans_ansi_empty_lines_secrets_and_word_bounds() -> Non
     )
 
     key_err = words.program_failed(
-        "Claude Code couldn’t finish the turn.",
+        "Claude Code couldn’t finish replying.",
         "API_KEY=my_private_val_99 connection refused. Try again.",
     )
     assert failure(LastRun(outcome="error", detail=key_err)) == (
@@ -92,7 +92,7 @@ def test_program_failed_cleans_ansi_empty_lines_secrets_and_word_bounds() -> Non
         True,
     )
     email_err = words.program_failed(
-        "Codex couldn’t finish the turn.",
+        "Codex couldn’t finish replying.",
         "Cannot save the login of sam@example.com because disk is full.",
     )
     assert failure(LastRun(outcome="error", detail=email_err)) == (
@@ -100,7 +100,7 @@ def test_program_failed_cleans_ansi_empty_lines_secrets_and_word_bounds() -> Non
         True,
     )
     email_end_err = words.program_failed(
-        "Codex couldn’t finish the turn.",
+        "Codex couldn’t finish replying.",
         "Cannot save sam@example.com. Try again.",
     )
     assert failure(LastRun(outcome="error", detail=email_end_err)) == (
@@ -108,7 +108,7 @@ def test_program_failed_cleans_ansi_empty_lines_secrets_and_word_bounds() -> Non
         True,
     )
     four_dot_err = words.program_failed(
-        "Codex couldn’t finish the turn.",
+        "Codex couldn’t finish replying.",
         "Failed.... Next step.",
     )
     assert failure(LastRun(outcome="error", detail=four_dot_err)) == (
@@ -117,24 +117,24 @@ def test_program_failed_cleans_ansi_empty_lines_secrets_and_word_bounds() -> Non
     )
 
     mid_word = "abcdefg " * 50
-    _, trimmed = _split_said(words.program_failed("Codex couldn’t finish the turn.", mid_word))
+    _, trimmed = _split_said(words.program_failed("Codex couldn’t finish replying.", mid_word))
     assert trimmed.endswith("abcdefg…")
 
     exact_300 = ("abcdef " * 42) + "xyz123"
     assert len(exact_300) == 300
-    _, trimmed_exact = _split_said(words.program_failed("Codex couldn’t finish the turn.", exact_300))
+    _, trimmed_exact = _split_said(words.program_failed("Codex couldn’t finish replying.", exact_300))
     assert trimmed_exact.endswith("abcdef…")
 
     exact_300_period = ("abcdef " * 42) + "xyz12."
     assert len(exact_300_period) == 300
     _, kept_exact = _split_said(
-        words.program_failed("Codex couldn’t finish the turn.", exact_300_period)
+        words.program_failed("Codex couldn’t finish replying.", exact_300_period)
     )
     assert kept_exact == exact_300_period
 
     straddling_secret = ("word " * 57) + "bad " + SECRET + " end"
     _, redacted = _split_said(
-        words.program_failed("Claude Code couldn’t finish the turn.", straddling_secret)
+        words.program_failed("Claude Code couldn’t finish replying.", straddling_secret)
     )
     assert SECRET not in redacted
     assert "1234567890" not in redacted
@@ -142,11 +142,11 @@ def test_program_failed_cleans_ansi_empty_lines_secrets_and_word_bounds() -> Non
 
     assert (
         words.program_failed(
-            "Codex couldn’t finish the turn.",
+            "Codex couldn’t finish replying.",
             "  \x1b[31m\n\n\t\x1b[0m ",
-            empty="Codex couldn’t finish the turn and gave no details.",
+            empty="Codex couldn’t finish replying and gave no details.",
         )
-        == "Codex couldn’t finish the turn and gave no details."
+        == "Codex couldn’t finish replying and gave no details."
     )
 
 
@@ -162,13 +162,13 @@ def test_claude_ending_wraps_technical_errors_and_keeps_known_ones() -> None:
     )
     assert ending.outcome == "error" and ending.detail is not None
     opening, said = _split_said(ending.detail)
-    assert opening == "Claude Code couldn’t finish the turn."
+    assert opening == "Claude Code couldn’t finish replying."
     assert said.startswith("API error 500 ")
     assert said.endswith("abcdefg…")
     assert SECRET not in ending.detail
 
     empty = claude._ending({"type": "result", "is_error": True, "result": "\x1b[31m\n\n\x1b[0m"})
-    assert empty.detail == "Claude Code couldn’t finish the turn and gave no details."
+    assert empty.detail == "Claude Code couldn’t finish replying and gave no details."
 
     limit_msg = "You have reached your limit. Resets at 4pm (America/New_York)."
     assert claude._ending({"type": "result", "is_error": True, "result": limit_msg}).detail == limit_msg
@@ -215,7 +215,7 @@ async def test_claude_prompt_crash_wraps_last_error(monkeypatch: pytest.MonkeyPa
 def test_codex_errors_wrap_technical_and_keep_known_ones() -> None:
     msg = codex_in_words(f"\x1b[31mstream failed\x1b[0m\n\n{'abcdefg ' * 50}{SECRET}")
     opening, said = _split_said(msg)
-    assert opening == "Codex couldn’t finish the turn."
+    assert opening == "Codex couldn’t finish replying."
     assert said.startswith("stream failed ")
     assert said.endswith("abcdefg…")
     assert SECRET not in msg
@@ -223,7 +223,7 @@ def test_codex_errors_wrap_technical_and_keep_known_ones() -> None:
     ask_msg = codex_in_words("bad request", "couldn’t complete the request")
     assert ask_msg == "Codex couldn’t complete the request. It said: bad request."
 
-    assert codex_in_words("   ") == "Codex couldn’t finish the turn and gave no details."
+    assert codex_in_words("   ") == "Codex couldn’t finish replying and gave no details."
     assert codex_in_words("401 Unauthorized") == words.sign_in_first("Codex")
     assert codex_in_words("You hit your usage limit.") == "You hit your usage limit."
 
@@ -246,7 +246,7 @@ async def test_acp_errors_wrap_technical_and_keep_known_ones() -> None:
             "session/prompt", {}
         )
     opening, said = _split_said(str(caught.value))
-    assert opening == "Antigravity couldn’t finish the turn."
+    assert opening == "Antigravity couldn’t finish replying."
     assert said.startswith("upstream error ")
     assert said.endswith("abcdefg…")
     assert SECRET not in said
@@ -403,7 +403,7 @@ def test_claude_ending_falls_back_to_errors_when_result_cleans_empty() -> None:
             "errors": ["\x1b[31m\x1b[0m", "upstream HTTP 500"],
         }
     )
-    assert ending.detail == "Claude Code couldn’t finish the turn. It said: upstream HTTP 500."
+    assert ending.detail == "Claude Code couldn’t finish replying. It said: upstream HTTP 500."
 
 
 def test_agent_process_last_error_skips_blank_lines_and_redacts_and_caps() -> None:
@@ -498,8 +498,8 @@ def test_program_failed_strips_colon_sgr_charset_and_dcs_escapes() -> None:
         "\x1bPq#0;2;0;0;0\x1b\\boom",
         "\x1b]0;title\nboom",
     ):
-        assert words.program_failed("Codex couldn’t finish the turn.", raw) == (
-            "Codex couldn’t finish the turn. It said: boom."
+        assert words.program_failed("Codex couldn’t finish replying.", raw) == (
+            "Codex couldn’t finish replying. It said: boom."
         )
 
 
@@ -517,5 +517,5 @@ async def test_to_trash_timeout_names_trash_operation(
         raise GitProblem(f"{raw_name} timed out after 2 min.")
 
     monkeypatch.setattr(git_work, "_run", timed_out)
-    with pytest.raises(GitProblem, match=r"^Moving to the Trash timed out after 2 min\.$"):
+    with pytest.raises(GitProblem, match=r"^Moving to Trash timed out after 2 min\.$"):
         await git_work.to_trash(str(tmp_path / "copy"))

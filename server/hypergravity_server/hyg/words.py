@@ -1469,7 +1469,7 @@ def workers_no_usage(days: int) -> str:
 
 
 def workers_handover_set(enabled: bool) -> str:
-    return _i.t("hyg.workers_handover_set.3", "Auto hand-over is now {value}.", value=_i.t("hyg.workers_handover_set", 'on') if enabled else _i.t("hyg.workers_handover_set.2", 'off'))  # words: draft
+    return _i.t("hyg.workers_handover_set.3", "Auto handover is {value}", value=_i.t("hyg.workers_handover_set", 'on') if enabled else _i.t("hyg.workers_handover_set.2", 'off'))  # words: draft
 
 
 # Labels and messages for `hyg race`.
@@ -1499,12 +1499,12 @@ RACE_ACTION_FLAGS = _i.Word("hyg.RACE_ACTION_FLAGS", "Don’t combine -a, -m, --
 
 def race_confirm_remove(losing_count: int) -> str:
     if losing_count == 1:
-        return _i.t("hyg.race_confirm_remove", "Remove the losing copy and archive its session?")  # words: draft
-    return _i.t("hyg.race_confirm_remove.2", "Remove {count} and archive their sessions?", count=count(losing_count, 'losing copy', 'losing copies'))  # words: draft
+        return _i.t("hyg.race_confirm_remove", "Remove the losing copy and set aside its session?")  # words: draft
+    return _i.t("hyg.race_confirm_remove.2", "Remove {count} and set aside their sessions?", count=count(losing_count, 'losing copy', 'losing copies'))  # words: draft
 
 
 # Labels and messages for `hyg split` and `hyg land --group`.
-SPLIT_USAGE = _i.Word("hyg.SPLIT_USAGE", "Use hyg split [SESSION] or hyg split --start [GROUP].")  # words: draft
+SPLIT_USAGE = _i.Word("hyg.SPLIT_USAGE", "Use hyg split [SESSION] or hyg split --start [PLAN].")  # words: draft
 SPLIT_BAD_ID = _i.Word("hyg.SPLIT_BAD_ID", "Split plan ID isn’t valid.")  # words: draft
 SPLIT_NO_GROUPS = _i.Word("hyg.SPLIT_NO_GROUPS", "No draft split plans found in this folder.")  # words: draft
 SPLIT_SELECT_GROUP = _i.Word("hyg.SPLIT_SELECT_GROUP", "Multiple split plans match. Specify one by ID.")  # words: draft
@@ -1514,7 +1514,7 @@ SPLIT_PARTS_LABEL = _i.Word("hyg.SPLIT_PARTS_LABEL", "Parts")  # words: draft
 SPLIT_TOUCHES = _i.Word("hyg.SPLIT_TOUCHES", "touches")  # words: draft
 SPLIT_AFTER = _i.Word("hyg.SPLIT_AFTER", "after")  # words: draft
 SPLIT_CLASH = _i.Word("hyg.SPLIT_CLASH", "may clash with")  # words: draft
-GROUP_LAND_USAGE = _i.Word("hyg.GROUP_LAND_USAGE", "Use hyg land --group [GROUP].")  # words: draft
+GROUP_LAND_USAGE = _i.Word("hyg.GROUP_LAND_USAGE", "Use hyg land --group [PLAN].")  # words: draft
 GROUP_LAND_NO_MESSAGE = _i.Word("hyg.GROUP_LAND_NO_MESSAGE", "Don’t combine -m with --group.")  # words: draft
 GROUP_NO_READY = _i.Word("hyg.GROUP_NO_READY", "No split plan is ready to merge in this folder.")  # words: draft
 GROUP_SELECT_READY = _i.Word("hyg.GROUP_SELECT_READY", "Multiple split plans are ready. Specify one by ID.")  # words: draft
@@ -1533,7 +1533,7 @@ def race_keep_hint(race_id: str) -> str:
 
 
 def race_remove_hint(race_id: str) -> str:
-    return _i.t("hyg.race_remove_hint", "Remove the other copy with: hyg race remove-loser {race_id}", race_id=race_id)  # words: draft
+    return _i.t("hyg.race_remove_hint", "Remove losing copies with: hyg race remove-loser {race_id}", race_id=race_id)  # words: draft
 
 
 # Usage, confirmations, and status lines for `hyg rules suggest`.
@@ -1544,9 +1544,9 @@ RULES_SUGGEST_CONFLICT = _i.Word("hyg.RULES_SUGGEST_CONFLICT", "Use only one of 
 RULES_SUGGEST_ONLY_FLAGS = (  # words: draft
     _i.Word("hyg.RULES_SUGGEST_ONLY_FLAGS", "--accept, --later, and --never can only be used with hyg rules suggest.")
 )
-RULES_SUGGESTIONS_EMPTY = _i.Word("hyg.RULES_SUGGESTIONS_EMPTY", "No rule suggestions right now.")  # words: draft
+RULES_SUGGESTIONS_EMPTY = _i.Word("hyg.RULES_SUGGESTIONS_EMPTY", "No rule suggestions")  # words: draft
 RULES_SUGGEST_FROM = _i.Word("hyg.RULES_SUGGEST_FROM", "From")  # words: draft
-RULES_SUGGEST_SNOOZED = _i.Word("hyg.RULES_SUGGEST_SNOOZED", "Snoozed suggestion for 14 days.")  # words: draft
+RULES_SUGGEST_SNOOZED = _i.Word("hyg.RULES_SUGGEST_SNOOZED", "Snoozed suggestion for 14 days")  # words: draft
 RULES_SUGGEST_MUTED = _i.Word("hyg.RULES_SUGGEST_MUTED", "Won’t suggest this rule again for this project.")  # words: draft
 
 
@@ -1569,16 +1569,16 @@ def rule_suggestion_accept_confirm(target_file: str) -> str:
 
 
 def rule_suggestion_accepted(target_file: str) -> str:
-    return _i.t("hyg.rule_suggestion_accepted", "Added to {target_file}.", target_file=target_file)  # words: draft
+    return _i.t("hyg.rule_suggestion_accepted", "Added to {target_file}", target_file=target_file)  # words: draft
 
 
 def rule_suggestion_rule_saved(name: str, rule_id: str) -> str:
-    return _i.t("hyg.rule_suggestion_rule_saved", "Saved rule “{name}” ({rule_id}).", name=name, rule_id=rule_id)  # words: draft
+    return _i.t("hyg.rule_suggestion_rule_saved", "Saved rule “{name}” ({rule_id})", name=name, rule_id=rule_id)  # words: draft
 
 
 def rule_suggestion_hint(suggestion_id: str) -> str:
     return (  # words: draft
-        _i.t("hyg.rule_suggestion_hint", "hyg rules suggest --accept {suggestion_id} | --later {suggestion_id} | --never {suggestion_id}", suggestion_id=suggestion_id)
+        _i.t("hyg.rule_suggestion_hint", "hyg rules suggest --accept {suggestion_id}, --later {suggestion_id}, or --never {suggestion_id}", suggestion_id=suggestion_id)
     )
 
 
@@ -1609,18 +1609,18 @@ NIGHT_USAGE = (  # words: draft
     _i.Word("hyg.NIGHT_USAGE", "Use hyg night [status|plan|add|rm|reorder|settings|start|pause|stop|report].")
 )
 NIGHT_ADD_USAGE = _i.Word("hyg.NIGHT_ADD_USAGE", "Describe the task: hyg night add \"fix CSV header wrap\".")  # words: draft
-NIGHT_RM_USAGE = _i.Word("hyg.NIGHT_RM_USAGE", "Name one task ID to remove: hyg night rm ID.")  # words: draft
+NIGHT_RM_USAGE = _i.Word("hyg.NIGHT_RM_USAGE", "Name 1 task ID to remove: hyg night rm ID.")  # words: draft
 NIGHT_REORDER_USAGE = _i.Word("hyg.NIGHT_REORDER_USAGE", "Name queued task IDs in order: hyg night reorder ID [ID...].")  # words: draft
-NIGHT_REORDER_DUPLICATE = _i.Word("hyg.NIGHT_REORDER_DUPLICATE", "Each task ID can appear only once in reorder.")  # words: draft
+NIGHT_REORDER_DUPLICATE = _i.Word("hyg.NIGHT_REORDER_DUPLICATE", "List each task ID only once.")  # words: draft
 NIGHT_SETTINGS_USAGE = (  # words: draft
     _i.Word("hyg.NIGHT_SETTINGS_USAGE", "Use hyg night settings [--morning HOUR] [--disk-floor GB] "
     "[--only-when-idle | --anytime].")
 )
 NIGHT_IDLE_CONFLICT = _i.Word("hyg.NIGHT_IDLE_CONFLICT", "Use either --only-when-idle or --anytime, not both.")  # words: draft
 NIGHT_MORNING_RANGE = _i.Word("hyg.NIGHT_MORNING_RANGE", "Morning hour must be between 4 and 11.")  # words: draft
-NIGHT_FLOOR_RANGE = _i.Word("hyg.NIGHT_FLOOR_RANGE", "Disk floor must be between 1 and 100 GB.")  # words: draft
+NIGHT_FLOOR_RANGE = _i.Word("hyg.NIGHT_FLOOR_RANGE", "Minimum free disk space must be between 1 and 100 GB.")  # words: draft
 NIGHT_REPORT_USAGE = _i.Word("hyg.NIGHT_REPORT_USAGE", "Use hyg night report [SHIFT_ID] [--seen].")  # words: draft
-NIGHT_BAD_ID = _i.Word("hyg.NIGHT_BAD_ID", "That task or shift ID isn’t valid.")  # words: draft
+NIGHT_BAD_ID = _i.Word("hyg.NIGHT_BAD_ID", "Task or shift ID isn’t valid.")  # words: draft
 NIGHT_ADD_ONLY_FLAGS = (  # words: draft
     _i.Word("hyg.NIGHT_ADD_ONLY_FLAGS", "-a, --mode, --source, --ref, and --title can only be used with hyg night add.")
 )
@@ -1629,7 +1629,7 @@ NIGHT_SETTINGS_ONLY_FLAGS = (  # words: draft
     "can only be used with hyg night settings.")
 )
 NIGHT_SEEN_ONLY_FLAG = _i.Word("hyg.NIGHT_SEEN_ONLY_FLAG", "--seen can only be used with hyg night report.")  # words: draft
-NIGHT_NO_EXTRA_ARGS = _i.Word("hyg.NIGHT_NO_EXTRA_ARGS", "This subcommand takes no extra arguments.")  # words: draft
+NIGHT_NO_EXTRA_ARGS = _i.Word("hyg.NIGHT_NO_EXTRA_ARGS", "This command takes no extra arguments.")  # words: draft
 
 # Confirmations and headings for `hyg night`.
 NIGHT_TITLE = _i.Word("hyg.NIGHT_TITLE", "Night shift")  # words: draft
@@ -1637,21 +1637,21 @@ NIGHT_PLAN_HEADING = _i.Word("hyg.NIGHT_PLAN_HEADING", "Plan before starting")  
 NIGHT_RESUME_HEADING = _i.Word("hyg.NIGHT_RESUME_HEADING", "Resuming from last shift")  # words: draft
 NIGHT_NEEDS_TERMINAL = _i.Word("hyg.NIGHT_NEEDS_TERMINAL", "Needs confirmation in a terminal.")  # words: draft
 NIGHT_NOTHING_CHANGED = _i.Word("hyg.NIGHT_NOTHING_CHANGED", "Nothing changed.")  # words: draft
-NIGHT_LOCAL_AGENT = _i.Word("hyg.NIGHT_LOCAL_AGENT", "This Mac")  # words: draft
+NIGHT_LOCAL_AGENT = _i.Word("hyg.NIGHT_LOCAL_AGENT", "Model on this Mac")  # words: draft
 NIGHT_UNREAD = _i.Word("hyg.NIGHT_UNREAD", "unread")  # words: draft
 NIGHT_REPORT_TITLE = _i.Word("hyg.NIGHT_REPORT_TITLE", "Last night")  # words: draft
 NIGHT_REPORT_READY = _i.Word("hyg.NIGHT_REPORT_READY", "Ready")  # words: draft
 NIGHT_REPORT_NEEDS_YOU = _i.Word("hyg.NIGHT_REPORT_NEEDS_YOU", "Needs you")  # words: draft
 NIGHT_REPORT_NOT_DONE = _i.Word("hyg.NIGHT_REPORT_NOT_DONE", "Not done")  # words: draft
 NIGHT_REPORT_COST = _i.Word("hyg.NIGHT_REPORT_COST", "What it cost")  # words: draft
-NIGHT_REPORT_MARKED_SEEN = _i.Word("hyg.NIGHT_REPORT_MARKED_SEEN", "Marked report as read.")  # words: draft
+NIGHT_REPORT_MARKED_SEEN = _i.Word("hyg.NIGHT_REPORT_MARKED_SEEN", "Marked report as read")  # words: draft
 NIGHT_REPORT_NOT_MARKED_SEEN = _i.Word("hyg.NIGHT_REPORT_NOT_MARKED_SEEN", "Couldn’t mark report as read.")  # words: draft
-NIGHT_SHIFT_PAUSED = _i.Word("hyg.NIGHT_SHIFT_PAUSED", "Paused night shift.")  # words: draft
-NIGHT_SHIFT_STOPPED = _i.Word("hyg.NIGHT_SHIFT_STOPPED", "Stopped night shift.")  # words: draft
-NIGHT_SHIFT_STOPPING = _i.Word("hyg.NIGHT_SHIFT_STOPPING", "Stopping night shift.")  # words: draft
+NIGHT_SHIFT_PAUSED = _i.Word("hyg.NIGHT_SHIFT_PAUSED", "Paused night shift")  # words: draft
+NIGHT_SHIFT_STOPPED = _i.Word("hyg.NIGHT_SHIFT_STOPPED", "Stopped night shift")  # words: draft
+NIGHT_SHIFT_STOPPING = _i.Word("hyg.NIGHT_SHIFT_STOPPING", "Stopping night shift")  # words: draft
 NIGHT_SHIFT_FINISHED = _i.Word("hyg.NIGHT_SHIFT_FINISHED", "Night shift already finished.")  # words: draft
-NIGHT_SETTINGS_SAVED = _i.Word("hyg.NIGHT_SETTINGS_SAVED", "Saved night shift settings.")  # words: draft
-NIGHT_NO_NOT_TOUCHED = _i.Word("hyg.NIGHT_NO_NOT_TOUCHED", "Will not touch")  # words: draft
+NIGHT_SETTINGS_SAVED = _i.Word("hyg.NIGHT_SETTINGS_SAVED", "Saved night shift settings")  # words: draft
+NIGHT_NO_NOT_TOUCHED = _i.Word("hyg.NIGHT_NO_NOT_TOUCHED", "Won’t touch")  # words: draft
 
 
 def night_task_added(task_id: str, title: str) -> str:
@@ -1659,7 +1659,7 @@ def night_task_added(task_id: str, title: str) -> str:
 
 
 def night_task_removed(task_id: str) -> str:
-    return _i.t("hyg.night_task_removed", "Removed task {task_id}.", task_id=task_id)  # words: draft
+    return _i.t("hyg.night_task_removed", "Removed task {task_id}", task_id=task_id)  # words: draft
 
 
 def night_start_confirm(task_count: int, *, resuming: bool = False) -> str:
@@ -1700,9 +1700,9 @@ def night_settings_line(
     if morning_label:
         parts.append(_i.t("hyg.night_settings_line", "morning target {morning_label}", morning_label=morning_label))
     if disk_floor_gb is not None:
-        parts.append(_i.t("hyg.night_settings_line.2", "disk floor {_floor_gigabytes} GB", _floor_gigabytes=_floor_gigabytes(disk_floor_gb)))
+        parts.append(_i.t("hyg.night_settings_line.2", "minimum free disk space {_floor_gigabytes} GB", _floor_gigabytes=_floor_gigabytes(disk_floor_gb)))
     if only_when_idle is not None:
-        parts.append(_i.t("hyg.night_settings_line.3", "only when idle") if only_when_idle else _i.t("hyg.night_settings_line.4", "runs anytime (1 while in use)"))
+        parts.append(_i.t("hyg.night_settings_line.3", "only when idle") if only_when_idle else _i.t("hyg.night_settings_line.4", "runs anytime (1 task while in use)"))
     if not parts:
         return ""
     line = _i.listed(parts)
@@ -1710,7 +1710,7 @@ def night_settings_line(
 
 
 def night_plan_summary(fits: int, waits: int, morning_label: str) -> str:
-    return _i.t("hyg.night_plan_summary", "{fits} fit, {waits} wait, morning target {morning_label}", fits=_i.number(fits, ","), waits=_i.number(waits, ","), morning_label=morning_label)  # words: draft
+    return _i.t("hyg.night_plan_summary", "{fits} can run, {waits} waiting, morning target {morning_label}", fits=_i.number(fits, ","), waits=_i.number(waits, ","), morning_label=morning_label)  # words: draft
 
 
 def night_will_not_touch(items: list[str]) -> str:

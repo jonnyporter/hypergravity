@@ -1029,7 +1029,7 @@ class BitbucketHost(Host):
             f"{repo_url}/issues/{number}/comments",
             repo_url=repo_url,
             token=token,
-            action="link pull request",
+            action="link the pull request",
             check_repo_flag=True,
             payload={"content": {"raw": cleaned}},
         )

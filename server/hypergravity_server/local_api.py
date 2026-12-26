@@ -72,7 +72,7 @@ def _update_device_atomic(
     if allow_terminal is not None and not isinstance(allow_terminal, bool):
         raise ValueError("allow_terminal must be a boolean")
     if allow_terminal is True and target_rights != ALL:
-        raise ValueError("Terminal access requires full rights")
+        raise ValueError("Terminal access needs full rights.")
     if target_rights is None:
         # Preserve invalid saved rights when only turning allow_terminal off.
         new_terminal = False
@@ -249,7 +249,7 @@ def register_local_routes(
         phone_id = request.scope["phone"]
         info = request.app.state.devices.describe(phone_id)
         if info is None:
-            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
+            raise HTTPException(status_code=404, detail="This device isn’t paired.")  # words: draft
         return {
             "id": phone_id,
             "kind": info["kind"],
@@ -298,7 +298,7 @@ def register_local_routes(
         """A phone that pairs anew, or forgets this Mac, takes itself off the list. Its connections
         end with that, so the end is the answer."""
         if "phone" not in request.scope:
-            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
+            raise HTTPException(status_code=404, detail="This device isn’t paired.")  # words: draft
         phone_id = request.scope["phone"]
         request.app.state.devices.remove(phone_id)
         await request.app.state.notifications.clear_device(phone_id)
@@ -308,9 +308,9 @@ def register_local_routes(
         device_id: str, body: UpdateDeviceRightsRequest, request: Request
     ) -> dict[str, Any]:
         if body.rights is None and body.allow_terminal is None:
-            raise HTTPException(status_code=422, detail="Specify rights or allow_terminal.")
+            raise HTTPException(status_code=422, detail="Choose rights or terminal access.")
         if body.rights is not None and body.rights != "all" and body.allow_terminal is True:
-            raise HTTPException(status_code=422, detail="Terminal access requires full rights")
+            raise HTTPException(status_code=422, detail="Terminal access needs full rights.")
         devices = request.app.state.devices
         try:
             updated = _update_device_atomic(
@@ -324,7 +324,7 @@ def register_local_routes(
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         if updated is None:
-            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
+            raise HTTPException(status_code=404, detail="That device isn’t paired.")  # words: draft
         if body.rights == "look":
             await request.app.state.notifications.clear_device(device_id)
             updated["has_push"] = False
@@ -337,7 +337,7 @@ def register_local_routes(
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         if not known:
-            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
+            raise HTTPException(status_code=404, detail="That device isn’t paired.")  # words: draft
         await request.app.state.notifications.clear_device(device_id)
         return {"status": "removed"}
 

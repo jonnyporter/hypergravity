@@ -232,7 +232,7 @@ async def _submodule_module_info(
         raise GitProblem(f"Submodule {_repo_name(sub)} has an invalid module name.")  # words: draft
     module_dir = os.path.realpath(os.path.join(modules_root, *info.name.split("/")))
     if not Path(module_dir).is_relative_to(Path(modules_root)) or not os.path.isdir(module_dir):
-        raise GitProblem(f"Module data wasn’t found for {_repo_name(sub)}.")  # words: draft
+        raise GitProblem(f"Couldn’t find Git data for submodule {_repo_name(sub)}.")  # words: draft
     return module_dir, info.name
 
 
@@ -320,7 +320,7 @@ async def make_multi_copy(
                 target = _repo_target(repo)
                 if not target or not await _valid_branch_name(real_project, target):
                     raise GitProblem(
-                        f"Submodule {_repo_name(repo)} needs a valid branch to track before copying."  # words: draft
+                        f"Submodule {_repo_name(repo)} needs a valid branch to track before creating a copy."  # words: draft
                     )
                 parent_id = _repo_parent_id(repo)
                 parent = writable_by_id.get(parent_id) if parent_id else None
@@ -957,10 +957,10 @@ async def commit_multi(
         if rid not in messages:
             continue
         if _repo_read_only(repo):
-            mark_failed(repo, f"{_repo_name(repo)} is read only.")  # words: draft
+            mark_failed(repo, f"{_repo_name(repo)} is read-only.")  # words: draft
             continue
         if _repo_kind(repo) == "plain":
-            mark_failed(repo, f"{_repo_name(repo)} can’t be committed.")  # words: draft
+            mark_failed(repo, f"{_repo_name(repo)} isn’t a Git repository.")  # words: draft
             continue
         if child_names := failed_descendants.get(rid):
             mark_failed(repo, f"Commit changes in {child_names[0]} first.")  # words: draft

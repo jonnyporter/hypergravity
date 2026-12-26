@@ -905,7 +905,7 @@ def _is_auth_error(problem: str) -> bool:
     return any(word in low for word in ("401", "not logged in", "unauthorized", "sign in again"))
 
 
-def _in_words(problem: str, action: str = "couldn’t finish the turn") -> str:
+def _in_words(problem: str, action: str = "couldn’t finish replying") -> str:
     cleaned = clean_error(problem)
     if _is_auth_error(cleaned):
         return sign_in_first("Codex")

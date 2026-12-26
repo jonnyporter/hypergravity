@@ -434,7 +434,7 @@ def parse_preflight(output: str, *, expected_version: str = __version__) -> Pref
             detail = f"{spec.name} isn’t signed in."  # words: draft
             missing_agents.append(f"{spec.name} sign-in")
         elif signed_in is None:
-            detail = f"{spec.name} is installed. Sign-in wasn’t checked yet."  # words: draft
+            detail = f"{spec.name} is installed. Sign-in hasn’t been checked yet."  # words: draft
         agents.append(
             RemoteAgentStatus(
                 id=spec.id,

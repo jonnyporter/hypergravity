@@ -67,7 +67,7 @@ struct ImportedWorkTests {
             "is_scanning": false,
             "sources": [
                 ["id": "claude", "count": 910, "error": NSNull()],
-                ["id": "t3code", "count": 0, "error": "Couldn’t read T3 Code’s local store on this Mac."],
+                ["id": "t3code", "count": 0, "error": "Couldn’t read T3 Code data on this Mac."],
             ],
             "groups": [[
                 "project": "/Users/sam/Developer/harbor-api",

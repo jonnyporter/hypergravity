@@ -62,7 +62,7 @@ struct MultiRepoTests {
             "clash": ["state": "lines", "with": [["title": "main", "files": ["RetryClient.swift"], "kind": "lines", "is_main": true]]],
             "main": ["state": "open", "branch": "main", "lines": 22, "missing": 0],
         ]
-        let work = try Made.work("needs_you", "clash", "Clash in app, api didn’t merge", [
+        let work = try Made.work("needs_you", "clash", "Clash in app, api wasn’t merged", [
             "next": [
                 "do": "fix_clash",
                 "title": "Resolve clash",

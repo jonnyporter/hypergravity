@@ -558,7 +558,7 @@ def test_says_that_a_copy_is_still_there(client: TestClient, repo: Path, monkeyp
 
     monkeypatch.setattr("hypergravity_server.main.remove_copy", nothing)
     gone = client.delete(f"/api/sessions/{made['id']}").json()
-    assert gone == {"deleted": True, "kept": f"The copy couldn’t be removed. It’s still at {made['workspace_path']}."}
+    assert gone == {"deleted": True, "kept": f"Couldn’t remove the copy. It’s still at {made['workspace_path']}."}
 
 
 def test_a_copy_needs_git(client: TestClient, tmp_path: Path) -> None:
@@ -811,7 +811,7 @@ async def test_make_copy_with_base_commit_and_branch_name(repo: Path) -> None:
         await git_work.make_copy(str(repo), "bad-base", base_commit="deadbeefdeadbeef")
     with pytest.raises(GitProblem, match="Base commit"):
         await git_work.make_copy(str(repo), "flag-base", base_commit="-n")
-    with pytest.raises(GitProblem, match="Enter a branch name"):
+    with pytest.raises(GitProblem, match="Enter a valid branch name"):
         await git_work.make_copy(str(repo), "empty-br", branch_name="...")
 
     assert await git_work.remove_copy(str(copy)) == git_work.Removed()

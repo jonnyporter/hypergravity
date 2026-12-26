@@ -819,7 +819,7 @@ def read_claude_conversations(
     try:
         projects_fd = open_dir_chain(base, allow_parts)
     except RefusedPath:
-        return SourceScan("claude", (), error="Couldn’t read Claude Code’s local sessions on this Mac.", skipped=1)  # words: draft
+        return SourceScan("claude", (), error="Couldn’t read Claude Code sessions on this Mac.", skipped=1)  # words: draft
     if projects_fd is None:
         return SourceScan("claude", ())
     try:
@@ -869,7 +869,7 @@ def _scan_codex_date_tree(
     try:
         sessions_fd = open_dir_chain(base, allow_parts)
     except RefusedPath:
-        return 1, "Couldn’t read Codex’s local sessions on this Mac."  # words: draft
+        return 1, "Couldn’t read Codex sessions on this Mac."  # words: draft
     if sessions_fd is None:
         return 0, None
     try:
@@ -944,7 +944,7 @@ def _scan_codex_archived(
     try:
         archived_fd = open_dir_chain(base, allow_parts)
     except RefusedPath:
-        return 1, "Couldn’t read Codex’s local sessions on this Mac."  # words: draft
+        return 1, "Couldn’t read Codex sessions on this Mac."  # words: draft
     if archived_fd is None:
         return 0, None
     try:
@@ -999,7 +999,7 @@ def read_pi_conversations(
     try:
         sessions_fd = open_dir_chain(base, allow_parts)
     except RefusedPath:
-        return SourceScan("pi", (), error="Couldn’t read Pi’s local sessions on this Mac.", skipped=1)  # words: draft
+        return SourceScan("pi", (), error="Couldn’t read Pi sessions on this Mac.", skipped=1)  # words: draft
     if sessions_fd is None:
         return SourceScan("pi", ())
     try:

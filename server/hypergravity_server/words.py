@@ -3873,7 +3873,7 @@ RULE_DISK_LOW: Sentence = _i.Word("RULE_DISK_LOW", "Paused until more disk space
 # Shown when an external_once step was interrupted and cannot be retried safely.
 # words: draft
 RULE_UNCERTAIN: Sentence = _i.Word("RULE_UNCERTAIN", "Check whether this finished before running it again.")
-RULE_REVIEW_STEP: Line = "Review the waiting step in Rules"  # words: draft
+RULE_REVIEW_STEP: Line = _i.Word("RULE_REVIEW_STEP", "Review the waiting step in Rules")  # words: draft
 
 # Shown when a local_copy step cannot restore from a checkpoint after restart.
 # words: draft
@@ -3906,8 +3906,8 @@ RULE_TOKEN_BUDGET: Sentence = _i.Word("RULE_TOKEN_BUDGET", "Stopped at the usage
 # Shown when a second run is requested while the same rule is already running.
 # words: draft
 RULE_RUNNING: Sentence = _i.Word("RULE_RUNNING", "This rule is already running.")
-RULE_REVIEW_BEFORE_DELETE: Sentence = "Check whether the step finished before deleting this rule."  # words: draft
-RULE_REMOVED: Sentence = "The rule was deleted."  # words: draft
+RULE_REVIEW_BEFORE_DELETE: Sentence = _i.Word("RULE_REVIEW_BEFORE_DELETE", "Check whether the step finished before deleting this rule.")  # words: draft
+RULE_REMOVED: Sentence = _i.Word("RULE_REMOVED", "The rule was deleted.")  # words: draft
 
 # Shown when approving or denying a step whose state or payload hash changed.
 # words: draft
@@ -4390,13 +4390,14 @@ MULTI_PUSH_FAILED = _i.Word("MULTI_PUSH_FAILED", "Couldn’t push. Check the rem
 MULTI_LINK_FAILED = _i.Word("MULTI_LINK_FAILED", "Opened, couldn’t add links to the other requests.")  # words: draft
 
 
-__getattr__ = _i.constants(globals())
-
-
 def disk_full(free: int | None) -> str:
     if free is None:
-        return "Free some space on your Mac to keep working."  # words: draft
-    return f"Your Mac has {free // 1_000_000:,} MB free and needs more space to keep working."  # words: draft
+        return _i.t("disk_full", "Free some space on your Mac to keep working.")  # words: draft
+    return _i.t("disk_full.2", "Your Mac has {megabytes} MB free and needs more space to keep working.",  # words: draft
+                megabytes=f"{free // 1_000_000:,}")
 
 
-DISK_PAUSED = "Stopped because your Mac ran out of space"  # words: draft
+DISK_PAUSED = _i.Word("DISK_PAUSED", "Stopped because your Mac ran out of space")  # words: draft
+
+
+__getattr__ = _i.constants(globals())

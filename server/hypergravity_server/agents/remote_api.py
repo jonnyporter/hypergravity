@@ -676,7 +676,7 @@ class AnthropicAnswerReader:
             payload = json.loads(joined)
         except ValueError:
             # Omit raw JSON text because upstream slicing could leave an unscrubbed key prefix.
-            raise RuntimeError("Malformed SSE JSON payload.") from None
+            raise RuntimeError("Invalid JSON in the response stream.") from None
         if not isinstance(payload, dict):
             raise RuntimeError("Malformed SSE JSON record: expected object")
         return self._record(event_name or str(payload.get("type") or ""), payload)
@@ -917,10 +917,10 @@ def _raise_endpoint_error(name: str, exc: Exception, scrubber: SecretScrubber) -
     raw_msg = str(exc)
     # AnswerReader in lmstudio.py includes a 200-char raw SSE slice before scrubbing can run.
     if isinstance(exc, RuntimeError) and raw_msg.startswith("Malformed SSE JSON payload:"):
-        detail = "Malformed SSE JSON payload."
+        detail = "Invalid JSON in the response stream."
     else:
         detail = words.clean_error(scrubber.scrub(raw_msg))
-    opening = f"{name} couldn’t finish the turn."  # words: draft
+    opening = f"{name} couldn’t finish replying."  # words: draft
     raise AgentProblem(words.program_failed(opening, detail, empty=opening)) from None
 
 

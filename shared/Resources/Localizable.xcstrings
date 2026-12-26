@@ -45753,6 +45753,28 @@
           }
         }
       }
+    },
+    "Week.noneThisWeek": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None this week."
+          }
+        }
+      }
+    },
+    "Week.noSessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sessions for this count."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

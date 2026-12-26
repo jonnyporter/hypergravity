@@ -546,7 +546,7 @@ async def check_incoming_hooks(
                 disk_path = real_top / path
                 if not disk_path.is_symlink() or await _read_blob(folder, oid) != os.fsencode(os.readlink(disk_path)):
                     # words: draft
-                    raise GitProblem("The incoming merge changes the hooks folder link. Review it before merging.")
+                    raise GitProblem("This merge changes the Git hooks folder link. Nothing was merged. Review it before merging.")
     rel_dir = rel_dirs[0]
     hook_paths = {name if rel_dir == "." else f"{rel_dir}/{name}": name for name in dict.fromkeys(names)}
     listed = await _ask(folder, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", *hook_paths)
@@ -1363,7 +1363,7 @@ async def _commit_with_parts(
     root = await _do(folder, "rev-parse", "--show-toplevel")
     if await _ask(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
         # words: draft
-        raise GitProblem("A merge is in progress. Include all parts or finish the merge before committing.")
+        raise GitProblem("A merge is in progress. Nothing was committed. Include all changes or finish the merge before committing.")
     changed, new_paths, untracked = await _collect_changed_paths(folder, root, only)
     if not changed:
         raise NothingToCommit
@@ -1503,7 +1503,7 @@ async def push(
 async def new_branch(folder: str, name: str) -> str:
     name = branch_name(name)
     if not name:
-        raise GitProblem("Enter a branch name.")
+        raise GitProblem("Enter a valid branch name.")
     await _do(folder, "switch", "--create", name)
     return name
 
@@ -1713,7 +1713,7 @@ async def to_trash(path: str) -> bool:
     except GitProblem as exc:
         if "timed out after " in str(exc):
             raise GitProblem(
-                f"Moving to the Trash timed out after {span(120)}."  # words: draft
+                f"Moving to Trash timed out after {span(120)}."  # words: draft
             ) from exc
         raise
     return code == 0 and not os.path.lexists(path)
@@ -1750,7 +1750,7 @@ async def make_copy(
     if branch_name is not None:
         branch = _clean_branch(branch_name)
         if not branch:
-            raise GitProblem("Enter a branch name.")
+            raise GitProblem("Enter a valid branch name.")
         if await tip_of(root, f"refs/heads/{branch}") is not None:
             raise GitProblem(f"Branch {branch} already exists.")  # words: draft
     else:
@@ -1951,7 +1951,7 @@ async def remove_copy(
     if move_to_trash:
         layout = (await asyncio.to_thread(read_t3_config, project)).worktree_layout
         if layout and layout.remove:
-            layout_warning = "Skipped worktreeLayout.remove to keep the copy in the Trash."  # words: draft
+            layout_warning = "Skipped the layout removal command to keep the copy in the Trash."  # words: draft
             logger.warning("%s", layout_warning)
         for place in made:
             await asyncio.to_thread(shutil.rmtree, place, ignore_errors=True)

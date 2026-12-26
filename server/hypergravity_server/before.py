@@ -26,8 +26,8 @@ from .relay import MAX_PEERS, Room
 
 # words: draft. The app from then shows it as it is, also when somebody scans the code with it.
 WORDS = (
-    "The connection to your Mac is encrypted now. Update Hypergravity on this device, "
-    "then scan the code on your Mac once."
+    "The connection to your Mac is now encrypted. Update Hypergravity on this device, "
+    "then scan the QR code on your Mac."
 )
 # The app from today says with this that it was paired then. It never sends the old key itself.
 HEADER = "x-hypergravity-before"

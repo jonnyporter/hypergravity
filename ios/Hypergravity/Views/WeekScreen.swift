@@ -75,7 +75,7 @@ private struct WeekSection: View {
         VStack(alignment: .leading, spacing: 6) {
             if links.isEmpty {
                 SectionLabel(heading)
-                Text("None this week.").type(.small).foregroundStyle(HG.muted) // words: draft
+                Text(Copy.Week.noneThisWeek).type(.small).foregroundStyle(HG.muted)
             } else {
                 ReportGroup(title: heading, items: links) { link in
                     Button { selected = selected == link ? nil : link } label: {
@@ -94,7 +94,7 @@ private struct WeekSection: View {
                     Button(Copy.Week.tryAgain) { retry += 1 }.buttonStyle(.quiet())
                 } else if let sessions {
                     if sessions.isEmpty {
-                        Text("No sessions for this count.").type(.small) // words: draft
+                        Text(Copy.Week.noSessions).type(.small)
                     }
                     ReportGroup(title: "", items: sessions) { item in
                         ReportRow(title: item.title, detail: item.detail, sessionID: item.deleted ? nil : item.sessionID)

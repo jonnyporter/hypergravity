@@ -14,7 +14,7 @@ from .files.net import get_global_values, set_global_source
 STORE = KeychainStore(service="net.oovra.hypergravity.hosts")
 VALUES = Values()
 INVALID = "Check the tracker address and account."  # words: draft
-LOCKED = "Couldn’t access the tracker key in Keychain."  # words: draft
+LOCKED = "Couldn’t access the tracker key in your Mac’s Keychain."  # words: draft
 
 
 def safe(value: str) -> bool:

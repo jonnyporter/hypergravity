@@ -1772,7 +1772,7 @@ class AzureDevOpsHost(Host):
             "POST",
             f"{target.project_base}/_apis/wit/workitems/{checked}/comments?api-version={COMMENTS_API_VERSION}",
             auth=auth,
-            action="link pull request",
+            action="link the pull request",
             project_values=project_values,
             json_body={"text": f"Pull request: {cleaned_url}"},
         )

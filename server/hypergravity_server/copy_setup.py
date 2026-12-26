@@ -378,7 +378,7 @@ def _copy_include_sync(
         except (Refused, OSError):
             continue
         if found.data is None:
-            warnings.append(f"Skipped large .worktreeinclude file: {rel}.")  # words: draft
+            warnings.append(f"Skipped large file listed in .worktreeinclude: {rel}.")  # words: draft
             continue
         if not _ensure_copy_parents(real_copy, copies_root, parts[:-1]):
             continue
@@ -483,7 +483,7 @@ async def run_after_make(
         approved = (approved_layout or {}).get("create", "")
         if _hash_matches(approved, expected):
             ran_layout_create = True
-            await _emit_update(on_update, snapshot("running", "worktreeLayout.create", "Setting up copy, running layout create"))  # words: draft
+            await _emit_update(on_update, snapshot("running", "worktreeLayout.create", "Setting up copy, running layout command"))  # words: draft
             outcome = await _run_shell_command(
                 layout.create,
                 cwd=real_copy,
@@ -496,7 +496,7 @@ async def run_after_make(
             if outcome.error:
                 failed_command("worktreeLayout.create", outcome)
         else:
-            warnings.append("Skipped untrusted worktreeLayout.create command.")  # words: draft
+            warnings.append("Skipped unapproved worktreeLayout.create command.")  # words: draft
 
     if not ran_layout_create and not config.malformed:
         if config.worktree_sparse_patterns_path:
@@ -534,7 +534,7 @@ async def run_after_make(
         )
         approved = (approved_actions or {}).get(script.id, "")
         if not _hash_matches(approved, expected):
-            warnings.append(f"Skipped untrusted setup script {script.name}.")  # words: draft
+            warnings.append(f"Skipped unapproved setup script {script.name}.")  # words: draft
             continue
         if not os.path.isdir(real_copy):
             record_failure(script.name, "Copy folder not found")  # words: draft
@@ -625,7 +625,7 @@ async def run_layout_remove(
     expected = layout_trust_hash("remove", layout.remove, real_project)
     approved = (approved_layout or {}).get("remove", "")
     if not _hash_matches(approved, expected):
-        warning = "Skipped untrusted worktreeLayout.remove command."  # words: draft
+        warning = "Skipped unapproved worktreeLayout.remove command."  # words: draft
         logger.warning(warning)
         return LayoutRemoveResult(ran=False, warning=warning)
     values = await _load_project_values(real_project)
@@ -697,7 +697,7 @@ async def on_settled(
         approved = (approved_actions or {}).get(script.id, "")
         if not _hash_matches(approved, expected):
             result.skipped.append(script.id)
-            result.warnings.append(f"Skipped untrusted settle script {script.name}.")  # words: draft
+            result.warnings.append(f"Skipped unapproved settle script {script.name}.")  # words: draft
             continue
         if not os.path.isdir(real_copy):
             result.errors.append(f"Skipped settle script {script.name}: copy folder not found.")  # words: draft
@@ -751,7 +751,7 @@ async def clear_space(
 ) -> SpaceClearResult:
     """Clears explicitly confirmed, symlink-free, secret-free cache folders strictly inside `copies_folder()`."""
     if not confirm:
-        raise SpaceConflict(400, "Confirm cache removal before clearing.")  # words: draft
+        raise SpaceConflict(400, "Confirm before clearing package and build folders.")  # words: draft
     real_root = os.path.realpath(project_root)
     try:
         programs = await running_strict([real_root])

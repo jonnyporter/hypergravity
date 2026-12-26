@@ -384,7 +384,7 @@ def register_actions_routes(
             if body.trust_hash is None:
                 raise HTTPException(
                     status_code=403,
-                    detail="This action isn’t trusted yet. Review and approve it before running.",  # words: draft
+                    detail="This action needs approval. Review and approve it before running.",  # words: draft
                 )
             await projects.update(
                 root,
@@ -591,7 +591,7 @@ def register_actions_routes(
                     if any(_hash_matches(given, expected_create) for given in trust_hashes):
                         new_layout["create"] = expected_create
                 if not new_actions and not new_layout:
-                    raise HTTPException(status_code=403, detail="Review the changed setup commands.")  # words: draft
+                    raise HTTPException(status_code=403, detail="Setup commands changed. Review them again before approving.")  # words: draft
                 await request.app.state.projects.update(
                     project_root,
                     lambda cur: cur.model_copy(

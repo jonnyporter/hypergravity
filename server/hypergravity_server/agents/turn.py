@@ -1711,7 +1711,7 @@ class AgentTurn:
                     or store._clients.get(fresh_server.id) is None
                 ):
                     await self.refuse_step(
-                        proxy_id, "Blocked: this tool changed or became unavailable before it ran."
+                        proxy_id, "Tool didn’t run because it changed or became unavailable."
                     )
                     return False
             rt = self._runner._rt(session.id)
@@ -1807,14 +1807,14 @@ class AgentTurn:
         await self._ensure_nets()
         store = self._tools_store()
         if store is None:
-            return "No external MCP servers are configured.", False
+            return "No MCP servers are configured.", False
         server_ref = str(arguments.get("server") or "").strip()
         tool_ref = str(arguments.get("tool") or "").strip()
         query = str(arguments.get("query") or "").strip()
         if server_ref:
             match = self._find_server(store, server_ref)
             if match is None:
-                return f"Server not found: {self.scrub_text(server_ref)}.", True
+                return f"MCP server “{self.scrub_text(server_ref)}” wasn’t found.", True
             servers = [match]
         else:
             servers = self._servers_in_scope(store)
@@ -2012,12 +2012,12 @@ class AgentTurn:
     async def _proxy_call_tool(self, arguments: dict[str, Any]) -> tuple[str, bool]:
         session = await self.session_now()
         if session.agent_mode in ("ask", "plan"):
-            return "External tool calls aren’t allowed in Ask or Plan mode.", True  # words: draft
+            return "MCP tool calls aren’t allowed in Ask or Plan mode.", True  # words: draft
         server_ref = str(arguments.get("server") or "").strip()
         tool_ref = str(arguments.get("tool") or "").strip()
         raw_args = arguments.get("arguments")
         if not server_ref or not tool_ref:
-            return "Specify both server and tool.", True  # words: draft
+            return "Specify both an MCP server and a tool.", True  # words: draft
         if raw_args is None:
             tool_args: dict[str, Any] = {}
         elif isinstance(raw_args, dict):
@@ -2026,25 +2026,25 @@ class AgentTurn:
             return "Tool arguments must be an object.", True  # words: draft
         store = self._tools_store()
         if store is None:
-            return "No external MCP servers are configured.", True  # words: draft
+            return "No MCP servers are configured.", True  # words: draft
         server = self._find_server(store, server_ref)
         if server is None:
-            return f"Server not found: {self.scrub_text(server_ref)}.", True  # words: draft
+            return f"MCP server “{self.scrub_text(server_ref)}” wasn’t found.", True  # words: draft
         tool = self._find_tool(server, tool_ref)
         if tool is None or not tool.enabled:
             return (
-                f"Tool not found on {self.scrub_text(server.name)}: {self.scrub_text(tool_ref)}.",  # words: draft
+                f"Tool “{self.scrub_text(tool_ref)}” isn’t available on MCP server “{self.scrub_text(server.name)}”.",  # words: draft
                 True,
             )
         if tool.mode == "blocked":
             return (
-                f"{self.scrub_text(tool.name)} is blocked on {self.scrub_text(server.name)}.",  # words: draft
+                f"Tool “{self.scrub_text(tool.name)}” is blocked on MCP server “{self.scrub_text(server.name)}”.",  # words: draft
                 True,
             )
         client = store._clients.get(server.id)
         if client is None:
             return (
-                f"{self.scrub_text(server.name)} isn’t ready right now. Retry it under This Mac, Tools.",  # words: draft
+                f"MCP server “{self.scrub_text(server.name)}” isn’t ready. Retry it under This Mac, Tools.",  # words: draft
                 True,
             )
         orig_schema_hash = tool.schema_hash
@@ -2081,7 +2081,7 @@ class AgentTurn:
                     return self.scrub_text(self._steps[proxy_id][1].output or "Rejected by user."), True
             fresh_session = await self.session_now()
             if fresh_session.agent_mode in ("ask", "plan"):
-                msg = "External tool calls aren’t allowed in Ask or Plan mode."  # words: draft
+                msg = "MCP tool calls aren’t allowed in Ask or Plan mode."  # words: draft
                 await self.refuse_step(proxy_id, msg)
                 return msg, True
             fresh_server = self._find_server(store, server.id)
@@ -2095,7 +2095,7 @@ class AgentTurn:
                 or fresh_tool.schema_hash != orig_schema_hash
                 or fresh_client is None
             ):
-                msg = "Blocked: this tool changed or became unavailable before it ran."  # words: draft
+                msg = "Tool didn’t run because it changed or became unavailable."  # words: draft
                 await self.refuse_step(proxy_id, msg)
                 return msg, True
             await self._runner._wait_pending_taint(session.id)
@@ -2104,7 +2104,7 @@ class AgentTurn:
                 await self.refuse_step(proxy_id, msg)
                 return msg, True
             if pre_allowed and not self._tool_is_pre_allowed(fresh_session, fresh_server, fresh_tool):
-                msg = "Blocked: this tool’s permission changed before it ran."  # words: draft
+                msg = "Tool didn’t run because its permission changed."  # words: draft
                 await self.refuse_step(proxy_id, msg)
                 return msg, True
             await self._ensure_nets()
@@ -2113,7 +2113,7 @@ class AgentTurn:
                     fresh_tool.name, tool_args, timeout=fresh_server.timeout_seconds
                 )
             except TimeoutError:
-                msg = "The tool call timed out."  # words: draft
+                msg = "Tool call timed out."  # words: draft
                 # No remote reply arrived, so refuse instead of triggering taint via status="error".
                 await self.refuse_step(proxy_id, msg)
                 return msg, True

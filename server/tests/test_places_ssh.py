@@ -774,7 +774,7 @@ def test_parse_preflight_variants() -> None:
     assert linux.missing == ["Claude Code sign-in"]
     codex_status = next(a for a in linux.agents if a.id == "codex")
     assert codex_status.signed_in is None
-    assert "wasn’t checked" in (codex_status.detail or "")
+    assert "hasn’t been checked" in (codex_status.detail or "")
 
     # Exact 45 MiB boundary uses raw KiB before rounding GB for display.
     at_45 = parse_preflight(

@@ -412,7 +412,7 @@ async def test_describe_tool_and_use_skill_respect_scope_and_safety(
     assert secret not in detail
 
     missing, is_error = await turn.call_proxy_tool(DESCRIBE_TOOL_NAME, {"server": "Foreign"})
-    assert is_error and "Server not found" in missing
+    assert is_error and "wasn’t found" in missing
 
     skill_out, is_error = await turn.call_proxy_tool(USE_SKILL_TOOL_NAME, {"name": "deploy"})
     assert not is_error and "Steps include" in skill_out and secret not in skill_out

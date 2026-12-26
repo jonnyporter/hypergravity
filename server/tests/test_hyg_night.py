@@ -351,7 +351,7 @@ def test_night_status_plan_add_rm_reorder_settings(tmp_path: Path) -> None:
     assert hyg_words.NIGHT_PLAN_HEADING in out
     assert "Fix CSV header wrap" in out
     assert "agent/workspace/auto-approve" in out
-    assert "Will not touch:" in out and "Merges into main" in out
+    assert "Won’t touch:" in out and "Merges into main" in out
 
     # Missing agent_name still resolves known agent IDs via _agent_label.
     fallback_plan = _sample_plan(
@@ -377,7 +377,7 @@ def test_night_status_plan_add_rm_reorder_settings(tmp_path: Path) -> None:
         ]
     )
     code, out, _ = _run_hyg(lambda req: httpx.Response(200, json=fallback_plan), ["night", "plan"])
-    assert code == 0 and "This Mac" in out and "Claude Code" in out
+    assert code == 0 and "Model on this Mac" in out and "Claude Code" in out
 
     sent: list[tuple[str, str, Any]] = []
 
@@ -461,7 +461,7 @@ def test_night_status_plan_add_rm_reorder_settings(tmp_path: Path) -> None:
         {"morning_hour": 6, "disk_floor_gb": 8.5, "only_when_idle": True},
     )
     assert hyg_words.NIGHT_SETTINGS_SAVED in out
-    assert "disk floor 8.5 GB" in out and "only when idle" in out
+    assert "minimum free disk space 8.5 GB" in out and "only when idle" in out
 
     # Non-tenth disk floors keep exact precision instead of rounding to 5 GB.
     code, out, _ = _run_hyg(
@@ -471,7 +471,7 @@ def test_night_status_plan_add_rm_reorder_settings(tmp_path: Path) -> None:
         ),
         ["night", "settings"],
     )
-    assert code == 0 and "disk floor 4.96 GB" in out and "disk floor 5 GB" not in out
+    assert code == 0 and "minimum free disk space 4.96 GB" in out and "minimum free disk space 5 GB" not in out
 
     # Partial/empty settings omit missing fields instead of printing 12:00 AM or 0 GB.
     code, out, _ = _run_hyg(
@@ -537,7 +537,7 @@ def test_night_start_tty_confirm_and_gates() -> None:
     )
     assert code == 1 and out == ""
     assert hyg_words.NIGHT_NOTHING_CHANGED in err
-    assert "Will not touch:" in err
+    assert "Won’t touch:" in err
     assert "agent/workspace/auto-approve" in err
     assert all(path != "/api/night/start" for _, path, _ in sent)
 
@@ -680,7 +680,7 @@ def test_night_pause_stop_report_and_old_helper() -> None:
     assert "Fix CSV header wrap" in out and "+18 -4, 14 checks passed, no clash" in out
     assert "Handle empty invoice" in out and "Which value for empty tax?" in out
     assert "Rename fee column" in out and "Free disk space fell to 4.8 GB, minimum is 5.0 GB." in out
-    assert "This Mac, 2 tasks, $0" in out
+    assert "Model on this Mac, 2 tasks, $0" in out
     assert "Codex, 1 task, about $0.42" in out
     assert "Total time 1 h 48 min" in out
     assert all("/seen" not in url for _, url, _ in sent)
@@ -937,7 +937,7 @@ def test_rules_suggest_list_accept_later_and_never(tmp_path: Path) -> None:
     )
     assert code == 0 and kb.allowed_history == ["yn"]
     assert sent[1][2] == {"confirm": True, "expected_hash": "sha-existing"}
-    assert "Added to AGENTS.md." in out
+    assert "Added to AGENTS.md" in out
 
     # Accepting a brand-new file explicitly includes expected_hash: None.
     sent.clear()
@@ -965,7 +965,7 @@ def test_rules_suggest_list_accept_later_and_never(tmp_path: Path) -> None:
         keyboard=_FakeKeyboard(keys=["y"]),
     )
     assert code == 0
-    assert "Saved rule “My rule” (my-rule)." in out
+    assert "Saved rule “My rule” (my-rule)" in out
     assert "wh_once_999" not in out
     assert f"{hyg_words.RULES_WEBHOOK_SECRET_ONCE}\nwh_once_999" in err
 

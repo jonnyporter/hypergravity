@@ -501,7 +501,7 @@ def _validate_disk_floor(value: float) -> float:
         raise NightValidationError("Disk floor must be a number between 1 and 100 GB.")
     floor = float(value)
     if not math.isfinite(floor) or not (MIN_DISK_FLOOR_GB <= floor <= MAX_DISK_FLOOR_GB):
-        raise NightValidationError("Disk floor must be between 1 and 100 GB.")
+        raise NightValidationError("Minimum free disk space must be between 1 and 100 GB.")
     return floor
 
 

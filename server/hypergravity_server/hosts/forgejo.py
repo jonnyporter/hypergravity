@@ -733,7 +733,7 @@ class ForgejoHost(Host):
     async def link_pr(self, folder: str, number: int, url: str, *, account: str | None = None) -> None:
         check_number(number, what="issue")
         login = await self._optional_login_args(folder, account)
-        await run_host([self.cli, "comment", str(number), url, *login], folder, self, action="link pull request")  # words: draft
+        await run_host([self.cli, "comment", str(number), url, *login], folder, self, action="link the pull request")  # words: draft
 
     async def list_issues(
         self,

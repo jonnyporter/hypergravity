@@ -706,7 +706,7 @@ class ExternalMcpServer:
         if not isinstance(raw_label, str):
             raise ExternalMcpError(400, "Checkpoint label must be text.")  # words: draft
         if len(raw_label) > 120:
-            raise ExternalMcpError(400, "Checkpoint label is too long.")  # words: draft
+            raise ExternalMcpError(400, "Checkpoint label must be at most 120 characters.")  # words: draft
         session = self._matching_session(folder, sessions, prefer_copy=True)
         _, full_scrub = await self._scrubber(session, folder, root)
         label = full_scrub(raw_label)
@@ -722,7 +722,7 @@ class ExternalMcpServer:
         if not isinstance(raw_question, str) or not raw_question.strip():
             raise ExternalMcpError(400, "Question is required.")  # words: draft
         if len(raw_question) > 4000:
-            raise ExternalMcpError(400, "Question is too long.")  # words: draft
+            raise ExternalMcpError(400, "Question must be at most 4,000 characters.")  # words: draft
         raw_options = args.get("options", [])
         if raw_options is None:
             raw_options = []
@@ -731,7 +731,7 @@ class ExternalMcpServer:
             or len(raw_options) > 20
             or not all(isinstance(item, str) and len(item) <= 200 for item in raw_options)
         ):
-            raise ExternalMcpError(400, "Options must be a list of short text items.")  # words: draft
+            raise ExternalMcpError(400, "Options must be a list of up to 20 text items, up to 200 characters each.")  # words: draft
         session = self._matching_session(folder, sessions, prefer_copy=True)
         _, full_scrub = await self._scrubber(session, folder, root)
         prompt = full_scrub(raw_question.strip())
@@ -752,7 +752,7 @@ class ExternalMcpServer:
         folder, root, sessions = await self._resolve_project(args.get("path"))
         raw_message = args.get("message")
         if raw_message is not None and (not isinstance(raw_message, str) or len(raw_message) > 20_000):
-            raise ExternalMcpError(400, "Message must be text under 20,000 characters.")  # words: draft
+            raise ExternalMcpError(400, "Message must be text, at most 20,000 characters.")  # words: draft
         session = self._matching_session(folder, sessions, prefer_copy=True)
         if session is None or self._keeper.is_paused(session.id):
             raise ExternalMcpError(409, words.NO_SESSION_FOR_COPY)

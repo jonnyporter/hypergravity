@@ -487,7 +487,7 @@ def test_clash_rollback_partial_push_refused_and_crash_states() -> None:
     )
     assert w_clash.state == "needs_you"
     assert w_clash.why == "clash"
-    assert w_clash.line == "Clash in app, api didn’t merge"
+    assert w_clash.line == "Clash in app, api wasn’t merged"
     assert w_clash.next is not None and w_clash.next.do == "fix_clash"
     assert w_clash.next.note == "Both repositories are waiting until app is resolved"
     assert [other.do for other in w_clash.also] == ["show_clash"]
@@ -643,7 +643,7 @@ def test_long_names_stay_within_line_cap() -> None:
     line = words.multi_clash([long_name], ["api"])
     assert len(line) <= 60
     assert line.startswith("Clash in billing-")
-    assert "api didn’t merge" in line
+    assert "api wasn’t merged" in line
 
     rolled = words.multi_rolled_back("release-2026-12-main", [long_name], ["payments-api-service"])
     assert len(rolled) <= 60
@@ -734,7 +734,7 @@ def test_multi_repo_words_match_contract_drafts_and_avoid_banned_jargon() -> Non
         words.multi_changes_summary(2, 1),
         words.NO_REMOTE_LOCAL_ONLY,
     ]
-    assert samples[0] == "Clash in app, api didn’t merge"
+    assert samples[0] == "Clash in app, api wasn’t merged"
     assert samples[2] == "Checks failed in api, nothing merged"
     assert samples[3] == "Not merged into main, app failed, api reverted"
     assert samples[4] == "api merged, app didn’t"

@@ -255,7 +255,7 @@ async def _remove_session_files(
                 )
                 if removed is None:
                     # words: draft
-                    kept = f"The copy couldn’t be removed. It’s still at {session.workspace_path}."
+                    kept = f"Couldn’t remove the copy. It’s still at {session.workspace_path}."
                 else:
                     if removed.only_there and removed.in_trash:
                         note = words.copy_in_trash(removed.only_there)
@@ -264,7 +264,7 @@ async def _remove_session_files(
         except (GitProblem, OSError):
             if Path(session.workspace_path).exists():
                 # words: draft
-                kept = f"The copy couldn’t be removed. It’s still at {session.workspace_path}."
+                kept = f"Couldn’t remove the copy. It’s still at {session.workspace_path}."
     try:
         await forget_snapshots(session.copy_of or session.workspace_path, session.id)
     except (GitProblem, OSError):

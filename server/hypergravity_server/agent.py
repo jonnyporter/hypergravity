@@ -5019,7 +5019,7 @@ class AgentRunner:
             detail = in_words(
                 exc,
                 who=who,
-                action="couldn’t finish the turn",
+                action="couldn’t finish replying",
                 sanitize=effective_sanitize,
             )
             if effective_sanitize is not None:
@@ -5087,7 +5087,7 @@ class AgentRunner:
                 who = self._agent_display_name(session.agent_id) or session.agent_id
             else:
                 who = "LM Studio"
-            detail = in_words(exc, who=who, action="couldn’t finish the turn")[:500]
+            detail = in_words(exc, who=who, action="couldn’t finish replying")[:500]
             last_run = await self._end_run(session_id, "error", detail, run_id=run_id)
             async with rt.lock:
                 if rt.active_run_id == run_id:
@@ -5375,7 +5375,7 @@ class AgentRunner:
             matches = [srv for srv in visible if srv.name.casefold() == ref_cf]
             if len(matches) > 1:
                 raise _ToolCallBlocked(
-                    f"Multiple MCP servers are named '{server_ref}'. Use the server ID instead."  # words: draft
+                    f"Multiple MCP servers are named “{server_ref}”. Use the server ID instead."  # words: draft
                 )
             server = matches[0] if matches else None
         if server is None:
@@ -5391,20 +5391,20 @@ class AgentRunner:
                 tool = t_matches[0]
         if tool is None:
             raise _ToolCallBlocked(
-                f"Tool '{tool_ref}' not found on server {server.name}."  # words: draft
+                f"Tool “{tool_ref}” not found on MCP server {server.name}."  # words: draft
             )
         if not tool.enabled:
             raise _ToolCallBlocked(
-                f"Tool '{tool.name}' is disabled on server {server.name}."  # words: draft
+                f"Tool “{tool.name}” is turned off on MCP server {server.name}."  # words: draft
             )
         if tool.mode == "blocked":
             raise _ToolCallBlocked(
-                f"Blocked: tool '{tool.name}' on {server.name} is blocked in Tools settings.",  # words: draft
+                f"Tool “{tool.name}” on MCP server {server.name} is blocked in Tools settings.",  # words: draft
                 rejected=True,
             )
         if not tool.schema_hash:
             raise _ToolCallBlocked(
-                f"Refresh {server.name} before calling '{tool.name}'."  # words: draft
+                f"Refresh {server.name} before calling “{tool.name}”."  # words: draft
             )
         if require_ready:
             state = self.tools._effective_state(server)
@@ -5434,14 +5434,14 @@ class AgentRunner:
         except _ToolCallBlocked as exc:
             return str(exc)
         if tool.schema_hash != expected_hash:
-            return "This tool changed since you were asked. Review before allowing again."  # words: draft
+            return "This tool changed since you were asked. Review it before allowing."  # words: draft
         actual_fp = _server_fingerprint(server)
         if expected_fingerprint is not None and actual_fp != expected_fingerprint:
-            return "This server changed since you were asked. Review before allowing again."  # words: draft
+            return "This MCP server changed since you were asked. Review it before allowing."  # words: draft
         if approval_id is not None and (pin := self._mcp_approval_pins.get(approval_id)) is not None:
             pinned_fp, pinned_client = pin
             if actual_fp != pinned_fp or self.tools._clients.get(server.id) is not pinned_client:
-                return "This server changed since you were asked. Review before allowing again."  # words: draft
+                return "This MCP server changed since you were asked. Review it before allowing."  # words: draft
         return None
 
     def _describe_mcp_tools(
@@ -5497,7 +5497,7 @@ class AgentRunner:
                     blocks.append("\n".join(lines))
             if not blocks:
                 return ToolExecutionResult(
-                    output=f"No enabled MCP tool named '{tool_filter}' matched.",  # words: draft
+                    output=f"No enabled MCP tool named “{tool_filter}” matched.",  # words: draft
                     is_error=True,
                 )
             return ToolExecutionResult(output=truncate_output("\n\n".join(blocks)), is_error=False)
@@ -5868,12 +5868,12 @@ class AgentRunner:
                     blocked_msg = app_words.WEB_READ_ONLY
                 elif tc.name == "call_tool":
                     blocked_msg = (
-                        f"Blocked: session is in '{session.agent_mode}' (read-only) mode. "
-                        "External MCP tool calls aren’t permitted until the user switches to 'agent' or 'auto' mode."
+                        f"Blocked: session is in “{session.agent_mode}” (read-only) mode. "
+                        "External MCP tool calls aren’t allowed until the user switches to Agent or Auto mode."
                     )  # words: draft
                 else:
                     blocked_msg = (
-                        f"Blocked: session is in '{session.agent_mode}' (read-only) mode. "
+                        f"Blocked: session is in “{session.agent_mode}” (read-only) mode. "
                         f"Tool '{tc.name}' is not permitted until the user switches to 'agent' or 'auto' mode."
                     )
                 await self._emit_tool_validation_error(
@@ -6329,7 +6329,7 @@ class AgentRunner:
                             or self.tools._clients.get(fresh_srv.id) is not pinned_mcp_client
                         ):
                             raise _ToolCallBlocked(
-                                "Blocked: this server changed before execution.",  # words: draft
+                                "Blocked: this MCP server changed before execution.",  # words: draft
                                 rejected=True,
                             )
                         mcp_target = (fresh_srv, fresh_tool)

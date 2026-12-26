@@ -328,7 +328,7 @@ def test_help_lines_and_follow_commands() -> None:
         "hyg race keep",
         "hyg race remove-loser",
         "hyg split [SESSION]",
-        "--start [GROUP]",
+        "--start [ID]",
         "--group [ID]",
         "--clean",
     ):
@@ -461,7 +461,7 @@ def test_workers_output_json_and_handover_switch() -> None:
     pcode, pout, _ = _run_cli(handler, ["workers", "--hand-over", "on"])
     assert pcode == 0
     assert calls == [("PATCH", "/api/workers/settings", {}, {"hand_over_auto": True})]
-    assert "Auto hand-over is now on." in pout
+    assert "Auto handover is on" in pout
 
     pjcode, pjout, _ = _run_cli(handler, ["workers", "--hand-over", "off", "--json"])
     assert pjcode == 0

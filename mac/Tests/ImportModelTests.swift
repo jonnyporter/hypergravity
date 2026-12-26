@@ -329,7 +329,7 @@ final class ImportModelTests: XCTestCase {
         let client = FakeImportClient()
         let first = makeItem(id: "imp_1", title: "First chat")
         let second = makeItem(id: "imp_2", source: .codex, sourceID: "t2", title: "Second chat")
-        let t3Error = ImportSourceStatus(id: "t3code", count: 0, error: "Couldn’t read T3 Code’s local store on this Mac.")
+        let t3Error = ImportSourceStatus(id: "t3code", count: 0, error: "Couldn’t read T3 Code data on this Mac.")
         let gate = GateBox()
         let sawMidPoll = GateBox()
         let scanDone = FlagBox()
@@ -391,7 +391,7 @@ final class ImportModelTests: XCTestCase {
         XCTAssertEqual(model.displayTotal, 2)
         XCTAssertEqual(model.list.items.count, 2)
         XCTAssertEqual(model.visibleSourceErrors.map(\.id), ["t3code"])
-        XCTAssertEqual(ImportModel.sourceErrorText(t3Error), "Couldn’t read T3 Code’s local store on this Mac.")
+        XCTAssertEqual(ImportModel.sourceErrorText(t3Error), "Couldn’t read T3 Code data on this Mac.")
 
         model.dismissSourceError(id: "t3code")
         XCTAssertTrue(model.visibleSourceErrors.isEmpty)

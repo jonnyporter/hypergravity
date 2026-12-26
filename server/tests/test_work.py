@@ -668,10 +668,10 @@ def test_a_clock_has_the_day_when_it_is_not_today() -> None:
 
 
 def test_failure_keeps_reason_after_program_failed_prefix() -> None:
-    wrapped = words.program_failed("LM Studio couldn’t finish the turn.", "The model crashed")
+    wrapped = words.program_failed("LM Studio couldn’t finish replying.", "The model crashed")
     assert failure(LastRun(outcome="error", detail=wrapped)) == ("Stopped: The model crashed.", True)
     assert work_of(session("error", wrapped), WorkRecord(), Now()).line == "Stopped: The model crashed"
-    multi = words.program_failed("Codex couldn’t finish the turn.", "Connection refused. Try again.")
+    multi = words.program_failed("Codex couldn’t finish replying.", "Connection refused. Try again.")
     assert work_of(session("error", multi), WorkRecord(), Now()).line == "Stopped: Connection refused"
     assert failure(LastRun(outcome="error", detail="LM Studio failed. It said: ")) == (
         "Stopped: LM Studio failed.",

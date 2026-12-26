@@ -185,7 +185,7 @@ class AcpAgent:
             cleaned = clean_error(str(exc))
             if limit_of(cleaned, "", "", []) is not None:
                 raise AgentProblem(cleaned) from exc
-            action = "couldn’t finish the turn" if method == "session/prompt" else "couldn’t complete the request"
+            action = "couldn’t finish replying" if method == "session/prompt" else "couldn’t complete the request"
             raise AgentProblem(
                 program_failed(
                     f"{self._name} {action}.",  # words: draft
@@ -231,7 +231,7 @@ class AcpAgent:
             )
             await self._turn.status(
                 "thinking",
-                f"{self._name} offers no safer mode after outside text",  # words: draft
+                f"{self._name} has no safer mode after reading outside text",  # words: draft
             )
 
     async def _follow_mode(self) -> None:

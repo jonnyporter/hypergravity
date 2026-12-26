@@ -343,7 +343,7 @@ class Devices:
         old_rights = _device_rights(record)
         old_terminal = _device_allow_terminal(record)
         if allow_terminal is not None and (not isinstance(allow_terminal, bool) or (allow_terminal and rights != ALL)):
-            raise ValueError("Terminal access requires full rights")
+            raise ValueError("Terminal access needs full rights.")
         new_terminal = (old_terminal if allow_terminal is None else allow_terminal) and rights == ALL
         updated = {**record, "kind": _device_kind(record), "rights": rights, "allow_terminal": new_terminal}
         changed = (
@@ -372,7 +372,7 @@ class Devices:
         if record is None:
             return None
         if allow_terminal and _device_rights(record) != ALL:
-            raise ValueError("Terminal access requires full rights")
+            raise ValueError("Terminal access needs full rights.")
         old_terminal = _device_allow_terminal(record)
         updated = {**record, "allow_terminal": allow_terminal}
         if record.get("allow_terminal") is not allow_terminal:

@@ -489,7 +489,7 @@ class ClaudeCode:
         )
         detail = clean_said(words) or errors
         if not detail:
-            return done("error", "Claude Code couldn’t finish the turn and gave no details.")  # words: draft
+            return done("error", "Claude Code couldn’t finish replying and gave no details.")  # words: draft
         if "/login" in detail or "authentication" in detail.lower():
             return done("error", sign_in_first("Claude Code"))
         if (hit := limit_of(detail, "", "", [])) is not None:
@@ -499,9 +499,9 @@ class ClaudeCode:
         return done(
             "error",
             program_failed(
-                "Claude Code couldn’t finish the turn.",  # words: draft
+                "Claude Code couldn’t finish replying.",  # words: draft
                 detail,
-                empty="Claude Code couldn’t finish the turn and gave no details.",  # words: draft
+                empty="Claude Code couldn’t finish replying and gave no details.",  # words: draft
             ),
         )
 

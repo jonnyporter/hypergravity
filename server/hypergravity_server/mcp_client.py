@@ -331,7 +331,7 @@ async def validate_outbound_url(
         raise McpSsrfError("That address isn’t valid.") from exc  # words: draft
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
-        raise McpSsrfError("Only http and https addresses are allowed.")  # words: draft
+        raise McpSsrfError("Only HTTP and HTTPS addresses are allowed.")  # words: draft
     if parsed.username is not None or parsed.password is not None:
         raise McpSsrfError("Addresses can’t include a username or password.")  # words: draft
     raw_host = parsed.hostname
@@ -363,7 +363,7 @@ async def validate_outbound_url(
     if any(ip.is_loopback for ip in checked_ips) and not all_loopback:
         raise McpSsrfError("That address mixes local and external destinations.")  # words: draft
     if require_https and scheme != "https" and not (allow_loopback and all_loopback):
-        raise McpSsrfError("This address must use https://.")  # words: draft
+        raise McpSsrfError("That address must use HTTPS.")  # words: draft
     # Prefer IPv4 when DNS returns both families so localhost reaches IPv4-only listeners.
     pinned = next((str(ip) for ip in checked_ips if ip.version == 4), str(checked_ips[0]))
     canonical_url = urlunsplit((scheme, parsed.netloc, parsed.path, parsed.query, ""))
@@ -449,7 +449,7 @@ async def open_checked_stream(
             location = response.headers.get("location")
             if response.status_code in _REDIRECT_STATUSES and location:
                 if hop >= max_redirects:
-                    raise McpSsrfError("Server redirected too many times.")  # words: draft
+                    raise McpSsrfError("The MCP server redirected too many times.")  # words: draft
                 prev_origin = checked.origin
                 cur_url = urljoin(checked.url, location)
                 if response.status_code == 303 or (
@@ -469,7 +469,7 @@ async def open_checked_stream(
 
 def _size_limit_error(max_bytes: int) -> McpError:
     label = f"{max_bytes // (1024 * 1024)} MB" if max_bytes % (1024 * 1024) == 0 else f"{max_bytes} bytes"
-    return McpError(f"Server response exceeded the {label} limit.")  # words: draft
+    return McpError(f"The MCP server response exceeded the {label} limit.")  # words: draft
 
 
 async def read_limited_body(response: httpx.Response, max_bytes: int = MAX_HTTP_BODY_BYTES) -> bytes:
@@ -520,9 +520,9 @@ async def fetch_checked_json(
                 status = response.status_code
                 resp_headers = response.headers
     except TimeoutError as exc:
-        raise McpTimeoutError("Server didn’t respond in time.") from exc  # words: draft
+        raise McpTimeoutError("The MCP server timed out.") from exc  # words: draft
     except httpx.HTTPError as exc:
-        raise McpError(f"Couldn’t reach server: {sanitize_error(str(exc), scrubber)}.") from exc  # words: draft
+        raise McpError(f"Couldn’t reach the MCP server: {sanitize_error(str(exc), scrubber)}.") from exc  # words: draft
     if not body:
         return status, {}, resp_headers
     try:
@@ -530,11 +530,11 @@ async def fetch_checked_json(
     except (UnicodeDecodeError, ValueError) as exc:
         if status >= 400:
             return status, {}, resp_headers
-        raise McpError("Server returned invalid JSON.") from exc  # words: draft
+        raise McpError("The MCP server returned invalid JSON.") from exc  # words: draft
     if not isinstance(parsed, dict):
         if status >= 400:
             return status, {}, resp_headers
-        raise McpError("Server returned an unexpected JSON reply.")  # words: draft
+        raise McpError("The MCP server returned an unexpected JSON reply.")  # words: draft
     return status, parsed, resp_headers
 
 
@@ -590,14 +590,14 @@ async def _read_sse_reply(
         return found
     if (found := flush()) is not None:
         return found
-    raise McpError("Server closed the stream without answering.")  # words: draft
+    raise McpError("The MCP server closed the stream without answering.")  # words: draft
 
 
 def _rpc_error(message: dict[str, Any], scrubber: Scrubber | None) -> McpError:
     err = message.get("error")
     detail = err.get("message", "") if isinstance(err, Mapping) else str(err)
     cleaned = sanitize_error(str(detail), scrubber)
-    return McpError(f"Server error: {cleaned}." if cleaned else "Server returned an error.")  # words: draft
+    return McpError(f"MCP server error: {cleaned}." if cleaned else "The MCP server returned an error.")  # words: draft
 
 
 def _read_rss_bytes(pid: int) -> int | None:
@@ -676,7 +676,7 @@ class StdioMcpClient:
     def _build_env(self) -> dict[str, str]:
         for key in self._extra_env:
             if is_risky(key):
-                raise McpError(f"Environment variable {key} isn’t allowed.")  # words: draft
+                raise McpError(f"Environment key {key} isn’t allowed.")  # words: draft
         source = os.environ if self._base_env is None else self._base_env
         return {**without_secrets(source), **self._extra_env}
 
@@ -695,13 +695,13 @@ class StdioMcpClient:
 
     async def _restart_locked(self) -> dict[str, Any]:
         if self._manually_stopped:
-            raise McpError("Server is stopped.")  # words: draft
+            raise McpError("The MCP server is stopped.")  # words: draft
         now = self._clock()
         while self._restart_times and now - self._restart_times[0] > self._restart_window:
             self._restart_times.popleft()
         if len(self._restart_times) >= self._max_restarts:
             self.state = "failed"
-            self.last_error = "Server restarted too many times. Check its command and retry."  # words: draft
+            self.last_error = "The MCP server restarted too many times. Check its command and retry."  # words: draft
             raise McpError(self.last_error)
         self._restart_times.append(now)
         return await self._start_locked()
@@ -709,7 +709,7 @@ class StdioMcpClient:
     async def _ensure_ready(self) -> None:
         async with self._lifecycle_lock:
             if self._manually_stopped:
-                raise McpError("Server is stopped.")  # words: draft
+                raise McpError("The MCP server is stopped.")  # words: draft
             if self._proc is not None and self._proc.returncode is None and self.state == "ready":
                 return
             if self._idle_stopped:
@@ -724,7 +724,7 @@ class StdioMcpClient:
         await self._shutdown_locked(mark_stopped=False)
         if not self.command.strip():
             self.state = "failed"
-            self.last_error = "Server command can’t be empty."  # words: draft
+            self.last_error = "The MCP server command can’t be empty."  # words: draft
             raise McpError(self.last_error)
         env = self._build_env()
         self.state = "connecting"
@@ -746,7 +746,7 @@ class StdioMcpClient:
         except OSError as exc:
             self.state = "failed"
             detail = sanitize_error(exc.strerror or str(exc), self._scrub)
-            self.last_error = f"Couldn’t start server: {detail}."  # words: draft
+            self.last_error = f"Couldn’t start the MCP server: {detail}."  # words: draft
             raise McpError(self.last_error) from exc
         self._proc = proc
         try:
@@ -775,7 +775,7 @@ class StdioMcpClient:
             if not isinstance(exc, asyncio.CancelledError):
                 self.state = "failed"
                 if self.last_error is None:
-                    self.last_error = sanitize_error(str(exc), self._scrub) or "Server failed to initialize."
+                    self.last_error = sanitize_error(str(exc), self._scrub) or "Couldn’t start the MCP server."
             raise
         self.state = "ready"
         self._ever_connected = True
@@ -801,7 +801,7 @@ class StdioMcpClient:
                     seen_cursors.add(next_cursor)
                     cursor = next_cursor
         except TimeoutError as exc:
-            raise McpTimeoutError("Server didn’t respond in time.") from exc  # words: draft
+            raise McpTimeoutError("The MCP server timed out.") from exc  # words: draft
         return normalize_tools(raw_tools)
 
     async def call_tool(
@@ -908,7 +908,7 @@ class StdioMcpClient:
                     await self._send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
                     reply = await future
             except TimeoutError as exc:
-                raise McpTimeoutError("Server didn’t respond in time.") from exc  # words: draft
+                raise McpTimeoutError("The MCP server timed out.") from exc  # words: draft
             if "error" in reply:
                 raise _rpc_error(reply, self._scrub)
             result = reply.get("result")
@@ -1137,11 +1137,11 @@ class HttpMcpClient:
                             try:
                                 message = json.loads(raw.decode("utf-8"))
                             except (UnicodeDecodeError, ValueError) as exc:
-                                raise McpError("Server returned invalid JSON.") from exc  # words: draft
+                                raise McpError("The MCP server returned invalid JSON.") from exc  # words: draft
                             if not isinstance(message, dict):
-                                raise McpError("Server returned an unexpected JSON reply.")  # words: draft
+                                raise McpError("The MCP server returned an unexpected JSON reply.")  # words: draft
             except TimeoutError as exc:
-                self.last_error = "Server didn’t respond in time."  # words: draft
+                self.last_error = "The MCP server timed out."  # words: draft
                 raise McpTimeoutError(self.last_error) from exc
             except httpx.HTTPError as exc:
                 self.last_error = f"Couldn’t reach server: {sanitize_error(str(exc), self._scrub)}."  # words: draft

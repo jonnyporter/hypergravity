@@ -982,7 +982,7 @@ async def test_malformed_sse_payload_never_leaks_sliced_key(
     detail = fresh.last_run.detail or ""
     assert "sk-0123" not in detail
     assert secret not in detail
-    assert "Malformed SSE JSON payload." in detail
+    assert "Invalid JSON in the response stream." in detail
     assert "sk-0123" not in json.dumps(harness.listener.events)
 
 

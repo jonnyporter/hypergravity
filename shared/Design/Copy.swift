@@ -7969,6 +7969,10 @@ extension Copy {
         // words: draft
         static var counting: String { tr("Week.counting", "Counting this week") }
         // words: draft
+        static var noneThisWeek: String { tr("Week.noneThisWeek", "None this week.") }
+        // words: draft
+        static var noSessions: String { tr("Week.noSessions", "No sessions for this count.") }
+        // words: draft
         static var inMainHeading: String { tr("Week.inMainHeading", "In main") }
         // words: draft
         static var waitingHeading: String { tr("Week.waitingHeading", "Waiting") }

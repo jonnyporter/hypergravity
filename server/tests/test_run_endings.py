@@ -185,7 +185,7 @@ async def test_a_failure_keeps_its_reason(tmp_path: Path) -> None:
     _, run = await _run(tmp_path, Failing([]))
     assert (run["outcome"], run["detail"]) == (
         "error",
-        "LM Studio couldn’t finish the turn. It said: The model crashed.",
+        "LM Studio couldn’t finish replying. It said: The model crashed.",
     )
 
 

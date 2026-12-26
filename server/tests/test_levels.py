@@ -745,7 +745,7 @@ class _BridgeMac:
 
 
 def test_hyg_help_and_effort_validation(mac: Mac, tmp_path: Path) -> None:
-    assert "how long to think, such as low, medium or high" in hyg_main.HELP
+    assert "how long to think, such as low, medium, or high" in hyg_main.HELP
 
     # Parser accepts any level word (no fixed four-word choice list).
     for level in ("max", "ultra", "persistent", "none", "on", "future_word"):

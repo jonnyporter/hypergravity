@@ -990,12 +990,12 @@ class LinearHost(Host):
             )
             _parse_tool_payload(
                 result,
-                action="link pull request",
+                action="link the pull request",
                 expect_json=False,
                 project_values=project_values,
             )
 
-        await self._with_client(folder, account, run, action="link pull request")
+        await self._with_client(folder, account, run, action="link the pull request")
 
     async def view_request(
         self,
