@@ -40,7 +40,13 @@ final class AppState: ObservableObject {
     @Published private(set) var guestsSupport: PlacesFeatureSupport = .unknown
     @Published private(set) var isLoadingGuests = false
     @Published private(set) var guestsProblem: String?
-    @Published var sessions: [SessionSummary] = []
+    @Published var sessions: [SessionSummary] = [] {
+        didSet { groupCache.invalidate() }
+    }
+    private let groupCache = SessionGroups.Cache()
+    var sessionGroups: SessionGroups {
+        groupCache.groups(order: listOrder) { SessionGroups(sessions, order: listOrder) }
+    }
     @Published private(set) var hasLoadedSessions = false
     @Published private(set) var listOrder: ListOrder
     /// Archived session count reported by the helper; `nil` on older helpers without organization support.

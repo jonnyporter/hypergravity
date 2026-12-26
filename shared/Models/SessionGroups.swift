@@ -17,6 +17,25 @@ enum ListOrder: String, Codable, CaseIterable, Identifiable, Sendable {
 
 /// The sessions by how they stand (first what needs a person) or by project.
 struct SessionGroups: Equatable, Sendable {
+    /// Only a session edit, a held position or an order change can affect the groups.
+    @MainActor
+    final class Cache {
+        private var value: SessionGroups?
+        private var kept: [String: Work] = [:]
+
+        func invalidate() { value = nil }
+
+        func groups(
+            order: ListOrder, kept: [String: Work] = [:], build: () -> SessionGroups
+        ) -> SessionGroups {
+            if let value, value.order == order, self.kept == kept { return value }
+            let updated = build()
+            self.kept = kept
+            value = updated
+            return updated
+        }
+    }
+
     /// One roof row grouping linked split-plan parts across the session list.
     struct PlanRoof: Equatable, Identifiable, Sendable {
         let id: String

@@ -178,7 +178,7 @@ private struct BusyHome: View {
     }
 
     private var liveGroups: SessionGroups {
-        SessionGroups(appState.sessions, order: appState.listOrder)
+        appState.sessionGroups
     }
 
     private var presentedWorkersSheet: Binding<WorkersSheetTarget?> {
@@ -285,7 +285,7 @@ private struct BusyHome: View {
                     set: { order in
                         freeze.touch()
                         appState.setListOrder(order)
-                        freeze.reorder(SessionGroups(appState.sessions, order: order), reduceMotion: reduceMotion)
+                        freeze.reorder(liveGroups, reduceMotion: reduceMotion)
                     }
                 )
             ) { $0.title }

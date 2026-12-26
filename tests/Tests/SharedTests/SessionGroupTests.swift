@@ -3,6 +3,26 @@ import Testing
 @testable import Shared
 
 struct SessionGroupTests {
+    @MainActor @Test func repeatedDrawsReuseTheSameSessionOrder() throws {
+        let cache = SessionGroups.Cache()
+        let ready = try work("ready", "answered")
+        let sessions = try (0..<2_000).map { try Made.session("s\($0)", work: ready) }
+        var builds = 0
+        func read(_ order: ListOrder, kept: [String: Work] = [:]) -> SessionGroups {
+            cache.groups(order: order, kept: kept) {
+                builds += 1
+                return SessionGroups(sessions, kept: kept, order: order)
+            }
+        }
+        for _ in 0..<20 { _ = read(.state) }
+        #expect(builds == 1)
+        _ = read(.project)
+        _ = read(.project, kept: ["s0": ready])
+        cache.invalidate()
+        _ = read(.project, kept: ["s0": ready])
+        #expect(builds == 4)
+    }
+
     private func work(_ state: String, _ why: String, order: Int = 0) throws -> Work { try Made.work(state, why, "\(why) line", ["order": order]) }
 
     @Test func whatNeedsAPersonComesFirst() throws {

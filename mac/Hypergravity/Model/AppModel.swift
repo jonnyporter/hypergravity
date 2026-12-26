@@ -135,6 +135,7 @@ final class AppModel {
     /// With the choices just made, whether the helper has confirmed them or not.
     private(set) var sessions: [SessionSummary] = []
     private(set) var groups = SessionGroups([])
+    private let groupCache = SessionGroups.Cache()
     static let archivedPageSize = 50
 
     private(set) var approvals: [ApprovalRequest] = []
@@ -674,11 +675,17 @@ final class AppModel {
         let shown = (confirmed + unarchiving)
             .filter { !deleting.contains($0.id) }
             .map { changes[$0.id]?.applied(to: $0) ?? $0 }
-        if sessions != shown || !hasSessions { MacSpotlightIndex.update(shown) }
-        if sessions != shown { sessions = shown }
+        let changed = sessions != shown
+        if changed || !hasSessions { MacSpotlightIndex.update(shown) }
+        if changed {
+            sessions = shown
+            groupCache.invalidate()
+        }
         syncPreviewStores()
         keepPlaces(shown)
-        let sorted = SessionGroups(shown, kept: kept, order: preferences.listOrder)
+        let sorted = groupCache.groups(order: preferences.listOrder, kept: kept) {
+            SessionGroups(shown, kept: kept, order: preferences.listOrder)
+        }
         if groups != sorted { groups = sorted }
         // Reconcile queued merges even when neither ProjectView nor ProjectSidePanel is mounted.
         for work in projectWorks.values where work.isMerging {
