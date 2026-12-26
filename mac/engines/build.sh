@@ -5,11 +5,13 @@
 #   licenses      what their makers want said, for the About window
 #
 #   build.sh [llama] [mlx]   both, if none is named
+#   build.sh check <folder>  whether the engines in this folder belong to these sources
 #
 # The first needs git, cmake and Xcode, the second uv and Xcode. The internet is needed the first time: the
 # source of llama.cpp from github.com, checked by its commit, and packages from pypi.org, checked
 # by the sums in mlx-packages.txt.
 set -euo pipefail
+[[ "${1:-}" == check && -n "${2:-}" ]] && set -- check "${2:A}"
 cd "$(dirname "$0")"
 HERE="$PWD"
 WORK="$HERE/build"
@@ -24,6 +26,28 @@ PYTHON_VERSION=3.13
 
 say() { print -r -- "==> $*"; }
 stop() { print -r -- "engines: $*" >&2; exit 1; }
+
+# What an engine was made from, as a sum. An old engine would not fail but be slow, and nobody would know why.
+made_from() {
+  case "$1" in
+    llama) { print -r -- "$LLAMA_COMMIT"; cat "$HERE/llama.patch"; } ;;
+    mlx) cat "$HERE/mlx-packages.txt" "$HERE/pick-mlx.py" "$HERE"/neural/*(N) ;;
+  esac | shasum -a 256 | cut -c1-16
+}
+
+find_python() {
+  uv python find --offline --managed-python --no-project $PYTHON_VERSION 2>/dev/null \
+    || stop "uv has no Python $PYTHON_VERSION. Install it with: uv python install $PYTHON_VERSION"
+}
+
+check() {
+  local what python
+  for what in llama mlx; do
+    [[ "$(cat "$1/$what.made-from" 2>/dev/null)" == "$(made_from $what)" ]] || stop "$what in $1 was made from other sources than these."
+  done
+  # The program may use more of MLX than was picked for an earlier one.
+  python="$(find_python)" && "$python" -I -B "$HERE/pick-mlx.py" check "$1/mlx" "$WORKER"
+}
 
 build_llama() {
   local source="$WORK/llama.cpp"
@@ -52,6 +76,7 @@ build_llama() {
     || { grep -E 'error:' "$WORK/llama-build.log" | head -5 >&2; stop "llama-server did not build, see $WORK/llama-build.log"; }
   strip -x -o "$READY/llama-server" "$WORK/llama/bin/llama-server" 2>/dev/null
   chmod 755 "$READY/llama-server"
+  made_from llama > "$READY/llama.made-from"
 
   local notes="$READY/licenses"
   cp "$source/LICENSE" "$notes/llama.cpp.txt"
@@ -65,8 +90,7 @@ build_llama() {
 
 build_mlx() {
   local python all
-  python="$(uv python find --offline --managed-python --no-project $PYTHON_VERSION 2>/dev/null)" \
-    || stop "uv has no Python $PYTHON_VERSION. Install it with: uv python install $PYTHON_VERSION"
+  python="$(find_python)" || exit 1
   [[ -d "$WORKER" ]] || stop "The program for MLX models is not in the helper: $WORKER"
   say "MLX and its packages"
   all="$(mktemp -d "$WORK/mlx.XXXXXX")"
@@ -87,7 +111,13 @@ build_mlx() {
   "$python" -I -B pick-mlx.py check "$all/picked" "$WORKER"
   rm -rf "$READY/mlx"
   mv "$all/picked" "$READY/mlx"
+  made_from mlx > "$READY/mlx.made-from"
 }
+
+if [[ "${1:-}" == check ]]; then
+  check "${2:-$READY}"
+  exit
+fi
 
 mkdir -p "$READY/licenses"
 (( $# )) || set -- llama mlx

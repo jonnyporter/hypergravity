@@ -25,6 +25,8 @@ command -v uv >/dev/null || stop "uv is needed to build the app (not to run it).
 command -v xcodegen >/dev/null || stop "xcodegen is needed to build the app."
 [[ "$ENGINES" == none || -x "$ENGINES/llama-server" && -d "$ENGINES/mlx" ]] \
   || stop "The engines for local models are missing. Make them once with: mac/engines/build.sh"
+[[ "$ENGINES" == none ]] || "$MAC/engines/build.sh" check "$ENGINES" \
+  || stop "The engines for local models are older than their sources. Make them again with: mac/engines/build.sh"
 PYTHON="$(uv python find --offline --managed-python --no-project "$PYTHON_VERSION" 2>/dev/null)" \
   || stop "uv has no Python $PYTHON_VERSION. Install it with: uv python install $PYTHON_VERSION"
 PYTHON_HOME="$("$PYTHON" -I -c 'import sys; print(sys.base_prefix)')"
