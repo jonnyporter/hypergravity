@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 
 import mlx.core as mx
 import mlx.nn as nn
+from mlx.utils import tree_map
 
 from .best import best
 from .state import State
@@ -74,9 +75,15 @@ class Helper:
                 class_predicate=lambda path, _: path in packed,
             )
         net.load_weights(list(weights.items()))
-        mx.eval(net.parameters())
         net.eval()
         net.bind(network)
+        # In the kind of numbers the large model computes in. When both kinds of 16 bits meet, MLX goes on in 32, and
+        # a guess takes twice as long.
+        table = net.embed_tokens
+        kind = getattr(table, "scales", table.weight).dtype
+        own = {name: part for name, part in net.parameters().items() if name not in ("embed_tokens", "lm_head")}
+        net.update(tree_map(lambda a: a.astype(kind) if mx.issubdtype(a.dtype, mx.floating) else a, own))
+        mx.eval(net.parameters())
         # Layers of the large model whose output it looks at.
         self.wanted = tuple(config.target_layer_ids)
         # The most tokens it can guess at once.
@@ -184,8 +191,8 @@ def _from_int4(weights: dict[str, mx.array]) -> dict[str, mx.array]:
         elif part == "weight_scale":
             offset = weights[f"{plain}.weight_offset"].astype(mx.float32)
             scale = value.astype(mx.float32)
-            result[f"{plain}.scales"] = mx.repeat(scale, 4, axis=1).astype(mx.bfloat16)
-            result[f"{plain}.biases"] = mx.repeat(offset * scale, 4, axis=1).astype(mx.bfloat16)
+            result[f"{plain}.scales"] = mx.repeat(scale, 4, axis=1).astype(value.dtype)
+            result[f"{plain}.biases"] = mx.repeat(offset * scale, 4, axis=1).astype(value.dtype)
         elif part != "weight_offset":
             result[name] = value
     return result
