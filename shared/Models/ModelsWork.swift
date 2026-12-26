@@ -326,7 +326,6 @@ final class ModelsWork {
     @ObservationIgnored private var needsAnotherRefresh = false
     @ObservationIgnored private var modelsGeneration: UInt64 = 0
     @ObservationIgnored private var downloadsGeneration: UInt64 = 0
-    @ObservationIgnored private var settingsGeneration: UInt64 = 0
 
     init(
         _ helper: any ModelsHelper,
