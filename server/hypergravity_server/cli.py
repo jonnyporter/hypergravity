@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import io
 import os
+import signal
 import socket
 import sys
 import threading
+from contextlib import redirect_stdout, suppress
 from pathlib import Path
+from typing import BinaryIO
 
 import uvicorn
 from fastapi import FastAPI
@@ -39,6 +44,9 @@ from .lmstudio import start_local_server
 from .localmodels.service import installed
 from .main import create_app
 from .pairing import new_pairing_code, pairing_places, render_terminal_qr
+from .places.ssh import serve_stdio
+
+STARTED_BY_STDIO = "stdio"
 
 
 def _ensure_local_lm_studio_started(lm_studio_url: str) -> None:
@@ -109,6 +117,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="For the Mac app: hide the banner and stop when standard input closes.",
     )
+    parser.add_argument(
+        "--stdio",
+        action="store_true",
+        help="Speak length-framed JSON over stdin and stdout with no listening port.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -121,15 +134,21 @@ def main(argv: list[str] | None = None) -> int:
     lock = InstanceLock(db_path)
     try:
         lock.acquire(
-            port=cfg.port,
+            port=0 if args.stdio else cfg.port,
             server_id=cfg.server_id,
-            started_by=STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL,
+            started_by=(
+                STARTED_BY_STDIO
+                if args.stdio
+                else (STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL)
+            ),
         )
     except AlreadyRunningError as exc:
         print(f"Error: {exc}", file=sys.stderr, flush=True)
         return EXIT_ALREADY_RUNNING
 
     try:
+        if args.stdio:
+            return _run_stdio(cfg, db_path=db_path)
         try:
             listeners = open_listening_sockets(cfg.host, cfg.port)
         except PortInUseError as exc:
@@ -159,6 +178,110 @@ def _show_pairing_code(app: FastAPI, cfg: ServerConfig) -> None:
     print("Scan this QR code in the Hypergravity iOS app. It works for one phone and for ten minutes.")
     print("`hyg pair` shows a new one.")
     print(render_terminal_qr(str(code["pairing_uri"])))
+
+
+def _run_stdio(cfg: ServerConfig, *, db_path: Path) -> int:
+    """Serve over stdin and stdout with no listening sockets and no uvicorn."""
+    orig_stdout_fd: int | None = None
+    saved_stdout_fd: int | None = None
+    protocol_in: BinaryIO | None = None
+    protocol_out: BinaryIO | None = None
+    try:
+        orig_stdout_fd = sys.stdout.fileno()
+        stderr_fd = sys.stderr.fileno()
+    except (AttributeError, OSError, io.UnsupportedOperation):
+        protocol_out = getattr(sys.stdout, "buffer", None)
+    else:
+        raw_fd = os.dup(orig_stdout_fd)
+        try:
+            saved_stdout_fd = os.dup(orig_stdout_fd)
+            # Route stray prints or child output to stderr so framed stdout stays intact.
+            os.dup2(stderr_fd, orig_stdout_fd)
+            protocol_out = os.fdopen(raw_fd, "wb", buffering=0)
+        except Exception:
+            if saved_stdout_fd is not None:
+                with suppress(OSError):
+                    os.close(saved_stdout_fd)
+            with suppress(OSError):
+                os.close(raw_fd)
+            raise
+    try:
+        stdin_fd = sys.stdin.fileno()
+    except (AttributeError, OSError, io.UnsupportedOperation):
+        protocol_in = None
+    else:
+        raw_in_fd = os.dup(stdin_fd)
+        protocol_in = os.fdopen(raw_in_fd, "rb", buffering=0)
+    try:
+        with redirect_stdout(sys.stderr):
+            return asyncio.run(
+                _serve_stdio(
+                    cfg,
+                    db_path=db_path,
+                    protocol_in=protocol_in,
+                    protocol_out=protocol_out,
+                )
+            )
+    finally:
+        if protocol_in is not None:
+            with suppress(OSError):
+                protocol_in.close()
+        if saved_stdout_fd is not None and protocol_out is not None:
+            with suppress(OSError):
+                protocol_out.close()
+        if saved_stdout_fd is not None and orig_stdout_fd is not None:
+            with suppress(OSError):
+                os.dup2(saved_stdout_fd, orig_stdout_fd)
+            with suppress(OSError):
+                os.close(saved_stdout_fd)
+
+
+async def _serve_stdio(
+    cfg: ServerConfig,
+    *,
+    db_path: Path,
+    protocol_in: BinaryIO | None,
+    protocol_out: BinaryIO | None,
+) -> int:
+    commands = CommandRegistry.shared()
+    commands.use_file_for(db_path)
+    ended = commands.end_leftovers()
+    if ended:
+        print(
+            f"Stopped {ended} {'command' if ended == 1 else 'commands'} left over from a crash.",
+            file=sys.stderr,
+            flush=True,
+        )
+    allow_many_connections()
+    stop_event = threading.Event()
+    loop = asyncio.get_running_loop()
+    installed_sigterm = False
+    try:
+        loop.add_signal_handler(signal.SIGTERM, stop_event.set)
+        installed_sigterm = True
+    except (NotImplementedError, RuntimeError, ValueError):
+        pass
+    try:
+        app = create_app(
+            config=cfg,
+            network=None,
+            callers=None,
+            enable_mdns=False,
+            enable_wormhole=False,
+        )
+        app.state.started_by = STARTED_BY_STDIO
+        async with app.router.lifespan_context(app):
+            return await serve_stdio(
+                app,
+                token=cfg.token,
+                reader=protocol_in,
+                writer=protocol_out,
+                stop_event=stop_event,
+            )
+    finally:
+        if installed_sigterm:
+            with suppress(NotImplementedError, RuntimeError, ValueError):
+                loop.remove_signal_handler(signal.SIGTERM)
 
 
 def _serve(
