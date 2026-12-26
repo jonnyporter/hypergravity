@@ -15,7 +15,9 @@ let package = Package(
     name: "HypergravityShared",
     platforms: [.macOS(.v14), .iOS(.v17)],
     targets: [
-        .target(name: "Shared", path: "Sources/Shared", exclude: ["Fonts", "Shaders"], swiftSettings: headers, linkerSettings: link),
+        // The apps compile the same sources into themselves.
+        .target(name: "SwiftMath", path: "Sources/SwiftMath", exclude: ["LICENSE", "README.md"], resources: [.copy("mathFonts.bundle")]),
+        .target(name: "Shared", dependencies: ["SwiftMath"], path: "Sources/Shared", exclude: ["Fonts", "Shaders"], swiftSettings: headers, linkerSettings: link),
         .testTarget(
             name: "SharedTests",
             dependencies: ["Shared"],

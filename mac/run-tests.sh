@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.." || exit 1
 made="${TMPDIR:-/tmp}/hypergravity-mac-tests"; bundle="$made/HypergravityTests.xctest/Contents"; mkdir -p "$bundle/MacOS"
 exec 9> "$made/lock"; perl -MFcntl=:flock -e 'open my $lock, ">&=", 9; flock $lock, LOCK_EX'  # one at a time in this folder
 developer="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
-sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared mac/Hypergravity mac/Tests -name "*.swift" ! -path "*/App/Main.swift" | sort)
+sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared vendor/SwiftMath mac/Hypergravity mac/Tests -name "*.swift" ! -path "*/App/Main.swift" | sort)
 tests/parts.sh "$made/parts" "${sources[@]}"
 vt="${HYPERGRAVITY_VENDOR:-$PWD/vendor}/ghostty-vt.xcframework/macos-arm64_x86_64"
 flags=()
@@ -15,12 +15,14 @@ if [[ -f "$vt/libghostty-vt.a" ]]; then
 fi
 if ! xcrun --sdk macosx swiftc -disable-sandbox -emit-library -parse-as-library -Onone -swift-version 5 \
   -incremental -enable-batch-mode -j 8 -output-file-map "$made/parts/map.json" -emit-module-path "$made/parts/HypergravityTests.swiftmodule" \
-  "${flags[@]}" -module-name HypergravityTests -D DEBUG -D HG_TESTING -target arm64-apple-macos14.0 -module-cache-path "$made/cache" \
+  "${flags[@]}" -module-name HypergravityTests -D DEBUG -D HG_TESTING -D HG_SWIFTMATH -target arm64-apple-macos14.0 -module-cache-path "$made/cache" \
   -F "$developer/Library/Frameworks" -I "$developer/usr/lib" -L "$developer/usr/lib" -framework XCTest -lXCTestSwiftSupport \
   -Xlinker -bundle -Xlinker -rpath -Xlinker "$developer/Library/Frameworks" -Xlinker -rpath -Xlinker "$developer/usr/lib" \
   -o "$bundle/MacOS/HypergravityTests" "${sources[@]}" > "$made/build.txt" 2>&1; then
   grep -E "error:|^ld:" "$made/build.txt" | sort -u | head -40; echo "The Mac app does not compile together with its tests."; exit 1
 fi
+# The font of the formulas, where a built app has it too.
+mkdir -p "$bundle/Resources"; cp -R vendor/SwiftMath/mathFonts.bundle "$bundle/Resources/"
 cat > "$bundle/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

@@ -656,6 +656,11 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(opened.count, 1)
     }
 
+    @MainActor
+    func testAFormulaIsDrawnWithTheFontThatLiesInTheApp() {
+        XCTAssertNotNil(MathPicture.of("\\frac{a}{b}", isDisplay: true, fontSize: 15))
+    }
+
     func testOpeningAFileLeavesTheTextOfATableBehind() {
         let window = WindowModel(session: "s")
         window.openFile("prices.csv")

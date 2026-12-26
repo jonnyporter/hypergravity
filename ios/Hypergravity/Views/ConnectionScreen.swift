@@ -21,6 +21,15 @@ struct ConnectionScreen: View {
         )
     }
 
+    @ViewBuilder
+    private func license(_ name: String, _ title: String) -> some View {
+        if let file = Bundle.main.url(forResource: name, withExtension: "txt"), let notice = try? String(contentsOf: file, encoding: .utf8) {
+            DisclosureGroup(title) {
+                Text(verbatim: notice).font(.footnote).textSelection(.enabled)
+            }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ScreenHead(title: "Connection")
@@ -71,12 +80,8 @@ struct ConnectionScreen: View {
                         )
                     }
                     link("Support Hypergravity", "One-time tip", to: .tip)
-                    if let file = Bundle.main.url(forResource: "ghostty", withExtension: "txt"),
-                       let notice = try? String(contentsOf: file, encoding: .utf8) {
-                        DisclosureGroup("Ghostty license") { // words: draft
-                            Text(verbatim: notice).font(.footnote).textSelection(.enabled)
-                        }
-                    }
+                    license("ghostty", "Ghostty license") // words: draft
+                    license("swiftmath", "SwiftMath license") // words: draft
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {

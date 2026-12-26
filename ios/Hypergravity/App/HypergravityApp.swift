@@ -10,6 +10,10 @@ struct HypergravityApp: App {
     @StateObject private var pairing = PairingModel()
     @Environment(\.scenePhase) private var scenePhase
 
+    #if HG_SWIFTMATH
+    init() { MathRendererRegistry.useSwiftMath() }
+    #endif
+
     var body: some Scene {
         WindowGroup {
             RootView(pushDelegate: pushDelegate, openNotification: openNotification)

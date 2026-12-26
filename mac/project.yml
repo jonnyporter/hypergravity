@@ -13,6 +13,7 @@ settings:
     "VT_SLICE[sdk=iphonesimulator*]": ios-arm64-simulator
     SWIFT_INCLUDE_PATHS: '$(inherited) "$(VT_ROOT)/$(VT_SLICE)/Headers" "$(SRCROOT)/../mac/GhosttyLink"'
     LIBRARY_SEARCH_PATHS: '$(inherited) "$(VT_ROOT)/$(VT_SLICE)"'
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HG_SWIFTMATH"
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "2.0.0"
     CURRENT_PROJECT_VERSION: "1"
@@ -29,6 +30,10 @@ targets:
       - path: Hypergravity
       - path: ../shared
       - path: ../mac/licenses/ghostty.txt
+      - path: ../vendor/SwiftMath
+        excludes: [LICENSE, README.md, mathFonts.bundle]
+      - path: ../vendor/SwiftMath/mathFonts.bundle
+      - path: ../mac/licenses/swiftmath.txt
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.mac
@@ -82,12 +87,16 @@ targets:
         excludes: [App/Main.swift, Info.plist, Assets.xcassets, Hypergravity.entitlements]
       - path: ../shared
       - path: ../mac/licenses/ghostty.txt
+      - path: ../vendor/SwiftMath
+        excludes: [LICENSE, README.md, mathFonts.bundle]
+      - path: ../vendor/SwiftMath/mathFonts.bundle
+      - path: ../mac/licenses/swiftmath.txt
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.mac.tests
         GENERATE_INFOPLIST_FILE: YES
         # What only the tests may reach.
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG HG_TESTING"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG HG_TESTING HG_SWIFTMATH"
   # Embedded only by team.yml. Ad hoc app builds have no shared Keychain.
   HypergravityMacWidgets:
     type: app-extension

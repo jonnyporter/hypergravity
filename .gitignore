@@ -38,3 +38,4 @@ relay/.wrangler/
 !/vendor/README.md
 !/vendor/get.sh
 !/vendor/one-object.sh
+!/vendor/SwiftMath/

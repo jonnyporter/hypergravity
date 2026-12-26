@@ -8,6 +8,9 @@ enum Main {
     static func main() {
         let application = NSApplication.shared
         application.delegate = delegate
+        #if HG_SWIFTMATH
+        MathRendererRegistry.useSwiftMath()
+        #endif
         #if HG_TESTING
         application.setActivationPolicy(.accessory)
         #else

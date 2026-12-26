@@ -14,6 +14,7 @@ settings:
     "VT_SLICE[sdk=iphonesimulator*]": ios-arm64-simulator
     SWIFT_INCLUDE_PATHS: '$(inherited) "$(VT_ROOT)/$(VT_SLICE)/Headers" "$(SRCROOT)/../mac/GhosttyLink"'
     LIBRARY_SEARCH_PATHS: '$(inherited) "$(VT_ROOT)/$(VT_SLICE)"'
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HG_SWIFTMATH"
     SWIFT_VERSION: "5.9"
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "2.0.0"
@@ -32,6 +33,10 @@ targets:
           - "**/*.storekit"
       - path: ../shared
       - path: ../mac/licenses/ghostty.txt
+      - path: ../vendor/SwiftMath
+        excludes: [LICENSE, README.md, mathFonts.bundle]
+      - path: ../vendor/SwiftMath/mathFonts.bundle
+      - path: ../mac/licenses/swiftmath.txt
     dependencies:
       - target: HypergravityNotify
         embed: true
