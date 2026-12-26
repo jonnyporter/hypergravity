@@ -1465,17 +1465,18 @@ class WorkLander:
             self._say(entry, "merge", words.merges_into(branch))
             try:
                 merge = await git_merge.put_into(root, branch, facts.target_tip, checked.tip, **put_kwargs)
-                record.single_landing = SingleLanding(
-                    id=uuid.uuid4().hex, branch=branch, before=facts.target_tip, merge=merge, source=checked.tip
-                )
-                await self._keeper.save(id)
             except git_merge.Moved:
                 continue
             except git_merge.Clash as clash:
                 if auto := await self._maybe_auto_resolve(project, entry, record, branch, clash.files):
                     return auto
                 raise
-            # Record origins on the branch commit; never call followed() for two-parent put_into merges.
+            # Without a receipt we can still prove the landing, but cannot offer Undo.
+            record.single_landing = SingleLanding(
+                id=uuid.uuid4().hex, branch=branch, before=facts.target_tip, merge=merge, source=checked.tip
+            ) if merge else None
+            await self._keeper.save(id)
+            # Record origins on the branch commit.
             land_sha = committed_sha or pre_take_in_tip or checked.tip
             await self._record_origin_landed(id, land_sha, _checks_payload(checked, project_cfg.checks), project, root)
             self._say(entry, "prove", words.looks_for_every_line(branch))
