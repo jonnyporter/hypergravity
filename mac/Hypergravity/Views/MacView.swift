@@ -6,12 +6,13 @@ struct MacView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @State private var tools = MacToolsStore()
+    var morningReport: SpeechScript.MorningReport? = nil
 
     var body: some View {
         Group {
             switch window.macPage {
             case .overview:
-                MacOverview(tools: tools)
+                MacOverview(tools: tools, morningReport: morningReport)
             case let .model(id):
                 ModelPage(modelID: id)
                     .id(id)
@@ -73,6 +74,8 @@ private struct MacOverview: View {
 
     let tools: MacToolsStore
 
+    var morningReport: SpeechScript.MorningReport? = nil
+
     @State private var search = ""
     @State private var showsFoldersSheet = false
     @State private var agentsRouteReturned404 = false
@@ -86,6 +89,7 @@ private struct MacOverview: View {
         let title: String
         var id: String { agentID ?? "all" }
     }
+    @State private var morningReportAudio = MorningReportAudioModel()
 
     private var work: ModelsWork? { app.modelsWork }
 
@@ -126,6 +130,7 @@ private struct MacOverview: View {
             TopBar(hasRule: false) {
                 Text(Copy.Places.title).type(.macBar).foregroundStyle(HG.ink)
                 Spacer()
+                MorningReportReadAloudButton(model: morningReportAudio)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -152,6 +157,12 @@ private struct MacOverview: View {
                         .padding(.bottom, 20)
                     }
                     PlacesView().padding(.bottom, 28)
+                    if let speechProblem = morningReportAudio.error?.message {
+                        ProblemLine(text: speechProblem) {
+                            morningReportAudio.clearError()
+                        }
+                        .padding(.bottom, 20)
+                    }
                     agentsSection
                         .padding(.bottom, app.workersSupported ? 0 : 28)
                     if app.workersSupported {
@@ -222,6 +233,22 @@ private struct MacOverview: View {
                 agentsRouteReturned404 = AgentsEmptyState.isRouteMissing(error)
             }
         }
+        .task(id: morningReportLoadKey) {
+            if let morningReport {
+                morningReportAudio.setInjectedReport(morningReport)
+            } else if app.isConnected, let client = app.client {
+                await morningReportAudio.load {
+                    try? await client.fetchMorningReportSummary()
+                }
+            } else {
+                morningReportAudio.setInjectedReport(nil)
+            }
+        }
+        .onChange(of: morningReport) { _, next in
+            if let next {
+                morningReportAudio.setInjectedReport(next)
+            }
+        }
         .sheet(isPresented: $showsFoldersSheet) {
             if let work = app.modelsWork {
                 ModelFoldersSheet(work: work)
@@ -247,6 +274,10 @@ private struct MacOverview: View {
     private var agentsProbeKey: String {
         let running = app.supervisor.running
         return "\(app.isConnected)|\(app.hasOverview)|\(app.agents.isEmpty)|\(app.isOldHelper)|\(running?.port ?? 0)|\(running?.serverID ?? "")"
+    }
+
+    private var morningReportLoadKey: String {
+        "\(app.isConnected)|\(app.connectionGeneration)|\(morningReport != nil)"
     }
 
     // MARK: - Memory and live status

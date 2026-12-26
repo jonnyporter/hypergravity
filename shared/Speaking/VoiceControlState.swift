@@ -287,7 +287,7 @@ struct VoiceControlState: Equatable, Sendable {
     }
 
     static func formattedDuration(_ seconds: Double) -> String {
-        let clamped = seconds.isFinite ? max(0, Int(seconds.rounded(.down))) : 0
+        let clamped = seconds.isFinite ? max(0, Int(min(seconds, AudioPayload.maxDurationSeconds).rounded(.down))) : 0
         let minutes = clamped / 60
         let remainder = clamped % 60
         return String(format: "%d:%02d", minutes, remainder)

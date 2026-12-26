@@ -339,6 +339,7 @@ struct ChangesPage: View {
     @State private var showsAllNotes = false
     @State private var confirmingUndo: UndoPartRequest?
     @State private var whyLineUnsupported = false
+    @State private var speechError: String?
 
     /// Below this there is no room for two halves.
     static let splitWidth: CGFloat = 760
@@ -720,6 +721,7 @@ struct ChangesPage: View {
                     : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
                 secondaryLayout {
                     if count > 0 {
+                        readSummaryButton(changes)
                         Button("Ask about changes") { ask() }
                         Button("Copy changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
                     }
@@ -735,6 +737,33 @@ struct ChangesPage: View {
                 }
                 .buttonStyle(.macQuiet())
                 .padding(.top, 2)
+            } else if count > 0 {
+                readSummaryButton(changes)
+                    .padding(.top, 2)
+            }
+            if let speechError {
+                ProblemLine(text: speechError) { self.speechError = nil }
+                    .padding(.top, 4)
+            }
+        }
+    }
+
+    private func readSummaryButton(_ changes: WorkspaceChangesResponse) -> some View {
+        let target = MacSpeechPlayback.Target.changes(sessionID: session.id)
+        let isReading = MacSpeechPlayback.shared.isReading(target)
+        let isPreparing = MacSpeechPlayback.shared.activeTarget == target && MacSpeechPlayback.shared.isPreparing
+        return ReadAloudButton(
+            title: Copy.Speaking.readSummary,
+            isReading: isReading,
+            isPreparing: isPreparing
+        ) {
+            speechError = nil
+            let started = MacSpeechPlayback.shared.toggleChanges(
+                files: VoiceControlsModel.fileChanges(from: changes),
+                sessionID: session.id
+            )
+            if !started, let error = MacSpeechPlayback.shared.error {
+                speechError = error.message
             }
         }
     }

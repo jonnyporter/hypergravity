@@ -79,6 +79,7 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
     var loaded: Bool
     let isAbliterated: Bool
     let isVision: Bool
+    let acceptsAudio: Bool
     let fitsInMemory: Bool
     var state: ModelState
     var line: String?
@@ -111,6 +112,7 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         case loaded
         case isAbliterated = "is_abliterated"
         case isVision = "is_vision"
+        case acceptsAudio = "accepts_audio"
         case fitsInMemory = "fits_in_memory"
         case state
         case line
@@ -144,6 +146,7 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         loaded: Bool = false,
         isAbliterated: Bool = false,
         isVision: Bool = false,
+        acceptsAudio: Bool = false,
         fitsInMemory: Bool = true,
         contextMax: Int? = nil,
         contextAuto: Int? = nil,
@@ -176,6 +179,7 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         self.loaded = loaded || resolvedState == .loaded
         self.isAbliterated = isAbliterated
         self.isVision = isVision
+        self.acceptsAudio = acceptsAudio
         self.fitsInMemory = fitsInMemory && resolvedState != .tooLarge
         self.state = resolvedState
         self.line = line
@@ -210,6 +214,7 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         let rawLoaded: Bool? = c.kindly(.loaded)
         isAbliterated = try c.decodeIfPresent(Bool.self, forKey: .isAbliterated) ?? false
         isVision = try c.decodeIfPresent(Bool.self, forKey: .isVision) ?? false
+        acceptsAudio = c.kindly(.acceptsAudio) ?? false
         let rawFits: Bool? = c.kindly(.fitsInMemory)
 
         // Newer helpers may add states this version does not know. Keep the row with its line.

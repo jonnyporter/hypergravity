@@ -139,6 +139,7 @@ struct OwnMessage: View {
     let text: String
     var pictures: [String] = []
     var attachments: [MessageAttachment] = []
+    var audio: [AudioClip] = []
     /// A quieter line below, for a message that was sent while it worked.
     var note: String?
     var maxWidth: CGFloat = 330
@@ -152,6 +153,7 @@ struct OwnMessage: View {
                     }
                 }
             }
+            ClipLabels(clips: audio)
             if !attachments.isEmpty {
                 VStack(alignment: .trailing, spacing: 6) {
                     ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
@@ -220,6 +222,7 @@ struct SentMessage: View {
                     text: message.content,
                     pictures: message.imageDataURLs,
                     attachments: message.attachments,
+                    audio: message.audioClips,
                     note: note,
                     maxWidth: maxWidth
                 )
@@ -344,11 +347,23 @@ struct EarlierMessages: View {
     }
 }
 
+private struct ClipLabels: View {
+    let clips: [AudioClip]
+
+    var body: some View {
+        ForEach(clips) { clip in
+            Text("\(Copy.Speaking.clip), \(VoiceControlState.formattedDuration(clip.durationSeconds))")
+                .type(.label).foregroundStyle(HG.muted)
+        }
+    }
+}
+
 /// A message that waits its turn. It has a broken outline until it is on its way.
 struct QueuedMessage: View {
     let text: String
     var pictureCount = 0
     var attachmentCount = 0
+    var audio: [AudioClip] = []
     /// "Next in line", or its place further back.
     let place: String
     var isBusy = false
@@ -366,6 +381,7 @@ struct QueuedMessage: View {
                         .type(.label)
                         .foregroundStyle(HG.muted)
                 }
+                ClipLabels(clips: audio)
                 if attachmentCount > 0 {
                     Text(Copy.Docs.queuedWindows(attachmentCount))
                         .type(.label)
@@ -381,7 +397,9 @@ struct QueuedMessage: View {
             }
             HStack(spacing: 12) {
                 Text(place).type(.label).foregroundStyle(HG.dim)
-                Button("Send now", action: onSendNow).buttonStyle(.quiet(HG.muted, .label))
+                if audio.isEmpty {
+                    Button("Send now", action: onSendNow).buttonStyle(.quiet(HG.muted, .label))
+                }
                 Button("Remove", action: onRemove).buttonStyle(.quiet(HG.muted, .label))
             }
             .disabled(isBusy)

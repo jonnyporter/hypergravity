@@ -242,27 +242,49 @@ extension WindowModel {
         // A key belongs into a file and not into a conversation, so a message with one waits.
         // While a download is selected, `armQueuedStart` owns the key and Auto checks in order.
         case .start:
-            guard queuedStart == nil else { return }
+            guard queuedStart == nil, !startVoice.isBusy else { return }
             if let download = selectedDownload(in: app) {
+                guard startVoice.state.attachedClip == nil else { return }
                 start(app, download: download)
             } else if keys.maySend(new.text) {
                 start(app)
             }
         case .mac, .project, .decisions: break
         case let .session(id):
-            guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft else { return }
+            guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft,
+                  !conversation.voice.isBusy, !conversation.sendingDraft else { return }
+            guard !session.isImportedPhone else { return }
+            let audio = conversation.voice.state.attachedClip
             if SlashCommand.run(conversation.draft, session: session, window: self, app: app) {
                 conversation.draft = ""
             } else if terminal.pick(conversation.draft) {
                 return
             } else if keys.maySend(conversation.draft) {
-                Task { await conversation.send(now: now) }
+                if audio != nil, conversation.voice.sendRefusalMessage(
+                    content: conversation.draft, images: conversation.pictures, agentID: session.agentID,
+                    acceptsAudio: session.worker.acceptsAudio(agents: app.agents, models: app.models)
+                ) != nil { return }
+                let text = conversation.draft
+                let pictures = conversation.pictures
+                let pins = conversation.pins
+                Task {
+                    guard conversation.draft == text, conversation.pictures == pictures, conversation.pins == pins,
+                          let latest = app.session(id), !latest.isImportedPhone,
+                          audio == nil || latest.worker.acceptsAudio(agents: app.agents, models: app.models) else { return }
+                    await conversation.send(now: now, audio: audio)
+                }
             }
         }
     }
 
     private func start(_ app: AppModel, download: ModelDownload? = nil) {
-        guard new.isReady, !isStarting, queuedStart == nil else { return }
+        let audio = startVoice.state.attachedClip
+        guard !startVoice.isBusy, new.isReady || audio != nil, !isStarting, queuedStart == nil else { return }
+        if audio != nil {
+            guard download == nil, let worker = new.worker ?? app.suggestedWorker,
+                  startVoice.sendRefusalMessage(content: new.text, images: new.pictures, agentID: worker.agentID,
+                      acceptsAudio: worker.acceptsAudio(agents: app.agents, models: app.models)) == nil else { return }
+        }
         if let download {
             if new.folder == nil, app.suggestedFolder == nil {
                 FolderPanel.choose { [weak self] folder in
@@ -292,11 +314,12 @@ extension WindowModel {
             }
             return
         }
+        let request = new
         isStarting = true
         Task {
             defer { isStarting = false }
-            guard let id = await app.startSession(new) else { return }
-            resetNew(app)
+            guard let id = await app.startSession(request, audio: audio) else { return }
+            if new == request && startVoice.state.attachedClip == audio { resetNew(app) }
             show(id)
         }
     }

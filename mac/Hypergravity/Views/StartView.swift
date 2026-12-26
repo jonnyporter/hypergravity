@@ -11,6 +11,7 @@ struct StartView: View {
     @State private var isLoadingStarters = false
     @State private var hasChosenMode = false
     @State private var importEntry = ImportEntryModel()
+    private var voice: VoiceControlsModel { window.startVoice }
 
     var body: some View {
         @Bindable var window = window
@@ -84,10 +85,18 @@ struct StartView: View {
         }
         .onAppear {
             if window.new.text.isEmpty { window.new.mode = app.preferences.lastMode }
+            voice.updateSystem(.live(client: app.client))
+            voice.attachPlaybackListener()
             window.syncQueuedStartWatch(with: app.modelsWork)
             advanceQueuedStartIfPossible()
             syncSelectedDownloadWorker()
             window.focus()
+        }
+        .onChange(of: app.connectionGeneration) { _, _ in
+            voice.updateSystem(.live(client: app.client))
+        }
+        .onDisappear {
+            voice.detach()
         }
         .task(id: app.isConnected) {
             guard app.isConnected else { return }
@@ -609,6 +618,9 @@ struct StartView: View {
                 folder: selectedFolder,
                 seesPictures: selectedDownload != nil ? true : (worker?.seesPictures(models: app.models) ?? true),
                 focusRequest: window.focusRequest,
+                voice: voice,
+                voiceSource: .project(path: selectedFolder, workspaceName: selectedFolder.map(PathWords.name)),
+                acceptsAudio: selectedDownload == nil && worker?.acceptsAudio(agents: app.agents, models: app.models) == true,
                 onSend: { window.send(now: false, app) }
             ) {
                 ModeChoice(mode: window.new.mode, approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in

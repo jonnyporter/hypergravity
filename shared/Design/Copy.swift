@@ -3924,6 +3924,7 @@ enum Copy {
         static let releaseHint = "Release to finish"
         // words: draft
         /// Where: quiet note on an attached audio clip pill. Longest: 48.
+        static let clip = "Audio clip" // words: draft
         static let audioClipNote = "Audio clip, leaves this device when sent"
         // words: draft
         /// Where: error lines for audio size, duration, frame cap, and model support. Longest: 80 each.

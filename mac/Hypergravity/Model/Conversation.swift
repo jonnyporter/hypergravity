@@ -46,6 +46,7 @@ final class Conversation: Identifiable {
     func addPin(_ pin: PreviewPin) {
         if pins.count + sendingPins < PreviewPin.maxPerMessage { pins.append(pin) }
     }
+    @ObservationIgnored lazy var voice = VoiceControlsModel()
 
     /// How long finished steps took, where it was seen here.
     private(set) var seconds: [String: Double] = [:]
@@ -94,7 +95,8 @@ final class Conversation: Identifiable {
     }
 
     var hasDraft: Bool {
-        !pins.isEmpty || !pictures.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        voice.state.attachedClip != nil || !pins.isEmpty || !pictures.isEmpty
+            || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var effectiveReview: ChangeReview? {
@@ -105,30 +107,34 @@ final class Conversation: Identifiable {
         (changes?.comments ?? []).filter { $0.sentInMessageID == nil }
     }
 
-    /// Sends what is in the box. While it works the message goes in line, or in front with
-    /// `now`. If it does not arrive, it goes back into the box.
-    func send(now: Bool = false) async {
-        guard hasDraft else { return }
+    // Leave the draft in place until it arrives. Typing can continue while sending.
+    private(set) var sendingDraft = false
+
+    func send(now: Bool = false, audio: AudioPayload? = nil) async {
+        guard !sendingDraft, audio == voice.state.attachedClip, !voice.isBusy, hasDraft else { return }
+        sendingDraft = true
+        defer { sendingDraft = false }
         let text = draft
         let images = pictures
         let sentPins = pins
         sendingPins += sentPins.count
         defer { sendingPins -= sentPins.count }
         pins = []
-        draft = ""
-        pictures = []
         let didSend: Bool
         if socket.agentState.canSteer {
-            didSend = await socket.sendSteer(content: text, mode: now ? .interrupt : .queue, images: images, pins: sentPins)
+            didSend = await socket.sendSteer(
+                content: text, mode: now ? .interrupt : .queue, images: images, pins: sentPins, audio: audio
+            )
         } else {
-            didSend = await socket.sendMessage(content: text, images: images, pins: sentPins)
+            didSend = await socket.sendMessage(content: text, images: images, pins: sentPins, audio: audio)
         }
         guard didSend else {
-            if draft.isEmpty { draft = text }
-            if pictures.isEmpty { pictures = images }
             pins = Array((sentPins + pins).prefix(PreviewPin.maxPerMessage))
             return
         }
+        if draft == text { draft = "" }
+        if pictures == images { pictures = [] }
+        if voice.state.attachedClip == audio { voice.removeClip() }
         lastRemovedComment = nil
         Task { await loadChanges() }
     }
@@ -136,6 +142,7 @@ final class Conversation: Identifiable {
     /// Moves a message that waits in line to the front.
     func sendNow(_ steer: QueuedSteer) async {
         guard !socket.cancellingSteerIDs.contains(steer.id), socket.queuedSteers.contains(steer) else { return }
+        guard steer.canResend else { return }
         await socket.cancelSteer(steerID: steer.id)
         // The worker may have taken it just before cancellation. Never send it twice.
         for _ in 0..<50 where socket.cancellingSteerIDs.contains(steer.id) {

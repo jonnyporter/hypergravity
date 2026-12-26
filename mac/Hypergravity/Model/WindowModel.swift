@@ -163,6 +163,7 @@ final class WindowModel {
     var isSearching = false
     var isImporting = false
     var ask: Ask?
+    @ObservationIgnored lazy var startVoice = VoiceControlsModel()
     var new = NewSession() {
         didSet {
             if new.mode != .auto {
@@ -556,7 +557,12 @@ final class WindowModel {
         modelsLoaded: Bool = true,
         isConnected: Bool
     ) -> Bool {
-        guard new.isReady, isConnected, !isStarting, queuedStart == nil else { return false }
+        guard !startVoice.isBusy, new.isReady || startVoice.state.attachedClip != nil,
+              isConnected, !isStarting, queuedStart == nil else { return false }
+        if startVoice.state.attachedClip != nil {
+            guard selectedDownload == nil,
+                  (new.worker ?? suggestedWorker)?.acceptsAudio(agents: agents ?? [], models: models) == true else { return false }
+        }
         if let selectedDownload {
             return selectedDownload.helperOf?.isEmpty != false
                 && selectedDownload.state != .failed
@@ -603,6 +609,8 @@ final class WindowModel {
     func resetNew(_ app: AppModel) {
         var next = NewSession()
         next.mode = app.preferences.lastMode
+        startVoice.cancelAll()
+        startVoice.removeClip()
         new = next
         autoConfirmedForStart = false
         pendingAutoDownloadID = nil

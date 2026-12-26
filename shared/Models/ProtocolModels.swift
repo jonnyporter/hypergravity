@@ -855,6 +855,9 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     let content: String
     let mode: SteerMode
     var imageDataURLs: [String]
+    var audioClips: [AudioClip] = []
+    // Only the helper has the queued bytes. Cancelling to resend would discard them.
+    var canResend: Bool { audioClips.isEmpty }
     let createdAt: String
     var pins: [PreviewPin] = []
     var attachments: [MessageAttachment] = []
@@ -864,6 +867,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         case content
         case mode
         case imageDataURLs = "image_data_urls"
+        case audioClips = "audio_clips"
         case createdAt = "created_at"
         case pins, attachments
     }
@@ -891,6 +895,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         let rawMode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "queue"
         mode = SteerMode(rawValue: rawMode) ?? .queue
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
+        audioClips = c.kindly(all: .audioClips)
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         pins = Array(c.kindly(all: .pins).prefix(PreviewPin.maxPerMessage))
         attachments = MessageAttachment.capped(c.kindly(all: .attachments))

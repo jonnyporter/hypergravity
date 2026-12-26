@@ -67,10 +67,14 @@
 	<string>© 2026 Oovra Corp.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Your phone reaches this Mac over the local network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Microphone access stays on this Mac unless you record an audio clip to send.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>Hypergravity accesses a network drive to work on projects and find or load models stored there.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>Hypergravity accesses an external drive to work on projects and find or load models stored there.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Speech recognition runs on this Mac to fill the message box without sending audio.</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>

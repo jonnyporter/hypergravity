@@ -20,6 +20,9 @@ struct ConversationView: View {
     @State private var isResettingCare = false
     @State private var resetCareProblem: String?
     @State private var showsStartRace = false
+    private var voice: VoiceControlsModel { conversation.voice }
+    @State private var answerProviderToken: UUID?
+    @State private var speechError: String?
 
     static let column: CGFloat = 720
     static let defaultVisibleStepCount = 7
@@ -89,10 +92,27 @@ struct ConversationView: View {
         .onAppear {
             app.hold(conversation)
             conversation.bindReviewEvents()
+            voice.updateSystem(.live(client: app.client))
+            voice.attachPlaybackListener()
+            let socketRef = socket
+            answerProviderToken = MacSpeechPlayback.shared.registerAnswerProvider(sessionID: session.id) { [weak socketRef] in
+                guard let socketRef else { return nil }
+                return VoiceControlsModel.lastAssistantAnswer(in: socketRef.messages)
+            }
             window.waits(now.approval)
             window.focus()
         }
-        .onDisappear { app.letGo(conversation) }
+        .onChange(of: app.connectionGeneration) { _, _ in
+            voice.updateSystem(.live(client: app.client))
+        }
+        .onDisappear {
+            if let token = answerProviderToken {
+                MacSpeechPlayback.shared.unregisterAnswerProvider(sessionID: session.id, token: token)
+                answerProviderToken = nil
+            }
+            voice.detach()
+            app.letGo(conversation)
+        }
         .task(id: session.id) {
             await conversation.loadChanges()
             await conversation.agreed.look()
@@ -469,6 +489,7 @@ struct ConversationView: View {
                         QueuedMessage(
                             text: steer.content,
                             pictureCount: steer.imageDataURLs.count,
+                            audio: steer.audioClips,
                             place: index == 0 ? "Next in queue" : "Number \(index + 1) in queue",
                             isBusy: socket.cancellingSteerIDs.contains(steer.id),
                             onSendNow: { Task { await conversation.sendNow(steer) } },
@@ -644,6 +665,9 @@ struct ConversationView: View {
                     (app.problem, app.news) = (nil, nil)
                 }
             }
+            if let speechError {
+                ProblemLine(text: speechError) { self.speechError = nil }
+            }
             NextStep(now: now, session: session, conversation: conversation, steps: conversation.steps, answer: conversation.answer, onLook: look)
                 .padding(.horizontal, 4)
                 .padding(.bottom, -4)
@@ -694,12 +718,49 @@ struct ConversationView: View {
         )
     }
 
+    private var acceptsAudio: Bool { session.worker.acceptsAudio(agents: app.agents, models: app.models) }
+
+    private var dictationSource: DictationSource {
+        .session(
+            sessionID: session.id,
+            changedPaths: conversation.changes?.files.map(\.path) ?? [],
+            branch: conversation.changes?.branch ?? session.branch,
+            workspaceName: session.workspaceName
+        )
+    }
+
+    private var lastAssistantAnswer: String? {
+        VoiceControlsModel.lastAssistantAnswer(in: socket.messages)
+    }
+
     private var isSteering: Bool { isWorking && conversation.hasDraft }
 
     private func box(_ now: Standing) -> some View {
         @Bindable var conversation = conversation
         // There is one filled button on the page, and the next step comes first.
         let isFilled = now.row?.filled == nil
+        let target = MacSpeechPlayback.Target.answer(sessionID: session.id)
+        let isReading = MacSpeechPlayback.shared.isReading(target)
+        let isPreparingVoice = MacSpeechPlayback.shared.activeTarget == target && MacSpeechPlayback.shared.isPreparing
+        let canSendNow = !conversation.sendingDraft && voice.canSend(
+            hasTextOrImages: conversation.hasDraft,
+            isConnected: socket.connectionState.isConnected,
+            agentID: session.agentID,
+            acceptsAudio: acceptsAudio
+        )
+        let readAction: (() -> Void)? = (lastAssistantAnswer != nil || isReading || isPreparingVoice)
+            ? {
+                speechError = nil
+                guard let text = lastAssistantAnswer else {
+                    MacSpeechPlayback.shared.stop()
+                    return
+                }
+                let started = MacSpeechPlayback.shared.toggleAnswer(text, sessionID: session.id)
+                if !started, let error = MacSpeechPlayback.shared.error {
+                    speechError = error.message
+                }
+            }
+            : nil
         return MessageBox(
             prompt: ChoiceWords.prompt(isWorking: isWorking, isWaiting: now.approval != nil || now.question != nil),
             text: $conversation.draft,
@@ -708,6 +769,13 @@ struct ConversationView: View {
             seesPictures: session.worker.seesPictures(models: app.models),
             focusRequest: window.focusRequest,
             pins: $conversation.pins,
+            voice: voice,
+            voiceSource: dictationSource,
+            acceptsAudio: acceptsAudio,
+            isImportedPhoneSession: session.isImportedPhone,
+            readAloudAction: readAction,
+            isReadingAloud: isReading,
+            isPreparingVoice: isPreparingVoice,
             onSend: { send(now: false) }
         ) {
             ModeChoice(
@@ -741,14 +809,17 @@ struct ConversationView: View {
             }
         } actions: {
             if isSteering {
-                Button("Queue") { send(now: false) }.buttonStyle(.macPill(isFilled: false))
-                Button("Steer now") { send(now: true) }.buttonStyle(.macPill(isFilled: isFilled))
+                Button("Queue") { send(now: false) }
+                    .buttonStyle(.macPill(isFilled: false))
+                    .disabled(!canSendNow)
+                Button("Steer now") { send(now: true) }
+                    .buttonStyle(.macPill(isFilled: isFilled && canSendNow))
+                    .disabled(!canSendNow)
             } else {
-                let canSend = conversation.hasDraft && socket.connectionState.isConnected
                 // Without anything to send it stays an outline.
                 Button("Send") { send(now: false) }
-                    .buttonStyle(.macPill(isFilled: isFilled && canSend))
-                    .disabled(!canSend)
+                    .buttonStyle(.macPill(isFilled: isFilled && canSendNow))
+                    .disabled(!canSendNow)
             }
         }
     }
@@ -1393,7 +1464,12 @@ private struct TranscriptItemView: View {
         case let .message(message) where message.role == .assistant:
             MessageText(text: message.content)
                 .equatable()
-                .contextMenu { Button("Copy answer") { Clipboard.copy(message.content) } }
+                .contextMenu {
+                    Button("Copy answer") { Clipboard.copy(message.content) }
+                    Button(Copy.Speaking.readAloud) {
+                        _ = MacSpeechPlayback.shared.toggleAnswer(message.content, sessionID: sessionID)
+                    }
+                }
         case let .message(message):
             if let asked = message.wasAsked, asked.isHandOver {
                 HandOverLine(
@@ -1476,6 +1552,12 @@ enum SlashCommand {
         case "/stop" where parts.count == 1:
             guard let conversation = app.conversation(session.id) else { return true }
             Task { await conversation.steps.run(.stop, work: conversation.socket.work ?? session.work) }
+        case "/read" where parts.count == 1:
+            guard let conversation = app.conversation(session.id) else { return true }
+            _ = MacSpeechPlayback.shared.readLastAnswer(
+                for: session.id,
+                fallbackMessages: conversation.socket.messages
+            )
         case "/mode" where parts.count == 2:
             guard let mode = AgentMode(rawValue: parts[1]) else {
                 app.problem = "Unknown mode “\(parts[1])”. Use ask, plan, agent, or auto."

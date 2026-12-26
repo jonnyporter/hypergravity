@@ -154,7 +154,7 @@ done < <(find "$IN" -type f ! -path "$IN/bin/*" \( -name '*.so' -o -name '*.dyli
 "${sign[@]}" --identifier net.oovra.hypergravity.engine "$IN/bin/hypergravity-engine" 2>/dev/null
 "${sign[@]}" --identifier net.oovra.hypergravity.docs "$IN/bin/hypergravity-docs" 2>/dev/null
 "${sign[@]}" $entitled --identifier net.oovra.hypergravity.helper "$IN/bin/hypergravity-helper" 2>/dev/null
-"${sign[@]}" "$NEW" 2>/dev/null
+"${sign[@]}" --entitlements "$MAC/Hypergravity/Hypergravity.entitlements" "$NEW" 2>/dev/null
 codesign --verify --deep --strict "$NEW"
 if find "$NEW" -type l -exec readlink {} + | grep -q '^/'; then stop "A link points outside the app."; fi
 

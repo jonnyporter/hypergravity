@@ -2245,7 +2245,7 @@ final class AppModel {
     /// Starts a session and sends its first message. `nil` when it did not work, with the
     /// reason in `problem`.
     /// - Parameter isQuick: a quick question leaves the choices for the next session alone.
-    func startSession(_ new: NewSession, isQuick: Bool = false) async -> String? {
+    func startSession(_ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil) async -> String? {
         problem = nil
         guard let client, isConnected else {
             problem = "Hypergravity is still starting. Try again in a moment."
@@ -2263,6 +2263,10 @@ final class AppModel {
                   modelsLoaded: modelsWork?.hasLoaded ?? true
               ) else {
             problem = Copy.FirstStart.noWorkerToStart
+            return nil
+        }
+        if audio != nil && !worker.acceptsAudio(agents: agents, models: models) {
+            problem = Copy.Speaking.audioUnsupported
             return nil
         }
         do {
@@ -2288,7 +2292,10 @@ final class AppModel {
                 hold(conversation)
                 conversation.draft = new.text
                 conversation.pictures = new.pictures
-                await conversation.send()
+                conversation.voice.state.attachedClip = audio
+                if audio == nil || session.worker.acceptsAudio(agents: agents, models: models) {
+                    await conversation.send(audio: audio)
+                }
                 letGo(conversation)
             }
             refresh()

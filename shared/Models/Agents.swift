@@ -746,8 +746,9 @@ extension Worker {
         !isLocal || models.first { $0.id == modelID }?.isVision ?? true
     }
 
-    func acceptsAudio(agents: [AgentInfo]) -> Bool {
-        guard !isLocal, !isPhone else { return false }
+    func acceptsAudio(agents: [AgentInfo], models: [ModelInfo] = []) -> Bool {
+        guard !isPhone else { return false }
+        if isLocal { return models.first { $0.id == modelID }?.acceptsAudio == true }
         guard let agent = matchingAgent(in: agents),
               let model = agent.models.first(where: { agent.uses($0, for: self) }) else {
             return false

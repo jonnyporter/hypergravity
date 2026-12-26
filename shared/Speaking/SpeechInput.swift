@@ -440,18 +440,19 @@ final class SpeechInput: ObservableObject {
 
         guard generation == sessionGeneration, !Task.isCancelled else { return false }
 
-        let engine = AVAudioEngine()
-        let inputNode = engine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            error = .dictationFailed
-            return false
-        }
-
         do {
             try activateAudioSessionForDictation()
         } catch {
             self.error = .dictationFailed
+            return false
+        }
+
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            deactivateAudioSessionIfNeeded()
+            error = .dictationFailed
             return false
         }
 
@@ -508,9 +509,7 @@ final class SpeechInput: ObservableObject {
                 }
                 guard let self, self.sessionGeneration == generation, !Task.isCancelled else { return }
                 let combined = self.transcriptAccumulator.combined
-                if !combined.isEmpty {
-                    self.recordFinalTranscript(combined)
-                }
+                self.recordFinalTranscript(combined)
                 self.stopAudioEngine()
                 self.isListening = false
                 self.isFinalizingStop = false
@@ -564,18 +563,19 @@ final class SpeechInput: ObservableObject {
             return false
         }
 
-        let engine = AVAudioEngine()
-        let inputNode = engine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            error = .dictationFailed
-            return false
-        }
-
         do {
             try activateAudioSessionForDictation()
         } catch {
             self.error = .dictationFailed
+            return false
+        }
+
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            deactivateAudioSessionIfNeeded()
+            error = .dictationFailed
             return false
         }
 
@@ -632,9 +632,7 @@ final class SpeechInput: ObservableObject {
                             callbackText: text,
                             partialTranscript: self.partialTranscript
                         )
-                        if !resolved.isEmpty {
-                            self.recordFinalTranscript(resolved)
-                        }
+                        self.recordFinalTranscript(resolved)
                         self.recognitionTask = nil
                         self.recognitionRequest = nil
                         self.stopAudioEngine()
@@ -662,8 +660,9 @@ final class SpeechInput: ObservableObject {
                     self.deactivateAudioSessionIfNeeded()
                     if !self.emittedFinal && !self.partialTranscript.isEmpty {
                         self.recordFinalTranscript(self.partialTranscript)
-                    } else if wasActive && !self.emittedFinal {
-                        self.error = .dictationFailed
+                    } else if !self.emittedFinal {
+                        if wasActive { self.error = .dictationFailed }
+                        self.recordFinalTranscript("")
                     }
                 }
             }
@@ -687,7 +686,6 @@ final class SpeechInput: ObservableObject {
     private func finalizeFallbackTranscriptIfNeeded() {
         guard !emittedFinal else { return }
         let candidate = finalTranscript.isEmpty ? partialTranscript : finalTranscript
-        guard !candidate.isEmpty else { return }
         recordFinalTranscript(candidate)
     }
 
@@ -715,6 +713,7 @@ final class SpeechInput: ObservableObject {
             Task { await cancel() }
         }
         self.error = error
+        recordFinalTranscript("")
         deactivateAudioSessionIfNeeded()
     }
 

@@ -17,6 +17,16 @@ struct MessageBox<Choices: View, Actions: View>: View {
     /// Optional injected controller; defaults to an owned instance when `attachments` is set.
     var windowCapture: WindowCapture? = nil
     var pins: Binding<[PreviewPin]>? = nil
+    /// Optional voice controls for on-device dictation and guarded audio clip recording.
+    @Environment(\.scenePhase) private var scenePhase
+    var voice: VoiceControlsModel? = nil
+    var voiceSource: DictationSource? = nil
+    var acceptsAudio = false
+    var isImportedPhoneSession = false
+    var showAudioModePicker = true
+    var readAloudAction: (() -> Void)? = nil
+    var isReadingAloud = false
+    var isPreparingVoice = false
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
     @ViewBuilder let actions: Actions
@@ -32,6 +42,11 @@ struct MessageBox<Choices: View, Actions: View>: View {
 
     private var activeCapture: WindowCapture { windowCapture ?? ownedCapture }
 
+    private var dictionaryTaskID: String {
+        guard let voice, let voiceSource else { return "" }
+        return "\(ObjectIdentifier(voice))|\(voiceSource.fallbackKey)"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let pins, !pins.wrappedValue.isEmpty {
@@ -44,12 +59,16 @@ struct MessageBox<Choices: View, Actions: View>: View {
             if let attachments, !attachments.wrappedValue.isEmpty {
                 attachmentRow(attachments).padding(.bottom, 12)
             }
+            if let voice, voice.state.attachedClip != nil {
+                AudioClipRow(voice: voice, acceptsAudio: acceptsAudio).padding(.bottom, 12)
+            }
             MessageField(
                 text: $text,
                 height: $height,
                 label: prompt,
                 focusRequest: focusRequest,
                 onSend: {
+                    guard !isImportedPhoneSession else { return }
                     draftGeneration &+= 1
                     activeCapture.cancel()
                     onSend()
@@ -78,17 +97,26 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 }
                 .padding(.top, 8)
             }
+            if let voice {
+                VoiceStatusRow(voice: voice, currentDraft: $text, acceptsAudio: acceptsAudio)
+                    .padding(.top, 8)
+            }
             if let note {
                 Text(note).type(.macNote).foregroundStyle(HG.muted).padding(.top, 8)
             }
-            HStack(spacing: 18) {
-                choices
-                Spacer(minLength: 0)
-                HStack(spacing: 10) {
-                    if let attachments { captureButton(attachments) }
-                    actions
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 18) {
+                    choices
+                    Spacer(minLength: 0)
+                    footerActions
                 }
-                .fixedSize()
+                VStack(alignment: .leading, spacing: 10) {
+                    choices
+                    HStack(spacing: 10) {
+                        Spacer(minLength: 0)
+                        footerActions
+                    }
+                }
             }
             .padding(.top, 12)
         }
@@ -113,6 +141,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 draftGeneration &+= 1
                 activeCapture.cancel()
             }
+            voice?.syncDraftChange(new)
         }
         .onChange(of: attachments?.wrappedValue.count ?? 0) { old, new in
             if old > 0, new == 0 {
@@ -121,12 +150,30 @@ struct MessageBox<Choices: View, Actions: View>: View {
             }
             chipIDs.sync(count: new)
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { voice?.cancelAll() }
+        }
+        .onChange(of: voiceSource?.identityKey) { _, _ in voice?.cancelAll() }
+        .onChange(of: acceptsAudio) { _, new in
+            voice?.syncCapabilities(acceptsAudio: new, isImportedPhoneSession: isImportedPhoneSession)
+        }
+        .onChange(of: isImportedPhoneSession) { _, new in
+            voice?.syncCapabilities(acceptsAudio: acceptsAudio, isImportedPhoneSession: new)
+        }
+        .task(id: dictionaryTaskID) {
+            guard let voice, let voiceSource else { return }
+            await voice.loadDictionary(for: voiceSource)
+        }
         .onAppear {
             chipIDs.sync(count: attachments?.wrappedValue.count ?? 0)
             bindCaptureCallback()
+            voice?.syncCapabilities(acceptsAudio: acceptsAudio, isImportedPhoneSession: isImportedPhoneSession)
         }
         .onChange(of: ObjectIdentifier(activeCapture)) { _, _ in bindCaptureCallback() }
-        .onDisappear { activeCapture.disarm() }
+        .onDisappear {
+            activeCapture.disarm()
+            voice?.cancelAll()
+        }
         .sheet(
             isPresented: Binding(
                 get: { attachments != nil && activeCapture.showsPermissionSheet },
@@ -140,9 +187,37 @@ struct MessageBox<Choices: View, Actions: View>: View {
         }
     }
 
+    private var footerActions: some View {
+        HStack(spacing: 10) {
+            if let attachments { captureButton(attachments) }
+            if let readAloudAction {
+                ReadAloudButton(
+                    title: Copy.Speaking.readAloud,
+                    isReading: isReadingAloud,
+                    isPreparing: isPreparingVoice,
+                    action: readAloudAction
+                )
+            }
+            if let voice {
+                VoiceMicControl(
+                    voice: voice,
+                    source: voiceSource,
+                    currentDraft: $text,
+                    acceptsAudio: acceptsAudio,
+                    isImportedPhoneSession: isImportedPhoneSession,
+                    showModeMenu: showAudioModePicker
+                )
+                .disabled(isImportedPhoneSession || (voice.state.mode == .recordAudio && voice.state.attachedClip != nil))
+            }
+            actions
+        }
+        .fixedSize()
+    }
+
     private var note: String? {
         if let problem { return problem }
         if attachments != nil, let captureProblem = activeCapture.problem { return captureProblem }
+        if isImportedPhoneSession { return Copy.Speaking.importedPhoneNote }
         return !pictures.isEmpty && !seesPictures ? "This model doesn’t support images. Choose another model." : nil
     }
 
