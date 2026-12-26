@@ -18,6 +18,7 @@ import tempfile
 import time
 import unicodedata
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
@@ -34,6 +35,7 @@ from .projects import MAX_ROUNDS, ChosenCheck, Projects
 from .tests_guard import Finding, compare
 from .tests_guard.compare import _CODE, _HELPS, _SHELL, _is_test
 from .tools import WorkspaceSecurityError, command_profile
+from .week_report import CheckEventDraft, WeekStore
 from .work import (
     Checking,
     CheckResult,
@@ -127,6 +129,7 @@ class WorkChecker:
         projects: Projects,
         keeper: WorkKeeper,
         agreed: WorkAgreed | None = None,
+        week_store: WeekStore | None = None,
     ) -> None:
         from .work_agreed import WorkAgreed as _WorkAgreed
 
@@ -135,6 +138,8 @@ class WorkChecker:
         self._projects = projects
         self._keeper = keeper
         self._agreed = agreed or _WorkAgreed(agent, projects, keeper)
+        self._week_store = week_store
+        self._recorded_guards: dict[str, tuple[str, tuple[str, ...]]] = {}
         self._rounds: dict[str, asyncio.Task[None]] = {}
         # Sessions whose checks begin once a person has stopped typing.
         self._waiting: set[str] = set()
@@ -388,6 +393,7 @@ class WorkChecker:
             await asyncio.gather(*(self._one(session, checking, check) for check in checking.checks))
             self._keeper.is_news(session.id)
             facts = await self._keeper.look(session.id, run_guard=True)
+            await self._record_week_events(session, facts, checking)
             if facts is not None and facts.is_repo and facts.tree:
                 await self._record_failures(session, facts, checking)
                 await self._maybe_auto_fix(session, facts, checking)
@@ -487,8 +493,104 @@ class WorkChecker:
         record.guard_tree = tree
         record.guard_findings = findings
         await self._keeper.save(session.id)
+        await self._record_guard_events(session, tree, findings)
         self._keeper.tell(session.id)
         return findings
+
+    def _week_store_for(self) -> WeekStore | None:
+        db = getattr(self._agent, "db", None)
+        if db is None or not callable(getattr(db, "_run_write", None)):
+            return None
+        if self._week_store is None or self._week_store._db is not db:
+            self._week_store = WeekStore(db)
+        return self._week_store
+
+    async def _record_week_events(
+        self, session: SessionSummary, facts: Facts | None, checking: Checking
+    ) -> None:
+        store = self._week_store_for()
+        if store is None:
+            return
+        round_at = _round_timestamp(checking, utc_now())
+        drafts: list[CheckEventDraft] = []
+        for check in checking.checks:
+            result = checking.ended.get(check.id)
+            if result is None:
+                continue
+            failed_count = max(int(result.failed or 0), 1) if result.state == "failed" else 0
+            # Stamp every event in the round with the round completion time so concurrent
+            # checks in one round never look like a later fix round.
+            drafts.append(
+                CheckEventDraft(
+                    check_name=check.name or result.name,
+                    state=result.state,
+                    failed_count=failed_count,
+                    guard_kind=None,
+                    clear=False,
+                    at=round_at,
+                )
+            )
+        guard_update: tuple[str, tuple[str, ...]] | None = None
+        if facts is not None and facts.is_repo and facts.tree:
+            record = self._keeper.record_of(session.id)
+            if record is not None and record.guard_tree == facts.tree:
+                if not record.guard_findings:
+                    self._recorded_guards.pop(session.id, None)
+                else:
+                    key = _guard_snapshot_key(facts.tree, record.guard_findings)
+                    if self._recorded_guards.get(session.id) != key:
+                        drafts.extend(_guard_event_drafts(record.guard_findings, round_at))
+                        guard_update = key
+        if not drafts:
+            return
+        extra = tuple(
+            dict.fromkeys(
+                path for path in (session.workspace_path, session.copy_of) if path and os.path.isdir(path)
+            )
+        )
+        try:
+            await store.record_check_events(
+                session_id=session.id,
+                project=self._keeper.project_of(session),
+                events=drafts,
+                extra_folders=extra,
+                nets=getattr(self._agent, "nets", None),
+            )
+        except Exception as exc:
+            logger.warning("Could not record week check events (%s)", type(exc).__name__)
+            return
+        if guard_update is not None:
+            self._recorded_guards[session.id] = guard_update
+
+    async def _record_guard_events(
+        self, session: SessionSummary, tree: str, findings: list[GuardFinding]
+    ) -> None:
+        if not findings:
+            self._recorded_guards.pop(session.id, None)
+            return
+        store = self._week_store_for()
+        if store is None:
+            return
+        key = _guard_snapshot_key(tree, findings)
+        if self._recorded_guards.get(session.id) == key:
+            return
+        extra = tuple(
+            dict.fromkeys(
+                path for path in (session.workspace_path, session.copy_of) if path and os.path.isdir(path)
+            )
+        )
+        try:
+            await store.record_check_events(
+                session_id=session.id,
+                project=self._keeper.project_of(session),
+                events=_guard_event_drafts(findings, utc_now()),
+                extra_folders=extra,
+                nets=getattr(self._agent, "nets", None),
+            )
+        except Exception as exc:
+            logger.warning("Could not record tests_guard week events (%s)", type(exc).__name__)
+            return
+        self._recorded_guards[session.id] = key
 
     async def _guard_task(self, session_id: str, record: WorkRecord) -> str:
         if record.agreed is not None and record.agreed.goal.strip():
@@ -695,6 +797,45 @@ def _can_auto_fix_result(result: CheckResult) -> bool:
     if result.state in ("blocked", "old", "stopped"):
         return False
     return result.reason not in _NO_AUTO_FIX_REASONS
+
+
+def _parse_iso_utc(raw: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _round_timestamp(checking: Checking, fallback: str) -> str:
+    stamps = [
+        (parsed, raw)
+        for result in checking.ended.values()
+        if (raw := result.ended_at or result.started_at) and (parsed := _parse_iso_utc(raw)) is not None
+    ]
+    if not stamps:
+        return fallback
+    return max(stamps, key=lambda item: item[0])[1]
+
+
+def _guard_snapshot_key(tree: str, findings: list[GuardFinding]) -> tuple[str, tuple[str, ...]]:
+    return (tree, tuple(sorted(finding.id for finding in findings)))
+
+
+def _guard_event_drafts(findings: list[GuardFinding], at: str) -> list[CheckEventDraft]:
+    return [
+        CheckEventDraft(
+            check_name="tests_guard",
+            state="blocked" if finding.clear else "warned",
+            failed_count=1 if finding.clear else 0,
+            guard_kind=finding.kind,
+            clear=finding.clear,
+            at=at,
+        )
+        for finding in findings
+    ]
 
 
 def _guard_notes(findings: list[GuardFinding]) -> list[str]:

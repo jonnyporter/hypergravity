@@ -3707,3 +3707,145 @@ def rule_failed_stop(failures: int) -> Sentence:
 def rule_protected_change(path: str) -> Line:
     name = Path(path).name or path
     return f"Change protected file {name}"
+
+
+# ----------------------------------------------------------------- week page
+
+# words: draft
+WEEK_IN_MAIN: Part = "In main"
+
+# words: draft
+WEEK_WAITING: Part = "Waiting"
+
+# words: draft
+WEEK_CAUGHT: Part = "Caught by checks"
+
+# words: draft
+WEEK_REWORK: Part = "Rework by agent"
+
+# words: draft
+WEEK_SPENT: Part = "Spent"
+
+# words: draft
+WEEK_LOCAL_AGENT: Part = "This Mac"
+
+
+# words: draft
+def week_empty(days: int) -> Sentence:
+    return f"No finished work in the last {count(days, 'day')}."
+
+
+# words: draft
+def week_in_main(sessions: int, lines: int, branch: str | None) -> Line:
+    verb = f"reached {branch}" if branch else "merged"
+    base = f"{count(sessions, 'session')} {verb}"
+    if lines > 0:
+        return f"{base}, {count(lines, 'line')} verified"
+    return base
+
+
+# words: draft
+def week_waited_for_you(
+    duration: str,
+    command: str | None = None,
+    project: str | None = None,
+    *,
+    ask_allow: bool = False,
+) -> str:
+    if command:
+        opening = f"Sessions waited {duration} for you, mostly for `{command}`."
+        if ask_allow and project:
+            return f"{opening} Always allow it in {project}?"
+        return opening
+    return f"Sessions waited {duration} for you."
+
+
+# words: draft
+def week_waited_for_agents(duration: str, median: str | None = None) -> Line:
+    if median:
+        return f"You waited {duration} for agents, {median} median"
+    return f"You waited {duration} for agents"
+
+
+# words: draft
+def week_check_caught(check_name: str, failures: int, sessions: int) -> Line:
+    return f"{check_name} caught {count(failures, 'failure')} in {count(sessions, 'session')}"
+
+
+# words: draft
+def week_guard_caught(total: int, label: str, *, stopped: bool) -> Line:
+    action = "stopped" if stopped else "flagged"
+    return f"{total:,} {label} {action}"
+
+
+# words: draft
+def week_rework_agent(name: str, in_main: int, needed_fixes: int, undone: int) -> Line:
+    parts = [f"{in_main:,} in main"]
+    if needed_fixes:
+        fix_word = "fix" if needed_fixes == 1 else "fixes"
+        parts.append(f"{needed_fixes:,} needed {fix_word}")
+    if undone:
+        parts.append(f"{undone:,} undone")
+    return f"{name}: {', '.join(parts)}"
+
+
+# words: draft
+def week_spend_agent(
+    name: str,
+    read_label: str | None,
+    cached_percent: int | None,
+    cost_label: str | None,
+) -> Line:
+    parts: list[str] = []
+    if read_label:
+        parts.append(f"{read_label} read")
+    if cached_percent is not None:
+        parts.append(f"{cached_percent}% cached")
+    if cost_label:
+        parts.append(cost_label)
+    if not parts:
+        return f"{name}: no usage recorded"
+    return f"{name}: {', '.join(parts)}"
+
+
+# words: draft
+def week_item_lines(lines: int) -> Note:
+    return f"{count(lines, 'line')} verified"
+
+
+# words: draft
+def week_item_in_main(branch: str | None) -> Note:
+    return f"Reached {branch}" if branch else "Merged"
+
+
+# words: draft
+def week_item_waited(duration: str) -> Note:
+    return f"Waited {duration}"
+
+
+# words: draft
+def week_item_check_failed(check_name: str, failures: int) -> Note:
+    return f"{check_name}: {count(failures, 'failure')}"
+
+
+# words: draft
+def week_item_guard(total: int, label: str, *, stopped: bool) -> Note:
+    return week_guard_caught(total, label, stopped=stopped)
+
+
+# words: draft
+def week_item_rework(in_main: bool, needed_fixes: bool, undone: bool) -> Note:
+    parts: list[str] = []
+    if in_main:
+        parts.append("in main")
+    if needed_fixes:
+        parts.append("follow-up fix")
+    if undone:
+        parts.append("undone")
+    return ", ".join(parts) or "not in main"
+
+
+# words: draft
+def week_item_spend(read_label: str | None, cost_label: str | None) -> Note:
+    parts = [part for part in (f"{read_label} read" if read_label else None, cost_label) if part]
+    return ", ".join(parts) if parts else "no usage recorded"

@@ -42,7 +42,7 @@ No fifth top-level place is added (`README.md` rule 1). All three views sit insi
 +---------------------------+-------------------------------------------------------------------------+
 ```
 
-`Week` inside `Rules` (830 pt column, max content width 680 pt, zero filled buttons) stacks five rule-separated sections: **In main** (`12 sessions reached main, 410 lines verified`), **Waiting** (``Sessions waited 3 h 10 min for you, mostly for `npm test`. Always allow it in harbor-api?``; `You waited 2 h 04 min for agents, 11 min median`), **Caught by checks** (`pytest caught 5 failures in 4 sessions, 1 removed test stopped`), **Rework by agent** (`Codex: 7 in main, 2 needed follow-up fixes, 1 undone`), and **Spent** (`Claude Code: 1.1M read, 82% cached, about $12.40`; `This Mac: 540K read, $0`). Clicking any count opens the contributing sessions.
+`Week` inside `Rules` (830 pt column, max content width 680 pt, zero filled buttons) stacks five rule-separated sections: **In main** (`12 sessions reached main, 410 lines verified`), **Waiting** (``Sessions waited 3 h 10 min for you, mostly for `npm test`. Always allow it in harbor-api?``; `You waited 2 h 04 min for agents, 11 min median`), **Caught by checks** (`pytest caught 5 failures in 4 sessions, 1 removed test stopped`), **Rework by agent** (`Codex: 7 in main, 2 needed fixes, 1 undone`), and **Spent** (`Claude Code: 1.1M read, 82% cached, about $12.40`; `This Mac: 540K read, $0`). Clicking any count opens the contributing sessions.
 
 ### iPhone (393 pt wide: morning report in one screen)
 
@@ -227,7 +227,7 @@ Voice follows [voice.md](../voice.md): US English, curly apostrophes and quotes,
 | Restart recovery note | `Resumed after restart, kept saved changes in copy.` |
 | Week headings | `In main`, `Waiting`, `Caught by checks`, `Rework by agent`, `Spent` |
 | Week wait insight | ``Sessions waited 3 h 10 min for you, mostly for `npm test`. Always allow it in harbor-api?`` |
-| Week rework line | `Codex: 7 in main, 2 needed follow-up fixes, 1 undone` |
+| Week rework line | `Codex: 7 in main, 2 needed fixes, 1 undone` |
 | Rule offer heading / label | `Suggested rule for harbor-api` / `Add to AGENTS.md:` |
 | Rule offer sources | `From: Add export dialog (Dec 21), Checkout fix (Dec 23), Settings (Dec 25)` |
 | Mac-only / older helper | `Change on your Mac.` / `Update Hypergravity on your Mac to use Night shift and Week.` |
