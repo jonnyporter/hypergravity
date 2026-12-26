@@ -99,7 +99,12 @@ async def test_stopping_in_the_middle(engine: Callable[..., Any]) -> None:
         async with asyncio.timeout(3):
             assert joined(await ask(one, user("Hi")), "content_delta") == "You said: Hi"
         # Reading ahead is given up as soon as somebody asks something.
-        ahead = asyncio.create_task(one.read_ahead([SYSTEM, user("word\n" * 1500)], TOOLS, "one"))
+        async def read() -> None:
+            async with aclosing(one.read_ahead([SYSTEM, user("word\n" * 1500)], TOOLS, "one")) as steps:
+                async for step in steps:
+                    assert step.kind == "reading"
+
+        ahead = asyncio.create_task(read())
         await asyncio.sleep(0.1)
         ahead.cancel()
         async with asyncio.timeout(3):

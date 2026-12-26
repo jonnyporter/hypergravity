@@ -14,6 +14,8 @@ from .process import Helper
 
 _STATES: dict[str, ModelState] = {
     "incomplete": "incomplete", "drive_missing": "drive_missing", "no_access": "no_access",
+    # For the screens it is the same: not to be had now, for a reason that stands in the line.
+    "drive_silent": "drive_missing",
 }
 
 

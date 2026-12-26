@@ -375,7 +375,7 @@ async def test_claude_gets_its_limits(desk: Desk) -> None:
     assert args[args.index("--model") + 1] == "haiku"
     assert "--dangerously-skip-permissions" not in args and "--bare" not in args
     config = Path(args[args.index("--mcp-config") + 1])
-    assert not config.exists(), "The address of the bridge is gone with the work"
+    await desk.until(lambda: not config.exists(), "the address of the bridge goes with the work")
     usage = desk.runner.agents.infos()[0].usage
     assert [(u.name, u.used) for u in usage] == [("5 hours", 0.25)]
 

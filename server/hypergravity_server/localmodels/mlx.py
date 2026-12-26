@@ -14,7 +14,7 @@ import os
 import secrets
 import sys
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -248,9 +248,12 @@ class MlxEngine(Engine):
     async def read_ahead(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",
-    ) -> None:
+    ) -> AsyncGenerator[StreamEvent, None]:
         await self._make_room(conversation, tokens_about(messages, tools))
-        await self._do("ahead", conversation, **self._to_read(messages, tools, effort))
+        async with self._order("ahead", conversation, **self._to_read(messages, tools, effort)) as events:
+            async for event in events:
+                if event["event"] == "reading":
+                    yield reading(event["kept"], event["done"], event["total"], event["seconds"])
 
     def _to_read(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, effort: str) -> Event:
         question = {"role": "user", "content": "."}

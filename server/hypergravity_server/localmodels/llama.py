@@ -31,15 +31,14 @@ from .process import (
     tokens_about,
 )
 
-# Between two of these it looks whether the answer is still wanted, and says how far it is.
-_LONGEST_STEP = 512
 logger = logging.getLogger(__name__)
 
+# Between two of these it looks whether the answer is still wanted, and says how far it is.
+_LONGEST_STEP = 512
 _STATE = "cmd_child_to_router:state:"
 _GOODBYE = "cmd_router_to_child:exit\n"
-# A slow prompt can take minutes. An answer that repeats itself can go on for ever.
+# It says how far it is after each step, which takes seconds.
 SILENCE = 600.0
-LONGEST_ANSWER = 3600.0
 
 
 class _Reader(AnswerReader):
@@ -218,8 +217,6 @@ class LlamaEngine(Engine):
     @asynccontextmanager
     async def _within(self, seconds: float) -> AsyncIterator[None]:
         try:
-            if seconds <= 0:
-                raise TimeoutError
             async with asyncio.timeout(seconds):
                 yield
         except TimeoutError as exc:
@@ -238,13 +235,11 @@ class LlamaEngine(Engine):
         body = await self._request(conversation, messages, tools, effort) | {
             "stream": True, "temperature": temperature, "return_progress": True,
         }
-        loop = asyncio.get_running_loop()
-        end = loop.time() + LONGEST_ANSWER
         saw_words = False
         # Stop the timer while the caller handles a word.
         async with aclosing(self._reply(conversation, body)) as events:
             while True:
-                async with self._within(min(SILENCE, end - loop.time())):
+                async with self._within(SILENCE):
                     try:
                         event = await anext(events, None)
                     except EngineError:
@@ -304,20 +299,23 @@ class LlamaEngine(Engine):
     async def read_ahead(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",
-    ) -> None:
-        assert self._client
-        body = await self._request(conversation, messages, tools, effort)
+    ) -> AsyncGenerator[StreamEvent, None]:
+        body = await self._request(conversation, messages, tools, effort) | {
+            "stream": True, "max_tokens": 0, "return_progress": True,
+        }
         try:
-            async with self._within(SILENCE):
-                answer = await self._client.post("/v1/chat/completions", json=body | {"max_tokens": 0})
-            if answer.status_code == 200:
-                seen = answer.json()["timings"]
-                self._count(conversation, seen["cache_n"] + seen["prompt_n"])
-        except httpx.HTTPError:
-            await self._settle()
-        except (ValueError, KeyError, TypeError):
+            async with aclosing(self._reply(conversation, body)) as events:
+                while True:
+                    async with self._within(SILENCE):
+                        event = await anext(events, None)
+                    if event is None:
+                        return
+                    if event.kind == "reading":
+                        yield event
+        except (EngineError, RuntimeError, ValueError, TypeError, KeyError, OverflowError):
             # It was only meant to save time.
-            return
+            if not self.alive:
+                raise
 
     # --- What it holds ---
 
@@ -457,8 +455,6 @@ class LlamaEngine(Engine):
             await self._client.aclose()
         if self.child is not None:
             await self.child.end(goodbye=_GOODBYE)
-
-
 
 
 def _says_ready(line: str) -> bool:

@@ -25,7 +25,6 @@ struct PlanProgress: Equatable, Sendable {
             position = index + 1
         } else {
             let failed = steps.filter { $0.status == .failed }.count
-            // words: draft
             title = failed > 0 ? "\(failed) of \(CountWords.number(steps.count, "step", "steps")) failed" : "Plan done"
             position = steps.count
         }

@@ -168,6 +168,30 @@ def test_how_much_of_a_file_is_in_memory(tmp_path: Path) -> None:
     assert in_memory(tmp_path / "empty") == 0
 
 
+def test_what_macos_takes_out_of_memory_is_noticed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Engine(process.Engine):
+        def _used_in_place(self) -> list[str]:
+            return ["weights", "helper"]
+
+    said = {"weights": (1000, bytes([1, 1, 1, 0])), "helper": (100, bytes([1, 1]))}
+    monkeypatch.setattr(process, "look_at", lambda file: said[file.name])
+    engine = Engine(Found(str(tmp_path), "gguf"), 8192)
+    engine.look()
+    assert (engine._from_files, engine.pushed_out) == (850, 0)
+    said["weights"] = (1000, bytes([0, 1, 0, 1]))
+    engine.look()
+    assert (engine._from_files, engine.pushed_out) == (600, 500)
+    engine.look()
+    assert (engine._from_files, engine.pushed_out) == (600, 0)
+    # The file was taken away. What is known of it stays.
+    said.clear()
+    monkeypatch.setattr(process, "look_at", lambda file: file.stat())
+    engine.look()
+    assert (engine._from_files, engine.pushed_out) == (600, 0)
+
+
 # --- llama.cpp ---------------------------------------------------------------------------------
 
 
@@ -354,12 +378,26 @@ async def test_a_new_conversation_begins_where_an_old_one_was(run: Any) -> None:
     assert engine.holds("b") and engine.holds("c")
 
 
-async def test_reading_ahead_says_nothing(run: Any, tmp_path: Path) -> None:
+async def ahead(engine: Any, text: str) -> list[Any]:
+    asked = [{"role": "user", "content": text}]
+    return [event async for event in engine.read_ahead(asked, None, "one")]
+
+
+async def test_reading_ahead_says_only_how_far_it_is(run: Any, tmp_path: Path) -> None:
     engine = run()
     await engine.start(nothing)
-    await engine.read_ahead([{"role": "user", "content": "x" * 4000}], None, "one")
+    told = await ahead(engine, "x" * 4000)
+    assert {event.kind for event in told} == {"reading"}
+    assert 0 < told[-1].figures["progress"] < 1 and told[-1].figures["total"] >= 1000
     assert engine.holds("one") and await kept(engine, "one", 1000, "x") >= 1000
-    await engine.read_ahead([{"role": "user", "content": "odd"}], None, "one")
+    assert await ahead(engine, "odd") == []
+
+
+async def test_reading_ahead_takes_as_long_as_it_has_to(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = run(each_batch=0.1)
+    await engine.start(nothing)
+    monkeypatch.setattr(llama, "SILENCE", 0.3)
+    assert len(await ahead(engine, "x" * 4000)) == 8 and engine.alive
 
 
 async def test_the_engine_is_told_how_hard_to_think(run: Any) -> None:
@@ -389,25 +427,24 @@ def test_thinking_is_asked_for_in_the_words_of_the_family(template: str, effort:
     assert thinking.settings_for(template, effort) == expected
 
 
-@pytest.mark.parametrize("stage", ["read", "write", "ahead", "save", "restore", "forever"])
+@pytest.mark.parametrize("stage", ["read", "write", "ahead", "save", "restore"])
 async def test_an_engine_cannot_hold_work_forever(
     run: Any, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     engine = run(faults={stage: "hang"})
     await engine.start(nothing)
     monkeypatch.setattr(llama, "SILENCE", 0.15)
-    monkeypatch.setattr(llama, "LONGEST_ANSWER", 0.3)
     async with asyncio.timeout(2):
         with pytest.raises(EngineError, match=words.ENGINE_SILENT):
             if stage == "ahead":
-                await engine.read_ahead([{"role": "user", "content": "hi"}], None, "one")
+                await ahead(engine, "hi")
             elif stage in ("save", "restore"):
                 await ask(engine, "hi")
                 file = await engine.save("one")
                 assert file
                 await engine.restore("two", file)
             else:
-                await ask(engine, "forever" if stage == "forever" else "hi")
+                await ask(engine, "hi")
     assert not engine.alive
 
 

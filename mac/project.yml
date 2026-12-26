@@ -42,11 +42,11 @@ targets:
         NSLocalNetworkUsageDescription: "Your phone reaches this Mac over the local network."
         NSBonjourServices:
           - "_hypergravity._tcp"
-        NSDocumentsFolderUsageDescription: "Sessions read and change files in the folder you choose."
-        NSDesktopFolderUsageDescription: "Sessions read and change files in the folder you choose."
-        NSDownloadsFolderUsageDescription: "Sessions read and change files in the folder you choose."
-        NSRemovableVolumesUsageDescription: "Sessions read and change files in the folder you choose."
-        NSNetworkVolumesUsageDescription: "Sessions read and change files in the folder you choose."
+        NSDocumentsFolderUsageDescription: "Hypergravity accesses your Documents folder to work on projects and find or load models stored there."
+        NSDesktopFolderUsageDescription: "Hypergravity accesses your Desktop folder to work on projects and find or load models stored there."
+        NSDownloadsFolderUsageDescription: "Hypergravity accesses your Downloads folder to work on projects and find or load models stored there."
+        NSRemovableVolumesUsageDescription: "Hypergravity accesses an external drive to work on projects and find or load models stored there."
+        NSNetworkVolumesUsageDescription: "Hypergravity accesses a network drive to work on projects and find or load models stored there."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         # Lets a folder be dropped on the Dock icon.

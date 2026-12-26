@@ -172,8 +172,10 @@ class SameName(GitProblem):
     """Both sides have a file of this name, but for capital letters. Nothing was done."""
 
     def __init__(self, files: list[str]) -> None:
-        # words: draft
-        super().__init__(f"{files[0]} and {files[1]} can’t be in one folder on a Mac. Nothing was merged. Rename one of them.")
+        super().__init__(
+            f"{files[0]} and {files[1]} differ only in case and can’t share a folder on macOS, so nothing was merged. "
+            "Rename one so neither is lost."
+        )
         self.files = files
 
 

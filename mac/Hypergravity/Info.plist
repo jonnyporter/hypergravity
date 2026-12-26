@@ -47,19 +47,19 @@
 		<string>_hypergravity._tcp</string>
 	</array>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>Sessions read and change files in the folder you choose.</string>
+	<string>Hypergravity accesses your Desktop folder to work on projects and find or load models stored there.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>Sessions read and change files in the folder you choose.</string>
+	<string>Hypergravity accesses your Documents folder to work on projects and find or load models stored there.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Sessions read and change files in the folder you choose.</string>
+	<string>Hypergravity accesses your Downloads folder to work on projects and find or load models stored there.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Oovra Corp.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Your phone reaches this Mac over the local network.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
-	<string>Sessions read and change files in the folder you choose.</string>
+	<string>Hypergravity accesses a network drive to work on projects and find or load models stored there.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>Sessions read and change files in the folder you choose.</string>
+	<string>Hypergravity accesses an external drive to work on projects and find or load models stored there.</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>

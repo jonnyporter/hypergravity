@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # Opened only in the middle of the work: pictures in the formats that people send, and guessing ahead.
@@ -120,6 +121,21 @@ def check(packages: Path, worker: Path) -> None:
     )
     if failed or outside:
         raise SystemExit(f"The copy is not whole.\nDid not open: {failed}\nFrom elsewhere: {outside}")
+    # Once more the way the app does it, with a model that has a word and no weights.
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+
+    with tempfile.TemporaryDirectory() as model:
+        Tokenizer(WordLevel({"a": 0}, unk_token="a")).save(f"{model}/tokenizer.json")
+        options = {"packages": [str(packages)], "model": model, "context": 4096, "helper": "", "marks": 2}
+        # It ends by itself when nobody holds its input open.
+        with subprocess.Popen(
+            [sys.executable, "-I", "-B", str(worker / "start.py"), json.dumps(options)],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+        ) as program:
+            told = program.stderr.read()
+    if "in load_model" not in told or "ModuleNotFoundError" in told:
+        raise SystemExit(f"The program does not come as far as the weights:\n{told[-1500:]}")
 
 
 if __name__ == "__main__":
