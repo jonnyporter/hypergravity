@@ -9,7 +9,7 @@ import re
 import shlex
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
@@ -156,6 +156,12 @@ def _step(tool: ToolCallItem, *, truncate: bool = True) -> str:
             return words.searches_web(value("query"))
         case "web_fetch":
             return words.reads_page(web_place(value("url") or "") or None)
+        case "describe_tool":
+            return words.checks_tool(value("tool") or value("query"))
+        case "call_tool":
+            return words.uses_on(value("tool"), value("server"))
+        case "use_skill":
+            return words.loads_skill(value("name") or value("query"))
         case "helper":
             return words.has_helper(value("task"))
     return words.uses(value("tool") or plain(tool.name).replace("_", " "))
@@ -359,7 +365,17 @@ def _command_text(approval: ApprovalRequest) -> str:
     return approval.command if approval.command is not None else str(args.get("command") or "")
 
 
-def stake_of(approval: ApprovalRequest, folder: str, *, truncate: bool = True) -> str:
+def _clean_arg(value: object, *, strict: bool = False) -> str | None:
+    return " ".join(plain(value, strict=strict).split()) or None if isinstance(value, str) else None
+
+
+def stake_of(
+    approval: ApprovalRequest,
+    folder: str,
+    *,
+    truncate: bool = True,
+    tainted_by: Sequence[str] = (),
+) -> str:
     """What a yes would do, as far as that can be known. It looks at the files, so not in the main loop."""
     args = given(approval.arguments_json)
     path = str(args.get("path") or "")
@@ -378,8 +394,24 @@ def stake_of(approval: ApprovalRequest, folder: str, *, truncate: bool = True) -
             raw = words.wants_to_open(web_place(str(args.get("url") or "")) or None)
         case "web_search":
             raw = words.wants_to_search_web(str(args.get("query") or "") or None)
+        case "call_tool":
+            raw = words.wants_to_run_tool(
+                _clean_arg(args.get("tool"), strict=True),
+                _clean_arg(args.get("server"), strict=True),
+            )
+        case "describe_tool":
+            raw = words.wants_to_check_tool(
+                _clean_arg(args.get("tool"), strict=True) or _clean_arg(args.get("query"), strict=True)
+            )
+        case "use_skill":
+            raw = words.wants_to_load_skill(
+                _clean_arg(args.get("name"), strict=True) or _clean_arg(args.get("query"), strict=True)
+            )
         case _:
             raw = words.wants_to_use(str(args.get("tool") or approval.tool_name.replace("_", " ")))
+    source = next((item.strip() for item in tainted_by if item and item.strip()), "")
+    if source:
+        raw = words.after_reading(plain(source, strict=True), raw)
     return line_of(raw) if truncate else raw
 
 

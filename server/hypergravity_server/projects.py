@@ -7,6 +7,7 @@ these choices, also the ones that work in a copy of their own.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -31,9 +32,19 @@ class ChosenCheck(BaseModel):
     folder: str = ""
 
 
+class AllowedTool(BaseModel):
+    """An MCP tool allowed for a project while its schema hash matches."""
+
+    server_id: str
+    tool_name: str
+    schema_hash: str
+
+
 class Project(BaseModel):
     # Commands that no session here asks about any more, exactly as they were written.
     always_allowed: list[str] = Field(default_factory=list)
+    # MCP tools allowed without asking while their schema hash matches.
+    always_allowed_tools: list[AllowedTool] = Field(default_factory=list)
     lands_by: Literal["merge", "pull_request"] = "merge"
     checks: list[ChosenCheck] = Field(default_factory=list)
     # They run when a run ends with changes.
@@ -90,6 +101,17 @@ class Projects:
     async def change(self, path: str, **values: Any) -> Project:
         async with self._lock:
             changed = Project.model_validate({**self.of(path).model_dump(), **values})
+            await self._db.save_project(path, changed.model_dump_json(exclude_defaults=True))
+            self._known[path] = changed
+            return changed
+
+    async def update(self, path: str, mutate: Callable[[Project], Project]) -> Project:
+        """Applies `mutate` to the current project state and saves changes under `_lock`."""
+        async with self._lock:
+            current = self.of(path)
+            changed = Project.model_validate(mutate(current.model_copy(deep=True)))
+            if changed == current:
+                return current
             await self._db.save_project(path, changed.model_dump_json(exclude_defaults=True))
             self._known[path] = changed
             return changed

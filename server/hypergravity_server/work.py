@@ -15,6 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from . import words
+from .hyg.words import plain
 from .models import (
     ClashWith,
     LeftOut,
@@ -226,6 +227,19 @@ class ChangeReview(BaseModel):
     notes: list[ReviewNote] = Field(default_factory=list)
 
 
+# Max unique external sources kept on a session's taint list.
+MAX_TAINT_SOURCES = 10
+_MAX_TAINT_SOURCE_CHARS = 120
+
+
+def clean_taint_source(source: str) -> str:
+    """Normalize an external taint source label for storage and display."""
+    cleaned = " ".join(plain(source, strict=True).split()).strip()
+    if len(cleaned) > _MAX_TAINT_SOURCE_CHARS:
+        return cleaned[: _MAX_TAINT_SOURCE_CHARS - 1].rstrip() + "…"
+    return cleaned
+
+
 class WorkRecord(BaseModel):
     """What the helper keeps about the work of a session. A session from before there were
     records has none, and counts as read."""
@@ -278,11 +292,25 @@ class WorkRecord(BaseModel):
     fine_marks: dict[str, str] = Field(default_factory=dict)
     # Path to canonical part ids left out of commits and merges.
     excluded_parts: dict[str, list[str]] = Field(default_factory=dict)
+    # External sources read in this session (max 10 unique), shared across t5 and s4.
+    tainted_by: list[str] = Field(default_factory=list)
 
     @field_validator("failed_tries")
     @classmethod
     def _cap_failed_tries(cls, value: list[FailedTry]) -> list[FailedTry]:
         return value[-FAILED_TRIES_LIMIT:]
+
+    @field_validator("tainted_by")
+    @classmethod
+    def _clean_tainted_by(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw_source in value:
+            source = clean_taint_source(raw_source)
+            if source and source not in cleaned:
+                cleaned.append(source)
+                if len(cleaned) >= MAX_TAINT_SOURCES:
+                    break
+        return cleaned
 
     @property
     def is_in_main(self) -> bool:
@@ -399,6 +427,14 @@ def work_of(
     work.order = order_of(work.state, work.why, session.updated_at)
     work.seen = known.seen
     work.by_hand = list(known.by_hand)
+    outside: list[str] = []
+    for raw_source in known.tainted_by:
+        source = clean_taint_source(scrub(raw_source) if scrub is not None else raw_source)
+        if source and source not in outside:
+            outside.append(source)
+            if len(outside) >= MAX_TAINT_SOURCES:
+                break
+    work.outside_read = outside
     raw_line = work.line
     clean_line = scrub(raw_line) if scrub is not None else raw_line
     if clean_line != raw_line and work.asks is not None and work.asks.fits_banner:
@@ -544,7 +580,7 @@ def _asking(record: WorkRecord, now: Now) -> Work:
             next=WorkStep(do="answer", title=words.ANSWER), **facts,
         )  # fmt: skip
     also = [OtherStep(do="refuse", title=words.REFUSE)]
-    if now.may_always:
+    if now.may_always and not record.tainted_by:
         also.append(OtherStep(do="always_allow", title=words.ALWAYS_ALLOW))
     asks = now.asks if now.same_count is None else now.asks.model_copy(update={"same_count": now.same_count})
     return Work(

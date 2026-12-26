@@ -361,6 +361,14 @@ SPECIAL: dict[str, dict[str, list[Any]]] = {
     "guard_disk_dropped": {"at": [*GIVEN["at"], words.at_a_time("12:45 PM", words.YESTERDAY), ""], "drop_gb": [1.0, 5.0, 12.4, 100.0]},
     "guard_blocked_write_lines": {"file": ["importer.py", "src/router.ts", ""], "old_lines": [200, 5000], "new_lines": [0, 3]},
     "guard_blocked_write_bytes": {"file": ["importer.py", "src/router.ts", ""], "old_bytes": [8192, 1_048_576], "new_bytes": [0, 10]},
+    "after_reading": {"source": ["docs.rs", "Linear"], "action": ["Waiting to run `npm test`", "Pushes to remote"]},
+    "wants_to_run_tool": {"tool": ["list_issues", None], "server": ["Linear", None]},
+    "wants_to_check_tool": {"tool": ["list_issues", None]},
+    "wants_to_load_skill": {"skill": ["swift-checks", None]},
+    "checks_tool": {"tool": ["list_issues", None]},
+    "uses_on": {"tool": ["list_issues", None], "server": ["Linear", None]},
+    "loads_skill": {"skill": ["swift-checks", None]},
+    "read_outside_text": {"source": ["docs.rs", "example.com"]},
 }
 
 

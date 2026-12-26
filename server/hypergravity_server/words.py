@@ -1767,3 +1767,93 @@ DELETED_SESSION: Part = "Deleted session"
 # words: draft
 def reverted_files(files: int) -> str:
     return f"Reverted {count(files, 'file')}"
+
+
+# ------------------------------------------------------ web, tools, and skills
+
+# Approval line prefix after reading untrusted external content.
+# words: draft
+def after_reading(source: str, action: str) -> Line:
+    if not source:
+        return action
+    lowered = action[:1].lower() + action[1:] if len(action) >= 2 and action[0].isupper() and action[1].islower() else action
+    return f"After reading {source}: {lowered}"
+
+
+# It wants to run an MCP tool on a configured server.
+# words: draft
+def wants_to_run_tool(tool: str | None, server: str | None) -> Line:
+    name = f"`{tool}`" if tool else "a tool"
+    return f"Waiting to run {name} on {server}" if server else f"Waiting to run {name}"
+
+
+# It wants to inspect an MCP tool definition.
+# words: draft
+def wants_to_check_tool(tool: str | None) -> Line:
+    return f"Waiting to check tool `{tool}`" if tool else "Waiting to check a tool"
+
+
+# It wants to read a skill definition or search skills.
+# words: draft
+def wants_to_load_skill(skill: str | None) -> Line:
+    return f"Waiting to load skill `{skill}`" if skill else "Waiting to load a skill"
+
+
+# Active step line when inspecting an MCP tool definition.
+# words: draft
+def checks_tool(tool: str | None) -> Line:
+    return f"Checking tool {tool}" if tool else "Checking tool"
+
+
+# Active step line when calling an MCP tool on a server.
+# words: draft
+def uses_on(tool: str | None, server: str | None) -> Line:
+    name = tool or "a tool"
+    return f"Using {name} on {server}" if server else f"Using {name}"
+
+
+# Active step line when loading a skill.
+# words: draft
+def loads_skill(skill: str | None) -> Line:
+    return f"Loading skill {skill}" if skill else "Loading skill"
+
+
+# Session taint banner naming the external source that triggered extra approval checks.
+# words: draft
+def read_outside_text(source: str) -> Sentence:
+    return f"Read outside text from {source}. New commands and sends ask first, even in Auto."
+
+
+# Note shown on external agents after taint.
+# words: draft
+OUTSIDE_COMMANDS_NOTE: Sentence = "Commands already started by this agent may finish."
+
+# Button clearing session taint.
+# words: draft
+RESET_CARE: Button = "Reset care"
+
+# Confirmation heading for clearing session taint.
+# words: draft
+RESET_CARE_QUESTION: Question = "Reset care for this session?"
+
+# Confirmation detail for clearing session taint.
+# words: draft
+RESET_CARE_NOTE: Sentence = "Commands and sends follow your session mode again."
+
+# Shown when a web tool is called while web access is disabled.
+# words: draft
+WEB_DISABLED: Sentence = "Web access is turned off. Turn it on under This Mac, Tools."
+
+# Shown when a web tool is blocked in Ask or Plan mode.
+# words: draft
+WEB_READ_ONLY: Sentence = "Web access isn’t allowed in Ask or Plan mode."
+
+# Shown when connected to an older Mac helper without Tools routes.
+# words: draft
+UPDATE_FOR_TOOLS: Sentence = "Update Hypergravity on your Mac to manage web, tool servers, and skills."
+
+
+# Error line when one MCP server fails to start while others remain usable.
+# words: draft
+def server_did_not_start(name: str) -> Sentence:
+    return f"{name} couldn’t start. Other servers still work."

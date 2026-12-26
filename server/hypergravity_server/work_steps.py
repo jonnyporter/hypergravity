@@ -19,7 +19,7 @@ from .models import Asked, SessionSummary, Work
 from .work import can_bundle_approval
 from .work_checks import CheckProblem
 from .work_details import moment
-from .work_keeper import WorkKeeper
+from .work_keeper import _WEB_TOOLS, WorkKeeper
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -85,16 +85,19 @@ class WorkSteps:
         async with self.lock_for(session.id):
             if self._keeper.is_paused(session.id):
                 raise StepRefused(words.NOT_OFFERED)
-            work = self._work(session)
+            fresh = await self._agent.db.get_session(session.id)
+            if fresh is None:
+                raise StepRefused(words.NOT_OFFERED)
+            work = self._work(fresh)
             is_answer = wanted.do in ("allow", "refuse", "always_allow")
             if not _is_offered(wanted, work) and not is_answer:
                 # The files can have changed since the last look. Nobody is refused for what is no longer so.
-                await self._keeper.look(session.id)
-                work = self._work(session)
+                await self._keeper.look(fresh.id)
+                work = self._work(fresh)
             if not _is_offered(wanted, work) or (is_answer and (work.asks is None or wanted.asks != work.asks.id)):
                 raise StepRefused(words.NOT_OFFERED)
             try:
-                also = await self._do(session, wanted, work)
+                also = await self._do(fresh, wanted, work)
             except (git_work.GitProblem, CheckProblem) as exc:
                 raise StepRefused(str(exc)) from exc
         if also is not None:
@@ -115,7 +118,7 @@ class WorkSteps:
                     else None
                 )
                 primary_bundle: tuple[str, str, str] | None = None
-                if wanted.do == "allow" and primary is not None:
+                if wanted.do == "allow" and primary is not None and not self._keeper.is_tainted(session.id):
                     if (command := _bundle_command(primary)) is not None:
                         if (digest := self._keeper.bundle_digest(work.asks.id, session.id, command)) is not None:
                             if (fresh_primary := await self._agent.db.get_session(session.id)) is not None:
@@ -124,6 +127,12 @@ class WorkSteps:
                                     fresh_primary.sandbox_policy,
                                     digest,
                                 )
+                if wanted.do == "always_allow" and self._keeper.is_tainted(session.id):
+                    raise StepRefused(words.NOT_OFFERED)
+                if wanted.do in ("allow", "always_allow") and session.agent_mode in ("ask", "plan"):
+                    approval = await self._agent.db.get_approval(work.asks.id)
+                    if approval is not None and approval["tool_name"] in _WEB_TOOLS:
+                        raise StepRefused(words.NOT_OFFERED)
                 decision = {"allow": "approve", "refuse": "reject", "always_allow": "approve_always"}[wanted.do]
                 outcome = await self._agent.resolve_approval(
                     work.asks.id, decision, expected_session_id=session.id
@@ -192,7 +201,7 @@ class WorkSteps:
             if other_id == session_id:
                 continue
             async with self.lock_for(other_id):
-                if self._keeper.is_paused(other_id):
+                if self._keeper.is_paused(other_id) or self._keeper.is_tainted(other_id):
                     continue
                 extra = await self._agent.db.get_approval(extra_id)
                 if extra is None or extra.get("status") != "pending" or str(extra["session_id"]) != other_id:
