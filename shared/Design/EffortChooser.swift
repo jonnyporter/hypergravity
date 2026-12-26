@@ -86,6 +86,8 @@ struct EffortChooser: View {
     let options: [ReasoningEffort]
     @Binding var effort: ReasoningEffort
     var label: String = Copy.Models.thinkingEffort
+    /// Room for two rows of them, so what follows does not move when another agent is shown.
+    var keepsSlot = true
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var tapCount = 0
@@ -133,7 +135,7 @@ struct EffortChooser: View {
                 .padding(EffortChooserModel.containerPadding)
                 .background { RoundedRectangle(cornerRadius: 13).fill(HG.raised) }
                 .frame(
-                    minHeight: typeSize.isAccessibilitySize ? nil : EffortChooserModel.slotHeight(for: options.count),
+                    minHeight: typeSize.isAccessibilitySize || !keepsSlot ? nil : EffortChooserModel.slotHeight(for: options.count),
                     alignment: .top
                 )
                 .accessibilityElement(children: .contain)

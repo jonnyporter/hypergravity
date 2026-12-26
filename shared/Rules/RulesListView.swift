@@ -429,7 +429,8 @@ struct RulesListView: View {
                                 Text(status)
                                     .type(.label)
                                     .foregroundStyle(rule.isFailedThreeTimes ? HG.bad : HG.dim)
-                                    .lineLimit(2)
+                                    // It says why the rule is off, so it is not cut on a narrow screen.
+                                    .lineLimit(4)
                                     .multilineTextAlignment(.leading)
                             }
                         }

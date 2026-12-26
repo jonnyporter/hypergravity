@@ -327,7 +327,7 @@ struct WorkerPicker: View {
             .padding(.bottom, 14)
         }
         if !levels.isEmpty {
-            EffortChooser(options: levels, effort: $effort)
+            EffortChooser(options: levels, effort: $effort, keepsSlot: false)
                 .padding(.bottom, 14)
         }
         if isBlocked {
