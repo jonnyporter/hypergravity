@@ -42,6 +42,12 @@ struct ConnectionScreen: View {
                     link(NotificationCopy.title, notificationsNote, to: .notifications)
                     link("Colors", "Accent, black hole, changed lines", to: .colors)
                     link("Support Hypergravity", "One-time tip", to: .tip)
+                    if let file = Bundle.main.url(forResource: "ghostty", withExtension: "txt"),
+                       let notice = try? String(contentsOf: file, encoding: .utf8) {
+                        DisclosureGroup("Ghostty license") { // words: draft
+                            Text(verbatim: notice).font(.footnote).textSelection(.enabled)
+                        }
+                    }
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {

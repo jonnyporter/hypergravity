@@ -27,6 +27,7 @@ enum TerminalDrawerLayout {
 struct TerminalDrawerState: Equatable, Sendable {
     var tabs: TerminalTabs
     var output: Data
+    var outputOffset = 0
     var isOpening = false
     var isLoadingSaved = false
     var isClosingID: String?
@@ -482,6 +483,7 @@ struct TerminalDrawer: View {
         } else if let tab = selectedTab {
             TerminalEmulatorView(
                 output: state.output,
+                outputOffset: state.outputOffset,
                 sessionKey: tab.id,
                 isEditable: tab.isLive && !state.isReadOnly && !state.isDisconnected,
                 accessibilityLabel: tab.displayTitle(),

@@ -5,8 +5,13 @@ cd "$(dirname "$0")/.." || exit 1
 made="${TMPDIR:-/tmp}/hypergravity-mac-tests"; bundle="$made/HypergravityTests.xctest/Contents"; mkdir -p "$bundle/MacOS"
 developer="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
 sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared mac/Hypergravity mac/Tests -name "*.swift" ! -path "*/App/Main.swift")
+vt="${HYPERGRAVITY_VENDOR:-$PWD/vendor}/ghostty-vt.xcframework/macos-arm64_x86_64"
+flags=()
+if [[ -f "$vt/libghostty-vt.a" ]]; then
+  flags=(-I "$vt/Headers" -L "$vt" -lghostty-vt)
+fi
 if ! xcrun --sdk macosx swiftc -disable-sandbox -emit-library -parse-as-library -wmo -num-threads 8 -Onone -swift-version 5 \
-  -module-name HypergravityTests -D DEBUG -D HG_TESTING -target arm64-apple-macos14.0 -module-cache-path "$made/cache" \
+  "${flags[@]}" -module-name HypergravityTests -D DEBUG -D HG_TESTING -target arm64-apple-macos14.0 -module-cache-path "$made/cache" \
   -F "$developer/Library/Frameworks" -I "$developer/usr/lib" -L "$developer/usr/lib" -framework XCTest -lXCTestSwiftSupport \
   -Xlinker -bundle -Xlinker -rpath -Xlinker "$developer/Library/Frameworks" -Xlinker -rpath -Xlinker "$developer/usr/lib" \
   -o "$bundle/MacOS/HypergravityTests" "${sources[@]}" > "$made/build.txt" 2>&1; then

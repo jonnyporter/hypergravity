@@ -60,11 +60,15 @@ struct AboutView: View {
 
     /// The finished app has one file with everything; a build from Xcode only knows the fonts.
     private static let licenseParts: [String] = {
-        let names = ["Acknowledgements", "LICENSES"]
-        let text = names.lazy
+        let names = ["LICENSES", "ghostty"]
+        let text = names
             .compactMap { Bundle.main.url(forResource: $0, withExtension: "txt") }
             .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
-            .first ?? ""
+            .joined(separator: "\n\n")
+        if let file = Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt"),
+           let contents = try? String(contentsOf: file, encoding: .utf8) {
+            return contents.components(separatedBy: "\n\n")
+        }
         return text.components(separatedBy: "\n\n")
     }()
 }

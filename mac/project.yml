@@ -6,6 +6,13 @@ options:
   createIntermediateGroups: true
 settings:
   base:
+    HYPERGRAVITY_VENDOR: "$(SRCROOT)/../vendor"
+    VT_ROOT: "$(HYPERGRAVITY_VENDOR)/ghostty-vt.xcframework"
+    "VT_SLICE[sdk=macosx*]": macos-arm64_x86_64
+    "VT_SLICE[sdk=iphoneos*]": ios-arm64
+    "VT_SLICE[sdk=iphonesimulator*]": ios-arm64-simulator
+    SWIFT_INCLUDE_PATHS: '$(inherited) "$(VT_ROOT)/$(VT_SLICE)/Headers" "$(SRCROOT)/../mac/GhosttyLink"'
+    LIBRARY_SEARCH_PATHS: '$(inherited) "$(VT_ROOT)/$(VT_SLICE)"'
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "2.0.0"
     CURRENT_PROJECT_VERSION: "1"
@@ -21,6 +28,7 @@ targets:
     sources:
       - path: Hypergravity
       - path: ../shared
+      - path: ../mac/licenses/ghostty.txt
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.mac
@@ -65,6 +73,7 @@ targets:
       - path: Hypergravity
         excludes: [App/Main.swift, Info.plist, Assets.xcassets]
       - path: ../shared
+      - path: ../mac/licenses/ghostty.txt
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.mac.tests

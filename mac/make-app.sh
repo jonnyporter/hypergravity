@@ -21,6 +21,10 @@ PYTHON_VERSION=3.13
 say() { print -r -- "==> $*"; }
 stop() { print -r -- "make-app: $*" >&2; exit 1; }
 
+VENDOR="${HYPERGRAVITY_VENDOR:-$MAC/../vendor}"
+slice="$VENDOR/ghostty-vt.xcframework/macos-arm64_x86_64"
+[[ -f "$slice/Headers/module.modulemap" && -f "$slice/libghostty-vt.a" ]] || stop "Install Ghostty with vendor/get.sh first."
+
 command -v uv >/dev/null || stop "uv is needed to build the app (not to run it)."
 command -v xcodegen >/dev/null || stop "xcodegen is needed to build the app."
 [[ "$ENGINES" == none || -x "$ENGINES/llama-server" && -d "$ENGINES/mlx" ]] \
@@ -112,7 +116,7 @@ conditions=()
 )
 xcodebuild build -project Hypergravity.xcodeproj -scheme Hypergravity -configuration Release \
   -destination 'platform=macOS,arch=arm64' ONLY_ACTIVE_ARCH=YES -derivedDataPath "$BUILD_DIR/dd" -jobs 6 \
-  CODE_SIGNING_ALLOWED=NO $conditions > "$BUILD_DIR/xcodebuild.log" 2>&1 \
+  HYPERGRAVITY_VENDOR="$VENDOR" CODE_SIGNING_ALLOWED=NO $conditions > "$BUILD_DIR/xcodebuild.log" 2>&1 \
   || { grep -E 'error:' "$BUILD_DIR/xcodebuild.log" | sort -u >&2; stop "The app did not build. All of it: $BUILD_DIR/xcodebuild.log"; }
 
 NEW="$STAGE/Hypergravity.app"

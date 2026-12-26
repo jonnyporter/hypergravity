@@ -33,3 +33,7 @@ xcuserdata/
 # Cloudflare Relay
 relay/node_modules/
 relay/.wrangler/
+
+/vendor/*
+!/vendor/README.md
+!/vendor/get.sh

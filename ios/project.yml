@@ -7,6 +7,13 @@ options:
   createIntermediateGroups: true
 settings:
   base:
+    HYPERGRAVITY_VENDOR: "$(SRCROOT)/../vendor"
+    VT_ROOT: "$(HYPERGRAVITY_VENDOR)/ghostty-vt.xcframework"
+    "VT_SLICE[sdk=macosx*]": macos-arm64_x86_64
+    "VT_SLICE[sdk=iphoneos*]": ios-arm64
+    "VT_SLICE[sdk=iphonesimulator*]": ios-arm64-simulator
+    SWIFT_INCLUDE_PATHS: '$(inherited) "$(VT_ROOT)/$(VT_SLICE)/Headers" "$(SRCROOT)/../mac/GhosttyLink"'
+    LIBRARY_SEARCH_PATHS: '$(inherited) "$(VT_ROOT)/$(VT_SLICE)"'
     SWIFT_VERSION: "5.9"
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "2.0.0"
@@ -24,6 +31,7 @@ targets:
         excludes:
           - "**/*.storekit"
       - path: ../shared
+      - path: ../mac/licenses/ghostty.txt
     dependencies:
       - target: HypergravityNotify
         embed: true

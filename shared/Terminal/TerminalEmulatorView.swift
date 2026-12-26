@@ -12,6 +12,7 @@ import UIKit
 struct TerminalRendererConfig {
     /// Latest terminal scrollback bytes (UTF-8, may contain ANSI escape sequences).
     var output: Data
+    var outputOffset = 0
     /// Identifier of the current tab or buffer; changing it clears selection and re-pins scroll.
     var sessionKey: String
     /// False for persisted history logs, ended shells, or offline read-only views.
@@ -29,6 +30,7 @@ struct TerminalRendererConfig {
 
     init(
         output: Data,
+        outputOffset: Int = 0,
         sessionKey: String = "",
         isEditable: Bool = true,
         accessibilityLabel: String = Copy.Terminal.title,
@@ -38,6 +40,7 @@ struct TerminalRendererConfig {
         onSelectionChange: @escaping (String?) -> Void = { _ in }
     ) {
         self.output = output
+        self.outputOffset = outputOffset
         self.sessionKey = sessionKey
         self.isEditable = isEditable
         self.accessibilityLabel = accessibilityLabel
@@ -54,7 +57,7 @@ protocol TerminalRenderer: View {
     init(config: TerminalRendererConfig)
 }
 
-/// Factory hook so an external renderer such as `SwiftTermView` can be installed at app launch
+/// Factory hook so an external renderer such as `GhosttyView` can be installed at app launch
 /// without adding package dependencies to `shared/` or `tests/`.
 @MainActor
 enum TerminalRendererRegistry {
@@ -64,7 +67,11 @@ enum TerminalRendererRegistry {
         AnyView(PlainTerminalView(config: config))
     }
 
+    #if canImport(GhosttyVt)
+    static var make: Factory = { AnyView(GhosttyView(config: $0)) }
+    #else
     static var make: Factory = defaultFactory
+    #endif
 
     static func register<Renderer: TerminalRenderer>(_ type: Renderer.Type) {
         make = { config in AnyView(type.init(config: config)) }
@@ -85,6 +92,7 @@ struct TerminalEmulatorView: View {
 
     init(
         output: Data,
+        outputOffset: Int = 0,
         sessionKey: String = "",
         isEditable: Bool = true,
         accessibilityLabel: String = Copy.Terminal.title,
@@ -95,6 +103,7 @@ struct TerminalEmulatorView: View {
     ) {
         self.config = TerminalRendererConfig(
             output: output,
+            outputOffset: outputOffset,
             sessionKey: sessionKey,
             isEditable: isEditable,
             accessibilityLabel: accessibilityLabel,
@@ -411,7 +420,7 @@ enum TerminalKeyEncoder {
 
 // MARK: - Plain-text stand-in renderer
 
-/// Monospace, scrollable, selectable, ANSI-stripped stand-in used when `SwiftTerm` is not installed.
+/// Monospace, scrollable, selectable, ANSI-stripped stand-in used when `Ghostty` is not installed.
 struct PlainTerminalView: TerminalRenderer {
     let config: TerminalRendererConfig
 
