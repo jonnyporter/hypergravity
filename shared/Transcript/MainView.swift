@@ -148,7 +148,7 @@ struct MainView: View {
 }
 
 /// Lines of one file that did not arrive, and what took them out.
-private struct LostLines: View {
+struct LostLines: View {
     let lost: WorkPiece.Lost
 
     var body: some View {

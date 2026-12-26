@@ -1808,5 +1808,80 @@ enum Copy {
         static func stageUnclear(_ target: String) -> String { "unclear in \(target)" }
         // words: draft
         static func stageLanded(_ target: String) -> String { "in \(target)" }
+
+        // words: draft
+        /// Where: loading line while piece detail loads. Longest: 24.
+        static let loadingDetails = "Loading details"
+        // words: draft
+        /// Where: quiet action in piece detail on Mac. Longest: 20.
+        static let openTerminal = "Open Terminal"
+        // words: draft
+        /// Where: section heading above missing lines in piece detail. Longest: 20.
+        static let missingLines = "Missing lines"
+        // words: draft
+        /// Where: fact labels in piece detail. Longest each: 20.
+        static let branch = "Branch"
+        // words: draft
+        static let folder = "Folder"
+        // words: draft
+        static let uncommitted = "Uncommitted"
+        // words: draft
+        static let changes = "Changes"
+        // words: draft
+        /// Where: note in piece detail when a scan did not finish. Longest: 80.
+        static let incompleteNote = "Scan was incomplete. Some commits or lines may be missing."
+        // words: draft
+        /// Where: empty state in piece detail with no commits, missing lines, or clashes. Longest: 40.
+        static let noCommitsYet = "No commits yet."
+        // words: draft
+        /// Where: stage labels in piece detail. Longest each: 20.
+        static let pieceStageLost = "Lines missing"
+        // words: draft
+        static let pieceStageCommitted = "Committed"
+        // words: draft
+        static let pieceStageWorking = "Working"
+        // words: draft
+        static let pieceStageUnclear = "Unclear"
+        // words: draft
+        static func inBranch(_ branch: String) -> String { "In \(branch)" }
+
+        // words: draft
+        /// Where: loading line while checkpoint restore previews files. Longest: 24.
+        static let checkingFiles = "Checking files"
+        // words: draft
+        /// Where: note when restoring a checkpoint would change no files. Longest: 60.
+        static let checkpointNoChanges = "Nothing differs from this checkpoint."
+        // words: draft
+        /// Where: quiet button to untick all files in checkpoint restore. Longest: 18.
+        static let selectNone = "Select none"
+        // words: draft
+        /// Where: file change descriptions in checkpoint preview. Longest each: 28.
+        static let changeModified = "Changed"
+        // words: draft
+        static let changeCreated = "Restores deleted file"
+        // words: draft
+        static let changeRemoved = "Moves new file aside"
+        // words: draft
+        /// Where: checkpoint origin labels. Longest each: 20.
+        static let checkpointByHand = "Saved by you"
+        // words: draft
+        static let checkpointByItself = "Automatic"
+        // words: draft
+        static let checkpointBefore = "Before restore"
+        // words: draft
+        /// Where: section headings in checkpoint restore summary. Longest each: 24.
+        static let restoredFilesHeading = "Restored files"
+        // words: draft
+        static let movedAsideHeading = "Moved aside"
+        // words: draft
+        /// Where: fallback shown when checkpoints route returns 404 on an older helper. Longest: 80.
+        static let checkpointsUnavailableTitle = "Checkpoints unavailable"
+        // words: draft
+        static let checkpointsUnavailable = "Checkpoints aren’t available with this helper version."
+        // words: draft
+        /// Where: notice when opening another checkpoint while a restore is running. Longest: 90.
+        static let restoreBusyTitle = "Restore in progress"
+        // words: draft
+        static let anotherRestoreRunning = "Another restore is in progress. Wait for it to finish and try again."
     }
 }
