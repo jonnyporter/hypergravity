@@ -455,7 +455,18 @@ async def test_thousands_commas_and_singular_units() -> None:
         for i in range(1215)
     ]
     fake = FakeMac({"/api/sessions": {"sessions": sessions}})
-    desk, out, _ = _desk(fake, argparse.Namespace(here=False, json=False, all=False))
+    desk, out, _ = _desk(
+        fake,
+        argparse.Namespace(
+            project=False,
+            search=None,
+            later=False,
+            archived=False,
+            here=False,
+            json=False,
+            all=False,
+        ),
+    )
     assert await commands.ls(desk) == commands.DONE
     assert "1,200 more: hyg ls --all" in out.getvalue()
 

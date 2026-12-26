@@ -439,7 +439,8 @@ async def choose_worker(
             if loaded := next((m for m in eligible if _is_loaded_model(m)), None):
                 return "local", loaded["id"]
             ready = [m for m in eligible if _is_ready_fitting_model(m)]
-            if chosen := await _pick_ready_local_model(mac, ready, sessions):
+            # Explicit `-a mac` ignores session history and matches `_default_local_model` (allowing tight fallback).
+            if chosen := await _pick_ready_local_model(mac, ready, []):
                 return "local", chosen["id"]
             # words: draft
             raise HygProblem(
@@ -514,12 +515,10 @@ def with_piped(words: str, piped: str) -> str:
 
 
 async def _default_local_model(mac: Mac, models: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Matches `LocalModels.default_model` when no local model is loaded."""
-    default_id = await _default_model_id(mac)
-    if default_id and (found := next((m for m in models if m["id"] == default_id), None)):
-        return found
-    ready = [m for m in models if m.get("state") == "ready" and m.get("fit") == "yes"]
-    return _pick_ready_model(ready)
+    """Matches `choose_worker` for explicit `-a mac` when no local model is loaded."""
+    eligible = [m for m in models if _is_eligible_model(m)]
+    ready = [m for m in eligible if _is_ready_fitting_model(m)]
+    return await _pick_ready_local_model(mac, ready, [])
 
 
 async def check_effort(mac: Mac, agent_id: str, model_id: str | None, effort: str) -> None:

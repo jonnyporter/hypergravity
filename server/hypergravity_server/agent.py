@@ -2433,6 +2433,12 @@ class AgentRunner:
 
                     end_task = self._spawn_end_run(session_id, run, active_run_id, usage)
                     last_run = run.model_dump() if run is not None else None
+                    # Start speculative read-ahead before yielding so callers cannot observe idle first.
+                    if prepared.on_completed is not None:
+                        try:
+                            prepared.on_completed(assistant_msg)
+                        except Exception:
+                            logger.exception("Could not start read-ahead")
 
                     await self.broadcaster.broadcast(
                         session_id,
@@ -2446,8 +2452,6 @@ class AgentRunner:
                     )
                     if end_task is not None:
                         await asyncio.shield(end_task)
-                    if prepared.on_completed is not None:
-                        prepared.on_completed(assistant_msg)
                     return
 
                 empty_replies = 0

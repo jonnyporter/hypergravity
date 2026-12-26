@@ -28,6 +28,7 @@ from hypergravity_server.work_details import (
     Limit,
     clock,
     doing,
+    failure,
     limit_of,
     line_of,
     question_of,
@@ -614,3 +615,15 @@ def test_a_clock_has_the_day_when_it_is_not_today() -> None:
     assert at(days=3) == words.at_a_time("11:00 AM", "Monday")
     assert at(days=10) == words.at_a_time("11:00 AM", "Jan 4")
     assert clock(None) is None
+
+
+def test_failure_keeps_reason_after_program_failed_prefix() -> None:
+    wrapped = words.program_failed("LM Studio couldn’t finish the turn.", "The model crashed")
+    assert failure(LastRun(outcome="error", detail=wrapped)) == ("Stopped: The model crashed.", True)
+    assert work_of(session("error", wrapped), WorkRecord()).line == "Stopped: The model crashed"
+    multi = words.program_failed("Codex couldn’t finish the turn.", "Connection refused. Try again.")
+    assert work_of(session("error", multi), WorkRecord()).line == "Stopped: Connection refused"
+    assert failure(LastRun(outcome="error", detail="LM Studio failed. It said: ")) == (
+        "Stopped: LM Studio failed.",
+        True,
+    )

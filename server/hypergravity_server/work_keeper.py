@@ -1266,26 +1266,49 @@ class WorkKeeper:
         return live.folder or "/"
 
     async def _note_approval(self, session_id: str, approval: ApprovalRequest) -> None:
-        session = await self._db.get_session(session_id)
-        if session is not None and session.agent_mode in ("ask", "plan") and approval.tool_name in _WEB_TOOLS:
-            outcome = await self._agent.resolve_approval(
-                approval.id, "reject", expected_session_id=session_id
-            )
-            if outcome.ok:
-                await self._agent.broadcaster.broadcast(
-                    session_id,
-                    {"type": "approval_cancelled", "approval_id": approval.id},
+        session: SessionSummary | None = None
+        if approval.tool_name in _WEB_TOOLS:
+            session = await self._db.get_session(session_id)
+            if session is not None and session.agent_mode in ("ask", "plan"):
+                outcome = await self._agent.resolve_approval(
+                    approval.id, "reject", expected_session_id=session_id
                 )
-            return
+                if outcome.ok:
+                    await self._agent.broadcaster.broadcast(
+                        session_id,
+                        {"type": "approval_cancelled", "approval_id": approval.id},
+                    )
+                return
         folder = await self._ensure_nets(session_id)
-        live = self.live(session_id)
-        record = self._records.get(session_id)
-        if session is not None:
-            if record is None or not record.project:
-                live.project = self.project_of(session)
-            live.sandbox_policy = session.sandbox_policy
-        tainted = self.tainted_by(session_id)
-        line = await asyncio.to_thread(stake_of, approval, folder, truncate=False, tainted_by=tainted)
+        if session_id in self._paused:
+            return
+        bundleable = can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed)
+        asks = WorkAsks(kind="approval", id=approval.id)
+        if not self._is_open(asks):
+            return
+        line = ""
+        has_line = False
+        line_tainted: list[str] = []
+        session_loaded = session is not None
+        while True:
+            tainted = self.tainted_by(session_id)
+            if not session_loaded and not tainted and bundleable:
+                session = await self._db.get_session(session_id)
+                session_loaded = True
+                if session_id in self._paused or not self._is_open(asks):
+                    return
+                continue
+            if not has_line or tainted != line_tainted:
+                line_tainted = list(tainted)
+                line = await asyncio.to_thread(
+                    stake_of, approval, folder, truncate=False, tainted_by=line_tainted
+                )
+                has_line = True
+                if session_id in self._paused or not self._is_open(asks):
+                    return
+                continue
+            break
+        # Update asking and asking_commands together without yielding once tainted, line, and session match.
         line = line_of(self._scrub_text(session_id, line))
         asks = WorkAsks(
             kind="approval",
@@ -1293,15 +1316,17 @@ class WorkKeeper:
             at_stake=bool(tainted) or is_at_stake(approval, folder),
             fits_banner=fits_banner(approval, line),
         )
-        if not self._is_open(asks):
-            return
+        live = self.live(session_id)
+        record = self._records.get(session_id)
         live.asking[asks.id] = (asks, line, self._may_always(session_id, approval))
         digest = (
             self.bundle_digest(approval.id, session_id, approval.command)
-            if not tainted and can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed)
+            if not tainted and bundleable
             else None
         )
         if digest is not None and session is not None:
+            if record is None or not record.project:
+                live.project = self.project_of(session)
             live.sandbox_policy = session.sandbox_policy
             key = (digest, session.sandbox_policy)
             live.asking_commands[asks.id] = key

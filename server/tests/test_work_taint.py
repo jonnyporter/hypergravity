@@ -253,7 +253,7 @@ async def test_taint_invalidates_pending_approvals_persists_and_resets(rig: Rig)
     assert tainted_work.line == words.after_reading("docs.rs", words.wants_to_run(command))
     assert [step.do for step in tainted_work.also] == ["refuse"]
     with pytest.raises(StepRefused):
-        await rig.steps.do(session, StepRequest(do="always_allow", asks=fresh.id))
+        await rig.steps.do(session, StepRequest(do="always_allow", asks=fresh.id), rights="all")
 
     assert await rig.keeper.taint(session.id, "example.com") is True
     assert await rig.keeper.taint(session.id, "docs.rs") is False
@@ -423,7 +423,7 @@ async def test_always_allow_and_always_allow_tool_respect_taint_mode_and_schema_
 
     clean_cmd, clean_cmd_fut = await rig.ask(clean, "run_command", {"command": command}, command=command)
     assert [step.do for step in (await rig.work(clean)).also] == ["refuse", "always_allow"]
-    await rig.steps.do(clean, StepRequest(do="always_allow", asks=clean_cmd.id))
+    await rig.steps.do(clean, StepRequest(do="always_allow", asks=clean_cmd.id), rights="all")
     assert clean_cmd_fut.done() and clean_cmd_fut.result() == "approve_always"
     assert sibling_cmd_fut.done() and sibling_cmd_fut.result() == "approve"
     assert not tainted_cmd_fut.done()
@@ -443,7 +443,7 @@ async def test_always_allow_and_always_allow_tool_respect_taint_mode_and_schema_
     )
     assert [step.do for step in (await rig.work(clean)).also] == ["refuse"]
     with pytest.raises(StepRefused):
-        await rig.steps.do(clean, StepRequest(do="always_allow", asks=clean_tool.id))
+        await rig.steps.do(clean, StepRequest(do="always_allow", asks=clean_tool.id), rights="all")
 
     _, sibling_tool_fut = await rig.ask(
         sibling,
@@ -532,7 +532,7 @@ async def test_web_tools_are_blocked_in_ask_and_plan(rig: Rig, mode: str, tool_n
     updated = await rig.desk.runner.db.update_session(agent_session.id, agent_mode=mode)
     assert updated is not None
     with pytest.raises(StepRefused):
-        await rig.steps.do(agent_session, StepRequest(do="allow", asks=pending.id))
+        await rig.steps.do(agent_session, StepRequest(do="allow", asks=pending.id), rights="all")
 
 
 async def test_taint_keeps_bundled_command_approvals_separate(rig: Rig) -> None:
@@ -578,9 +578,9 @@ async def test_taint_keeps_bundled_command_approvals_separate(rig: Rig) -> None:
     assert post_apr.id not in rig.keeper.live(sibling.id).asking_commands
     assert (await rig.work(clean)).asks.same_count == 1
     assert (await rig.work(sibling)).asks.same_count == 0
-    await rig.steps.do(clean, StepRequest(do="allow", asks=clean_apr.id, also_asks=[post_apr.id]))
+    await rig.steps.do(clean, StepRequest(do="allow", asks=clean_apr.id, also_asks=[post_apr.id]), rights="all")
     assert not post_fut.done()
-    await rig.steps.do(sibling, StepRequest(do="allow", asks=post_apr.id, also_asks=[third_apr.id]))
+    await rig.steps.do(sibling, StepRequest(do="allow", asks=post_apr.id, also_asks=[third_apr.id]), rights="all")
     assert not third_fut.done()
     await rig.desk.runner.resolve_approval(third_apr.id, "reject", expected_session_id=third.id)
 
@@ -784,7 +784,6 @@ def test_direct_approval_routes_block_readonly_web_and_tainted_always(
             agent_mode: str,
             tool_name: str,
             arguments: dict[str, Any],
-            *,
             command: str | None = None,
             taint_source: str | None = None,
         ) -> tuple[str, asyncio.Future[str]]:
@@ -835,8 +834,8 @@ def test_direct_approval_routes_block_readonly_web_and_tainted_always(
                 mode,
                 "run_command",
                 {"command": "pytest -q"},
-                command="pytest -q",
-                taint_source=taint_source,
+                "pytest -q",
+                taint_source,
             )
             resp = client.post(f"/api/approvals/{aid}", json={"decision": "approve_always"})
             assert resp.status_code == 400

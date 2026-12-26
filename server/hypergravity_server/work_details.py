@@ -182,6 +182,11 @@ def failure(run: LastRun) -> tuple[str, bool]:
             return words.INTERRUPTED, False
         case "empty":
             return words.WITHOUT_ANSWER, True
+    # Keep the underlying reason after program_failed()'s opening sentence.
+    if ". It said: " in detail:
+        _, _, said = detail.partition(". It said: ")
+        if said:
+            detail = said
     sentence = re.split(r"(?<=[.!?])\s", detail, maxsplit=1)[0]
     return words.failed(sentence) if sentence else words.FAILED, True
 

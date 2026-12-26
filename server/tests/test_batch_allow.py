@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 from office import make_repo, own_surroundings  # noqa: F401
 
+from hypergravity_server import work_keeper as work_keeper_module
+from hypergravity_server import words
 from hypergravity_server.agent import AgentRunner
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database, utc_now
@@ -41,7 +44,7 @@ def _make_app(tmp_path: Path) -> Any:
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
-    with TestClient(_make_app(tmp_path)) as test_client:
+    with TestClient(_make_app(tmp_path), client=("127.0.0.1", 50000)) as test_client:
         test_client.headers["Authorization"] = f"Bearer {KEY}"
         yield test_client
 
@@ -624,6 +627,265 @@ def test_note_approval_skips_session_query_when_project_known(
     finally:
         db.get_session = orig_get_session  # type: ignore[method-assign]
         client.portal.call(_cleanup, app, s1["id"])
+
+
+def test_note_approval_handles_close_and_taint_during_session_lookup(
+    client: TestClient, tmp_path: Path
+) -> None:
+    repo = make_repo(tmp_path / "repo")
+    s1 = _create_session(client, repo, "One")
+    s2 = _create_session(client, repo, "Two")
+    s3 = _create_session(client, repo, "Three")
+    app = client.app
+    db: Database = app.state.db
+    work = app.state.work
+    agent: AgentRunner = app.state.agent
+    assert client.portal is not None
+
+    async def scenario() -> None:
+        orig_get_session = db.get_session
+        await _ask(app, _command_approval("g1", s1["id"], "npm test"))
+        s1_obj = await orig_get_session(s1["id"])
+        assert s1_obj is not None
+        r1 = work.record_of(s1["id"])
+        r2 = work.record_of(s2["id"])
+        r3 = work.record_of(s3["id"])
+        assert r1 is not None and r2 is not None and r3 is not None
+        r1.seen = r2.seen = r3.seen = True
+
+        # Approval stays out of live.asking until get_session finishes, so same_count is never 0.
+        s2_entered = asyncio.Event()
+        s2_release = asyncio.Event()
+
+        async def gated_s2(session_id: str, **kwargs: Any) -> Any:
+            if session_id == s2["id"]:
+                s2_entered.set()
+                await s2_release.wait()
+            return await orig_get_session(session_id, **kwargs)
+
+        db.get_session = gated_s2  # type: ignore[method-assign]
+        try:
+            a2 = _command_approval("g2", s2["id"], "npm test")
+            agent._rt(s2["id"]).active_run_id = "run-g2"
+            await agent.wait_for_approval(a2, run_id="run-g2")
+            await db.create_approval(a2)
+            await agent.broadcaster.broadcast(
+                s2["id"], {"type": "approval_required", "approval": a2.model_dump()}
+            )
+            await asyncio.wait_for(s2_entered.wait(), timeout=2.0)
+            assert "g2" not in work.live(s2["id"]).asking
+            assert "g2" not in work.live(s2["id"]).asking_commands
+            s2_release.set()
+            for _ in range(500):
+                if "g2" in work.live(s2["id"]).asking:
+                    break
+                await asyncio.sleep(0.01)
+            assert "g2" in work.live(s2["id"]).asking
+            assert "g2" in work.live(s2["id"]).asking_commands
+            assert work.work_for(s1_obj).asks.same_count == 1
+        finally:
+            s2_release.set()
+            db.get_session = orig_get_session  # type: ignore[method-assign]
+
+        # Closing while get_session is pending leaves no asking_commands leak and does not tell or mark unseen.
+        s3_entered = asyncio.Event()
+        s3_release = asyncio.Event()
+        s1_tells = 0
+        s3_tells = 0
+        orig_tell = work.tell
+
+        def counting_tell(session_id: str) -> None:
+            nonlocal s1_tells, s3_tells
+            if session_id == s1["id"]:
+                s1_tells += 1
+            elif session_id == s3["id"]:
+                s3_tells += 1
+            orig_tell(session_id)
+
+        async def gated_s3_close(session_id: str, **kwargs: Any) -> Any:
+            if session_id == s3["id"]:
+                s3_entered.set()
+                await s3_release.wait()
+            return await orig_get_session(session_id, **kwargs)
+
+        db.get_session = gated_s3_close  # type: ignore[method-assign]
+        work.tell = counting_tell  # type: ignore[method-assign]
+        try:
+            a3 = _command_approval("g3", s3["id"], "npm test")
+            agent._rt(s3["id"]).active_run_id = "run-g3"
+            await agent.wait_for_approval(a3, run_id="run-g3")
+            await db.create_approval(a3)
+            await agent.broadcaster.broadcast(
+                s3["id"], {"type": "approval_required", "approval": a3.model_dump()}
+            )
+            await asyncio.wait_for(s3_entered.wait(), timeout=2.0)
+            agent.approvals.cancel_for_session(s3["id"])
+            work.clear_approval(s3["id"], "g3")
+            s1_tells = 0
+            s3_tells = 0
+            s3_release.set()
+            await asyncio.gather(*list(work._work), return_exceptions=True)
+            assert "g3" not in work.live(s3["id"]).asking
+            assert "g3" not in work.live(s3["id"]).asking_commands
+            assert r3.seen is True
+            assert s1_tells == 0
+            assert s3_tells == 0
+        finally:
+            s3_release.set()
+            db.get_session = orig_get_session  # type: ignore[method-assign]
+            work.tell = orig_tell  # type: ignore[method-assign]
+
+        # Taint arriving while get_session is pending sets at_stake, disables may_always, and skips bundling.
+        s4_entered = asyncio.Event()
+        s4_release = asyncio.Event()
+
+        async def gated_s3_taint(session_id: str, **kwargs: Any) -> Any:
+            if session_id == s3["id"]:
+                s4_entered.set()
+                await s4_release.wait()
+            return await orig_get_session(session_id, **kwargs)
+
+        db.get_session = gated_s3_taint  # type: ignore[method-assign]
+        try:
+            a4 = _command_approval("g4", s3["id"], "npm test")
+            agent._rt(s3["id"]).active_run_id = "run-g4"
+            await agent.wait_for_approval(a4, run_id="run-g4")
+            await db.create_approval(a4)
+            await agent.broadcaster.broadcast(
+                s3["id"], {"type": "approval_required", "approval": a4.model_dump()}
+            )
+            await asyncio.wait_for(s4_entered.wait(), timeout=2.0)
+            r3.tainted_by.append("docs.rs")
+            s4_release.set()
+            await asyncio.gather(*list(work._work), return_exceptions=True)
+            asks4, line4, may_always4 = work.live(s3["id"]).asking["g4"]
+            assert line4 == words.after_reading("docs.rs", words.wants_to_run("npm test"))
+            assert asks4.at_stake is True
+            assert may_always4 is False
+            assert "g4" not in work.live(s3["id"]).asking_commands
+        finally:
+            s4_release.set()
+            db.get_session = orig_get_session  # type: ignore[method-assign]
+
+    try:
+        client.portal.call(scenario)
+    finally:
+        client.portal.call(_cleanup, app, s1["id"], s2["id"], s3["id"])
+
+
+def test_note_approval_resets_line_and_bundles_when_taint_clears_during_stake_of(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repo(tmp_path / "repo")
+    s1 = _create_session(client, repo, "Tainted")
+    s2 = _create_session(client, repo, "Clean sibling")
+    app = client.app
+    db: Database = app.state.db
+    work = app.state.work
+    agent: AgentRunner = app.state.agent
+    assert client.portal is not None
+
+    async def scenario() -> None:
+        s1_obj = await db.get_session(s1["id"])
+        s2_obj = await db.get_session(s2["id"])
+        assert s1_obj is not None and s2_obj is not None
+        await _ask(app, _command_approval("sb-clean", s2["id"], "pytest -q"))
+        loop = asyncio.get_running_loop()
+        orig_stake_of = work_keeper_module.stake_of
+
+        # Case 1: taint cleared during the first stake_of call fetches session and bundles.
+        await work.taint(s1["id"], "docs.rs")
+        c1_entered = asyncio.Event()
+        c1_release = threading.Event()
+        c1_calls = 0
+
+        def gate_first(approval: ApprovalRequest, folder: str, **kwargs: Any) -> str:
+            nonlocal c1_calls
+            if approval.id == "rc-first":
+                c1_calls += 1
+                if c1_calls == 1:
+                    loop.call_soon_threadsafe(c1_entered.set)
+                    assert c1_release.wait(timeout=5.0)
+            return orig_stake_of(approval, folder, **kwargs)
+
+        monkeypatch.setattr(work_keeper_module, "stake_of", gate_first)
+        try:
+            a1 = _command_approval("rc-first", s1["id"], "pytest -q")
+            agent._rt(s1["id"]).active_run_id = "run-rc-first"
+            await agent.wait_for_approval(a1, run_id="run-rc-first")
+            await db.create_approval(a1)
+            await agent.broadcaster.broadcast(
+                s1["id"], {"type": "approval_required", "approval": a1.model_dump()}
+            )
+            await asyncio.wait_for(c1_entered.wait(), timeout=2.0)
+            await work.reset_care(s1["id"])
+            c1_release.set()
+            await asyncio.gather(*list(work._work), return_exceptions=True)
+            asks1, line1, may_always1 = work.live(s1["id"]).asking["rc-first"]
+            assert line1 == words.wants_to_run("pytest -q")
+            assert asks1.at_stake is False
+            assert may_always1 is True
+            assert "rc-first" in work.live(s1["id"]).asking_commands
+            assert work.work_for(s1_obj).asks.same_count == 1
+            assert work.work_for(s2_obj).asks.same_count == 1
+            work.clear_approval(s1["id"], "rc-first")
+            agent.approvals.cancel_for_session(s1["id"])
+        finally:
+            c1_release.set()
+            monkeypatch.setattr(work_keeper_module, "stake_of", orig_stake_of)
+
+        # Case 2: second taint during first stake_of, then reset_care during second stake_of.
+        await work.taint(s1["id"], "docs.rs")
+        s1_call_1 = asyncio.Event()
+        s1_rel_1 = threading.Event()
+        s1_call_2 = asyncio.Event()
+        s1_rel_2 = threading.Event()
+        c2_calls = 0
+
+        def gate_second(approval: ApprovalRequest, folder: str, **kwargs: Any) -> str:
+            nonlocal c2_calls
+            if approval.id == "rc-second":
+                c2_calls += 1
+                if c2_calls == 1:
+                    loop.call_soon_threadsafe(s1_call_1.set)
+                    assert s1_rel_1.wait(timeout=5.0)
+                elif c2_calls == 2:
+                    loop.call_soon_threadsafe(s1_call_2.set)
+                    assert s1_rel_2.wait(timeout=5.0)
+            return orig_stake_of(approval, folder, **kwargs)
+
+        monkeypatch.setattr(work_keeper_module, "stake_of", gate_second)
+        try:
+            a2 = _command_approval("rc-second", s1["id"], "pytest -q")
+            agent._rt(s1["id"]).active_run_id = "run-rc-second"
+            await agent.wait_for_approval(a2, run_id="run-rc-second")
+            await db.create_approval(a2)
+            await agent.broadcaster.broadcast(
+                s1["id"], {"type": "approval_required", "approval": a2.model_dump()}
+            )
+            await asyncio.wait_for(s1_call_1.wait(), timeout=2.0)
+            await work.taint(s1["id"], "example.com")
+            s1_rel_1.set()
+            await asyncio.wait_for(s1_call_2.wait(), timeout=2.0)
+            await work.reset_care(s1["id"])
+            s1_rel_2.set()
+            await asyncio.gather(*list(work._work), return_exceptions=True)
+            asks2, line2, may_always2 = work.live(s1["id"]).asking["rc-second"]
+            assert line2 == words.wants_to_run("pytest -q")
+            assert asks2.at_stake is False
+            assert may_always2 is True
+            assert "rc-second" in work.live(s1["id"]).asking_commands
+            assert work.work_for(s1_obj).asks.same_count == 1
+            assert work.work_for(s2_obj).asks.same_count == 1
+        finally:
+            s1_rel_1.set()
+            s1_rel_2.set()
+            monkeypatch.setattr(work_keeper_module, "stake_of", orig_stake_of)
+
+    try:
+        client.portal.call(scenario)
+    finally:
+        client.portal.call(_cleanup, app, s1["id"], s2["id"])
 
 
 async def test_concurrent_cross_batch_allow_does_not_deadlock(tmp_path: Path) -> None:

@@ -449,16 +449,20 @@ async def test_the_next_message_is_prepared(
     desk = Desk(tmp_path, make(one={"ahead": 0.3}))
     await desk.open()
     assert await desk.say("hello") == "completed"
-    await asyncio.sleep(0.05)
+    # Read-ahead must start synchronously before idle is observable.
+    assert desk.models._reading_ahead is not None
     about = await desk.models.about_loaded()
     assert about and (about["doing"], about["session_id"]) == ("preparing", desk.session)
-    assert desk.models._reading_ahead
     await desk.models._reading_ahead
     assert [a["what"] for a in asked(tmp_path)] == ["ahead", "chat", "ahead"]
     prepared = asked(tmp_path)[-1]["messages"]
     assert await desk.say("and now") == "completed"
     # Only its last message was a guess.
     assert desk.asked(tmp_path)[-1]["messages"][:-1] == prepared[:-1]
+    # Wait until the read-ahead request reaches the engine before unplugging.
+    async with asyncio.timeout(5):
+        while len(asked(tmp_path)) < 5:
+            await asyncio.sleep(0.01)
     # It stops when there is real work, and it does not use the battery for a guess.
     is_plugged_in[0] = False
     assert await desk.say("one more") == "completed"
@@ -466,6 +470,25 @@ async def test_the_next_message_is_prepared(
     assert [a["what"] for a in asked(tmp_path)][-3:] == ["chat", "ahead", "chat"]
     about = await desk.models.about_loaded()
     assert about and about["doing"] is None
+    await desk.runner.shutdown()
+
+
+async def test_failed_read_ahead_keeps_completed_last_run(
+    make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = Desk(tmp_path, make())
+    await desk.open()
+
+    def boom(**_: Any) -> None:
+        raise RuntimeError("prepare failed")
+
+    monkeypatch.setattr(desk.models, "prepare", boom)
+    assert await desk.say("hello") == "completed"
+    await desk.runner.closed()
+    assert desk.heard.of("error") == []
+    idle = desk.heard.of("status")[-1]
+    assert idle["state"] == "idle"
+    assert idle["last_run"] is not None and idle["last_run"]["outcome"] == "completed"
     await desk.runner.shutdown()
 
 

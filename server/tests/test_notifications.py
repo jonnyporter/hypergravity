@@ -588,7 +588,7 @@ async def test_push_routes_auth_devices_status_and_rotate(
                     lines: list[str] = []
 
                     class StubMac:
-                        async def get(self, path: str) -> Any:
+                        async def get(self, path: str, **_: Any) -> Any:
                             if path == "/api/status":
                                 return status
                             if path == "/api/models":
@@ -605,8 +605,8 @@ async def test_push_routes_auth_devices_status_and_rotate(
                     status_waiting = {**status, "push_ready": False}
 
                     class WaitingMac(StubMac):
-                        async def get(self, path: str) -> Any:
-                            return status_waiting if path == "/api/status" else await super().get(path)
+                        async def get(self, path: str, **more: Any) -> Any:
+                            return status_waiting if path == "/api/status" else await super().get(path, **more)
 
                     await hyg_status(Desk(WaitingMac(), screen, None, argparse.Namespace()))  # type: ignore[arg-type]
                     assert words.PUSH_WAITING in lines

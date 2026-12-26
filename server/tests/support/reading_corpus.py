@@ -83,11 +83,11 @@ class Mutation(NamedTuple):
 
 MISTAKES = [
     Mutation("negation", STEPS, "if not outcome.ok:", "if outcome.ok:"),
-    Mutation("negation", CHAT, "guard !didSend else", "guard didSend else"),
+    Mutation("negation", CHAT, "guard didSend else", "guard !didSend else"),
     Mutation("boundary", RELAY, "incomingBytes > MAX", "incomingBytes >= MAX"),
     Mutation("boundary", HELPER, "if size > largest", "if size >= largest"),
     Mutation("check removed", STEPS, "assert work.asks is not None", None),
-    Mutation("check removed", CHAT, "guard !isLoadingChanges else", None),
+    Mutation("check removed", CHAT, "guard !isReviewActionInFlight else", None),
     Mutation("error ignored", STEPS, "raise StepRefused(str(exc)) from exc", "pass"),
     Mutation("error ignored", "store.go", "{ return err }", "{ return nil }"),
     Mutation("default", RUN, "limit: float = 30", "limit: float = 0"),
@@ -104,7 +104,12 @@ MISTAKES = [
     Mutation("where lost", "sessions.sql", "NULL WHERE id = ?", "NULL"),
     Mutation("command text", "start-hypergravity.sh", "exec uv run", "eval uv run"),
     Mutation("command text", SERVER + "config.py", "            args,", '            " ".join(args), shell=True,'),
-    Mutation("query text", DB, 'WHERE id = ?", (session_id,)) as cur', "WHERE id = '{session_id}'\") as cur"),
+    Mutation(
+        "query text",
+        DB,
+        '"SELECT * FROM sessions WHERE id = ?", (session_id,)',
+        'f"SELECT * FROM sessions WHERE id = \'{session_id}\'"',
+    ),
     Mutation("query text", "lookup.js", "query, [id]", """query.replace("?", "'" + id + "'")"""),
     Mutation("uncovered", "relay/address/site/_worker.js", "return env.", "if (!env.RELAY) return null;\n    return env."),
     Mutation("uncovered", RUN, "if argv[0]", "if not argv: return 0, '', ''\n    if argv[0]"),

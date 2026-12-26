@@ -359,15 +359,17 @@ async def test_a_pull_request_takes_no_keys_along(
     git(repo, "commit", "-qam", "Harmless")
     pushed = []
 
-    async def push(folder: str) -> None:
+    async def push(folder: str, **_: object) -> None:
         pushed.append(folder)
         raise git_work.GitProblem("Pushed")
 
-    async def on_github(remote: str | None) -> bool:
-        return True
+    async def has_request_cli(
+        remote: str | None, *, host_kind: git_work.HostKind | None = None
+    ) -> git_work.HostKind | None:
+        return "github"
 
     monkeypatch.setattr(git_work, "push", push)
-    monkeypatch.setattr(git_work, "_is_on_github", on_github)
+    monkeypatch.setattr(git_work, "_has_request_cli", has_request_cli)
     with pytest.raises(git_work.GitProblem, match="Pushed"):
         await git_work.open_pull_request(str(repo), "Title", "", draft=False)
     put(repo, ".env", FILE)

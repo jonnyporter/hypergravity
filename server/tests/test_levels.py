@@ -631,7 +631,7 @@ def test_session_api_accepts_max_and_rejects_non_words_with_422(
         config=cfg, db=Database(tmp_path / "test.db"), enable_mdns=False, enable_wormhole=False
     )
     headers = {"Authorization": "Bearer key"}
-    with TestClient(app) as client:
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
         # `max`, `persistent`, `none`, `on`, and future words are accepted.
         created = client.post(
             "/api/sessions",
@@ -897,7 +897,7 @@ def test_hyg_validates_default_local_model_when_none_loaded(mac: Mac, tmp_path: 
     with pytest.raises(HygProblem, match="none, on"):
         asyncio.run(hyg_commands.go(hyg_commands.Desk(bridge_gemma, _QuietScreen(), None, go_gemma_bad)))  # type: ignore[arg-type]
 
-    # When `default_model` is not installed, falls back to the largest ready model (Flint).
+    # When `default_model` is not installed, both `begin` and `go` fall back to Flint even with a prior local session.
     bridge_flint = _BridgeMac(mac.helper, local_models=models, settings={"default_model": "missing"})
     with pytest.raises(HygProblem, match="thinking levels"):
         asyncio.run(hyg_commands.begin(hyg_commands.Desk(bridge_flint, _QuietScreen(), None, bad_begin)))  # type: ignore[arg-type]
@@ -914,3 +914,43 @@ def test_hyg_validates_default_local_model_when_none_loaded(mac: Mac, tmp_path: 
     asyncio.run(hyg_commands.check_effort(bridge_gemma, "local", "muse-unpopulated", "high"))  # type: ignore[arg-type]
     with pytest.raises(HygProblem, match="Invalid effort"):
         asyncio.run(hyg_commands.check_effort(bridge_gemma, "local", "muse-unpopulated", "NOT VALID"))  # type: ignore[arg-type]
+
+    # Explicit `-a mac` and `_default_local_model` agree on tight fallback and skip non-ready defaults.
+    tight_only = [
+        {
+            "id": "tight-8b",
+            "display_name": "Tight 8B",
+            "engine": "mlx",
+            "loaded": False,
+            "state": "ready",
+            "fit": "tight",
+            "uses_tools": True,
+            "thinks": True,
+            "size_bytes": 5_000_000_000,
+            "efforts": ["low", "high"],
+        }
+    ]
+    bridge_tight = _BridgeMac(mac.helper, local_models=tight_only, settings={"default_model": "missing"})
+    assert asyncio.run(hyg_commands.choose_worker(bridge_tight, "local", None, [])) == ("local", "tight-8b")  # type: ignore[arg-type]
+    with pytest.raises(HygProblem, match="low, high"):
+        asyncio.run(hyg_commands.check_effort(bridge_tight, "local", None, "ultra"))  # type: ignore[arg-type]
+
+    too_large_default = [
+        {
+            "id": "too-big",
+            "display_name": "Too Big",
+            "engine": "mlx",
+            "loaded": False,
+            "state": "too_large",
+            "fit": "no",
+            "uses_tools": True,
+            "thinks": False,
+            "size_bytes": 99_000_000_000,
+            "efforts": [],
+        },
+        *models,
+    ]
+    bridge_big = _BridgeMac(mac.helper, local_models=too_large_default, settings={"default_model": "too-big"})
+    assert asyncio.run(hyg_commands.choose_worker(bridge_big, "local", None, [])) == ("local", "flint")  # type: ignore[arg-type]
+    with pytest.raises(HygProblem, match="thinking levels"):
+        asyncio.run(hyg_commands.check_effort(bridge_big, "local", None, "ultra"))  # type: ignore[arg-type]

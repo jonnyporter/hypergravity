@@ -105,7 +105,7 @@ def mac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptu
     monkeypatch.setattr(catalog, "_PAUSE_TIMES", 0)
     config = ServerConfig(token="key", default_workspace=str(tmp_path))
     app = create_app(config=config, db=Database(tmp_path / "test.db"), enable_mdns=False, enable_wormhole=False)
-    with TestClient(app) as helper:
+    with TestClient(app, client=("127.0.0.1", 50000)) as helper:
         mac = Mac(helper, tmp_path / "programs")
         yield mac
     # Whatever happened: nobody hears who is signed in, and nothing is left behind.
