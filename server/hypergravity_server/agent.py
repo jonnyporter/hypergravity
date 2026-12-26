@@ -4822,6 +4822,7 @@ class AgentRunner:
                         id=call.id,
                         name=call.name,
                         arguments_json=call.arguments_json,
+                        timed_out=False,
                         status="running",
                     )
                     for call in accumulated_calls
@@ -4869,6 +4870,7 @@ class AgentRunner:
                         why = self.guard_line(session_id, tripped)
                         for rem in assistant_msg.tool_calls[idx + 1 :]:
                             rem.status = "rejected"
+                            rem.stop_reason = "Blocked"
                             rem.output = why
                         await self.db.update_message(assistant_msg)
                         await self.broadcaster.broadcast(
@@ -5033,6 +5035,7 @@ class AgentRunner:
                     for tc in current_assistant.tool_calls:
                         if tc.status in ("pending_approval", "waiting_answer", "running"):
                             tc.status = "rejected"
+                            tc.stop_reason = "Blocked"
                             tc.output = cancel_output
                             updated_tcs.append(tc)
                     await self.db.update_message(current_assistant)
@@ -5792,7 +5795,7 @@ class AgentRunner:
         binding = (client, schema, _server_fingerprint(target))
         run_id = str(uuid.uuid4())
         call = ToolCallItem(
-            id=str(uuid.uuid4()), name="call_tool",
+            id=str(uuid.uuid4()), name="call_tool", timed_out=False,
             arguments_json=json.dumps({"server": server, "tool": tool, "arguments": arguments}),
         )
         message = ChatMessage(
@@ -5814,6 +5817,7 @@ class AgentRunner:
             finally:
                 if call.status in ("running", "pending_approval"):
                     call.status = "rejected"
+                    call.stop_reason = "Blocked"
                     call.output = app_words.MCP_APP_UNAVAILABLE
                     await self.db.update_message(message)
                     await self.broadcaster.broadcast(sid, {
@@ -6034,6 +6038,7 @@ class AgentRunner:
                 or fresh_read_only != read_only_paths
             ):
                 tc.status = "rejected"
+                tc.stop_reason = "Blocked"
                 tc.output = (
                     "Blocked: read-only repositories changed before execution."
                     if fresh_read_only != read_only_paths
@@ -6188,6 +6193,7 @@ class AgentRunner:
 
                 if stale_reason is not None:
                     tc.status = "rejected"
+                    tc.stop_reason = "Blocked"
                     tc.approval_id = None
                     tc.output = stale_reason
                     await self.db.update_message(assistant_msg)
@@ -6271,6 +6277,7 @@ class AgentRunner:
                             {"type": "approval_cancelled", "approval_id": approval.id},
                         )
                     tc.status = "rejected"
+                    tc.stop_reason = "Blocked"
                     if not started_emitted:
                         tc.approval_id = None
                     await self._wait_pending_taint(session_id)
@@ -6324,6 +6331,7 @@ class AgentRunner:
 
                 if is_rule and decision != "approve":
                     tc.status = "rejected"
+                    tc.stop_reason = "Blocked"
                     tc.output = app_words.NOT_OFFERED
                     await self.db.update_message(assistant_msg)
                     await self.broadcaster.broadcast(
@@ -6351,6 +6359,7 @@ class AgentRunner:
                     or tainted_meanwhile
                 ):
                     tc.status = "rejected"
+                    tc.stop_reason = "Blocked"
                     tc.output = (
                         "Blocked: approval invalidated because this session read outside content."
                         if tainted_meanwhile
@@ -6370,6 +6379,7 @@ class AgentRunner:
                 approved_by_person = True
                 if tc.name in WEB_TOOLS and (self.tools is None or not self.tools.config.web.enabled):
                     tc.status = "rejected"
+                    tc.stop_reason = "Blocked"
                     tc.output = app_words.WEB_DISABLED
                     await self.db.update_message(assistant_msg)
                     await self.broadcaster.broadcast(
@@ -6408,6 +6418,7 @@ class AgentRunner:
                         mcp_target = (fresh_srv, fresh_tool)
                     except _ToolCallBlocked as exc:
                         tc.status = "rejected"
+                        tc.stop_reason = "Blocked"
                         tc.output = self._scrub_for_session(session_id, str(exc), scrub)
                         await self.db.update_message(assistant_msg)
                         await self.broadcaster.broadcast(

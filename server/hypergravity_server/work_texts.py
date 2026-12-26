@@ -195,7 +195,7 @@ class _DraftTurn:
     ) -> None:
         pass
 
-    async def refuse_step(self, id: str, why: str) -> None:
+    async def refuse_step(self, id: str, why: str, *, reason: str = "Blocked") -> None:
         pass
 
     def has_change(self, id: str) -> bool:

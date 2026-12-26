@@ -14,8 +14,7 @@ struct ProjectListResult: Equatable, Sendable {
 }
 
 extension APIError {
-    /// True when a 404 represents a missing route on an older helper rather than a missing folder
-    /// or checkpoint returned by an existing route.
+    /// FastAPI sends a bare Not Found for an unregistered route. Older helpers may send no body.
     var isMissingRoute: Bool {
         guard case let .serverError(statusCode, message) = self, statusCode == 404 else { return false }
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)

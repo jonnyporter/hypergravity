@@ -571,7 +571,7 @@ class Codex:
             if not turn.has_step(step) or turn.parent_of(step) != parent_call_id:
                 continue
             if status == "declined":
-                await turn.refuse_step(step, "Rejected by user.")
+                await turn.refuse_step(step, "Rejected by user.", reason="Denied")
             else:
                 await turn.end_step(
                     step, output=_output(item), worked=status not in ("failed",)

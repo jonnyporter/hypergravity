@@ -1452,14 +1452,7 @@ struct ContentRange: Equatable, Sendable {
 
 enum PreviewError {
     static func isRouteMissing(_ error: Error) -> Bool {
-        guard let apiError = error as? APIError else { return false }
-        if apiError.statusCode == 405 { return true }
-        guard apiError.statusCode == 404 else { return false }
-        if case let .serverError(_, message) = apiError {
-            let normalized = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return normalized.isEmpty || normalized == "not found"
-        }
-        return true
+        (error as? APIError)?.isOlderHelperRoute == true
     }
 
     static func message(for error: Error, fallback: String = Copy.Docs.couldNotOpenFile) -> String {

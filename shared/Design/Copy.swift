@@ -6928,16 +6928,7 @@ enum AgentManagementSupport {
     /// True only for unregistered management or MCP routes (404 "Not Found" or 405),
     /// never for entity-specific 404 details or 409 conflicts.
     static func isRouteMissing(_ error: Error) -> Bool {
-        guard let apiError = error as? APIError else { return false }
-        switch apiError {
-        case let .serverError(statusCode, message):
-            if statusCode == 405 { return true }
-            guard statusCode == 404 else { return false }
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return trimmed.isEmpty || trimmed == "not found"
-        default:
-            return false
-        }
+        (error as? APIError)?.isOlderHelperRoute == true
     }
 
     static func errorMessage(for error: Error, fallback: String? = nil) -> String {

@@ -281,7 +281,10 @@ def step_of(tool: dict[str, Any]) -> Step:
             step.rest = _i.t("hyg.step_of.43", ", {failed} failed", failed=_i.number(failed, ",")) if failed else _i.t("hyg.step_of.44", ", failed")
     elif status in ("rejected", "error"):
         step.is_bad = status == "error"
-        cut = tool.get("stop_reason") or next((start for start in __getattr__("_CUT") if output.startswith(start)), None)
+        cut = tool.get("stop_reason")
+        if cut is None and tool.get("timed_out") is None:
+            # Older transcripts only have the output.
+            cut = next((start for start in __getattr__("_CUT") if output.startswith(start)), None)
         if cut not in __getattr__("_CUT"):
             step.words, step.rest = _i.t("hyg.step_of.45", "Denied"), ""  # words: draft
             if name == "run_command" and short_command(value("command")):

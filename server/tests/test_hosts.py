@@ -491,7 +491,7 @@ async def test_forgejo_reads_mutates_and_rejects_auto_merge(repo: Path, cli: Fak
         "user": {"login": "bob"},
     }
     login_rows = [{"name": "codeberg", "user": "alice", "active": True, "token": "never-expose"}]
-    merge_conflict = False
+    merge_conflict = ""
 
     def handler(argv: list[str], given: str | None) -> tuple[int, str, str]:
         if argv[0] == "git":
@@ -517,7 +517,7 @@ async def test_forgejo_reads_mutates_and_rejects_auto_merge(repo: Path, cli: Fak
             return 0, json.dumps([]), ""
         if argv[:2] == ["tea", "api"] and argv[2] == "-X" and argv[3] == "POST" and argv[4].endswith("/merge"):
             if merge_conflict:
-                return 1, "", "HTTP 409: head_commit_id does not match"
+                return 1, "", merge_conflict
             assert given is not None and json.loads(given) == {"Do": "squash", "head_commit_id": "fjsha"}
             return 0, "{}", ""
         if argv[:2] == ["tea", "api"] and argv[2] == "-X" and argv[3] == "PATCH" and argv[4].endswith("/pulls/9"):
@@ -569,10 +569,10 @@ async def test_forgejo_reads_mutates_and_rejects_auto_merge(repo: Path, cli: Fak
         await host.set_ready(str(repo), 9, head_sha="cachesha")
 
     await host.merge_request(str(repo), 7, head_sha="fjsha", squash=True)
-    merge_conflict = True
-    with pytest.raises(HostConflict):
-        await host.merge_request(str(repo), 7, head_sha="fjsha", squash=True)
-    merge_conflict = False
+    for merge_conflict in ("HTTP 409: head_commit_id does not match", "HTTP 409: geändert"):
+        with pytest.raises(HostConflict):
+            await host.merge_request(str(repo), 7, head_sha="fjsha", squash=True)
+    merge_conflict = ""
 
     await host.set_ready(str(repo), 7, head_sha="fjsha")
     await host.set_reviewers(str(repo), 7, ["sam"], head_sha="fjsha")

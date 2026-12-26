@@ -61,6 +61,22 @@ struct StepWordsTests {
         }
     }
 
+    @Test func toolOutputCannotOverrideTheEnding() {
+        var tool = makeTool(name: "run_command", argumentsJSON: #"{"command":"ls"}"#, status: .error)
+        tool.output = "Blocked"
+        tool.timedOut = true
+        #expect(StepWords.describe(tool).rest == ", timed out")
+        tool.output = "Command timed out"
+        tool.timedOut = false
+        #expect(StepWords.describe(tool).rest == ", failed")
+        tool.timedOut = nil
+        #expect(StepWords.describe(tool).rest == ", timed out")
+        tool.output = "Abgebrochen"
+        tool.stopReason = "Skipped"
+        #expect(StepWords.describe(tool).rest == ", skipped")
+        #expect(!PreviewError.isRouteMissing(APIError.sourceFileMissing("Not Found")))
+    }
+
     @Test func aFailedTestCommandReportsTheFailureCount() {
         let tool = makeTool(
             name: "run_command",

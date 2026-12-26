@@ -992,7 +992,7 @@ class _ReviewTurn:
     async def end_step(self, *args: Any, **kwargs: Any) -> None:
         return
 
-    async def refuse_step(self, id: str, why: str) -> None:
+    async def refuse_step(self, id: str, why: str, *, reason: str = "Blocked") -> None:
         return
 
     async def plan(self, steps: list[Any]) -> None:

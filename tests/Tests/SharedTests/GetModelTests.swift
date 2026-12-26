@@ -1023,6 +1023,23 @@ struct GetModelTests {
         #expect(afterSecondClear.bannerLine == nil)
     }
 
+    @Test @MainActor func offerRetryFollowsTheFlagInEitherLanguage() async {
+        let helper = SuggestedControllingModels()
+        await helper.setSuggested(ModelOffersResponse(line: "Try again", retryable: false))
+        let work = ModelsWork(helper, searchDelay: .milliseconds(10))
+        await work.loadSuggested()
+        #expect(!work.needsOffersRetry)
+        #expect(!work.needsSuggestedLoad)
+        await helper.setSearchHandler { _ in ModelOffersResponse(line: "Keine Verbindung", retryable: true) }
+        work.search("test")
+        work.searchNow()
+        await work.settled()
+        #expect(work.needsOffersRetry)
+        work.search("")
+        await work.settled()
+        #expect(!work.needsOffersRetry)
+    }
+
     @Test @MainActor func onlineZeroResultAnswersDoNotRequeryOnFocusReturn() async throws {
         let helper = SuggestedControllingModels()
         await helper.setSuggested(ModelOffersResponse(

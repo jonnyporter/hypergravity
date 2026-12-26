@@ -428,6 +428,7 @@ async def run_host(
     given: str | None = None,
     env: dict[str, str] | None = None,
     allow_not_found: bool = False,
+    checked_head_for: int | None = None,
 ) -> tuple[int, str, str]:
     try:
         code, out, err = await git_run.run(argv, folder, limit=limit, given=given, env=env)
@@ -440,6 +441,9 @@ async def run_host(
     combined = f"{err}\n{out}"
     if is_auth_error(combined):
         raise HostAuthError(words.host_not_signed_in(host.name, host.login_command))
+    # Check the CLI response before it becomes a translated error.
+    if checked_head_for is not None and re.search(r"\b(?:409|head_commit_id)\b", combined, re.I):
+        raise HostConflict(words.host_head_moved(checked_head_for))
     if allow_not_found and is_not_found_error(combined):
         return code, out, err
     if is_not_found_error(combined):

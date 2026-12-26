@@ -967,6 +967,7 @@ async def test_runner_preview_policy_and_mode_changes_are_not_dropped(
             session_id=policy_session.id, run_id="p1", assistant_msg=msg, tc=tc
         )
         assert tc.status == "rejected" and "changed before execution" in (tc.output or "")
+        assert tc.stop_reason == "Blocked"
         assert rig.desk.event("approval_required") is None
         assert executed == []
 

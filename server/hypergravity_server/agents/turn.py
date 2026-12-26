@@ -1137,6 +1137,7 @@ class AgentTurn:
             id=id,
             name=name,
             arguments_json=written,
+            timed_out=False,
             diff_preview=diff,
             parent_call_id=parent,
             helper_name=helper,
@@ -1264,12 +1265,13 @@ class AgentTurn:
         except (AgreedMissing, GitProblem, OSError, sqlite3.OperationalError) as exc:
             logger.warning("Could not record failed tool call: %s", type(exc).__name__)
 
-    async def refuse_step(self, id: str, why: str) -> None:
+    async def refuse_step(self, id: str, why: str, *, reason: str = "Blocked") -> None:
         known = self._steps.get(id)
         if known is None or known[1].status not in _OPEN:
             return
         message, tool = known
         tool.status = "rejected"
+        tool.stop_reason = reason
         tool.output = why
         await self._changed(message, tool)
 
@@ -1457,7 +1459,7 @@ class AgentTurn:
                 if not start_tainted and runner.tainted_by(session.id)
                 else "Blocked: what this session may do was changed meanwhile."
             )
-        await self.refuse_step(id, refusal)
+        await self.refuse_step(id, refusal, reason="Denied" if decision == "reject" else "Blocked")
         return False
 
     async def answer_to(
@@ -1758,7 +1760,7 @@ class AgentTurn:
             )
             return True
         except asyncio.CancelledError:
-            await self.refuse_step(proxy_id, "Stopped before this step finished.")
+            await self.refuse_step(proxy_id, "Stopped before this step finished.", reason="Cancelled")
             raise
 
     def _project_root(self) -> str:
@@ -1862,6 +1864,7 @@ class AgentTurn:
             await do_in_apps(runner, computer, session, self._run_id, message, call, started=True)
         except asyncio.CancelledError:
             call.status = "rejected"
+            call.stop_reason = "Cancelled"
             await self._changed(message, call)
             raise
         await self._after_step(step_id, call, call.status != "error")
@@ -2056,7 +2059,7 @@ class AgentTurn:
             await self.end_step(proxy_id, output=cleaned, worked=True)
             return cleaned, False
         except asyncio.CancelledError:
-            await self.refuse_step(proxy_id, "Stopped before this step finished.")
+            await self.refuse_step(proxy_id, "Stopped before this step finished.", reason="Cancelled")
             raise
 
     async def _proxy_web_fetch(self, arguments: dict[str, Any]) -> tuple[str, bool]:
@@ -2119,7 +2122,7 @@ class AgentTurn:
             await self.end_step(proxy_id, output=cleaned, worked=True)
             return cleaned, False
         except asyncio.CancelledError:
-            await self.refuse_step(proxy_id, "Stopped before this step finished.")
+            await self.refuse_step(proxy_id, "Stopped before this step finished.", reason="Cancelled")
             raise
 
     async def _proxy_call_tool(self, arguments: dict[str, Any]) -> tuple[str, bool]:
@@ -2251,7 +2254,7 @@ class AgentTurn:
             await self.end_step(proxy_id, output=wrapped, worked=not result.is_error)
             return wrapped, bool(result.is_error)
         except asyncio.CancelledError:
-            await self.refuse_step(proxy_id, "Stopped before this step finished.")
+            await self.refuse_step(proxy_id, "Stopped before this step finished.", reason="Cancelled")
             raise
 
     def has_change(self, id: str) -> bool:
@@ -2302,7 +2305,7 @@ class AgentTurn:
         self._key_waits.clear()
         for id, (_, tool) in list(self._steps.items()):
             if tool.status in _OPEN:
-                await self.refuse_step(id, why)
+                await self.refuse_step(id, why, reason="Cancelled")
         await self.end_message(outcome)
         self._status = ("", "")
 

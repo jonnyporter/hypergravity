@@ -18,7 +18,6 @@ from .base import (
     CheckItem,
     Host,
     HostAuthError,
-    HostConflict,
     HostNotFound,
     HostNotSupported,
     HostProblem,
@@ -550,22 +549,15 @@ class ForgejoHost(Host):
             if not slug:
                 raise HostProblem(words.HOST_NO_REMOTE)
             payload = json.dumps({"Do": "squash" if squash else "merge", "head_commit_id": head_sha})
-            try:
-                await run_host(
-                    [self.cli, "api", "-X", "POST", f"repos/{slug}/pulls/{number}/merge", "--input", "-", *login],
-                    folder,
-                    self,
-                    action=f"merge pull request {number}",
-                    limit=30,
-                    given=payload,
-                )
-            except HostAuthError:
-                raise
-            except HostProblem as exc:
-                low = str(exc).lower()
-                if "409" in low or "head_commit_id" in low or "head commit" in low or "does not match" in low:
-                    raise HostConflict(words.host_head_moved(number)) from exc
-                raise
+            await run_host(
+                [self.cli, "api", "-X", "POST", f"repos/{slug}/pulls/{number}/merge", "--input", "-", *login],
+                folder,
+                self,
+                action=f"merge pull request {number}",
+                limit=30,
+                given=payload,
+                checked_head_for=number,
+            )
             return
         argv = [
             self.cli, "pulls", "merge", "--style", "squash" if squash else "merge",

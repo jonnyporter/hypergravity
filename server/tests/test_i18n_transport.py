@@ -108,6 +108,17 @@ async def test_socket_change_does_not_change_other_readers(languages: None) -> N
         hub.close_all()
 
 
+@pytest.mark.parametrize("code", [None, "source_file_missing"])
+async def test_only_uncoded_fastapi_404_is_an_old_helper(code: str | None) -> None:
+    def missing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"detail": "Not Found", "code": code})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(missing), base_url="http://test") as client:
+        with pytest.raises(HygProblem) as error:
+            await Mac("http://test", "", client=client).get("/missing")
+        assert error.value.code == (code or "old_helper")
+
+
 async def test_an_import_failure_has_a_code() -> None:
     def missing(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={"detail": "[file]", "code": "source_file_missing"})

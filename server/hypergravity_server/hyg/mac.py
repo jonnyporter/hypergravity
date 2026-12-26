@@ -154,15 +154,17 @@ class Mac:
         if answer.is_success:
             return body
         detail = body.get("detail") if isinstance(body, dict) else None
-        if answer.status_code == 404 and detail == "Not Found":
+        # FastAPI sends a bare Not Found for a route missing from an older helper.
+        code = body.get("code") if isinstance(body, dict) else None
+        if answer.status_code == 404 and not code and detail == "Not Found":
             raise HygProblem(i18n.t("hyg.mac.call", "Update Hypergravity on your Mac to use this command."), code="old_helper", status=404)
         has_detail = isinstance(detail, str) and bool(detail)
         words = detail if has_detail else i18n.t("hyg.mac.call.3", "Hypergravity returned error {value1}.", value1=answer.status_code)
         error = (NeedsYes if isinstance(body, dict) and body.get("question") else HygProblem)(words, code=None if has_detail else "http_error", status=answer.status_code)
         if answer.status_code == 405 and (not has_detail or detail == "Method Not Allowed"):
             error.code = "old_helper"
-        if isinstance(body, dict) and isinstance(body.get("code"), str):
-            error.code = body["code"]
+        if isinstance(code, str):
+            error.code = code
         raise error
 
     async def download(self, path: str, params: dict[str, Any], output: BinaryIO) -> None:

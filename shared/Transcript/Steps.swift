@@ -204,19 +204,27 @@ enum StepWords {
 
         init?(_ tool: ToolCallItem) {
             guard tool.status == .rejected || tool.status == .error else { return nil }
-            // Older helpers only sent the tool output.
-            let output = tool.stopReason ?? tool.output ?? ""
-            if output.hasPrefix("Interrupted") || output.hasPrefix("Cancelled") {
-                self = .stopped
-            } else if output.hasPrefix("Skipped") {
-                self = .skipped
-            } else if output.hasPrefix("Blocked") {
-                self = .notAllowed
-            } else if tool.status == .rejected {
-                self = .denied
-            } else {
-                self = (tool.timedOut ?? output.hasPrefix("Command timed out")) ? .timedOut : .failed
+            switch tool.stopReason {
+            case "Interrupted", "Cancelled": self = .stopped
+            case "Skipped": self = .skipped
+            case "Blocked": self = .notAllowed
+            default:
+                if let timedOut = tool.timedOut {
+                    self = tool.status == .rejected ? .denied : (timedOut ? .timedOut : .failed)
+                } else {
+                    self = Self.legacy(tool)
+                }
             }
+        }
+
+        // Older helpers and saved transcripts only have output for some endings.
+        private static func legacy(_ tool: ToolCallItem) -> Self {
+            let output = tool.output ?? ""
+            if output.hasPrefix("Interrupted") || output.hasPrefix("Cancelled") { return .stopped }
+            if output.hasPrefix("Skipped") { return .skipped }
+            if output.hasPrefix("Blocked") { return .notAllowed }
+            if tool.status == .rejected { return .denied }
+            return output.hasPrefix("Command timed out") ? .timedOut : .failed
         }
     }
 
@@ -232,7 +240,8 @@ enum StepWords {
         if let ending {
             // A command that fails has run. Anything else did nothing.
             guard tool.name != "run_command" else {
-                return doing.text(doing.past, rest: ", " + (failures(tool) ?? ending.title), isBad: true)
+                let reason = ending == .failed ? failures(tool) ?? ending.title : ending.title
+                return doing.text(doing.past, rest: ", " + reason, isBad: true)
             }
             return doing.text(Copy.Screen.labelCouldnT("\(doing.plain)"), rest: ending == .failed ? "" : ", \(ending.title)", isBad: true)
         }

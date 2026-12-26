@@ -3392,8 +3392,7 @@ private struct EmptyHome: View {
             hasRefreshedDownloads = true
             syncDownloadsAndQueuedStart()
         }
-        if work.supportsLocalModels
-            && (!work.hasLoadedSuggested || (work.suggested.isEmpty && ModelsWork.isRetryableOfferLine(work.suggestedLine))) {
+        if work.supportsLocalModels && work.needsSuggestedLoad {
             await work.loadSuggested()
         }
     }

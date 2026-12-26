@@ -215,12 +215,12 @@ final class ModelsWork {
     private(set) var hasLoaded = false
 
     private(set) var suggested: [ModelOffer] = []
-    private var suggestedRetryable: Bool?
+    private var suggestedRetryable = false
     private(set) var suggestedLine: String?
     private(set) var hasLoadedSuggested = false
     private(set) var isLoadingSuggested = false
     private(set) var onOffer: [ModelOffer] = []
-    private var onOfferRetryable: Bool?
+    private var onOfferRetryable = false
     private(set) var onOfferLine: String?
     private(set) var query = ""
     private(set) var isSearching = false
@@ -437,9 +437,10 @@ final class ModelsWork {
         "\(repo)::\(variant ?? "")"
     }
 
-    /// True when the helper returned an empty list with a connectivity or site-trouble notice
-    /// rather than a valid zero-result answer such as "No models found" or "too large".
-    nonisolated static func isRetryableOfferLine(_ line: String?) -> Bool {
+    private nonisolated static func shouldRetry(_ response: ModelOffersResponse) -> Bool {
+        if let retryable = response.retryable { return retryable }
+        // Older helpers sent only a line for both a failed search and an empty result.
+        let line = response.line
         guard let raw = line?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return false
         }
@@ -458,6 +459,10 @@ final class ModelsWork {
             || normalized.contains("timed out")
     }
 
+    var needsSuggestedLoad: Bool {
+        !isLoadingSuggested && (!hasLoadedSuggested || lastSuggestedFailed || (suggested.isEmpty && suggestedRetryable))
+    }
+
     /// True when Get a model has no offers because of an error or a connectivity or site-trouble
     /// notice, so coming back to it should try again by itself.
     var needsOffersRetry: Bool {
@@ -466,10 +471,10 @@ final class ModelsWork {
             guard !isLoadingSuggested else { return false }
             return lastSuggestedFailed
                 || !hasLoadedSuggested
-                || (onOffer.isEmpty && (onOfferRetryable ?? Self.isRetryableOfferLine(onOfferLine)))
+                || (onOffer.isEmpty && onOfferRetryable)
         }
         guard !isSearching else { return false }
-        return lastSearchFailed || (onOffer.isEmpty && (onOfferRetryable ?? Self.isRetryableOfferLine(onOfferLine)))
+        return lastSearchFailed || (onOffer.isEmpty && onOfferRetryable)
     }
 
     func download(id: String) -> ModelDownload? {
@@ -1278,13 +1283,13 @@ final class ModelsWork {
                 guard !Task.isCancelled, self.suggestedGeneration == generation else { return }
                 self.suggested = response.models
                 self.suggestedLine = response.line
-                self.suggestedRetryable = response.retryable
+                self.suggestedRetryable = Self.shouldRetry(response)
                 self.hasLoadedSuggested = true
                 self.lastSuggestedFailed = false
                 if self.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     self.onOffer = response.models
                     self.onOfferLine = response.line
-                    self.onOfferRetryable = response.retryable
+                    self.onOfferRetryable = Self.shouldRetry(response)
                 }
             } catch {
                 guard !error.isCancellation, self.suggestedGeneration == generation else { return }
@@ -1317,13 +1322,13 @@ final class ModelsWork {
             isSearching = false
             if hasLoadedSuggested
                 && !lastSuggestedFailed
-                && !(suggested.isEmpty && (suggestedRetryable ?? Self.isRetryableOfferLine(suggestedLine))) {
+                && !(suggested.isEmpty && suggestedRetryable) {
                 onOffer = suggested
                 onOfferLine = suggestedLine
                 onOfferRetryable = suggestedRetryable
-            } else if onOffer.isEmpty && (lastSuggestedFailed || (onOfferRetryable ?? Self.isRetryableOfferLine(onOfferLine))) {
+            } else if onOffer.isEmpty && (lastSuggestedFailed || onOfferRetryable) {
                 onOfferLine = nil
-                onOfferRetryable = nil
+                onOfferRetryable = false
             }
             startSuggestedLoad()
         } else {
@@ -1362,15 +1367,15 @@ final class ModelsWork {
             lastSearchFailed = false
             if hasLoadedSuggested
                 && !lastSuggestedFailed
-                && !(suggested.isEmpty && (suggestedRetryable ?? Self.isRetryableOfferLine(suggestedLine))) {
+                && !(suggested.isEmpty && suggestedRetryable) {
                 onOffer = suggested
                 onOfferLine = suggestedLine
                 onOfferRetryable = suggestedRetryable
                 return
             }
-            if onOffer.isEmpty && (lastSuggestedFailed || (onOfferRetryable ?? Self.isRetryableOfferLine(onOfferLine))) {
+            if onOffer.isEmpty && (lastSuggestedFailed || onOfferRetryable) {
                 onOfferLine = nil
-                onOfferRetryable = nil
+                onOfferRetryable = false
             }
             startSuggestedLoad()
             return
@@ -1393,7 +1398,7 @@ final class ModelsWork {
                 guard !Task.isCancelled, self.searchGeneration == generation else { return }
                 self.onOffer = response.models
                 self.onOfferLine = response.line
-                self.onOfferRetryable = response.retryable
+                self.onOfferRetryable = Self.shouldRetry(response)
                 self.lastSearchFailed = false
             } catch {
                 guard !error.isCancellation, self.searchGeneration == generation else { return }

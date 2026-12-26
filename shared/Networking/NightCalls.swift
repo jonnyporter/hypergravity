@@ -22,16 +22,7 @@ enum NightSupport {
     /// True only when the route itself is missing on an older helper (405 or bare 404),
     /// never for entity-specific 404 details or 409 conflicts.
     static func isRouteMissing(_ error: Error) -> Bool {
-        guard let apiError = error as? APIError else { return false }
-        switch apiError {
-        case let .serverError(statusCode, message):
-            if statusCode == 405 { return true }
-            guard statusCode == 404 else { return false }
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return trimmed.isEmpty || trimmed == "not found"
-        default:
-            return false
-        }
+        (error as? APIError)?.isOlderHelperRoute == true
     }
 
     static func isMacOnlyForbidden(_ error: Error) -> Bool {
