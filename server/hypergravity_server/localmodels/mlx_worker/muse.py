@@ -142,7 +142,7 @@ class QuickMuse:
         model, watch, end = self._model, self.layers[0].watch, len(self.layers) - 1
         hidden = inputs_embeds if inputs_embeds is not None else model.embed_norm(model.embed_tokens(inputs))
         only = self.last_only and end not in watch.wanted
-        if only and self.pair and pair.LEAST <= hidden.shape[1] <= pair.MOST:
+        if only and self.pair and self.pair.takes(hidden.shape[1]):
             return model.norm(self._read_with_both(hidden, cache, watch))
         x = self.layers[0].input_layernorm(hidden)
         for number, (layer, kept) in enumerate(zip(self.layers, cache, strict=True)):

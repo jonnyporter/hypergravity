@@ -53,6 +53,7 @@ async def measure(choice: argparse.Namespace) -> None:
         await asyncio.sleep(1.5)
         numbers["memory"] = numbers.get("memory", {}) | {"loaded_gb": round((watch.now - before) / mac.GB, 2)}
         clock = GPUWatch()
+        watch.lately()
         for turn in range(choice.first, choice.first + choice.turns):
             for wanted in choice.tests.split(","):
                 # What the screen and other programs ask of the graphics chip while the engine rests.
@@ -64,6 +65,8 @@ async def measure(choice: argparse.Namespace) -> None:
                 async for name, answer, more in all_tests()[wanted](engine, f"{run}{turn}", turn):
                     figures = {"when": time.strftime("%Y-%m-%d %H:%M"), "turn": turn, "gpu": clock.end(), "at_rest": rest, "heat": [heat, heat := mac.heat()]}
                     figures |= answer.figures() | more | {"begins": (answer.thinking + answer.text)[:200]}
+                    # What is neither the model nor kept is what the work took, with memory the engine holds back for later.
+                    figures["memory"] = {"most_gb": round((watch.lately() - before) / mac.GB, 2)} | engine.keeps()
                     numbers["tests"].setdefault(name, []).append(figures)
                     choice.out.write_text(json.dumps(numbers, indent=1), "utf-8")
                     shown = {k: v for k, v in figures.items() if k not in ("when", "turn", "steps", "calls", "begins", "at_rest")}

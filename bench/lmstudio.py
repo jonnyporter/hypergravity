@@ -38,6 +38,10 @@ class LMStudio:
     def _models(self) -> list[dict[str, Any]]:
         return json.loads(mac.said(mac.LMS, "ps", "--json") or "[]")
 
+    def keeps(self) -> dict[str, float]:
+        """It does not say what its conversations take."""
+        return {}
+
     def give_way(self) -> None:
         """Another model there, or ours at work when we did not ask for anything, is the person's."""
         for model in self._models():

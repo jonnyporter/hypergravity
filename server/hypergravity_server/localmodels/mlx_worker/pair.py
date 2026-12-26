@@ -143,6 +143,11 @@ class Share:
             self._graphics = min(0.995 * self._graphics, alone)
 
 
+def _high(rows: int) -> int:
+    """How many rows go through one at a time."""
+    return LOW if rows <= _FEW else HIGH
+
+
 class Pair:
     """`layers` are those of a network whose feed forward part is `down(silu(gate(x)) * up(x))`."""
 
@@ -157,15 +162,19 @@ class Pair:
         self._desks: dict[int, _Desk] = {}
         self._packed: list[tuple[Packed, Packed, Packed]] = []
         self._runners, self._filler = ThreadPoolExecutor(2 * BLOCKS), ThreadPoolExecutor(1)
-        # Takes half a second, the first time on a Mac. Nobody has to wait for it.
+        # macOS builds them the first time on a Mac. That takes half a second or far longer, and nobody waits for it.
         self._programs = {high: self._runners.submit(lambda high=high: Ready(_tile(high, size))) for high in (HIGH, LOW)}
 
     def rest(self) -> None:
         """Gives back the memory, until there is something to read again."""
         self._slots, self._desks = [], {}
 
+    def takes(self, rows: int) -> bool:
+        """Whether it reads so many tokens now. Until its program is there, the graphics chip does it alone."""
+        return LEAST <= rows <= MOST and self._programs[_high(rows)].done()
+
     def _prepare(self, rows: int) -> _Desk:
-        high = LOW if rows <= _FEW else HIGH
+        high = _high(rows)
         if high not in self._desks:
             self._desks[high] = _Desk(self._programs[high].result(), high, self._size)
         padded = -(-rows // high) * high

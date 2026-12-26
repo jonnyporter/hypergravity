@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
+from concurrent.futures import Future, wait
 from pathlib import Path
 from typing import Any
 
@@ -243,6 +244,7 @@ def small(small_folder: Path, neural_lib: Path) -> Iterator[machines.Machine]:
     del neural_lib
     machine = machines.Machine(small_folder, lambda share: None)
     assert machine._quick is not None and machine._quick.pair is not None
+    wait(machine._quick.pair._programs.values())
     try:
         yield machine
     finally:
@@ -452,6 +454,27 @@ def test_stopping_in_the_middle_keeps_the_state(small: machines.Machine, place: 
     assert _error(again.astype(mx.float32), expected.astype(mx.float32)) < 0.02
 
 
+def test_nobody_waits_for_programs_that_are_not_ready(small: machines.Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """macOS can take long to build them. Until then the graphics chip reads alone, and then both do."""
+    quick = small._quick
+    assert quick is not None and quick.pair is not None
+    both, tokens, used = quick.pair, _words(2048), []
+    ready, coming = both._programs, {high: Future[neural.Ready]() for high in (pair.HIGH, pair.LOW)}
+    usual = both.read
+    monkeypatch.setattr(both, "read", lambda *given: used.append(given[0].shape[1]) or usual(*given))
+    monkeypatch.setattr(both, "_programs", coming)
+    small.read(small.fresh(), tokens, lambda done: None)
+    assert used == []
+    # The one for short pieces is ready first.
+    coming[pair.LOW].set_result(ready[pair.LOW].result())
+    small.read(small.fresh(), tokens, lambda done: None)
+    small.read(small.fresh(), tokens[:600], lambda done: None)
+    assert used == [600]
+    coming[pair.HIGH].set_result(ready[pair.HIGH].result())
+    small.read(small.fresh(), tokens, lambda done: None)
+    assert used == [600, 2048]
+
+
 def test_numbers_too_large_fall_back_to_graphics_chip(small: machines.Machine) -> None:
     """Values that overflow 16-bit neural math fall back to the exact usual result and turn off the second chip."""
     quick = small._quick
@@ -473,6 +496,7 @@ def test_numbers_too_large_fall_back_to_graphics_chip(small: machines.Machine) -
         mx.eval(expected)
 
         temp_pair = pair.Pair(quick.layers)
+        wait(temp_pair._programs.values())
         quick.pair = temp_pair
         state = small.fresh()
         small.read(state, tokens[:200], lambda done: None)
@@ -548,6 +572,7 @@ def test_missing_library_falls_back_to_graphics_chip(
         sys.path[:] = [str(tmp_path)]
         neural._library.cache_clear()
         missing_pair = pair.Pair(quick.layers)
+        wait(missing_pair._programs.values())
         quick.pair = missing_pair
         state = machine.fresh()
         got = machine.read(state, tokens, lambda done: None)
