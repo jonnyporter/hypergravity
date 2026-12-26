@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Every new or changed text on the screens about work, in one place for whoever writes them.
@@ -1010,13 +1011,23 @@ enum Copy {
         static let checkingConnection = "Checking connection"
         // words: draft
         static func endpointTestFailed(_ reason: String) -> String {
+            let cleaned = cleanedTestReason(reason)
+            guard !cleaned.isEmpty else { return "Couldn’t reach endpoint. Key stays saved." }
+            return "Couldn’t reach endpoint: \(cleaned). Key stays saved."
+        }
+        // words: draft
+        static func endpointTestFailedNoKey(_ reason: String) -> String {
+            let cleaned = cleanedTestReason(reason)
+            guard !cleaned.isEmpty else { return "Couldn’t reach endpoint." }
+            return "Couldn’t reach endpoint: \(cleaned)."
+        }
+        private static func cleanedTestReason(_ reason: String) -> String {
             var cleaned = reason.trimmingCharacters(in: .whitespacesAndNewlines)
             if cleaned.hasSuffix("."), !cleaned.hasSuffix("..") {
                 cleaned.removeLast()
                 cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            guard !cleaned.isEmpty else { return "Couldn’t reach endpoint. Key stays saved." }
-            return "Couldn’t reach endpoint: \(cleaned). Key stays saved."
+            return cleaned
         }
         // words: draft
         /// Where: confirmation question before removing a custom endpoint.
@@ -1314,6 +1325,114 @@ enum Copy {
             }
             return agent.state == .ready ? nil : statusLabel(for: agent)
         }
+
+        // words: draft
+        /// Where: section heading in Settings, Agents. Longest: 20.
+        static let installedAgentsHeading = "Installed agents"
+        // words: draft
+        static let accountMakerLabel = "Agent"
+        // words: draft
+        static let accountLabelField = "Account name"
+        // words: draft
+        static let accountLabelPlaceholder = "Work"
+        // words: draft
+        static let addingAccount = "Adding account"
+        // words: draft
+        static let acpNameField = "Name"
+        // words: draft
+        static let acpCommandField = "Command path"
+        // words: draft
+        static let acpArgsField = "Arguments"
+        // words: draft
+        static let acpArgsPlaceholder = "acp"
+        // words: draft
+        static let addingACP = "Checking program"
+        // words: draft
+        static let endpointNameField = "Name"
+        // words: draft
+        static let endpointNamePlaceholder = "OpenRouter"
+        // words: draft
+        static let endpointProtocolField = "Format"
+        // words: draft
+        static let endpointURLField = "Address"
+        // words: draft
+        static let endpointURLPlaceholder = "https://openrouter.ai/api/v1"
+        // words: draft
+        static let endpointModelField = "Default model"
+        // words: draft
+        static let endpointModelPlaceholder = "anthropic/claude-sonnet-4"
+        // words: draft
+        static let endpointExtraModelsField = "More models"
+        // words: draft
+        static let endpointExtraModelsPlaceholder = "One model per line"
+        // words: draft
+        static let endpointKeyField = "API key"
+        // words: draft
+        static let endpointKeyKeepPlaceholder = "Leave empty to keep saved key"
+        // words: draft
+        static let endpointKeyNewPlaceholder = "Enter API key"
+        // words: draft
+        static let endpointClearKey = "Remove saved key"
+        // words: draft
+        static let endpointTestOK = "Connection worked."
+        // words: draft
+        static func endpointTestOKModels(_ count: Int) -> String {
+            "Connection worked, \(CountWords.number(count, "model", "models")) found."
+        }
+        // words: draft
+        static let editEndpoint = "Edit"
+        // words: draft
+        static let editEndpointHeading = "Edit endpoint"
+        // words: draft
+        static let save = "Save"
+        // words: draft
+        static let saving = "Saving"
+        // words: draft
+        static let add = "Add"
+        // words: draft
+        static let externalAgentsOffState = "Off"
+        // words: draft
+        static func externalAgentsOnState(_ toolCount: Int) -> String {
+            "On, \(CountWords.number(toolCount, "tool", "tools"))"
+        }
+        // words: draft
+        static func externalAgentsClients(_ count: Int) -> String {
+            CountWords.number(count, "app connected", "apps connected")
+        }
+        // words: draft
+        static let externalAgentsResetTitle = "Reset access key?"
+        // words: draft
+        static let externalAgentsResetQuestion = "Reset the access key for external agents? Apps using the old key will need to reconnect."
+        // words: draft
+        static let externalAgentsResetDone = "Access key updated. Copy the setup again if needed."
+        // words: draft
+        static let externalAgentsNoSetup = "Turn on external agents to copy the setup."
+        // words: draft
+        static let noCustomACPYet = "No custom ACP agents yet."
+        // words: draft
+        static let noCustomEndpointsYet = "No custom endpoints yet."
+        // words: draft
+        static let accountLabelRequired = "Enter an account name."
+        // words: draft
+        static let acpNameRequired = "Enter a name."
+        // words: draft
+        static let acpCommandRequired = "Enter a command path."
+        // words: draft
+        static let endpointNameRequired = "Enter a name."
+        // words: draft
+        static let endpointModelRequired = "Enter a default model."
+        // words: draft
+        static let endpointKeyRequired = "Enter an API key."
+        // words: draft
+        static let pickerBack = "All agents"
+        // words: draft
+        static let pickerClearSearch = "Clear"
+        // words: draft
+        static let notConnected = "Hypergravity is still starting. Try again in a moment."
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let mcpDisconnected = "Connect to Hypergravity on your Mac to manage external agents."
     }
 
     // MARK: - An approval in the conversation
@@ -3366,5 +3485,776 @@ enum Copy {
             if let usd { parts.append("about \(usd) if billed by API") }
             return parts.joined(separator: ", ")
         }
+    }
+}
+
+// MARK: - Agent management and external MCP
+
+struct AddAccountRequest: Encodable, Equatable, Sendable {
+    let kind: String
+    let label: String
+
+    static func make(kind: String, label: String) -> Result<AddAccountRequest, EndpointValidationError> {
+        let trimmedKind = kind.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AgentManagementSupport.supportsAccounts(trimmedKind) else {
+            return .failure(.accountUnsupported)
+        }
+        guard !trimmedLabel.isEmpty else {
+            return .failure(.accountLabelRequired)
+        }
+        return .success(AddAccountRequest(kind: trimmedKind, label: trimmedLabel))
+    }
+}
+
+struct DeleteAgentResponse: Decodable, Equatable, Sendable {
+    let deleted: Bool
+    let envDir: String?
+
+    enum CodingKeys: String, CodingKey {
+        case deleted
+        case envDir = "env_dir"
+    }
+
+    init(deleted: Bool = true, envDir: String? = nil) {
+        self.deleted = deleted
+        self.envDir = envDir
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deleted = c.kindly(.deleted) ?? true
+        envDir = c.kindly(.envDir)
+    }
+}
+
+struct AddACPRequest: Encodable, Equatable, Sendable {
+    let name: String
+    let command: String
+    let args: [String]
+
+    static func make(
+        name: String,
+        command: String,
+        argsText: String
+    ) -> Result<AddACPRequest, EndpointValidationError> {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            return .failure(.acpNameRequired)
+        }
+        guard !trimmedCommand.isEmpty else {
+            return .failure(.acpCommandRequired)
+        }
+        return .success(AddACPRequest(
+            name: trimmedName,
+            command: trimmedCommand,
+            args: AgentArgsParser.parse(argsText)
+        ))
+    }
+}
+
+enum EndpointValidationError: Error, Equatable, Sendable {
+    case accountUnsupported
+    case accountLabelRequired
+    case acpNameRequired
+    case acpCommandRequired
+    case nameRequired
+    case invalidURL
+    case modelRequired
+    case keyRequired
+    case emptyKey
+
+    var message: String {
+        switch self {
+        case .accountUnsupported: return Copy.Agents.accountUnsupported
+        case .accountLabelRequired: return Copy.Agents.accountLabelRequired
+        case .acpNameRequired: return Copy.Agents.acpNameRequired
+        case .acpCommandRequired: return Copy.Agents.acpCommandRequired
+        case .nameRequired: return Copy.Agents.endpointNameRequired
+        case .invalidURL: return Copy.Agents.endpointURLError
+        case .modelRequired: return Copy.Agents.endpointModelRequired
+        case .keyRequired: return Copy.Agents.endpointKeyRequired
+        case .emptyKey: return Copy.Agents.emptyEndpointKey
+        }
+    }
+}
+
+struct AddEndpointRequest: Encodable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    let name: String
+    let endpointProtocol: AgentInfo.EndpointProtocol
+    let baseURL: String
+    let defaultModel: String
+    let extraModels: [String]
+    let apiKey: String
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case endpointProtocol = "protocol"
+        case baseURL = "base_url"
+        case defaultModel = "default_model"
+        case extraModels = "extra_models"
+        case apiKey = "api_key"
+    }
+
+    var description: String {
+        "AddEndpointRequest(name: \(name), protocol: \(endpointProtocol.rawValue), baseURL: \(baseURL), defaultModel: \(defaultModel), apiKey: [redacted])"
+    }
+
+    var debugDescription: String { description }
+
+    static func make(
+        name: String,
+        endpointProtocol: AgentInfo.EndpointProtocol,
+        baseURL: String,
+        defaultModel: String,
+        extraModelsText: String,
+        apiKey: String
+    ) -> Result<AddEndpointRequest, EndpointValidationError> {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return .failure(.nameRequired) }
+        let normalizedURL: String
+        switch EndpointURLValidator.validate(baseURL) {
+        case let .success(url): normalizedURL = url
+        case let .failure(error): return .failure(error)
+        }
+        let trimmedModel = defaultModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModel.isEmpty else { return .failure(.modelRequired) }
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { return .failure(.keyRequired) }
+        let extras = ExtraModelsParser.parse(extraModelsText, excluding: trimmedModel)
+        return .success(AddEndpointRequest(
+            name: trimmedName,
+            endpointProtocol: endpointProtocol,
+            baseURL: normalizedURL,
+            defaultModel: trimmedModel,
+            extraModels: extras,
+            apiKey: trimmedKey
+        ))
+    }
+}
+
+/// Partial update for `PATCH /api/agents/endpoints/{id}`.
+/// Omitting `api_key` keeps the saved key, and `clear_key: true` drops `api_key` so both are never sent.
+struct UpdateEndpointRequest: Encodable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    let name: String?
+    let endpointProtocol: AgentInfo.EndpointProtocol?
+    let baseURL: String?
+    let defaultModel: String?
+    let extraModels: [String]?
+    let apiKey: String?
+    let clearKey: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case endpointProtocol = "protocol"
+        case baseURL = "base_url"
+        case defaultModel = "default_model"
+        case extraModels = "extra_models"
+        case apiKey = "api_key"
+        case clearKey = "clear_key"
+    }
+
+    init(
+        name: String? = nil,
+        endpointProtocol: AgentInfo.EndpointProtocol? = nil,
+        baseURL: String? = nil,
+        defaultModel: String? = nil,
+        extraModels: [String]? = nil,
+        apiKey: String? = nil,
+        clearKey: Bool = false
+    ) {
+        self.name = name
+        self.endpointProtocol = endpointProtocol
+        self.baseURL = baseURL
+        self.defaultModel = defaultModel
+        self.extraModels = extraModels
+        self.clearKey = clearKey
+        if clearKey {
+            self.apiKey = nil
+        } else {
+            let trimmed = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.apiKey = (trimmed?.isEmpty == false) ? trimmed : nil
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(endpointProtocol, forKey: .endpointProtocol)
+        try c.encodeIfPresent(baseURL, forKey: .baseURL)
+        try c.encodeIfPresent(defaultModel, forKey: .defaultModel)
+        try c.encodeIfPresent(extraModels, forKey: .extraModels)
+        if clearKey {
+            try c.encode(true, forKey: .clearKey)
+        } else if let apiKey, !apiKey.isEmpty {
+            try c.encode(apiKey, forKey: .apiKey)
+        }
+    }
+
+    var description: String {
+        let keyState = clearKey ? "clearing" : (apiKey == nil ? "unchanged" : "[redacted]")
+        return "UpdateEndpointRequest(name: \(name ?? "-"), protocol: \(endpointProtocol?.rawValue ?? "-"), baseURL: \(baseURL ?? "-"), defaultModel: \(defaultModel ?? "-"), apiKey: \(keyState))"
+    }
+
+    var debugDescription: String { description }
+
+    static func make(
+        name: String,
+        endpointProtocol: AgentInfo.EndpointProtocol,
+        baseURL: String,
+        defaultModel: String,
+        extraModelsText: String,
+        apiKey: String,
+        clearKey: Bool
+    ) -> Result<UpdateEndpointRequest, EndpointValidationError> {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return .failure(.nameRequired) }
+        let normalizedURL: String
+        switch EndpointURLValidator.validate(baseURL) {
+        case let .success(url): normalizedURL = url
+        case let .failure(error): return .failure(error)
+        }
+        let trimmedModel = defaultModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModel.isEmpty else { return .failure(.modelRequired) }
+        let extras = ExtraModelsParser.parse(extraModelsText, excluding: trimmedModel)
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Leaving the field blank keeps the saved key; never send `api_key: ""`.
+        return .success(UpdateEndpointRequest(
+            name: trimmedName,
+            endpointProtocol: endpointProtocol,
+            baseURL: normalizedURL,
+            defaultModel: trimmedModel,
+            extraModels: extras,
+            apiKey: clearKey || trimmedKey.isEmpty ? nil : trimmedKey,
+            clearKey: clearKey
+        ))
+    }
+}
+
+struct EndpointTestResponse: Decodable, Equatable, Sendable {
+    let ok: Bool
+    let models: [String]
+    let detail: String?
+    /// Client or helper error text that must be shown verbatim instead of wrapped as an endpoint failure.
+    let rawMessage: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, models, detail
+    }
+
+    init(ok: Bool, models: [String] = [], detail: String? = nil, rawMessage: String? = nil) {
+        self.ok = ok
+        self.models = models
+        self.detail = detail
+        let trimmedRaw = rawMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.rawMessage = (trimmedRaw?.isEmpty == false) ? trimmedRaw : nil
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = c.kindly(.ok) ?? false
+        models = (c.kindly(all: .models) as [String])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let rawDetail: String? = c.kindly(.detail)
+        let trimmed = rawDetail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        detail = (trimmed?.isEmpty == false) ? trimmed : nil
+        rawMessage = nil
+    }
+
+    var statusMessage: String { statusMessage(hasKey: true) }
+
+    func statusMessage(hasKey: Bool) -> String {
+        if let rawMessage, !rawMessage.isEmpty {
+            return rawMessage
+        }
+        if ok {
+            return models.isEmpty ? Copy.Agents.endpointTestOK : Copy.Agents.endpointTestOKModels(models.count)
+        }
+        return hasKey
+            ? Copy.Agents.endpointTestFailed(detail ?? "")
+            : Copy.Agents.endpointTestFailedNoKey(detail ?? "")
+    }
+}
+
+/// Decodes `POST /api/agents/mcp/rotate`, which may return either a full `ExternalMCPState`
+/// or a short acknowledgement such as `{"rotated": true}`.
+struct ExternalMCPRotateResponse: Decodable, Equatable, Sendable {
+    let state: ExternalMCPState?
+
+    init(state: ExternalMCPState? = nil) {
+        self.state = state
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: ExternalMCPState.CodingKeys.self)
+        // Treat missing or JSON null `enabled` as an acknowledgement rather than Off.
+        let enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? nil
+        guard enabled != nil else {
+            state = nil
+            return
+        }
+        state = try ExternalMCPState(from: decoder)
+    }
+}
+
+struct ExternalMCPState: Decodable, Equatable, Sendable {
+    let enabled: Bool
+    let port: Int?
+    let connectedClients: Int
+    let tools: [String]
+    let configSnippet: String?
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, port, tools
+        case connectedClients = "connected_clients"
+        case configSnippet = "config_snippet"
+    }
+
+    init(
+        enabled: Bool = false,
+        port: Int? = nil,
+        connectedClients: Int = 0,
+        tools: [String] = [],
+        configSnippet: String? = nil
+    ) {
+        self.enabled = enabled
+        self.port = port
+        self.connectedClients = max(0, connectedClients)
+        self.tools = tools
+        let trimmed = configSnippet?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.configSnippet = (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = c.kindly(.enabled) ?? false
+        port = c.kindly(.port)
+        connectedClients = max(0, c.kindly(.connectedClients) ?? 0)
+        tools = (c.kindly(all: .tools) as [String]).filter { !$0.isEmpty }
+        let rawSnippet: String? = c.kindly(.configSnippet)
+        let trimmed = rawSnippet?.trimmingCharacters(in: .whitespacesAndNewlines)
+        configSnippet = (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
+    var standingText: String {
+        guard enabled else { return Copy.Agents.externalAgentsOffState }
+        return Copy.Agents.externalAgentsOnState(tools.count)
+    }
+
+    var noteText: String {
+        enabled ? Copy.Agents.externalAgentsOn : Copy.Agents.externalAgentsOff
+    }
+
+    var canCopySetup: Bool {
+        enabled && configSnippet != nil
+    }
+}
+
+struct ExternalMCPUpdateRequest: Encodable, Equatable, Sendable {
+    let enabled: Bool
+}
+
+/// Validates custom endpoint URLs client-side without ever echoing the raw input.
+enum EndpointURLValidator {
+    private static let maxLength = 2048
+
+    static func validate(_ raw: String) -> Result<String, EndpointValidationError> {
+        let stripped = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stripped.isEmpty, stripped.count <= maxLength else {
+            return .failure(.invalidURL)
+        }
+        guard !stripped.hasPrefix("//"),
+              !stripped.contains("\\"),
+              !stripped.contains("?"),
+              !stripped.contains("#"),
+              stripped.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value != 0x7F }) else {
+            return .failure(.invalidURL)
+        }
+
+        let candidate = stripped.contains("://") ? stripped : "https://\(stripped)"
+        guard let schemeRange = candidate.range(of: "://") else {
+            return .failure(.invalidURL)
+        }
+        let authorityStart = schemeRange.upperBound
+        let pathStart = candidate[authorityStart...].firstIndex(of: "/") ?? candidate.endIndex
+        let netloc = String(candidate[authorityStart..<pathStart])
+        guard !netloc.isEmpty, !netloc.contains("@") else {
+            return .failure(.invalidURL)
+        }
+        guard let decodedNetloc = netloc.removingPercentEncoding,
+              decodedNetloc.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value != 0x7F }),
+              !decodedNetloc.contains("\\"),
+              !decodedNetloc.contains("/"),
+              !decodedNetloc.contains("?"),
+              !decodedNetloc.contains("#"),
+              !decodedNetloc.contains("@") else {
+            return .failure(.invalidURL)
+        }
+
+        if netloc.hasPrefix("[") {
+            guard let closeIndex = netloc.firstIndex(of: "]") else {
+                return .failure(.invalidURL)
+            }
+            let portPart = netloc[netloc.index(after: closeIndex)...]
+            if !portPart.isEmpty {
+                guard portPart.hasPrefix(":"),
+                      let port = Int(portPart.dropFirst()),
+                      (1...65535).contains(port) else {
+                    return .failure(.invalidURL)
+                }
+            }
+        } else if let colon = netloc.firstIndex(of: ":") {
+            let portPart = netloc[netloc.index(after: colon)...]
+            guard !portPart.contains(":"),
+                  let port = Int(portPart),
+                  (1...65535).contains(port) else {
+                return .failure(.invalidURL)
+            }
+        }
+
+        guard var components = URLComponents(string: candidate),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
+              let host = components.host, !host.isEmpty else {
+            return .failure(.invalidURL)
+        }
+
+        if netloc.hasPrefix("[") {
+            let unbracketed = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            guard !unbracketed.contains("%"), isValidIPv6(unbracketed) else {
+                return .failure(.invalidURL)
+            }
+        }
+
+        if scheme == "http", !isLoopbackHost(host) {
+            return .failure(.invalidURL)
+        }
+
+        if let decodedPath = components.path.removingPercentEncoding {
+            guard decodedPath.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F }),
+                  !decodedPath.contains("\\"),
+                  !decodedPath.contains("?"),
+                  !decodedPath.contains("#"),
+                  !decodedPath.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+                return .failure(.invalidURL)
+            }
+        } else {
+            return .failure(.invalidURL)
+        }
+
+        while components.path.count > 1 && components.path.hasSuffix("/") {
+            components.path.removeLast()
+        }
+        if components.path == "/" {
+            components.path = ""
+        }
+        components.scheme = scheme
+        guard let normalized = components.url?.absoluteString, !normalized.isEmpty else {
+            return .failure(.invalidURL)
+        }
+        return .success(normalized)
+    }
+
+    private static func isValidIPv6(_ host: String) -> Bool {
+        var addr = in6_addr()
+        return host.withCString { inet_pton(AF_INET6, $0, &addr) } == 1
+    }
+
+    private static func isLoopbackHost(_ rawHost: String) -> Bool {
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        if host == "localhost" { return true }
+        var v4 = in_addr()
+        if host.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
+            let firstByte = withUnsafeBytes(of: v4.s_addr) { $0[0] }
+            return firstByte == 127
+        }
+        var v6 = in6_addr()
+        if host.withCString({ inet_pton(AF_INET6, $0, &v6) }) == 1 {
+            let bytes = withUnsafeBytes(of: v6) { Array($0) }
+            guard bytes.count == 16 else { return false }
+            if bytes[0..<15].allSatisfy({ $0 == 0 }) && bytes[15] == 1 { return true }
+            let isV4Mapped = bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff
+            return isV4Mapped && bytes[12] == 127
+        }
+        return false
+    }
+}
+
+enum AgentArgsParser {
+    static func parse(_ raw: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        var quote: Character?
+        var escaping = false
+        var hasToken = false
+
+        for ch in raw {
+            if escaping {
+                current.append(ch)
+                escaping = false
+                hasToken = true
+                continue
+            }
+            if ch == "\\", quote != "'" {
+                escaping = true
+                hasToken = true
+                continue
+            }
+            if let open = quote {
+                if ch == open {
+                    quote = nil
+                } else {
+                    current.append(ch)
+                }
+                continue
+            }
+            if ch == "\"" || ch == "'" {
+                quote = ch
+                hasToken = true
+            } else if ch.isWhitespace {
+                if hasToken {
+                    result.append(current)
+                    current = ""
+                    hasToken = false
+                }
+            } else {
+                current.append(ch)
+                hasToken = true
+            }
+        }
+        if hasToken {
+            result.append(current)
+        }
+        return result
+    }
+}
+
+enum ExtraModelsParser {
+    static func parse(_ raw: String, excluding defaultModel: String? = nil) -> [String] {
+        var seen: Set<String> = []
+        if let excluded = defaultModel?.trimmingCharacters(in: .whitespacesAndNewlines), !excluded.isEmpty {
+            seen.insert(excluded)
+        }
+        let separators = CharacterSet.newlines.union(CharacterSet(charactersIn: ","))
+        var result: [String] = []
+        for piece in raw.components(separatedBy: separators) {
+            let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
+        }
+        return result
+    }
+}
+
+/// Grouping, eligibility, and older-helper route guards for agent management and external MCP.
+enum AgentManagementSupport {
+    static let accountCapableIDs: Set<String> = ["claude", "codex", "opencode", "kiro", "copilot"]
+
+    private static let pathSegmentAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_:"))
+
+    static func pathSegment(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: pathSegmentAllowed) ?? id
+    }
+
+    static func supportsAccounts(_ agentID: String) -> Bool {
+        accountCapableIDs.contains(agentID)
+    }
+
+    static func installedAgents(in agents: [AgentInfo]) -> [AgentInfo] {
+        agents.filter { $0.kind == .builtin }
+    }
+
+    static func accounts(for parentID: String, in agents: [AgentInfo]) -> [AgentInfo] {
+        agents.filter { $0.kind == .account && $0.parentID == parentID }
+    }
+
+    static func orphanedAccounts(in agents: [AgentInfo]) -> [AgentInfo] {
+        let parentIDs = Set(installedAgents(in: agents).map(\.id))
+        return agents.filter { agent in
+            guard agent.kind == .account else { return false }
+            guard let parentID = agent.parentID else { return true }
+            return !parentIDs.contains(parentID)
+        }
+    }
+
+    static func customACPAgents(in agents: [AgentInfo]) -> [AgentInfo] {
+        agents.filter { $0.kind == .acp }
+    }
+
+    static func customEndpoints(in agents: [AgentInfo]) -> [AgentInfo] {
+        agents.filter { $0.kind == .api }
+    }
+
+    /// True only for unregistered management or MCP routes (404 "Not Found" or 405),
+    /// never for entity-specific 404 details or 409 conflicts.
+    static func isRouteMissing(_ error: Error) -> Bool {
+        guard let apiError = error as? APIError else { return false }
+        switch apiError {
+        case let .serverError(statusCode, message):
+            if statusCode == 405 { return true }
+            guard statusCode == 404 else { return false }
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return trimmed.isEmpty || trimmed == "not found"
+        default:
+            return false
+        }
+    }
+
+    static func errorMessage(for error: Error, fallback: String? = nil) -> String {
+        if isRouteMissing(error) {
+            return Copy.Agents.olderHelper
+        }
+        if let apiError = error as? APIError {
+            switch apiError {
+            case let .serverError(_, message):
+                let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            case let .forbidden(message), let .refused(message, _):
+                let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+                if let description = apiError.errorDescription?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !description.isEmpty {
+                    return description
+                }
+            case .networkError, .unauthorized, .relay, .decodingError,
+                 .notConfigured, .invalidURL, .untrustedServer:
+                if let description = apiError.errorDescription?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !description.isEmpty {
+                    return description
+                }
+            }
+        }
+        if let fallback, !fallback.isEmpty {
+            return fallback
+        }
+        return error.localizedDescription
+    }
+}
+
+/// Shared row display decisions for MacOverview, AgentsPage, and WorkerChoice.
+struct AgentRowSummary: Equatable, Sendable {
+    let title: String
+    let standing: String?
+    let endpointMeta: String?
+    let endpointDetail: String?
+    let outOfDateNote: String?
+    let showsSetup: Bool
+    let showsUsage: Bool
+    let showsUpdateCopy: Bool
+
+    init(_ agent: AgentInfo) {
+        title = agent.displayName
+        let detail = agent.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmptyDetail = (detail?.isEmpty == false) ? detail : nil
+
+        if agent.kind == .api {
+            standing = agent.hasKey ? Copy.Agents.endpointKeySaved : Copy.Agents.endpointKeyMissing
+            let parts = [agent.endpointProtocol?.displayName, agent.baseURLHost].compactMap { $0 }
+            endpointMeta = parts.isEmpty ? nil : parts.joined(separator: ", ")
+            endpointDetail = agent.state == .ready ? nil : (nonEmptyDetail ?? Self.fallbackProblem(for: agent))
+            outOfDateNote = nil
+            showsSetup = false
+            showsUsage = agent.state == .ready && (!agent.usage.isEmpty || !agent.notes.isEmpty)
+            showsUpdateCopy = false
+        } else {
+            standing = agent.standing
+            endpointMeta = nil
+            endpointDetail = nil
+            let hasCommand = agent.command?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let updateCmd = agent.updateCommand?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let version = agent.version?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if agent.state == .tooOld,
+               let updateCmd, !updateCmd.isEmpty {
+                showsUpdateCopy = !hasCommand
+                if nonEmptyDetail == nil, let version, !version.isEmpty {
+                    outOfDateNote = Copy.Agents.outOfDate(name: agent.displayName, version: version, command: updateCmd)
+                } else {
+                    outOfDateNote = nil
+                }
+            } else {
+                showsUpdateCopy = false
+                outOfDateNote = nil
+            }
+            showsSetup = (agent.state != .ready && agent.state != .checking) || agent.signIn != nil
+            showsUsage = agent.state == .ready && (!agent.usage.isEmpty || !agent.notes.isEmpty)
+        }
+    }
+
+    /// Mirrors `AgentInfo.problem`, guarding against whitespace-only `detail` values that `AgentInfo.problem` returns unchanged.
+    private static func fallbackProblem(for agent: AgentInfo) -> String? {
+        if let problem = agent.problem?.trimmingCharacters(in: .whitespacesAndNewlines), !problem.isEmpty {
+            return problem
+        }
+        switch agent.state {
+        case .ready: return nil
+        case .checking: return "Checking \(agent.displayName)"
+        case .missing: return "\(agent.displayName) isn’t installed on your Mac."
+        case .signedOut: return "\(agent.displayName) isn’t signed in on your Mac."
+        case .tooOld: return "\(agent.displayName) is too old for Hypergravity. Update it on your Mac."
+        case .problem: return "\(agent.displayName) isn’t responding."
+        }
+    }
+}
+
+/// Pure keyboard navigation decisions for the grouped WorkerChoice list.
+enum PickerNavigation {
+    enum EscapeAction: Equatable, Sendable {
+        case clearSearch
+        case back
+        case close
+    }
+
+    static func escapeAction(hasQuery: Bool, isDrilledIn: Bool) -> EscapeAction {
+        if hasQuery { return .clearSearch }
+        if isDrilledIn { return .back }
+        return .close
+    }
+
+    static func initialHighlight(
+        current: String?,
+        workerAgentID: String?,
+        in entries: [WorkerPickerModel.Entry]
+    ) -> String? {
+        if let current, entries.contains(where: { $0.id == current }) {
+            return current
+        }
+        if let workerAgentID, entries.contains(where: { $0.id == workerAgentID }) {
+            return workerAgentID
+        }
+        return entries.first?.id
+    }
+
+    static func moveHighlight(
+        current: String?,
+        in entries: [WorkerPickerModel.Entry],
+        offset: Int
+    ) -> String? {
+        guard !entries.isEmpty else { return nil }
+        guard let current, let index = entries.firstIndex(where: { $0.id == current }) else {
+            return offset >= 0 ? entries.first?.id : entries.last?.id
+        }
+        let next = min(max(index + offset, 0), entries.count - 1)
+        return entries[next].id
+    }
+
+    static func enterAction(
+        entries: [WorkerPickerModel.Entry],
+        highlightedID: String?,
+        currentWorker: Worker?,
+        isWorking: Bool
+    ) -> WorkerPickerModel.Entry? {
+        guard !entries.isEmpty else { return nil }
+        let target = highlightedID.flatMap { id in entries.first(where: { $0.id == id }) } ?? entries.first
+        guard let target else { return nil }
+        if isWorking {
+            guard let currentWorker, target.id == currentWorker.agentID else { return nil }
+        }
+        return target
     }
 }

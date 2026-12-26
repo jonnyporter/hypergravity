@@ -1,7 +1,8 @@
+import AppKit
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, models, colors, connection, keyboard
+    case general, models, agents, colors, connection, keyboard
 
     var id: String { rawValue }
 
@@ -9,6 +10,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "General"
         case .models: return Copy.Models.settingsName
+        case .agents: return Copy.Agents.name
         case .colors: return "Colors"
         case .connection: return "Connection"
         case .keyboard: return "Keyboard"
@@ -39,6 +41,7 @@ struct SettingsView: View {
                 switch page {
                 case .general: GeneralPage()
                 case .models: ModelSettingsView()
+                case .agents: AgentsPage()
                 case .colors: ColorsPage()
                 case .connection: ConnectionPage()
                 case .keyboard: KeyboardPage()
@@ -299,6 +302,1044 @@ private struct KeyRecorder: View {
     private func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+    }
+}
+
+// MARK: - Agents
+
+private struct AgentsPage: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private enum PendingRemoval: Identifiable {
+        case account(AgentInfo)
+        case acp(AgentInfo)
+        case endpoint(AgentInfo)
+
+        var id: String {
+            switch self {
+            case let .account(agent): return "account:\(agent.id)"
+            case let .acp(agent): return "acp:\(agent.id)"
+            case let .endpoint(agent): return "endpoint:\(agent.id)"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case let .account(agent): return Copy.Agents.removeAccountQuestion(agent.displayName)
+            case let .acp(agent): return "Remove \(agent.displayName)? Sessions stay." // words: draft
+            case let .endpoint(agent): return Copy.Agents.removeEndpointQuestion(agent.displayName)
+            }
+        }
+    }
+
+    private enum EndpointSheetMode: Identifiable {
+        case add
+        case edit(AgentInfo)
+
+        var id: String {
+            switch self {
+            case .add: return "add"
+            case let .edit(agent): return "edit:\(agent.id)"
+            }
+        }
+    }
+
+    @State private var accountSheetMaker: String?
+    @State private var showsACPSheet = false
+    @State private var endpointSheetMode: EndpointSheetMode?
+    @State private var pendingRemoval: PendingRemoval?
+    @State private var showsResetMCPConfirm = false
+    @State private var rowProblem: String?
+    @State private var copiedText: String?
+
+    private var managementDisabled: Bool {
+        app.isOldHelper || app.agentManagementUnsupported || app.isMutatingAgent
+    }
+
+    var body: some View {
+        PageScroll {
+            if let rowProblem {
+                ProblemLine(text: rowProblem) { self.rowProblem = nil }
+                    .padding(.bottom, 16)
+            }
+
+            installedSection
+            customACPSection
+            customEndpointsSection
+            externalAgentsSection
+        }
+        .onAppear {
+            app.refresh(all: true)
+            Task { await app.loadExternalMCP() }
+        }
+        .onChange(of: app.isConnected) { wasConnected, nowConnected in
+            if !wasConnected && nowConnected {
+                app.refresh(all: true)
+                Task { await app.loadExternalMCP() }
+            }
+        }
+        .task(id: app.isConnected) {
+            guard app.isConnected else { return }
+            await app.watchAgents()
+        }
+        .sheet(isPresented: Binding(get: { accountSheetMaker != nil }, set: { if !$0 { accountSheetMaker = nil } })) {
+            if let maker = accountSheetMaker {
+                AddAccountSheet(
+                    initialKind: maker,
+                    makers: AgentManagementSupport.installedAgents(in: app.agents).filter {
+                        AgentManagementSupport.supportsAccounts($0.id)
+                    }
+                )
+            }
+        }
+        .sheet(isPresented: $showsACPSheet) {
+            AddACPSheet()
+        }
+        .sheet(item: $endpointSheetMode) { mode in
+            switch mode {
+            case .add: EndpointSheet(existing: nil)
+            case let .edit(agent): EndpointSheet(existing: agent)
+            }
+        }
+        .confirmationDialog(
+            pendingRemoval?.title ?? "",
+            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingRemoval
+        ) { target in
+            Button(Copy.Agents.remove, role: .destructive) { performRemoval(target) }
+            Button(Copy.Agents.cancel, role: .cancel) {}
+        }
+        .confirmationDialog(
+            Copy.Agents.externalAgentsResetTitle,
+            isPresented: $showsResetMCPConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(Copy.Agents.resetAccessKey, role: .destructive) {
+                Task { await app.rotateExternalMCPKey() }
+            }
+            Button(Copy.Agents.cancel, role: .cancel) {}
+        } message: {
+            Text(Copy.Agents.externalAgentsResetQuestion)
+        }
+    }
+
+    // MARK: - Installed agents
+
+    @ViewBuilder
+    private var installedSection: some View {
+        let builtIns = AgentManagementSupport.installedAgents(in: app.agents)
+        let orphaned = AgentManagementSupport.orphanedAccounts(in: app.agents)
+        MacLabel(Copy.Agents.installedAgentsHeading)
+            .padding(.bottom, 6)
+        Text(Copy.Agents.note)
+            .type(.macNote)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 10)
+
+        if app.agentManagementUnsupported && !app.isOldHelper {
+            olderHelperRow
+        }
+
+        if builtIns.isEmpty && orphaned.isEmpty {
+            if !app.agentManagementUnsupported || app.isOldHelper {
+                Text(app.isOldHelper ? Copy.Agents.olderHelper : Copy.FirstStart.noAgentsFound)
+                    .type(.macRow)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(builtIns) { agent in
+                    installedAgentRow(agent)
+                }
+                ForEach(orphaned) { account in
+                    orphanedAccountRow(account)
+                }
+            }
+        }
+        Rule()
+    }
+
+    private func orphanedAccountRow(_ account: AgentInfo) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            agentInfoBlock(account, trailingAction: {
+                if !app.isOldHelper && !app.agentManagementUnsupported {
+                    Button(Copy.Agents.remove) {
+                        pendingRemoval = .account(account)
+                    }
+                    .buttonStyle(.macQuiet(HG.bad))
+                    .disabled(managementDisabled)
+                    .fixedSize()
+                }
+            })
+        }
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    private func installedAgentRow(_ agent: AgentInfo) -> some View {
+        let accounts = AgentManagementSupport.accounts(for: agent.id, in: app.agents)
+        let supportsAccounts = AgentManagementSupport.supportsAccounts(agent.id)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            agentInfoBlock(agent)
+
+            if !accounts.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(accounts) { account in
+                        VStack(alignment: .leading, spacing: 8) {
+                            agentInfoBlock(account, trailingAction: {
+                                if !app.isOldHelper && !app.agentManagementUnsupported {
+                                    Button(Copy.Agents.remove) {
+                                        pendingRemoval = .account(account)
+                                    }
+                                    .buttonStyle(.macQuiet(HG.bad))
+                                    .disabled(managementDisabled)
+                                    .fixedSize()
+                                }
+                            })
+                        }
+                        .padding(.leading, 16)
+                        .padding(.vertical, 10)
+                        .overlay(alignment: .top) { Rule().padding(.leading, 16) }
+                    }
+                }
+            }
+
+            if supportsAccounts {
+                if !app.isOldHelper && !app.agentManagementUnsupported {
+                    Button(Copy.Agents.addAccount) {
+                        accountSheetMaker = agent.id
+                    }
+                    .buttonStyle(.macQuiet(HG.accentText))
+                    .disabled(managementDisabled)
+                    .fixedSize()
+                }
+            } else {
+                Text(Copy.Agents.accountUnsupported)
+                    .type(.macNote)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    // MARK: - Custom ACP agents
+
+    @ViewBuilder
+    private var customACPSection: some View {
+        let acps = AgentManagementSupport.customACPAgents(in: app.agents)
+        sectionHeader(Copy.Agents.customACPHeading) {
+            if !app.isOldHelper && !app.agentManagementUnsupported {
+                Button(Copy.Agents.addACP) { showsACPSheet = true }
+                    .buttonStyle(.macQuiet(HG.accentText))
+                    .disabled(managementDisabled)
+                    .fixedSize()
+            }
+        }
+        .padding(.top, 28)
+        .padding(.bottom, 6)
+
+        if app.isOldHelper || app.agentManagementUnsupported {
+            olderHelperRow
+        }
+        if acps.isEmpty {
+            if !app.isOldHelper && !app.agentManagementUnsupported {
+                emptySectionRow(Copy.Agents.noCustomACPYet)
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(acps) { agent in
+                    VStack(alignment: .leading, spacing: 8) {
+                        agentInfoBlock(agent, trailingAction: {
+                            if !app.isOldHelper && !app.agentManagementUnsupported {
+                                Button(Copy.Agents.remove) {
+                                    pendingRemoval = .acp(agent)
+                                }
+                                .buttonStyle(.macQuiet(HG.bad))
+                                .disabled(managementDisabled)
+                                .fixedSize()
+                            }
+                        })
+                    }
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+                }
+            }
+        }
+        Rule()
+    }
+
+    // MARK: - Custom endpoints
+
+    @ViewBuilder
+    private var customEndpointsSection: some View {
+        let endpoints = AgentManagementSupport.customEndpoints(in: app.agents)
+        sectionHeader(Copy.Agents.customEndpointsHeading) {
+            if !app.isOldHelper && !app.agentManagementUnsupported {
+                Button(Copy.Agents.addEndpoint) { endpointSheetMode = .add }
+                    .buttonStyle(.macQuiet(HG.accentText))
+                    .disabled(managementDisabled)
+                    .fixedSize()
+            }
+        }
+        .padding(.top, 28)
+        .padding(.bottom, 6)
+
+        Text(Copy.Agents.endpointKeyNote)
+            .type(.macNote)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 10)
+
+        if app.isOldHelper || app.agentManagementUnsupported {
+            olderHelperRow
+        }
+        if endpoints.isEmpty {
+            if !app.isOldHelper && !app.agentManagementUnsupported {
+                emptySectionRow(Copy.Agents.noCustomEndpointsYet)
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(endpoints) { endpoint in
+                    endpointRow(endpoint)
+                }
+            }
+        }
+        Rule()
+    }
+
+    private func endpointRow(_ endpoint: AgentInfo) -> some View {
+        let summary = AgentRowSummary(endpoint)
+        let isTesting = app.testingEndpointIDs.contains(endpoint.id)
+        let testResult = app.endpointTestResults[endpoint.id]
+
+        return VStack(alignment: .leading, spacing: 8) {
+            agentHeader(summary: summary)
+            if let meta = summary.endpointMeta {
+                Text(verbatim: meta)
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !endpoint.defaultModel.isEmpty {
+                Text(verbatim: endpoint.defaultModel)
+                    .type(.macMonoSmall)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let detail = summary.endpointDetail {
+                Text(verbatim: detail)
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let testResult {
+                ProblemLine(text: testResult.statusMessage(hasKey: endpoint.hasKey), isProblem: !testResult.ok) {
+                    app.dismissEndpointTest(id: endpoint.id)
+                }
+            }
+            if !app.isOldHelper && !app.agentManagementUnsupported {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        endpointButtons(endpoint, isTesting: isTesting)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        endpointButtons(endpoint, isTesting: isTesting)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    @ViewBuilder
+    private func endpointButtons(_ endpoint: AgentInfo, isTesting: Bool) -> some View {
+        Button(isTesting ? Copy.Agents.checkingConnection : Copy.Agents.testConnection) {
+            Task { await app.testEndpoint(id: endpoint.id) }
+        }
+        .buttonStyle(.macPill(isFilled: false, height: 28))
+        .disabled(isTesting || managementDisabled)
+        .fixedSize()
+        Button(Copy.Agents.editEndpoint) {
+            endpointSheetMode = .edit(endpoint)
+        }
+        .buttonStyle(.macQuiet(HG.accentText))
+        .disabled(managementDisabled)
+        .fixedSize()
+        Button(Copy.Agents.remove) {
+            pendingRemoval = .endpoint(endpoint)
+        }
+        .buttonStyle(.macQuiet(HG.bad))
+        .disabled(managementDisabled)
+        .fixedSize()
+    }
+
+    // MARK: - External agents (MCP)
+
+    @ViewBuilder
+    private var externalAgentsSection: some View {
+        let trailing: String? = {
+            guard let mcp = app.externalMCP, mcp.enabled, mcp.connectedClients > 0 else { return nil }
+            return Copy.Agents.externalAgentsClients(mcp.connectedClients)
+        }()
+        MacLabel(Copy.Agents.externalAgentsHeading, trailing: trailing)
+            .padding(.top, 28)
+            .padding(.bottom, 6)
+
+        if app.isOldHelper || app.externalMCPUnsupported {
+            olderHelperRow
+            Rule()
+        } else if let mcp = app.externalMCP {
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle(
+                    isOn: Binding(
+                        get: { mcp.enabled },
+                        set: { next in Task { await app.setExternalMCP(enabled: next) } }
+                    )
+                ) {
+                    MacRowText(title: mcp.standingText, note: mcp.noteText, noteLines: nil)
+                }
+                .toggleStyle(MacSwitchStyle())
+                .disabled(app.isExternalMCPBusy)
+
+                if mcp.enabled {
+                    if let snippet = mcp.configSnippet {
+                        Text(verbatim: snippet)
+                            .type(.macMonoSmall)
+                            .foregroundStyle(HG.ink)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background { RoundedRectangle(cornerRadius: 8).fill(HG.code) }
+                    } else {
+                        Text(Copy.Agents.externalAgentsNoSetup)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) { mcpButtons(mcp) }
+                        VStack(alignment: .leading, spacing: 6) { mcpButtons(mcp) }
+                    }
+                }
+
+                if let problem = app.externalMCPProblem {
+                    ProblemLine(text: problem) { app.dismissExternalMCPProblem() }
+                } else if let notice = app.externalMCPNotice {
+                    ProblemLine(text: notice, isProblem: false) { app.dismissExternalMCPNotice() }
+                }
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rule() }
+            .overlay(alignment: .bottom) { Rule() }
+        } else if app.isLoadingExternalMCP {
+            emptySectionRow(Copy.Agents.checking)
+            Rule()
+        } else if let problem = app.externalMCPProblem {
+            VStack(alignment: .leading, spacing: 8) {
+                ProblemLine(text: problem) { app.dismissExternalMCPProblem() }
+                Button(Copy.Agents.tryAgain) {
+                    Task { await app.loadExternalMCP() }
+                }
+                .buttonStyle(.macPill(isFilled: false, height: 28))
+                .disabled(!app.isConnected)
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rule() }
+            .overlay(alignment: .bottom) { Rule() }
+        } else if !app.isConnected {
+            emptySectionRow(Copy.Agents.mcpDisconnected)
+            Rule()
+        } else {
+            HStack(spacing: 12) {
+                Spacer(minLength: 0)
+                Button(Copy.Agents.tryAgain) {
+                    Task { await app.loadExternalMCP() }
+                }
+                .buttonStyle(.macPill(isFilled: false, height: 28))
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rule() }
+            .overlay(alignment: .bottom) { Rule() }
+        }
+    }
+
+    @ViewBuilder
+    private func mcpButtons(_ mcp: ExternalMCPState) -> some View {
+        let snippet = mcp.configSnippet ?? ""
+        Button(copiedText == snippet && !snippet.isEmpty ? Copy.Agents.copied : Copy.Agents.copySetup) {
+            guard !snippet.isEmpty else { return }
+            copyTemporarily(snippet)
+        }
+        .buttonStyle(.macPill(isFilled: false, height: 28))
+        .disabled(!mcp.canCopySetup)
+        .fixedSize()
+
+        Button(Copy.Agents.resetAccessKey) {
+            showsResetMCPConfirm = true
+        }
+        .buttonStyle(.macQuiet(HG.muted))
+        .disabled(app.isExternalMCPBusy)
+        .fixedSize()
+    }
+
+    // MARK: - Shared rows
+
+    @ViewBuilder
+    private func agentInfoBlock(_ agent: AgentInfo) -> some View {
+        agentInfoBlock(agent) { EmptyView() }
+    }
+
+    @ViewBuilder
+    private func agentInfoBlock<Trailing: View>(
+        _ agent: AgentInfo,
+        @ViewBuilder trailingAction: () -> Trailing
+    ) -> some View {
+        let summary = AgentRowSummary(agent)
+        VStack(alignment: .leading, spacing: 8) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    agentHeader(summary: summary)
+                    trailingAction()
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    agentHeader(summary: summary)
+                    trailingAction()
+                }
+            }
+            if summary.showsUsage {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                        Text(usage.words())
+                    }
+                    ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
+                        Text.marked(note, code: Sized.mono, HG.muted)
+                    }
+                }
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if summary.showsSetup {
+                AgentSetup(
+                    agent: agent,
+                    isFilled: false,
+                    signIn: { await app.signIn(to: agent.id) },
+                    stop: { await app.stopSigningIn(to: agent.id) },
+                    lookAgain: { await app.lookForAgents() }
+                )
+            }
+            if summary.showsUpdateCopy, let updateCommand = agent.updateCommand {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let outOfDateNote = summary.outOfDateNote {
+                        Text.marked(outOfDateNote, code: Sized.mono, HG.muted)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(copiedText == updateCommand ? Copy.Agents.copied : Copy.Agents.copyCommand) {
+                        copyTemporarily(updateCommand)
+                    }
+                    .buttonStyle(.macPill(isFilled: false, height: 28))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func agentHeader(summary: AgentRowSummary) -> some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: summary.title)
+                    .type(.macRowStrong)
+                    .foregroundStyle(HG.ink)
+                    .help(summary.title)
+                    .accessibilityAddTraits(.isHeader)
+                if let standing = summary.standing {
+                    Text(standing)
+                        .type(.macNote)
+                        .foregroundStyle(HG.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(verbatim: summary.title)
+                    .type(.macRowStrong)
+                    .foregroundStyle(HG.ink)
+                    .lineLimit(2)
+                    .help(summary.title)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if let standing = summary.standing {
+                    Text(standing)
+                        .type(.macNote)
+                        .foregroundStyle(HG.muted)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func sectionHeader<Action: View>(_ title: String, @ViewBuilder action: () -> Action) -> some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                MacLabel(title)
+                action()
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                MacLabel(title)
+                action()
+            }
+        }
+    }
+
+    private var olderHelperRow: some View {
+        emptySectionRow(Copy.Agents.olderHelper)
+    }
+
+    private func emptySectionRow(_ text: String) -> some View {
+        Text(text)
+            .type(.macRow)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rule() }
+    }
+
+    private func copyTemporarily(_ text: String) {
+        Clipboard.copy(text)
+        copiedText = text
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if copiedText == text { copiedText = nil }
+        }
+    }
+
+    private func performRemoval(_ target: PendingRemoval) {
+        rowProblem = nil
+        Task {
+            let error: String?
+            switch target {
+            case let .account(agent): error = await app.removeAccount(id: agent.id)
+            case let .acp(agent): error = await app.removeACP(id: agent.id)
+            case let .endpoint(agent): error = await app.removeEndpoint(id: agent.id)
+            }
+            if let error { rowProblem = error }
+        }
+    }
+}
+
+private struct AddAccountSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    let initialKind: String
+    let makers: [AgentInfo]
+
+    @State private var selectedKind: String
+    @State private var label = ""
+    @State private var problem: String?
+    @State private var isSaving = false
+
+    init(initialKind: String, makers: [AgentInfo]) {
+        self.initialKind = initialKind
+        self.makers = makers
+        _selectedKind = State(initialValue: initialKind)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(Copy.Agents.addAccountHeading)
+                .type(.macTitle)
+                .foregroundStyle(HG.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(Copy.Agents.addAccountNote)
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+
+            if makers.count > 1 {
+                MacLabel(Copy.Agents.accountMakerLabel)
+                    .padding(.top, 18)
+                    .padding(.bottom, 6)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(makers) { maker in
+                            MacChoiceRow(
+                                title: maker.name,
+                                isOn: selectedKind == maker.id,
+                                hasRule: maker.id != makers.first?.id
+                            ) {
+                                selectedKind = maker.id
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 160)
+                .scrollBounceBehavior(.basedOnSize)
+                Rule()
+            }
+
+            AgentSheetField(
+                label: Copy.Agents.accountLabelField,
+                placeholder: Copy.Agents.accountLabelPlaceholder,
+                text: $label
+            )
+            .padding(.top, 16)
+
+            if let problem {
+                ProblemLine(text: problem) { self.problem = nil }
+                    .padding(.top, 12)
+            }
+
+            HStack(spacing: 10) {
+                Spacer()
+                Button(Copy.Agents.cancel) { dismiss() }
+                    .buttonStyle(.macPill(isFilled: false))
+                    .keyboardShortcut(.cancelAction)
+                Button(isSaving ? Copy.Agents.addingAccount : Copy.Agents.add) { save() }
+                    .buttonStyle(.macPill())
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 22)
+        }
+        .disabled(isSaving)
+        .padding(26)
+        .frame(width: 440, alignment: .leading)
+        .background(HG.raised)
+        .preferredColorScheme(.dark)
+        .tint(HG.accent)
+    }
+
+    private func save() {
+        problem = nil
+        isSaving = true
+        Task {
+            let error = await app.addAccount(kind: selectedKind, label: label)
+            isSaving = false
+            if let error {
+                problem = error
+            } else {
+                dismiss()
+            }
+        }
+    }
+}
+
+private struct AddACPSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var command = ""
+    @State private var argsText = ""
+    @State private var problem: String?
+    @State private var isSaving = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(Copy.Agents.addACP)
+                .type(.macTitle)
+                .foregroundStyle(HG.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(Copy.Agents.acpProbeNote)
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+
+            AgentSheetField(
+                label: Copy.Agents.acpNameField,
+                placeholder: Copy.Agents.acpNameField,
+                text: $name
+            )
+            .padding(.top, 16)
+
+            AgentSheetField(
+                label: Copy.Agents.acpCommandField,
+                placeholder: "/opt/homebrew/bin/agent",
+                text: $command,
+                isMono: true
+            )
+            .padding(.top, 12)
+
+            AgentSheetField(
+                label: Copy.Agents.acpArgsField,
+                placeholder: Copy.Agents.acpArgsPlaceholder,
+                text: $argsText,
+                isMono: true
+            )
+            .padding(.top, 12)
+
+            if let problem {
+                ProblemLine(text: problem) { self.problem = nil }
+                    .padding(.top, 12)
+            }
+
+            HStack(spacing: 10) {
+                Spacer()
+                Button(Copy.Agents.cancel) { dismiss() }
+                    .buttonStyle(.macPill(isFilled: false))
+                    .keyboardShortcut(.cancelAction)
+                Button(isSaving ? Copy.Agents.addingACP : Copy.Agents.add) { save() }
+                    .buttonStyle(.macPill())
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 22)
+        }
+        .disabled(isSaving)
+        .padding(26)
+        .frame(width: 460, alignment: .leading)
+        .background(HG.raised)
+        .preferredColorScheme(.dark)
+        .tint(HG.accent)
+    }
+
+    private func save() {
+        problem = nil
+        isSaving = true
+        Task {
+            let error = await app.addACP(name: name, command: command, argsText: argsText)
+            isSaving = false
+            if let error {
+                problem = error
+            } else {
+                dismiss()
+            }
+        }
+    }
+}
+
+private struct EndpointSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    let existing: AgentInfo?
+
+    @State private var name: String
+    @State private var endpointProtocol: AgentInfo.EndpointProtocol
+    @State private var baseURL: String
+    @State private var defaultModel: String
+    @State private var extraModelsText: String
+    @State private var apiKey = ""
+    @State private var clearKey = false
+    @State private var problem: String?
+    @State private var isSaving = false
+
+    init(existing: AgentInfo?) {
+        self.existing = existing
+        _name = State(initialValue: existing?.name ?? "")
+        _endpointProtocol = State(initialValue: existing?.endpointProtocol ?? .openai)
+        _baseURL = State(initialValue: existing?.baseURL ?? "")
+        _defaultModel = State(initialValue: existing?.defaultModel == Worker.anyModel ? "" : (existing?.defaultModel ?? ""))
+        let extras = existing.map { agent in
+            agent.models.map(\.id).filter { $0 != agent.defaultModel }.joined(separator: "\n")
+        } ?? ""
+        _extraModelsText = State(initialValue: extras)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(existing == nil ? Copy.Agents.addEndpoint : Copy.Agents.editEndpointHeading)
+                    .type(.macTitle)
+                    .foregroundStyle(HG.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(Copy.Agents.endpointKeyNote)
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+
+                AgentSheetField(
+                    label: Copy.Agents.endpointNameField,
+                    placeholder: Copy.Agents.endpointNamePlaceholder,
+                    text: $name
+                )
+                .padding(.top, 16)
+
+                MacLabel(Copy.Agents.endpointProtocolField)
+                    .padding(.top, 14)
+                    .padding(.bottom, 6)
+                SegmentRow(
+                    label: Copy.Agents.endpointProtocolField,
+                    options: [AgentInfo.EndpointProtocol.openai, .anthropic],
+                    selection: $endpointProtocol,
+                    minHeight: 30
+                ) { $0.displayName }
+
+                AgentSheetField(
+                    label: Copy.Agents.endpointURLField,
+                    placeholder: Copy.Agents.endpointURLPlaceholder,
+                    text: $baseURL,
+                    isMono: true
+                )
+                .padding(.top, 14)
+
+                AgentSheetField(
+                    label: Copy.Agents.endpointModelField,
+                    placeholder: Copy.Agents.endpointModelPlaceholder,
+                    text: $defaultModel,
+                    isMono: true
+                )
+                .padding(.top, 12)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    MacLabel(Copy.Agents.endpointExtraModelsField)
+                    TextEditor(text: $extraModelsText)
+                        .font(TypeStyle.macMono.font)
+                        .foregroundStyle(HG.ink)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .frame(minHeight: 68, maxHeight: 110)
+                        .background { RoundedRectangle(cornerRadius: 8).fill(HG.code) }
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
+                        .accessibilityLabel(Copy.Agents.endpointExtraModelsField)
+                }
+                .padding(.top, 12)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    MacLabel(Copy.Agents.endpointKeyField)
+                    SecureField(
+                        "",
+                        text: $apiKey,
+                        prompt: Text(existing == nil ? Copy.Agents.endpointKeyNewPlaceholder : Copy.Agents.endpointKeyKeepPlaceholder)
+                            .foregroundStyle(HG.dim)
+                    )
+                    .textFieldStyle(.plain)
+                    .type(.macMono)
+                    .foregroundStyle(HG.ink)
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(HG.dim, lineWidth: 1) }
+                    .disabled(clearKey)
+                    .accessibilityLabel(Copy.Agents.endpointKeyField)
+                }
+                .padding(.top, 14)
+
+                if existing != nil {
+                    Toggle(isOn: $clearKey) {
+                        MacRowText(title: Copy.Agents.endpointClearKey)
+                    }
+                    .toggleStyle(MacSwitchStyle())
+                    .onChange(of: clearKey) { _, removing in
+                        if removing { apiKey = "" }
+                    }
+                    .padding(.top, 10)
+                }
+
+                if let problem {
+                    ProblemLine(text: problem) { self.problem = nil }
+                        .padding(.top, 12)
+                }
+
+                HStack(spacing: 10) {
+                    Spacer()
+                    Button(Copy.Agents.cancel) { dismiss() }
+                        .buttonStyle(.macPill(isFilled: false))
+                        .keyboardShortcut(.cancelAction)
+                    Button(isSaving ? Copy.Agents.saving : (existing == nil ? Copy.Agents.add : Copy.Agents.save)) { save() }
+                        .buttonStyle(.macPill())
+                        .keyboardShortcut(.defaultAction)
+                }
+                .padding(.top, 22)
+            }
+            .padding(26)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .disabled(isSaving)
+        .frame(width: 480)
+        .frame(maxHeight: 540)
+        .background(HG.raised)
+        .preferredColorScheme(.dark)
+        .tint(HG.accent)
+    }
+
+    private func save() {
+        problem = nil
+        isSaving = true
+        Task {
+            let error: String?
+            if let existing {
+                switch UpdateEndpointRequest.make(
+                    name: name,
+                    endpointProtocol: endpointProtocol,
+                    baseURL: baseURL,
+                    defaultModel: defaultModel,
+                    extraModelsText: extraModelsText,
+                    apiKey: apiKey,
+                    clearKey: clearKey
+                ) {
+                case let .success(request): error = await app.updateEndpoint(id: existing.id, request)
+                case let .failure(validation): error = validation.message
+                }
+            } else {
+                switch AddEndpointRequest.make(
+                    name: name,
+                    endpointProtocol: endpointProtocol,
+                    baseURL: baseURL,
+                    defaultModel: defaultModel,
+                    extraModelsText: extraModelsText,
+                    apiKey: apiKey
+                ) {
+                case let .success(request): error = await app.addEndpoint(request)
+                case let .failure(validation): error = validation.message
+                }
+            }
+            isSaving = false
+            if let error {
+                problem = error
+            } else {
+                dismiss()
+            }
+        }
+    }
+}
+
+private struct AgentSheetField: View {
+    let label: String
+    let placeholder: String
+    @Binding var text: String
+    var isMono = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            MacLabel(label)
+            TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(HG.dim))
+                .textFieldStyle(.plain)
+                .type(isMono ? .macMono : .macBody)
+                .foregroundStyle(HG.ink)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(HG.dim, lineWidth: 1) }
+                .accessibilityLabel(label)
+        }
     }
 }
 

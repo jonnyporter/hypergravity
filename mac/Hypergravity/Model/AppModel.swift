@@ -37,6 +37,16 @@ final class AppModel {
     private(set) var hasLoadedProjects = false
     /// Incremented whenever `client` is created or reconnected so views drop stale per-project state.
     private(set) var connectionGeneration = 0
+    private(set) var externalMCP: ExternalMCPState?
+    private(set) var isLoadingExternalMCP = false
+    private(set) var isExternalMCPBusy = false
+    private(set) var externalMCPProblem: String?
+    private(set) var externalMCPNotice: String?
+    private(set) var externalMCPUnsupported = false
+    private(set) var agentManagementUnsupported = false
+    private(set) var isMutatingAgent = false
+    private(set) var testingEndpointIDs: Set<String> = []
+    private(set) var endpointTestResults: [String: EndpointTestResponse] = [:]
     /// With the choices just made, whether the helper has confirmed them or not.
     private(set) var sessions: [SessionSummary] = []
     private(set) var groups = SessionGroups([])
@@ -326,6 +336,16 @@ final class AppModel {
         projectWorks = [:]
         sameInProject = [:]
         connectionGeneration += 1
+        externalMCP = nil
+        isLoadingExternalMCP = false
+        isExternalMCPBusy = false
+        externalMCPProblem = nil
+        externalMCPNotice = nil
+        externalMCPUnsupported = false
+        agentManagementUnsupported = false
+        isMutatingAgent = false
+        testingEndpointIDs = []
+        endpointTestResults = [:]
     }
 
     private func lost(_ error: Error) {
@@ -660,11 +680,306 @@ final class AppModel {
         guard let client else { return nil }
         do {
             let changed = try await call(client)
-            agents = agents.map { $0.id == changed.id ? changed : $0 }
+            upsertAgent(changed)
             return nil
         } catch {
             return error.localizedDescription
         }
+    }
+
+    private func upsertAgent(_ changed: AgentInfo) {
+        if agents.contains(where: { $0.id == changed.id }) {
+            agents = agents.map { $0.id == changed.id ? changed : $0 }
+        } else {
+            agents.append(changed)
+        }
+    }
+
+    // MARK: - Accounts, custom ACP, endpoints, and external MCP
+
+    func addAccount(kind: String, label: String) async -> String? {
+        let request: AddAccountRequest
+        switch AddAccountRequest.make(kind: kind, label: label) {
+        case let .success(valid): request = valid
+        case let .failure(error): return error.message
+        }
+        guard let client else {
+            return Copy.Agents.notConnected
+        }
+        guard !isOldHelper else {
+            agentManagementUnsupported = true
+            return Copy.Agents.olderHelper
+        }
+        isMutatingAgent = true
+        defer { isMutatingAgent = false }
+        do {
+            let created = try await client.addAgentAccount(request)
+            agentManagementUnsupported = false
+            upsertAgent(created)
+            refresh()
+            return nil
+        } catch {
+            if AgentManagementSupport.isRouteMissing(error) {
+                agentManagementUnsupported = true
+            }
+            return AgentManagementSupport.errorMessage(for: error)
+        }
+    }
+
+    func removeAccount(id: String) async -> String? {
+        guard let client else {
+            return Copy.Agents.notConnected
+        }
+        guard !isOldHelper else {
+            agentManagementUnsupported = true
+            return Copy.Agents.olderHelper
+        }
+        isMutatingAgent = true
+        defer { isMutatingAgent = false }
+        do {
+            _ = try await client.removeAgentAccount(id: id)
+            agentManagementUnsupported = false
+            agents.removeAll { $0.id == id }
+            refresh()
+            return nil
+        } catch {
+            return AgentManagementSupport.errorMessage(for: error)
+        }
+    }
+
+    func addACP(name: String, command: String, argsText: String) async -> String? {
+        let request: AddACPRequest
+        switch AddACPRequest.make(name: name, command: command, argsText: argsText) {
+        case let .success(valid): request = valid
+        case let .failure(error): return error.message
+        }
+        guard let client else {
+            return Copy.Agents.notConnected
+        }
+        guard !isOldHelper else {
+            agentManagementUnsupported = true
+            return Copy.Agents.olderHelper
+        }
+        isMutatingAgent = true
+        defer { isMutatingAgent = false }
+        do {
+            let created = try await client.addCustomACP(request)
+            agentManagementUnsupported = false
+            upsertAgent(created)
+            refresh()
+            return nil
+        } catch {
+            if AgentManagementSupport.isRouteMissing(error) {
+                agentManagementUnsupported = true
+            }
+            return AgentManagementSupport.errorMessage(for: error, fallback: Copy.Agents.acpProbeFailed)
+        }
+    }
+
+    func removeACP(id: String) async -> String? {
+        guard let client else {
+            return Copy.Agents.notConnected
+        }
+        guard !isOldHelper else {
+            agentManagementUnsupported = true
+            return Copy.Agents.olderHelper
+        }
+        isMutatingAgent = true
+        defer { isMutatingAgent = false }
+        do {
+            _ = try await client.removeCustomACP(id: id)
+            agentManagementUnsupported = false
+            agents.removeAll { $0.id == id }
+            refresh()
+            return nil
+        } catch {
+            return AgentManagementSupport.errorMessage(for: error)
+        }
+    }
+
+    func addEndpoint(_ request: AddEndpointRequest) async -> String? {
+        guard let client else {
+            return Copy.Agents.notConnected
+        }
+        guard !isOldHelper else {
+            agentManagementUnsupported = true
+            return Copy.Agents.olderHelper
+        }
+        isMutatingAgent = true
+        defer { isMutatingAgent = false }
+        do {
+            let created = try await client.addCustomEndpoint(request)
+            agentManagementUnsupported = false
+            upsertAgent(created)
+            refresh()
+            return nil
+        } catch {
+            if AgentManagementSupport.isRouteMissing(error) {
+                agentManagementUnsupported = true
+            }
+            return AgentManagementSupport.errorMessage(for: error)
+        }
+    }
+
+    func updateEndpoint(id: String, _ request: UpdateEndpointRequest) async -> String? {
+        guard let client else {
+            return Copy.Agents.notConnected
+        }
+        guard !isOldHelper else {
+            agentManagementUnsupported = true
+            return Copy.Agents.olderHelper
+        }
+        isMutatingAgent = true
+        defer { isMutatingAgent = false }
+        do {
+            let updated = try await client.updateCustomEndpoint(id: id, request)
+            agentManagementUnsupported = false
+            upsertAgent(updated)
+            endpointTestResults.removeValue(forKey: id)
+            refresh()
+            return nil
+        } catch {
+            return AgentManagementSupport.errorMessage(for: error)
+        }
+    }
+
+    func removeEndpoint(id: String) async -> String? {
+        guard let client else {
+            return Copy.Agents.notConnected
+        }
+        guard !isOldHelper else {
+            agentManagementUnsupported = true
+            return Copy.Agents.olderHelper
+        }
+        isMutatingAgent = true
+        defer { isMutatingAgent = false }
+        do {
+            _ = try await client.removeCustomEndpoint(id: id)
+            agentManagementUnsupported = false
+            agents.removeAll { $0.id == id }
+            endpointTestResults.removeValue(forKey: id)
+            refresh()
+            return nil
+        } catch {
+            return AgentManagementSupport.errorMessage(for: error)
+        }
+    }
+
+    func testEndpoint(id: String) async {
+        guard let client else {
+            endpointTestResults[id] = EndpointTestResponse(ok: false, rawMessage: Copy.Agents.notConnected)
+            return
+        }
+        guard !isOldHelper else {
+            agentManagementUnsupported = true
+            endpointTestResults[id] = EndpointTestResponse(ok: false, rawMessage: Copy.Agents.olderHelper)
+            return
+        }
+        guard testingEndpointIDs.insert(id).inserted else { return }
+        defer { testingEndpointIDs.remove(id) }
+        endpointTestResults.removeValue(forKey: id)
+        do {
+            let result = try await client.testCustomEndpoint(id: id)
+            agentManagementUnsupported = false
+            endpointTestResults[id] = result
+        } catch {
+            guard !error.isCancellation else { return }
+            endpointTestResults[id] = EndpointTestResponse(
+                ok: false,
+                rawMessage: AgentManagementSupport.errorMessage(for: error)
+            )
+        }
+    }
+
+    func dismissEndpointTest(id: String) {
+        endpointTestResults.removeValue(forKey: id)
+    }
+
+    @discardableResult
+    func loadExternalMCP(surfaceError: Bool = false) async -> Bool {
+        if isOldHelper {
+            externalMCP = nil
+            externalMCPUnsupported = true
+            externalMCPProblem = nil
+            return false
+        }
+        guard let client, isConnected else {
+            return false
+        }
+        guard !isLoadingExternalMCP else {
+            return false
+        }
+        isLoadingExternalMCP = true
+        defer { isLoadingExternalMCP = false }
+        do {
+            let state = try await client.fetchExternalMCP()
+            externalMCP = state
+            externalMCPUnsupported = false
+            externalMCPProblem = nil
+            return true
+        } catch {
+            guard !error.isCancellation else { return false }
+            if AgentManagementSupport.isRouteMissing(error) {
+                externalMCP = nil
+                externalMCPUnsupported = true
+                externalMCPProblem = nil
+            } else if surfaceError || externalMCP == nil {
+                externalMCPProblem = AgentManagementSupport.errorMessage(for: error)
+            }
+            return false
+        }
+    }
+
+    func setExternalMCP(enabled: Bool) async {
+        guard let client, !isOldHelper, !externalMCPUnsupported, !isExternalMCPBusy else { return }
+        isExternalMCPBusy = true
+        defer { isExternalMCPBusy = false }
+        externalMCPProblem = nil
+        externalMCPNotice = nil
+        do {
+            externalMCP = try await client.setExternalMCP(enabled: enabled)
+            externalMCPUnsupported = false
+        } catch {
+            guard !error.isCancellation else { return }
+            if AgentManagementSupport.isRouteMissing(error) {
+                externalMCP = nil
+                externalMCPUnsupported = true
+            } else {
+                externalMCPProblem = AgentManagementSupport.errorMessage(for: error)
+            }
+        }
+    }
+
+    func rotateExternalMCPKey() async {
+        guard let client, !isOldHelper, !externalMCPUnsupported, !isExternalMCPBusy else { return }
+        isExternalMCPBusy = true
+        defer { isExternalMCPBusy = false }
+        externalMCPProblem = nil
+        externalMCPNotice = nil
+        do {
+            if let updated = try await client.rotateExternalMCPToken() {
+                externalMCP = updated
+                externalMCPNotice = Copy.Agents.externalAgentsResetDone
+            } else if await loadExternalMCP(surfaceError: true) {
+                externalMCPNotice = Copy.Agents.externalAgentsResetDone
+            }
+        } catch {
+            guard !error.isCancellation else { return }
+            if AgentManagementSupport.isRouteMissing(error) {
+                externalMCP = nil
+                externalMCPUnsupported = true
+            } else {
+                externalMCPProblem = AgentManagementSupport.errorMessage(for: error)
+            }
+        }
+    }
+
+    func dismissExternalMCPProblem() {
+        externalMCPProblem = nil
+    }
+
+    func dismissExternalMCPNotice() {
+        externalMCPNotice = nil
     }
 
     /// After someone has installed one or signed in to it.
@@ -2192,4 +2507,51 @@ struct NewSession: Equatable {
     var approvesAll = false
 
     var isReady: Bool { !pictures.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+private extension APIClient {
+    func addAgentAccount(_ body: AddAccountRequest) async throws -> AgentInfo {
+        try await send(method: "POST", path: "/api/agents/accounts", body: body, timeout: 20)
+    }
+
+    func removeAgentAccount(id: String) async throws -> DeleteAgentResponse {
+        try await send(method: "DELETE", path: "/api/agents/accounts/\(AgentManagementSupport.pathSegment(id))", timeout: 20)
+    }
+
+    func addCustomACP(_ body: AddACPRequest) async throws -> AgentInfo {
+        try await send(method: "POST", path: "/api/agents/acp", body: body, timeout: 50)
+    }
+
+    func removeCustomACP(id: String) async throws -> DeleteAgentResponse {
+        try await send(method: "DELETE", path: "/api/agents/acp/\(AgentManagementSupport.pathSegment(id))", timeout: 20)
+    }
+
+    func addCustomEndpoint(_ body: AddEndpointRequest) async throws -> AgentInfo {
+        try await send(method: "POST", path: "/api/agents/endpoints", body: body, timeout: 20)
+    }
+
+    func updateCustomEndpoint(id: String, _ body: UpdateEndpointRequest) async throws -> AgentInfo {
+        try await send(method: "PATCH", path: "/api/agents/endpoints/\(AgentManagementSupport.pathSegment(id))", body: body, timeout: 20)
+    }
+
+    func removeCustomEndpoint(id: String) async throws -> DeleteAgentResponse {
+        try await send(method: "DELETE", path: "/api/agents/endpoints/\(AgentManagementSupport.pathSegment(id))", timeout: 20)
+    }
+
+    func testCustomEndpoint(id: String) async throws -> EndpointTestResponse {
+        try await send(method: "POST", path: "/api/agents/endpoints/\(AgentManagementSupport.pathSegment(id))/test", timeout: 30)
+    }
+
+    func fetchExternalMCP() async throws -> ExternalMCPState {
+        try await send(method: "GET", path: "/api/agents/mcp", timeout: 10)
+    }
+
+    func setExternalMCP(enabled: Bool) async throws -> ExternalMCPState {
+        try await send(method: "PATCH", path: "/api/agents/mcp", body: ExternalMCPUpdateRequest(enabled: enabled), timeout: 15)
+    }
+
+    func rotateExternalMCPToken() async throws -> ExternalMCPState? {
+        let reply: ExternalMCPRotateResponse = try await send(method: "POST", path: "/api/agents/mcp/rotate", timeout: 15)
+        return reply.state
+    }
 }

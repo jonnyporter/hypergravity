@@ -57,36 +57,306 @@ private struct WorkerList: View {
     let close: () -> Void
     let onChoose: (Worker) -> Void
 
-    /// Whose models are shown.
+    /// Whose models are shown. In segment mode, defaults to the current worker's agent.
     @State private var shown: String?
+    @State private var query = ""
+    @State private var highlightedID: String?
+    @FocusState private var searchFocused: Bool
+    @FocusState private var listFocused: Bool
+    @FocusState private var drilledFocused: Bool
 
     var body: some View {
-        let place = shown ?? worker?.agentID ?? Worker.local
+        let picker = WorkerPickerModel(agents: app.agents, models: app.models, device: .mac, query: query)
         VStack(alignment: .leading, spacing: 10) {
-            if !app.agents.isEmpty {
-                SegmentRow(
-                    label: "Agent",
-                    options: [Worker.local] + app.agents.map(\.id),
-                    selection: Binding(get: { place }, set: { shown = $0 })
-                ) { id in id == Worker.local ? "This Mac" : AgentInfo.name(of: id, in: app.agents) }
+            if picker.usesSegments {
+                segmentPicker(picker)
+            } else {
+                groupedPicker(picker)
             }
-            if isWorking, place != worker?.agentID {
-                Text("You can switch agents after this work finishes.")
+        }
+        .task { await app.watchAgents() }
+        .onChange(of: picker.usesSegments) { _, usesSegments in
+            if !usesSegments {
+                highlightedID = picker.visibleEntries.first?.id
+            }
+        }
+    }
+
+    // MARK: - 4 or fewer choices
+
+    @ViewBuilder
+    private func segmentPicker(_ picker: WorkerPickerModel) -> some View {
+        let place = shown ?? worker?.agentID ?? Worker.local
+        if !app.agents.isEmpty {
+            SegmentRow(
+                label: "Agent",
+                options: picker.segmentIDs,
+                selection: Binding(get: { place }, set: { shown = $0 })
+            ) { id in id == Worker.local ? Copy.Agents.pickerLocal(on: .mac) : AgentInfo.name(of: id, in: app.agents) }
+        }
+        if isWorking, place != worker?.agentID {
+            Text("You can switch agents after this work finishes.")
+                .type(.macRow)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Group {
+            if let agent = app.agents.first(where: { $0.id == place }) {
+                AgentModels(agent: agent, models: agent.models, worker: worker, onChoose: onChoose)
+                    .id(agent.id)
+            } else {
+                local(app.models)
+            }
+        }
+        .disabled(isWorking && place != worker?.agentID)
+    }
+
+    // MARK: - 5 or more choices
+
+    @ViewBuilder
+    private func groupedPicker(_ picker: WorkerPickerModel) -> some View {
+        if let place = shown,
+           let entry = picker.visibleEntries.first(where: { $0.id == place }) ?? fallbackEntry(for: place) {
+            let goBack = {
+                shown = nil
+                highlightedID = place
+                if picker.showsSearch {
+                    searchFocused = true
+                } else {
+                    listFocused = true
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                BackBarButton(title: Copy.Agents.pickerBack, action: goBack)
+                if isWorking, place != worker?.agentID {
+                    Text("You can switch agents after this work finishes.")
+                        .type(.macRow)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Group {
+                    switch entry {
+                    case let .local(models):
+                        local(models)
+                    case let .agent(agent, matchedModels):
+                        AgentModels(agent: agent, models: matchedModels, worker: worker, onChoose: onChoose)
+                            .id(agent.id)
+                    }
+                }
+                .disabled(isWorking && place != worker?.agentID)
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($drilledFocused)
+            .onAppear { drilledFocused = true }
+            .onKeyPress(.escape) {
+                goBack()
+                return .handled
+            }
+        } else {
+            groupedList(picker)
+        }
+    }
+
+    private func fallbackEntry(for id: String) -> WorkerPickerModel.Entry? {
+        if id == Worker.local { return .local(models: app.models) }
+        return app.agents.first(where: { $0.id == id }).map { .agent($0, matchedModels: $0.models) }
+    }
+
+    @ViewBuilder
+    private func groupedList(_ picker: WorkerPickerModel) -> some View {
+        let entries = picker.visibleEntries
+        VStack(alignment: .leading, spacing: 10) {
+            if picker.showsSearch {
+                HStack(spacing: 8) {
+                    TextField(
+                        "",
+                        text: $query,
+                        prompt: Text(Copy.Agents.pickerSearch).foregroundStyle(HG.dim)
+                    )
+                    .textFieldStyle(.plain)
                     .type(.macRow)
+                    .foregroundStyle(HG.ink)
+                    .focused($searchFocused)
+                    .accessibilityLabel(Copy.Agents.pickerSearch)
+                    if !query.isEmpty {
+                        Button(Copy.Agents.pickerClearSearch) {
+                            query = ""
+                            searchFocused = true
+                        }
+                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
+                        .fixedSize()
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 34)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(searchFocused ? HG.accent : HG.rule, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+
+            if isWorking {
+                Text("You can switch agents after this work finishes.")
+                    .type(.macNote)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Group {
-                if let agent = app.agents.first(where: { $0.id == place }) {
-                    AgentModels(agent: agent, worker: worker, onChoose: onChoose)
-                        .id(agent.id)
-                } else {
-                    local
+
+            if picker.isEmpty {
+                Text(Copy.Agents.pickerNoMatch)
+                    .type(.macRow)
+                    .foregroundStyle(HG.muted)
+                    .padding(.vertical, 12)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(picker.groups.enumerated()), id: \.element.id) { groupIndex, group in
+                                MacLabel(group.title)
+                                    .padding(.top, groupIndex == 0 ? 0 : 12)
+                                    .padding(.bottom, 4)
+                                ForEach(Array(group.entries.enumerated()), id: \.element.id) { index, entry in
+                                    groupedEntryRow(
+                                        entry,
+                                        isHighlighted: highlightedID == entry.id,
+                                        isSelectable: picker.canSelect(entryID: entry.id, currentWorker: worker, isWorking: isWorking),
+                                        hasRule: index > 0
+                                    )
+                                    .id(entry.id)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 280)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onChange(of: highlightedID) { _, next in
+                        if let next {
+                            proxy.scrollTo(next)
+                        }
+                    }
                 }
             }
-            .disabled(isWorking && place != worker?.agentID)
         }
-        .task { await app.watchAgents() }
+        .focusable(!picker.showsSearch)
+        .focusEffectDisabled()
+        .focused($listFocused)
+        .onAppear {
+            highlightedID = PickerNavigation.initialHighlight(
+                current: highlightedID,
+                workerAgentID: worker?.agentID,
+                in: entries
+            )
+            if picker.showsSearch {
+                searchFocused = true
+            } else {
+                listFocused = true
+            }
+        }
+        .onChange(of: query) { _, _ in
+            let current = WorkerPickerModel(agents: app.agents, models: app.models, device: .mac, query: query).visibleEntries
+            if let highlightedID, current.contains(where: { $0.id == highlightedID }) {
+                return
+            }
+            highlightedID = current.first?.id
+        }
+        .onKeyPress(.upArrow) {
+            highlightedID = PickerNavigation.moveHighlight(current: highlightedID, in: entries, offset: -1)
+            return .handled
+        }
+        .onKeyPress(.downArrow) {
+            highlightedID = PickerNavigation.moveHighlight(current: highlightedID, in: entries, offset: 1)
+            return .handled
+        }
+        .onKeyPress(.return) {
+            guard let target = PickerNavigation.enterAction(
+                entries: entries,
+                highlightedID: highlightedID,
+                currentWorker: worker,
+                isWorking: isWorking
+            ) else {
+                return .handled
+            }
+            shown = target.id
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            switch PickerNavigation.escapeAction(hasQuery: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, isDrilledIn: false) {
+            case .clearSearch:
+                query = ""
+            case .back:
+                shown = nil
+            case .close:
+                close()
+            }
+            return .handled
+        }
+    }
+
+    private func groupedEntryRow(
+        _ entry: WorkerPickerModel.Entry,
+        isHighlighted: Bool,
+        isSelectable: Bool,
+        hasRule: Bool
+    ) -> some View {
+        let isCurrent = worker.map { entry.id == $0.agentID } ?? entry.isLocal
+        let title = entry.title(on: .mac)
+        let note: String?
+        let trailing: String?
+        switch entry {
+        case let .local(models):
+            note = models.isEmpty ? nil : CountWords.number(models.count, "model", "models")
+            trailing = nil
+        case let .agent(agent, _):
+            let summary = AgentRowSummary(agent)
+            note = summary.endpointMeta ?? summary.endpointDetail ?? agent.problem
+            trailing = summary.standing
+        }
+
+        return Button {
+            highlightedID = entry.id
+            shown = entry.id
+        } label: {
+            HStack(spacing: 12) {
+                ChoiceMark(isOn: isCurrent, size: 14)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: title)
+                        .type(isCurrent ? .macRowStrong : .macRow)
+                        .foregroundStyle(HG.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let note, !note.isEmpty {
+                        Text(verbatim: note)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let trailing, !trailing.isEmpty {
+                    Text(verbatim: trailing)
+                        .type(.macNote)
+                        .foregroundStyle(HG.dim)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                Chevron(direction: .forward, width: 5, lineWidth: 1.4)
+                    .foregroundStyle(HG.dim)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 7)
+            .frame(minHeight: note == nil ? 38 : 48)
+            .background { RoundedRectangle(cornerRadius: 8).fill(isHighlighted ? HG.raised : .clear) }
+            .overlay(alignment: .top) { if hasRule { Rule() } }
+        }
+        .buttonStyle(.row)
+        .disabled(!isSelectable)
+        .opacity(isSelectable ? 1 : 0.45)
+        .help(title)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
     }
 
     private var localNotice: ModelListNotice {
@@ -114,14 +384,14 @@ private struct WorkerList: View {
     }
 
     @ViewBuilder
-    private var local: some View {
+    private func local(_ models: [ModelInfo]) -> some View {
         let notice = localNotice
         if notice.hasPlaceIssues {
             ModelPlacesNoticeView(notice: notice) {
                 Outside.openPrivacyFilesAndFolders()
             }
         }
-        if app.models.isEmpty {
+        if models.isEmpty {
             if let empty = notice.emptyLine {
                 Text(emptyText(fallback: empty))
                     .type(.macRow)
@@ -130,15 +400,15 @@ private struct WorkerList: View {
             }
         } else {
             ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(app.models) { model in
+                LazyVStack(spacing: 0) {
+                    ForEach(models) { model in
                         MacChoiceRow(
                             title: model.displayName,
                             note: !model.loaded ? model.fitText
                                 : app.memory?.isModelMostlyOnDisk == true ? "Loaded, first reply takes longer" : "Loaded, ready now",
                             isOn: worker?.isLocal == true && model.id == worker?.modelID,
                             trailing: model.sizeText,
-                            hasRule: model.id != app.models.first?.id
+                            hasRule: model.id != models.first?.id
                         ) { onChoose(Worker(modelID: model.id)) }
                         .disabled(!model.fitsInMemory && !model.loaded)
                     }
@@ -163,21 +433,26 @@ private struct AgentModels: View {
     @Environment(AppModel.self) private var app
 
     let agent: AgentInfo
+    let models: [AgentInfo.Model]
     let worker: Worker?
     let onChoose: (Worker) -> Void
 
     @State private var showsOlder: Bool
 
-    init(agent: AgentInfo, worker: Worker?, onChoose: @escaping (Worker) -> Void) {
+    init(agent: AgentInfo, models: [AgentInfo.Model], worker: Worker?, onChoose: @escaping (Worker) -> Void) {
         self.agent = agent
+        self.models = models
         self.worker = worker
         self.onChoose = onChoose
         _showsOlder = State(initialValue: agent.usesOlderModel(for: worker))
     }
 
     var body: some View {
+        let summary = AgentRowSummary(agent)
         Group {
-            if agent.state != .ready {
+            if agent.kind == .api {
+                endpointModels(summary)
+            } else if agent.state != .ready {
                 AgentSetup(
                     agent: agent,
                     signIn: { await app.signIn(to: agent.id) },
@@ -186,60 +461,7 @@ private struct AgentModels: View {
                 )
                 .padding(.vertical, 8)
             } else {
-                let sections = agent.modelSections
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(sections.current) { model in
-                            MacChoiceRow(
-                                title: model.name,
-                                isOn: worker.map { agent.uses(model, for: $0) } ?? false,
-                                trailing: agent.trailingWord(for: model),
-                                isTrailingMono: false,
-                                hasRule: model.id != sections.current.first?.id
-                            ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
-                        }
-                        if sections.hasOlder {
-                            Button { showsOlder.toggle() } label: {
-                                HStack(spacing: 8) {
-                                    Text(Copy.Models.olderVersions)
-                                        .type(.macNote)
-                                        .foregroundStyle(HG.dim)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Chevron(direction: showsOlder ? .up : .down, width: 7, lineWidth: 1.4)
-                                        .foregroundStyle(HG.dim)
-                                }
-                                .padding(.vertical, 7)
-                                .frame(minHeight: 34)
-                                .overlay(alignment: .top) { if !sections.current.isEmpty { Rule() } }
-                            }
-                            .buttonStyle(.row)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityValue(showsOlder ? Copy.Files.isOpen : Copy.Files.isClosed)
-                            if showsOlder {
-                                ForEach(sections.older) { model in
-                                    MacChoiceRow(
-                                        title: model.name,
-                                        isOn: worker.map { agent.uses(model, for: $0) } ?? false,
-                                        trailing: agent.trailingWord(for: model),
-                                        isTrailingMono: false,
-                                        hasRule: true
-                                    ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
-                                }
-                            }
-                        }
-                    }
-                }
-                .frame(maxHeight: 280)
-                .scrollBounceBehavior(.basedOnSize)
-                Rule()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(AgentInfo.note(agent.name)).padding(.bottom, agent.usage.isEmpty ? 0 : 6)
-                    ForEach(agent.usage, id: \.name) { usage in Text(usage.words()).foregroundStyle(HG.ink) }
-                    ForEach(agent.notes, id: \.self) { note in Text.marked(note, code: Sized.mono, HG.muted) }
-                }
-                .type(.macNote)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
+                readyModels
             }
         }
         .onChange(of: worker) { _, next in
@@ -248,5 +470,105 @@ private struct AgentModels: View {
         .onChange(of: agent.models) { _, _ in
             if agent.usesOlderModel(for: worker) { showsOlder = true }
         }
+    }
+
+    @ViewBuilder
+    private func endpointModels(_ summary: AgentRowSummary) -> some View {
+        if agent.state != .ready {
+            Text(verbatim: summary.endpointDetail ?? agent.problem ?? "")
+                .type(.macRow)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 8)
+        } else if !models.isEmpty {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(models) { model in
+                        MacChoiceRow(
+                            title: model.name,
+                            isOn: worker.map { agent.uses(model, for: $0) } ?? false,
+                            trailing: agent.trailingWord(for: model),
+                            isTrailingMono: false,
+                            hasRule: model.id != models.first?.id
+                        ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
+                    }
+                }
+            }
+            .frame(maxHeight: 280)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        Rule()
+        VStack(alignment: .leading, spacing: 4) {
+            if let meta = summary.endpointMeta {
+                Text(verbatim: meta).foregroundStyle(HG.ink)
+            }
+            Text(Copy.Agents.endpointKeyNote)
+        }
+        .type(.macNote)
+        .foregroundStyle(HG.muted)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var readyModels: some View {
+        let current = models.filter { !$0.isOlder }
+        let older = models.filter(\.isOlder)
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(current) { model in
+                    MacChoiceRow(
+                        title: model.name,
+                        isOn: worker.map { agent.uses(model, for: $0) } ?? false,
+                        trailing: agent.trailingWord(for: model),
+                        isTrailingMono: false,
+                        hasRule: model.id != current.first?.id
+                    ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
+                }
+                if !older.isEmpty {
+                    Button { showsOlder.toggle() } label: {
+                        HStack(spacing: 8) {
+                            Text(Copy.Models.olderVersions)
+                                .type(.macNote)
+                                .foregroundStyle(HG.dim)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Chevron(direction: showsOlder ? .up : .down, width: 7, lineWidth: 1.4)
+                                .foregroundStyle(HG.dim)
+                        }
+                        .padding(.vertical, 7)
+                        .frame(minHeight: 34)
+                        .overlay(alignment: .top) { if !current.isEmpty { Rule() } }
+                    }
+                    .buttonStyle(.row)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(showsOlder ? Copy.Files.isOpen : Copy.Files.isClosed)
+                    if showsOlder {
+                        ForEach(older) { model in
+                            MacChoiceRow(
+                                title: model.name,
+                                isOn: worker.map { agent.uses(model, for: $0) } ?? false,
+                                trailing: agent.trailingWord(for: model),
+                                isTrailingMono: false,
+                                hasRule: true
+                            ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: 280)
+        .scrollBounceBehavior(.basedOnSize)
+        Rule()
+        VStack(alignment: .leading, spacing: 4) {
+            Text(AgentInfo.note(agent.displayName)).padding(.bottom, agent.usage.isEmpty ? 0 : 6)
+            ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                Text(usage.words()).foregroundStyle(HG.ink)
+            }
+            ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
+                Text.marked(note, code: Sized.mono, HG.muted)
+            }
+        }
+        .type(.macNote)
+        .foregroundStyle(HG.muted)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

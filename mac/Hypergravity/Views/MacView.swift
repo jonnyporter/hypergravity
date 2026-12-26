@@ -53,6 +53,7 @@ private struct MacOverview: View {
     @State private var search = ""
     @State private var showsFoldersSheet = false
     @State private var agentsRouteReturned404 = false
+    @State private var copiedUpdateCommand: String?
 
     private var work: ModelsWork? { app.modelsWork }
 
@@ -251,8 +252,19 @@ private struct MacOverview: View {
     @ViewBuilder
     private var agentsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MacLabel(Copy.FirstStart.agentsHeading)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    MacLabel(Copy.FirstStart.agentsHeading)
+                    manageAgentsLink
+                }
                 .padding(.bottom, 6)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    MacLabel(Copy.FirstStart.agentsHeading)
+                    manageAgentsLink
+                }
+                .padding(.bottom, 6)
+            }
 
             if app.agents.isEmpty {
                 let emptyText = AgentsEmptyState.resolve(
@@ -273,23 +285,33 @@ private struct MacOverview: View {
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 10)
-                ForEach(app.agents) { agent in
-                    agentRow(agent)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(app.agents) { agent in
+                        agentRow(agent)
+                    }
                 }
                 Rule()
             }
         }
     }
 
+    private var manageAgentsLink: some View {
+        Button(Copy.Agents.manage) { Desk.shared.openSettings(.agents) }
+            .buttonStyle(.macQuiet(HG.accentText))
+            .fixedSize()
+    }
+
     private func agentRow(_ agent: AgentInfo) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let summary = AgentRowSummary(agent)
+        return VStack(alignment: .leading, spacing: 8) {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(agent.name)
+                    Text(verbatim: summary.title)
                         .type(.macRowStrong)
                         .foregroundStyle(HG.ink)
+                        .help(summary.title)
                         .accessibilityAddTraits(.isHeader)
-                    if let standing = agent.standing {
+                    if let standing = summary.standing {
                         Text(standing)
                             .type(.macNote)
                             .foregroundStyle(HG.muted)
@@ -297,12 +319,14 @@ private struct MacOverview: View {
                 }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 16) {
-                    Text(agent.name)
+                    Text(verbatim: summary.title)
                         .type(.macRowStrong)
                         .foregroundStyle(HG.ink)
+                        .lineLimit(2)
+                        .help(summary.title)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    if let standing = agent.standing {
+                    if let standing = summary.standing {
                         Text(standing)
                             .type(.macNote)
                             .foregroundStyle(HG.muted)
@@ -310,17 +334,32 @@ private struct MacOverview: View {
                     }
                 }
             }
-            if agent.state == .ready {
-                if !agent.usage.isEmpty || !agent.notes.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(agent.usage, id: \.name) { Text($0.words()) }
-                        ForEach(agent.notes, id: \.self) { Text.marked($0, code: Sized.mono, HG.muted) }
-                    }
+            if let endpointMeta = summary.endpointMeta {
+                Text(verbatim: endpointMeta)
                     .type(.macNote)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let endpointDetail = summary.endpointDetail {
+                Text(verbatim: endpointDetail)
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if summary.showsUsage {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                        Text(usage.words())
+                    }
+                    ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
+                        Text.marked(note, code: Sized.mono, HG.muted)
+                    }
                 }
-            } else if agent.state != .checking {
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if summary.showsSetup {
                 AgentSetup(
                     agent: agent,
                     isFilled: false,
@@ -328,6 +367,25 @@ private struct MacOverview: View {
                     stop: { await app.stopSigningIn(to: agent.id) },
                     lookAgain: { await app.lookForAgents() }
                 )
+            }
+            if summary.showsUpdateCopy, let updateCommand = agent.updateCommand {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let outOfDateNote = summary.outOfDateNote {
+                        Text.marked(outOfDateNote, code: Sized.mono, HG.muted)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(copiedUpdateCommand == updateCommand ? Copy.Agents.copied : Copy.Agents.copyCommand) {
+                        Clipboard.copy(updateCommand)
+                        copiedUpdateCommand = updateCommand
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            if copiedUpdateCommand == updateCommand { copiedUpdateCommand = nil }
+                        }
+                    }
+                    .buttonStyle(.macPill(isFilled: false, height: 28))
+                }
             }
         }
         .padding(.vertical, 14)

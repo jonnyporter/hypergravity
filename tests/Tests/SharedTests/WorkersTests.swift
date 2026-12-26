@@ -522,6 +522,61 @@ struct WorkersCopyTests {
             Copy.Agents.foundInField,
             Copy.Agents.usageHeading,
             Copy.Agents.modelsHeading,
+            Copy.Agents.installedAgentsHeading,
+            Copy.Agents.accountMakerLabel,
+            Copy.Agents.accountLabelField,
+            Copy.Agents.accountLabelPlaceholder,
+            Copy.Agents.addingAccount,
+            Copy.Agents.acpNameField,
+            Copy.Agents.acpCommandField,
+            Copy.Agents.acpArgsField,
+            Copy.Agents.acpArgsPlaceholder,
+            Copy.Agents.addingACP,
+            Copy.Agents.endpointNameField,
+            Copy.Agents.endpointNamePlaceholder,
+            Copy.Agents.endpointProtocolField,
+            Copy.Agents.endpointURLField,
+            Copy.Agents.endpointURLPlaceholder,
+            Copy.Agents.endpointModelField,
+            Copy.Agents.endpointModelPlaceholder,
+            Copy.Agents.endpointExtraModelsField,
+            Copy.Agents.endpointExtraModelsPlaceholder,
+            Copy.Agents.endpointKeyField,
+            Copy.Agents.endpointKeyKeepPlaceholder,
+            Copy.Agents.endpointKeyNewPlaceholder,
+            Copy.Agents.endpointClearKey,
+            Copy.Agents.endpointTestOK,
+            Copy.Agents.endpointTestOKModels(1),
+            Copy.Agents.endpointTestOKModels(3),
+            Copy.Agents.editEndpoint,
+            Copy.Agents.editEndpointHeading,
+            Copy.Agents.save,
+            Copy.Agents.saving,
+            Copy.Agents.add,
+            Copy.Agents.externalAgentsOffState,
+            Copy.Agents.externalAgentsOnState(1),
+            Copy.Agents.externalAgentsOnState(5),
+            Copy.Agents.externalAgentsClients(1),
+            Copy.Agents.externalAgentsClients(2),
+            Copy.Agents.externalAgentsResetTitle,
+            Copy.Agents.externalAgentsResetQuestion,
+            Copy.Agents.externalAgentsResetDone,
+            Copy.Agents.externalAgentsNoSetup,
+            Copy.Agents.noCustomACPYet,
+            Copy.Agents.noCustomEndpointsYet,
+            Copy.Agents.accountLabelRequired,
+            Copy.Agents.acpNameRequired,
+            Copy.Agents.acpCommandRequired,
+            Copy.Agents.endpointNameRequired,
+            Copy.Agents.endpointModelRequired,
+            Copy.Agents.endpointKeyRequired,
+            Copy.Agents.pickerBack,
+            Copy.Agents.pickerClearSearch,
+            Copy.Agents.notConnected,
+            Copy.Agents.tryAgain,
+            Copy.Agents.mcpDisconnected,
+            Copy.Agents.endpointTestFailedNoKey("HTTP 401 unauthorized"),
+            Copy.Agents.endpointTestFailedNoKey(""),
         ]
 
         for text in samples {
@@ -827,5 +882,414 @@ struct PhoneAgentsPresentationTests {
         #expect(Copy.Agents.detailFacts(for: legacy).isEmpty)
         #expect(Copy.Agents.outOfDateNote(for: legacy) == nil)
         #expect(Copy.Agents.footerNote(for: legacy) == nil)
+    }
+}
+
+struct AgentManagementRequestsTests {
+    @Test func updateEndpointHandlesClearKeyAndNeverSendsEmptyAPIKey() throws {
+        let keepResult = UpdateEndpointRequest.make(
+            name: "OpenRouter",
+            endpointProtocol: .openai,
+            baseURL: "https://openrouter.ai/api/v1/",
+            defaultModel: "anthropic/claude-sonnet-4",
+            extraModelsText: "openai/gpt-5\nanthropic/claude-sonnet-4, openai/gpt-5",
+            apiKey: "   ",
+            clearKey: false
+        )
+        guard case let .success(keep) = keepResult else {
+            Issue.record("expected keep-key update request")
+            return
+        }
+        let keepObject = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(keep)) as? [String: Any])
+        #expect(keepObject["name"] as? String == "OpenRouter")
+        #expect(keepObject["protocol"] as? String == "openai")
+        #expect(keepObject["base_url"] as? String == "https://openrouter.ai/api/v1")
+        #expect(keepObject["extra_models"] as? [String] == ["openai/gpt-5"])
+        #expect(keepObject["api_key"] == nil)
+        #expect(keepObject["clear_key"] == nil)
+
+        let clearResult = UpdateEndpointRequest.make(
+            name: "OpenRouter",
+            endpointProtocol: .openai,
+            baseURL: "https://openrouter.ai/api/v1",
+            defaultModel: "anthropic/claude-sonnet-4",
+            extraModelsText: "",
+            apiKey: "sk-live-secret-should-drop",
+            clearKey: true
+        )
+        guard case let .success(clearing) = clearResult else {
+            Issue.record("expected clear-key update request")
+            return
+        }
+        let clearObject = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(clearing)) as? [String: Any])
+        #expect(clearObject["clear_key"] as? Bool == true)
+        #expect(clearObject["api_key"] == nil)
+        #expect(!String(describing: clearing).contains("sk-live-secret-should-drop"))
+
+        let replaceResult = UpdateEndpointRequest.make(
+            name: "OpenRouter",
+            endpointProtocol: .anthropic,
+            baseURL: "https://proxy.example.com/v1",
+            defaultModel: "claude-sonnet-4",
+            extraModelsText: "",
+            apiKey: "  sk-new-secret-value  ",
+            clearKey: false
+        )
+        guard case let .success(replacing) = replaceResult else {
+            Issue.record("expected replace-key update request")
+            return
+        }
+        let replaceObject = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(replacing)) as? [String: Any])
+        #expect(replaceObject["api_key"] as? String == "sk-new-secret-value")
+        #expect(replaceObject["clear_key"] == nil)
+        #expect(!String(describing: replacing).contains("sk-new-secret-value"))
+        #expect(!String(reflecting: replacing).contains("sk-new-secret-value"))
+    }
+
+    @Test func addEndpointRedactsSecretAndValidatesFields() throws {
+        let missingKey = AddEndpointRequest.make(
+            name: "OpenRouter",
+            endpointProtocol: .openai,
+            baseURL: "https://openrouter.ai/api/v1",
+            defaultModel: "model-a",
+            extraModelsText: "",
+            apiKey: "  "
+        )
+        #expect(missingKey == .failure(.keyRequired))
+
+        let created = AddEndpointRequest.make(
+            name: " OpenRouter ",
+            endpointProtocol: .openai,
+            baseURL: "openrouter.ai/api/v1/",
+            defaultModel: "model-a",
+            extraModelsText: "model-b, model-a\nmodel-c",
+            apiKey: "sk-super-secret"
+        )
+        guard case let .success(request) = created else {
+            Issue.record("expected valid add endpoint request")
+            return
+        }
+        #expect(request.name == "OpenRouter")
+        #expect(request.baseURL == "https://openrouter.ai/api/v1")
+        #expect(request.extraModels == ["model-b", "model-c"])
+        #expect(!String(describing: request).contains("sk-super-secret"))
+        #expect(!String(reflecting: request).contains("sk-super-secret"))
+
+        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        #expect(object["api_key"] as? String == "sk-super-secret")
+        #expect(object["protocol"] as? String == "openai")
+    }
+
+    @Test func endpointURLValidatorAllowsSafeURLsAndRejectsUnsafeWithoutEchoing() {
+        #expect(EndpointURLValidator.validate("https://openrouter.ai/api/v1/") == .success("https://openrouter.ai/api/v1"))
+        #expect(EndpointURLValidator.validate("openrouter.ai/api/v1") == .success("https://openrouter.ai/api/v1"))
+        #expect(EndpointURLValidator.validate("http://127.0.0.1:11434/v1") == .success("http://127.0.0.1:11434/v1"))
+        #expect(EndpointURLValidator.validate("http://localhost:8080/v1") == .success("http://localhost:8080/v1"))
+        #expect(EndpointURLValidator.validate("http://[::1]:8080/v1") == .success("http://[::1]:8080/v1"))
+        #expect(EndpointURLValidator.validate("http://[::ffff:127.0.0.1]:8080/v1") == .success("http://[::ffff:127.0.0.1]:8080/v1"))
+
+        let badInputs = [
+            "",
+            "   ",
+            "http://example.com/v1",
+            "ftp://example.com/v1",
+            "https://user:secretpass@example.com/v1",
+            "https://example.com/v1?key=secretval",
+            "https://example.com/v1?",
+            "https://example.com/v1#fragsecret",
+            "https://example.com/v1#",
+            "https://example.com/api/../v2",
+            "https://example.com/api/%2e%2e/v2",
+            "https://example.com:99999/v1",
+            "https://example.com\\evil",
+            "//example.com/v1",
+            "https://[fe80::1%25en0]/v1",
+        ]
+        for raw in badInputs {
+            let result = EndpointURLValidator.validate(raw)
+            #expect(result == .failure(.invalidURL))
+            if case let .failure(error) = result {
+                #expect(error.message == Copy.Agents.endpointURLError)
+                #expect(!error.message.contains("secretpass"))
+                #expect(!error.message.contains("secretval"))
+                #expect(!error.message.contains("fragsecret"))
+            }
+        }
+    }
+
+    @Test func accountAndACPRequestsAndParsersWork() {
+        #expect(AddAccountRequest.make(kind: "antigravity", label: "Work") == .failure(.accountUnsupported))
+        #expect(AddAccountRequest.make(kind: "claude", label: "  ") == .failure(.accountLabelRequired))
+        #expect(AddAccountRequest.make(kind: "claude", label: " Work ") == .success(AddAccountRequest(kind: "claude", label: "Work")))
+
+        #expect(AddACPRequest.make(name: " ", command: "/bin/agent", argsText: "") == .failure(.acpNameRequired))
+        #expect(AddACPRequest.make(name: "My ACP", command: " ", argsText: "") == .failure(.acpCommandRequired))
+        #expect(
+            AddACPRequest.make(name: " My ACP ", command: " /opt/bin/my-acp ", argsText: "acp --profile \"my work\" 'two words'")
+                == .success(AddACPRequest(name: "My ACP", command: "/opt/bin/my-acp", args: ["acp", "--profile", "my work", "two words"]))
+        )
+        #expect(ExtraModelsParser.parse("a, b\nc\nb\n a ", excluding: "a") == ["b", "c"])
+    }
+
+    @Test func decodesEndpointTestAndDeleteResponses() throws {
+        let ok = try JSONDecoder().decode(
+            EndpointTestResponse.self,
+            from: Data(#"{"ok":true,"models":["m1","m2"],"detail":null}"#.utf8)
+        )
+        #expect(ok.statusMessage == "Connection worked, 2 models found.")
+
+        let okNoModels = try JSONDecoder().decode(EndpointTestResponse.self, from: Data(#"{"ok":true}"#.utf8))
+        #expect(okNoModels.statusMessage == "Connection worked.")
+
+        let failed = try JSONDecoder().decode(
+            EndpointTestResponse.self,
+            from: Data(#"{"ok":false,"detail":"HTTP 401 unauthorized."}"#.utf8)
+        )
+        #expect(failed.statusMessage == "Couldn’t reach endpoint: HTTP 401 unauthorized. Key stays saved.")
+
+        let deleted = try JSONDecoder().decode(
+            DeleteAgentResponse.self,
+            from: Data(#"{"deleted":true,"env_dir":"/tmp/accounts/work"}"#.utf8)
+        )
+        #expect(deleted.deleted)
+        #expect(deleted.envDir == "/tmp/accounts/work")
+
+        #expect(failed.statusMessage(hasKey: false) == "Couldn’t reach endpoint: HTTP 401 unauthorized.")
+        #expect(EndpointTestResponse(ok: false, detail: "").statusMessage(hasKey: false) == "Couldn’t reach endpoint.")
+        let verbatim = EndpointTestResponse(ok: false, rawMessage: Copy.Agents.olderHelper)
+        #expect(verbatim.statusMessage(hasKey: true) == Copy.Agents.olderHelper)
+        #expect(verbatim.statusMessage(hasKey: false) == Copy.Agents.olderHelper)
+        let offline = EndpointTestResponse(ok: false, rawMessage: "Your Mac isn’t responding.")
+        #expect(offline.statusMessage(hasKey: true) == "Your Mac isn’t responding.")
+    }
+}
+
+struct ExternalMCPAndRouteGuardTests {
+    @Test func externalMCPStateDecodesLegacyAndLivePayloads() throws {
+        let minimal = try JSONDecoder().decode(ExternalMCPState.self, from: Data(#"{}"#.utf8))
+        #expect(!minimal.enabled)
+        #expect(minimal.port == nil)
+        #expect(minimal.connectedClients == 0)
+        #expect(minimal.tools.isEmpty)
+        #expect(minimal.configSnippet == nil)
+        #expect(!minimal.canCopySetup)
+        #expect(minimal.standingText == "Off")
+        #expect(minimal.noteText == Copy.Agents.externalAgentsOff)
+
+        let enabledJSON = """
+        {
+          "enabled": true,
+          "port": 49152,
+          "connected_clients": 2,
+          "tools": ["check_clash", "run_checks", "make_checkpoint", "ask_person", "bring_in"],
+          "config_snippet": "hyg mcp"
+        }
+        """
+        let enabled = try JSONDecoder().decode(ExternalMCPState.self, from: Data(enabledJSON.utf8))
+        #expect(enabled.enabled)
+        #expect(enabled.port == 49152)
+        #expect(enabled.connectedClients == 2)
+        #expect(enabled.tools.count == 5)
+        #expect(enabled.canCopySetup)
+        #expect(enabled.standingText == "On, 5 tools")
+        #expect(enabled.noteText == Copy.Agents.externalAgentsOn)
+
+        let enabledNoSnippet = ExternalMCPState(enabled: true, tools: ["check_clash"], configSnippet: "  ")
+        #expect(!enabledNoSnippet.canCopySetup)
+        #expect(enabledNoSnippet.standingText == "On, 1 tool")
+
+        let nullEnabled = try JSONDecoder().decode(ExternalMCPRotateResponse.self, from: Data(#"{"enabled":null}"#.utf8))
+        #expect(nullEnabled.state == nil)
+        let shortRotate = try JSONDecoder().decode(ExternalMCPRotateResponse.self, from: Data(#"{"rotated":true}"#.utf8))
+        #expect(shortRotate.state == nil)
+        let fullRotate = try JSONDecoder().decode(ExternalMCPRotateResponse.self, from: Data(enabledJSON.utf8))
+        #expect(fullRotate.state == enabled)
+    }
+
+    @Test func routeMissingGuardOnlyTriggersOnUnregisteredRoutes() {
+        #expect(AgentManagementSupport.isRouteMissing(APIError.serverError(statusCode: 404, message: "")))
+        #expect(AgentManagementSupport.isRouteMissing(APIError.serverError(statusCode: 404, message: "Not Found")))
+        #expect(AgentManagementSupport.isRouteMissing(APIError.serverError(statusCode: 404, message: " not found \n")))
+        #expect(AgentManagementSupport.isRouteMissing(APIError.serverError(statusCode: 405, message: "Method Not Allowed")))
+
+        #expect(!AgentManagementSupport.isRouteMissing(APIError.serverError(statusCode: 404, message: "Account not found.")))
+        #expect(!AgentManagementSupport.isRouteMissing(APIError.serverError(statusCode: 409, message: Copy.Agents.removeRunningBlock)))
+        #expect(!AgentManagementSupport.isRouteMissing(APIError.serverError(statusCode: 400, message: "Invalid URL.")))
+        #expect(!AgentManagementSupport.isRouteMissing(APIError.forbidden("Local only.")))
+        #expect(!AgentManagementSupport.isRouteMissing(APIError.networkError("offline")))
+
+        #expect(
+            AgentManagementSupport.errorMessage(for: APIError.serverError(statusCode: 404, message: "Not Found"))
+                == Copy.Agents.olderHelper
+        )
+        #expect(
+            AgentManagementSupport.errorMessage(for: APIError.serverError(statusCode: 409, message: Copy.Agents.removeRunningBlock))
+                == Copy.Agents.removeRunningBlock
+        )
+        #expect(
+            AgentManagementSupport.errorMessage(for: APIError.networkError("offline"), fallback: Copy.Agents.acpProbeFailed)
+                == "Your Mac isn’t responding."
+        )
+        #expect(
+            AgentManagementSupport.errorMessage(for: APIError.unauthorized, fallback: Copy.Agents.acpProbeFailed)
+                == APIError.unauthorized.errorDescription
+        )
+        #expect(
+            AgentManagementSupport.errorMessage(
+                for: APIError.refused(
+                    "Busy now.",
+                    Work(
+                        state: .working,
+                        why: "writing",
+                        line: "Working",
+                        next: nil,
+                        asks: nil,
+                        changes: nil,
+                        checks: nil,
+                        clash: nil,
+                        main: nil,
+                        request: nil,
+                        limit: nil,
+                        landing: nil
+                    )
+                ),
+                fallback: Copy.Agents.acpProbeFailed
+            ) == "Busy now."
+        )
+        #expect(
+            AgentManagementSupport.errorMessage(for: APIError.forbidden(""), fallback: Copy.Agents.acpProbeFailed)
+                == APIError.forbidden("").errorDescription
+        )
+        #expect(
+            AgentManagementSupport.errorMessage(for: APIError.serverError(statusCode: 500, message: ""), fallback: Copy.Agents.acpProbeFailed)
+                == Copy.Agents.acpProbeFailed
+        )
+    }
+
+    @Test func managementSupportGroupsEntriesAndChecksAccountEligibility() {
+        let agents = [
+            AgentInfo(id: "claude", name: "Claude Code"),
+            AgentInfo(id: "antigravity", name: "Antigravity"),
+            AgentInfo(id: "claude:work", name: "Claude Code", kind: .account, parentID: "claude", label: "Work"),
+            AgentInfo(id: "opencode:work", name: "OpenCode", kind: .account, parentID: "opencode", label: "Work"),
+            AgentInfo(id: "orphan:none", name: "Custom", kind: .account, parentID: nil, label: "Extra"),
+            AgentInfo(id: "acp:my", name: "My ACP", kind: .acp),
+            AgentInfo(id: "api:or", name: "OpenRouter", kind: .api, hasKey: true),
+        ]
+        #expect(AgentManagementSupport.installedAgents(in: agents).map(\.id) == ["claude", "antigravity"])
+        #expect(AgentManagementSupport.accounts(for: "claude", in: agents).map(\.id) == ["claude:work"])
+        #expect(AgentManagementSupport.accounts(for: "antigravity", in: agents).isEmpty)
+        #expect(AgentManagementSupport.orphanedAccounts(in: agents).map(\.id) == ["opencode:work", "orphan:none"])
+        #expect(AgentManagementSupport.customACPAgents(in: agents).map(\.id) == ["acp:my"])
+        #expect(AgentManagementSupport.customEndpoints(in: agents).map(\.id) == ["api:or"])
+        #expect(AgentManagementSupport.supportsAccounts("claude"))
+        #expect(AgentManagementSupport.supportsAccounts("codex"))
+        #expect(AgentManagementSupport.supportsAccounts("opencode"))
+        #expect(AgentManagementSupport.supportsAccounts("kiro"))
+        #expect(AgentManagementSupport.supportsAccounts("copilot"))
+        #expect(!AgentManagementSupport.supportsAccounts("antigravity"))
+        #expect(!AgentManagementSupport.supportsAccounts("grok"))
+        #expect(AgentManagementSupport.pathSegment("claude:work") == "claude:work")
+    }
+}
+
+struct AgentRowSummaryAndPickerNavigationTests {
+    @Test func rowSummaryFormatsAccountsEndpointsAndOutOfDateNotes() {
+        let work = AgentInfo(
+            id: "claude:work",
+            name: "Claude Code",
+            state: .ready,
+            plan: "Team",
+            kind: .account,
+            parentID: "claude",
+            label: "Work"
+        )
+        let workSummary = AgentRowSummary(work)
+        #expect(workSummary.title == "Claude Code, Work")
+        #expect(workSummary.standing == "Ready, Team")
+        #expect(!workSummary.showsSetup)
+
+        let unreadyEndpoint = AgentInfo(
+            id: "api:openrouter",
+            name: "OpenRouter",
+            state: .problem,
+            detail: "Endpoint runs arrive in a later update.",
+            kind: .api,
+            endpointProtocol: .openai,
+            baseURL: "https://openrouter.ai/api/v1",
+            hasKey: true
+        )
+        let endpointSummary = AgentRowSummary(unreadyEndpoint)
+        #expect(endpointSummary.standing == Copy.Agents.endpointKeySaved)
+        #expect(endpointSummary.endpointMeta == "OpenAI, openrouter.ai")
+        #expect(endpointSummary.endpointDetail == "Endpoint runs arrive in a later update.")
+        #expect(!endpointSummary.showsSetup)
+
+        let missingKeyEndpoint = AgentInfo(id: "api:local", name: "Local", state: .problem, kind: .api, hasKey: false)
+        let missingKeySummary = AgentRowSummary(missingKeyEndpoint)
+        #expect(missingKeySummary.standing == Copy.Agents.endpointKeyMissing)
+        #expect(missingKeySummary.endpointDetail == "Local isn’t responding.")
+
+        let emptyDetailEndpoint = AgentInfo(id: "api:empty", name: "Empty", state: .signedOut, detail: "  ", kind: .api, hasKey: true)
+        #expect(AgentRowSummary(emptyDetailEndpoint).endpointDetail == "Empty isn’t signed in on your Mac.")
+
+        let oldNoCommand = AgentInfo(
+            id: "opencode",
+            name: "OpenCode",
+            state: .tooOld,
+            version: "1.2.0",
+            updateCommand: "opencode upgrade"
+        )
+        let oldSummary = AgentRowSummary(oldNoCommand)
+        #expect(oldSummary.showsUpdateCopy)
+        #expect(
+            oldSummary.outOfDateNote
+                == "OpenCode 1.2.0 is older than recommended. Run `opencode upgrade` in Terminal to update."
+        )
+
+        let oldWithCommand = AgentInfo(
+            id: "opencode",
+            name: "OpenCode",
+            state: .tooOld,
+            detail: "OpenCode is too old.",
+            version: "1.2.0",
+            command: "opencode upgrade",
+            updateCommand: "opencode upgrade"
+        )
+        let oldCommandSummary = AgentRowSummary(oldWithCommand)
+        #expect(!oldCommandSummary.showsUpdateCopy)
+        #expect(oldCommandSummary.outOfDateNote == nil)
+    }
+
+    @Test func pickerNavigationHandlesEscapeArrowsEnterAndWorkingLock() {
+        #expect(PickerNavigation.escapeAction(hasQuery: true, isDrilledIn: false) == .clearSearch)
+        #expect(PickerNavigation.escapeAction(hasQuery: true, isDrilledIn: true) == .clearSearch)
+        #expect(PickerNavigation.escapeAction(hasQuery: false, isDrilledIn: true) == .back)
+        #expect(PickerNavigation.escapeAction(hasQuery: false, isDrilledIn: false) == .close)
+
+        let entries: [WorkerPickerModel.Entry] = [
+            .local(models: []),
+            .agent(AgentInfo(id: "claude", name: "Claude Code"), matchedModels: []),
+            .agent(AgentInfo(id: "codex", name: "Codex"), matchedModels: []),
+        ]
+
+        #expect(PickerNavigation.initialHighlight(current: "codex", workerAgentID: "claude", in: entries) == "codex")
+        #expect(PickerNavigation.initialHighlight(current: "gone", workerAgentID: "claude", in: entries) == "claude")
+        #expect(PickerNavigation.initialHighlight(current: "gone", workerAgentID: "other", in: entries) == "local")
+        #expect(PickerNavigation.initialHighlight(current: nil, workerAgentID: "other", in: [entries[2]]) == "codex")
+        #expect(PickerNavigation.initialHighlight(current: "codex", workerAgentID: "claude", in: []) == nil)
+
+        #expect(PickerNavigation.moveHighlight(current: nil, in: [], offset: 1) == nil)
+        #expect(PickerNavigation.moveHighlight(current: nil, in: entries, offset: 1) == "local")
+        #expect(PickerNavigation.moveHighlight(current: nil, in: entries, offset: -1) == "codex")
+        #expect(PickerNavigation.moveHighlight(current: "local", in: entries, offset: -1) == "local")
+        #expect(PickerNavigation.moveHighlight(current: "local", in: entries, offset: 1) == "claude")
+        #expect(PickerNavigation.moveHighlight(current: "codex", in: entries, offset: 1) == "codex")
+
+        let current = Worker(agentID: "claude", modelID: "default")
+        #expect(PickerNavigation.enterAction(entries: entries, highlightedID: "codex", currentWorker: current, isWorking: true) == nil)
+        #expect(PickerNavigation.enterAction(entries: entries, highlightedID: "claude", currentWorker: current, isWorking: true)?.id == "claude")
+        #expect(PickerNavigation.enterAction(entries: entries, highlightedID: "codex", currentWorker: current, isWorking: false)?.id == "codex")
+        #expect(PickerNavigation.enterAction(entries: [], highlightedID: nil, currentWorker: current, isWorking: false) == nil)
     }
 }
