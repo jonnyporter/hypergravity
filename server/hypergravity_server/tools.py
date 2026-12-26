@@ -1,4 +1,4 @@
-"""Workspace-sandboxed 12-tool suite, git inspection, and OpenAI function schemas."""
+"""Workspace-sandboxed 18-tool suite, git inspection, and OpenAI function schemas."""
 
 from __future__ import annotations
 
@@ -62,10 +62,22 @@ READ_ONLY_TOOLS = frozenset(
         "search_files",
         "git_status",
         "git_diff",
+        "describe_tool",
+        "use_skill",
     }
 )
 COORDINATION_TOOLS = frozenset({"update_plan", "update_focus", "ask_user", "ask_for_key"})
-APPROVAL_REQUIRED_TOOLS = frozenset({"edit_file", "write_file", "run_command"})
+APPROVAL_REQUIRED_TOOLS = frozenset(
+    {
+        "edit_file",
+        "write_file",
+        "run_command",
+        "web_search",
+        "web_fetch",
+        "call_tool",
+    }
+)
+WEB_TOOLS = frozenset({"web_search", "web_fetch"})
 ALL_TOOLS = READ_ONLY_TOOLS | COORDINATION_TOOLS | APPROVAL_REQUIRED_TOOLS
 
 _SENSITIVE_ENV_EXACT = frozenset(
@@ -458,6 +470,133 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": (
+                "Search the web when web access is enabled. Blocked in ask/plan modes; "
+                "returns untrusted external content."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search words to send to the configured web search provider.",
+                    }
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_fetch",
+            "description": (
+                "Fetch a public web page when web access is enabled. Blocked in ask/plan modes; "
+                "returns untrusted external content."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "Exact http or https URL to fetch.",
+                    }
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "describe_tool",
+            "description": "Search enabled MCP tools or inspect a tool's description and status.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "server": {
+                        "type": "string",
+                        "description": "Optional MCP server ID or name filter.",
+                        "default": "",
+                    },
+                    "tool": {
+                        "type": "string",
+                        "description": "Optional exact tool name to inspect.",
+                        "default": "",
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Optional keyword query to search enabled MCP tools.",
+                        "default": "",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "call_tool",
+            "description": (
+                "Call an enabled MCP tool on a configured server. Blocked in ask/plan modes; "
+                "returns untrusted external content."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "server": {
+                        "type": "string",
+                        "description": "MCP server ID or name.",
+                    },
+                    "tool": {
+                        "type": "string",
+                        "description": "Tool name on that MCP server.",
+                    },
+                    "arguments": {
+                        "type": "object",
+                        "description": "JSON object of tool arguments (defaults to {}).",
+                        "default": {},
+                    },
+                },
+                "required": ["server", "tool"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "use_skill",
+            "description": (
+                "Search discovered skills by query, load a skill's SKILL.md, or read a file inside a skill folder."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Optional skill name to load or search inside.",
+                        "default": "",
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Optional relative file path inside the named skill folder.",
+                        "default": "",
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Optional search query across skills or within a named skill.",
+                        "default": "",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
 ]
 
 
@@ -468,6 +607,15 @@ def _get_workspace_commit_lock(workspace_root: str) -> threading.Lock:
             lock = threading.Lock()
             _WORKSPACE_COMMIT_LOCKS[workspace_root] = lock
         return lock
+
+
+def _optional_str(arguments: dict[str, Any], tool_name: str, key: str) -> str:
+    raw = arguments.get(key)
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError(f"{tool_name} '{key}' must be a string")
+    return raw.strip()
 
 
 def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -605,6 +753,52 @@ def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[s
         if not isinstance(why, str) or not why.strip():
             raise ValueError("ask_for_key requires a non-empty string 'why'")
         return {"name": name.strip(), "why": why.strip()}
+
+    if tool_name == "web_search":
+        query = arguments.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("web_search requires a non-empty string 'query'")
+        return {"query": query.strip()}
+
+    if tool_name == "web_fetch":
+        url = arguments.get("url")
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError("web_fetch requires a non-empty string 'url'")
+        return {"url": url.strip()}
+
+    if tool_name == "describe_tool":
+        return {
+            "server": _optional_str(arguments, tool_name, "server"),
+            "tool": _optional_str(arguments, tool_name, "tool"),
+            "query": _optional_str(arguments, tool_name, "query"),
+        }
+
+    if tool_name == "call_tool":
+        server = arguments.get("server")
+        tool = arguments.get("tool")
+        if not isinstance(server, str) or not server.strip():
+            raise ValueError("call_tool requires a non-empty string 'server'")
+        if not isinstance(tool, str) or not tool.strip():
+            raise ValueError("call_tool requires a non-empty string 'tool'")
+        raw_args = arguments.get("arguments")
+        if raw_args is None:
+            parsed_args: dict[str, Any] = {}
+        elif isinstance(raw_args, dict):
+            parsed_args = dict(raw_args)
+        else:
+            raise ValueError("call_tool 'arguments' must be a JSON object")
+        return {
+            "server": server.strip(),
+            "tool": tool.strip(),
+            "arguments": parsed_args,
+        }
+
+    if tool_name == "use_skill":
+        return {
+            "name": _optional_str(arguments, tool_name, "name"),
+            "path": _optional_str(arguments, tool_name, "path"),
+            "query": _optional_str(arguments, tool_name, "query"),
+        }
 
     raise ValueError(f"Unknown tool: {tool_name}")
 
@@ -2073,6 +2267,14 @@ def build_tool_preview(
             command=validated["command"],
             timeout_seconds=validated["timeout_seconds"],
             sandbox_policy=sandbox_policy,
+        )
+    if tool_name == "web_search":
+        return ToolPreview(summary=f"Search web: {validated['query'][:120]}")
+    if tool_name == "web_fetch":
+        return ToolPreview(summary=f"Fetch URL: {validated['url'][:120]}")
+    if tool_name == "call_tool":
+        return ToolPreview(
+            summary=f"Call MCP tool: {validated['server']}/{validated['tool']}"
         )
     return ToolPreview(summary=f"Run tool: {tool_name}")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -14,12 +15,13 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import httpx
 from fastapi import WebSocket
 
-from . import conversation, instructions
+from . import conversation, instructions, mcp_client, skills, tools_web
 from . import words as app_words
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.process import AgentProblem
@@ -55,22 +57,28 @@ from .models import (
     ToolCallItem,
     UserQuestion,
 )
+from .projects import AllowedTool, Project
 from .tools import (
     ALL_TOOLS,
     APPROVAL_REQUIRED_TOOLS,
     COORDINATION_TOOLS,
+    MAX_OUTPUT_CHARS,
     TOOL_DEFINITIONS,
+    WEB_TOOLS,
     FilePreimageMismatchError,
+    ToolExecutionResult,
     build_tool_preview,
     execute_tool_detailed,
     starts_programs,
     text_of_file,
+    truncate_output,
     validate_tool_arguments,
 )
 
 if TYPE_CHECKING:
     from .files import asked as secret_asked
     from .files.losses import Losses
+    from .tools_store import ServerRecord, ToolRecord, ToolsStore
     from .work import Agreed
     from .work_keeper import WorkKeeper
 
@@ -122,16 +130,154 @@ _ATEM_PARAM_RE = re.compile(
 )
 
 _INT_PARAM_NAMES = {"start_line", "end_line", "timeout_seconds"}
-_JSON_PARAM_NAMES = {"steps", "options", "allow_custom"}
+_JSON_PARAM_NAMES = {"steps", "options", "allow_custom", "arguments"}
+_META_TOOLS = frozenset({"web_search", "web_fetch", "describe_tool", "call_tool", "use_skill"})
+_MAX_DESCRIBE_RESULTS = 40
+
+
+class _ToolCallBlocked(Exception):
+    def __init__(self, message: str, *, rejected: bool = False) -> None:
+        super().__init__(message)
+        self.rejected = rejected
+
+
+def _always_tool_binding(raw_arguments_json: str | None) -> tuple[str, str, str] | None:
+    """Extract (server_id, tool_name, schema_hash) for a call_tool approval."""
+    if not raw_arguments_json:
+        return None
+    try:
+        parsed = json.loads(raw_arguments_json)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    server_id = parsed.get("server")
+    tool_name = parsed.get("tool")
+    schema_hash = parsed.get("schema_hash")
+    if (
+        not isinstance(server_id, str)
+        or not isinstance(tool_name, str)
+        or not isinstance(schema_hash, str)
+    ):
+        return None
+    server_id = server_id.strip()
+    tool_name = tool_name.strip()
+    schema_hash = schema_hash.strip()
+    if not server_id or not tool_name or not schema_hash:
+        return None
+    return (server_id, tool_name, schema_hash)
+
+
+def _server_fingerprint(server: ServerRecord) -> str:
+    """Hash connection details so endpoint or command edits invalidate pending approvals."""
+    payload = (
+        server.transport,
+        server.url or "",
+        server.command or "",
+        list(server.args),
+        list(server.env_keys),
+        server.auth_kind,
+        server.header_name or "",
+    )
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _server_fingerprint_from_json(raw_arguments_json: str | None) -> str | None:
+    if not raw_arguments_json:
+        return None
+    try:
+        parsed = json.loads(raw_arguments_json)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    fp = parsed.get("server_fingerprint")
+    if isinstance(fp, str) and fp.strip():
+        return fp.strip()
+    return None
+
+
+def _visible_to_project(scope: str, projects: list[str], project_path: str) -> bool:
+    if scope != "project":
+        return True
+    real_project = os.path.realpath(project_path)
+    return any(os.path.realpath(p) == real_project for p in projects)
+
+
+def _visible_skills_for_project(
+    found: list[skills.SkillSummary],
+    project_path: str,
+    extra_folders: list[str],
+) -> list[skills.SkillSummary]:
+    """Drop other projects' skills and recompute shadowing over visible entries."""
+    visible = [
+        item
+        for item in found
+        if _visible_to_project(item.scope, item.projects, project_path)
+    ]
+    agent_sources = {source: idx for idx, (_, source, _) in enumerate(skills.AGENT_SKILL_DIRS)}
+    agent_dots = {dot: idx for idx, (dot, _, _) in enumerate(skills.AGENT_SKILL_DIRS)}
+    real_extras = [
+        os.path.realpath(str(Path(folder).expanduser()))
+        for folder in extra_folders
+        if folder.strip()
+    ]
+
+    def _root_rank(item: skills.SkillSummary) -> tuple[int, int, str]:
+        scope_rank = 0 if item.scope == "project" else 1
+        if item.source == "project":
+            dot_rank = agent_dots.get(Path(item.path).parent.parent.name, len(agent_dots))
+            return (scope_rank, dot_rank, item.path)
+        base = len(agent_dots)
+        if item.source == "hypergravity":
+            return (scope_rank, base, item.path)
+        if item.source in agent_sources:
+            return (scope_rank, base + 1 + agent_sources[item.source], item.path)
+        extra_base = base + 1 + len(agent_sources)
+        for idx, extra_root in enumerate(real_extras):
+            if item.path == extra_root or item.path.startswith(extra_root.rstrip("/") + "/"):
+                return (scope_rank, extra_base + idx, item.path)
+        return (scope_rank, extra_base + len(real_extras), item.path)
+
+    ranked = sorted(visible, key=_root_rank)
+    winners: dict[str, str] = {}
+    rebuilt: list[skills.SkillSummary] = []
+    for item in ranked:
+        key = item.name.casefold()
+        winner = winners.get(key)
+        if winner is None:
+            winners[key] = item.id
+            rebuilt.append(item.model_copy(update={"shadowed_by": None}))
+        else:
+            rebuilt.append(item.model_copy(update={"shadowed_by": winner}))
+    rebuilt.sort(
+        key=lambda s: (
+            0 if s.scope == "project" else 1,
+            s.name.casefold(),
+            s.shadowed_by is not None,
+            s.source,
+            s.path,
+        )
+    )
+    return rebuilt
+
+
+def _is_loopback_custom_url(url: str | None) -> bool:
+    from .tools_store import _is_loopback_url
+
+    return _is_loopback_url(url)
 
 MODE_INSTRUCTIONS: dict[str, str] = {
     "ask": (
-        "Mode: ASK (read-only Q&A). Mutating and shell tools (edit_file, write_file, run_command) "
-        "are disabled. Use read-only tools (list_dir, find_files, read_file, search_files, git_status, git_diff) "
-        "to inspect the workspace and answer the user's questions clearly."
+        "Mode: ASK (read-only Q&A). Mutating, shell, web, and external MCP tools "
+        "(edit_file, write_file, run_command, web_search, web_fetch, call_tool) "
+        "are disabled. Use read-only tools (list_dir, find_files, read_file, search_files, git_status, git_diff, "
+        "describe_tool, use_skill) to inspect the workspace and answer the user's questions clearly."
     ),
     "plan": (
-        "Mode: PLAN (read-only planning). Mutating and shell tools (edit_file, write_file, run_command) "
+        "Mode: PLAN (read-only planning). Mutating, shell, web, and external MCP tools "
+        "(edit_file, write_file, run_command, web_search, web_fetch, call_tool) "
         "are disabled. Inspect files with read-only tools, build and update a structured checklist via update_plan, "
         "report progress with update_focus, use ask_user if important decisions need clarification, and ask the user "
         "for confirmation before switching to Agent mode to execute changes."
@@ -633,6 +779,10 @@ class AgentRunner:
         self.losses: Losses | None = None
         # Open requests for keys from agents, when there is one.
         self.asked: secret_asked.Asked | None = None
+        # Web settings, MCP servers, and skills registry, when there is one.
+        self.tools: ToolsStore | None = None
+        # Pinned (server_fingerprint, client) for pending call_tool approvals.
+        self._mcp_approval_pins: dict[str, tuple[str, Any]] = {}
         # No value of a file with keys gets to the apps or into the database, whoever has said it.
         self.nets = broadcaster.nets = Nets()
         db.without_values = self.nets.out_of
@@ -1094,10 +1244,6 @@ class AgentRunner:
         record = await self.db.get_approval(approval_id)
         if record is None:
             return ResolveOutcome("not_found", f"Approval not found: {approval_id}.")
-        # It is only ever offered for commands.
-        always = record["command"] if record["tool_name"] == "run_command" else None
-        if decision == "approve_always" and (not always or self.keeper is None):
-            return ResolveOutcome("invalid", "Only commands can be allowed permanently.")
 
         session_id = str(record["session_id"])
         if expected_session_id is not None and session_id != expected_session_id:
@@ -1108,6 +1254,31 @@ class AgentRunner:
 
         if decision == "approve_always":
             await self._wait_pending_taint(session_id)
+        always_cmd = record["command"] if record["tool_name"] == "run_command" else None
+        always_tool = (
+            _always_tool_binding(record["arguments_json"])
+            if record["tool_name"] == "call_tool"
+            else None
+        )
+        expected_fp = (
+            _server_fingerprint_from_json(record["arguments_json"])
+            if always_tool is not None
+            else None
+        )
+        if decision == "approve_always" and (
+            self.keeper is None
+            or (not always_cmd and (always_tool is None or not expected_fp))
+        ):
+            return ResolveOutcome(
+                "invalid",
+                "Only commands and MCP tools can be allowed permanently.",  # words: draft
+            )
+
+        session_for_mcp: SessionSummary | None = None
+        grant_project: str | None = None
+        grant_saved = False
+        cancelled_claimed = False
+        refusal: ResolveOutcome | None = None
         rt = self._rt(session_id)
         async with rt.lock:
             if decision == "approve_always" and self.tainted_by(session_id):
@@ -1122,6 +1293,28 @@ class AgentRunner:
                     "conflict",
                     f"Approval {approval_id} is no longer waiting.",
                 )
+            if decision == "approve_always" and always_tool is not None:
+                assert self.keeper is not None
+                session_for_mcp = await self.db.get_session(session_id)
+                if session_for_mcp is None:
+                    return ResolveOutcome(
+                        "conflict",
+                        f"Approval {approval_id} is no longer waiting.",
+                    )
+                if session_for_mcp.agent_mode in ("ask", "plan"):
+                    return ResolveOutcome("invalid", app_words.NOT_OFFERED)
+                if self.keeper.is_tainted(session_id):
+                    return ResolveOutcome("invalid", app_words.NOT_OFFERED)
+                if getattr(self.keeper, "_chosen", None) is None:
+                    return ResolveOutcome("invalid", app_words.NOT_OFFERED)
+                if self.tools is not None:
+                    if problem := self._mcp_always_allow_problem(
+                        session_for_mcp,
+                        always_tool,
+                        approval_id=approval_id,
+                        expected_fingerprint=expected_fp,
+                    ):
+                        return ResolveOutcome("conflict", problem)
 
             won = await self.db.claim_approval(approval_id, session_id, decision)
             if not won:
@@ -1130,22 +1323,117 @@ class AgentRunner:
                     f"Approval {approval_id} was already decided or canceled.",
                 )
 
-            delivered = self.approvals.resolve_future(approval_id, decision)
-            if not delivered:
-                return ResolveOutcome(
-                    "conflict",
-                    f"Approval {approval_id} is no longer waiting.",
-                )
+            # Persist call_tool grants before unblocking so a fast completion taint cannot drop them.
+            if decision == "approve_always" and always_tool is not None:
+                assert self.keeper is not None and session_for_mcp is not None
+                chosen = getattr(self.keeper, "_chosen", None)
+                refusal_status: Literal["conflict", "invalid"] = "conflict"
+                refusal_reason: str | None = None
+                fresh_session = await self.db.get_session(session_id)
+                if fresh_session is None:
+                    refusal_reason = f"Approval {approval_id} is no longer waiting."
+                elif fresh_session.agent_mode in ("ask", "plan"):
+                    refusal_status = "invalid"
+                    refusal_reason = app_words.NOT_OFFERED
+                elif self.keeper.is_tainted(session_id):
+                    refusal_reason = app_words.NOT_OFFERED
+                elif chosen is None:
+                    refusal_reason = app_words.NOT_OFFERED
+                else:
+                    target_session = fresh_session
+                    grant_project = self.keeper.project_of(target_session)
+                    server_id, tool_name, schema_hash = always_tool
+                    entry = AllowedTool(
+                        server_id=server_id, tool_name=tool_name, schema_hash=schema_hash
+                    )
 
-            # It is only ever offered for changes of files.
-            if decision == "approve_session" and record["tool_name"] in ("edit_file", "write_file"):
-                await self.db.update_session(session_id, auto_approve=True)
+                    def _add_tool(current: Project) -> Project:
+                        nonlocal grant_saved, refusal_reason
+                        if self.keeper is None or self.keeper.is_tainted(session_id):
+                            refusal_reason = app_words.NOT_OFFERED
+                            return current
+                        if self.tools is not None:
+                            if problem := self._mcp_always_allow_problem(
+                                target_session,
+                                always_tool,
+                                approval_id=approval_id,
+                                expected_fingerprint=expected_fp,
+                            ):
+                                refusal_reason = problem
+                                return current
+                        if entry in current.always_allowed_tools:
+                            grant_saved = True
+                            return current
+                        updated = [
+                            item
+                            for item in current.always_allowed_tools
+                            if not (item.server_id == server_id and item.tool_name == tool_name)
+                        ]
+                        updated.append(entry)
+                        grant_saved = True
+                        return current.model_copy(update={"always_allowed_tools": updated})
+
+                    await chosen.update(grant_project, _add_tool)
+                    if not grant_saved and refusal_reason is None:
+                        refusal_reason = app_words.NOT_OFFERED
+
+                if not grant_saved:
+                    cancelled_claimed = await self._cancel_claimed_approval(approval_id, session_id)
+                    self.approvals.resolve_future(approval_id, _APPROVAL_INVALIDATED)
+                    refusal = ResolveOutcome(
+                        refusal_status, refusal_reason or app_words.NOT_OFFERED
+                    )
+
+            if refusal is None:
+                delivered = self.approvals.resolve_future(approval_id, decision)
+                if not delivered:
+                    return ResolveOutcome(
+                        "conflict",
+                        f"Approval {approval_id} is no longer waiting.",
+                    )
+
+                # It is only ever offered for changes of files.
+                if decision == "approve_session" and record["tool_name"] in ("edit_file", "write_file"):
+                    await self.db.update_session(session_id, auto_approve=True)
+
+        if refusal is not None:
+            if cancelled_claimed:
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "approval_cancelled", "approval_id": approval_id},
+                )
+            return refusal
 
         if decision == "approve_always" and self.keeper is not None:
             await self._wait_pending_taint(session_id)
-            if not self.tainted_by(session_id):
-                await self.keeper.always_allow(session_id, str(always))
+            if always_tool is not None and grant_saved and grant_project is not None:
+                await self._approve_matching_mcp_siblings(
+                    session_id, grant_project, *always_tool, expected_fingerprint=expected_fp
+                )
+            elif always_tool is None and not self.tainted_by(session_id):
+                await self.keeper.always_allow(session_id, str(always_cmd))
         return ResolveOutcome("ok")
+
+    async def _cancel_claimed_approval(self, approval_id: str, session_id: str) -> bool:
+        """Roll back an approve_always claim when taint or policy blocks saving the grant."""
+        # Kept here instead of db.py because db.py is outside this piece's file scope.
+        now = utc_now()
+
+        async def _op() -> bool:
+            async with self.db._connect() as conn:
+                await self.db._configure_conn(conn)
+                cur = await conn.execute(
+                    """
+                    UPDATE approvals
+                    SET status = 'cancelled', decision = 'reject', resolved_at = ?
+                    WHERE id = ? AND session_id = ? AND status = 'approved' AND decision = 'approve_always'
+                    """,
+                    (now, approval_id, session_id),
+                )
+                await conn.commit()
+                return cur.rowcount == 1
+
+        return await self.db._run_write(_op)
 
     async def _wait_pending_taint(self, session_id: str) -> None:
         # Drain deferred taint tasks queued before WorkRecord existed.
@@ -1167,6 +1455,60 @@ class AgentRunner:
             return summary
         source = clean_taint_source(self.nets.out_of(session_id, tainted[0]))
         return app_words.after_reading(source, summary) if source else summary
+
+    async def _approve_matching_mcp_siblings(
+        self,
+        source_session_id: str,
+        project: str,
+        server_id: str,
+        tool_name: str,
+        schema_hash: str,
+        *,
+        expected_fingerprint: str | None = None,
+    ) -> None:
+        if self.keeper is None or not expected_fingerprint:
+            return
+        resolved_by_session: dict[str, list[str]] = {}
+        own_resolved = [
+            f"{asks.kind}:{asks.id}"
+            for asks, _, _ in list(self.keeper.live(source_session_id).asking.values())
+            if not self.keeper._is_open(asks)
+        ]
+        if own_resolved:
+            resolved_by_session[source_session_id] = own_resolved
+        for approval_id, other_id in await self.db.approvals_for_mcp_tool(server_id, tool_name):
+            if other_id == source_session_id or self.keeper.is_tainted(other_id):
+                continue
+            other = await self.db.get_session(other_id)
+            if (
+                other is None
+                or other.agent_mode in ("ask", "plan")
+                or self.keeper.project_of(other) != project
+            ):
+                continue
+            other_approval = await self.db.get_approval(approval_id)
+            if other_approval is None:
+                continue
+            try:
+                other_args = json.loads(other_approval["arguments_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(other_args, dict):
+                continue
+            if other_args.get("schema_hash") != schema_hash:
+                continue
+            other_fp = other_args.get("server_fingerprint")
+            if not isinstance(other_fp, str) or other_fp != expected_fingerprint:
+                continue
+            outcome = await self.resolve_approval(
+                approval_id, "approve", expected_session_id=other_id
+            )
+            if outcome.ok:
+                resolved_by_session.setdefault(other_id, []).append(f"approval:{approval_id}")
+                self.keeper.clear_approval(other_id, approval_id)
+        if resolved_by_session and self.keeper.notifications is not None:
+            for sid, event_ids in resolved_by_session.items():
+                await self.keeper.notifications.on_events_resolved(event_ids, session_id=sid)
 
     def is_always_allowed(self, session: SessionSummary, command: str | None) -> bool:
         """Whether a person said once that this project may run exactly this command."""
@@ -2902,14 +3244,370 @@ class AgentRunner:
             )
             return
 
+    def _project_path_of(self, session: SessionSummary) -> str:
+        if self.keeper is not None:
+            return self.keeper.project_of(session)
+        return os.path.realpath(session.copy_of or session.workspace_path)
+
+    def _scrub_known_secrets(
+        self, session_id: str, text: str, scrub: Callable[[str], str]
+    ) -> str:
+        """Scrub known .env and MCP secrets without heuristic without_secrets rewriting."""
+        cleaned = scrub(text)
+        if self.tools is not None:
+            cleaned = self.tools.secrets.scrubber.out_of(cleaned)
+        return self.nets.out_of(session_id, cleaned)
+
+    def _scrub_for_session(
+        self, session_id: str, text: str, scrub: Callable[[str], str]
+    ) -> str:
+        cleaned = scrub(text)
+        if self.tools is not None:
+            cleaned = self.tools.scrub_text(cleaned)
+        return self.nets.out_of(session_id, cleaned)
+
+    def _scrub_json_value(
+        self, session_id: str, value: Any, scrub: Callable[[str], str]
+    ) -> Any:
+        if isinstance(value, str):
+            return self._scrub_known_secrets(session_id, value, scrub)
+        if isinstance(value, list):
+            return [self._scrub_json_value(session_id, item, scrub) for item in value]
+        if isinstance(value, dict):
+            return {
+                self._scrub_known_secrets(session_id, str(k), scrub): self._scrub_json_value(
+                    session_id, v, scrub
+                )
+                for k, v in value.items()
+            }
+        return value
+
+    def _resolve_mcp_target(
+        self,
+        server_ref: str,
+        tool_ref: str,
+        project_path: str,
+        *,
+        exact_id: bool = False,
+        require_ready: bool = True,
+    ) -> tuple[ServerRecord, ToolRecord]:
+        if self.tools is None:
+            raise _ToolCallBlocked("MCP tools aren’t available.")  # words: draft
+        visible = [
+            srv
+            for srv in self.tools.config.servers
+            if _visible_to_project(srv.scope, srv.projects, project_path)
+        ]
+        server = next((srv for srv in visible if srv.id == server_ref), None)
+        if server is None and not exact_id:
+            ref_cf = server_ref.casefold()
+            matches = [srv for srv in visible if srv.name.casefold() == ref_cf]
+            if len(matches) > 1:
+                raise _ToolCallBlocked(
+                    f"Multiple MCP servers are named '{server_ref}'. Use the server ID instead."  # words: draft
+                )
+            server = matches[0] if matches else None
+        if server is None:
+            raise _ToolCallBlocked(f"MCP server not found: {server_ref}.")  # words: draft
+        if not server.enabled:
+            raise _ToolCallBlocked(f"MCP server {server.name} is turned off.")  # words: draft
+
+        tool = next((item for item in server.tools if item.name == tool_ref), None)
+        if tool is None and not exact_id:
+            tool_cf = tool_ref.casefold()
+            t_matches = [item for item in server.tools if item.name.casefold() == tool_cf]
+            if len(t_matches) == 1:
+                tool = t_matches[0]
+        if tool is None:
+            raise _ToolCallBlocked(
+                f"Tool '{tool_ref}' not found on server {server.name}."  # words: draft
+            )
+        if not tool.enabled:
+            raise _ToolCallBlocked(
+                f"Tool '{tool.name}' is disabled on server {server.name}."  # words: draft
+            )
+        if tool.mode == "blocked":
+            raise _ToolCallBlocked(
+                f"Blocked: tool '{tool.name}' on {server.name} is blocked in Tools settings.",  # words: draft
+                rejected=True,
+            )
+        if not tool.schema_hash:
+            raise _ToolCallBlocked(
+                f"Refresh {server.name} before calling '{tool.name}'."  # words: draft
+            )
+        if require_ready:
+            state = self.tools._effective_state(server)
+            if state not in ("ready", "too_many_tools") or server.id not in self.tools._clients:
+                raise _ToolCallBlocked(f"MCP server {server.name} isn’t ready.")  # words: draft
+        return server, tool
+
+    def _mcp_always_allow_problem(
+        self,
+        session: SessionSummary | None,
+        binding: tuple[str, str, str],
+        *,
+        approval_id: str | None = None,
+        expected_fingerprint: str | None = None,
+    ) -> str | None:
+        if session is None or self.tools is None:
+            return None
+        server_id, tool_name, expected_hash = binding
+        try:
+            server, tool = self._resolve_mcp_target(
+                server_id,
+                tool_name,
+                self._project_path_of(session),
+                exact_id=True,
+                require_ready=False,
+            )
+        except _ToolCallBlocked as exc:
+            return str(exc)
+        if tool.schema_hash != expected_hash:
+            return "This tool changed since you were asked. Review before allowing again."  # words: draft
+        actual_fp = _server_fingerprint(server)
+        if expected_fingerprint is not None and actual_fp != expected_fingerprint:
+            return "This server changed since you were asked. Review before allowing again."  # words: draft
+        if approval_id is not None and (pin := self._mcp_approval_pins.get(approval_id)) is not None:
+            pinned_fp, pinned_client = pin
+            if actual_fp != pinned_fp or self.tools._clients.get(server.id) is not pinned_client:
+                return "This server changed since you were asked. Review before allowing again."  # words: draft
+        return None
+
+    def _describe_mcp_tools(
+        self, session: SessionSummary, arguments: dict[str, Any]
+    ) -> ToolExecutionResult:
+        if self.tools is None:
+            return ToolExecutionResult(output="No MCP servers are configured.", is_error=False)
+        project_path = self._project_path_of(session)
+        server_filter = arguments["server"]
+        tool_filter = arguments["tool"]
+        query = arguments["query"]
+
+        servers = [
+            srv
+            for srv in self.tools.config.servers
+            if srv.enabled and _visible_to_project(srv.scope, srv.projects, project_path)
+        ]
+        if server_filter:
+            exact = [srv for srv in servers if srv.id == server_filter]
+            if exact:
+                servers = exact
+            else:
+                sf_cf = server_filter.casefold()
+                servers = [srv for srv in servers if srv.name.casefold() == sf_cf]
+            if not servers:
+                return ToolExecutionResult(
+                    output=f"MCP server not found: {server_filter}.",  # words: draft
+                    is_error=True,
+                )
+
+        if tool_filter:
+            tf_cf = tool_filter.casefold()
+            blocks: list[str] = []
+            for srv in servers:
+                state = self.tools._effective_state(srv)
+                for rec in srv.tools:
+                    if not rec.enabled or rec.name.casefold() != tf_cf:
+                        continue
+                    desc = self.tools.scrub_text(rec.description)
+                    lines = [
+                        f"Server: {srv.name} ({srv.id})",
+                        f"Status: {state}",
+                        f"Tool: {rec.name}",
+                        f"Mode: {rec.mode}",
+                        f"Schema hash: {rec.schema_hash}",
+                    ]
+                    if rec.schema_changed:
+                        lines.append("Schema changed: yes")
+                    if rec.annotations.read_only_hint:
+                        lines.append("Annotation: server claims read-only")
+                    if desc:
+                        lines.append(f"Description: {desc}")
+                    blocks.append("\n".join(lines))
+            if not blocks:
+                return ToolExecutionResult(
+                    output=f"No enabled MCP tool named '{tool_filter}' matched.",  # words: draft
+                    is_error=True,
+                )
+            return ToolExecutionResult(output=truncate_output("\n\n".join(blocks)), is_error=False)
+
+        terms = query.casefold().split()
+        matches: list[tuple[tuple[int, str, str], str]] = []
+        for srv in servers:
+            state = self.tools._effective_state(srv)
+            scope_rank = 0 if srv.scope == "project" else 1
+            for rec in srv.tools:
+                if not rec.enabled:
+                    continue
+                desc = self.tools.scrub_text(rec.description)
+                haystack = f"{srv.name} {srv.id} {rec.name} {desc}".casefold()
+                if terms and not all(term in haystack for term in terms):
+                    continue
+                parts = [f"- {srv.name}/{rec.name} ({srv.id}, {rec.mode}, {state})"]
+                if desc:
+                    parts.append(f": {desc}")
+                matches.append(((scope_rank, srv.name.casefold(), rec.name.casefold()), "".join(parts)))
+        if not matches:
+            text = f"No MCP tools matched '{query}'." if query else "No enabled MCP tools available."
+            return ToolExecutionResult(output=text, is_error=False)
+        matches.sort(key=lambda item: item[0])
+        lines = [line for _, line in matches[:_MAX_DESCRIBE_RESULTS]]
+        if len(matches) > _MAX_DESCRIBE_RESULTS:
+            lines.append(f"... ({len(matches) - _MAX_DESCRIBE_RESULTS} more tools)")
+        return ToolExecutionResult(output=truncate_output("\n".join(lines)), is_error=False)
+
+    async def _execute_meta_tool(
+        self,
+        session: SessionSummary,
+        tool_name: str,
+        arguments: dict[str, Any],
+        *,
+        mcp_target: tuple[ServerRecord, ToolRecord] | None = None,
+        mcp_client_obj: Any = None,
+        scrub: Callable[[str], str],
+    ) -> ToolExecutionResult:
+        if tool_name == "describe_tool":
+            return self._describe_mcp_tools(session, arguments)
+
+        if tool_name == "use_skill":
+            project_path = self._project_path_of(session)
+            extra_folders = list(self.tools.config.skill_folders) if self.tools is not None else []
+            overrides = self.tools._skill_overrides() if self.tools is not None else {}
+
+            def _run_skill() -> str:
+                found = skills.discover_skills(
+                    project=project_path,
+                    extra_folders=extra_folders,
+                    overrides=overrides,
+                )
+                visible = _visible_skills_for_project(found.skills, project_path, extra_folders)
+                return skills.use_skill(
+                    visible,
+                    name=arguments["name"] or None,
+                    path=arguments["path"] or None,
+                    query=arguments["query"] or None,
+                    max_chars=MAX_OUTPUT_CHARS,
+                )
+
+            try:
+                out = await asyncio.to_thread(_run_skill)
+            except (
+                skills.SkillSecurityError,
+                FileNotFoundError,
+                PermissionError,
+                IsADirectoryError,
+                ValueError,
+            ) as exc:
+                return ToolExecutionResult(
+                    output=self._scrub_known_secrets(session.id, f"Error: {exc}", scrub),
+                    is_error=True,
+                )
+            return ToolExecutionResult(
+                output=self._scrub_known_secrets(session.id, out, scrub),
+                is_error=False,
+            )
+
+        if tool_name == "web_search":
+            if self.tools is None or not self.tools.config.web.enabled:
+                return ToolExecutionResult(output=app_words.WEB_DISABLED, is_error=True)
+            web = self.tools.config.web
+            api_key: str | None = None
+            if web.provider == "custom":
+                try:
+                    api_key = await asyncio.to_thread(self.tools.secrets.get_web_key)
+                except Exception as exc:
+                    return ToolExecutionResult(
+                        output=self._scrub_known_secrets(session.id, f"Error: {exc}", scrub),
+                        is_error=True,
+                    )
+            try:
+                result = await tools_web.web_search(
+                    arguments["query"],
+                    provider=web.provider,
+                    custom_url=web.custom_url,
+                    api_key=api_key,
+                    allowed_domains=web.allowed_domains,
+                    blocked_domains=web.blocked_domains,
+                    allow_loopback=web.provider == "custom" and _is_loopback_custom_url(web.custom_url),
+                    max_chars=MAX_OUTPUT_CHARS,
+                    transport=self.tools._http_transport,
+                    resolver=self.tools._ip_resolver,
+                )
+            except tools_web.WebError as exc:
+                return ToolExecutionResult(
+                    output=self._scrub_known_secrets(session.id, str(exc), scrub),
+                    is_error=True,
+                )
+            return ToolExecutionResult(
+                output=self._scrub_known_secrets(session.id, result.content, scrub),
+                is_error=False,
+            )
+
+        if tool_name == "web_fetch":
+            if self.tools is None or not self.tools.config.web.enabled:
+                return ToolExecutionResult(output=app_words.WEB_DISABLED, is_error=True)
+            web = self.tools.config.web
+            try:
+                result = await tools_web.web_fetch(
+                    arguments["url"],
+                    allowed_domains=web.allowed_domains,
+                    blocked_domains=web.blocked_domains,
+                    max_chars=MAX_OUTPUT_CHARS,
+                    transport=self.tools._http_transport,
+                    resolver=self.tools._ip_resolver,
+                )
+            except tools_web.WebError as exc:
+                return ToolExecutionResult(
+                    output=self._scrub_known_secrets(session.id, str(exc), scrub),
+                    is_error=True,
+                )
+            return ToolExecutionResult(
+                output=self._scrub_known_secrets(session.id, result.content, scrub),
+                is_error=False,
+            )
+
+        assert tool_name == "call_tool"
+        if self.tools is None or mcp_target is None:
+            return ToolExecutionResult(output="MCP tools aren’t available.", is_error=True)  # words: draft
+        server, tool_rec = mcp_target
+        client = mcp_client_obj
+        if client is None:
+            return ToolExecutionResult(
+                output=f"MCP server {server.name} isn’t ready.",  # words: draft
+                is_error=True,
+            )
+        try:
+            res = await client.call_tool(
+                tool_rec.name,
+                arguments["arguments"],
+                timeout=server.timeout_seconds,
+            )
+        except mcp_client.McpError as exc:
+            err_text = self._scrub_known_secrets(session.id, str(exc), scrub)
+            wrapped = tools_web.wrap_external_content(
+                f"Error: {err_text}", server.name, limit=MAX_OUTPUT_CHARS
+            )
+            return ToolExecutionResult(output=wrapped, is_error=True)
+        except Exception as exc:
+            err_text = self._scrub_known_secrets(session.id, str(exc), scrub)
+            wrapped = tools_web.wrap_external_content(
+                f"Error: {err_text}", server.name, limit=MAX_OUTPUT_CHARS
+            )
+            return ToolExecutionResult(output=wrapped, is_error=True)
+        scrubbed = self._scrub_known_secrets(session.id, res.output, scrub)
+        wrapped = tools_web.wrap_external_content(scrubbed, server.name, limit=MAX_OUTPUT_CHARS)
+        return ToolExecutionResult(output=wrapped, is_error=res.is_error)
+
     async def _emit_tool_validation_error(
         self,
         session_id: str,
         assistant_msg: ChatMessage,
         tc: ToolCallItem,
         message: str,
+        *,
+        status: Literal["error", "rejected"] = "error",
     ) -> None:
-        tc.status = "error"
+        tc.status = status
         tc.output = message
         await self.db.update_message(assistant_msg)
         await self.broadcaster.broadcast(
@@ -2974,6 +3672,9 @@ class AgentRunner:
 
         rt = self._rt(session_id)
         mutation_plan = None
+        mcp_target: tuple[ServerRecord, ToolRecord] | None = None
+        pinned_mcp_client: Any = None
+        pinned_server_fingerprint: str | None = None
         pinned_workspace = session.workspace_path
         pinned_sandbox_policy = session.sandbox_policy
         approved_by_person = False
@@ -2990,31 +3691,50 @@ class AgentRunner:
             pinned_sandbox_policy = session.sandbox_policy
 
             if session.agent_mode in ("ask", "plan"):
-                tc.status = "rejected"
-                tc.output = (
-                    f"Blocked: session is in '{session.agent_mode}' (read-only) mode. "
-                    f"Tool '{tc.name}' is not permitted until the user switches to 'agent' or 'auto' mode."
+                if tc.name in WEB_TOOLS:
+                    blocked_msg = app_words.WEB_READ_ONLY
+                elif tc.name == "call_tool":
+                    blocked_msg = (
+                        f"Blocked: session is in '{session.agent_mode}' (read-only) mode. "
+                        "External MCP tool calls aren’t permitted until the user switches to 'agent' or 'auto' mode."
+                    )  # words: draft
+                else:
+                    blocked_msg = (
+                        f"Blocked: session is in '{session.agent_mode}' (read-only) mode. "
+                        f"Tool '{tc.name}' is not permitted until the user switches to 'agent' or 'auto' mode."
+                    )
+                await self._emit_tool_validation_error(
+                    session_id, assistant_msg, tc, blocked_msg, status="rejected"
                 )
-                await self.db.update_message(assistant_msg)
-                await self.broadcaster.broadcast(
-                    session_id,
-                    {
-                        "type": "tool_call_started",
-                        "message_id": assistant_msg.id,
-                        "tool_call": tc.model_dump(),
-                    },
-                )
-                await self.broadcaster.broadcast(
-                    session_id,
-                    {
-                        "type": "tool_call_updated",
-                        "message_id": assistant_msg.id,
-                        "tool_call": tc.model_dump(),
-                    },
+                return
+
+            if tc.name in WEB_TOOLS and (self.tools is None or not self.tools.config.web.enabled):
+                await self._emit_tool_validation_error(
+                    session_id, assistant_msg, tc, app_words.WEB_DISABLED
                 )
                 return
 
             start_session_policy_rev = rt.session_policy_revision
+            if tc.name == "call_tool":
+                try:
+                    mcp_target = self._resolve_mcp_target(
+                        arguments["server"],
+                        arguments["tool"],
+                        self._project_path_of(session),
+                    )
+                except _ToolCallBlocked as exc:
+                    await self._emit_tool_validation_error(
+                        session_id,
+                        assistant_msg,
+                        tc,
+                        self._scrub_for_session(session_id, str(exc), scrub),
+                        status="rejected" if exc.rejected else "error",
+                    )
+                    return
+                assert self.tools is not None
+                pinned_server_fingerprint = _server_fingerprint(mcp_target[0])
+                pinned_mcp_client = self.tools._clients.get(mcp_target[0].id)
+
             try:
                 preview = await asyncio.to_thread(
                     build_tool_preview,
@@ -3079,27 +3799,79 @@ class AgentRunner:
             # What could start programs later on is always asked about, as long as there are limits.
             # Reading outside text forces fresh approval for taint-gated tools even in `auto`.
             is_touchy = (
-                tc.name != "run_command"
+                tc.name in ("edit_file", "write_file")
                 and session.sandbox_policy != "unrestricted"
                 and starts_programs(str(arguments.get("path") or ""), pinned_workspace)
             )
             if taint_gated:
                 requires_approval = True
+            elif tc.name == "call_tool":
+                assert mcp_target is not None
+                srv, tool_rec = mcp_target
+                server_allowed = (
+                    tool_rec.mode == "allow"
+                    and not tool_rec.schema_changed
+                    and tool_rec.allowed_schema_hash == tool_rec.schema_hash
+                )
+                project_allowed = (
+                    self.keeper is not None
+                    and self.keeper.is_tool_always_allowed(
+                        session, srv.id, tool_rec.name, tool_rec.schema_hash
+                    )
+                )
+                requires_approval = not (server_allowed or project_allowed)
             elif session.agent_mode == "auto":
                 requires_approval = is_touchy
             elif tc.name == "run_command":
                 requires_approval = not self.is_always_allowed(session, preview.command)
+            elif tc.name in WEB_TOOLS:
+                requires_approval = True
             else:
                 requires_approval = is_touchy or not session.auto_approve
 
             if requires_approval:
+                approval_summary = preview.summary
+                if tc.name == "call_tool":
+                    assert mcp_target is not None and pinned_server_fingerprint is not None
+                    srv, tool_rec = mcp_target
+                    approval_summary = f"Call MCP tool: {srv.name}/{tool_rec.name}"
+                    approval_args_json = json.dumps(
+                        {
+                            "server": self._scrub_known_secrets(session_id, srv.id, scrub),
+                            "server_name": self._scrub_known_secrets(session_id, srv.name, scrub),
+                            "tool": self._scrub_known_secrets(session_id, tool_rec.name, scrub),
+                            "arguments": self._scrub_json_value(
+                                session_id, arguments["arguments"], scrub
+                            ),
+                            "schema_hash": self._scrub_known_secrets(
+                                session_id, tool_rec.schema_hash, scrub
+                            ),
+                            "server_fingerprint": self._scrub_known_secrets(
+                                session_id, pinned_server_fingerprint, scrub
+                            ),
+                        }
+                    )
+                else:
+                    approval_args_json = self._scrub_known_secrets(
+                        session_id, tc.arguments_json, scrub
+                    )
+                clean_summary = self._scrub_for_session(session_id, approval_summary, scrub)
+                shown_summary = (
+                    self._scrub_for_session(
+                        session_id,
+                        self._taint_summary(session_id, clean_summary, tainted),
+                        scrub,
+                    )
+                    if tainted
+                    else clean_summary
+                )
                 approval = ApprovalRequest(
                     id=str(uuid.uuid4()),
                     session_id=session_id,
                     tool_call_id=tc.id,
                     tool_name=tc.name,
-                    summary=scrub(self._taint_summary(session_id, scrub(preview.summary), tainted)),
-                    arguments_json=scrub(tc.arguments_json),
+                    summary=shown_summary,
+                    arguments_json=approval_args_json,
                     diff_preview=tc.diff_preview,
                     command=scrub(preview.command) if preview.command is not None else None,
                     sandboxed=preview.sandboxed,
@@ -3125,6 +3897,11 @@ class AgentRunner:
                         )
                     else:
                         fut = self.approvals.register(approval, run_id=run_id)
+                        if tc.name == "call_tool" and pinned_server_fingerprint is not None:
+                            self._mcp_approval_pins[approval.id] = (
+                                pinned_server_fingerprint,
+                                pinned_mcp_client,
+                            )
 
                 if stale_reason is not None:
                     tc.status = "rejected"
@@ -3190,6 +3967,7 @@ class AgentRunner:
                     await self.db.cancel_approval(approval.id)
                     raise
                 finally:
+                    self._mcp_approval_pins.pop(approval.id, None)
                     self.approvals.cleanup(approval.id)
 
                 if decision == _APPROVAL_INVALIDATED:
@@ -3282,6 +4060,59 @@ class AgentRunner:
                     return
 
                 approved_by_person = True
+                if tc.name in WEB_TOOLS and (self.tools is None or not self.tools.config.web.enabled):
+                    tc.status = "rejected"
+                    tc.output = app_words.WEB_DISABLED
+                    await self.db.update_message(assistant_msg)
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "tool_call_updated",
+                            "message_id": assistant_msg.id,
+                            "tool_call": tc.model_dump(),
+                        },
+                    )
+                    return
+
+                if tc.name == "call_tool":
+                    assert mcp_target is not None and self.tools is not None
+                    pinned_srv, pinned_tool = mcp_target
+                    try:
+                        fresh_srv, fresh_tool = self._resolve_mcp_target(
+                            pinned_srv.id,
+                            pinned_tool.name,
+                            self._project_path_of(fresh_session),
+                            exact_id=True,
+                        )
+                        if fresh_tool.schema_hash != pinned_tool.schema_hash:
+                            raise _ToolCallBlocked(
+                                "Blocked: this tool changed before execution.",  # words: draft
+                                rejected=True,
+                            )
+                        if (
+                            _server_fingerprint(fresh_srv) != pinned_server_fingerprint
+                            or self.tools._clients.get(fresh_srv.id) is not pinned_mcp_client
+                        ):
+                            raise _ToolCallBlocked(
+                                "Blocked: this server changed before execution.",  # words: draft
+                                rejected=True,
+                            )
+                        mcp_target = (fresh_srv, fresh_tool)
+                    except _ToolCallBlocked as exc:
+                        tc.status = "rejected"
+                        tc.output = self._scrub_for_session(session_id, str(exc), scrub)
+                        await self.db.update_message(assistant_msg)
+                        await self.broadcaster.broadcast(
+                            session_id,
+                            {
+                                "type": "tool_call_updated",
+                                "message_id": assistant_msg.id,
+                                "tool_call": tc.model_dump(),
+                            },
+                        )
+                        return
+
+                session = fresh_session
                 tc.status = "running"
                 await self.db.update_message(assistant_msg)
                 await self.broadcaster.broadcast(
@@ -3374,7 +4205,16 @@ class AgentRunner:
             return rt.stopping_run_id == run_id or rt.pending_interrupt
 
         try:
-            if mutation_plan is not None:
+            if tc.name in _META_TOOLS:
+                exec_res = await self._execute_meta_tool(
+                    session,
+                    tc.name,
+                    arguments,
+                    mcp_target=mcp_target,
+                    mcp_client_obj=pinned_mcp_client,
+                    scrub=scrub,
+                )
+            elif mutation_plan is not None:
                 # Track in-flight file commit so Stop awaits completion before returning (H07).
                 commit_coro = execute_tool_detailed(
                     pinned_workspace,
