@@ -135,7 +135,20 @@ struct ProjectView: View {
                     onRetry: {
                         Task { await work.load() }
                     }
-                )
+                ) {
+                    ProjectMergeView(
+                        path: path, client: app.client, projectPicture: work.picture,
+                        isQuiet: notice != nil || work.isMerging || work.mainButton(sessions: app.sessions) != nil,
+                        isReadOnly: notice != nil, isLooking: work.picture?.isLooking == true,
+                        onOpenSession: { id in
+                            window.show(id)
+                            if window.sessionID == id { window.openRequestTab() }
+                        },
+                        onRemoveCopy: { id in Task { await work.removeCopy(sessionID: id) } },
+                        onOpenURL: { Outside.open($0) }
+                    )
+                    .id(app.connectionGeneration)
+                }
                 .id(ObjectIdentifier(work))
                 // Disable mutating actions and mute the page's filled button while NoticeView is active.
                 .disabled(notice != nil)

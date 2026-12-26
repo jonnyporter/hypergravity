@@ -603,7 +603,7 @@ struct ProjectMergeView: View {
     var onOpenURL: ((URL) -> Void)? = nil
 
     @StateObject private var model: ProjectMergeModel
-    @State private var confirmingBatch: [MergeQueue.Eligible]?
+    @State private var confirmingBatch: (sessions: [MergeQueue.Eligible], target: String)?
     @State private var autoResolveDraft = true
     @State private var showsPublishSheet = false
     @State private var lastSearchedQuery = ""
@@ -632,9 +632,7 @@ struct ProjectMergeView: View {
         let cancelItem: ProjectMergeModel.CancelItemCall?
         if let apiClient = client {
             cancelItem = { @Sendable sessionID in
-                let endpoint = "/api/sessions/\(try ProjectPath.segment(sessionID))/land"
-                let answer: WorkAnswer = try await apiClient.send(method: "DELETE", path: endpoint, timeout: 30)
-                return answer.work
+                try await apiClient.cancelProjectLanding(sessionID: sessionID)
             }
         } else {
             cancelItem = nil
@@ -666,9 +664,16 @@ struct ProjectMergeView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: path) {
+        .task(id: effectiveReadOnly) {
+            guard !effectiveReadOnly else { return }
             model.syncLostLines(from: projectPicture?.pieces ?? [])
             await model.load()
+        }
+        .task(id: !effectiveReadOnly && !model.queueItems.isEmpty) {
+            while !effectiveReadOnly && !model.queueItems.isEmpty && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                await model.refreshSnapshot()
+            }
         }
         .onChange(of: projectPicture?.pieces ?? [], initial: true) { _, pieces in
             model.syncLostLines(from: pieces)
@@ -679,14 +684,15 @@ struct ProjectMergeView: View {
         )) {
             if let batch = confirmingBatch {
                 MergeAllConfirmSheet(
-                    sessions: batch,
-                    branch: branch,
+                    sessions: batch.sessions,
+                    branch: batch.target,
                     autoResolve: $autoResolveDraft,
                     isSubmitting: model.isSubmittingMerge,
                     problem: model.problem
                 ) {
                     Task {
-                        let outcome = await model.startMergeAll(target: branch, sessions: batch, autoResolve: autoResolveDraft)
+                        guard !effectiveReadOnly else { return }
+                        let outcome = await model.startMergeAll(target: batch.target, sessions: batch.sessions, autoResolve: autoResolveDraft)
                         if outcome == .started || outcome == .refused {
                             confirmingBatch = nil
                         }
@@ -782,7 +788,7 @@ struct ProjectMergeView: View {
                 Button(title) {
                     model.problem = nil
                     autoResolveDraft = queue.autoResolve
-                    confirmingBatch = queue.eligible
+                    confirmingBatch = (queue.eligible, branch)
                 }
                 .buttonStyle(.macPill(isFilled: !isQuiet))
                 .disabled(effectiveReadOnly || isLooking || model.isSubmittingMerge)
@@ -1142,12 +1148,12 @@ struct ProjectMergeView: View {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
                     MacRowText(title: "#\(issue.number) \(issue.title)", note: labelText.isEmpty ? nil : labelText)
-                    startButton
+                    if onStartIssue != nil { startButton }
                 }
             } else {
                 HStack(alignment: .center, spacing: 12) {
                     MacRowText(title: "#\(issue.number) \(issue.title)", note: labelText.isEmpty ? nil : labelText)
-                    startButton
+                    if onStartIssue != nil { startButton }
                 }
             }
         }
@@ -1298,7 +1304,7 @@ struct ProjectMergeView: View {
                 return
             }
             if let summary = response.session {
-                app.cacheSession(summary)
+                app.openedRequest(summary)
             }
             app.refresh()
             // Wait until the confirmed session list contains sessionID so an in-flight poll

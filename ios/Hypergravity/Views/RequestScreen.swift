@@ -629,7 +629,7 @@ struct ProjectIssuesSection: View {
     @ObservedObject var model: ProjectMergeModel
     let isConnected: Bool
     /// Creates a draft session linked to the issue without sending any prompt automatically.
-    let onStartIssue: (ProjectIssue) -> Void
+    var onStartIssue: ((ProjectIssue) -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -704,7 +704,7 @@ struct ProjectIssuesSection: View {
     private func issueRow(_ issue: ProjectIssue, hasRule: Bool) -> some View {
         let labelText = issue.labels.isEmpty ? nil : issue.labels.joined(separator: ", ")
         let noteParts = [labelText, issue.bodyExcerpt.isEmpty ? nil : issue.bodyExcerpt].compactMap { $0 }
-        let startButton = Button(Copy.Issues.startSession) { onStartIssue(issue) }
+        let startButton = Button(Copy.Issues.startSession) { onStartIssue?(issue) }
             .plainButton(HG.accentText, isStrong: true)
             .disabled(!isConnected)
             .fixedSize()
@@ -713,12 +713,12 @@ struct ProjectIssuesSection: View {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 0) {
                     WorkLine(title: "#\(issue.number) \(issue.title)", note: noteParts.isEmpty ? nil : noteParts.joined(separator: ", "), hasRule: false)
-                    startButton
+                    if onStartIssue != nil { startButton }
                 }
             } else {
                 HStack(alignment: .center, spacing: 12) {
                     WorkLine(title: "#\(issue.number) \(issue.title)", note: noteParts.isEmpty ? nil : noteParts.joined(separator: ", "), hasRule: false)
-                    startButton
+                    if onStartIssue != nil { startButton }
                 }
             }
             Text(Copy.Issues.taintedNote)

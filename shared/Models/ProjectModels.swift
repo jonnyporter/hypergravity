@@ -303,6 +303,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
     var checks: [Check] = []
     var checksByItself = true
     var landsBy: LandsBy = .merge
+    var mergeQueue: MergeQueue?
     var takesRequests = false
     var alwaysAllowed: [String] = []
     /// Shallow root HTML files in the folder, `index.html` first. Empty on older helpers.
@@ -318,6 +319,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
         case isComplete = "is_complete"
         case checksByItself = "checks_by_itself"
         case landsBy = "lands_by"
+        case mergeQueue = "merge_queue"
         case takesRequests = "takes_requests"
         case alwaysAllowed = "always_allowed"
         case webPages = "web_pages"
@@ -384,6 +386,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
         checks = c.kindly(all: .checks)
         checksByItself = c.kindly(.checksByItself) ?? true
         landsBy = c.kindly(.landsBy) ?? .merge
+        mergeQueue = c.kindly(.mergeQueue)
         takesRequests = c.kindly(.takesRequests) ?? false
         alwaysAllowed = c.kindly(all: .alwaysAllowed)
         webPages = c.kindly(all: .webPages)

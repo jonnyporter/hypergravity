@@ -391,6 +391,13 @@ struct ProjectWorkTests {
         await work.load()
         #expect(work.mainButton(sessions: all) == .merge(sessionIDs: ["s1", "s2"], branch: "main"))
 
+        let queued = try JSONDecoder().decode(ProjectPicture.self, from: Data(
+            #"{"path":"\#(Self.root)","has_git":true,"merge_queue":{"items":[],"eligible":[]}}"#.utf8
+        ))
+        await helper.setPicture(queued)
+        await work.load()
+        #expect(work.mainButton(sessions: all) == nil)
+
         await helper.setPicture(ProjectPicture(
             path: Self.root,
             hasGit: true,

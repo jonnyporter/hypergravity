@@ -352,7 +352,15 @@ private struct ProjectScreenBody: View {
                 onOpenURL: nil,
                 onBack: { navigator.back() },
                 onRetry: { Task { await retryProject() } }
-            )
+            ) {
+                if let client = appState.apiClient {
+                    ProjectHostSections(
+                        work: work, path: path, client: client,
+                        connected: appState.isConnected && offlineIssue == nil && isOnTop
+                    )
+                    .id(ObjectIdentifier(work))
+                }
+            }
             .disabled(offlineIssue != nil)
             .pullForNews { await retryProject() }
         case .actions:
@@ -435,6 +443,89 @@ private struct ProjectScreenBody: View {
         guard !Task.isCancelled, wasConnected, appState.isConnected else { return }
         await work.load()
         await actionsSpace.loadAll()
+    }
+}
+
+private struct ProjectHostSections: View {
+    @ObservedObject var work: ProjectWork
+    let client: APIClient
+    let connected: Bool
+    @StateObject private var model: ProjectMergeModel
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var tipJar: TipJarManager
+    @State private var opening = false
+
+    init(work: ProjectWork, path: String, client: APIClient, connected: Bool) {
+        self.work = work
+        self.client = client
+        self.connected = connected
+        _model = StateObject(wrappedValue: ProjectMergeModel(path: path, client: client))
+    }
+
+    var body: some View {
+        let lost = work.picture?.pieces.first { $0.stage == .lost }
+        VStack(alignment: .leading, spacing: 16) {
+            ProjectMergeSections(
+                model: model, isConnected: connected,
+                isScanning: work.picture?.isLooking == true || lost != nil,
+                haltedLostLines: lost.map { max(1, $0.lostLines) } ?? 0,
+                onCancelItem: cancelItem
+            )
+            ForEach(work.picture?.pieces ?? []) { piece in
+                if piece.stage == .landed, piece.liesAround, let id = piece.session,
+                   let at = model.snapshot?.pieceAutoTrashAt[piece.id] {
+                    ProjectTrashRow(
+                        title: piece.title, autoTrashAt: at, branch: model.targetBranch,
+                        isRemoving: work.removingCopySessionIDs.contains(id), isDisabled: !connected
+                    ) { Task { await work.removeCopy(sessionID: id) } }
+                }
+            }
+            ProjectPullRequestsSection(model: model, isConnected: connected && !opening) { number in
+                Task { await openRequest(number) }
+            }
+            ProjectIssuesSection(model: model, isConnected: connected)
+            ProjectMergeRulesSection(model: model, isConnected: connected)
+        }
+        .task(id: connected) {
+            if connected { await model.loadAll() }
+        }
+        .task(id: connected && !model.queueItems.isEmpty) {
+            while connected && !model.queueItems.isEmpty && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                await model.loadMerge()
+            }
+        }
+    }
+
+    private func cancelItem(_ item: MergeQueue.Item) async {
+        guard connected, appState.apiClient === client else { return }
+        do {
+            try await client.cancelProjectLanding(sessionID: item.sessionID)
+            await model.loadMerge()
+        } catch {
+            if !error.isCancellation { model.mergeProblem = error.localizedDescription }
+        }
+    }
+
+    private func openRequest(_ number: Int) async {
+        guard connected, !opening, appState.apiClient === client else { return }
+        opening = true
+        defer { opening = false }
+        do {
+            let reply = try await client.openPullRequestSession(path: model.path, number: number, ownCopy: true)
+            guard let id = reply.sessionID, !id.isEmpty else { throw URLError(.cannotParseResponse) }
+            let summary: SessionSummary
+            if let session = reply.session { summary = session }
+            else { summary = try await client.fetchSessionDetail(id: id).session }
+            guard !Task.isCancelled, appState.apiClient === client,
+                  navigator.path.last == .project(model.path) else { return }
+            appState.upsertLocalSession(summary)
+            navigator.openSession(id: id, in: appState, tipJar: tipJar)
+            if let chat = navigator.path.last?.chat, chat.session.id == id { navigator.openRequest(in: chat) }
+        } catch {
+            if !error.isCancellation { model.requestsProblem = error.localizedDescription }
+        }
     }
 }
 

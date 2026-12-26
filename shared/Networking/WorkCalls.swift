@@ -829,6 +829,13 @@ extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHe
         )
     }
 
+    @discardableResult
+    func cancelProjectLanding(sessionID: String) async throws -> Work? {
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/land"
+        let answer: WorkAnswer = try await send(method: "DELETE", path: path, timeout: 30)
+        return answer.work
+    }
+
     func startMergeAll(_ request: MergeAllRequest) async throws -> MergeAllResponse {
         let (status, data) = try await sendStatus(
             method: "POST", path: "/api/project/merge-all", body: request, timeout: 60

@@ -1659,6 +1659,11 @@ final class AppModel {
         sameInProject[approvalID] ?? []
     }
 
+    func openedRequest(_ session: SessionSummary) {
+        savedCount += 1
+        replace(session)
+    }
+
     func cacheSession(_ session: SessionSummary) {
         cachedSessions[session.id] = session
     }

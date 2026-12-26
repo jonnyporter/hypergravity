@@ -124,6 +124,7 @@ final class ProjectWork: ObservableObject {
         if let lost = picture.pieces.first(where: { $0.stage == .lost }) {
             return .showMissingLines(pieceID: lost.id)
         }
+        guard picture.mergeQueue == nil else { return nil }
         let ready = Self.readySessions(in: sessions, project: canonicalPath)
         guard !ready.isEmpty else { return nil }
         return .merge(sessionIDs: ready.map(\.id), branch: picture.target ?? "main")

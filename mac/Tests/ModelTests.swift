@@ -214,6 +214,14 @@ final class ModelTests: XCTestCase {
         ModelInfo(id: id, displayName: id, fitsInMemory: fits, state: state, line: line)
     }
 
+    func testOpenedRequestIsVisibleBeforeTheNextSessionPoll() throws {
+        let app = try makeApp()
+        app.openedRequest(session("review"))
+        app.openedRequest(session("review", title: "Updated"))
+        XCTAssertEqual(app.sessions.map(\.id), ["review"])
+        XCTAssertEqual(app.session("review")?.title, "Updated")
+    }
+
     func testAppModelMergeFoldersAndWorkerEligibility() {
         let sessions = [
             session("old", updated: "2026-01-01T10:00:00Z"),
