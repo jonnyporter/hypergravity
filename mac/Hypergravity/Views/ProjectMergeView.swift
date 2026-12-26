@@ -645,7 +645,8 @@ struct ProjectMergeView: View {
     private var branch: String { model.targetBranch }
 
     var body: some View {
-        Group {
+        // A stack, not a group: a group with nothing in it never runs the task that would fill it.
+        VStack(spacing: 0) {
             if let snapshot = model.snapshot, model.capabilities.hasAnySection {
                 sections(snapshot)
             } else if model.isLoading {

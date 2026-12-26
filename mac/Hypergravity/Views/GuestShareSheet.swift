@@ -120,7 +120,8 @@ struct SessionPlacesMenu: View {
     @State private var committed = false
 
     var body: some View {
-        Group {
+        // A stack, not a group: a group with nothing in it never runs the task that would fill it.
+        VStack(spacing: 0) {
             if supported || canShare {
                 Menu(Copy.Places.title) {
                     if canShare { Button(Copy.Places.share) { window.isSharing = true } }

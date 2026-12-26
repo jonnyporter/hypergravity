@@ -158,7 +158,7 @@ private struct PhonePicture: View {
     @State private var isRead = false
 
     var body: some View {
-        Group {
+        ZStack {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFit()
                     .frame(maxWidth: picture.size.width, maxHeight: picture.size.height)

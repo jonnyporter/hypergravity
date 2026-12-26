@@ -1654,12 +1654,6 @@ struct MultiRepoChangesView<Fallback: View>: View {
                 .type(.macTitle)
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
-            if let readyLine = summary.readyLine {
-                Text(readyLine)
-                    .type(.macRow)
-                    .foregroundStyle(HG.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             actionLayout {
                 if repos.contains(where: \.needsCommitBox) {
                     Button(model.isBusy ? Copy.Multi.committing : Copy.Multi.commitAll) {
@@ -1860,11 +1854,6 @@ struct MultiRepoChangesView<Fallback: View>: View {
                                         || model.isBusy
                                         || model.commitMessages.payload(for: repo) == nil
                                 )
-                                if !repo.hasRemote {
-                                    Text(Copy.Multi.noRemote)
-                                        .type(.macNote)
-                                        .foregroundStyle(HG.muted)
-                                }
                             }
                         }
                         .padding(.horizontal, 20)
@@ -2740,7 +2729,7 @@ struct MultiRepoProjectReposSection: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if model.shouldShow, let editor = model.editor {
                 sectionBody(editor)
                     .overlay(alignment: .bottom) { Rule() }

@@ -345,7 +345,7 @@ extension FileText {
         @State private var isRead = false
 
         var body: some View {
-            Group {
+            ZStack {
                 if let picture {
                     VStack(spacing: 12) {
                         Image(nsImage: picture).resizable().scaledToFit().frame(maxWidth: picture.size.width, maxHeight: picture.size.height)
