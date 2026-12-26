@@ -2555,6 +2555,27 @@ NIGHT_NEEDS_REVIEW: Sentence = "Review this task’s copy before continuing."
 # words: draft
 NIGHT_RESTRICTED_SANDBOX: Sentence = "Night shift doesn’t allow unrestricted sandbox mode."
 
+# words: draft
+NIGHT_NO_TASKS: Sentence = "No tasks queued for tonight."
+
+# words: draft
+NIGHT_ALREADY_RUNNING: Sentence = "Night shift is already running."
+
+# words: draft
+NIGHT_NO_ACTIVE_SHIFT: Sentence = "No active night shift."
+
+# words: draft
+NIGHT_PLAN_CHANGED: Sentence = "Tonight’s plan changed. Review it before starting."
+
+# words: draft
+NIGHT_NO_REPORT: Sentence = "No morning report yet."
+
+# words: draft
+NIGHT_TASK_NOT_FOUND: Sentence = "Night task not found."
+
+# words: draft
+ALWAYS_ALLOWED_HAS_SECRET: Sentence = "Always-allowed commands can’t include secret values."
+
 
 # words: draft
 def night_diff_counts(added: int, removed: int) -> Part:

@@ -98,6 +98,15 @@ from .models import (
     Work,
 )
 from .notifications import Notifications
+from .night_api import (
+    ApiNightRunner,
+    public_shift,
+    recover_night_on_startup,
+    register_night_routes,
+)
+from .night_power import PowerProbe
+from .night_runner import NightRunner
+from .night_store import NightStore
 from .pairing import identity, new_pairing_code, pairing_places
 from .phone_import import register_phone_import_routes
 from .preview import proof as preview_proof
@@ -378,6 +387,9 @@ class EventHub:
 
     async def group_updated(self, group: dict[str, Any]) -> None:
         await self.broadcast({"type": "group_updated", "group": group})
+
+    async def night_updated(self, shift: dict[str, Any]) -> None:
+        await self.broadcast({"type": "night_updated", "shift": public_shift(shift)})
 
     def close_all(self) -> None:
         for sub in list(self._subscribers.values()):
@@ -886,6 +898,33 @@ def create_app(
                 await notifications.clear_device(dev_id)
         app.state.relay = relay
         app.state.notifications = notifications
+        night_store = NightStore(database, nets=agent.nets)
+        night_probe = PowerProbe()
+        night_runner = ApiNightRunner(
+            agent=agent,
+            keeper=work,
+            store=night_store,
+            projects=projects,
+            probe=night_probe,
+            notifications=notifications,
+            default_model_of=lambda agent_id: default_model_of(agent_id, app),
+            on_update=events.night_updated,
+        )
+        app.state.night_store = night_store
+        app.state.night_probe = night_probe
+        app.state.night_runner = night_runner
+        app.state.night_lock = asyncio.Lock()
+        app.state.night_task = None
+        recovery_task = asyncio.create_task(
+            recover_night_on_startup(app), name="hg-night-recover"
+        )
+        app.state.night_recovery_task = recovery_task
+
+        def _clear_recovery(done: asyncio.Task[Any]) -> None:
+            if getattr(app.state, "night_recovery_task", None) is done:
+                app.state.night_recovery_task = None
+
+        recovery_task.add_done_callback(_clear_recovery)
         app.state.pending_purges = {}
         app.state.delete_tokens = {}
         app.state.purging_sessions = set()
@@ -916,6 +955,19 @@ def create_app(
             active = list(app.state.active_purges)
             if active:
                 await asyncio.gather(*active, return_exceptions=True)
+            recovery_task_now: asyncio.Task[Any] | None = app.state.night_recovery_task
+            app.state.night_recovery_task = None
+            if recovery_task_now is not None and not recovery_task_now.done():
+                recovery_task_now.cancel()
+                with suppress(asyncio.CancelledError):
+                    await recovery_task_now
+            night_task: asyncio.Task[Any] | None = app.state.night_task
+            app.state.night_task = None
+            if night_task is not None and not night_task.done():
+                night_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await night_task
+            await night_runner.close()
             await notifications.close()
             await relay.stop()
             await devices.close()
@@ -998,6 +1050,7 @@ def create_app(
     register_keys_routes(app, require_auth, require_this_mac)
     register_first_start_routes(app, require_auth)
     register_glance_routes(app, require_auth)
+    register_night_routes(app, require_auth, require_this_mac)
     register_import_routes(
         app,
         require_auth,
@@ -1063,6 +1116,7 @@ def create_app(
             async_get_network_urls(cfg.port),
             lm.about_loaded(),
         )
+        night_runner: NightRunner | None = getattr(request.app.state, "night_runner", None)
         return {
             "hostname": get_hostname(),
             "server_id": cfg.server_id,
@@ -1079,6 +1133,7 @@ def create_app(
             "memory_used_gb": mem["memory_used_gb"],
             "memory_available_gb": mem["memory_available_gb"],
             "swap_used_gb": mem["swap_used_gb"],
+            "night_keep_awake": bool(night_runner.keep_awake) if night_runner is not None else False,
             **(model_mem if loaded_models else {}),
             "model": in_use,
             "last_model": None if in_use else lm.went,

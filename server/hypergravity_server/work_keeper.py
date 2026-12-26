@@ -19,6 +19,7 @@ import unicodedata
 from collections.abc import AsyncIterator, Coroutine, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -27,6 +28,7 @@ from . import words
 from .agents.catalog import AGENT_NAMES
 from .agents.external_mcp import ExternalMcpServer
 from .docs.tools import document_taint_source
+from .db import utc_now
 from .engine import Engine, EngineProblem
 from .files.hiding import looks_secret, without_secrets
 from .git_merge import with_marks
@@ -48,6 +50,7 @@ from .preview.browser_tools import (
 from .preview.sign_in import SignInStore
 from .preview.store import add_allowed_origin, normalize_origin
 from .projects import AllowedTool, ChosenCheck, Project, Projects
+from .week_report import WeekStore
 from .work import (
     GOES_TO_ITS_END,
     MAX_TAINT_SOURCES,
@@ -177,6 +180,14 @@ class Live:
     is_telling: bool = False
     last_work_state: str | None = None
     last_work_event: str | None = None
+    # Active run duration tracking (excluding approval/question waits) for `run_spans`.
+    run_started_at: str | None = None
+    run_started_mono: float | None = None
+    run_agent_id: str | None = None
+    run_project: str | None = None
+    run_waited_seconds: float = 0.0
+    run_wait_started_mono: float | None = None
+    run_wait_ids: set[str] = field(default_factory=set)
 
 
 class WorkKeeper:
@@ -221,6 +232,7 @@ class WorkKeeper:
         self.files: Files | None = None
         self.notifications: Notifications | None = None
         self.night: Any | None = None
+        self._week_store: WeekStore | None = None
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -257,12 +269,35 @@ class WorkKeeper:
                         approval_id,
                         expected_session_id=expected_session_id,
                     )
-            return await base_resolve(
+            outcome = await base_resolve(
                 approval_id, decision, expected_session_id=expected_session_id
             )
+            if outcome.ok and agent.keeper is not None:
+                agent.keeper._end_ask_wait_globally(f"approval:{approval_id}", expected_session_id)
+            return outcome
 
         resolve_approval.__hg_base__ = base_resolve  # type: ignore[attr-defined]
         agent.resolve_approval = resolve_approval  # type: ignore[method-assign]
+
+        base_resolve_question = getattr(
+            agent.resolve_question, "__hg_base__", agent.resolve_question
+        )
+
+        async def resolve_question(
+            question_id: str,
+            answer: str,
+            *,
+            expected_session_id: str | None = None,
+        ) -> ResolveOutcome:
+            outcome = await base_resolve_question(
+                question_id, answer, expected_session_id=expected_session_id
+            )
+            if outcome.ok and agent.keeper is not None:
+                agent.keeper._end_ask_wait_globally(f"question:{question_id}", expected_session_id)
+            return outcome
+
+        resolve_question.__hg_base__ = base_resolve_question  # type: ignore[attr-defined]
+        agent.resolve_question = resolve_question  # type: ignore[method-assign]
 
     # What the apps get
 
@@ -461,6 +496,7 @@ class WorkKeeper:
 
     def clear_approval(self, session_id: str, approval_id: str) -> None:
         """Drops a resolved approval and refreshes matching siblings in the same project."""
+        self._end_ask_wait(session_id, f"approval:{approval_id}")
         live = self.live(session_id)
         live.asking.pop(approval_id, None)
         live.asking_preview.pop(approval_id, None)
@@ -1488,6 +1524,13 @@ class WorkKeeper:
                 ):
                     live.pending_send.started = True
                 live.has_begun = True
+                live.run_started_at = utc_now()
+                live.run_started_mono = time.monotonic()
+                live.run_agent_id = session.agent_id
+                live.run_project = record.project or self.project_of(session)
+                live.run_waited_seconds = 0.0
+                live.run_wait_started_mono = None
+                live.run_wait_ids.clear()
                 live.run.clear()
                 self.checker.drop(session.id)
                 # Whoever writes has read what was there.
@@ -1603,9 +1646,15 @@ class WorkKeeper:
             case "tool_call_started" | "tool_call_updated":
                 self._note_step(session_id, event["tool_call"])
             case "approval_required":
-                self.in_background(self._note_approval(session_id, ApprovalRequest(**event["approval"])))
+                raw_approval = event["approval"]
+                if isinstance(raw_approval, dict) and isinstance(raw_approval.get("id"), str):
+                    self._start_ask_wait(session_id, f"approval:{raw_approval['id']}")
+                self.in_background(self._note_approval(session_id, ApprovalRequest(**raw_approval)))
             case "question_required":
-                self.in_background(self._note_question(session_id, event["question"]))
+                raw_question = event["question"]
+                if isinstance(raw_question, dict) and isinstance(raw_question.get("id"), str):
+                    self._start_ask_wait(session_id, f"question:{raw_question['id']}")
+                self.in_background(self._note_question(session_id, raw_question))
             case "secret_required":
                 secret = event["secret"]
                 asks = WorkAsks(kind="secret", id=secret["id"])
@@ -1614,6 +1663,9 @@ class WorkKeeper:
                 self.is_news(session_id)
             case "approval_cancelled" | "question_cancelled":
                 removed_id = event.get("approval_id") or event.get("question_id") or ""
+                kind = "approval" if event.get("type") == "approval_cancelled" else "question"
+                if removed_id:
+                    self._end_ask_wait(session_id, f"{kind}:{removed_id}")
                 live = self.live(session_id)
                 live.asking.pop(removed_id, None)
                 live.asking_preview.pop(removed_id, None)
@@ -1622,7 +1674,6 @@ class WorkKeeper:
                 if key := live.asking_commands.pop(removed_id, None):
                     self._tell_same_command(session_id, self._project_of_id(session_id), key)
                 if removed_id and self.notifications is not None:
-                    kind = "approval" if event.get("type") == "approval_cancelled" else "question"
                     self.in_background(self.notifications.on_events_resolved([f"{kind}:{removed_id}"], session_id=session_id))
             case "secret_cancelled":
                 removed_id = event.get("id") or ""
@@ -1701,6 +1752,7 @@ class WorkKeeper:
         bundleable = can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed)
         asks = WorkAsks(kind="approval", id=approval.id)
         if not self._is_open(asks):
+            self._end_ask_wait(session_id, f"approval:{approval.id}")
             return
         is_rule = await self.is_rule_session_async(session_id)
         if session_id in self._paused or not self._is_open(asks):
@@ -1841,6 +1893,7 @@ class WorkKeeper:
         await self._ensure_nets(session_id)
         asks = WorkAsks(kind="question", id=question["id"])
         if not self._is_open(asks):
+            self._end_ask_wait(session_id, f"question:{question['id']}")
             return
         line = line_of(self._scrub_text(session_id, question_of(question["question"], truncate=False)))
         self.live(session_id).asking[asks.id] = (asks, line, False)
@@ -1862,6 +1915,8 @@ class WorkKeeper:
                 live.asking_preview.pop(id, None)
                 self._preview_hints.pop(id, None)
                 self._doc_at_stake.pop(id, None)
+                if asks.kind in ("approval", "question"):
+                    self._end_ask_wait(session_id, f"{asks.kind}:{asks.id}")
                 self._approval_digests.pop(id, None)
                 if key := live.asking_commands.pop(id, None):
                     self._tell_same_command(session_id, self._project_of_id(session_id), key)
@@ -1985,19 +2040,26 @@ class WorkKeeper:
         if self.files is not None:
             self.files.run_ended(session_id)
         if record is None or told is None:
+            self._clear_run_timing(live)
             return
+        run = LastRun(**told)
+        span_data = self._take_run_span(session_id, live, record, run)
         live.is_looking = self._engine.is_there and (record.is_copy or bool(record.touched))
         record.run_files = len(live.run)
         self.checker.drop(session_id)
-        if told["outcome"] == "completed" and (live.run or live.commands):
+        if run.outcome == "completed" and (live.run or live.commands):
             # Set at once, so that it does not look finished for a moment before they run.
             live.checking = self.checker.after_run(session_id, record.project)
         self.is_news(session_id)
-        self.in_background(self._settle(session_id, LastRun(**told)))
+        self.in_background(self._settle(session_id, run, span_data))
 
-    async def _settle(self, session_id: str, run: LastRun) -> None:
+    async def _settle(
+        self, session_id: str, run: LastRun, span_data: dict[str, Any] | None = None
+    ) -> None:
         """After the end of a run, once it is known what its last commands did."""
         live, record = self.live(session_id), self._records[session_id]
+        if span_data is not None and session_id not in self._paused:
+            await self._record_run_span(span_data)
         if live.commands:
             await asyncio.wait(live.commands, timeout=10)
         record.run_files = len(live.run)
@@ -2038,6 +2100,117 @@ class WorkKeeper:
             await self._agent.outcomes.record_landed(session_id)
         except Exception as exc:
             logger.warning("Could not record landed outcome: %s", type(exc).__name__)
+
+    def _week_store_for(self) -> WeekStore | None:
+        db = getattr(self._agent, "db", None)
+        if db is None or not callable(getattr(db, "_run_write", None)):
+            return None
+        if self._week_store is None or self._week_store._db is not db:
+            self._week_store = WeekStore(db)
+        return self._week_store
+
+    def _start_ask_wait(self, session_id: str, key: str) -> None:
+        live = self._lives.get(session_id)
+        if live is None or (live.run_started_mono is None and not live.has_begun):
+            return
+        if key in live.run_wait_ids:
+            return
+        live.run_wait_ids.add(key)
+        if live.run_wait_started_mono is None:
+            live.run_wait_started_mono = time.monotonic()
+
+    def _end_ask_wait(self, session_id: str, key: str) -> None:
+        live = self._lives.get(session_id)
+        if live is None or key not in live.run_wait_ids:
+            return
+        live.run_wait_ids.discard(key)
+        if not live.run_wait_ids and live.run_wait_started_mono is not None:
+            live.run_waited_seconds += max(0.0, time.monotonic() - live.run_wait_started_mono)
+            live.run_wait_started_mono = None
+
+    def _end_ask_wait_globally(self, key: str, session_id: str | None) -> None:
+        if session_id is not None:
+            self._end_ask_wait(session_id, key)
+            return
+        for sid, live in list(self._lives.items()):
+            if key in live.run_wait_ids:
+                self._end_ask_wait(sid, key)
+
+    def _clear_run_timing(self, live: Live) -> None:
+        live.run_started_at = None
+        live.run_started_mono = None
+        live.run_agent_id = None
+        live.run_project = None
+        live.run_waited_seconds = 0.0
+        live.run_wait_started_mono = None
+        live.run_wait_ids.clear()
+
+    def _take_run_span(
+        self, session_id: str, live: Live, record: WorkRecord, run: LastRun
+    ) -> dict[str, Any] | None:
+        now_mono = time.monotonic()
+        waited = live.run_waited_seconds
+        if live.run_wait_started_mono is not None:
+            waited += max(0.0, now_mono - live.run_wait_started_mono)
+        started_at = run.started_at or live.run_started_at
+        ended_at = run.ended_at or utc_now()
+        run_started_mono = live.run_started_mono
+        agent_id = live.run_agent_id
+        project = live.run_project or record.project or ""
+        folder = live.folder or record.folder or ""
+        self._clear_run_timing(live)
+        if not started_at:
+            return None
+        if run_started_mono is not None:
+            elapsed = max(0.0, now_mono - run_started_mono)
+        else:
+            start_dt = _parse_iso(run.started_at or started_at)
+            end_dt = _parse_iso(run.ended_at or ended_at)
+            elapsed = (
+                max(0.0, (end_dt - start_dt).total_seconds())
+                if start_dt is not None and end_dt is not None
+                else 0.0
+            )
+        return {
+            "session_id": session_id,
+            "project": project,
+            "folder": folder,
+            "agent_id": agent_id,
+            "started_at": started_at,
+            "ended_at": ended_at,
+            "wait_seconds": max(0.0, elapsed - waited),
+            "outcome": run.outcome,
+        }
+
+    async def _record_run_span(self, span_data: dict[str, Any]) -> None:
+        store = self._week_store_for()
+        if store is None:
+            return
+        project = span_data["project"]
+        agent_id = span_data["agent_id"]
+        folder = span_data["folder"]
+        if not project or not agent_id:
+            session = await self._db.get_session(span_data["session_id"])
+            if session is None:
+                return
+            project = project or self.project_of(session)
+            agent_id = agent_id or session.agent_id
+            folder = folder or session.workspace_path
+        extra = (folder,) if folder and folder != project else ()
+        try:
+            await store.record_run_span(
+                session_id=span_data["session_id"],
+                project=project,
+                agent_id=agent_id,
+                started_at=span_data["started_at"],
+                ended_at=span_data["ended_at"],
+                wait_seconds=span_data["wait_seconds"],
+                outcome=span_data["outcome"],
+                extra_folders=extra,
+                nets=self._agent.nets,
+            )
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            logger.warning("Could not record run span: %s", type(exc).__name__)
 
     # Asking the engine
 
@@ -2574,6 +2747,16 @@ def _host_of_url(raw_url: str) -> str:
     if not cleaned or any(ch.isspace() or ch in ("?", "#", "@", "/", "\\") for ch in cleaned):
         return "web"
     return cleaned
+
+
+def _parse_iso(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
 def _has_work(record: WorkRecord) -> bool:

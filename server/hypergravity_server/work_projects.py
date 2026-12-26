@@ -19,10 +19,13 @@ from pydantic import BaseModel, Field, field_validator
 from . import words
 from .db import utc_now
 from .engine import Engine, EngineProblem
+from .files.hiding import has_secret
+from .files.net import combine_values, get_global_values
 from .git_run import GitProblem, ask, do
 from .git_work import project_of, takes_pull_requests
 from .models import NEW_SESSION_TITLE
-from .projects import MAX_ROUNDS, Projects, clamp_rounds
+from .outcomes import load_project_values
+from .projects import MAX_ROUNDS, Project, Projects, clamp_rounds
 from .work_checks import CheckProblem, ListedCheck, WrittenCheck
 
 if TYPE_CHECKING:
@@ -36,6 +39,21 @@ _WAIT = 2.5
 _PAUSE_TIMES = 2.0
 _PAUSE, _LONG_PAUSE_TIMES = 30.0, 6.0
 _LOOK_LIMIT = 60
+_MAX_ALLOWED_COMMAND_CHARS = 200
+
+
+def _validate_allowed_command(command: str) -> str:
+    if not isinstance(command, str) or not command:
+        raise ValueError("Command cannot be empty.")
+    if command != command.strip():
+        raise ValueError("Command cannot have leading or trailing spaces.")
+    if "\n" in command or "\r" in command:
+        raise ValueError("Command must be a single line.")
+    if len(command) > _MAX_ALLOWED_COMMAND_CHARS:
+        raise ValueError("Command is too long.")
+    if "(hidden:" in command or has_secret(command):
+        raise ValueError(words.ALWAYS_ALLOWED_HAS_SECRET)
+    return command
 
 
 class ProjectForbidden(RuntimeError):
@@ -168,6 +186,15 @@ class ProjectChange(BaseModel):
     lands_by: Literal["merge", "pull_request"] | None = None
     # Commands that are to be asked about again.
     no_longer_allowed: list[str] | None = Field(default=None, max_length=1000)
+    # Exact commands allowed without asking in this project.
+    add_always_allowed: list[str] | None = Field(default=None, max_length=1000)
+
+    @field_validator("add_always_allowed")
+    @classmethod
+    def _check_add_always_allowed(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return [_validate_allowed_command(command) for command in value]
 
     @field_validator("rounds", mode="before")
     @classmethod
@@ -318,11 +345,38 @@ class WorkProjects:
         if wanted.checks is not None:
             await self._keeper.checker.choose_in(root, root, wanted.checks)
         values: dict[str, Any] = wanted.model_dump(include={"checks_by_itself", "lands_by", "rounds"}, exclude_none=True)
-        if wanted.no_longer_allowed:
-            allowed = self._chosen.of(root).always_allowed
-            values["always_allowed"] = [command for command in allowed if command not in wanted.no_longer_allowed]
-        if values:
-            await self._chosen.change(root, **values)
+        removed = set(wanted.no_longer_allowed or ())
+        added: list[str] = []
+        if wanted.add_always_allowed:
+            for command in wanted.add_always_allowed:
+                try:
+                    added.append(_validate_allowed_command(command))
+                except ValueError as exc:
+                    raise CheckProblem(str(exc)) from exc
+            copy_folders = [
+                record.folder
+                for record in self._keeper.records_in(root).values()
+                if record.is_copy and os.path.isdir(record.folder)
+            ]
+            project_values = await load_project_values(root, path, *copy_folders)
+            combined_values = combine_values(project_values, get_global_values())
+            if combined_values is not None:
+                for command in added:
+                    scrubbed = combined_values.out_of(command)
+                    if scrubbed != command or "(hidden:" in scrubbed:
+                        raise CheckProblem(words.ALWAYS_ALLOWED_HAS_SECRET)
+        if values or removed or added:
+            def _mutate(current: Project) -> Project:
+                updates = dict(values)
+                if removed or added:
+                    allowed = [command for command in current.always_allowed if command not in removed]
+                    for command in added:
+                        if command not in allowed:
+                            allowed.append(command)
+                    updates["always_allowed"] = allowed
+                return current.model_copy(update=updates)
+
+            await self._chosen.update(root, _mutate)
             self._keeper.tell_project(root)
         return await self.picture(path, wait=0)
 
