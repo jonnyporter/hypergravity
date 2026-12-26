@@ -2315,6 +2315,7 @@ private struct EmptyHome: View {
             text: text,
             pictures: pictures,
             ownCopy: draft.ownCopy,
+            repositories: draft.repositories,
             sandbox: draft.sandbox,
             effort: draft.effort,
             contextLength: draft.context,
@@ -3361,6 +3362,7 @@ private struct EmptyHome: View {
                     workspacePath: snapshot.folder,
                     worker: worker,
                     ownCopy: snapshot.ownCopy,
+                    repositories: snapshot.repositories,
                     reasoningEffort: snapshot.effort,
                     agentMode: snapshot.mode,
                     sandboxPolicy: snapshot.sandbox,
@@ -3516,6 +3518,7 @@ private struct EmptyHome: View {
 }
 
 private struct EmptyReachSheet: View {
+    @EnvironmentObject private var appState: AppState
     @ObservedObject var draft: NewSessionDraft
     let onChooseMode: (AgentMode) -> Void
     let onConfirmAuto: () -> Void
@@ -3543,6 +3546,7 @@ private struct EmptyReachSheet: View {
                     sandbox: $draft.sandbox
                 )
                 .padding(.top, 16)
+                SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
                 Toggle(isOn: $draft.ownCopy) {
                     RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote)
                 }

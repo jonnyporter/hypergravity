@@ -879,3 +879,25 @@ struct MultiRepoTests {
     let old = try JSONDecoder().decode(RepoChanges.self, from: Data(#"{"id":"api"}"#.utf8))
     #expect(old.tip == nil && old.targetTip == nil && old.landingState == nil)
 }
+
+extension MultiRepoTests {
+    @Test func sessionRepoSelectionTravelsOnlyWithItsProject() throws {
+        var selection = SessionRepositories()
+        let available = ["api", "web"]
+        selection.toggle("web", in: "/app", available: available)
+        selection.toggle("api", in: "/app", available: available)
+        let draft = QueuedStart.Draft(folder: "/app", text: "test", repositories: selection)
+        #expect(draft.repositories.ids(in: "/other") == nil)
+        let request = CreateSessionRequest(
+            title: nil, workspacePath: draft.folder, modelID: "local", reasoningEffort: .medium,
+            agentMode: .agent, contextLength: 0, autoApprove: false, repos: draft.repositories.ids(in: draft.folder)
+        )
+        let encoded = try JSONEncoder().encode(request)
+        let json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(json["repos"] as? [String] == ["api"])
+        #expect(try JSONDecoder().decode(CreateSessionRequest.self, from: encoded).repos == ["api"])
+        let program = try JSONDecoder().decode(ProjectProgram.self, from: Data(#"{"pid":42,"repo_id":"api"}"#.utf8))
+        #expect(program.repoID == "api")
+        #expect(try JSONDecoder().decode(ProjectProgram.self, from: Data(#"{"pid":42}"#.utf8)).repoID == nil)
+    }
+}

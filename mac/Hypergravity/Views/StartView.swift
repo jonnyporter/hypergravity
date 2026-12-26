@@ -649,7 +649,7 @@ struct StartView: View {
                 WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) {
                     window.new.worker = $0
                 }
-                FolderChoice(folder: selectedFolder, ownCopy: $window.new.ownCopy) {
+                FolderChoice(folder: selectedFolder, ownCopy: $window.new.ownCopy, repositories: $window.new.repositories) {
                     window.new.folder = $0
                 }
             } actions: {

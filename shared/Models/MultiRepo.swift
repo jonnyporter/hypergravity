@@ -1369,3 +1369,25 @@ private func decodeObjectMap<K: CodingKey, V: Decodable>(
     }
     return result
 }
+
+struct SessionRepositories: Equatable, Sendable {
+    var folder: String?
+    var selected: [String]?
+
+    func ids(in path: String?) -> [String]? {
+        path == folder ? selected : nil
+    }
+
+    mutating func toggle(_ id: String, in path: String, available: [String]) {
+        guard available.contains(id) else { return }
+        var chosen = Set(ids(in: path) ?? available).intersection(available)
+        if chosen.contains(id) {
+            guard chosen.count > 1 else { return }
+            chosen.remove(id)
+        } else {
+            chosen.insert(id)
+        }
+        folder = path
+        selected = available.filter(chosen.contains)
+    }
+}

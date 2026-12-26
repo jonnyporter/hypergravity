@@ -2367,7 +2367,8 @@ final class AppModel {
                 agentMode: new.mode,
                 sandboxPolicy: new.sandbox,
                 contextLength: new.contextLength,
-                autoApprove: new.approvesAll
+                autoApprove: new.approvesAll,
+                repos: new.repositories.ids(in: folder)
             ))
             if !isQuick {
                 preferences.used(folder: folder)
@@ -3291,6 +3292,7 @@ struct NewSession: Equatable {
     var folder: String?
     var worker: Worker?
     var ownCopy = false
+    var repositories = SessionRepositories()
     var mode: AgentMode = .agent
     var effort: ReasoningEffort = .medium
     var sandbox: SandboxPolicy = .workspace

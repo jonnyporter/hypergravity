@@ -185,6 +185,7 @@ struct ProjectProgram: Decodable, Equatable, Identifiable, Sendable {
     var folder: String
     var project: String
     var session: String?
+    var repoID: String?
     var ports: [Int] = []
     var cpu: Double = 0
     var memory: Int64 = 0
@@ -197,6 +198,7 @@ struct ProjectProgram: Decodable, Equatable, Identifiable, Sendable {
     var id: String { "\(pid):\(startedAt)" }
 
     enum CodingKeys: String, CodingKey {
+        case repoID = "repo_id"
         case pid, seconds, name, command, folder, project, session, ports, cpu, memory, note
         case startedAt = "started_at"
         case isAgent = "is_agent"
@@ -248,6 +250,7 @@ struct ProjectProgram: Decodable, Equatable, Identifiable, Sendable {
         folder = c.kindly(.folder) ?? ""
         project = c.kindly(.project) ?? ""
         session = c.kindly(.session)
+        repoID = c.kindly(.repoID)
         ports = c.kindly(all: .ports)
         cpu = c.kindly(.cpu) ?? 0
         memory = c.kindly(.memory) ?? 0

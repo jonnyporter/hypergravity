@@ -473,7 +473,7 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
             portsText = nil
         }
         let age = program.seconds > 0 ? DurationFormatter.short(seconds: Double(program.seconds)) : nil
-        let meta = [portsText, Copy.Project.pid(program.pid), age].compactMap { $0 }.joined(separator: ", ")
+        let meta = [program.repoID, portsText, Copy.Project.pid(program.pid), age].compactMap { $0 }.joined(separator: ", ")
 
         return VStack(alignment: .leading, spacing: 0) {
             if stackActions {
@@ -961,6 +961,44 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
             onRetry()
         } else {
             Task { await work.load() }
+        }
+    }
+}
+
+struct SessionRepositoryMenu: View {
+    let client: APIClient?
+    let path: String?
+    @Binding var selection: SessionRepositories
+    @State private var loaded: ProjectReposSnapshot?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let path, let loaded, loaded.path == path, loaded.repos.count > 1 {
+                let repos = loaded.repos.filter(\.isWritableGit)
+                let ids = repos.map(\.id)
+                let chosen = selection.ids(in: path) ?? ids
+                if !ids.isEmpty {
+                    Menu {
+                        ForEach(repos) { repo in
+                            Toggle(repo.name, isOn: Binding(
+                                get: { chosen.contains(repo.id) },
+                                set: { _ in selection.toggle(repo.id, in: path, available: ids) }
+                            ))
+                            .disabled(chosen == [repo.id])
+                        }
+                    } label: {
+                        Text(Copy.Multi.repositories(chosen.count))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            Color.clear.frame(width: 0, height: 0)
+                .task(id: path) {
+                    loaded = nil
+                    guard let path, let client else { return }
+                    let result = try? await client.fetchProjectRepos(path: path)
+                    if !Task.isCancelled { loaded = result }
+                }
         }
     }
 }

@@ -343,6 +343,7 @@ struct QueuedStart: Equatable, Sendable {
         var text: String
         var pictures: [String]
         var ownCopy: Bool
+        var repositories: SessionRepositories
         var sandbox: SandboxPolicy
         var effort: ReasoningEffort
         var contextLength: Int
@@ -354,6 +355,7 @@ struct QueuedStart: Equatable, Sendable {
             text: String,
             pictures: [String] = [],
             ownCopy: Bool = false,
+            repositories: SessionRepositories = .init(),
             sandbox: SandboxPolicy = .workspace,
             effort: ReasoningEffort = .medium,
             contextLength: Int = 0,
@@ -364,6 +366,7 @@ struct QueuedStart: Equatable, Sendable {
             self.text = text
             self.pictures = pictures
             self.ownCopy = ownCopy
+            self.repositories = repositories
             self.sandbox = sandbox
             self.effort = effort
             self.contextLength = contextLength

@@ -40,6 +40,7 @@ final class NewSessionDraft: ObservableObject, Hashable {
     /// `nil` follows whatever is ready.
     @Published var worker: Worker?
     @Published var ownCopy = false
+    @Published var repositories = SessionRepositories()
     @Published var sandbox: SandboxPolicy = .workspace
     @Published var effort: ReasoningEffort = .medium
     @Published var context = 0

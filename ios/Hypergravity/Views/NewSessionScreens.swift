@@ -57,6 +57,7 @@ struct NewSessionScreen: View {
                         .overlay(alignment: .top) { if !folders.isEmpty { Rule() } }
                     }
                     .buttonStyle(.row)
+                    SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
                     Toggle(isOn: $draft.ownCopy) { RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote) }
                         .toggleStyle(SwitchStyle())
                         .padding(.vertical, 12)
@@ -229,7 +230,7 @@ struct NewSessionScreen: View {
             defer { isStarting = false }
             do {
                 let session = try await appState.createSession(
-                    workspacePath: folder, worker: worker, ownCopy: draft.ownCopy, reasoningEffort: draft.effort,
+                    workspacePath: folder, worker: worker, ownCopy: draft.ownCopy, repositories: draft.repositories, reasoningEffort: draft.effort,
                     agentMode: draft.mode, sandboxPolicy: draft.sandbox,
                     contextLength: draft.context, autoApprove: draft.approvesEverything
                 )

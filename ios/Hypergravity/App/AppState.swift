@@ -2586,6 +2586,7 @@ final class AppState: ObservableObject {
         workspacePath: String,
         worker: Worker,
         ownCopy: Bool = false,
+        repositories: SessionRepositories = .init(),
         reasoningEffort: ReasoningEffort,
         agentMode: AgentMode = .agent,
         sandboxPolicy: SandboxPolicy = .workspace,
@@ -2605,6 +2606,7 @@ final class AppState: ObservableObject {
             sandboxPolicy: sandboxPolicy,
             contextLength: contextLength,
             autoApprove: autoApprove,
+            repos: repositories.ids(in: workspacePath),
             placeID: worker.isOnThisMac ? nil : worker.placeID
         )
         let created = try await client.createSession(req)

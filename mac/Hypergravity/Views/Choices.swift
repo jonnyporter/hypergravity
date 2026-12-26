@@ -61,6 +61,7 @@ struct FolderChoice: View {
 
     let folder: String?
     @Binding var ownCopy: Bool
+    @Binding var repositories: SessionRepositories
     let onChoose: (String) -> Void
 
     private var title: String {
@@ -99,6 +100,7 @@ struct FolderChoice: View {
                 }
                 .buttonStyle(.macQuiet())
                 Rule()
+                SessionRepositoryMenu(client: app.client, path: folder, selection: $repositories)
                 Toggle(isOn: $ownCopy) {
                     MacRowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote, noteLines: nil)
                 }

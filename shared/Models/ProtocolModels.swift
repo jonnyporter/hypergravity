@@ -1713,6 +1713,7 @@ struct CreateSessionRequest: Codable, Sendable {
     var sandboxPolicy: SandboxPolicy
     let contextLength: Int
     let autoApprove: Bool
+    var repos: [String]?
     var placeID: String? = nil
 
     enum CodingKeys: String, CodingKey {
@@ -1726,6 +1727,7 @@ struct CreateSessionRequest: Codable, Sendable {
         case sandboxPolicy = "sandbox_policy"
         case contextLength = "context_length"
         case autoApprove = "auto_approve"
+        case repos
         case placeID = "place_id"
     }
 
@@ -1740,12 +1742,14 @@ struct CreateSessionRequest: Codable, Sendable {
         sandboxPolicy: SandboxPolicy = .workspace,
         contextLength: Int,
         autoApprove: Bool,
+        repos: [String]? = nil,
         placeID: String? = nil
     ) {
         self.title = title
         self.workspacePath = workspacePath
         self.agentID = agentID
         self.ownCopy = ownCopy
+        self.repos = repos
         self.modelID = modelID
         self.reasoningEffort = reasoningEffort
         self.agentMode = agentMode
@@ -1761,6 +1765,7 @@ struct CreateSessionRequest: Codable, Sendable {
         title = try c.decodeIfPresent(String.self, forKey: .title)
         workspacePath = try c.decode(String.self, forKey: .workspacePath)
         agentID = try c.decodeIfPresent(String.self, forKey: .agentID) ?? Worker.local
+        repos = c.kindly(.repos)
         ownCopy = try c.decodeIfPresent(Bool.self, forKey: .ownCopy) ?? false
         modelID = try c.decode(String.self, forKey: .modelID)
         reasoningEffort = try c.decode(ReasoningEffort.self, forKey: .reasoningEffort)
