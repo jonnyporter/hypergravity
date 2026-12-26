@@ -104,8 +104,8 @@ struct NightShiftView: View {
                     }
                 }
                 Rule()
-                Text(Copy.Night.planHeading).type(.macRowStrong)
-                if now.contentState == .empty { Text(Copy.Night.emptyQueue) }
+                // An empty queue is said once, at the top.
+                if now.contentState != .empty { Text(Copy.Night.planHeading).type(.macRowStrong) }
                 if now.isLoading && problem == nil { Text(Copy.Night.buildingPlan) }
                 ForEach(now.queueSlice.items) { item in
                     planRow(item)

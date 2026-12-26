@@ -27,7 +27,7 @@ struct DecisionCards: View {
                 Text(item.title).type(.headline)
                 // Commands in the line are set as code, not between signs.
                 Text.marked(item.line, code: Sized.mono)
-                if !item.proof.text.isEmpty && item.proof.text != item.line {
+                if !item.proof.text.isEmpty && !item.line.contains(item.proof.text) {
                     Text(verbatim: item.proof.text).type(.monoSmall).textSelection(.enabled)
                 }
                 if let note = item.proof.note { Text(note).foregroundStyle(HG.muted) }

@@ -43,8 +43,8 @@ struct WeekView: View {
                     heading(Copy.Week.inMainHeading)
                     Button(state.inMain.line) { load("in_main") }
                     heading(Copy.Week.waitingHeading)
-                    if let line = state.waiting.topBlockerLine { Button(line) { load("waiting_you") } }
-                    if let line = state.waiting.userWaitLine { Button(line) { load("waiting_agents") } }
+                    if let line = state.waiting.topBlockerLine { Button { load("waiting_you") } label: { Text.marked(line, code: Sized.mono) } }
+                    if let line = state.waiting.userWaitLine { Button { load("waiting_agents") } label: { Text.marked(line, code: Sized.mono) } }
                     if let insight = state.waiting.topInsight,
                        let command = insight.command, let path = insight.projectPath, !allowed {
                         Text(verbatim: path + "\n" + command).type(.macMonoSmall).textSelection(.enabled)
@@ -55,16 +55,16 @@ struct WeekView: View {
                             }
                         }
                     }
-                    heading(Copy.Week.caughtHeading)
+                    if !state.caughtSlice.items.isEmpty || report?.guardLines.isEmpty == false { heading(Copy.Week.caughtHeading) }
                     ForEach(state.caughtSlice.items) { row in Button(row.line) { load("check:" + row.checkName) } }
                     ForEach(Array((report?.guardLines ?? []).enumerated()), id: \.offset) { _, line in
                         Button(line) { load("guard") }
                     }
                     more(state.caughtSlice.toggleTitle)
-                    heading(Copy.Week.reworkHeading)
+                    if !state.reworkSlice.items.isEmpty { heading(Copy.Week.reworkHeading) }
                     ForEach(state.reworkSlice.items) { row in Button(row.line) { load("rework:" + row.agentID) } }
                     more(state.reworkSlice.toggleTitle)
-                    heading(Copy.Week.spentHeading)
+                    if !state.spentSlice.items.isEmpty { heading(Copy.Week.spentHeading) }
                     ForEach(state.spentSlice.items) { row in Button(row.line) { load("spend:" + row.agentID) } }
                     more(state.spentSlice.toggleTitle)
                 }

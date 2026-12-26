@@ -92,7 +92,8 @@ struct RulesListView: View {
                     .truncationMode(.middle)
             }
             if !view.stacksControls { Spacer(minLength: 8) }
-            if model.isSupported {
+            // With no rule there is nothing to stop.
+            if model.isSupported && (view.contentState != .empty || view.pausedAll) {
                 Toggle(isOn: Binding(
                     get: { !view.pausedAll },
                     set: { isOn in Task { await model.setPausedAll(!isOn) } }
