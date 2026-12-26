@@ -689,19 +689,10 @@ def get_lan_ip(*, use_cache: bool = True) -> str:
 
 
 def _discover_tailscale_ip() -> str | None:
-    candidates = [
-        shutil.which("tailscale"),
-        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-        "/opt/homebrew/bin/tailscale",
-    ]
-    for binary in candidates:
-        if binary and Path(binary).exists():
-            out = _run_short_cmd([binary, "ip", "-4"])
-            if out:
-                first_line = out.splitlines()[0].strip()
-                if _is_valid_ipv4(first_line):
-                    return first_line
+    """The address Tailscale gave this Mac, read from the list of networks.
 
+    Tailscale's own program is never started for this. On a Mac it is the app itself, so every question opened the app.
+    """
     if shutil.which("ifconfig"):
         out = _run_short_cmd(["ifconfig"], timeout=2.0)
         if out:
