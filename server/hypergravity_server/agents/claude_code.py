@@ -21,13 +21,27 @@ from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, clean_said, program_failed, sign_in_first
 from ..work_details import limit_of, moment
-from .bridge import KEY_TOOL_NAME, SERVER_NAME, TOOL_NAME, PermissionBridge
+from .bridge import (
+    CALL_TOOL_NAME,
+    DESCRIBE_TOOL_NAME,
+    KEY_TOOL_NAME,
+    SERVER_NAME,
+    TOOL_NAME,
+    USE_SKILL_TOOL_NAME,
+    WEB_FETCH_TOOL_NAME,
+    WEB_SEARCH_TOOL_NAME,
+    PermissionBridge,
+)
 from .process import AgentProblem, AgentProcess, SessionGone
 from .turn import AgentTurn, Ending, read_text, short_path
 
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _HIDDEN = {"ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
            "EnterPlanMode", "ExitPlanMode", "AskUserQuestion"}
+_READ_ONLY_PROXY_TOOLS = (DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME)
+_GATED_PROXY_TOOLS = (WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME)
+_MCP_READ_ONLY_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in _READ_ONLY_PROXY_TOOLS)
+_MCP_GATED_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS)
 _LOOK_ONLY = "This session may only look at things. Say what you would do instead."
 # So many seconds a question waits for the words before it.
 _PATIENCE = 2.0
@@ -54,7 +68,10 @@ class ClaudeCode:
         self._note_limit = note_limit or (lambda _: None)
         self._efforts_of = efforts_of
         self._bridge = PermissionBridge(
-            self._decide, ask_for_key=lambda name, why: self._turn.ask_for_key(name, why)
+            self._decide,
+            ask_for_key=lambda name, why: self._turn.ask_for_key(name, why),
+            proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
+            scrub=lambda text: self._turn.scrub_text(text),
         )
         self._config: str | None = None
         self._process: AgentProcess | None = None
@@ -72,6 +89,8 @@ class ClaudeCode:
         self._last_model: str | None = None
         # The steps that its output has told of. The question about one comes over another line.
         self._told: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
+        # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
+        self._proxy_steps: set[str] = set()
 
     async def open(self) -> None:
         await self._bridge.start()
@@ -89,6 +108,7 @@ class ClaudeCode:
         self._provisional_children.clear()
         self._helper_names.clear()
         self._told.clear()
+        self._proxy_steps.clear()
 
     async def close(self) -> None:
         await self._bridge.close()
@@ -115,10 +135,17 @@ class ClaudeCode:
         mcp_token = str((config_dir / "mcp-token").resolve())
         mcp_json = str((config_dir / "mcp.json").resolve())
         deny_paths = list(dict.fromkeys((key, mcp_token, mcp_json)))
+        allow_mcp = [
+            f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}",
+            *(f"mcp__{SERVER_NAME}__{name}" for name in _READ_ONLY_PROXY_TOOLS),
+        ]
+        # Let web/tool calls go straight to PermissionBridge so approval runs once, outside ask/plan.
+        if mode not in ("ask", "plan"):
+            allow_mcp += [f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS]
         settings: dict[str, Any] = {
             "showThinkingSummaries": True,
             "permissions": {
-                "allow": [f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}"],
+                "allow": allow_mcp,
                 "deny": [
                     rule
                     for path in deny_paths
@@ -154,7 +181,18 @@ class ClaudeCode:
         disallowed: list[str] = []
         if mode == "ask":
             # Commands too: the person's own settings may let some through without a question.
-            disallowed = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"]
+            disallowed = [
+                "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash",
+                "WebSearch", "WebFetch",
+                *(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS),
+            ]
+        elif mode == "plan":
+            if policy == "read_only":
+                disallowed = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+            disallowed += [
+                "WebSearch", "WebFetch",
+                *(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS),
+            ]
         elif policy == "read_only":
             disallowed = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
         # Kept out of `--settings` so the sandbox still lets programs read `.env`.
@@ -395,6 +433,13 @@ class ClaudeCode:
             if not isinstance(block, dict) or block.get("type") != "tool_result":
                 continue
             tool_use_id = str(block["tool_use_id"])
+            if tool_use_id in self._proxy_steps:
+                self._proxy_steps.discard(tool_use_id)
+                for draft_key in [k for k in self._drafts if k[0] == tool_use_id]:
+                    del self._drafts[draft_key]
+                if parent_id is None:
+                    await self._turn.status("thinking", "Thinking")
+                continue
             if tool_use_id in self._provisional:
                 if not await self._claim_owner(tool_use_id, parent_id):
                     continue
@@ -493,6 +538,9 @@ class ClaudeCode:
                 return
         if name in _HIDDEN:
             return
+        if name in _MCP_GATED_PROXY:
+            self._proxy_steps.add(id)
+            return
         if self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
             return
         step_name, arguments = self._in_our_words(name, given)
@@ -541,6 +589,24 @@ class ClaudeCode:
                 return "helper", {"task": given.get("description") or "", **given}
         if name == f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}":
             return KEY_TOOL_NAME, {"name": given.get("name") or "", "why": given.get("why") or ""}
+        if name == f"mcp__{SERVER_NAME}__{WEB_SEARCH_TOOL_NAME}":
+            return WEB_SEARCH_TOOL_NAME, {"query": given.get("query") or ""}
+        if name == f"mcp__{SERVER_NAME}__{WEB_FETCH_TOOL_NAME}":
+            return WEB_FETCH_TOOL_NAME, {"url": given.get("url") or ""}
+        if name == f"mcp__{SERVER_NAME}__{DESCRIBE_TOOL_NAME}":
+            return DESCRIBE_TOOL_NAME, {
+                k: given.get(k) for k in ("server", "tool", "query") if given.get(k) is not None
+            }
+        if name == f"mcp__{SERVER_NAME}__{CALL_TOOL_NAME}":
+            return CALL_TOOL_NAME, {
+                "server": given.get("server") or "",
+                "tool": given.get("tool") or "",
+                "arguments": given.get("arguments") if isinstance(given.get("arguments"), dict) else {},
+            }
+        if name == f"mcp__{SERVER_NAME}__{USE_SKILL_TOOL_NAME}":
+            return USE_SKILL_TOOL_NAME, {
+                k: given.get(k) for k in ("name", "path", "query") if given.get(k) is not None
+            }
         if match := re.fullmatch(r"mcp__(.+?)__(.+)", name):
             return "other_tool", {"tool": match[2], "from": match[1], **given}
         return "other_tool", {"tool": name, **given}
@@ -581,8 +647,18 @@ class ClaudeCode:
         parent_id = self._child_parents.get(id)
         helper = self._helper_names.get(parent_id) if parent_id else None
         allowed = {"behavior": "allow", "updatedInput": given}
-        if name == f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}":
+        if name == f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}" or name in _MCP_READ_ONLY_PROXY:
             return allowed
+        if name in _MCP_GATED_PROXY:
+            canonical = name.removeprefix(f"mcp__{SERVER_NAME}__")
+            self._proxy_steps.add(id)
+            if await self._turn.approve_outer_proxy_call(
+                canonical, given, parent_call_id=parent_id, helper_name=helper
+            ):
+                return allowed
+            if (await self._turn.session_now()).agent_mode in ("ask", "plan"):
+                return no(_LOOK_ONLY)
+            return no("The person said no to this step. Ask what they want instead, or go on without it.")
         if name == "AskUserQuestion":
             answers: dict[str, str] = {}
             for asked in given.get("questions") or []:

@@ -18,7 +18,16 @@ from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, program_failed, sign_in_first
 from ..work_details import limit_of, moment
-from .bridge import KEY_TOOL_NAME, SERVER_NAME, PermissionBridge
+from .bridge import (
+    CALL_TOOL_NAME,
+    DESCRIBE_TOOL_NAME,
+    KEY_TOOL_NAME,
+    SERVER_NAME,
+    USE_SKILL_TOOL_NAME,
+    WEB_FETCH_TOOL_NAME,
+    WEB_SEARCH_TOOL_NAME,
+    PermissionBridge,
+)
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, is_taint_gated, short_path
 
@@ -26,7 +35,8 @@ from .turn import AgentTurn, Ending, is_taint_gated, short_path
 _KEY_TIMEOUT_SECONDS = 3600
 
 _PLAN_STATUS = {"pending": "pending", "inProgress": "in_progress", "completed": "done"}
-_CODEX_AUTO_MCP_TOOLS = frozenset({KEY_TOOL_NAME, "describe_tool", "use_skill"})
+_GATED_PROXY_TOOLS = frozenset({WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME})
+_CODEX_AUTO_MCP_TOOLS = frozenset({KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME})
 _ELICIT_MESSAGE_RE = re.compile(rf"Allow\s+{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)\??")
 _ELICIT_REF_RE = re.compile(rf"{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)")
 _LOOK_ONLY = {
@@ -70,7 +80,11 @@ class Codex:
         self._note_usage = note_usage or (lambda _: None)
         self._note_limit = note_limit or (lambda _: None)
         self._efforts_of = efforts_of
-        self._bridge = PermissionBridge(ask_for_key=self._turn.ask_for_key)
+        self._bridge = PermissionBridge(
+            ask_for_key=lambda name, why: self._turn.ask_for_key(name, why),
+            proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
+            scrub=lambda text: self._turn.scrub_text(text),
+        )
         self._peer: RpcPeer | None = None
         self._is_open = False
         self._started_tainted = False
@@ -89,6 +103,9 @@ class Codex:
         self._last_total: tuple[int, int, int] | None = None
         self._turn_start_total: tuple[int, int, int] | None = None
         self._started_resumed = bool(ref)
+        # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
+        self._proxy_steps: set[str] = set()
+        self._proxy_items: dict[str, tuple[str, dict[str, Any]]] = {}
 
     async def open(self) -> None:
         await self._bridge.start()
@@ -112,6 +129,8 @@ class Codex:
             self._files.clear()
             self._child_parents.clear()
             self._helper_names.clear()
+            self._proxy_steps.clear()
+            self._proxy_items.clear()
             self._last_total = None
             await peer.close()
 
@@ -222,7 +241,10 @@ class Codex:
                     SERVER_NAME: {
                         **where,
                         "tool_timeout_sec": _KEY_TIMEOUT_SECONDS,
-                        "tools": {KEY_TOOL_NAME: {"approval_mode": "approve"}},
+                        "tools": {
+                            name: {"approval_mode": "approve"}
+                            for name in (KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME)
+                        },
                     }
                 }
             },
@@ -441,10 +463,24 @@ class Codex:
                 # Keep the original spawning call when later wait/sendInput items reuse the thread.
                 self._child_parents.setdefault(child_id, step_id)
 
+    def _gated_proxy_item(self, item: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+        if not self._bridge.is_running or item.get("type") not in ("mcpToolCall", "dynamicToolCall"):
+            return None
+        place = item.get("server") or item.get("namespace") or ""
+        tool = item.get("tool")
+        if place != SERVER_NAME or tool not in _GATED_PROXY_TOOLS:
+            return None
+        given = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+        return str(tool), given
+
     async def _begin(
         self, item: dict[str, Any], *, parent_call_id: str | None = None
     ) -> None:
         id = item["id"]
+        if (proxy := self._gated_proxy_item(item)) is not None:
+            self._proxy_steps.add(id)
+            self._proxy_items[id] = proxy
+            return
         if self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
             return
         helper = self._helper_names.get(parent_call_id) if parent_call_id else None
@@ -501,6 +537,12 @@ class Codex:
                 await turn.new_paragraph()
                 await turn.say(item.get("text") or "")
             return
+        if id in self._proxy_steps or self._gated_proxy_item(item) is not None:
+            self._proxy_steps.discard(id)
+            self._proxy_items.pop(id, None)
+            if parent_call_id is None:
+                await turn.status("thinking", "Thinking")
+            return
         await self._begin(item, parent_call_id=parent_call_id)  # Some come only once they are done.
         steps = self._files.get(id) or [id]
         status = item.get("status")
@@ -546,8 +588,28 @@ class Codex:
         if kind in ("mcpToolCall", "dynamicToolCall"):
             place = item.get("server") or item.get("namespace") or ""
             given = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
-            if self._bridge.is_running and place == SERVER_NAME and item.get("tool") == KEY_TOOL_NAME:
-                return KEY_TOOL_NAME, {"name": given.get("name") or "", "why": given.get("why") or ""}
+            if self._bridge.is_running and place == SERVER_NAME:
+                tool = item.get("tool")
+                if tool == KEY_TOOL_NAME:
+                    return KEY_TOOL_NAME, {"name": given.get("name") or "", "why": given.get("why") or ""}
+                if tool == WEB_SEARCH_TOOL_NAME:
+                    return WEB_SEARCH_TOOL_NAME, {"query": given.get("query") or ""}
+                if tool == WEB_FETCH_TOOL_NAME:
+                    return WEB_FETCH_TOOL_NAME, {"url": given.get("url") or ""}
+                if tool == DESCRIBE_TOOL_NAME:
+                    return DESCRIBE_TOOL_NAME, {
+                        k: given.get(k) for k in ("server", "tool", "query") if given.get(k) is not None
+                    }
+                if tool == CALL_TOOL_NAME:
+                    return CALL_TOOL_NAME, {
+                        "server": given.get("server") or "",
+                        "tool": given.get("tool") or "",
+                        "arguments": given.get("arguments") if isinstance(given.get("arguments"), dict) else {},
+                    }
+                if tool == USE_SKILL_TOOL_NAME:
+                    return USE_SKILL_TOOL_NAME, {
+                        k: given.get(k) for k in ("name", "path", "query") if given.get(k) is not None
+                    }
             return "other_tool", {"tool": item.get("tool"), "from": place, "with": item.get("arguments")}
         if kind == "collabAgentToolCall" and (
             item.get("tool") == "spawnAgent" or item.get("prompt")
@@ -627,37 +689,59 @@ class Codex:
                 tool_name = _elicitation_tool(params, meta)
                 if tool_name in _CODEX_AUTO_MCP_TOOLS:
                     return {"action": "accept"}
-                await self._turn._runner._wait_pending_taint(self._turn.session.id)
-                if self._turn._runner.tainted_by(self._turn.session.id):
-                    if id and self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
-                        return {"action": "decline"}
-                    reuse = bool(
-                        id
-                        and (existing := self._turn._steps.get(id)) is not None
-                        and _matches_elicitation_step(existing[1], tool_name)
+                session = await self._turn.session_now()
+                if session.agent_mode in ("ask", "plan"):
+                    return {"action": "decline"}
+                if (
+                    tool_name in _GATED_PROXY_TOOLS
+                    and (proxy := self._proxy_items.get(id)) is not None
+                    and proxy[0] == tool_name
+                ):
+                    allowed = await self._turn.approve_outer_proxy_call(
+                        proxy[0],
+                        proxy[1],
+                        parent_call_id=parent_call_id,
+                        helper_name=helper,
                     )
-                    synthetic = not reuse
-                    step_id = id if reuse else f"elicit_{uuid.uuid4().hex[:8]}"
-                    if synthetic:
-                        # Map approval-only steps to other_tool so closing them never records fake taint.
-                        await self._turn.step(
-                            step_id,
-                            "other_tool",
-                            {"tool": tool_name or "a tool", "from": SERVER_NAME},
-                            parent_call_id=parent_call_id,
-                            helper_name=helper,
-                        )
-                    allowed = await self._allowed(step_id, why=str(params.get("message") or ""))
-                    if synthetic and allowed:
-                        await self._turn.end_step(step_id, output="Approved.", worked=True)
                     return {"action": "accept" if allowed else "decline"}
-                return {"action": "accept"}
+                await self._turn._runner._wait_pending_taint(self._turn.session.id)
+                tainted = bool(self._turn._runner.tainted_by(self._turn.session.id))
+                if not tainted and tool_name is None:
+                    return {"action": "decline"}
+                if id and self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
+                    return {"action": "decline"}
+                reuse = bool(
+                    id
+                    and (existing := self._turn._steps.get(id)) is not None
+                    and _matches_elicitation_step(existing[1], tool_name)
+                )
+                synthetic = not reuse
+                step_id = id if reuse else f"elicit_{uuid.uuid4().hex[:8]}"
+                if synthetic:
+                    # Map approval-only steps to other_tool so closing them never records fake taint.
+                    await self._turn.step(
+                        step_id,
+                        "other_tool",
+                        {"tool": tool_name or "a tool", "from": SERVER_NAME},
+                        parent_call_id=parent_call_id,
+                        helper_name=helper,
+                    )
+                allowed = await self._allowed(
+                    step_id,
+                    why=str(params.get("message") or ""),
+                    always_ask=not tainted,
+                )
+                if synthetic and allowed:
+                    await self._turn.end_step(step_id, output="Approved.", worked=True)
+                return {"action": "accept" if allowed else "decline"}
             return {"action": "decline"}
         raise RpcError(-32601, "Not supported")
 
-    async def _allowed(self, step: str, *, command: str | None = None, why: str = "") -> bool:
+    async def _allowed(
+        self, step: str, *, command: str | None = None, why: str = "", always_ask: bool = False
+    ) -> bool:
         try:
-            return await self._turn.may(step, command=command, why=why)
+            return await self._turn.may(step, command=command, why=why, always_ask=always_ask)
         except asyncio.CancelledError:
             if (task := asyncio.current_task()) is not None and task.cancelling():
                 raise

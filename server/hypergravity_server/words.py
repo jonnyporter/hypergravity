@@ -2094,6 +2094,13 @@ def server_did_not_start(name: str) -> Sentence:
     return f"{name} couldn’t start. Other servers still work."
 
 
+# Boundary note shown on external agents describing what taint protection covers.
+# words: draft
+EXTERNAL_TAINT_BOUNDARY: Sentence = (
+    "Hypergravity checks every tool call it mediates. Built-in actions or commands already started by this agent can’t be stopped mid-turn."
+)
+
+
 # ------------------------------------------------------------- project actions
 
 # `t3.json` exists and cannot be parsed as a valid object with a `scripts` list.

@@ -7,6 +7,8 @@ need to know nothing about the agent behind them.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -19,10 +21,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import words
+from .. import tools_web, words
 from ..db import utc_now
 from ..files import env
 from ..git_run import GitProblem
+from ..hyg.words import plain, web_place
+from ..mcp_client import McpError, sanitize_error
+from ..mcp_secrets import SecretStoreError
 from ..models import (
     ApprovalRequest,
     ChatMessage,
@@ -32,9 +37,11 @@ from ..models import (
     ToolCallItem,
     UserQuestion,
 )
-from ..tools import starts_programs, truncate_output
+from ..skills import SkillSecurityError, SkillSummary, discover_skills, use_skill
+from ..tools import MAX_OUTPUT_CHARS, starts_programs, truncate_output
 from ..work_agreed import AgreedMissing, WorkAgreed
 from ..work import clean_taint_source
+from .bridge import redact_secrets
 
 if TYPE_CHECKING:
     from ..agent import AgentRunner
@@ -43,7 +50,33 @@ logger = logging.getLogger(__name__)
 _OPEN = ("running", "pending_approval", "waiting_answer")
 _CHANGES = ("edit_file", "write_file")
 _SAVE_EVERY_SECONDS = 2.0
+_PROXY_APPROVAL_TTL_SECONDS = 60.0
 _AGREED_BY_KEEPER: weakref.WeakKeyDictionary[Any, WorkAgreed] = weakref.WeakKeyDictionary()
+
+
+@dataclass
+class _ProxyApproval:
+    step_id: str
+    tool_name: str
+    args_digest: str
+    schema_hash: str
+    tainted: bool
+    agent_mode: str
+    sandbox_policy: str
+    workspace_path: str
+    policy_revision: int
+    session_policy_revision: int
+    expires_at: float
+
+
+def _proxy_args_digest(tool_name: str, arguments: dict[str, Any]) -> str:
+    encoded = json.dumps(
+        {"tool": tool_name, "arguments": arguments},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _agreed_for(runner: AgentRunner, keeper: Any) -> WorkAgreed:
@@ -80,7 +113,7 @@ TAINT_GATED_TOOLS = frozenset({"run_command", "web_search", "web_fetch", "call_t
 
 def is_taint_gated(tool_name: str, *, command: str | None = None) -> bool:
     """Whether an action needs fresh approval whenever outside text has been read."""
-    # External MCP tools from Claude, Codex, and ACP map to other_tool until 3b separates them.
+    # Third-party external MCP tools map to other_tool; proxied calls use canonical names.
     return tool_name in TAINT_GATED_TOOLS or tool_name == "other_tool" or command is not None
 
 
@@ -110,6 +143,7 @@ class AgentTurn:
         self._has_spoken = False
         self._prompt_open = True
         self._key_waits: list[tuple[str, str]] = []
+        self._proxy_approvals: list[_ProxyApproval] = []
 
     @property
     def folder(self) -> str:
@@ -129,6 +163,7 @@ class AgentTurn:
     def close_prompt(self) -> None:
         """Marks the current prompt as ending so late tool calls cannot open new key cards."""
         self._prompt_open = False
+        self._proxy_approvals.clear()
 
     def _is_ending(self) -> bool:
         rt = self._runner._rt(self.session.id)
@@ -416,7 +451,14 @@ class AgentTurn:
         """With what was changed in it since the turn began."""
         return await self._runner.db.get_session(self.session.id) or self.session
 
-    async def may(self, id: str, *, command: str | None = None, why: str = "") -> bool:
+    async def may(
+        self,
+        id: str,
+        *,
+        command: str | None = None,
+        why: str = "",
+        always_ask: bool = False,
+    ) -> bool:
         """Whether the person allows a step, which has to be known already."""
         session = await self.session_now()
         known = self._steps.get(id)
@@ -435,7 +477,7 @@ class AgentTurn:
         start_tainted = bool(tainted)
         taint_gated = start_tainted and is_taint_gated(tool.name, command=command)
         # Check taint before the auto + unrestricted early return so tainted calls always ask.
-        if not taint_gated:
+        if not taint_gated and not always_ask:
             # Alone it may do everything only where nothing holds it back. Otherwise the agent
             # has settled by itself what is safe, and what it still asks about goes to the person.
             if session.agent_mode == "auto" and session.sandbox_policy == "unrestricted":
@@ -447,7 +489,8 @@ class AgentTurn:
             if tool.name == "run_command" and self._runner.is_always_allowed(session, command):
                 return True
 
-        summary = why or _in_short(tool)
+        # Escape invisible/bidi chars and collapse newlines before storing or broadcasting.
+        summary = " ".join(plain(why or _in_short(tool), strict=True).split())
         if tainted:
             source = clean_taint_source(self._runner.nets.out_of(session.id, tainted[0]))
             if source:
@@ -649,6 +692,622 @@ class AgentTurn:
                 await self.status("thinking", "Thinking")
         return self._runner.nets.out_of(self.session.id, answer)
 
+    def _tools_store(self) -> Any | None:
+        return getattr(self._runner, "tools", None)
+
+    def scrub_text(self, text: str) -> str:
+        """Scrubs session `.env` values, MCP secrets, and targeted secret patterns."""
+        if not text:
+            return text
+        cleaned = self._runner.nets.out_of(self.session.id, text)
+        store = self._tools_store()
+        if store is not None and hasattr(store, "secrets") and hasattr(store.secrets, "scrubber"):
+            cleaned = store.secrets.scrubber.out_of(cleaned)
+        return redact_secrets(cleaned)
+
+    def _prune_proxy_approvals(self) -> None:
+        now = time.monotonic()
+        self._proxy_approvals = [entry for entry in self._proxy_approvals if entry.expires_at > now]
+
+    def _record_proxy_approval(
+        self,
+        *,
+        step_id: str,
+        tool_name: str,
+        digest_args: dict[str, Any],
+        schema_hash: str,
+        tainted: bool,
+        session: SessionSummary,
+        policy_revision: int,
+        session_policy_revision: int,
+    ) -> None:
+        self._prune_proxy_approvals()
+        self._proxy_approvals.append(
+            _ProxyApproval(
+                step_id=step_id,
+                tool_name=tool_name,
+                args_digest=_proxy_args_digest(tool_name, digest_args),
+                schema_hash=schema_hash,
+                tainted=tainted,
+                agent_mode=session.agent_mode,
+                sandbox_policy=session.sandbox_policy,
+                workspace_path=session.workspace_path,
+                policy_revision=policy_revision,
+                session_policy_revision=session_policy_revision,
+                expires_at=time.monotonic() + _PROXY_APPROVAL_TTL_SECONDS,
+            )
+        )
+
+    def _take_proxy_approval(
+        self,
+        *,
+        tool_name: str,
+        digest_args: dict[str, Any],
+        schema_hash: str,
+        tainted: bool,
+        session: SessionSummary,
+    ) -> str | None:
+        self._prune_proxy_approvals()
+        digest = _proxy_args_digest(tool_name, digest_args)
+        rt = self._runner._rt(session.id)
+        for index, entry in enumerate(self._proxy_approvals):
+            if (
+                entry.tool_name != tool_name
+                or entry.args_digest != digest
+                or entry.schema_hash != schema_hash
+                or entry.agent_mode != session.agent_mode
+                or entry.sandbox_policy != session.sandbox_policy
+                or entry.workspace_path != session.workspace_path
+                or entry.policy_revision != rt.policy_revision
+                or entry.session_policy_revision != rt.session_policy_revision
+            ):
+                continue
+            if not entry.tainted and tainted:
+                continue
+            self._proxy_approvals.pop(index)
+            return entry.step_id
+        return None
+
+    async def approve_outer_proxy_call(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any],
+        *,
+        parent_call_id: str | None = None,
+        helper_name: str | None = None,
+    ) -> bool:
+        """Runs one authoritative approval for a proxied call and reuses the step inside PermissionBridge."""
+        session = await self.session_now()
+        if session.agent_mode in ("ask", "plan"):
+            return False
+        store = self._tools_store()
+        if tool_name == "web_search":
+            query = str(arguments.get("query") or "").strip()
+            if not query or store is None or not store.config.web.enabled:
+                return False
+            step_args: dict[str, Any] = {"query": query}
+            digest_args: dict[str, Any] = {"query": query}
+            schema_hash = ""
+            why = words.wants_to_search_web(query)
+            always_ask = False
+        elif tool_name == "web_fetch":
+            url = str(arguments.get("url") or "").strip()
+            if not url or store is None or not store.config.web.enabled:
+                return False
+            place = web_place(url) or url
+            step_args = {"url": url}
+            digest_args = {"url": url}
+            schema_hash = ""
+            why = words.wants_to_open(place)
+            always_ask = False
+        elif tool_name == "call_tool":
+            server_ref = str(arguments.get("server") or "").strip()
+            tool_ref = str(arguments.get("tool") or "").strip()
+            raw_args = arguments.get("arguments")
+            if not server_ref or not tool_ref or store is None:
+                return False
+            if raw_args is None:
+                tool_args: dict[str, Any] = {}
+            elif isinstance(raw_args, dict):
+                tool_args = raw_args
+            else:
+                return False
+            server = self._find_server(store, server_ref)
+            tool = self._find_tool(server, tool_ref) if server is not None else None
+            if (
+                server is None
+                or tool is None
+                or not tool.enabled
+                or tool.mode == "blocked"
+                or store._clients.get(server.id) is None
+            ):
+                return False
+            await self._runner._wait_pending_taint(session.id)
+            if self._tool_is_pre_allowed(session, server, tool):
+                return True
+            step_args = {
+                "server_id": server.id,
+                "server": server.name,
+                "tool": tool.name,
+                "schema_hash": tool.schema_hash,
+                "arguments": tool_args,
+            }
+            digest_args = {"server_id": server.id, "tool": tool.name, "arguments": tool_args}
+            schema_hash = tool.schema_hash
+            why = words.wants_to_run_tool(tool.name, server.name)
+            always_ask = True
+        else:
+            return False
+
+        proxy_id = f"proxy_{uuid.uuid4().hex[:8]}"
+        await self.step(
+            proxy_id,
+            tool_name,
+            step_args,
+            parent_call_id=parent_call_id,
+            helper_name=helper_name,
+        )
+        try:
+            await self._runner._wait_pending_taint(session.id)
+            start_tainted = bool(self._runner.tainted_by(session.id))
+            if not await self.may(proxy_id, why=why, always_ask=always_ask):
+                return False
+            fresh = await self.session_now()
+            if fresh.agent_mode in ("ask", "plan"):
+                await self.refuse_step(proxy_id, "Blocked: this session may only look.")
+                return False
+            await self._runner._wait_pending_taint(session.id)
+            fresh_tainted = bool(self._runner.tainted_by(session.id))
+            if not start_tainted and fresh_tainted:
+                await self.refuse_step(
+                    proxy_id, "Blocked: this session read outside content before this step ran."
+                )
+                return False
+            if tool_name == "call_tool":
+                assert store is not None
+                fresh_server = self._find_server(store, digest_args["server_id"])
+                fresh_tool = (
+                    self._find_tool(fresh_server, digest_args["tool"])
+                    if fresh_server is not None
+                    else None
+                )
+                if (
+                    fresh_server is None
+                    or fresh_tool is None
+                    or not fresh_tool.enabled
+                    or fresh_tool.mode == "blocked"
+                    or fresh_tool.schema_hash != schema_hash
+                    or store._clients.get(fresh_server.id) is None
+                ):
+                    await self.refuse_step(
+                        proxy_id, "Blocked: this tool changed or became unavailable before it ran."
+                    )
+                    return False
+            rt = self._runner._rt(session.id)
+            self._record_proxy_approval(
+                step_id=proxy_id,
+                tool_name=tool_name,
+                digest_args=digest_args,
+                schema_hash=schema_hash,
+                tainted=start_tainted,
+                session=fresh,
+                policy_revision=rt.policy_revision,
+                session_policy_revision=rt.session_policy_revision,
+            )
+            return True
+        except asyncio.CancelledError:
+            await self.refuse_step(proxy_id, "Stopped before this step finished.")
+            raise
+
+    def _project_root(self) -> str:
+        if self._runner.keeper is not None:
+            return os.path.realpath(self._runner.keeper.project_of(self.session))
+        return os.path.realpath(self.session.copy_of or self.session.workspace_path)
+
+    def _servers_in_scope(self, store: Any) -> list[Any]:
+        project = self._project_root()
+        return [
+            server
+            for server in store.config.servers
+            if server.enabled and (server.scope == "global" or project in server.projects)
+        ]
+
+    def _find_server(self, store: Any, ref: str) -> Any | None:
+        servers = self._servers_in_scope(store)
+        exact = next((server for server in servers if server.id == ref), None)
+        if exact is not None:
+            return exact
+        ref_cf = ref.casefold()
+        return next((server for server in servers if server.name.casefold() == ref_cf), None)
+
+    def _find_tool(self, server: Any, tool_name: str) -> Any | None:
+        exact = next((tool for tool in server.tools if tool.name == tool_name), None)
+        if exact is not None:
+            return exact
+        name_cf = tool_name.casefold()
+        return next((tool for tool in server.tools if tool.name.casefold() == name_cf), None)
+
+    def _skills_in_scope(self, store: Any) -> list[SkillSummary]:
+        project = self._project_root()
+        result = discover_skills(
+            project=project,
+            extra_folders=store.config.skill_folders,
+            overrides=store._skill_overrides(),
+        )
+        return [
+            skill
+            for skill in result.skills
+            if skill.scope == "global" or not skill.projects or project in skill.projects
+        ]
+
+    async def _record_taint_now(self, session_id: str, source: str) -> None:
+        if self._runner.keeper is not None:
+            await self._runner.keeper.taint(session_id, source)
+
+    def _tool_is_pre_allowed(self, session: SessionSummary, server: Any, tool: Any) -> bool:
+        if self._runner.tainted_by(session.id):
+            return False
+        if not tool.schema_hash or tool.schema_changed:
+            return False
+        if tool.mode == "allow" and tool.allowed_schema_hash == tool.schema_hash:
+            return True
+        return bool(
+            self._runner.keeper is not None
+            and self._runner.keeper.is_tool_always_allowed(
+                session, server.id, tool.name, tool.schema_hash
+            )
+        )
+
+    async def call_proxy_tool(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
+        """Executes one of the 5 proxied tools over PermissionBridge with taint and secret scrubbing."""
+        if name == "describe_tool":
+            return await self._proxy_describe_tool(arguments)
+        if name == "use_skill":
+            return await self._proxy_use_skill(arguments)
+        if name == "web_search":
+            return await self._proxy_web_search(arguments)
+        if name == "web_fetch":
+            return await self._proxy_web_fetch(arguments)
+        if name == "call_tool":
+            return await self._proxy_call_tool(arguments)
+        return f"Unknown tool: {self.scrub_text(name)}.", True
+
+    async def _proxy_describe_tool(self, arguments: dict[str, Any]) -> tuple[str, bool]:
+        await self._ensure_nets()
+        store = self._tools_store()
+        if store is None:
+            return "No external MCP servers are configured.", False
+        server_ref = str(arguments.get("server") or "").strip()
+        tool_ref = str(arguments.get("tool") or "").strip()
+        query = str(arguments.get("query") or "").strip()
+        if server_ref:
+            match = self._find_server(store, server_ref)
+            if match is None:
+                return f"Server not found: {self.scrub_text(server_ref)}.", True
+            servers = [match]
+        else:
+            servers = self._servers_in_scope(store)
+        if tool_ref:
+            for server in servers:
+                tool = self._find_tool(server, tool_ref)
+                if tool is not None and tool.enabled:
+                    return self.scrub_text(truncate_output(_format_tool_detail(server, tool), MAX_OUTPUT_CHARS)), False
+            return f"Tool not found: {self.scrub_text(tool_ref)}.", True
+        terms = query.casefold().split()
+        matches: list[tuple[tuple[int, str, str], str]] = []
+        for server in servers:
+            scope_rank = 0 if server.scope == "project" else 1
+            for tool in server.tools:
+                if not tool.enabled:
+                    continue
+                haystack = f"{server.name} {tool.name} {tool.description}".casefold()
+                if terms and not all(term in haystack for term in terms):
+                    continue
+                line = f"- {server.name} / {tool.name} (mode: {tool.mode})"
+                if tool.description:
+                    line += f": {tool.description}"
+                if tool.schema_changed:
+                    line += " [schema changed, review before allowing]"
+                matches.append(((scope_rank, server.name.casefold(), tool.name.casefold()), line))
+        if not matches:
+            return (
+                f"No enabled MCP tools matched {self.scrub_text(query)!r}."
+                if query
+                else "No enabled MCP tools are available."
+            ), False
+        matches.sort(key=lambda item: item[0])
+        output = "\n".join(line for _, line in matches)
+        return self.scrub_text(truncate_output(output, MAX_OUTPUT_CHARS)), False
+
+    async def _proxy_use_skill(self, arguments: dict[str, Any]) -> tuple[str, bool]:
+        await self._ensure_nets()
+        store = self._tools_store()
+        if store is None:
+            return "No skills are available.", False
+        name = arguments.get("name")
+        path = arguments.get("path")
+        query = arguments.get("query")
+        skills = await asyncio.to_thread(self._skills_in_scope, store)
+        try:
+            output = await asyncio.to_thread(
+                use_skill,
+                skills,
+                name=name if isinstance(name, str) else None,
+                path=path if isinstance(path, str) else None,
+                query=query if isinstance(query, str) else None,
+                max_chars=MAX_OUTPUT_CHARS,
+            )
+        except (SkillSecurityError, PermissionError, FileNotFoundError, IsADirectoryError, ValueError, OSError) as exc:
+            return self.scrub_text(str(exc)), True
+        return self.scrub_text(output), False
+
+    async def _proxy_web_search(self, arguments: dict[str, Any]) -> tuple[str, bool]:
+        session = await self.session_now()
+        if session.agent_mode in ("ask", "plan"):
+            return words.WEB_READ_ONLY, True
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            return "Enter search words first.", True
+        store = self._tools_store()
+        if store is None or not store.config.web.enabled:
+            return words.WEB_DISABLED, True
+        await self._runner._wait_pending_taint(session.id)
+        start_tainted = bool(self._runner.tainted_by(session.id))
+        reused_id = self._take_proxy_approval(
+            tool_name="web_search",
+            digest_args={"query": query},
+            schema_hash="",
+            tainted=start_tainted,
+            session=session,
+        )
+        proxy_id = reused_id or f"proxy_{uuid.uuid4().hex[:8]}"
+        if reused_id is None:
+            await self.step(proxy_id, "web_search", {"query": query})
+        try:
+            if reused_id is None and not await self.may(proxy_id, why=words.wants_to_search_web(query)):
+                fresh = await self.session_now()
+                if fresh.agent_mode in ("ask", "plan"):
+                    return words.WEB_READ_ONLY, True
+                return self.scrub_text(self._steps[proxy_id][1].output or "Rejected by user."), True
+            fresh = await self.session_now()
+            if fresh.agent_mode in ("ask", "plan"):
+                await self.refuse_step(proxy_id, words.WEB_READ_ONLY)
+                return words.WEB_READ_ONLY, True
+            web = store.config.web
+            if not web.enabled:
+                await self.refuse_step(proxy_id, words.WEB_DISABLED)
+                return words.WEB_DISABLED, True
+            await self._ensure_nets()
+            api_key: str | None = None
+            if web.provider == "custom" and store.secrets.has_web_key():
+                try:
+                    api_key = await asyncio.to_thread(store.secrets.get_web_key)
+                except SecretStoreError as exc:
+                    msg = self.scrub_text(str(exc))
+                    await self.refuse_step(proxy_id, msg)
+                    return msg, True
+            try:
+                result = await tools_web.web_search(
+                    query,
+                    provider=web.provider,
+                    custom_url=web.custom_url,
+                    api_key=api_key,
+                    allowed_domains=web.allowed_domains,
+                    blocked_domains=web.blocked_domains,
+                    allow_loopback=(web.provider == "custom" and _is_loopback_url(web.custom_url)),
+                    transport=store._http_transport,
+                    resolver=store._ip_resolver,
+                )
+            except tools_web.UnsafeURLError as exc:
+                msg = self.scrub_text(str(exc))
+                # Refuse pre-request blocks so WorkKeeper does not taint on hosts never read.
+                await self.refuse_step(proxy_id, msg)
+                return msg, True
+            except tools_web.WebError as exc:
+                msg = self.scrub_text(str(exc))
+                await self.end_step(proxy_id, output=msg, worked=False)
+                return msg, True
+            cleaned = self.scrub_text(truncate_output(result.content, MAX_OUTPUT_CHARS))
+            await self._record_taint_now(session.id, "web search")
+            await self.end_step(proxy_id, output=cleaned, worked=True)
+            return cleaned, False
+        except asyncio.CancelledError:
+            await self.refuse_step(proxy_id, "Stopped before this step finished.")
+            raise
+
+    async def _proxy_web_fetch(self, arguments: dict[str, Any]) -> tuple[str, bool]:
+        session = await self.session_now()
+        if session.agent_mode in ("ask", "plan"):
+            return words.WEB_READ_ONLY, True
+        url = str(arguments.get("url") or "").strip()
+        if not url:
+            return "Enter a web address first.", True
+        store = self._tools_store()
+        if store is None or not store.config.web.enabled:
+            return words.WEB_DISABLED, True
+        await self._runner._wait_pending_taint(session.id)
+        start_tainted = bool(self._runner.tainted_by(session.id))
+        reused_id = self._take_proxy_approval(
+            tool_name="web_fetch",
+            digest_args={"url": url},
+            schema_hash="",
+            tainted=start_tainted,
+            session=session,
+        )
+        proxy_id = reused_id or f"proxy_{uuid.uuid4().hex[:8]}"
+        if reused_id is None:
+            await self.step(proxy_id, "web_fetch", {"url": url})
+        try:
+            place = web_place(url) or url
+            if reused_id is None and not await self.may(proxy_id, why=words.wants_to_open(place)):
+                fresh = await self.session_now()
+                if fresh.agent_mode in ("ask", "plan"):
+                    return words.WEB_READ_ONLY, True
+                return self.scrub_text(self._steps[proxy_id][1].output or "Rejected by user."), True
+            fresh = await self.session_now()
+            if fresh.agent_mode in ("ask", "plan"):
+                await self.refuse_step(proxy_id, words.WEB_READ_ONLY)
+                return words.WEB_READ_ONLY, True
+            web = store.config.web
+            if not web.enabled:
+                await self.refuse_step(proxy_id, words.WEB_DISABLED)
+                return words.WEB_DISABLED, True
+            await self._ensure_nets()
+            try:
+                result = await tools_web.web_fetch(
+                    url,
+                    allowed_domains=web.allowed_domains,
+                    blocked_domains=web.blocked_domains,
+                    transport=store._http_transport,
+                    resolver=store._ip_resolver,
+                )
+            except tools_web.UnsafeURLError as exc:
+                msg = self.scrub_text(str(exc))
+                # Refuse pre-request blocks so WorkKeeper does not taint on hosts never read.
+                await self.refuse_step(proxy_id, msg)
+                return msg, True
+            except tools_web.WebError as exc:
+                msg = self.scrub_text(str(exc))
+                await self.end_step(proxy_id, output=msg, worked=False)
+                return msg, True
+            cleaned = self.scrub_text(truncate_output(result.content, MAX_OUTPUT_CHARS))
+            await self._record_taint_now(session.id, result.source or "web")
+            await self.end_step(proxy_id, output=cleaned, worked=True)
+            return cleaned, False
+        except asyncio.CancelledError:
+            await self.refuse_step(proxy_id, "Stopped before this step finished.")
+            raise
+
+    async def _proxy_call_tool(self, arguments: dict[str, Any]) -> tuple[str, bool]:
+        session = await self.session_now()
+        if session.agent_mode in ("ask", "plan"):
+            return "External tool calls aren’t allowed in Ask or Plan mode.", True  # words: draft
+        server_ref = str(arguments.get("server") or "").strip()
+        tool_ref = str(arguments.get("tool") or "").strip()
+        raw_args = arguments.get("arguments")
+        if not server_ref or not tool_ref:
+            return "Specify both server and tool.", True  # words: draft
+        if raw_args is None:
+            tool_args: dict[str, Any] = {}
+        elif isinstance(raw_args, dict):
+            tool_args = raw_args
+        else:
+            return "Tool arguments must be an object.", True  # words: draft
+        store = self._tools_store()
+        if store is None:
+            return "No external MCP servers are configured.", True  # words: draft
+        server = self._find_server(store, server_ref)
+        if server is None:
+            return f"Server not found: {self.scrub_text(server_ref)}.", True  # words: draft
+        tool = self._find_tool(server, tool_ref)
+        if tool is None or not tool.enabled:
+            return (
+                f"Tool not found on {self.scrub_text(server.name)}: {self.scrub_text(tool_ref)}.",  # words: draft
+                True,
+            )
+        if tool.mode == "blocked":
+            return (
+                f"{self.scrub_text(tool.name)} is blocked on {self.scrub_text(server.name)}.",  # words: draft
+                True,
+            )
+        client = store._clients.get(server.id)
+        if client is None:
+            return (
+                f"{self.scrub_text(server.name)} isn’t ready right now. Retry it under This Mac, Tools.",  # words: draft
+                True,
+            )
+        orig_schema_hash = tool.schema_hash
+        await self._runner._wait_pending_taint(session.id)
+        start_tainted = bool(self._runner.tainted_by(session.id))
+        reused_id = self._take_proxy_approval(
+            tool_name="call_tool",
+            digest_args={"server_id": server.id, "tool": tool.name, "arguments": tool_args},
+            schema_hash=orig_schema_hash,
+            tainted=start_tainted,
+            session=session,
+        )
+        proxy_id = reused_id or f"proxy_{uuid.uuid4().hex[:8]}"
+        if reused_id is None:
+            await self.step(
+                proxy_id,
+                "call_tool",
+                {
+                    "server_id": server.id,
+                    "server": server.name,
+                    "tool": tool.name,
+                    "schema_hash": orig_schema_hash,
+                    "arguments": tool_args,
+                },
+            )
+        try:
+            pre_allowed = reused_id is None and self._tool_is_pre_allowed(session, server, tool)
+            if reused_id is None and not pre_allowed:
+                if not await self.may(
+                    proxy_id,
+                    why=words.wants_to_run_tool(tool.name, server.name),
+                    always_ask=True,
+                ):
+                    return self.scrub_text(self._steps[proxy_id][1].output or "Rejected by user."), True
+            fresh_session = await self.session_now()
+            if fresh_session.agent_mode in ("ask", "plan"):
+                msg = "External tool calls aren’t allowed in Ask or Plan mode."  # words: draft
+                await self.refuse_step(proxy_id, msg)
+                return msg, True
+            fresh_server = self._find_server(store, server.id)
+            fresh_tool = self._find_tool(fresh_server, tool.name) if fresh_server is not None else None
+            fresh_client = store._clients.get(server.id) if fresh_server is not None else None
+            if (
+                fresh_server is None
+                or fresh_tool is None
+                or not fresh_tool.enabled
+                or fresh_tool.mode == "blocked"
+                or fresh_tool.schema_hash != orig_schema_hash
+                or fresh_client is None
+            ):
+                msg = "Blocked: this tool changed or became unavailable before it ran."  # words: draft
+                await self.refuse_step(proxy_id, msg)
+                return msg, True
+            await self._runner._wait_pending_taint(session.id)
+            if not start_tainted and self._runner.tainted_by(session.id):
+                msg = "Blocked: this session read outside content before this step ran."
+                await self.refuse_step(proxy_id, msg)
+                return msg, True
+            if pre_allowed and not self._tool_is_pre_allowed(fresh_session, fresh_server, fresh_tool):
+                msg = "Blocked: this tool’s permission changed before it ran."  # words: draft
+                await self.refuse_step(proxy_id, msg)
+                return msg, True
+            await self._ensure_nets()
+            try:
+                result = await fresh_client.call_tool(
+                    fresh_tool.name, tool_args, timeout=fresh_server.timeout_seconds
+                )
+            except TimeoutError:
+                msg = "The tool call timed out."  # words: draft
+                # No remote reply arrived, so refuse instead of triggering taint via status="error".
+                await self.refuse_step(proxy_id, msg)
+                return msg, True
+            except McpError as exc:
+                raw_msg = str(exc)
+                msg = self.scrub_text(sanitize_error(raw_msg, scrubber=self.scrub_text))
+                if raw_msg.startswith("Server error:"):
+                    await self._record_taint_now(session.id, fresh_server.name)
+                    await self.end_step(proxy_id, output=msg, worked=False)
+                else:
+                    await self.refuse_step(proxy_id, msg)
+                return msg, True
+            except Exception:
+                await self.end_step(proxy_id, output="Tool call failed.", worked=False)
+                raise
+            scrubbed = self.scrub_text(result.output)
+            safe_source = self.scrub_text(fresh_server.name)
+            wrapped = tools_web.wrap_external_content(scrubbed, safe_source, limit=MAX_OUTPUT_CHARS)
+            await self._record_taint_now(session.id, fresh_server.name)
+            await self.end_step(proxy_id, output=wrapped, worked=not result.is_error)
+            return wrapped, bool(result.is_error)
+        except asyncio.CancelledError:
+            await self.refuse_step(proxy_id, "Stopped before this step finished.")
+            raise
+
     def has_change(self, id: str) -> bool:
         """Whether it is known already what a step does to its file."""
         known = self._steps.get(id)
@@ -666,11 +1325,45 @@ class AgentTurn:
         """Nothing may look as if it still ran once the work is over."""
         self._prompt_open = False
         self._key_waits.clear()
+        self._proxy_approvals.clear()
         for id, (_, tool) in list(self._steps.items()):
             if tool.status in _OPEN:
                 await self.refuse_step(id, why)
         await self.end_message(outcome)
         self._status = ("", "")
+
+
+def _is_loopback_url(url: str | None) -> bool:
+    origin = tools_web.origin_of(url or "")
+    if origin is None:
+        return False
+    _, host, _ = origin
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_loopback
+
+
+def _format_tool_detail(server: Any, tool: Any) -> str:
+    lines = [
+        f"Server: {server.name} ({server.id})",
+        f"Tool: {tool.name}",
+        f"Mode: {tool.mode}",
+    ]
+    if tool.description:
+        lines.append(f"Description: {tool.description}")
+    if tool.schema_hash:
+        lines.append(f"Schema hash: {tool.schema_hash}")
+    if tool.schema_changed:
+        lines.append("Warning: This tool changed since you allowed it. Review before allowing again.")
+    if tool.annotations.read_only_hint:
+        lines.append("Note: Server claims read-only (hint only).")
+    return "\n".join(lines)
 
 
 def _in_short(tool: ToolCallItem) -> str:

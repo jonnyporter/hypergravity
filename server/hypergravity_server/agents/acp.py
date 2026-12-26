@@ -17,7 +17,16 @@ from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, program_failed
 from ..work_details import limit_of
-from .bridge import KEY_TOOL_NAME, SERVER_NAME, PermissionBridge
+from .bridge import (
+    CALL_TOOL_NAME,
+    DESCRIBE_TOOL_NAME,
+    KEY_TOOL_NAME,
+    SERVER_NAME,
+    USE_SKILL_TOOL_NAME,
+    WEB_FETCH_TOOL_NAME,
+    WEB_SEARCH_TOOL_NAME,
+    PermissionBridge,
+)
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
 
@@ -28,9 +37,25 @@ FOLLOW_EVERY = 1.0
 _UNKNOWN_SESSION = -32002
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _ENDINGS = {"max_tokens": "cut_off", "max_turn_requests": "turn_limit", "cancelled": "stopped"}
-_KEY_TOOL_TITLE = re.compile(
-    rf"(?:mcp_?_?)?{re.escape(SERVER_NAME)}(?:__|_|/|:|\.| - ){re.escape(KEY_TOOL_NAME)}"
-    rf"|{re.escape(KEY_TOOL_NAME)}\s*\({re.escape(SERVER_NAME)}(?:\b[^)]*)?\)",
+_OUR_MCP_ALLOWED_KEYS: dict[str, frozenset[str]] = {
+    KEY_TOOL_NAME: frozenset({"name", "why"}),
+    WEB_SEARCH_TOOL_NAME: frozenset({"query"}),
+    WEB_FETCH_TOOL_NAME: frozenset({"url"}),
+    DESCRIBE_TOOL_NAME: frozenset({"server", "tool", "query"}),
+    CALL_TOOL_NAME: frozenset({"server", "tool", "arguments"}),
+    USE_SKILL_TOOL_NAME: frozenset({"name", "path", "query"}),
+}
+_OUR_MCP_AUTO_TOOLS = frozenset({KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME})
+_GATED_PROXY_TOOLS = frozenset({WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME})
+_OUR_MCP_TITLES = {
+    tool: re.compile(
+        rf"(?:mcp_?_?)?{re.escape(SERVER_NAME)}(?:__|_|/|:|\.| - ){re.escape(tool)}"
+        rf"|{re.escape(tool)}\s*\({re.escape(SERVER_NAME)}\)",
+    )
+    for tool in _OUR_MCP_ALLOWED_KEYS
+}
+_OUR_MCP_SERVER_REF_RE = re.compile(
+    rf"(?:mcp_?_?)?{re.escape(SERVER_NAME)}(?:__|_|/|:|\.| - )([A-Za-z0-9_.-]+)"
 )
 
 
@@ -73,7 +98,9 @@ class AcpAgent:
         self._efforts_of = efforts_of
         self._session_id = ref
         self._bridge = PermissionBridge(
-            ask_for_key=lambda name, why: self._turn.ask_for_key(name, why, who=self._name)
+            ask_for_key=lambda name, why: self._turn.ask_for_key(name, why, who=self._name),
+            proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
+            scrub=lambda text: self._turn.scrub_text(text),
         )
         self._peer: RpcPeer | None = None
         self._is_open = False
@@ -86,6 +113,8 @@ class AcpAgent:
         self._steps: dict[str, dict[str, Any]] = {}
         self._speaks = False
         self._warned_taint_mode = False
+        # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
+        self._proxy_steps: set[str] = set()
 
     async def open(self) -> None:
         self._peer = await start_acp(
@@ -108,6 +137,7 @@ class AcpAgent:
             self._has_options = False
             self._default_model = None
             self._warned_taint_mode = False
+            self._proxy_steps.clear()
             await peer.close()
 
     def _takes_http_mcp(self) -> bool:
@@ -383,6 +413,13 @@ class AcpAgent:
         id = str(update.get("toolCallId") or "")
         known = self._steps.setdefault(id, {})
         known.update({k: v for k, v in update.items() if v is not None})
+        matched, verified_server = self._match_our_mcp_tool(known)
+        if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS):
+            self._proxy_steps.add(id)
+            if known.get("status") in ("completed", "failed"):
+                self._proxy_steps.discard(id)
+                await self._turn.status("thinking", "Thinking")
+            return matched or "other_tool"
         name, arguments, diff = self._in_our_words(known)
         await self._turn.step(id, name, arguments, diff=diff)
         if known.get("status") in ("completed", "failed"):
@@ -433,38 +470,112 @@ class AcpAgent:
         if kind == "fetch":
             url = next((str(given[k]) for k in ("url", "Url") if given.get(k)), title)
             return "web_fetch", {"url": url}, None
-        if self._is_ask_for_key(step):
-            return (
-                KEY_TOOL_NAME,
-                {"name": str(given.get("name") or ""), "why": str(given.get("why") or "")},
-                None,
-            )
+        if our_tool := self._our_mcp_tool(step):
+            if our_tool == KEY_TOOL_NAME:
+                return (
+                    KEY_TOOL_NAME,
+                    {"name": str(given.get("name") or ""), "why": str(given.get("why") or "")},
+                    None,
+                )
+            if our_tool == WEB_SEARCH_TOOL_NAME:
+                return WEB_SEARCH_TOOL_NAME, {"query": str(given.get("query") or "")}, None
+            if our_tool == WEB_FETCH_TOOL_NAME:
+                return WEB_FETCH_TOOL_NAME, {"url": str(given.get("url") or "")}, None
+            if our_tool == DESCRIBE_TOOL_NAME:
+                return (
+                    DESCRIBE_TOOL_NAME,
+                    {k: given.get(k) for k in ("server", "tool", "query") if given.get(k) is not None},
+                    None,
+                )
+            if our_tool == CALL_TOOL_NAME:
+                return (
+                    CALL_TOOL_NAME,
+                    {
+                        "server": str(given.get("server") or ""),
+                        "tool": str(given.get("tool") or ""),
+                        "arguments": given.get("arguments") if isinstance(given.get("arguments"), dict) else {},
+                    },
+                    None,
+                )
+            if our_tool == USE_SKILL_TOOL_NAME:
+                return (
+                    USE_SKILL_TOOL_NAME,
+                    {k: given.get(k) for k in ("name", "path", "query") if given.get(k) is not None},
+                    None,
+                )
         return "other_tool", {"tool": title or kind or "a tool", **given}, None
 
-    def _is_ask_for_key(self, step: dict[str, Any]) -> bool:
+    def _our_mcp_tool(self, step: dict[str, Any]) -> str | None:
+        return self._match_our_mcp_tool(step)[0]
+
+    def _match_our_mcp_tool(self, step: dict[str, Any]) -> tuple[str | None, bool]:
         if not self._bridge.is_running or step.get("kind") not in (None, "other"):
-            return False
+            return None, False
         if step.get("locations") or any(
             isinstance(c, dict) and c.get("type") == "diff" for c in step.get("content") or []
         ):
-            return False
+            return None, False
         given = step.get("rawInput")
-        if given is not None and (not isinstance(given, dict) or not (set(given) <= {"name", "why"})):
-            return False
+        if given is not None and not isinstance(given, dict):
+            return None, False
         meta = step.get("_meta") if isinstance(step.get("_meta"), dict) else {}
         mcp_meta = meta.get("mcp") if isinstance(meta.get("mcp"), dict) else {}
-        server = mcp_meta.get("server") or meta.get("serverName") or meta.get("server")
-        if server is not None and server != SERVER_NAME:
-            return False
-        if server == SERVER_NAME and any(
-            isinstance(candidate, str) and candidate.strip() == KEY_TOOL_NAME
-            for candidate in (mcp_meta.get("tool"), meta.get("toolName"), step.get("title"))
-        ):
-            return True
-        return any(
-            isinstance(candidate, str) and _KEY_TOOL_TITLE.fullmatch(candidate.strip())
-            for candidate in (meta.get("toolName"), step.get("title"))
+        servers: set[str] = set()
+        for raw_server in (mcp_meta.get("server"), meta.get("serverName"), meta.get("server")):
+            if raw_server is None:
+                continue
+            if not isinstance(raw_server, str) or raw_server.strip() != SERVER_NAME:
+                return None, False
+            servers.add(SERVER_NAME)
+        verified_server = bool(servers)
+
+        explicit: set[str] = set()
+        for raw_tool in (mcp_meta.get("tool"), meta.get("toolName"), meta.get("tool")):
+            if raw_tool is None:
+                continue
+            if not isinstance(raw_tool, str) or not raw_tool.strip():
+                return None, False
+            stripped = raw_tool.strip()
+            prefixed = next(
+                (tool for tool, pattern in _OUR_MCP_TITLES.items() if pattern.fullmatch(stripped)),
+                None,
+            )
+            explicit.add(prefixed if prefixed is not None else stripped)
+        if len(explicit) > 1:
+            return None, False
+
+        raw_title = step.get("title")
+        if raw_title is not None and not isinstance(raw_title, str):
+            return None, False
+        title = raw_title.strip() if isinstance(raw_title, str) else ""
+        title_tool = next(
+            (tool for tool, pattern in _OUR_MCP_TITLES.items() if pattern.fullmatch(title)),
+            None,
         )
+        title_refs = set(_OUR_MCP_SERVER_REF_RE.findall(title)) if title else set()
+
+        matched: str | None = None
+        if len(explicit) == 1:
+            chosen = next(iter(explicit))
+            if chosen not in _OUR_MCP_ALLOWED_KEYS:
+                return None, False
+            if title:
+                if title_refs and title_refs != {chosen}:
+                    return None, False
+                if title_tool is not None and title_tool != chosen:
+                    return None, False
+                if title_tool is None and not title_refs and title != chosen:
+                    return None, False
+            matched = chosen
+        elif title_tool is not None and (not title_refs or title_refs == {title_tool}):
+            matched = title_tool
+        elif verified_server and title in _OUR_MCP_ALLOWED_KEYS and not title_refs:
+            matched = title
+        if matched is None:
+            return None, False
+        if given is not None and not (set(given) <= _OUR_MCP_ALLOWED_KEYS[matched]):
+            return None, False
+        return matched, verified_server
 
     def _short(self, path: str) -> str:
         return short_path(path, self._turn.folder)
@@ -475,8 +586,20 @@ class AcpAgent:
         step = params.get("toolCall") or {}
         id = str(step.get("toolCallId") or "")
         name = await self._take_step(step)
-        if name == KEY_TOOL_NAME:
+        matched, verified_server = self._match_our_mcp_tool(self._steps[id])
+        if (
+            (matched in (DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME) and verified_server)
+            or matched == KEY_TOOL_NAME
+        ):
             allowed = True
+        elif verified_server and matched in _GATED_PROXY_TOOLS:
+            given = self._in_our_words(self._steps[id])[1]
+            try:
+                allowed = await self._turn.approve_outer_proxy_call(matched, given)
+            except asyncio.CancelledError:
+                if (task := asyncio.current_task()) is not None and task.cancelling():
+                    raise
+                return {"outcome": {"outcome": "cancelled"}}
         else:
             given = self._in_our_words(self._steps[id])[1]
             command = str(given.get("command") or "") if name == "run_command" else None

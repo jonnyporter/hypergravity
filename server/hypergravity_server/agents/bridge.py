@@ -1,8 +1,8 @@
 """Local MCP server for external agents.
 
-Claude Code uses it to ask whether a step is allowed, and all three agents can call `ask_for_key`
-through it. It listens on this Mac only, on a port of its own, with a key of its own, and only
-while a session works.
+Claude Code uses it to ask whether a step is allowed, and all external agents can call
+`ask_for_key` and proxied web, MCP tool, and skill lookups through it. It listens on this Mac
+only, on a port of its own, with a key of its own, and only while a session works.
 """
 
 from __future__ import annotations
@@ -10,13 +10,60 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import re
 import secrets
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from ..files.hiding import _HAS_A_PASSWORD, _TOKEN_PREFIX_IN_TEXT, _is_worth_it
+from ..files.net import get_global_values
+
+_PRIVATE_KEY_BLOCK = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
+    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)",
+    re.S,
+)
+
+
+def _mask_password(found: re.Match[str]) -> str:
+    group = 1 if found[1] is not None else 2
+    if not _is_worth_it("PASSWORD", found[group]):
+        return found[0]
+    start = found.start(group) - found.start(0)
+    end = found.end(group) - found.start(0)
+    return found[0][:start] + "..." + found[0][end:]
+
+
+def _mask_token(found: re.Match[str]) -> str:
+    return "..." if _is_worth_it("", found[0]) else found[0]
+
+
+def redact_secrets(text: str) -> str:
+    """Masks known secrets and targeted token patterns without altering hashes or emails."""
+    if not text:
+        return text
+    global_values = get_global_values()
+    if global_values is not None:
+        text = global_values.out_of(text)
+    text = _PRIVATE_KEY_BLOCK.sub("...", text)
+    text = _TOKEN_PREFIX_IN_TEXT.sub(_mask_token, text)
+    return _HAS_A_PASSWORD.sub(_mask_password, text)
+
 SERVER_NAME = "hypergravity"
 TOOL_NAME = "ask_person"
 KEY_TOOL_NAME = "ask_for_key"
+WEB_SEARCH_TOOL_NAME = "web_search"
+WEB_FETCH_TOOL_NAME = "web_fetch"
+DESCRIBE_TOOL_NAME = "describe_tool"
+CALL_TOOL_NAME = "call_tool"
+USE_SKILL_TOOL_NAME = "use_skill"
+PROXY_TOOL_NAMES = (
+    WEB_SEARCH_TOOL_NAME,
+    WEB_FETCH_TOOL_NAME,
+    DESCRIBE_TOOL_NAME,
+    CALL_TOOL_NAME,
+    USE_SKILL_TOOL_NAME,
+)
 _LARGEST_BODY = 64 * 1024 * 1024
 _READ_TIMEOUT = 15.0
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
@@ -28,9 +75,12 @@ _REQUEST_TOKEN_VERSION: contextvars.ContextVar[int | None] = contextvars.Context
 def request_token_version() -> int | None:
     return _REQUEST_TOKEN_VERSION.get()
 
+
 Answerer = Callable[[str, dict[str, Any], str], Awaitable[dict[str, Any]]]
 KeyAsker = Callable[[str, str], Awaitable[str]]
 CallerCheck = Callable[[str, int], Awaitable[str | None]]
+ProxyHandler = Callable[[str, dict[str, Any]], Awaitable[tuple[str, bool]]]
+Scrubber = Callable[[str], str]
 
 
 class PermissionBridge:
@@ -39,6 +89,8 @@ class PermissionBridge:
         answer: Answerer | None = None,
         *,
         ask_for_key: KeyAsker | None = None,
+        proxy_tool: ProxyHandler | None = None,
+        scrub: Scrubber | None = None,
         authorization: str | None = None,
         check_caller: CallerCheck | None = None,
         server_name: str = SERVER_NAME,
@@ -47,6 +99,8 @@ class PermissionBridge:
     ) -> None:
         self._answer = answer
         self._ask_for_key = ask_for_key
+        self._proxy_tool = proxy_tool
+        self._scrub = scrub
         self._check_caller = check_caller
         self._server_name = server_name
         self._error_message = error_message
@@ -168,7 +222,7 @@ class PermissionBridge:
             if detail is None:
                 writer.write(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
             else:
-                payload = json.dumps({"detail": detail}).encode("utf-8")
+                payload = json.dumps({"detail": self._scrub_text(detail)}).encode("utf-8")
                 writer.write(
                     f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
                     f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
@@ -231,7 +285,9 @@ class PermissionBridge:
             if self._token_version != token_version:
                 return
             if work.exception():
-                result: dict[str, Any] = {"error": {"code": -32603, "message": self._error_message}}
+                result: dict[str, Any] = {
+                    "error": {"code": -32603, "message": self._scrub_text(self._error_message)}
+                }
             else:
                 result = work.result()
             data = json.dumps({"jsonrpc": "2.0", "id": message["id"], **result})
@@ -288,7 +344,25 @@ class PermissionBridge:
                     },
                 }
             )
+        if self._proxy_tool is not None:
+            tools.extend(_proxy_tool_definitions())
         return tools
+
+    def _scrub_text(self, text: str) -> str:
+        if not text:
+            return text
+        if self._scrub is not None:
+            text = self._scrub(text)
+        return redact_secrets(text)
+
+    def _scrub_answer(self, answer: dict[str, Any]) -> dict[str, Any]:
+        # Leave updatedInput untouched so approved file edits are never altered.
+        return {
+            key: self._scrub_text(value)
+            if key != "updatedInput" and isinstance(value, str)
+            else value
+            for key, value in answer.items()
+        }
 
     async def _reply(self, message: dict[str, Any]) -> dict[str, Any]:
         method = message.get("method")
@@ -326,7 +400,7 @@ class PermissionBridge:
             except asyncio.CancelledError:
                 # The approval was taken back because of a stop or a new message.
                 answer = {"behavior": "deny", "message": "The person stopped this step."}
-            return {"result": {"content": [{"type": "text", "text": json.dumps(answer)}]}}
+            return {"result": {"content": [{"type": "text", "text": json.dumps(self._scrub_answer(answer))}]}}
         if name == KEY_TOOL_NAME and self._ask_for_key is not None:
             key_name = asked.get("name")
             why = asked.get("why", "")
@@ -338,8 +412,115 @@ class PermissionBridge:
                 if (task := asyncio.current_task()) is not None and task.cancelling():
                     raise
                 text = "Stopped before the person answered."
-            return {"result": {"content": [{"type": "text", "text": text}]}}
+            return {"result": {"content": [{"type": "text", "text": self._scrub_text(text)}]}}
+        if name in PROXY_TOOL_NAMES and self._proxy_tool is not None:
+            if not _valid_proxy_args(name, asked):
+                return {"error": {"code": -32602, "message": "Invalid arguments"}}
+            try:
+                text, is_error = await self._proxy_tool(name, asked)
+            except asyncio.CancelledError:
+                if (task := asyncio.current_task()) is not None and task.cancelling():
+                    raise
+                text, is_error = "Stopped before this step finished.", True
+            result: dict[str, Any] = {"content": [{"type": "text", "text": self._scrub_text(text)}]}
+            if is_error:
+                result["isError"] = True
+            return {"result": result}
         return {"error": {"code": -32601, "message": "Method not found"}}
+
+
+def _proxy_tool_definitions() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": WEB_SEARCH_TOOL_NAME,
+            "description": "Search the web when web access is enabled in This Mac, Tools.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Search words to send."},
+                },
+                "required": ["query"],
+            },
+            "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+        },
+        {
+            "name": WEB_FETCH_TOOL_NAME,
+            "description": "Read a web page URL when web access is enabled in This Mac, Tools.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Exact http or https URL to fetch."},
+                },
+                "required": ["url"],
+            },
+            "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+        },
+        {
+            "name": DESCRIBE_TOOL_NAME,
+            "description": "List, search, or inspect enabled MCP tools configured in This Mac, Tools.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "server": {"type": "string", "description": "Optional MCP server name or ID."},
+                    "tool": {"type": "string", "description": "Optional exact tool name."},
+                    "query": {"type": "string", "description": "Optional search words."},
+                },
+                "required": [],
+            },
+            "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+        },
+        {
+            "name": CALL_TOOL_NAME,
+            "description": "Call an enabled tool on an MCP server configured in This Mac, Tools.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "server": {"type": "string", "description": "MCP server name or ID."},
+                    "tool": {"type": "string", "description": "Tool name on that server."},
+                    "arguments": {"type": "object", "description": "Tool arguments object."},
+                },
+                "required": ["server", "tool"],
+            },
+            "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
+        },
+        {
+            "name": USE_SKILL_TOOL_NAME,
+            "description": "Search skills, open SKILL.md, or read a file inside a skill folder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Optional skill name."},
+                    "path": {"type": "string", "description": "Optional relative path inside the skill."},
+                    "query": {"type": "string", "description": "Optional search words."},
+                },
+                "required": [],
+            },
+            "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+        },
+    ]
+
+
+def _opt_str(asked: dict[str, Any], key: str) -> bool:
+    return key not in asked or asked[key] is None or isinstance(asked[key], str)
+
+
+def _valid_proxy_args(name: str, asked: dict[str, Any]) -> bool:
+    if name == WEB_SEARCH_TOOL_NAME:
+        return isinstance(asked.get("query"), str)
+    if name == WEB_FETCH_TOOL_NAME:
+        return isinstance(asked.get("url"), str)
+    if name == DESCRIBE_TOOL_NAME:
+        return all(_opt_str(asked, key) for key in ("server", "tool", "query"))
+    if name == CALL_TOOL_NAME:
+        raw_args = asked.get("arguments")
+        return (
+            isinstance(asked.get("server"), str)
+            and isinstance(asked.get("tool"), str)
+            and (raw_args is None or isinstance(raw_args, dict))
+        )
+    if name == USE_SKILL_TOOL_NAME:
+        return all(_opt_str(asked, key) for key in ("name", "path", "query"))
+    return False
 
 
 def _host_name(header: str) -> str:

@@ -350,6 +350,8 @@ async def check(
             info.detail = as_sentence(exc) or info.detail
         elif reason := in_short(str(exc)):
             info.detail = words.has_a_problem(info.name, reason)
+    if info.state == "ready" and words.EXTERNAL_TAINT_BOUNDARY not in info.notes:
+        info.notes.append(words.EXTERNAL_TAINT_BOUNDARY)
     return info
 
 
