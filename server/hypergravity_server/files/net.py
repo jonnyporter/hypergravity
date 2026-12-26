@@ -11,6 +11,7 @@ import json
 import os
 import stat
 import time
+from collections import OrderedDict
 from collections.abc import Iterator
 from typing import Any
 
@@ -27,6 +28,56 @@ _WHERE_NAMES_STAND = 4000
 _IS_ELSEWHERE = 0x40000000
 # After these there is no more of the text that came before.
 _ENDS_A_TEXT = {"tool_call_started", "status", "content_delta", "reasoning_delta", "tool_draft"}
+_MAX_FALLBACK = 64
+_FALLBACK_TTL = 60.0
+
+
+def _text_field(kind: str) -> str:
+    return "text" if kind in ("tool_draft", "check_output") else "delta"
+
+
+_GLOBAL_VALUES: Values | None = None
+
+
+def set_global_values(values: Values | None) -> None:
+    """Sets the helper-wide scrubber shared by all session nets."""
+    global _GLOBAL_VALUES
+    _GLOBAL_VALUES = values
+
+
+def get_global_values() -> Values | None:
+    return _GLOBAL_VALUES
+
+
+def _has_entries(values: Values) -> bool:
+    return bool(values._names)
+
+
+def _values_mark(values: Values) -> tuple[int, int]:
+    version = getattr(values, "version", None)
+    return id(values), version if version is not None else len(values._names)
+
+
+def _snapshot_values(values: Values) -> tuple[tuple[int, int], dict[str, str]]:
+    if hasattr(values, "snapshot_with_version"):
+        version, entries = values.snapshot_with_version()
+        return (id(values), version), entries
+    return (id(values), len(values._names)), dict(values._names)
+
+
+def _out_of(values: Values, thing: Any, key: str = "") -> Any:
+    if isinstance(thing, str):
+        if key == "type" or key.endswith("id") or (clean := values.out_of(thing)) == thing:
+            return thing
+        if key.endswith("_json"):  # So that it stays one.
+            try:
+                return json.dumps(_out_of(values, json.loads(thing)), ensure_ascii=False)
+            except ValueError:
+                pass
+        return clean
+    if isinstance(thing, dict):
+        return {name: _out_of(values, one, name) for name, one in thing.items()}
+    return [_out_of(values, one, key) for one in thing] if isinstance(thing, list) else thing
 
 
 class _Net:
@@ -35,7 +86,22 @@ class _Net:
         self.folders: set[str] = set()
         self._read: dict[str, tuple[int, int, int]] = {}
         self._looked = 0.0
+        self._shared_mark: tuple[int, int] | None = None
         self._streams: dict[tuple[str, ...], tuple[Stream, str, dict[str, Any]]] = {}
+
+    def sync(self, shared: Values | None) -> None:
+        """Merges helper-wide secrets into this session so longer matches always win across both sets."""
+        if shared is None or _values_mark(shared) == self._shared_mark:
+            return
+        mark, entries = _snapshot_values(shared)
+        self._shared_mark = mark
+        if not entries:
+            return
+        before = len(self.values._names)
+        for piece, name in entries.items():
+            self.values._names.setdefault(piece, name)
+        if len(self.values._names) > before:
+            self.values._longest_first = sorted(self.values._names, key=len, reverse=True)
 
     def look(self, *, now: bool = False) -> None:
         if not now and time.monotonic() - self._looked < _EVERY:
@@ -73,24 +139,13 @@ class _Net:
                 self.values.learn(path, one)
 
     def out_of(self, thing: Any, key: str = "") -> Any:
-        if isinstance(thing, str):
-            if key == "type" or key.endswith("id") or (clean := self.values.out_of(thing)) == thing:
-                return thing
-            if key.endswith("_json"):  # So that it stays one.
-                try:
-                    return json.dumps(self.out_of(json.loads(thing)), ensure_ascii=False)
-                except ValueError:
-                    pass
-            return clean
-        if isinstance(thing, dict):
-            return {name: self.out_of(one, name) for name, one in thing.items()}
-        return [self.out_of(one, key) for one in thing] if isinstance(thing, list) else thing
+        return _out_of(self.values, thing, key)
 
     def events(self, event: dict[str, Any]) -> Iterator[dict[str, Any]]:
         kind = str(event["type"])
         if kind == "tool_draft" and looks_secret(str(event.get("path") or "")):
             return  # The step tells it when it is written, and then the values are known.
-        field = "text" if kind in ("tool_draft", "check_output") else "delta"
+        field = _text_field(kind)
         key = (kind, *(str(event.get(name)) for name in ("message_id", "tool_call_id", "call", "field", "check")))
         done = event["tool_call"]["id"] if kind == "tool_call_updated" else ""
         for other in [other for other in self._streams if other != key]:
@@ -110,12 +165,32 @@ class _Net:
 
 
 class Nets:
-    def __init__(self) -> None:
+    def __init__(self, shared: Values | None = None) -> None:
         self._of: dict[str, _Net] = {}
+        # Keeps streams for sessions that have not called `begin` yet without changing `knows`.
+        self._fallback: OrderedDict[str, tuple[float, _Net]] = OrderedDict()
+        self._shared = shared
+
+    def _shared_values(self) -> Values | None:
+        return self._shared if self._shared is not None else _GLOBAL_VALUES
+
+    def _prune_fallback(self, now: float) -> None:
+        cutoff = now - _FALLBACK_TTL
+        while self._fallback:
+            oldest_id, (seen_at, _) = next(iter(self._fallback.items()))
+            if seen_at >= cutoff and len(self._fallback) <= _MAX_FALLBACK:
+                break
+            self._fallback.pop(oldest_id)
 
     async def begin(self, session_id: str, *folders: str) -> None:
         """Before an agent hears a message. The folder of the session comes first, then the one of its project."""
         net = self._of.setdefault(session_id, _Net())
+        if (prior := self._fallback.pop(session_id, None)) is not None:
+            for stream_key, (stream, field, last) in prior[1]._streams.items():
+                # Adopted streams must read from the session's live map to see `.env` and later global secrets.
+                stream._values = net.values
+                net._streams[stream_key] = (stream, field, last)
+        net.sync(self._shared_values())
         net.folders |= set(folders)
         net.look(now=True)
         for folder in folders:
@@ -141,21 +216,52 @@ class Nets:
 
     def out_of(self, session_id: str, thing: Any, key: str = "") -> Any:
         """The same text, list or dictionary without the values. What is in `…_json` stays readable."""
-        net = self._of.get(session_id)
-        if net is None or not thing:
+        if not thing:
             return thing
+        net, shared = self._of.get(session_id), self._shared_values()
+        if net is None:
+            if shared is None or not _has_entries(shared):
+                return thing
+            return _out_of(shared, thing, key)
         net.look()
+        net.sync(shared)
         return net.out_of(thing, key)
 
     def events(self, session_id: str, event: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """What the apps hear instead. The end of a text may wait for the next piece, when a value could begin there."""
         net, message = self._of.get(session_id), event.get("message")
         is_from_a_person = isinstance(message, dict) and message.get("role") == "user"
-        if net is None or is_from_a_person or "steer" in str(event["type"]):
+        if is_from_a_person or "steer" in str(event["type"]):
             yield event
             return
+        shared = self._shared_values()
+        if net is None:
+            if shared is None or not _has_entries(shared):
+                yield event
+                return
+            now = time.monotonic()
+            self._prune_fallback(now)
+            entry = self._fallback.get(session_id)
+            if entry is None:
+                if not isinstance(event.get(_text_field(str(event["type"]))), str):
+                    yield _out_of(shared, event)
+                    return
+                fallback = _Net()
+            else:
+                fallback = entry[1]
+            fallback.sync(shared)
+            yield from fallback.events(event)
+            if fallback._streams:
+                self._fallback[session_id] = (now, fallback)
+                self._fallback.move_to_end(session_id)
+                self._prune_fallback(now)
+            else:
+                self._fallback.pop(session_id, None)
+            return
         net.look()
+        net.sync(shared)
         yield from net.events(event)
 
     def forget(self, session_id: str) -> None:
         self._of.pop(session_id, None)
+        self._fallback.pop(session_id, None)
