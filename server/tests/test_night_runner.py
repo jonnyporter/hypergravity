@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -51,10 +52,11 @@ from hypergravity_server.work_keeper import WorkKeeper
 from tests.test_notifications import APNS_TOKEN, FakePushServer, FakeRelayControl, _decrypt_box
 
 
-def _git(folder: Path, *args: str) -> str:
+def _git(folder: Path, *args: str, env: dict[str, str] | None = None) -> str:
     return subprocess.run(
         ["git", *args],
         cwd=folder,
+        env=env,
         check=True,
         capture_output=True,
         text=True,
@@ -134,15 +136,12 @@ class FakeEngine:
             return self.trees[key]
         if os.path.isdir(key):
             try:
-                status = _git(Path(key), "status", "--porcelain")
-                head = _git(Path(key), "rev-parse", "HEAD")
-                payload = head + "\n" + status
-                for line in status.splitlines():
-                    rel = line[3:].strip()
-                    fp = Path(key) / rel
-                    if fp.is_file():
-                        payload += "\n" + fp.read_text(encoding="utf-8", errors="replace")
-                return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+                # The guard rebuilds this Git tree and verifies its identity.
+                with tempfile.TemporaryDirectory() as scratch:
+                    env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index"),
+                           "GIT_OBJECT_DIRECTORY": scratch}
+                    _git(Path(key), "add", "-A", env=env)
+                    return _git(Path(key), "write-tree", env=env)
             except subprocess.CalledProcessError:
                 pass
         return "tree-default"
@@ -173,6 +172,7 @@ class FakeEngine:
             }
         if what == "facts":
             tree = self._tree_for(key)
+            tip = _git(Path(key), "rev-parse", "HEAD") if os.path.isdir(key) else "tip-1"
             changed = list(self.files.get(key, ()))
             if not changed and os.path.isdir(key):
                 try:
@@ -187,10 +187,10 @@ class FakeEngine:
                 "branch": "hyg/night",
                 "is_own_folder": True,
                 "target": given.get("target") or "main",
-                "target_tip": "base-tip",
-                "tip": "tip-1",
+                "target_tip": tip,
+                "tip": tip,
                 "tree": tree,
-                "base": given.get("from") or "base-tip",
+                "base": given.get("from") or tip,
                 "files": [{"path": p} for p in changed],
                 "more_files": 0,
                 "added": added,

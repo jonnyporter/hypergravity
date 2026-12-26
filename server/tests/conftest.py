@@ -77,6 +77,15 @@ def _on_its_own(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
     monkeypatch.setenv("HYPERGRAVITY_KEEP_KEY", secrets.token_hex(32))
 
 
+@pytest.fixture(autouse=True)
+def _secret_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resetting one test's secret sources must not remove another test's MCP protection."""
+    from hypergravity_server.files import net
+
+    monkeypatch.setattr(net, "_GLOBAL_SOURCES", net._GLOBAL_SOURCES.copy())
+    monkeypatch.setattr(net, "_GLOBAL_VALUES", net.get_global_values())
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _mlx_as_it_was() -> Iterator[None]:
     """Some files test MLX on the processor. The next file finds it as if it was the first, or its tests for the graphics
