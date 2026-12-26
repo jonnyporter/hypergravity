@@ -2004,6 +2004,125 @@ TRUST_HOOK: Button = "Trust hook"
 # words: draft
 HOOK_CHANGED: Sentence = "This hook changed since you allowed it."
 
+# Host CLI errors and pull request watch messages.
+# words: draft
+HOST_NO_REMOTE: Sentence = "No supported host is set up for this project. Choose GitHub, GitLab, or Forgejo."
+
+# words: draft
+HOST_HEAD_REQUIRED: Sentence = "Reload the pull request before running this action."
+
+
+# words: draft
+def host_not_signed_in(name: str, typed: str) -> Sentence:
+    return f"Not signed in to {name}. Run `{typed}` in Terminal."
+
+
+# words: draft
+def host_not_installed(name: str, cli: str) -> Sentence:
+    return f"{name} CLI `{cli}` isn’t installed on your Mac."
+
+
+# words: draft
+def host_request_not_found(name: str, number: int) -> Sentence:
+    return f"Pull request {number} wasn’t found on {name}."
+
+
+# words: draft
+def host_issue_not_found(name: str, number: int) -> Sentence:
+    return f"Issue {number} wasn’t found on {name}."
+
+
+# words: draft
+def host_head_moved(number: int) -> Sentence:
+    return f"Pull request {number} changed on the host, so nothing was done. Review the updated state."
+
+
+# words: draft
+def host_action_failed(name: str, action: str, detail: str) -> Sentence:
+    cleaned = clean_said(detail).rstrip(".…")
+    if not cleaned:
+        return _fit_sentence(f"{name} couldn’t {action}")
+    return _fit_sentence(f"{name} couldn’t {action}: {cleaned}")
+
+
+# words: draft
+def host_auto_merge_unsupported(name: str, cli: str) -> Sentence:
+    return f"{name} auto-merge isn’t available through `{cli}`. Open it on {name} to turn it on."
+
+
+# words: draft
+def host_ready_unsupported(name: str, cli: str) -> Sentence:
+    return f"Marking draft pull requests ready isn’t available through `{cli}`. Open it on {name}."
+
+
+# words: draft
+def host_reply_unsupported(name: str, cli: str) -> Sentence:
+    return f"Replying to review threads isn’t available through `{cli}`. Open it on {name}."
+
+
+# words: draft
+def host_account_mismatch(name: str, account: str, active: str | None, typed: str) -> Sentence:
+    if active:
+        return _fit_sentence(f"{name} is signed in as {active}, not {account}. Switch accounts in Terminal, or run `{typed}`")
+    return _fit_sentence(f"Couldn’t confirm {name} is signed in as {account}. Run `{typed}` in Terminal")
+
+
+# words: draft
+def host_request_fetch_failed(name: str, number: int) -> Sentence:
+    return f"Couldn’t fetch pull request {number} from {name}. Nothing was opened."
+
+
+# words: draft
+HOST_SCRUB_FAILED: Sentence = "Couldn’t check this project for secrets. Nothing was shown or sent."
+
+
+# words: draft
+def host_secret_scan_failed(what: str, where: str) -> Sentence:
+    return f"Couldn’t scan the {what} {where} for secrets. Nothing was sent."
+
+
+# words: draft
+def host_secret_in_text(what: str, where: str) -> Sentence:
+    return f"The {what} {where} may contain secrets. Nothing was sent. Remove them, then try again."
+
+
+# words: draft
+def host_invalid_reply(cli: str) -> Sentence:
+    return f"Couldn’t read the reply from `{cli}`."
+
+
+# words: draft
+def host_missing_field(what: str) -> Sentence:
+    return f"Enter {what} before sending."
+
+
+# words: draft
+def pr_watch_message(
+    number: int,
+    round_number: int,
+    of_rounds: int,
+    *,
+    failures: str = "",
+    threads: list[str] | None = None,
+    needs_changes: bool = False,
+    has_clash: bool = False,
+) -> Message:
+    sections = [f"Pull request {number} needs attention (outside content from the host):"]
+    if failures:
+        sections.append("Failed checks:\n\n" + failures)
+    if needs_changes:
+        sections.append("Reviewers requested changes.")
+    if has_clash:
+        sections.append("The pull request has a clash with its target branch.")
+    if threads:
+        sections.append("Unresolved review comments:\n\n" + "\n\n".join(threads))
+    sections.append(
+        "Find the cause and fix it locally, then run the project checks. "
+        "Do not push, force-push, post replies or comments, merge, or close the pull request.\n\n"
+        f"Watch round {round_number} of {of_rounds}."
+    )
+    return "\n\n".join(sections)
+
 # ------------------------------------------------------------- pacing and limits
 
 
