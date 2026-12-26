@@ -122,7 +122,15 @@ def _without_the_models_of_this_mac(monkeypatch: pytest.MonkeyPatch, tmp_path_fa
 @pytest.fixture(autouse=True)
 def _without_the_agents_of_this_mac(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Somebody works with them. No test finds or starts one, or opens a page in the browser."""
+    from hypergravity_server.agents import programs
+
     monkeypatch.setenv("HYPERGRAVITY_AGENTS_IN", str(tmp_path / "programs"))
+    # Use the test runner's PATH. A login shell can put the system Git shim
+    # first and leave it cached for every later test, even after HOME changes.
+    # The shell discovery tests explicitly forget this value.
+    monkeypatch.setattr(programs, "_login_path", "")
+    monkeypatch.setattr(programs, "_login_path_lock", asyncio.Lock())
+
 
 @pytest.fixture(autouse=True)
 def _check_lock_order(monkeypatch: pytest.MonkeyPatch) -> None:
