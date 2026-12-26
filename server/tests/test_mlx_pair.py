@@ -156,11 +156,20 @@ def _simulate_layers(
     return best, sum(chosen == best for chosen in recent) / len(recent)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def on_the_graphics_chip() -> Iterator[None]:
+    """Other tests compute with the processor and leave it at that."""
+    if not mx.metal.is_available():
+        pytest.skip("there is no graphics chip")
+    before = mx.default_device()
+    mx.set_default_device(mx.gpu)
+    yield
+    mx.set_default_device(before)
+
+
 @pytest.fixture(scope="module")
 def neural_lib(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     """Builds libneural.dylib into a temporary folder and puts it first on sys.path."""
-    if mx.default_device() != mx.gpu:
-        pytest.skip("graphics chip is not the default device")
     if shutil.which("xcrun") is None:
         pytest.skip("xcrun is not available")
     source = Path(__file__).resolve().parents[2] / "mac" / "engines" / "neural" / "neural.m"
@@ -197,8 +206,6 @@ def small_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
     As in the file people use, the scales of its packed weights are float16 and its norms bfloat16.
     """
-    if mx.default_device() != mx.gpu:
-        pytest.skip("graphics chip is not the default device")
     from mlx.utils import tree_flatten, tree_unflatten
     from mlx_vlm.models.muse_glimmer import Model, ModelConfig
 

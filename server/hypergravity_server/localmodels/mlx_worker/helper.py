@@ -40,6 +40,9 @@ _walk = mx.fast.metal_kernel(
 )
 
 
+_SMALLER = 16
+
+
 class Helper:
     def __init__(self, folder: Path, network: Any) -> None:
         from mlx_vlm.speculative.drafters.dflash2 import dflash2
@@ -66,6 +69,16 @@ class Helper:
         net.load_weights(list(weights.items()))
         net.eval()
         net.bind(network)
+        # What the layers add up gets too large for 16 bits in the last ones. Each of them first brings it to its size,
+        # so with a sixteenth of everything the guesses are the same.
+        net.embed_scale /= _SMALLER
+        norms = [net.norm, *(norm for layer in net.layers for norm in (layer.input_layernorm, layer.post_attention_layernorm))]
+        for norm in norms:
+            norm.eps /= _SMALLER**2
+        for layer in net.layers:
+            for part in (layer.self_attn.o_proj, layer.mlp.down_proj):
+                for name in ("scales", "biases") if "scales" in part else ("weight",):
+                    part[name] = part[name] / _SMALLER
         # In the kind of numbers the large model computes in. When both kinds of 16 bits meet, MLX goes on in 32, and
         # a guess takes twice as long.
         table = net.embed_tokens
