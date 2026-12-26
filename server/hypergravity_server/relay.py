@@ -11,20 +11,24 @@ import base64
 import json
 import logging
 import os
+import re
 import time
 from collections import deque
+from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 import websockets
 import websockets.asyncio.client
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from starlette.types import ASGIApp
 
 from .channel import MAX_UNREAD, Phone
 from .clients import RELAY_HOST
 from .config import ServerConfig, decode_key, derive_key, encode_key
 from .devices import Devices
+from .noise import KEY, public
 
 logger = logging.getLogger("hypergravity.relay")
 
@@ -35,14 +39,35 @@ FIRST_PAUSE, LONGEST_PAUSE = 1.0, 30.0
 # Delay before probing GET /health so short-lived or superseded sockets do not issue an extra request.
 HEALTH_PROBE_DELAY = 0.2
 HEALTH_PROBE_TIMEOUT = 5.0
-# A packet of the channel in base64, and what the relay writes around it.
-MAX_MESSAGE = 90_000
+# A packet of the channel in base64 or a sealed web message envelope, and what the relay writes around it.
+MAX_MESSAGE = 163_840
 MAX_WAITING_BYTES = 1024 * 1024
 MAX_PEERS = 16
+MAX_HOOK_IDS = 100
+MAX_HOOK_DELIVERY_ID = 128
+_HOOK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # The way through the relay is longer than the one at home.
 GREETING_SECONDS = 15.0
 
 HOST_REPLACED = 4009
+
+
+def _host_pub_from_mac_key(mac_key: str) -> str | None:
+    try:
+        raw = decode_key(mac_key)
+    except ValueError:
+        return None
+    if len(raw) != KEY:
+        return None
+    return encode_key(public(X25519PrivateKey.from_private_bytes(raw)))
+
+
+def _valid_delivery_id(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= MAX_HOOK_DELIVERY_ID
+        and all(0x21 <= ord(ch) <= 0x7E for ch in value)
+    )
 
 
 class _WithoutRedirects(websockets.asyncio.client.connect):
@@ -74,7 +99,15 @@ def resolve_push_url(relay_url: str | None, room_id: str) -> tuple[str | None, s
 class Room:
     """A place at the relay that this Mac holds open, and what comes to it there."""
 
-    def __init__(self, url: str, name: str, host_secret: str, client_proof: str) -> None:
+    def __init__(
+        self,
+        url: str,
+        name: str,
+        host_secret: str,
+        client_proof: str,
+        *,
+        host_pub: str | None = None,
+    ) -> None:
         self._address = room_address(url, name)
         host = derive_key(decode_key(host_secret), f"hypergravity-wormhole-host-v1:{name}")
         self._headers = {
@@ -82,6 +115,9 @@ class Room:
             "X-Wormhole-Host-Auth": encode_key(host),
             "X-Wormhole-Client-Auth": client_proof,
         }
+        if host_pub:
+            self._headers["X-Wormhole-Host-Pub"] = host_pub
+        self.host_pub = host_pub
         self.connected = False
         # Why it does not try again: another helper has the room, or the relay knows other proofs.
         self.parked_reason: str | None = None
@@ -101,6 +137,9 @@ class Room:
 
     def left(self, peer: str) -> None:
         raise NotImplementedError
+
+    def hook(self, delivery_id: str, box: str) -> None:
+        """A sealed web message arrived from the relay."""
 
     def all_left(self) -> None:
         """The line to the relay has ended, and with it every phone."""
@@ -169,6 +208,25 @@ class Room:
     def tell(self, peer: str, text: str) -> None:
         self._put(json.dumps({"type": "wormhole_frame", "peer_id": peer, "envelope": text}))
 
+    def send_hooks(self, hook_ids: Sequence[str], paused: bool) -> bool:
+        """Register active hook IDs and pause state with the relay over the host socket."""
+        if not self.connected:
+            return False
+        seen: set[str] = set()
+        clean_ids: list[str] = []
+        for item in hook_ids:
+            if isinstance(item, str) and _HOOK_ID_RE.fullmatch(item) and item not in seen:
+                seen.add(item)
+                clean_ids.append(item)
+                if len(clean_ids) >= MAX_HOOK_IDS:
+                    break
+        self._put(
+            json.dumps(
+                {"type": "wormhole_hooks", "hook_ids": clean_ids, "paused": bool(paused)}
+            )
+        )
+        return True
+
     def _put(self, text: str) -> None:
         if self.connected:
             self._outgoing.append(text)
@@ -201,9 +259,17 @@ class Room:
     def _heard(self, raw: str | bytes) -> None:
         try:
             told = json.loads(raw)
-            peer, what, text = told.get("peer_id"), told.get("type"), told.get("envelope")
-        except (ValueError, AttributeError, RecursionError):
+        except (ValueError, RecursionError):
             return
+        if not isinstance(told, dict):
+            return
+        what = told.get("type")
+        if what == "wormhole_hook":
+            delivery_id, box = told.get("delivery_id"), told.get("box")
+            if _valid_delivery_id(delivery_id) and isinstance(box, str) and 0 < len(box) <= MAX_MESSAGE:
+                self.hook(delivery_id, box)
+            return
+        peer, text = told.get("peer_id"), told.get("envelope")
         if not isinstance(peer, str) or not 0 < len(peer) <= 64:
             return
         if what == "wormhole_peer" and told.get("online") is False:
@@ -307,19 +373,50 @@ class _Peer:
 class Relay(Room):
     """The room in the pairing code. Everything in it goes through the channel."""
 
-    def __init__(self, app: ASGIApp, devices: Devices, config: ServerConfig, url: str) -> None:
-        super().__init__(url, config.wormhole_room_id, config.wormhole_host_secret, config.wormhole_client_proof)
+    def __init__(
+        self,
+        app: ASGIApp,
+        devices: Devices,
+        config: ServerConfig,
+        url: str,
+        *,
+        on_hook: Callable[[str, str], Any] | None = None,
+        hooks_provider: Callable[[], tuple[Sequence[str], bool]] | None = None,
+    ) -> None:
+        super().__init__(
+            url,
+            config.wormhole_room_id,
+            config.wormhole_host_secret,
+            config.wormhole_client_proof,
+            host_pub=_host_pub_from_mac_key(config.mac_key),
+        )
         self._app, self._devices, self._config = app, devices, config
         self.url = url.rstrip("/")
         self.phones: dict[str, Phone] = {}
         self.apns_configured = False
         self.apns_probed = False
+        self.on_hook = on_hook
+        self.hooks_provider = hooks_provider
         self._probe_task: asyncio.Task[None] | None = None
 
     def on_socket_connected(self) -> None:
         if self._probe_task is not None and not self._probe_task.done():
             self._probe_task.cancel()
         self._probe_task = asyncio.get_running_loop().create_task(self._delayed_probe())
+        if self.hooks_provider is not None:
+            try:
+                hook_ids, paused = self.hooks_provider()
+                self.send_hooks(hook_ids, paused)
+            except Exception as exc:
+                logger.warning("Could not send wormhole_hooks on connect: %s", type(exc).__name__)
+
+    def hook(self, delivery_id: str, box: str) -> None:
+        if self.on_hook is None:
+            return
+        try:
+            self.on_hook(delivery_id, box)
+        except Exception as exc:
+            logger.warning("Could not handle wormhole_hook: %s", type(exc).__name__)
 
     def on_socket_disconnected(self) -> None:
         if self._probe_task is not None and not self._probe_task.done():

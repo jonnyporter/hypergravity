@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from . import git_run, words
 from .db import utc_now
 from .engine import Engine, EngineProblem
-from .files.hiding import looks_secret
+from .files.hiding import looks_secret, without_secrets
 from .git_run import GitProblem
 from .git_run import ask as git_ask
 from .models import Asked, ProofSummary, SessionSummary
@@ -143,6 +143,7 @@ class WorkChecker:
         self._rounds: dict[str, asyncio.Task[None]] = {}
         # Sessions whose checks begin once a person has stopped typing.
         self._waiting: set[str] = set()
+        self.on_check_failed: Callable[..., Any] | None = None
 
     # What there is, and what of it counts
 
@@ -365,6 +366,8 @@ class WorkChecker:
         )
         if live.auto_fix_eligible:
             await self._record_failures(session, facts, cached)
+        if not live.checks_were_stopped:
+            self._keeper.in_background(self._emit_check_failed(session, facts, cached))
         await self._maybe_auto_fix(session, facts, cached)
 
     def _begin(self, session: SessionSummary, checking: Checking) -> None:
@@ -396,6 +399,7 @@ class WorkChecker:
             await self._record_week_events(session, facts, checking)
             if facts is not None and facts.is_repo and facts.tree:
                 await self._record_failures(session, facts, checking)
+                self._keeper.in_background(self._emit_check_failed(session, facts, checking))
                 await self._maybe_auto_fix(session, facts, checking)
             else:
                 live.auto_fix_eligible = False
@@ -634,6 +638,68 @@ class WorkChecker:
             )
         except AgreedMissing:
             return
+
+    def _scrub_check_text(self, session_id: str, text: str | None) -> str | None:
+        if text is None:
+            return None
+        cleaned = text
+        nets = getattr(self._agent, "nets", None)
+        if nets is not None:
+            try:
+                # Nets.out_of also applies helper-wide global secrets when nets.knows(session_id) is false.
+                cleaned = str(nets.out_of(session_id, cleaned))
+            except Exception as exc:
+                logger.warning("Could not scrub check text: %s", type(exc).__name__)
+        return without_secrets(cleaned)
+
+    async def _emit_check_failed(
+        self, session: SessionSummary, facts: Facts | None, checking: Checking
+    ) -> None:
+        callback = self.on_check_failed
+        if callback is None or facts is None:
+            return
+        if await self._keeper.is_rule_session_async(session.id):
+            return
+        live = self._keeper.live(session.id)
+        if live.checks_were_stopped:
+            return
+        bad = [result for result in checking.ended.values() if result.state in ("failed", "blocked")]
+        if not bad:
+            return
+        record = self._keeper.record_of(session.id)
+        project = self._keeper.project_of(session)
+        branch = facts.branch if facts is not None else None
+        target = (
+            (facts.target if facts is not None and facts.target else None)
+            or (record.target if record is not None else None)
+        )
+        is_copy = bool(record.is_copy) if record is not None else bool(session.is_in_copy)
+        failed_checks = [
+            {
+                "check": result.check,
+                "name": self._scrub_check_text(session.id, result.name) or "",
+                "state": result.state,
+                "failed": result.failed,
+                "reason": result.reason,
+                "first_failure": self._scrub_check_text(session.id, result.first_failure),
+            }
+            for result in bad
+        ]
+        try:
+            outcome = callback(
+                project=project,
+                branch=branch,
+                target=target,
+                session_id=session.id,
+                is_copy=is_copy,
+                tree=facts.tree if facts is not None else None,
+                target_tip=facts.target_tip if facts is not None else None,
+                failed_checks=failed_checks,
+            )
+            if asyncio.iscoroutine(outcome):
+                await outcome
+        except Exception as exc:
+            logger.warning("check_failed trigger callback failed: %s", type(exc).__name__)
 
     async def _maybe_auto_fix(self, session: SessionSummary, facts: Facts, checking: Checking) -> None:
         live = self._keeper.live(session.id)

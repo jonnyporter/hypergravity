@@ -16,7 +16,7 @@ import sqlite3
 import subprocess
 import time
 import unicodedata
-from collections.abc import AsyncIterator, Coroutine, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -233,6 +233,7 @@ class WorkKeeper:
         self.notifications: Notifications | None = None
         self.night: Any | None = None
         self._week_store: WeekStore | None = None
+        self.on_branch_merged: Callable[..., Any] | None = None
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -2212,6 +2213,33 @@ class WorkKeeper:
         except (sqlite3.Error, OSError, ValueError) as exc:
             logger.warning("Could not record run span: %s", type(exc).__name__)
 
+    async def _emit_branch_merged(
+        self,
+        *,
+        project: str,
+        branch: str | None,
+        target: str | None,
+        tip: str | None,
+        target_tip: str | None,
+        session_id: str,
+    ) -> None:
+        callback = self.on_branch_merged
+        if callback is None:
+            return
+        try:
+            result = callback(
+                project=project,
+                branch=branch,
+                target=target,
+                tip=tip,
+                target_tip=target_tip,
+                session_id=session_id,
+            )
+            if asyncio.iscoroutine(result):
+                await result
+        except Exception as exc:
+            logger.warning("branch_merged trigger callback failed: %s", type(exc).__name__)
+
     # Asking the engine
 
     def _look_later(self, session_id: str) -> None:
@@ -2279,6 +2307,12 @@ class WorkKeeper:
             live.looked_at, live.look_took = time.monotonic(), time.monotonic() - began
             facts_before_guard = record.facts
         try:
+            merged_now = False
+            merged_project = ""
+            merged_branch: str | None = None
+            merged_target: str | None = None
+            merged_tip: str | None = None
+            merged_target_tip: str | None = None
             if session_id in self._paused or self._records.get(session_id) is not record:
                 if session_id in self._paused:
                     live.is_stale = True
@@ -2378,6 +2412,12 @@ class WorkKeeper:
                     self._look_later(session_id)
                 prev_proven = record.proven
                 was_in_main = record.facts is not None and record.facts.is_in_main
+                merged_tip = facts.landed.tip or facts.tip
+                merged_now = (
+                    facts.is_in_main
+                    and not was_in_main
+                    and (merged_tip is None or merged_tip != prev_proven)
+                )
                 if (
                     facts.is_in_main
                     and not was_in_main
@@ -2431,11 +2471,27 @@ class WorkKeeper:
                     self._watch()
                     if record.project:
                         self.clashes.compare_later(record.project)
+                if merged_now and record.project:
+                    merged_project = record.project
+                    merged_branch = facts.branch
+                    merged_target = facts.target
+                    merged_target_tip = facts.target_tip
                 self.requests.begin()
         finally:
             # Clear only after save() finishes so settled reads cannot race a restart.
             live.is_looking = False
         self.tell(session_id)
+        if merged_now and merged_project:
+            self.in_background(
+                self._emit_branch_merged(
+                    project=merged_project,
+                    branch=merged_branch,
+                    target=merged_target,
+                    tip=merged_tip,
+                    target_tip=merged_target_tip,
+                    session_id=session_id,
+                )
+            )
         return facts
 
     async def compute_read_first(
