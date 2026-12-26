@@ -6892,6 +6892,17 @@
         }
       }
     },
+    "Restore.partial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some files weren’t restored"
+          }
+        }
+      }
+    },
     "Restore.done": {
       "extractionState": "manual",
       "localizations": {

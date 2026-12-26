@@ -1524,6 +1524,7 @@ enum Copy {
         static var working: String { tr("Restore.working", "Restoring files") }
         static var workingNote: String { tr("Restore.workingNote", "This takes a moment.") }
         static var done: String { tr("Restore.done", "Files restored") }
+        static var partial: String { tr("Restore.partial", "Some files weren’t restored") } // words: draft
         static var doneNote: String { tr("Restore.doneNote", "Back to how they were before that message.") }
         static var undone: String { tr("Restore.undone", "Undone") }
         static var undoneNote: String { tr("Restore.undoneNote", "Files are back to how they were before you reverted them.") }

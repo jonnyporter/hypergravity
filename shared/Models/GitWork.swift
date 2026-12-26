@@ -117,6 +117,19 @@ final class RestoreWork: ObservableObject {
         case undone
         /// What did not work, and why.
         case failed(Attempt, String)
+
+        init(_ restore: Restore, after attempt: Attempt) {
+            // A partial restore still needs its Undo button.
+            if let problem = restore.problem, attempt != .goingBack || restore.files.isEmpty {
+                self = .failed(attempt, problem)
+                return
+            }
+            switch attempt {
+            case .looking: self = .ready(restore)
+            case .goingBack: self = .done(restore)
+            case .undoing: self = .undone
+            }
+        }
     }
 
     enum Attempt: Equatable, Sendable { case looking, goingBack, undoing }
@@ -133,25 +146,22 @@ final class RestoreWork: ObservableObject {
     }
 
     func look() async {
-        await attempt(.looking) { .ready(try await self.client.lookBack(sessionID: self.sessionID, messageID: self.messageID)) }
+        await attempt(.looking) { try await self.client.lookBack(sessionID: self.sessionID, messageID: self.messageID) }
     }
 
     func goBack() async {
         phase = .working
-        await attempt(.goingBack) { .done(try await self.client.goBack(sessionID: self.sessionID, messageID: self.messageID)) }
+        await attempt(.goingBack) { try await self.client.goBack(sessionID: self.sessionID, messageID: self.messageID) }
     }
 
     func undo() async {
         phase = .working
-        await attempt(.undoing) {
-            try await self.client.goBack(sessionID: self.sessionID, messageID: "undo")
-            return .undone
-        }
+        await attempt(.undoing) { try await self.client.goBack(sessionID: self.sessionID, messageID: "undo") }
     }
 
-    private func attempt(_ attempt: Attempt, _ work: () async throws -> Phase) async {
+    private func attempt(_ attempt: Attempt, _ work: () async throws -> Restore) async {
         do {
-            phase = try await work()
+            phase = Phase(try await work(), after: attempt)
         } catch {
             if !error.isCancellation { phase = .failed(attempt, error.localizedDescription) }
         }
@@ -179,7 +189,12 @@ struct RestoreWords: Equatable, Sendable {
             (title, note, close) = (Copy.Restore.nothing, Copy.Restore.nothingNote, "Done")
         case .ready: (title, note, close) = (Copy.Restore.question, Copy.Restore.before, "Cancel")
         case .working: (title, note) = (Copy.Restore.working, Copy.Restore.workingNote)
-        case .done: (title, note, close) = (Copy.Restore.done, Copy.Restore.doneNote, "Done")
+        case let .done(restore):
+            if let problem = restore.problem {
+                (title, note, close) = (Copy.Restore.partial, problem, "Close")
+            } else {
+                (title, note, close) = (Copy.Restore.done, Copy.Restore.doneNote, "Done")
+            }
         case .undone: (title, note, close) = (Copy.Restore.undone, Copy.Restore.undoneNote, "Done")
         case let .failed(attempt, problem):
             switch attempt {

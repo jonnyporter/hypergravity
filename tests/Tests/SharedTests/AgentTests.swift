@@ -312,6 +312,29 @@ struct RestoreTests {
         #expect(RestoreWords(.working).close == nil)
     }
 
+    @Test func anIncompleteRestoreNamesTheRepositoryAndKeepsUndoAvailable() throws {
+        let data = Data(#"""
+        {"files":[{"path":"api/note","change":"back"}],
+         "repos":[{"repo_id":"api","name":"api","error":null},
+                  {"repo_id":"app","name":"app","error":"Disk full."}]}
+        """#.utf8)
+        let partial = try JSONDecoder().decode(Restore.self, from: data)
+        let result = RestoreWork.Phase(partial, after: .goingBack)
+        #expect(result == .done(partial))
+        let words = RestoreWords(result)
+        #expect(RestoreWork.Phase(partial, after: .looking) == .failed(.looking, words.note))
+        #expect(RestoreWork.Phase(partial, after: .undoing) == .failed(.undoing, words.note))
+        let blocked = Restore(files: [], repos: partial.repos)
+        #expect(RestoreWork.Phase(blocked, after: .goingBack) == .failed(.goingBack, words.note))
+        #expect(RestoreWork.Phase(restore([]), after: .undoing) == .undone)
+        #expect(words.title != Copy.Restore.done)
+        #expect(words.note.contains("app"))
+        #expect(words.note.contains("Disk full."))
+        #expect(partial.files.map(\.path) == ["api/note"])
+        let older = try JSONDecoder().decode(Restore.self, from: Data(#"{"files":[]}"#.utf8))
+        #expect(RestoreWords(.done(older)).title == Copy.Restore.done)
+    }
+
     @Test func saysWhatDidNotWork() {
         let titles = [RestoreWork.Attempt.looking, .goingBack, .undoing].map { RestoreWords(.failed($0, "The disk is full.")) }
         #expect(Set(titles.map(\.title)).count == 3)

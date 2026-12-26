@@ -894,7 +894,18 @@ struct Restore: Codable, Equatable, Sendable {
         var isRemoved: Bool { change == "removed" }
     }
 
+    struct Repository: Codable, Equatable, Sendable {
+        let name: String
+        let error: String?
+    }
+
     let files: [File]
+    var repos: [Repository]?
+
+    var problem: String? {
+        let issues = (repos ?? []).compactMap { repo in repo.error.map { "\(repo.name)\n\($0)" } }
+        return issues.isEmpty ? nil : issues.joined(separator: "\n")
+    }
 
     /// "Restores 3 files and removes 1 that was created later."
     var words: String {
