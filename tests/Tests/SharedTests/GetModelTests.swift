@@ -151,6 +151,17 @@ struct GetModelTests {
         #expect(withSuggestions.statusLine == nil)
         #expect(withSuggestions.bannerLine == nil)
 
+        let phoneSuggestions = GetModelPageState.make(
+            query: "",
+            offers: [suggestion],
+            offerLine: nil,
+            isSearching: false,
+            isLoadingSuggested: false,
+            hasLoadedSuggested: true,
+            device: .phone
+        )
+        #expect(phoneSuggestions.heading == "Suggested for your Mac")
+
         let loadingInitial = GetModelPageState.make(
             query: "",
             offers: [],
@@ -1254,6 +1265,7 @@ struct GetModelTests {
             Copy.Models.searchHubLabel,
             Copy.Models.clear,
             Copy.Models.suggestedHeading,
+            Copy.Models.suggestedHeading(on: .phone),
             Copy.Models.searchResultsHeading,
             Copy.Models.searching,
             Copy.Models.get,

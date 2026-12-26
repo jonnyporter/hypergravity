@@ -49,7 +49,11 @@ struct WorkerPicker: View {
                     // The other agents look after their own memory.
                     let model = worker?.isLocal == true ? appState.models.first { $0.id == worker?.modelID } : nil
                     ContextChooser(context: $context, scale: ContextScale(model)).padding(.bottom, 14)
-                    ModelList(selectedID: worker?.isLocal == true ? worker?.modelID : nil, onChoose: onChooseLocal) { _ in EmptyView() }
+                    ModelList(
+                        selectedID: worker?.isLocal == true ? worker?.modelID : nil,
+                        disablesUnavailable: true,
+                        onChoose: onChooseLocal
+                    ) { _ in EmptyView() }
                 }
             }
             .disabled(isBlocked)

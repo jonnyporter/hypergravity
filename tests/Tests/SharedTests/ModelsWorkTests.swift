@@ -1465,4 +1465,106 @@ struct ModelsWorkTests {
         #expect(work.rows.map(\.id) == ["fresh-7b"])
         work.leave()
     }
+
+    @Test func runOfferReportsSucceededFailedCancelledAndBusyForLoadAndUnload() async throws {
+        let helper = MadeUpModels()
+        let m1Loaded = try Made.model("m1", name: "Alpha 7B", state: "loaded", line: "Loaded", ["context_length": 131_072])
+        let m2Ready = try Made.model("m2", name: "Beta 14B", state: "ready", line: "Fits in memory")
+        await helper.setModels([m1Loaded, m2Ready])
+
+        let work = ModelsWork(helper)
+        await work.refresh()
+
+        // Reload failure on an already-loaded model reports .failed while m1 stays .loaded.
+        await helper.setLoadHandler { _, _ in
+            throw APIError.serverError(statusCode: 500, message: "Not enough memory for 512K.")
+        }
+        let reloadFail = await work.runOffer(.load(modelID: "m1", contextLength: 524_288))
+        #expect(reloadFail == .failed)
+        #expect(work.rows.first { $0.id == "m1" }?.state == .loaded)
+        #expect(work.problem(for: "m1") == "Not enough memory for 512K.")
+
+        // Unload failure reports .failed and keeps now intact.
+        work.take(try Made.status([
+            "model": ["model_id": "m1", "display_name": "Alpha 7B", "state": "loaded", "line": "Loaded"],
+        ]))
+        await work.settled()
+        await helper.setUnloadHandler {
+            throw APIError.serverError(statusCode: 500, message: "Unload failed")
+        }
+        let unloadFail = await work.runOffer(.unload(modelID: "m1"))
+        #expect(unloadFail == .failed)
+        #expect(work.now?.modelID == "m1")
+        #expect(work.problem(for: "m1") == "Unload failed")
+
+        // Second concurrent load reports .busy, and cancelling the active one reports .cancelled.
+        let loadGate = Gate<LoadModelResponse>()
+        await helper.setLoadHandler { _, _ in try await loadGate.wait() }
+        await helper.setCancelLoadHandler {
+            await loadGate.resume(throwing: APIError.serverError(statusCode: 500, message: "Loading was stopped"))
+            return true
+        }
+        let loadTask = Task { await work.runOffer(.load(modelID: "m2", contextLength: 0)) }
+        await until { await loadGate.isWaiting }
+        #expect(await work.runOffer(.load(modelID: "m1", contextLength: 0)) == .busy)
+        #expect(await work.runOffer(.unload(modelID: "m2")) == .busy)
+        #expect(await work.runOffer(.cancelLoad(modelID: "m2")) == .succeeded)
+        #expect(await loadTask.value == .cancelled)
+
+        // Successful unload reports .succeeded and clears now.
+        await helper.setUnloadHandler {
+            await helper.setModels([
+                try Made.model("m1", name: "Alpha 7B", state: "ready", line: "Fits in memory"),
+                m2Ready,
+            ])
+            return UnloadModelResponse(status: "unloaded")
+        }
+        #expect(await work.runOffer(.unload(modelID: "m1")) == .succeeded)
+        #expect(work.now == nil)
+    }
+
+    @Test func takeStatusAndCatalogSuppressDuplicateFetchesAndKeepLoadingVisible() async throws {
+        let helper = MadeUpModels()
+        let engines = ["mlx": EngineStatus(there: true)]
+        let m1Ready = try Made.model("m1", name: "Alpha 7B", state: "ready", line: "Fits in memory")
+        let m1Loading = try Made.model("m1", name: "Alpha 7B", state: "loading", line: "Loading, 35%", ["progress": 0.35])
+        let m1Loaded = try Made.model("m1", name: "Alpha 7B", state: "loaded", line: "Loaded")
+
+        let work = ModelsWork(helper)
+
+        // First load where status is newer (.loading) than catalog (.ready) keeps .loading and refreshes once.
+        await helper.setModels([m1Loading], engines: engines)
+        let loadingStatus = try Made.status([
+            "model": ["model_id": "m1", "display_name": "Alpha 7B", "state": "loading", "progress": 0.25, "line": "Loading, 25%"],
+        ])
+        let staleReadyCatalog = ModelsCatalog(response: ModelsResponse(models: [m1Ready], engines: engines))
+        work.take(status: loadingStatus, catalog: staleReadyCatalog)
+        #expect(work.rows.first { $0.id == "m1" }?.state == .loading)
+        await work.settled()
+        #expect(await helper.listCalls.count == 1)
+        #expect(work.rows.first { $0.id == "m1" }?.state == .loading)
+
+        // take(_:scheduleRefresh: false) never triggers a background model list fetch.
+        let callsBeforeNoSchedule = await helper.listCalls.count
+        let loadedStatus = try Made.status([
+            "model": ["model_id": "m1", "display_name": "Alpha 7B", "state": "loaded", "line": "Loaded"],
+        ])
+        work.take(loadedStatus, scheduleRefresh: false)
+        await work.settled()
+        #expect(await helper.listCalls.count == callsBeforeNoSchedule)
+
+        // Matching status and catalog trigger zero extra fetches.
+        let loadedCatalog = ModelsCatalog(response: ModelsResponse(models: [m1Loaded], engines: engines))
+        work.take(status: loadedStatus, catalog: loadedCatalog)
+        await work.settled()
+        #expect(await helper.listCalls.count == callsBeforeNoSchedule)
+
+        // Empty status with a loaded row in catalog triggers one follow-up refresh.
+        await helper.setModels([m1Ready], engines: engines)
+        let emptyStatus = try Made.status(["model": NSNull(), "loaded_models": []])
+        work.take(status: emptyStatus, catalog: loadedCatalog)
+        await work.settled()
+        #expect(await helper.listCalls.count == callsBeforeNoSchedule + 1)
+        #expect(work.rows.first { $0.id == "m1" }?.state == .ready)
+    }
 }

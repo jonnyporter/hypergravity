@@ -6,15 +6,35 @@ struct MacScreen: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var context = 0
-    /// Fallback when an older helper doesn't report the loaded model's length.
-    @State private var isOtherAmount = false
-    @State private var asked: ModelInfo?
-    @State private var asksToUnload = false
-    @State private var isUnloading = false
-    @State private var problem: String?
+    @State private var filter: ModelListFilter = .all
+    @State private var search = ""
+    @State private var isSearching = false
+    @FocusState private var searchHasFocus: Bool
+    @State private var pendingUnload: ModelsWork.Offer?
 
     private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "") }
+    private var work: ModelsWork? { appState.modelsWork }
+    private var isOnTop: Bool { navigator.path.last == .mac }
+
+    private var rows: [ModelInfo] {
+        work?.rows ?? appState.models
+    }
+
+    private var filtered: [ModelInfo] {
+        let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = rows.filter { model in
+            filter.takes(model) && (words.isEmpty
+                || [model.displayName, model.id, model.architecture, model.paramsLabel, model.quantFormat]
+                    .contains { $0.localizedCaseInsensitiveContains(words) })
+        }
+        guard work == nil else { return matching }
+        return matching
+            .enumerated()
+            .sorted { rank($0.element) == rank($1.element) ? $0.offset < $1.offset : rank($0.element) < rank($1.element) }
+            .map(\.element)
+    }
+
+    private func rank(_ model: ModelInfo) -> Int { model.loaded ? 0 : (model.fitsInMemory ? 1 : 2) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,8 +55,13 @@ struct MacScreen: View {
             }
         }
         .screen()
-        .task(id: scenePhase == .active && navigator.path.last == .mac) {
-            guard scenePhase == .active, navigator.path.last == .mac else { return }
+        .background {
+            if let work {
+                ModelsWorkWatcher(work: work, isActive: scenePhase == .active && isOnTop)
+            }
+        }
+        .task(id: scenePhase == .active && isOnTop) {
+            guard scenePhase == .active, isOnTop else { return }
             await appState.refreshModelsAndStatus()
             // Memory changes all the time. Old numbers would look like current ones.
             while !Task.isCancelled {
@@ -45,21 +70,7 @@ struct MacScreen: View {
                 await appState.refreshLiveSilently()
             }
         }
-        .sheet(item: $asked) { model in
-            ModelSheet(appState: appState, model: model, context: context) { choice in
-                guard choice == .load else { return }
-                appState.startLoading(modelID: model.id, contextLength: context, reloading: model.loaded)
-                navigator.open(.loading)
-            }
-        }
-        .onChange(of: context) { _, _ in isOtherAmount = true }
-        .onChange(of: appState.load?.phase) { _, phase in if phase == .done { isOtherAmount = false } }
-        .confirmationDialog(Copy.Unload.question(sessions: workingCount), isPresented: $asksToUnload, titleVisibility: .visible) {
-            Button(Copy.Unload.action(models: loadedCount), role: .destructive, action: unload)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(Copy.Unload.note(sessions: workingCount))
-        }
+        .modifier(UnloadConfirmation(appState: appState, pendingOffer: $pendingUnload))
     }
 
     private var place: String {
@@ -67,86 +78,270 @@ struct MacScreen: View {
         return (appState.connectionConfig?.activeRoute ?? .lan).place
     }
 
+    private var currentNow: ModelNow? {
+        work != nil ? work?.now : appState.serverStatus?.model
+    }
+
+    private var previousModel: LastModel? {
+        work != nil ? work?.lastModel : appState.serverStatus?.lastModel
+    }
+
+    private var canGetModel: Bool {
+        !(work?.hasLoaded == true && work?.supportsLocalModels == false)
+    }
+
+    private var activeLoading: (id: String, name: String, progress: Double?)? {
+        if let row = rows.first(where: { $0.state == .loading }) {
+            return (row.id, row.displayName, row.progress.flatMap { $0 > 0 ? $0 : nil })
+        }
+        if let now = currentNow, now.state == .loading {
+            return (now.modelID, now.displayName, now.progress.flatMap { $0 > 0 ? $0 : nil })
+        }
+        return nil
+    }
+
     private var page: some View {
         ScreenPage {
             VStack(spacing: 0) {
                 memory
-                VStack(alignment: .leading, spacing: 0) {
-                    ContextChooser(context: $context, scale: ContextScale(all: appState.models))
-                        .padding(.top, 24)
-                    if appState.load?.phase != .running,
-                       let loaded = appState.models.first(where: \.loaded),
-                       ContextChooserModel.needsReload(
-                           chosen: context,
-                           loaded: appState.loadedContext(of: loaded.id),
-                           automatic: loaded.contextAuto,
-                           most: loaded.contextMax,
-                           lastRequested: appState.requestedContext(of: loaded.id),
-                           changedHere: isOtherAmount
-                       ) {
-                        Button("Reload \(loaded.displayName) with \(ContextChooserModel.lengthText(for: context))") { asked = loaded }
-                            .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
-                    }
-                    if let load = appState.load, load.phase == .running {
-                        Button { navigator.open(.loading) } label: {
-                            LinkRowLabel(title: "Loading \(appState.displayName(for: load.modelID))", note: "View progress")
-                        }
-                        .buttonStyle(.row)
-                        .padding(.top, 14)
-                    }
-                    if let problem { ProblemText(problem).padding(.top, 12) }
-                    ModelList { model in
-                        guard !isUnloading else { return }
-                        asked = model
-                    } trailing: { model in
-                        if model.id == appState.models.first(where: \.loaded)?.id {
-                            Button(isUnloading ? Copy.Unload.working : Copy.Unload.action(models: loadedCount)) {
-                                if workingCount > 0 { asksToUnload = true } else { unload() }
-                            }
-                            .buttonStyle(.quiet(HG.accentText, .label))
-                            .disabled(isUnloading)
-                        }
-                    }
-                    .padding(.top, 8)
-                }
-                .padding(.horizontal, Space.side)
+                modelsSection
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 22)
             }
         }
         .pullForNews { await appState.refreshModelsAndStatus() }
     }
 
-    private var loadedCount: Int { appState.models.filter(\.loaded).count }
-    private var workingCount: Int { appState.sessions.filter(\.usesLoadedModel).count }
-
     @ViewBuilder
     private var memory: some View {
-        let share = MemoryShare(status: appState.serverStatus, models: appState.models)
+        let share = MemoryShare(status: appState.serverStatus, models: rows)
         MemoryHole(
             share: share,
             state: BlackHoleState(appState.sessions.first(where: \.isActive)?.activeState ?? .idle),
             size: 250, lineWidth: 5, gap: 3,
             touch: .turnAndRipple,
-            isCovered: navigator.path.last != .mac
+            isCovered: !isOnTop
         )
         .padding(.top, 8)
-        if let share {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 18) { legends(share) }
-                VStack(alignment: .leading, spacing: 6) { legends(share) }
+        if appState.isLegacyLoad, let load = appState.load {
+            VStack(spacing: 6) {
+                Text("Loading \(appState.displayName(for: load.modelID))")
+                    .type(.heading)
+                    .foregroundStyle(HG.ink)
+                Text(load.progress.map { "\(ModelRowWords.percent($0))%" } ?? Copy.Models.preparing)
+                    .type(.body)
+                    .foregroundStyle(HG.muted)
+                Button("View progress") { navigator.open(.loading) }
+                    .buttonStyle(.quiet(HG.accentText, .small))
             }
-            .padding(.horizontal, Space.side)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 28)
             .padding(.top, 14)
-            // The ring says the same in one sentence.
-            .accessibilityHidden(true)
+        } else if let loading = activeLoading {
+            VStack(spacing: 6) {
+                Text("Loading \(loading.name)")
+                    .type(.heading)
+                    .foregroundStyle(HG.ink)
+                Text(loading.progress.map { "\(ModelRowWords.percent($0))%" } ?? Copy.Models.preparing)
+                    .type(.body)
+                    .foregroundStyle(HG.muted)
+                Button(Copy.Models.cancel) {
+                    Task { await appState.performModelOffer(.cancelLoad(modelID: loading.id)) }
+                }
+                .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
+                .disabled(work?.isCancellingLoad ?? false)
+                .padding(.top, 4)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 28)
+            .padding(.top, 14)
+        } else {
+            if let share {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) { legends(share) }
+                    VStack(alignment: .leading, spacing: 6) { legends(share) }
+                }
+                .padding(.horizontal, Space.side)
+                .padding(.top, 14)
+                // The ring says the same in one sentence.
+                .accessibilityHidden(true)
+            }
+            if let note = MemoryWords.note(status: appState.serverStatus, share: share) {
+                Text(note)
+                    .type(.label)
+                    .foregroundStyle(HG.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 8)
+            }
+            if currentNow != nil || previousModel != nil {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    if let line = ModelNowLine.make(now: currentNow, lastModel: previousModel, at: context.date) {
+                        ModelNowText(line: line)
+                            .padding(.horizontal, 28)
+                            .padding(.top, 10)
+                    }
+                }
+            }
         }
-        if let note = MemoryWords.note(status: appState.serverStatus, share: share) {
-            Text(note)
-                .type(.label)
+    }
+
+    @ViewBuilder
+    private var modelsSection: some View {
+        let list = rows
+        let found = filtered
+        let listNotice = ModelListNotice.make(
+            modelsCount: list.count,
+            places: work?.listedPlaces ?? appState.modelPlaces,
+            usesLMStudio: work?.usesLMStudio ?? appState.usesLMStudio,
+            lmStudioOnline: appState.serverStatus?.lmStudioOnline ?? true,
+            isLooking: work?.isLooking ?? appState.isLookingForModels,
+            hasLoaded: work?.hasLoaded ?? appState.hasLoadedModels,
+            device: .phone
+        )
+
+        VStack(alignment: .leading, spacing: 0) {
+            if let problem = work?.problem {
+                NoticeLine(text: problem, isProblem: true) {
+                    work?.dismissProblem()
+                }
+                .padding(.bottom, 12)
+            }
+
+            HStack(spacing: 0) {
+                SectionLabel(filter.heading)
+                Menu {
+                    Picker("Show", selection: $filter) {
+                        ForEach(ModelListFilter.allCases) { Text($0.title).tag($0) }
+                    }
+                } label: {
+                    FilterMark()
+                        .stroke(filter == .all ? HG.muted : HG.accentText, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                        .frame(width: 18, height: 11)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Filter models")
+                .accessibilityValue(filter.title)
+                Button {
+                    isSearching.toggle()
+                    search = ""
+                    searchHasFocus = isSearching
+                } label: {
+                    SearchMark()
+                        .stroke(isSearching ? HG.accentText : HG.muted, lineWidth: 1.6)
+                        .frame(width: 18, height: 18)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.row)
+                .accessibilityLabel(isSearching ? "Close search" : "Search models")
+                .padding(.trailing, -12)
+            }
+
+            if !list.isEmpty, canGetModel {
+                Button(Copy.Models.getAModel) { navigator.open(.getModel) }
+                    .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
+                    .padding(.bottom, 2)
+            }
+
+            if isSearching {
+                TextField("", text: $search, prompt: Text("Name, size, or type").foregroundStyle(HG.dim))
+                    .type(.body)
+                    .foregroundStyle(HG.ink)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($searchHasFocus)
+                    .submitLabel(.done)
+                    .frame(minHeight: 44)
+                    .overlay(alignment: .top) { Rule() }
+                    .accessibilityLabel("Search models")
+            }
+
+            if listNotice.hasPlaceIssues {
+                ModelPlacesNoticeView(notice: listNotice)
+                    .padding(.vertical, 12)
+                    .overlay(alignment: .top) { Rule() }
+            }
+
+            if list.isEmpty {
+                if listNotice.hasPlaceIssues {
+                    if canGetModel {
+                        Button(Copy.Models.getAModel) { navigator.open(.getModel) }
+                            .buttonStyle(.pill())
+                            .padding(.top, 4)
+                            .padding(.bottom, 16)
+                            .overlay(alignment: .bottom) { Rule() }
+                    } else {
+                        Rule()
+                    }
+                } else {
+                    emptyModels(for: listNotice)
+                }
+            } else {
+                ForEach(found) { model in
+                    let offers = rowOffers(for: model)
+                    ModelListRow(
+                        model: model,
+                        download: work?.download(for: model),
+                        offers: offers,
+                        disabledOffers: Set(offers.filter { !canRun($0) }),
+                        problem: work?.problem(for: model),
+                        onOpen: { navigator.open(.model(model.id)) },
+                        onOffer: { run($0) },
+                        onDismissProblem: { work?.dismissProblem(for: model.id) }
+                    )
+                }
+                if !found.isEmpty {
+                    Rule()
+                } else {
+                    Text(Copy.Models.noMatch)
+                        .type(.small)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+                        .overlay(alignment: .top) { Rule() }
+                }
+            }
+
+            if let work, !work.places.isEmpty || work.supportsLocalModels,
+               let summary = ModelPlacesSummary.line(places: work.places) {
+                Text(summary)
+                    .type(.label)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 14)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func emptyModels(for notice: ModelListNotice) -> some View {
+        let isWaitingForFirstScan = (work?.hasLoaded ?? appState.hasLoadedModels) != true
+            || (work?.isLooking ?? appState.isLookingForModels)
+        if isWaitingForFirstScan {
+            Text(Copy.Models.looking)
+                .type(.small)
                 .foregroundStyle(HG.muted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 28)
-                .padding(.top, 8)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .top) { Rule() }
+        } else if let line = notice.emptyLine {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(line)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if canGetModel {
+                    Button(Copy.Models.getAModel) { navigator.open(.getModel) }
+                        .buttonStyle(.pill())
+                }
+            }
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rule() }
+            .overlay(alignment: .bottom) { Rule() }
         }
     }
 
@@ -166,12 +361,58 @@ struct MacScreen: View {
         .fixedSize()
     }
 
-    private func unload() {
-        isUnloading = true
-        problem = nil
-        Task {
-            do { try await appState.unloadModels() } catch { problem = appState.message(for: error) }
-            isUnloading = false
+    private func canRun(_ offer: ModelsWork.Offer) -> Bool {
+        if case .load = offer, appState.isLegacyLoad { return false }
+        if let work { return work.canRun(offer) }
+        if case .cancelLoad = offer { return true }
+        return !appState.isLegacyLoad
+    }
+
+    private func rowOffers(for model: ModelInfo) -> [ModelsWork.Offer] {
+        if let work { return phoneOffers(work.offers(for: model)) }
+        if model.loaded { return [.unload(modelID: model.id)] }
+        if model.fitsInMemory { return [.load(modelID: model.id, contextLength: 0)] }
+        return []
+    }
+
+    private func run(_ offer: ModelsWork.Offer) {
+        if case .unload = offer, appState.sessions.contains(where: \.usesLoadedModel) {
+            pendingUnload = offer
+            return
+        }
+        Task { await appState.performModelOffer(offer) }
+    }
+}
+
+/// Shared filter options for the Mac overview and the worker picker.
+enum ModelListFilter: String, CaseIterable, Identifiable {
+    case all, loaded, pictures, abliterated
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .loaded: return "Loaded"
+        case .pictures: return "Image input"
+        case .abliterated: return "Abliterated"
+        }
+    }
+
+    var heading: String {
+        switch self {
+        case .all: return Copy.Models.listHeading(on: .phone)
+        case .loaded: return "Loaded models"
+        case .pictures: return "Models with image input"
+        case .abliterated: return "Abliterated models"
+        }
+    }
+
+    func takes(_ model: ModelInfo) -> Bool {
+        switch self {
+        case .all: return true
+        case .loaded: return model.state == .loaded || model.loaded
+        case .pictures: return model.isVision
+        case .abliterated: return model.isAbliterated
         }
     }
 }
@@ -205,44 +446,15 @@ struct OutOfReach: View {
     }
 }
 
-// MARK: - The list
+// MARK: - The picker list
 
-/// All models on the Mac, with a search and a quiet filter.
+/// All models on the Mac, with a search and a quiet filter, for choosing a session's model.
 struct ModelList<Trailing: View>: View {
-    enum Filter: String, CaseIterable, Identifiable {
-        case all, loaded, pictures, abliterated
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .all: return "All"
-            case .loaded: return "Loaded"
-            case .pictures: return "Image input"
-            case .abliterated: return "Abliterated"
-            }
-        }
-
-        var heading: String {
-            switch self {
-            case .all: return "Models on your Mac"
-            case .loaded: return "Loaded models"
-            case .pictures: return "Models with image input"
-            case .abliterated: return "Abliterated models"
-            }
-        }
-
-        func takes(_ model: ModelInfo) -> Bool {
-            switch self {
-            case .all: return true
-            case .loaded: return model.loaded
-            case .pictures: return model.isVision
-            case .abliterated: return model.isAbliterated
-            }
-        }
-    }
+    typealias Filter = ModelListFilter
 
     /// The one that is chosen here, where that is not the loaded one.
     var selectedID: String?
+    var disablesUnavailable = false
     let onChoose: (ModelInfo) -> Void
     @ViewBuilder let trailing: (ModelInfo) -> Trailing
 
@@ -252,15 +464,23 @@ struct ModelList<Trailing: View>: View {
     @State private var isSearching = false
     @FocusState private var searchHasFocus: Bool
 
+    private var work: ModelsWork? { appState.modelsWork }
+
+    private var sourceModels: [ModelInfo] {
+        work?.rows ?? appState.models
+    }
+
     private var models: [ModelInfo] {
         let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return appState.models
+        let matching = sourceModels
             .filter { model in
                 filter.takes(model) && (words.isEmpty
                     || [model.displayName, model.id, model.architecture, model.paramsLabel, model.quantFormat]
                         .contains { $0.localizedCaseInsensitiveContains(words) })
             }
-            // Loaded first, too large last, otherwise as the Mac lists them.
+        guard work == nil else { return matching }
+        // Loaded first, too large last, otherwise as the Mac lists them.
+        return matching
             .enumerated()
             .sorted { rank($0.element) == rank($1.element) ? $0.offset < $1.offset : rank($0.element) < rank($1.element) }
             .map(\.element)
@@ -334,48 +554,66 @@ struct ModelList<Trailing: View>: View {
 
     private var notice: ModelListNotice {
         ModelListNotice.make(
-            modelsCount: appState.models.count,
-            places: appState.modelPlaces,
-            usesLMStudio: appState.usesLMStudio,
+            modelsCount: sourceModels.count,
+            places: work?.listedPlaces ?? appState.modelPlaces,
+            usesLMStudio: work?.usesLMStudio ?? appState.usesLMStudio,
             lmStudioOnline: appState.serverStatus?.lmStudioOnline ?? true,
-            isLooking: appState.isLookingForModels,
-            hasLoaded: appState.hasLoadedModels,
+            isLooking: work?.isLooking ?? appState.isLookingForModels,
+            hasLoaded: work?.hasLoaded ?? appState.hasLoadedModels,
             device: .phone
         )
     }
 
     private func emptyText(for notice: ModelListNotice) -> String? {
-        if !appState.models.isEmpty { return Copy.Models.noMatch }
+        if !sourceModels.isEmpty { return Copy.Models.noMatch }
         return notice.emptyLine
     }
 
-    private var loadedNote: String {
-        MemoryShare(status: appState.serverStatus, models: appState.models)?.isModelMostlyOnDisk == true
-            ? "Loaded, mostly moved to disk" : "Loaded"
+    private func isUnavailable(_ model: ModelInfo) -> Bool {
+        guard disablesUnavailable else { return false }
+        return [.downloading, .incomplete, .driveMissing, .noAccess, .unsupported].contains(model.state)
+    }
+
+    private func subtitle(for model: ModelInfo) -> String {
+        if model.state == .loaded,
+           MemoryShare(status: appState.serverStatus, models: sourceModels)?.isModelMostlyOnDisk == true {
+            return "Loaded, mostly moved to disk"
+        }
+        return ModelRowWords.subtitle(for: model, download: work?.download(for: model))
     }
 
     private func row(_ model: ModelInfo) -> some View {
-        HStack(spacing: 14) {
+        let download = work?.download(for: model)
+        let progress = ModelRowWords.progress(for: model, download: download)
+        let unavailable = isUnavailable(model)
+        return HStack(spacing: 14) {
             Button { onChoose(model) } label: {
                 HStack(spacing: 14) {
                     ChoiceMark(isOn: selectedID.map { $0 == model.id } ?? model.loaded)
-                    RowText(title: model.displayName, note: model.loaded ? loadedNote : model.fitText, isStrong: true)
+                    RowText(title: model.displayName, note: subtitle(for: model), isStrong: true)
                 }
                 .padding(.vertical, 8)
                 .frame(minHeight: 62)
             }
             .buttonStyle(.row)
+            .disabled(unavailable)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selectedID == model.id ? [.isButton, .isSelected] : .isButton)
             .accessibilityValue(model.sizeText)
             trailing(model)
-            Text(model.sizeText)
-                .type(.monoSmall)
-                .foregroundStyle(HG.muted)
-                .fixedSize()
-                .accessibilityHidden(true)
+            if !model.sizeText.isEmpty {
+                Text(model.sizeText)
+                    .type(.monoSmall)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+            }
         }
+        .opacity(unavailable ? 0.6 : 1)
         .overlay(alignment: .top) { Rule() }
+        .overlay(alignment: .bottom) {
+            if let progress { ModelProgressLine(progress: progress) }
+        }
     }
 }
 

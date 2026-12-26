@@ -1446,8 +1446,19 @@ enum Copy {
         /// Where: quiet word inside the search field to clear it. Longest: 8.
         static let clear = "Clear"
         // words: draft
+        /// Where: error when an action is requested while another one is running on that model.
+        static let busy = "Another action is already running for this model."
+        // words: draft
+        /// Where: quiet note on a model's page on the iPhone when macOS blocks access to its folder.
+        static let noAccessOnMac = "Allow Hypergravity to read this folder in Privacy & Security, Files & Folders on your Mac."
+        // words: draft
         /// Where: heading above the helper's suggestions when the search field is empty. Longest: 28.
         static let suggestedHeading = "Suggested for this Mac"
+        // words: draft
+        /// Where: heading above the helper's suggestions on the Mac or iPhone. Longest: 28.
+        static func suggestedHeading(on device: AgentInfo.Device) -> String {
+            device == .mac ? "Suggested for this Mac" : "Suggested for your Mac"
+        }
         // words: draft
         /// Where: heading above search results on the get-a-model page. Longest: 16.
         static let searchResultsHeading = "Results"

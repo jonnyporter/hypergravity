@@ -13,6 +13,7 @@ final class AppState: ObservableObject {
     @Published private(set) var modelRunWith: ModelSettings.RunWith?
     @Published private(set) var hasLoadedModels = false
     @Published private(set) var isLookingForModels = false
+    @Published private(set) var modelsWork: ModelsWork?
     @Published private var loadedContexts = LoadedContextTracker()
     /// Claude Code, Codex and Antigravity on the Mac, whether they can work or not.
     @Published private(set) var agents: [AgentInfo] = []
@@ -55,6 +56,9 @@ final class AppState: ObservableObject {
     private var missedAnswers = 0
     private var loadTask: Task<Void, Never>?
     private var isStoppingLoad = false
+    private var workLoadToken: UUID?
+    private var modelLoadWatchTask: Task<Void, Never>?
+    private var modelLoadWatchID: UUID?
     private var modelSettingsTask: Task<Void, Never>?
     private var modelSettingsGeneration: UInt64 = 0
     private var modelSettingsUnsupported = false
@@ -70,8 +74,10 @@ final class AppState: ObservableObject {
         lastHeardAt = defaults.object(forKey: Key.lastHeard) as? Date
         if let saved = ConnectionConfigStore.load() {
             if saved.isConfigured {
+                let client = APIClient(config: saved)
                 self.connectionConfig = saved
-                self.apiClient = APIClient(config: saved)
+                self.apiClient = client
+                self.modelsWork = ModelsWork(client)
             } else {
                 self.macBefore = MacBefore(name: saved.macName, address: saved.normalizedLANURL, token: saved.token)
             }
@@ -418,6 +424,7 @@ final class AppState: ObservableObject {
 
         let previousClient = self.apiClient
         self.apiClient = client
+        self.modelsWork = ModelsWork(client)
         self.connectionConfig = updated
         self.macBefore = nil
         self.serverStatus = status
@@ -428,6 +435,10 @@ final class AppState: ObservableObject {
         self.modelRunWith = nil
         self.hasLoadedModels = false
         self.isLookingForModels = false
+        self.modelLoadWatchTask?.cancel()
+        self.modelLoadWatchTask = nil
+        self.modelLoadWatchID = nil
+        self.workLoadToken = nil
         self.modelSettingsTask?.cancel()
         self.modelSettingsTask = nil
         self.modelSettingsGeneration &+= 1
@@ -460,6 +471,7 @@ final class AppState: ObservableObject {
         let previousClient = apiClient
         ConnectionConfigStore.clear()
         apiClient = nil
+        modelsWork = nil
         if let previousClient {
             Task { await previousClient.leave() }
         }
@@ -473,6 +485,10 @@ final class AppState: ObservableObject {
         modelRunWith = nil
         hasLoadedModels = false
         isLookingForModels = false
+        modelLoadWatchTask?.cancel()
+        modelLoadWatchTask = nil
+        modelLoadWatchID = nil
+        workLoadToken = nil
         modelSettingsTask?.cancel()
         modelSettingsTask = nil
         modelSettingsGeneration &+= 1
@@ -563,7 +579,7 @@ final class AppState: ObservableObject {
 
                 if self.loadedContexts.canApply(epoch: epoch) {
                     self.serverStatus = status
-                    self.applyModelsCatalog(fetchedCatalog, from: client, generation: expectedGeneration, refreshSettings: true)
+                    self.applyModelsCatalog(fetchedCatalog, status: status, from: client, generation: expectedGeneration, refreshSettings: true)
                     self.loadedContexts.applySnapshot(
                         epoch: epoch,
                         status: status,
@@ -752,17 +768,19 @@ final class AppState: ObservableObject {
                 if hasOtherModel {
                     loadedContexts.markModelsDirty()
                 }
-                if serverStatus != status {
-                    serverStatus = status
-                }
                 shouldFetchModels = ModelListNotice.shouldPollModels(
-                    models: models,
-                    places: modelPlaces,
-                    hasLoaded: hasLoadedModels,
-                    isLooking: isLookingForModels,
+                    models: modelsWork?.rows ?? models,
+                    places: modelsWork?.listedPlaces ?? modelPlaces,
+                    hasLoaded: modelsWork?.hasLoaded ?? hasLoadedModels,
+                    isLooking: modelsWork?.isLooking ?? isLookingForModels,
                     hasModelChange: hasOtherModel,
                     needsSync: loadedContexts.needsModelsSync
                 )
+                if serverStatus != status {
+                    serverStatus = status
+                    modelsWork?.take(status, scheduleRefresh: !shouldFetchModels)
+                    syncModelsFromWork()
+                }
             }
             if sessions != fetchedSessions {
                 sessions = fetchedSessions
@@ -783,7 +801,7 @@ final class AppState: ObservableObject {
                !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client,
                !isRefreshing,
                loadedContexts.canApply(epoch: epoch) {
-                applyModelsCatalog(fetchedCatalog, from: client, generation: expectedGeneration, refreshSettings: modelRunWith == nil)
+                applyModelsCatalog(fetchedCatalog, status: status, from: client, generation: expectedGeneration, refreshSettings: modelRunWith == nil)
                 modelsRefreshed = true
             }
             if loadedContexts.canApply(epoch: epoch) {
@@ -874,9 +892,12 @@ final class AppState: ObservableObject {
 
     // MARK: - Loading a model
 
+    /// True only when a load started via `startLoading` (not `modelsWork` or the Mac) owns `load`.
+    var isLegacyLoad: Bool { loadTask != nil && load?.phase == .running }
+
     /// Loads a model and keeps `load` up to date while it does.
     func startLoading(modelID: String, contextLength: Int, reloading: Bool = false) {
-        guard let client = apiClient, load?.phase != .running else { return }
+        guard let client = apiClient, load?.phase != .running, modelsWork?.isAnyModelLoading != true else { return }
         let others = models.filter { $0.loaded && $0.id != modelID }.map(\.displayName)
         load = ModelLoad(modelID: modelID, contextLength: contextLength, makesRoom: others)
         isStoppingLoad = false
@@ -917,6 +938,10 @@ final class AppState: ObservableObject {
 
     func stopLoading() async {
         guard let client = apiClient, load?.phase == .running else { return }
+        if workLoadToken != nil, let modelID = load?.modelID, modelsWork != nil {
+            _ = await performModelOffer(.cancelLoad(modelID: modelID))
+            return
+        }
         isStoppingLoad = true
         guard (try? await client.stopLoading()) == true else {
             isStoppingLoad = false
@@ -933,22 +958,56 @@ final class AppState: ObservableObject {
     func forgetLoad() {
         loadTask?.cancel()
         loadTask = nil
+        workLoadToken = nil
         load = nil
+    }
+
+    private func syncLoadMirror(status: ServerStatus?) {
+        guard loadTask == nil, workLoadToken == nil else { return }
+        if let active = status?.model, active.state == .loading {
+            if load?.modelID != active.modelID || load?.phase != .running {
+                var mirrored = ModelLoad(modelID: active.modelID, contextLength: active.contextLength ?? 0, makesRoom: [])
+                mirrored.canStop = true
+                load = mirrored
+            }
+            if let progress = active.progress.flatMap(ModelLoad.real) {
+                load?.progress = progress
+            }
+        } else if let loadingRow = modelsWork?.rows.first(where: { $0.state == .loading }) {
+            if load?.modelID != loadingRow.id || load?.phase != .running {
+                var mirrored = ModelLoad(modelID: loadingRow.id, contextLength: loadingRow.contextLength ?? 0, makesRoom: [])
+                mirrored.canStop = true
+                load = mirrored
+            }
+            if let progress = loadingRow.progress.flatMap(ModelLoad.real) {
+                load?.progress = progress
+            }
+        } else if load?.phase == .running {
+            load = nil
+        }
     }
 
     private func applyModelsCatalog(
         _ catalog: ModelsCatalog,
+        status: ServerStatus? = nil,
         from client: APIClient,
         generation: Int,
         refreshSettings: Bool
     ) {
-        let fetchedModels = catalog.response.models
+        if let status {
+            modelsWork?.take(status: status, catalog: catalog)
+        } else {
+            modelsWork?.take(catalog)
+        }
+        let fetchedModels = modelsWork?.rows ?? catalog.response.models
         if models != fetchedModels { models = fetchedModels }
-        if modelPlaces != catalog.places { modelPlaces = catalog.places }
+        let fetchedPlaces = modelsWork?.listedPlaces ?? catalog.places
+        if modelPlaces != fetchedPlaces { modelPlaces = fetchedPlaces }
         if modelEngines != catalog.response.engines { modelEngines = catalog.response.engines }
         if modelEfforts != catalog.modelEfforts { modelEfforts = catalog.modelEfforts }
         isLookingForModels = catalog.response.looking
         hasLoadedModels = true
+        syncLoadMirror(status: status ?? serverStatus)
         if catalog.response.engines.isEmpty {
             modelSettingsTask?.cancel()
             modelSettingsTask = nil
@@ -960,6 +1019,7 @@ final class AppState: ObservableObject {
         modelSettingsTask?.cancel()
         modelSettingsGeneration &+= 1
         let settingsGen = modelSettingsGeneration
+        let settingsVersion = modelsWork?.settingsVersion
         modelSettingsTask = Task { [weak self] in
             do {
                 let settings = try await client.fetchModelSettings()
@@ -969,6 +1029,7 @@ final class AppState: ObservableObject {
                       self.apiClient === client,
                       self.modelSettingsGeneration == settingsGen else { return }
                 self.modelRunWith = settings.runWith
+                self.modelsWork?.take(settings, ifVersion: settingsVersion)
             } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
                 guard let self,
                       self.pairingGeneration == generation,
@@ -979,6 +1040,174 @@ final class AppState: ObservableObject {
                 // Transient errors retry on the next refresh.
             }
         }
+    }
+
+    func syncModelsFromWork() {
+        guard let work = modelsWork, work.hasLoaded else { return }
+        let rows = work.rows
+        if models != rows { models = rows }
+        if modelPlaces != work.listedPlaces { modelPlaces = work.listedPlaces }
+        if modelEngines != work.engines { modelEngines = work.engines }
+        if modelEfforts != work.modelEfforts { modelEfforts = work.modelEfforts }
+        if isLookingForModels != work.isLooking { isLookingForModels = work.isLooking }
+        if !hasLoadedModels { hasLoadedModels = true }
+        syncLoadMirror(status: serverStatus)
+    }
+
+    func take(_ download: ModelDownload) {
+        modelsWork?.take(download)
+        syncModelsFromWork()
+    }
+
+    func refreshModels(again: Bool = false) async {
+        guard let work = modelsWork else {
+            await refreshModelsAndStatus()
+            return
+        }
+        await work.refresh(again: again)
+        syncModelsFromWork()
+        await refreshModelsAndStatus()
+    }
+
+    @discardableResult
+    func performModelOffer(_ offer: ModelsWork.Offer) async -> ModelsWork.Outcome {
+        guard let work = modelsWork else { return .failed }
+        let expectedGeneration = pairingGeneration
+        let client = apiClient
+        switch offer {
+        case let .load(modelID, contextLength):
+            guard !isLegacyLoad, !work.isAnyModelLoading else { return .busy }
+            let token = UUID()
+            let watchID = UUID()
+            workLoadToken = token
+            let others = models.filter { $0.loaded && $0.id != modelID }.map(\.displayName)
+            var mirrored = ModelLoad(modelID: modelID, contextLength: contextLength, makesRoom: others)
+            mirrored.canStop = true
+            load = mirrored
+            modelLoadWatchTask?.cancel()
+            modelLoadWatchID = watchID
+            if let client {
+                modelLoadWatchTask = Task { [weak self, weak work] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(700))
+                        guard !Task.isCancelled,
+                              let self, let work,
+                              self.pairingGeneration == expectedGeneration,
+                              self.apiClient === client,
+                              self.modelLoadWatchID == watchID,
+                              work.loadingModelID == modelID else { return }
+                        do {
+                            let current = try await client.fetchLoading()
+                            guard !Task.isCancelled,
+                                  self.pairingGeneration == expectedGeneration,
+                                  self.apiClient === client,
+                                  self.modelLoadWatchID == watchID,
+                                  work.loadingModelID == modelID else { return }
+                            if let current, current.modelID == modelID {
+                                let progress = ModelLoad.real(current.progress)
+                                work.take(loading: LoadingModel(
+                                    modelID: current.modelID,
+                                    progress: progress ?? 0
+                                ))
+                                if self.workLoadToken == token, let progress {
+                                    self.load?.progress = progress
+                                }
+                                self.syncModelsFromWork()
+                            }
+                        } catch let error as APIError where error.isUnknownCall {
+                            return
+                        } catch {
+                            continue
+                        }
+                    }
+                }
+            }
+            let outcome = await work.runOffer(offer)
+            if modelLoadWatchID == watchID {
+                modelLoadWatchTask?.cancel()
+                modelLoadWatchTask = nil
+                modelLoadWatchID = nil
+            }
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .cancelled }
+            if workLoadToken == token {
+                workLoadToken = nil
+                if loadTask == nil { load = nil }
+            }
+            if outcome == .succeeded {
+                let actual = work.currentLoadedContext(for: modelID)
+                if work.rows.contains(where: { $0.id == modelID && $0.state == .loaded }) {
+                    loadedContexts.noteLoad(modelID: modelID, actual: actual, wished: contextLength)
+                }
+            }
+            syncModelsFromWork()
+            if outcome != .busy {
+                await refreshModelsAndStatus()
+            }
+            return outcome
+
+        case let .cancelLoad(modelID):
+            let stopped = await work.cancelLoad(for: modelID)
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .cancelled }
+            if stopped {
+                if loadTask == nil, load?.modelID == modelID {
+                    workLoadToken = nil
+                    load = nil
+                }
+                syncModelsFromWork()
+                await refreshModelsAndStatus()
+                return .succeeded
+            }
+            syncModelsFromWork()
+            return .failed
+
+        case .unload:
+            let outcome = await work.runOffer(offer)
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .cancelled }
+            if outcome == .succeeded {
+                loadedContexts.noteUnload()
+                if loadTask == nil {
+                    workLoadToken = nil
+                    load = nil
+                }
+                syncModelsFromWork()
+                await refreshModelsAndStatus()
+            } else {
+                syncModelsFromWork()
+            }
+            return outcome
+
+        default:
+            let outcome = await work.runOffer(offer)
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .cancelled }
+            syncModelsFromWork()
+            return outcome
+        }
+    }
+
+    func confirmTrashModel() async {
+        guard let work = modelsWork else { return }
+        let expectedGeneration = pairingGeneration
+        let client = apiClient
+        await work.confirmTrash()
+        guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+        syncModelsFromWork()
+        await refreshModelsAndStatus()
+    }
+
+    func openGetModel() {
+        modelsWork?.openOffers()
+    }
+
+    func retryModelOffersIfNeeded() {
+        modelsWork?.retryOffersIfNeeded()
+    }
+
+    @discardableResult
+    func downloadModel(repo: String, variant: String?) async -> ModelDownload? {
+        guard let work = modelsWork else { return nil }
+        let started = await work.download(repo: repo, variant: variant)
+        syncModelsFromWork()
+        return started
     }
 
     func refreshModelsAndStatus() async {
@@ -996,13 +1225,20 @@ final class AppState: ObservableObject {
                   apiClient === client else { return }
             if loadedContexts.canApply(epoch: epoch) {
                 self.serverStatus = status
-                self.applyModelsCatalog(fetchedCatalog, from: client, generation: expectedGeneration, refreshSettings: true)
+                self.applyModelsCatalog(fetchedCatalog, status: status, from: client, generation: expectedGeneration, refreshSettings: true)
                 self.loadedContexts.applySnapshot(
                     epoch: epoch,
                     status: status,
                     models: fetchedCatalog.response.models,
                     modelsRefreshed: true
                 )
+            }
+            if let work = modelsWork, work.supportsLocalModels || work.hasUnfinishedDownloads {
+                await work.refreshDownloads()
+                guard !Task.isCancelled,
+                      pairingGeneration == expectedGeneration,
+                      apiClient === client else { return }
+                syncModelsFromWork()
             }
             connectionSucceeded()
         } catch {
@@ -1122,6 +1358,14 @@ final class AppState: ObservableObject {
 
     func unloadModels() async throws {
         guard let client = apiClient else { throw APIError.notConfigured }
+        if let work = modelsWork {
+            let loadedID = work.now?.state == .loaded
+                ? work.now?.modelID
+                : work.rows.first(where: { $0.state == .loaded })?.id
+            if let loadedID, work.isBusy(loadedID) {
+                throw APIError.serverError(statusCode: 409, message: Copy.Models.busy)
+            }
+        }
         let expectedGeneration = pairingGeneration
         isSwitchingModel = true
         defer { isSwitchingModel = false }
@@ -1130,6 +1374,8 @@ final class AppState: ObservableObject {
             throw CancellationError()
         }
         loadedContexts.noteUnload()
+        modelsWork?.clearNow()
+        syncModelsFromWork()
         await refreshModelsAndStatus()
     }
 

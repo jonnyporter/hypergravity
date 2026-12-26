@@ -447,7 +447,8 @@ struct ModelPageButtons: Equatable, Sendable {
         chosenContext: Int,
         loadedContext: Int?,
         supportsLocalModels: Bool = true,
-        changedContextHere: Bool = false
+        changedContextHere: Bool = false,
+        device: AgentInfo.Device = .this
     ) -> ModelPageButtons {
         let showsTrash = supportsLocalModels
             && ![.loaded, .loading, .downloading, .driveMissing].contains(model.state)
@@ -531,6 +532,9 @@ struct ModelPageButtons: Equatable, Sendable {
             return ModelPageButtons(main: main, secondary: nil, showsTrash: showsTrash)
 
         case .noAccess:
+            guard device == .mac else {
+                return ModelPageButtons(main: nil, secondary: nil, showsTrash: showsTrash)
+            }
             return ModelPageButtons(
                 main: Choice(
                     title: Copy.Models.openSetting,
@@ -613,7 +617,8 @@ struct GetModelPageState: Equatable, Sendable {
         offerLine: String?,
         isSearching: Bool,
         isLoadingSuggested: Bool,
-        hasLoadedSuggested: Bool
+        hasLoadedSuggested: Bool,
+        device: AgentInfo.Device = .this
     ) -> GetModelPageState {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let isQueryEmpty = trimmedQuery.isEmpty
@@ -622,7 +627,7 @@ struct GetModelPageState: Equatable, Sendable {
 
         let heading: String
         if isQueryEmpty {
-            heading = Copy.Models.suggestedHeading
+            heading = Copy.Models.suggestedHeading(on: device)
         } else if isSearching && !offers.isEmpty {
             heading = Copy.Models.searching
         } else {
@@ -1559,6 +1564,7 @@ struct ModelListRow: View {
         let progress = ModelRowWords.progress(for: model, download: download)
 
         VStack(alignment: .leading, spacing: 0) {
+            #if os(macOS)
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     openButton(subtitle: subtitle, includesSize: false)
@@ -1589,6 +1595,20 @@ struct ModelListRow: View {
                     .frame(minWidth: actionWidth, alignment: .trailing)
                 }
             }
+            #else
+            openButton(subtitle: subtitle, includesSize: !typeSize.isAccessibilitySize)
+            if !offers.isEmpty || (typeSize.isAccessibilitySize && !model.sizeText.isEmpty) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 18) {
+                        phoneFooterItems
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        phoneFooterItems
+                    }
+                }
+                .padding(.bottom, 6)
+            }
+            #endif
             if let problem, !problem.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(problem)
@@ -1624,6 +1644,21 @@ struct ModelListRow: View {
         }
     }
 
+    #if !os(macOS)
+    @ViewBuilder
+    private var phoneFooterItems: some View {
+        if typeSize.isAccessibilitySize && !model.sizeText.isEmpty {
+            Text(model.sizeText)
+                .type(Sized.mono)
+                .foregroundStyle(HG.dim)
+                .accessibilityHidden(true)
+        }
+        ForEach(offers, id: \.self) { offer in
+            offerButton(offer)
+        }
+    }
+    #endif
+
     private func openButton(subtitle: String, includesSize: Bool) -> some View {
         Button(action: onOpen) {
             HStack(spacing: 14) {
@@ -1640,9 +1675,16 @@ struct ModelListRow: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                #if os(macOS)
                 .padding(.vertical, 8)
                 .frame(minHeight: Self.minRowHeight)
+                #else
+                .padding(.top, 8)
+                .padding(.bottom, offers.isEmpty ? 8 : 2)
+                .frame(minHeight: offers.isEmpty ? Self.minRowHeight : 48)
+                #endif
 
+                #if os(macOS)
                 if includesSize {
                     Text(model.sizeText)
                         .type(Sized.mono)
@@ -1651,6 +1693,15 @@ struct ModelListRow: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityHidden(true)
                 }
+                #else
+                if includesSize && !model.sizeText.isEmpty {
+                    Text(model.sizeText)
+                        .type(Sized.mono)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityHidden(true)
+                }
+                #endif
             }
             .contentShape(Rectangle())
         }
@@ -1661,11 +1712,21 @@ struct ModelListRow: View {
 
     private func offerButton(_ offer: ModelsWork.Offer) -> some View {
         let title = ModelRowWords.offerTitle(offer)
+        #if os(macOS)
         return Button(title) { onOffer(offer) }
             .plainButton(HG.accentText)
             .disabled(disabledOffers.contains(offer))
             .fixedSize()
             .accessibilityLabel("\(title) \(model.displayName)")
+        #else
+        return Button(title) { onOffer(offer) }
+            .plainButton(HG.accentText)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .disabled(disabledOffers.contains(offer))
+            .fixedSize()
+            .accessibilityLabel("\(title) \(model.displayName)")
+        #endif
     }
 }
 

@@ -140,6 +140,9 @@ final class ChatModel: ObservableObject, Hashable {
             loadProblem = socket.lastError ?? "Model failed to load."
             socket.lastError = nil
         }
+        socket.onDownloadUpdated = { [weak self] download in
+            self?.appState.take(download)
+        }
 
         // The connection changes with every word that arrives. The screens hear of it a few
         // times a second at most.

@@ -84,6 +84,8 @@ struct RouteScreen: View {
     private var screen: some View {
         switch route {
         case .mac: MacScreen()
+        case let .model(id): ModelPageScreen(modelID: id)
+        case .getModel: GetModelScreen()
         case .loading: LoadingScreen()
         case .connection: ConnectionScreen()
         case .pairAgain: PairByCamera()

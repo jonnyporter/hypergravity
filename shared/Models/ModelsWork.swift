@@ -729,20 +729,35 @@ final class ModelsWork {
         return nil
     }
 
+    /// Outcome of running an offer, letting callers distinguish failures, cancellation, and busy skips.
+    enum Outcome: Equatable, Sendable {
+        case succeeded
+        case failed
+        case cancelled
+        case busy
+    }
+
     // MARK: - Running offers
 
     /// Runs an offer from `offers(for:)` or `helperOffer(for:)`.
     func `do`(_ offer: Offer) async {
+        _ = await runOffer(offer)
+    }
+
+    /// Runs an offer and reports whether it succeeded, failed, was cancelled, or was skipped while busy.
+    @discardableResult
+    func runOffer(_ offer: Offer) async -> Outcome {
         switch offer {
         case let .openAccessSetting(modelID):
             rowProblems[modelID] = nil
             onOpenAccessSetting?()
+            return .succeeded
 
         case let .cancelLoad(modelID):
-            _ = await cancelLoad(for: modelID)
+            return await cancelLoad(for: modelID) ? .succeeded : .failed
 
         case let .load(modelID, contextLength):
-            guard activeLoad == nil else { return }
+            guard activeLoad == nil else { return .busy }
             let loadID = UUID()
             let raw = rawModels.first { $0.id == modelID }
             let loadedContext = (now?.modelID == modelID ? now?.contextLength : nil) ?? raw?.contextLength
@@ -752,7 +767,7 @@ final class ModelsWork {
                     loaded: loadedContext,
                     most: raw?.contextMax
                 )
-            await runOnRow(modelID) {
+            return await runOutcomeOnRow(modelID) {
                 activeLoad = ActiveLoad(id: loadID, modelID: modelID)
                 loadingModelID = modelID
                 if liveLoading?.modelID != modelID {
@@ -779,6 +794,7 @@ final class ModelsWork {
                         lastModel = nil
                     }
                     await refreshModels(again: false)
+                    return .succeeded
                 } catch {
                     var wasCancelled = cancelledLoads.remove(loadID) != nil
                     if !wasCancelled, let pending = activeCancelLoad, pending.loadID == loadID {
@@ -790,7 +806,7 @@ final class ModelsWork {
                     }
                     if wasCancelled {
                         await refreshModels(again: false)
-                        return
+                        return .cancelled
                     }
                     if shouldUnloadFirst || rawModels.contains(where: { $0.id == modelID && $0.state == .loading }) {
                         scheduleRefresh()
@@ -800,30 +816,34 @@ final class ModelsWork {
             }
 
         case let .unload(modelID):
-            await runOnRow(modelID) {
+            return await runOutcomeOnRow(modelID) {
                 _ = try await helper.unloadModels()
                 if now?.modelID == modelID || now?.state == .loaded { now = nil }
                 await refreshModels(again: false)
+                return .succeeded
             }
 
         case let .pauseDownload(id, rowID):
-            await runOnRow(rowID) {
+            return await runOutcomeOnRow(rowID) {
                 let updated = try await helper.changeDownload(id: id, action: .pause)
                 applyDownloadUpdate(updated, refreshOnFinish: true)
+                return .succeeded
             }
 
         case let .resumeDownload(id, rowID):
-            await runOnRow(rowID) {
+            return await runOutcomeOnRow(rowID) {
                 let updated = try await helper.changeDownload(id: id, action: .resume)
                 applyDownloadUpdate(updated, refreshOnFinish: true)
+                return .succeeded
             }
 
         case let .cancelDownload(id, rowID):
-            await runOnRow(rowID) {
+            return await runOutcomeOnRow(rowID) {
                 do {
                     let updated = try await helper.changeDownload(id: id, action: .cancel)
                     applyDownloadUpdate(updated, refreshOnFinish: false)
                     await refreshModels(again: false)
+                    return .succeeded
                 } catch {
                     await refreshDownloads()
                     throw error
@@ -831,15 +851,17 @@ final class ModelsWork {
             }
 
         case let .downloadRest(modelID, repo):
-            await runOnRow(modelID) {
+            return await runOutcomeOnRow(modelID) {
                 let started = try await helper.startDownload(repo: repo, variant: nil)
                 applyDownloadUpdate(started, refreshOnFinish: true)
+                return .succeeded
             }
 
         case let .getHelper(modelID):
-            await runOnRow(modelID) {
+            return await runOutcomeOnRow(modelID) {
                 let started = try await helper.downloadHelper(modelID: modelID)
                 applyDownloadUpdate(started, refreshOnFinish: true)
+                return .succeeded
             }
         }
     }
@@ -896,15 +918,24 @@ final class ModelsWork {
         return rawModels.first { $0.id == modelID }?.state == .loaded
     }
 
-    private func runOnRow(_ rowID: String, _ work: () async throws -> Void) async {
-        guard busy.insert(rowID).inserted else { return }
+    @discardableResult
+    private func runOutcomeOnRow(_ rowID: String, _ work: () async throws -> Outcome) async -> Outcome {
+        guard busy.insert(rowID).inserted else { return .busy }
         defer { busy.remove(rowID) }
         rowProblems[rowID] = nil
         do {
-            try await work()
+            return try await work()
         } catch {
-            guard !error.isCancellation else { return }
+            guard !error.isCancellation else { return .cancelled }
             rowProblems[rowID] = Self.errorLine(error)
+            return .failed
+        }
+    }
+
+    private func runOnRow(_ rowID: String, _ work: () async throws -> Void) async {
+        await runOutcomeOnRow(rowID) {
+            try await work()
+            return .succeeded
         }
     }
 
@@ -982,7 +1013,7 @@ final class ModelsWork {
     }
 
     /// Takes what `/api/status` says about the currently loaded or loading model.
-    func take(_ status: ServerStatus?) {
+    func take(_ status: ServerStatus?, scheduleRefresh shouldSchedule: Bool = true) {
         let previousNow = now
         let nextNow = status?.model
         let nextLast = status?.lastModel
@@ -1010,11 +1041,37 @@ final class ModelsWork {
             && (supportsLocalModels || nextLast != nil || previousNow != nil)
         statusSaysNothingLoaded = reportsEmpty
 
-        guard hasLoaded else { return }
+        guard hasLoaded, shouldSchedule else { return }
         let nowChanged = previousNow?.modelID != nextNow?.modelID || previousNow?.state != nextNow?.state
         let staleLoadedInList = reportsEmpty
             && rawModels.contains(where: { $0.state == .loaded || $0.state == .loading })
         if nowChanged || staleLoadedInList {
+            scheduleRefresh()
+        }
+    }
+
+    /// Reconciles a `/api/status` snapshot fetched alongside `catalog`, scheduling one follow-up
+    /// refresh if they disagree (including on the first load) and keeping a `.loading` status visible.
+    func take(status: ServerStatus, catalog: ModelsCatalog) {
+        take(status, scheduleRefresh: false)
+        take(catalog)
+        let reportsEmpty = status.model == nil
+            && status.loadedModels.isEmpty
+            && (supportsLocalModels || status.lastModel != nil)
+        if let active = status.model {
+            let matching = catalog.response.models.first { $0.id == active.modelID }
+            let stateMismatch: Bool
+            switch active.state {
+            case .loading:
+                stateMismatch = matching?.state != .loading
+                if stateMismatch && matching?.state != .loaded && activeLoad == nil {
+                    take(loading: LoadingModel(modelID: active.modelID, progress: active.progress ?? 0))
+                }
+            case .loaded:
+                stateMismatch = matching?.state != .loaded
+            }
+            if stateMismatch { scheduleRefresh() }
+        } else if reportsEmpty && catalog.response.models.contains(where: { $0.state == .loaded || $0.state == .loading }) {
             scheduleRefresh()
         }
     }
@@ -1429,7 +1486,7 @@ final class ModelsWork {
         }
     }
 
-    private func refreshDownloads() async {
+    func refreshDownloads() async {
         downloadsGeneration &+= 1
         let generation = downloadsGeneration
         do {

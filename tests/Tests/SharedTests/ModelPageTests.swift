@@ -474,6 +474,16 @@ struct ModelPageTests {
             supportsLocalModels: false
         )
         #expect(oldButtons.main?.title == "Load" && !oldButtons.showsTrash)
+
+        // iPhone omits the macOS-only privacy setting button while keeping Trash.
+        let phoneNoAccessButtons = ModelPageButtons.make(
+            for: noAccess,
+            offers: [.openAccessSetting(modelID: "na-1")],
+            chosenContext: 0,
+            loadedContext: nil,
+            device: .phone
+        )
+        #expect(phoneNoAccessButtons.main == nil && phoneNoAccessButtons.secondary == nil && phoneNoAccessButtons.showsTrash)
     }
 
     @Test func initialContextMatchesAutomaticOrCustomLoadedLength() throws {
@@ -803,6 +813,8 @@ struct ModelPageTests {
             Copy.Models.resume,
             Copy.Models.downloadRest,
             Copy.Models.openSetting,
+            Copy.Models.busy,
+            Copy.Models.noAccessOnMac,
             Copy.Models.getHelper("1.1 GB"),
             Copy.Models.getHelper(nil),
             Copy.Models.loaded,
