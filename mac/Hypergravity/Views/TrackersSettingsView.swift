@@ -1346,7 +1346,7 @@ struct TrackersSettingsView: View {
         case .oauth:
             if adapter.isConnected {
                 Button(Copy.MovingIn.trackersSignOut) {
-                    Task { await model.cancelSignIn(adapterID: adapter.id) }
+                    Task { await model.removeToken(adapterID: adapter.id) }
                 }
                 .buttonStyle(.macQuiet(HG.muted))
                 .disabled(isBusy)

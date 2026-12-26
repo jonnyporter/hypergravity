@@ -549,6 +549,10 @@ class LinearHost(Host):
                 raise HostProblem(_scrub_secret(str(exc))) from exc
             raise
 
+    def sign_in_state(self) -> OAuthSignInState | None:
+        manager = self._managers.get("")
+        return manager.state_of(LINEAR_ID) if manager else None
+
     async def finish_sign_in(self, *, account: str | None = None) -> OAuthTokens | None:
         checked = check_account(account)
         key = checked or ""

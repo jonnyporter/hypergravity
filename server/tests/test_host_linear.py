@@ -859,3 +859,45 @@ async def test_legacy_tool_names_and_error_scrubbing(
             await linear.update_issue(str(tmp_path), "ENG-404", state="closed")
     finally:
         set_global_source("hosts_trackers", None)
+
+
+async def test_mac_can_start_cancel_complete_and_clear_linear_sign_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    saved, _ = _patch_keychain(monkeypatch)
+    opened = []
+
+    async def fake_open(url: str) -> bool:
+        opened.append(url)
+        return True
+
+    linear = LinearHost(oauth_transport=_make_oauth_transport(), resolver=_public_resolver, open_url=fake_open)
+    monkeypatch.setitem(ADAPTERS, "linear", linear)
+    app, cfg = _make_app(tmp_path)
+    path = "/api/hosts/linear/sign-in"
+    with TestClient(app, headers={"Authorization": f"Bearer {cfg.token}"}, client=("127.0.0.1", 50000)) as mac:
+        def status():
+            response = mac.get("/api/hosts")
+            assert _ACCESS not in response.text and _REFRESH not in response.text
+            return next(host for host in response.json()["hosts"] if host["id"] == "linear")
+
+        assert status()["auth_state"] == "signed_out" and not opened
+        pending = mac.post(path)
+        assert pending.json()["auth_state"] == "waiting"
+        assert pending.json()["sign_in"]["link"] == opened[0]
+        assert status()["sign_in"]["state"] == "waiting"
+        assert mac.delete(path).json()["auth_state"] == "signed_out"
+        assert not linear._managers and not saved
+        assert mac.post(path).json()["auth_state"] == "waiting"
+        query = parse_qs(urlsplit(opened[1]).query)
+        reply = await _raw_get(f"{query['redirect_uri'][0]}?code=code-1&state={query['state'][0]}")
+        assert reply.startswith("HTTP/1.1 200")
+        for _ in range(100):
+            if status()["signed_in"]:
+                break
+            await asyncio.sleep(0.01)
+        assert status()["auth_state"] == "signed_in"
+        # An old cancel arriving after completion cannot clear the credential.
+        assert mac.delete(path).json()["signed_in"]
+        assert mac.post("/api/hosts/linear/token", json={"clear": True}).json()["has_token"] is False
+        assert not saved and status()["auth_state"] == "signed_out"
+        assert mac.post(path).json()["auth_state"] == "waiting"
+    assert not linear._managers
