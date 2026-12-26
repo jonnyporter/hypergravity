@@ -40,7 +40,11 @@ struct LimitsWidget: Widget {
         }
         .configurationDisplayName(GlanceCopy.limitsTitle)
         .description("Check remaining plan limits and reset times.") // words: draft
+        #if os(macOS)
+        .supportedFamilies([.systemSmall, .systemMedium])
+        #else
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
+        #endif
     }
 }
 
@@ -65,8 +69,10 @@ private struct LimitsWidgetView: View {
 
         Group {
             switch family {
+            #if os(iOS)
             case .accessoryRectangular:
                 rectangularView(displayed)
+            #endif
             case .systemSmall:
                 smallView(displayed, palette: palette)
             default:

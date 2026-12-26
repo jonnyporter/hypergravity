@@ -88,6 +88,49 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         # What only the tests may reach.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG HG_TESTING"
+  # Embedded only by team.yml. Ad hoc app builds have no shared Keychain.
+  HypergravityMacWidgets:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: HypergravityMacWidgets/MacWidgetsBundle.swift
+      - path: ../ios/HypergravityWidgets/StatusWidget.swift
+      - path: ../ios/HypergravityWidgets/LimitsWidget.swift
+      - path: ../ios/HypergravityWidgets/CustomAgentWidget.swift
+      - path: ../ios/HypergravityWidgets/WidgetIntents.swift
+      - path: ../ios/HypergravityWidgets/LiveMark.swift
+      - path: ../shared/Notifications/LiveState.swift
+      - path: ../shared/Notifications/PushModels.swift
+      - path: ../shared/Networking/Noise.swift
+      - path: ../shared/Networking/PhoneKeys.swift
+      - path: ../shared/Networking/PushKeyStore.swift
+      - path: ../shared/Networking/WidgetConnectionStore.swift
+      - path: ../shared/Networking/WidgetClient.swift
+      - path: ../shared/Glance/GlanceSnapshot.swift
+      - path: ../shared/Glance/AgentWidget.swift
+      - path: ../shared/Design/GlanceCopy.swift
+      - path: ../shared/Design/NotificationCopy.swift
+      - path: ../shared/Design/Colors.swift
+      - path: ../shared/Design/Typography.swift
+      - path: ../shared/Fonts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.mac.widgets
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
+        ENABLE_APP_SANDBOX: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HYPERGRAVITY_WIDGETS"
+        CODE_SIGN_ENTITLEMENTS: HypergravityMacWidgets/HypergravityMacWidgets.entitlements
+    info:
+      path: HypergravityMacWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Hypergravity
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 schemes:
   Hypergravity:
     build:

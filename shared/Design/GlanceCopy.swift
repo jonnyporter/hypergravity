@@ -77,7 +77,11 @@ enum GlanceCopy {
         "Agent widget, \(time)" // words: draft
     }
 
+    #if os(macOS)
+    static let pairFirst = starting
+    #else
     static let pairFirst = "Pair your Mac in Hypergravity" // words: draft
+    #endif
     static let starting = "Starting Hypergravity" // words: draft
 
     // Widget buttons

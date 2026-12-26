@@ -391,10 +391,14 @@ final class ColorStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let sharedDefaults: UserDefaults?
     static let key = "HypergravityColors"
+    #if os(macOS)
+    static let appGroup = "group.net.oovra.hypergravity.mac"
+    #else
     static let appGroup = "group.net.oovra.hypergravity"
+    #endif
 
     static var defaultSharedDefaults: UserDefaults? {
-        #if os(iOS)
+        #if os(iOS) || HYPERGRAVITY_WIDGETS
         UserDefaults(suiteName: appGroup)
         #else
         nil

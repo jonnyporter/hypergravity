@@ -373,13 +373,23 @@ final class AppModel {
 
     // MARK: - Reading
 
+    #if HYPERGRAVITY_WIDGETS
+    @ObservationIgnored let glanceWriter = GlanceWriter()
+    #endif
+
     private func look() async {
         guard let running = supervisor.running else {
+            #if HYPERGRAVITY_WIDGETS
+            if connected != nil { glanceWriter.disconnect() }
+            #endif
             if isConnected { isConnected = false }
             connected = nil
             return
         }
         if connected != running { await connect(running) }
+        #if HYPERGRAVITY_WIDGETS
+        if connected == running { glanceWriter.update() }
+        #endif
         guard let client else { return }
         let savedCount = savedCount
         do {
@@ -412,6 +422,10 @@ final class AppModel {
     private func connect(_ running: HelperSupervisor.Running) async {
         guard let settings = supervisor.readSettings() else { return }
         let config = settings.connection(port: running.port)
+        #if HYPERGRAVITY_WIDGETS
+        glanceWriter.connect(.init(macName: config.macName, loopbackPort: running.port,
+                                   token: config.token, serverID: running.serverID))
+        #endif
         if let client {
             await client.updateConfig(config)
             await client.invalidateVerifiedRoutes()

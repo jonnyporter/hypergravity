@@ -282,8 +282,10 @@ enum GlanceWidgetDisplay {
 
     static func isAccessory(_ family: WidgetFamily) -> Bool {
         switch family {
+        #if os(iOS)
         case .accessoryInline, .accessoryCircular, .accessoryRectangular:
             return true
+        #endif
         default:
             return false
         }

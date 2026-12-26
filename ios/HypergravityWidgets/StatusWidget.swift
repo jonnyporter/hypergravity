@@ -40,6 +40,9 @@ struct StatusWidget: Widget {
         }
         .configurationDisplayName(GlanceCopy.statusTitle)
         .description("See what needs you, what runs, and plan limits.") // words: draft
+        #if os(macOS)
+        .supportedFamilies([.systemSmall, .systemMedium])
+        #else
         .supportedFamilies([
             .systemSmall,
             .systemMedium,
@@ -47,6 +50,7 @@ struct StatusWidget: Widget {
             .accessoryCircular,
             .accessoryRectangular,
         ])
+        #endif
     }
 }
 
@@ -71,12 +75,14 @@ private struct StatusWidgetView: View {
 
         Group {
             switch family {
+            #if os(iOS)
             case .accessoryInline:
                 inlineView(displayed)
             case .accessoryCircular:
                 circularView(displayed, palette: palette)
             case .accessoryRectangular:
                 rectangularView(displayed, palette: palette)
+            #endif
             case .systemSmall:
                 smallView(displayed, isLocked: isLocked, palette: palette)
             default:

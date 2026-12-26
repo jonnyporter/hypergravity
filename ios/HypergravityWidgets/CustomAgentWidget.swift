@@ -72,7 +72,11 @@ struct CustomAgentWidget: Widget {
         }
         .configurationDisplayName(GlanceCopy.customTitle)
         .description("Show one agent-updated metric, progress bar, list, or status.") // words: draft
+        #if os(macOS)
+        .supportedFamilies([.systemSmall, .systemMedium])
+        #else
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
+        #endif
     }
 }
 
