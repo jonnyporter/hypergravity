@@ -43,6 +43,11 @@ npm install --prod
 dotnet publish
 gh pr list
 git push --dry-run
+git push -h
+git push -n origin
+git push origin main --dry-run
+npm publish --dry-run
+git fetch origin +refs/heads/*:refs/remotes/origin/*
 git branch -a
 git fetch origin
 git rebase main
@@ -85,6 +90,9 @@ git push --force
 git push . HEAD:main
 git update-ref refs/heads/main HEAD
 git branch -f main HEAD
+git branch -C feature release
+git fetch . HEAD:release
+git fetch origin +refs/heads/topic:refs/heads/release
 git -C . push
 git -C shared commit -m edit
 git -C shared merge feature

@@ -36,17 +36,26 @@ def _git(
                 aliases[key] = expansion
         elif option in ("--git-dir", "--work-tree", "--namespace") and args:
             folder /= args.pop(0)
-    if not args or args[1:2] in (["--dry-run"], ["--help"]):
+    if not args or args[1:2] == ["--help"] or args == ["push", "-h"]:
         return False
     verb, *rest = args
+    if verb in ("push", "fetch", "commit") and "--no-dry-run" not in rest:
+        if rest[:1] == ["--dry-run"] or verb == "push" and set(rest) & {"-n", "--dry-run"}:
+            return False
     if verb in {"push", "send-pack", "update-ref", "receive-pack", "filter-branch"}:
         return True
     if verb == "symbolic-ref":
         return "-d" in rest or len([s for s in rest if not s.startswith("-")]) > 1
     if verb == "branch":
-        return any(a in ("--force", "--move", "--delete") or re.fullmatch(r"-[a-zA-Z]*[fDMmd][a-zA-Z]*", a) for a in rest)
+        return any(a in ("--force", "--move", "--delete") or re.fullmatch(r"-[a-zA-Z]*[fCDMmd][a-zA-Z]*", a) for a in rest)
     if verb == "fetch":
-        return any(":refs/heads/" in a or a.endswith((":" + target, ":main", ":master")) for a in rest)
+        # A short destination after the remote also writes a local branch.
+        positional = [arg for arg in rest if not arg.startswith("-")]
+        for spec in positional[1:]:
+            _, _, dest = spec.partition(":")
+            if dest and (dest.startswith("refs/heads/") or not dest.startswith("refs/")):
+                return True
+        return False
     if verb in ("status", "diff", "log", "show", "add", "ls-files", "rev-parse", "grep"):
         return False
     git = Index(folder).folder()
@@ -99,6 +108,8 @@ def serious(command: str, folder: str, target: str = "", depth: int = 0) -> bool
         if name == "gh" and "pr" in args and set(args) & {"merge", "close", "reopen", "create", "ready", "edit"}:
             return True
         if name in {"npm", "pnpm", "yarn", "cargo", "poetry", "uv", "bun", "deno"} and "publish" in args:
+            if name in {"npm", "cargo"} and args == ["publish", "--dry-run"]:
+                continue
             return True
         if name in {"vercel", "netlify", "firebase", "fly", "flyctl", "wrangler", "gcloud", "aws",
                     "npm", "pnpm", "yarn", "make", "npx", "serverless", "sls", "supabase", "railway"}:
