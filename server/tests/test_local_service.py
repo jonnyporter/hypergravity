@@ -208,6 +208,7 @@ async def test_a_second_session_waits_for_its_turn(make: Make) -> None:
     about = await models.about_loaded()
     assert about and (about["doing"], about["session_id"]) == ("writing", "first")
     assert about["unloads_at"] is None
+    assert about["memory_note"] == words.MEMORY_NOTE
     second = asyncio.create_task(ask(models))
     await asyncio.sleep(0.1)
     assert not second.done()

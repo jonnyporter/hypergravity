@@ -467,7 +467,7 @@ class LocalModels(LMStudioClient):
         return {
             "model_id": loaded.entry.id, "display_name": loaded.entry.title,
             "engine": loaded.engine.kind, "state": "loaded", "line": words.LOADED,
-            "memory_bytes": loaded.engine.memory_bytes(),
+            "memory_bytes": loaded.engine.memory_bytes(), "memory_note": words.MEMORY_NOTE,
             "context_length": loaded.engine.context_length, "context_used": loaded.context_used,
             "doing": loaded.doing, "session_id": loaded.session,
             "read_per_second": loaded.read_per_second, "write_per_second": loaded.write_per_second,

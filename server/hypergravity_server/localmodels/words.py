@@ -20,6 +20,9 @@ def gb(amount: float) -> str:
 LOADED = "Loaded"
 # On the disk, fits into what is free now.
 READY = "Fits in memory"
+# Help for the figure that says how much memory a loaded model takes. The Activity Monitor shows much
+# less in the row of our engine, because the model's file is used where it is. 110 characters.
+MEMORY_NOTE = "Activity Monitor counts this full amount in Wired Memory. Individual process rows show less."
 # On the disk and fits into this Mac, but only when other apps give memory back.
 READY_TIGHT = "Fits if you close other apps"
 # The weights and a short conversation need more than this Mac can ever give.

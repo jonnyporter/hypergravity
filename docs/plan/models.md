@@ -144,7 +144,8 @@ It goes on after a break, after the helper was away and after the Mac was off. T
 {
   "model_id": "qwen3.5-27b", "display_name": "Qwen3.5 27B", "engine": "mlx",
   "state": "loaded", "line": "Loaded",
-  "memory_bytes": 17850000000, "context_length": 65536, "context_used": 41200,
+  "memory_bytes": 17850000000, "memory_note": "Activity Monitor counts this full amount in Wired Memory. …",
+  "context_length": 65536, "context_used": 41200,
   "doing": null, "session_id": null,
   "read_per_second": 210.0, "write_per_second": 18.4,
   "unloads_at": "2026-12-25T18:12:00Z"
@@ -152,6 +153,8 @@ It goes on after a break, after the helper was away and after the Mac was off. T
 ```
 
 `state` is `loaded` or `loading`. While loading there is only `model_id`, `display_name`, `engine`, `state`, `progress` and `line`.
+
+`memory_note` says where a person finds the same number in the Activity Monitor. It belongs to the figure, as help when the pointer rests on it, or below it after a tap. LM Studio's models have none.
 
 `doing` is `reading`, `writing`, `preparing` (it reads the conversation in advance, so that the next message is answered sooner; a new message ends that at once) or null.
 
