@@ -7,8 +7,9 @@ struct CommitScreen: View {
     private let isForRequest: Bool
     @ObservedObject private var git: GitWork
 
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var tipJar: TipJarManager
     @EnvironmentObject private var navigator: Navigator
-    @Environment(\.openURL) private var openURL
 
     /// The files that would go in, once they are known.
     @State private var files: [ChangedFileItem]?
@@ -18,40 +19,102 @@ struct CommitScreen: View {
     @State private var heading = ""
     @State private var words = ""
     @State private var isDraft = false
+    @State private var showsExistingRequest: Bool
+    @State private var supportsDraft = true
+    @State private var isDrafting = false
+    @State private var draftProblem: String?
+    @State private var usedDraftFor: TextDraft.Kind?
+    @State private var autoCommitMessage = ""
+    @State private var autoHeading = ""
 
     init(chat: ChatModel, isForRequest: Bool = false) {
         self.chat = chat
         self.isForRequest = isForRequest
         git = chat.git
+        _showsExistingRequest = State(initialValue: isForRequest && chat.work?.request != nil)
+    }
+
+    private var existingRequest: Work.Request? {
+        chat.work?.request
+    }
+
+    private var showsRequestView: Bool {
+        showsExistingRequest && (existingRequest != nil || git.state?.pullRequest != nil)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: chat.session.title, isQuiet: true)
-            ScreenPage {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let state = git.state {
-                        page(state)
-                    } else {
-                        HStack(spacing: 12) {
-                            StatusMark(kind: .working)
-                            Text("Checking Git").type(.small).foregroundStyle(HG.muted)
-                        }
-                        .padding(.top, 20)
-                    }
-                    if let problem = git.problem { ProblemText(problem).padding(.top, 18) }
+            if showsRequestView {
+                ScreenHead(
+                    title: (existingRequest?.number ?? git.state?.pullRequest?.number).map(Copy.PullRequest.tab) ?? Copy.PullRequest.heading,
+                    isQuiet: true
+                ) {
+                    Button(Copy.PullRequest.gitOptions) { showsExistingRequest = false }
+                        .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
+                        .fixedSize()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Space.side)
-            } bottom: {
-                if let state = git.state { button(state) }
+                RequestScreenContent(
+                    chat: chat,
+                    fallbackRequest: existingRequest,
+                    projectPath: ProjectWork.projectPath(of: chat.session),
+                    onOpenFile: { path, line in navigator.open(.chatFile(chat, path: path, line: line)) },
+                    onOpenMessage: { sessionID, _ in navigator.openSession(id: sessionID, in: appState, tipJar: tipJar) },
+                    onOpenCommit: { showsExistingRequest = false }
+                )
+            } else {
+                ScreenHead(title: chat.session.title, isQuiet: true)
+                if let notice = chat.socket.notice {
+                    NoticeLine(text: notice.text, isProblem: notice.isProblem) { chat.socket.putAwayNotice() }
+                        .padding(.horizontal, Space.side)
+                        .frame(maxWidth: ScreenWidth.column)
+                }
+                ScreenPage {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let approval = chat.need?.approval, approval.isHook {
+                            HookApprovalRow(
+                                approval: approval,
+                                work: chat.work,
+                                isSending: chat.running != nil,
+                                isInReach: chat.isInReach,
+                                onStep: { action in
+                                    Task { await chat.steps.run(action, work: chat.work, approval: approval) }
+                                }
+                            )
+                            .padding(.top, 12)
+                        }
+                        if let state = git.state {
+                            page(state)
+                        } else {
+                            HStack(spacing: 12) {
+                                StatusMark(kind: .working)
+                                Text("Checking Git").type(.small).foregroundStyle(HG.muted)
+                            }
+                            .padding(.top, 20)
+                        }
+                        if let draftProblem { ProblemText(draftProblem).padding(.top, 14) }
+                        if let problem = git.problem { ProblemText(problem).padding(.top, 18) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.side)
+                } bottom: {
+                    if let state = git.state { button(state) }
+                }
+                .pullForNews { await look() }
             }
-            .pullForNews { await look() }
         }
         .screen()
         .task {
-            if git.message.isEmpty { git.message = GitWork.firstMessage(from: chat.session.title) }
+            if git.message.isEmpty {
+                let first = GitWork.firstMessage(from: chat.session.title)
+                git.message = first
+                autoCommitMessage = first
+            }
             await look()
+            if isForRequest, existingRequest != nil || git.state?.pullRequest != nil {
+                showsExistingRequest = true
+            } else if let state = git.state {
+                await requestDraftIfNeeded(for: next(state), automatic: true)
+            }
         }
     }
 
@@ -78,9 +141,11 @@ struct CommitScreen: View {
         switch next(state) {
         case .branch:
             WordField(label: "New branch name", text: $branch)
+            draftControls(for: .branch).padding(.top, 8)
         case .commit:
             if let files { CommittedFiles(files: files).padding(.bottom, 20) }
             WordField(label: "Commit message", text: $git.message, lines: 2...8)
+            draftControls(for: .commit).padding(.top, 8)
             if let remote = state.remote {
                 Toggle(isOn: $pushes) { RowText(title: "Push after commit", note: remote) }
                     .toggleStyle(SwitchStyle())
@@ -90,20 +155,106 @@ struct CommitScreen: View {
         case .pullRequest:
             WordField(label: "Pull request title", text: $heading)
             WordField(label: "Description", text: $words, lines: 3...10).padding(.top, 18)
+            draftControls(for: .pullRequest).padding(.top, 8)
             Toggle(isOn: $isDraft) { RowText(title: "Open as draft", note: "Others can view it, but it can’t be merged yet.") }
                 .toggleStyle(SwitchStyle())
                 .padding(.top, 18)
                 .onAppear {
-                    if heading.isEmpty { heading = state.aheadOfMain == 1 ? state.lastCommit ?? chat.session.title : chat.session.title }
+                    if heading.isEmpty {
+                        let initial = state.aheadOfMain == 1 ? state.lastCommit ?? chat.session.title : chat.session.title
+                        heading = initial
+                        autoHeading = initial
+                    }
                 }
         case .push, .bringBack, .nothing:
             EmptyView()
         }
         otherWays(state)
-        if let made = state.pullRequest, let page = URL(string: made.url) {
-            Button { openURL(page) } label: { LinkRowLabel(title: "Pull request \(made.number)", note: made.title) }
+        if let made = state.pullRequest {
+            Button { showsExistingRequest = true } label: { LinkRowLabel(title: "Pull request \(made.number)", note: made.title) }
                 .buttonStyle(.row)
                 .padding(.top, 14)
+        } else if let made = existingRequest {
+            Button { showsExistingRequest = true } label: { LinkRowLabel(title: Copy.PullRequest.tab(made.number)) }
+                .buttonStyle(.row)
+                .padding(.top, 14)
+        }
+    }
+
+    @ViewBuilder
+    private func draftControls(for kind: TextDraft.Kind) -> some View {
+        if supportsDraft {
+            HStack(spacing: 14) {
+                if usedDraftFor == kind {
+                    Text(Copy.PullRequest.draftLabel)
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button(isDrafting ? Copy.PullRequest.drafting : Copy.PullRequest.draftText) {
+                    Task { await fetchDraft(kind: kind, automatic: false) }
+                }
+                .plainButton(HG.accentText, isStrong: true)
+                .disabled(isDrafting || git.isBusy || !chat.isInReach)
+                .fixedSize()
+            }
+        }
+    }
+
+    private func requestDraftIfNeeded(for step: GitState.Next, automatic: Bool) async {
+        switch step {
+        case .branch: await fetchDraft(kind: .branch, automatic: automatic)
+        case .commit: await fetchDraft(kind: .commit, automatic: automatic)
+        case .pullRequest: await fetchDraft(kind: .pullRequest, automatic: automatic)
+        case .push, .bringBack, .nothing: break
+        }
+    }
+
+    private func fetchDraft(kind: TextDraft.Kind, automatic: Bool) async {
+        guard supportsDraft, !isDrafting else { return }
+        isDrafting = true
+        defer { isDrafting = false }
+        do {
+            let draft = try await chat.client.draftGitText(sessionID: chat.session.id, kind: kind)
+            draftProblem = nil
+            switch kind {
+            case .branch:
+                let candidate = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty && (!automatic || branch.isEmpty) {
+                    branch = candidate
+                    usedDraftFor = .branch
+                }
+            case .commit:
+                let parts = [draft.title, draft.body]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                let candidate = parts.joined(separator: "\n\n")
+                if !candidate.isEmpty && (!automatic || git.message.isEmpty || git.message == autoCommitMessage) {
+                    git.message = candidate
+                    usedDraftFor = .commit
+                }
+            case .pullRequest:
+                let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let body = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
+                var applied = false
+                if !title.isEmpty && (!automatic || heading.isEmpty || heading == autoHeading) {
+                    heading = title
+                    applied = true
+                }
+                if !body.isEmpty && (!automatic || words.isEmpty) {
+                    words = body
+                    applied = true
+                }
+                if applied { usedDraftFor = .pullRequest }
+            }
+        } catch {
+            if error.isCancellation { return }
+            if let code = (error as? APIError)?.statusCode, code == 404 || code == 405 {
+                supportsDraft = false
+                draftProblem = nil
+                return
+            }
+            if !automatic { draftProblem = error.localizedDescription }
         }
     }
 
@@ -161,10 +312,11 @@ struct CommitScreen: View {
 
     @ViewBuilder
     private func button(_ state: GitState) -> some View {
+        let kind: PillButtonStyle.Kind = chat.need?.approval?.isHook == true ? .outlined : .filled
         switch next(state) {
         case .branch:
             Button(git.step == .branch ? "Creating" : "Create branch") { Task { await git.makeBranch(branch) } }
-                .buttonStyle(.pill())
+                .buttonStyle(.pill(kind))
                 .disabled(branch.isEmpty || git.isBusy)
         case .commit:
             let push = pushes && state.remote != nil
@@ -174,24 +326,24 @@ struct CommitScreen: View {
                     await look()
                 }
             }
-            .buttonStyle(.pill())
+            .buttonStyle(.pill(kind))
             .disabled(git.isBusy || git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         case .push:
             Button(git.step == .push ? "Pushing" : "Push") { Task { await git.push() } }
-                .buttonStyle(.pill())
+                .buttonStyle(.pill(kind))
                 .disabled(git.isBusy)
         case .pullRequest:
             Button(git.step == .pullRequest ? "Opening" : state.unpushedWords == nil ? "Open pull request" : "Push and open") {
                 Task { await git.openPullRequest(title: heading, body: words, isDraft: isDraft) }
             }
-            .buttonStyle(.pill())
+            .buttonStyle(.pill(kind))
             .disabled(git.isBusy || heading.isEmpty)
         case let .bringBack(into: branch):
             Button(git.step == .bringBack ? "Merging" : "Merge into \(branch)") { Task { await git.bringBack() } }
-                .buttonStyle(.pill())
+                .buttonStyle(.pill(kind))
                 .disabled(git.isBusy)
         case .nothing:
-            Button("Done") { navigator.back(to: { $0 == .chat(chat) }) }.buttonStyle(.pill())
+            Button("Done") { navigator.back(to: { $0 == .chat(chat) }) }.buttonStyle(.pill(kind))
         }
     }
 

@@ -3055,6 +3055,25 @@ enum Copy {
         static let hostAccountRule = "Account for this project"
         // words: draft
         static let changeOnMac = "Change on your Mac."
+        // words: draft
+        static let cancelling = "Cancelling"
+        // words: draft
+        static let autoTrashOff = "Off"
+        // words: draft
+        static func autoTrashHours(_ hours: Int) -> String {
+            if hours == 1 { return "1 hour" }
+            if hours == 24 { return "1 day" }
+            if hours % 24 == 0 { return "\(CountWords.number(hours / 24)) days" }
+            return "\(CountWords.number(hours)) hours"
+        }
+        // words: draft
+        static let ruleOn = "On"
+        // words: draft
+        static let ruleOff = "Off"
+        // words: draft
+        static let fetchRuleOn = "Fetches before starting or merging."
+        // words: draft
+        static let fetchRuleOff = "Uses the local branch until you fetch."
     }
 
     enum Hook {
@@ -3070,6 +3089,8 @@ enum Copy {
         static let missingHash = "This hook approval is missing its file hash, so it wasn’t allowed."
         // words: draft
         static let show = "Show hook"
+        // words: draft
+        static let hide = "Hide hook"
     }
 
     enum PullRequest {
@@ -3123,6 +3144,58 @@ enum Copy {
         }
         // words: draft
         static let draftLabel = "Suggested text, edit before sending"
+        // words: draft
+        static let heading = "Pull requests"
+        // words: draft
+        static let checking = "Checking pull requests"
+        // words: draft
+        static let showMore = "Show more"
+        // words: draft
+        static func commentsHeading(_ unresolved: Int) -> String {
+            unresolved > 0 ? "Comments, \(CountWords.number(unresolved)) unresolved" : "Comments"
+        }
+        // words: draft
+        static let replyPlaceholder = "Write a reply"
+        // words: draft
+        static let posting = "Posting"
+        // words: draft
+        static let localEditsOnly = "Local edits only until you push."
+        // words: draft
+        static func watchRoundsReached(_ round: Int) -> String {
+            "Stopped after \(CountWords.number(round, "round", "rounds"))."
+        }
+        // words: draft
+        static let resolved = "Resolved"
+        // words: draft
+        static let drafting = "Drafting"
+        // words: draft
+        static let draftText = "Draft text"
+        // words: draft
+        static let gitOptions = "Git options"
+        // words: draft
+        static let autoMergeOn = "Auto-merge on"
+        // words: draft
+        static let autoMergeOff = "Auto-merge off"
+        // words: draft
+        static let reviewers = "Reviewers"
+        // words: draft
+        static func confirmMerge(_ number: Int, sha: String?) -> String {
+            if let sha, !sha.isEmpty { return "Merge pull request \(number) at \(sha)?" }
+            return "Merge pull request \(number)?"
+        }
+        // words: draft
+        static func confirmSquash(_ number: Int, sha: String?) -> String {
+            if let sha, !sha.isEmpty { return "Squash and merge pull request \(number) at \(sha)?" }
+            return "Squash and merge pull request \(number)?"
+        }
+        // words: draft
+        static func confirmClose(_ number: Int) -> String {
+            "Close pull request \(number)?"
+        }
+        // words: draft
+        static let confirmNote = "This runs on the remote host right away."
+        // words: draft
+        static let noDetails = "Pull request actions aren’t available on this Mac version."
     }
 
     enum Issues {
@@ -3134,6 +3207,12 @@ enum Copy {
         static let startSession = "Start session"
         // words: draft
         static let taintedNote = "Read outside content, asks before commands or sending."
+        // words: draft
+        static let searchPrompt = "Search issues"
+        // words: draft
+        static let checking = "Checking issues"
+        // words: draft
+        static let starting = "Starting"
     }
 
     enum WhyLine {
@@ -3147,6 +3226,14 @@ enum Copy {
         static let missing = "Not committed yet"
         // words: draft
         static let openMessage = "Open message"
+        // words: draft
+        static let commit = "Commit"
+        // words: draft
+        static let earlierHistory = "Earlier history"
+        // words: draft
+        static let heldBackNote = "Request text is hidden."
+        // words: draft
+        static let timedOut = "Still reading history. Try again in a moment."
         // words: draft
         static func outside(author: String?, date: String?) -> String {
             if let author, !author.isEmpty, let date, !date.isEmpty {

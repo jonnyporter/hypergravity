@@ -61,6 +61,16 @@ extension ApprovalRequest: Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
+/// Target line for presenting the why-line sheet without adding cases to `Route`.
+struct WhyLineTarget: Equatable, Hashable, Identifiable {
+    let path: String
+    let file: String
+    let line: Int
+    var sessionID: String?
+
+    var id: String { "\(path)\u{1F}\(file)\u{1F}\(line)\u{1F}\(sessionID ?? "")" }
+}
+
 @MainActor
 final class Navigator: ObservableObject {
     @Published var path: [Route] = [] {
@@ -120,14 +130,67 @@ final class Navigator: ObservableObject {
         back(to: { $0 == .chat(chat) })
     }
 
+    /// Opens the pull request screen via `chatCommit`, avoiding a new `Route` case in `HypergravityApp`.
+    func openRequest(in chat: ChatModel) {
+        open(.chatCommit(chat, forRequest: true))
+    }
+
+    /// Opens an existing session on `path`, from cached summaries, or by fetching its detail.
+    func openSession(id sessionID: String, in appState: AppState, tipJar: TipJarManager) {
+        guard !sessionID.isEmpty else { return }
+        if let openChat = path.last(where: { $0.chat?.session.id == sessionID })?.chat {
+            cancelSessionOpen()
+            if path.last != .chat(openChat) {
+                back(to: { $0 == .chat(openChat) })
+            }
+            return
+        }
+        if let existing = appState.sessions.first(where: { $0.id == sessionID }),
+           let chat = ChatModel(session: existing, appState: appState, tipJar: tipJar) {
+            cancelSessionOpen()
+            open(.chat(chat))
+            return
+        }
+        guard let client = appState.apiClient else { return }
+        let expectedGeneration = appState.pairingGeneration
+        let task = Task { @MainActor [weak self] in
+            do {
+                let detail = try await client.fetchSessionDetail(id: sessionID)
+                guard !Task.isCancelled,
+                      appState.pairingGeneration == expectedGeneration,
+                      appState.apiClient === client else {
+                    return
+                }
+                appState.upsertLocalSession(detail.session)
+                guard let chat = ChatModel(session: detail.session, appState: appState, tipJar: tipJar) else {
+                    return
+                }
+                self?.open(.chat(chat))
+            } catch {
+                guard !Task.isCancelled,
+                      !error.isCancellation,
+                      appState.pairingGeneration == expectedGeneration,
+                      appState.apiClient === client else {
+                    return
+                }
+                appState.lastError = appState.message(for: error)
+            }
+        }
+        replaceSessionOpen(with: task)
+    }
+
     /// Carries out a step of a session, or leads to where someone has to look first.
     func take(_ step: Work.Step, in chat: ChatModel) {
+        if step.action == .openRequest {
+            openRequest(in: chat)
+            return
+        }
         switch WorkSteps.place(of: step, in: chat.work) {
         case .answer:
             if let question = chat.socket.pendingQuestions.first { open(.chatQuestion(chat, questionID: question.id)) }
         case let .work(place): open(.page(place, of: chat))
         case .goBack: open(.chatRestore(chat))
-        case .pullRequest: open(.chatCommit(chat, forRequest: true))
+        case .pullRequest: openRequest(in: chat)
         case let .web(url): UIApplication.shared.open(url)
         case nil:
             chat.run(step)

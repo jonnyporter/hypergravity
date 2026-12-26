@@ -238,4 +238,26 @@ struct LineOriginTests {
         #expect(!emptyStep.canOpenMessage)
         #expect(withStep.canOpenMessage)
     }
+
+    @Test func outsideGitOriginIsNotEmptyAndFormatsPresentFields() throws {
+        let outside = try Made.decode(WhyLine.self, [
+            "file": "src/router.ts",
+            "line": 12,
+            "kind": "git",
+            "commit": "abcdef123456",
+            "author": "Sam",
+            "date": "2026-12-03T18:10:00Z",
+            "origins": [],
+        ])
+        #expect(!outside.isEmpty)
+        #expect(outside.knownKind == .git)
+        #expect(!outside.canOpenMessage)
+        #expect(Copy.WhyLine.outside(author: "Sam", date: "Dec 3") == "Committed by Sam on Dec 3, outside Hypergravity")
+        #expect(Copy.WhyLine.outside(author: "Sam", date: nil) == "Committed by Sam, outside Hypergravity")
+        #expect(Copy.WhyLine.outside(author: nil, date: "Dec 3") == "Committed on Dec 3, outside Hypergravity")
+        #expect(Copy.WhyLine.outside(author: nil, date: nil) == "Committed outside Hypergravity")
+        #expect(!Copy.WhyLine.timedOut.contains("\u{2014}"))
+        #expect(!Copy.WhyLine.timedOut.contains("!"))
+        #expect(!Copy.WhyLine.timedOut.contains("\u{00B7}"))
+    }
 }

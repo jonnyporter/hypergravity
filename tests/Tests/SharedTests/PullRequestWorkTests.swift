@@ -185,13 +185,24 @@ struct PullRequestModelTests {
         #expect(secondCall?.body.headSHA == "sha-2")
     }
 
-    @Test func olderHelper404MarksUnsupportedWithoutError() async {
-        let helper = FakePullRequestHelper()
-        await helper.setFetchError(APIError.serverError(statusCode: 404, message: "Not Found"))
-        let work = PullRequestWork(sessionID: "s1", client: helper)
-        await work.load()
-        #expect(work.isUnsupported)
-        #expect(work.problem == nil)
+    @Test func olderHelper404And405MarkUnsupportedWithoutError() async {
+        for code in [404, 405] {
+            let helper = FakePullRequestHelper()
+            await helper.setFetchError(APIError.serverError(statusCode: code, message: "Not Found"))
+            let work = PullRequestWork(sessionID: "s1", client: helper)
+            await work.load()
+            #expect(work.isUnsupported)
+            #expect(work.problem == nil)
+        }
+    }
+
+    @Test func safeURLRejectsNonHTTPSLinksAcrossModels() {
+        #expect(PullRequestSummary(number: 1, url: "http://github.com/a/b/pull/1").safeURL == nil)
+        #expect(PullRequestSummary(number: 1, url: "file:///etc/passwd").safeURL == nil)
+        #expect(PullRequestSummary(number: 1, url: "javascript:alert(1)").safeURL == nil)
+        #expect(PullRequestSummary(number: 1, url: "https://github.com/a/b/pull/1").safeURL != nil)
+        #expect(ProjectIssue(number: 88, url: "http://example.com/issues/88").safeURL == nil)
+        #expect(ProjectIssue(number: 88, url: "https://github.com/a/b/issues/88").safeURL != nil)
     }
 
     @Test func watchAndAutoMergeSendHeadSHAAndEnabledFlag() async {

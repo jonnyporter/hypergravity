@@ -376,11 +376,69 @@ struct MergeQueueTests {
             Copy.WhyLine.missing,
             Copy.WhyLine.openMessage,
             Copy.WhyLine.outside(author: "Sam", date: "Dec 3"),
+            Copy.MergeQueue.cancelling,
+            Copy.MergeQueue.autoTrashOff,
+            Copy.MergeQueue.autoTrashHours(1),
+            Copy.MergeQueue.autoTrashHours(18),
+            Copy.MergeQueue.autoTrashHours(24),
+            Copy.MergeQueue.autoTrashHours(48),
+            Copy.MergeQueue.ruleOn,
+            Copy.MergeQueue.ruleOff,
+            Copy.MergeQueue.fetchRuleOn,
+            Copy.MergeQueue.fetchRuleOff,
+            Copy.Hook.hide,
+            Copy.PullRequest.heading,
+            Copy.PullRequest.checking,
+            Copy.PullRequest.showMore,
+            Copy.PullRequest.commentsHeading(0),
+            Copy.PullRequest.commentsHeading(2),
+            Copy.PullRequest.replyPlaceholder,
+            Copy.PullRequest.posting,
+            Copy.PullRequest.localEditsOnly,
+            Copy.PullRequest.watchRoundsReached(3),
+            Copy.PullRequest.resolved,
+            Copy.PullRequest.drafting,
+            Copy.PullRequest.draftText,
+            Copy.PullRequest.gitOptions,
+            Copy.PullRequest.autoMergeOn,
+            Copy.PullRequest.autoMergeOff,
+            Copy.PullRequest.reviewers,
+            Copy.PullRequest.confirmMerge(214, sha: "abc1234"),
+            Copy.PullRequest.confirmSquash(214, sha: nil),
+            Copy.PullRequest.confirmClose(214),
+            Copy.PullRequest.confirmNote,
+            Copy.PullRequest.noDetails,
+            Copy.Issues.searchPrompt,
+            Copy.Issues.checking,
+            Copy.Issues.starting,
+            Copy.WhyLine.commit,
+            Copy.WhyLine.earlierHistory,
+            Copy.WhyLine.heldBackNote,
         ]
         for text in copyLines {
             #expect(!text.contains("\u{2014}"))
             #expect(!text.contains("!"))
             #expect(!text.contains("\u{00B7}"))
         }
+        #expect(Copy.MergeQueue.autoTrashHours(1) == "1 hour")
+        #expect(Copy.MergeQueue.autoTrashHours(24) == "1 day")
+        #expect(Copy.MergeQueue.autoTrashHours(48) == "2 days")
+        #expect(Copy.MergeQueue.autoTrashHours(18) == "18 hours")
+    }
+
+    @Test func hookNotificationFailsClosedWithoutBannerHashFields() throws {
+        let work = try Made.work("needs_you", "approval", "Hook pre-commit runs npm run lint", [
+            "asks": ["kind": "approval", "id": "a9"],
+        ])
+        let session = try Made.session("s1", work: work)
+        let payload = try #require(WorkNotifications.payload(for: session, badge: 1))
+        #expect(payload.atStake)
+        #expect(!payload.fitsBanner)
+
+        let decision = NotificationPolicy.decision(for: payload, isMac: false)
+        #expect(decision.category == .commandReview)
+        #expect(decision.requiresFaceID)
+        #expect(!decision.allowsBackgroundAllow)
+        #expect(decision.actions.first?.requiresForeground == true)
     }
 }
