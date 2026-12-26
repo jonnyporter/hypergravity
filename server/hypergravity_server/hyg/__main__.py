@@ -15,7 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import files, work
+from . import files, tools, work
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -66,6 +66,8 @@ Changes
 
 {files}
 
+{tools}
+
 This Mac
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
@@ -85,7 +87,7 @@ like a command, run: hyg run "stop the timer when the page closes".
 """.replace(
     "{finished}",
     texts.HELP_WITH_FINISHED_WORK.replace("missing lines\n", f"missing lines\n{hyg_words.HELP_WITH_PROJECT}\n", 1),
-).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA)
+).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA)
 
 
 # These take a message.
@@ -253,6 +255,20 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     made["env"] = (env_parser, files.env)
     edit = add("edit", files.edit)
     edit.add_argument("files", nargs="+", metavar="FILE")
+    tools_parser = add("tools", tools.tools)
+    tools_parser.add_argument("what", nargs="*")
+    tools_parser.add_argument("--json", action="store_true")
+    tools_parser.add_argument("--name")
+    tools_parser.add_argument("--transport", choices=("http", "stdio"))
+    tools_parser.add_argument("--url")
+    tools_parser.add_argument("--command")
+    tools_parser.add_argument("--arg", action="append", dest="server_args")
+    tools_parser.add_argument("--env-key", action="append", dest="env_keys")
+    tools_parser.add_argument("--header", dest="header_name")
+    tools_parser.add_argument("--auth", choices=("none", "oauth", "header", "env"))
+    tools_parser.add_argument("--client-id", dest="client_id")
+    tools_parser.add_argument("--scope", choices=("global", "project"))
+    tools_parser.add_argument("--timeout", type=int)
     return made
 
 
@@ -272,10 +288,14 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     rest = argv[1:] if is_command else argv
     if name == "load":
         rest = _join_context(rest)
+    elif name == "tools":
+        rest = tools.join_arg_values(rest)
     parser, command = parsers[name]
     args = parser.parse_intermixed_args(rest)
     if name == "project":
         work.check_project_args(args)
+    elif name == "tools":
+        tools.check_tools_args(args)
     if name in (*_STARTS, "go"):
         args.text = " ".join(args.words).strip()
     return name, args, command
