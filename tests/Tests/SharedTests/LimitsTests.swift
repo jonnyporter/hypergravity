@@ -10,7 +10,7 @@ struct LimitsTests {
             "next": ["do": "go_on", "title": "Continue"],
             "also": [
                 ["do": "go_back", "title": "Undo changes"],
-                ["do": "clean_switch", "title": "Clean hand-over", "agent": "codex"],
+                ["do": "clean_switch", "title": "Clean handover", "agent": "codex"],
             ],
             "guard": [
                 "kind": "same_error",
@@ -490,7 +490,7 @@ struct LimitsTests {
             "next": ["do": "switch", "title": "Use Codex", "agent": "codex"],
             "also": [
                 ["do": "wait", "title": "Resume at 4:00 PM"],
-                ["do": "clean_switch", "title": "Clean hand-over", "agent": "codex"],
+                ["do": "clean_switch", "title": "Clean handover", "agent": "codex"],
             ],
         ])
         let limitRow = try #require(WorkRow(limitWithClean, now: .init(run: Made.ending())))
@@ -970,7 +970,7 @@ struct LimitsTests {
         let dualOfferWork = try Made.work("ready", "checked", "Ready", [
             "handover": ["from_agent": "claude", "to_agent": "codex", "step": "step 2 of 6", "clean": false],
             "next": ["do": "switch", "agent": "codex", "title": "Hand over"],
-            "also": [["do": "clean_switch", "agent": Worker.local, "title": "Clean hand-over"]],
+            "also": [["do": "clean_switch", "agent": Worker.local, "title": "Clean handover"]],
         ])
         #expect(HandOverTranscriptLine.activeTargetAgentID(running: .cleanSwitch, work: dualOfferWork) == Worker.local)
         #expect(HandOverTranscriptLine.activeTargetAgentID(running: .switch, work: dualOfferWork) == "codex")

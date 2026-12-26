@@ -1151,7 +1151,7 @@ struct ToolsOverview: Equatable, Sendable {
             skillsState: skillsState,
             serversTrailing: ToolsList.serversTrailing(snapshot.servers),
             skillsTrailing: ToolsList.skillsTrailing(snapshot.skills),
-            serversEmptyLine: "No MCP servers added yet.", // words: draft
+            serversEmptyLine: "No MCP servers added yet", // words: draft
             skillsEmptyLine: "No skills found. Add a folder or place a SKILL.md in a project.", // words: draft
             skillFoldersLine: ToolsList.skillFoldersSummary(snapshot.skillFolders),
             primaryAction: primaryAction,
@@ -1265,8 +1265,8 @@ enum ToolsText {
         let shortFirst = cutFitting(first, to: 40)
         let uniqueRest = Set(sources.dropFirst()).subtracting([first]).count
         if uniqueRest == 0 {
-            return "Read outside text from \(shortFirst). New commands and sends ask first, even in Auto." // words: draft
+            return "Read outside text from \(shortFirst). Commands and sends ask first, even in Auto." // words: draft
         }
-        return "Read outside text from \(shortFirst) and \(CountWords.number(uniqueRest)) more. New commands and sends ask first, even in Auto." // words: draft
+        return "Read outside text from \(shortFirst) and \(CountWords.number(uniqueRest)) more. Commands and sends ask first, even in Auto." // words: draft
     }
 }

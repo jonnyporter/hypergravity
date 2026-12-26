@@ -331,7 +331,7 @@ def test_help_lines_and_follow_commands() -> None:
 
     screen = Screen(out=io.StringIO(), err=io.StringIO())
     for do, title, expected_cmd in (
-        ("clean_switch", "Clean hand-over", "hyg go --clean"),
+        ("clean_switch", "Clean handover", "hyg go --clean"),
         ("keep_race", "Keep Codex", "hyg race keep"),
         ("remove_loser", "Remove other copy", "hyg race remove-loser"),
         ("split_plan", "Split plan", "hyg split"),
@@ -350,7 +350,7 @@ def test_help_lines_and_follow_commands() -> None:
             "state": "needs_you",
             "why": "limit",
             "line": "Limit reached",
-            "next": {"do": "clean_switch", "title": "Clean hand-over", "agent": "codex"},
+            "next": {"do": "clean_switch", "title": "Clean handover", "agent": "codex"},
         },
     )
     assert "Clean hand-over: hyg go --clean -a codex" in rendered_clean_agent
@@ -434,7 +434,7 @@ def test_workers_output_json_and_handover_switch() -> None:
     assert "Usage, last 7 days" in out
     assert "1.2M read, 84% cached, about $14.20 if billed by API" in out
     assert "420K read, $0" in out
-    assert "Antigravity" in out and "Does not report cost" in out
+    assert "Antigravity" in out and "Doesn’t report cost" in out
     assert "Auto hand-over when limit is reached: off" in out
     assert "Suggest a model on this Mac when a limit is low: on" in out
 
@@ -1020,7 +1020,7 @@ def test_go_clean_probes_workers_and_sends_switch_clean() -> None:
         line="Claude Code limit resets at 4:00 PM",
         folder=str(Path.cwd().resolve()),
         next_step={"do": "switch", "title": "Use Codex", "agent": "codex"},
-        also=[{"do": "clean_switch", "title": "Clean hand-over"}],
+        also=[{"do": "clean_switch", "title": "Clean handover"}],
     )
 
     def handler(request: httpx.Request) -> httpx.Response:

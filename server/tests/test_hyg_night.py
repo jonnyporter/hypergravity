@@ -166,7 +166,7 @@ def _sample_report(**overrides: Any) -> dict[str, Any]:
         "shift_id": "ns-1",
         "is_unread": True,
         "ended_at": "2026-12-27T05:12:00Z",
-        "stop_reason": "Disk space fell to 4.8 GB, floor is 5.0 GB.",
+        "stop_reason": "Free disk space fell to 4.8 GB, minimum is 5.0 GB.",
         "ready": [
             {
                 "task_id": "nt-1",
@@ -189,7 +189,7 @@ def _sample_report(**overrides: Any) -> dict[str, Any]:
                 "task_id": "nt-4",
                 "session_id": None,
                 "title": "Rename fee column",
-                "reason": "Disk space fell to 4.8 GB, floor is 5.0 GB.",
+                "reason": "Free disk space fell to 4.8 GB, minimum is 5.0 GB.",
             },
         ],
         "cost": {
@@ -574,10 +574,10 @@ def test_night_start_tty_confirm_and_gates() -> None:
                     "can_start": False,
                     "can_start_local": False,
                     "disk_low_path": "/work/harbor-api",
-                    "reason": "Disk space fell to 4.8 GB, floor is 5.0 GB.",
+                    "reason": "Free disk space fell to 4.8 GB, minimum is 5.0 GB.",
                 },
             ),
-            "Disk space fell to 4.8 GB, floor is 5.0 GB.",
+            "Free disk space fell to 4.8 GB, minimum is 5.0 GB.",
         ),
         (
             plan,
@@ -679,9 +679,9 @@ def test_night_pause_stop_report_and_old_helper() -> None:
     assert "1 ready, 1 needs you, 1 not done" in out
     assert "Fix CSV header wrap" in out and "+18 -4, 14 checks passed, no clash" in out
     assert "Handle empty invoice" in out and "Which value for empty tax?" in out
-    assert "Rename fee column" in out and "Disk space fell to 4.8 GB, floor is 5.0 GB." in out
+    assert "Rename fee column" in out and "Free disk space fell to 4.8 GB, minimum is 5.0 GB." in out
     assert "This Mac, 2 tasks, $0" in out
-    assert "Codex, 1 task, about $0.42 est." in out
+    assert "Codex, 1 task, about $0.42" in out
     assert "Total time 1 h 48 min" in out
     assert all("/seen" not in url for _, url, _ in sent)
 
@@ -749,7 +749,7 @@ def test_week_report_and_items(tmp_path: Path) -> None:
         },
         "caught": {
             "checks": [{"line": "pytest caught 5 failures in 4 sessions"}],
-            "guards": [{"line": "1 removed test stopped"}],
+            "guards": [{"line": "1 test removal stopped"}],
         },
         "rework": {"agents": [{"line": "Codex: 7 in main, 2 needed fixes, 1 undone"}]},
         "spend": {
@@ -796,7 +796,7 @@ def test_week_report_and_items(tmp_path: Path) -> None:
         "You waited 2 h 4 min for agents, 11 min median",
         "Caught by checks",
         "pytest caught 5 failures in 4 sessions",
-        "1 removed test stopped",
+        "1 test removal stopped",
         "Rework by agent",
         "Codex: 7 in main, 2 needed fixes, 1 undone",
         "Spent",

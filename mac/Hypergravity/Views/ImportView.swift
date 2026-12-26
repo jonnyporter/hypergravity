@@ -162,7 +162,7 @@ final class ImportModel {
     // words: draft
     static let clearFailedMessage = "Couldn’t clear the imported conversation list. Original tool files stayed unchanged."
     // words: draft
-    static let missingFileNoSummary = "The original file was removed and no summary is cached. Original tool files stayed unchanged."
+    static let missingFileNoSummary = "Original file is missing and there’s no saved summary. Other files stayed unchanged."
 
     private(set) var list: ImportListModel
     var searchText = ""

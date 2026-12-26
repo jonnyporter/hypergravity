@@ -366,7 +366,7 @@ async def test_work_checker_round_records_checks_and_guard_findings(
         assert report.caught.guard_stopped == 1
         assert report.caught.guard_warned == 1
         assert "pytest caught 2 failures in 1 session" in report.caught.line
-        assert "1 removed test stopped" in report.caught.line
+        assert "1 test removal stopped" in report.caught.line
         # Failure followed by passing round marks the session as needing a follow-up fix.
         assert report.rework.total_needed_fixes == 1
         assert report.rework.agents[0].needed_fixes_session_ids == [session.id]
@@ -732,7 +732,7 @@ async def test_build_week_report_all_five_sections_and_drill_down(tmp_path: Path
 
     assert report.caught.total_failures == 5
     assert report.caught.guard_stopped == 1
-    assert report.caught.line == "pytest caught 5 failures in 2 sessions, 1 removed test stopped"
+    assert report.caught.line == "pytest caught 5 failures in 2 sessions, 1 test removal stopped"
 
     rework_by_id = {row.agent_id: row for row in report.rework.agents}
     assert rework_by_id["codex"].in_main == 2
@@ -1070,7 +1070,7 @@ async def test_guard_findings_not_double_recorded_by_lander_or_reruns(
 
         report = await build_week_report(db, days=7, path=str(repo), now=base + timedelta(minutes=1))
         assert report.caught.guard_stopped == 2
-        assert "2 removed tests stopped" in report.caught.line
+        assert "2 test removals stopped" in report.caught.line
     finally:
         await keeper.close()
         await runner.shutdown()

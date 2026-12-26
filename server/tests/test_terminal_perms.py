@@ -865,7 +865,7 @@ def test_terminal_helper_words() -> None:
         words.TERMINAL_NOT_ALLOWED: ("Terminal access isn’t enabled for this phone.", 56),
         words.TOO_MANY_TERMINALS: ("At most 12 terminals can run in one session. Close one first.", 72),
         words.SPARSE_NEEDS_NEWER_GIT: ("Sparse patterns need Git 2.35 or newer", 48),
-        words.BAD_T3_JSON: ("t3.json couldn’t be read. Fix it before adding an action.", 64),
+        words.BAD_T3_JSON: ("Couldn’t read t3.json. Fix it before adding an action.", 64),
         words.ENGINE_UNAVAILABLE: ("Can’t check running programs right now. Try again shortly.", 64),
     }
     for actual, (text, max_len) in expected.items():

@@ -326,7 +326,7 @@ def test_extract_ooxml_odf_csv_slices_and_truncation(tmp_path: Path) -> None:
 
     empty_csv = tmp_path / "empty.csv"
     empty_csv.write_bytes(b"")
-    assert "This sheet is empty." in extract.extract_document(empty_csv).text
+    assert "This sheet is empty" in extract.extract_document(empty_csv).text
 
     big_doc = _make_multipage_docx(tmp_path / "big.docx", ["word " * 200])
     capped = extract.extract_document(big_doc, max_chars=250)

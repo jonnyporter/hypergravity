@@ -122,7 +122,7 @@ struct DecisionQueueTests {
                     "line": "Deletes 14 files in dist",
                     "asks": ["kind": "approval", "id": "a-19", "at_stake": true, "fits_banner": true],
                     "can_decide": false,
-                    "must_read_reason": "At stake. Open to review before allowing.",
+                    "must_read_reason": "High-risk action. Open to review before allowing.",
                     "proof": ["kind": "command", "text": "rm -rf dist", "note": "Can write anywhere on your Mac.", "images": []],
                     "actions": [
                         ["do": "review", "title": "Review", "irreversible": true, "quiet": false],

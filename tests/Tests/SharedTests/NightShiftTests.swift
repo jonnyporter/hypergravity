@@ -65,7 +65,7 @@ struct NightShiftDecodingTests {
         #expect(report.reviewButtonTitle == "Review 1 decision")
         #expect(report.homeUnreadLine == "Last night: 1 ready, 1 needs you, Open report")
         #expect(report.cost.totalTimeLine == "Total time 1 h 48 min")
-        #expect(report.cost.byAgent[0].line(displayName: "Codex") == "Codex, 1 task, about $0.42 est.")
+        #expect(report.cost.byAgent[0].line(displayName: "Codex") == "Codex, 1 task, about $0.42")
         #expect(Copy.Night.localCost(tasks: report.cost.localTasks) == "This Mac, 2 tasks, $0")
 
         let allDecisions = DecisionsResponse(items: [
@@ -190,7 +190,7 @@ struct NightShiftDecodingTests {
         #expect(report.inMain.line == "12 sessions reached main, 410 lines verified")
         #expect(report.waiting.topBlockerLine == "Sessions waited 3 h 10 min for you, mostly for `npm test`. Always allow it in harbor-api?")
         #expect(report.waiting.userWaitLine == "You waited 2 h 04 min for agents, 11 min median")
-        #expect(report.caughtByChecks[0].line == "pytest caught 5 failures in 4 sessions, 1 removed test stopped")
+        #expect(report.caughtByChecks[0].line == "pytest caught 5 failures in 4 sessions, 1 test removal stopped")
         #expect(report.reworkByAgent[0].line == "Codex: 7 in main, 2 needed follow-up fixes, 1 undone")
         #expect(report.spent[0].line == "Claude Code: 1.1M read, 82% cached, about $12.40")
         #expect(report.spent[1].line == "This Mac: 540K read, $0")
@@ -410,9 +410,9 @@ struct NightShiftLogicTests {
             Copy.Week.spentLine(agent: "Claude Code", read: "1.1M", cachePercent: 82, usd: "$12.40"),
             Copy.Week.localSpentLine(agent: "This Mac", read: "540K"),
         ]
-        #expect(Copy.Night.diskLow(free: 4.9, floor: 4.96) == "Disk space fell to 4.9 GB, floor is 4.96 GB.")
-        #expect(Copy.Night.diskLow(free: 4.96, floor: 5.0) == "Disk space fell to 4.9 GB, floor is 5.0 GB.")
-        #expect(Copy.Night.diskLow(free: 99.96, floor: 100.0) == "Disk space fell to 99.9 GB, floor is 100 GB.")
+        #expect(Copy.Night.diskLow(free: 4.9, floor: 4.96) == "Free disk space fell to 4.9 GB, minimum is 4.96 GB.")
+        #expect(Copy.Night.diskLow(free: 4.96, floor: 5.0) == "Free disk space fell to 4.9 GB, minimum is 5.0 GB.")
+        #expect(Copy.Night.diskLow(free: 99.96, floor: 100.0) == "Free disk space fell to 99.9 GB, minimum is 100 GB.")
         for text in samples {
             #expect(!text.isEmpty)
             #expect(!text.contains("\u{2014}"))

@@ -249,7 +249,7 @@ def test_tools_overview_skills_and_server_lifecycle(home: ToolsHome) -> None:
     empty = home.hyg(home.root, "tools")
     assert empty.returncode == 0, empty.stderr
     assert "Web" in empty.stdout and "Off" in empty.stdout
-    assert "No MCP servers added yet." in empty.stdout
+    assert "No MCP servers added yet" in empty.stdout
     assert "No skills found." in empty.stdout
 
     empty_json = home.hyg(home.root, "tools", "--json")

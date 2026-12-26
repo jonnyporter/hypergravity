@@ -103,7 +103,7 @@ struct ImportedWorkTests {
         #expect(item.canNativeResume)
         #expect(item.resumeLabel == Copy.MovingIn.importNativeResume)
         #expect(item.actionTitle == Copy.MovingIn.importContinue)
-        #expect(item.selectedLine() == "Selected: Fix retry backoff on 429 (48 msgs, Claude Code)")
+        #expect(item.selectedLine() == "Selected: Fix retry backoff on 429, 48 messages, Claude Code")
         #expect(item.footerNote() == "Opens in ~/Developer/harbor-api using claude --resume 9a1c-uuid.")
         #expect(item.footerNote(inCopy: true) == Copy.MovingIn.importFooterCopy)
         #expect(item.safeSourceFileURL?.isFileURL == true)
@@ -1213,9 +1213,9 @@ struct MovingInPhoneEntryTests {
 
         let nativeSubtitle = MovingInPhoneEntry.importRowSubtitle(nativeItem, now: Date(timeIntervalSince1970: 1_800_000_000))
         #expect(nativeSubtitle.contains("Claude Code"))
-        #expect(nativeSubtitle.contains("48 msgs"))
+        #expect(nativeSubtitle.contains("48 messages"))
         #expect(!nativeSubtitle.contains("summary only"))
-        #expect(MovingInPhoneEntry.importRowSubtitle(summaryItem) == "Pi, 12 msgs, summary only")
+        #expect(MovingInPhoneEntry.importRowSubtitle(summaryItem) == "Pi, 12 messages, summary only")
         #expect(MovingInPhoneEntry.importRowSubtitle(importedItem) == Copy.MovingIn.importAlreadyImported)
 
         #expect(MovingInPhoneEntry.canStartWithSummary(item: nativeItem, fileMissingID: "imp_1"))

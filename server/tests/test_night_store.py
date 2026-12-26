@@ -599,7 +599,7 @@ async def test_journal_adapter_open_runs_and_enospc(
         OSError(errno.ENOSPC, "No space left on device"),
         run_id=rid,
         task_id=tid,
-        reason="Disk space fell to 4.8 GB, floor is 5.0 GB.",
+        reason="Free disk space fell to 4.8 GB, minimum is 5.0 GB.",
     )
     assert await store.get_disk_paused() is True
     assert (await rules_store.get_globals())["disk_paused"] == 1

@@ -50,7 +50,7 @@ DST_FOLD_NOTE = "Clocks repeat this time in fall, so it runs once on the first o
 # words: draft
 MISSED_SKIPPED_NOTE = "Skipped while Mac slept"
 # words: draft
-MISSED_ONCE_NOTE = "Missed time while asleep, ran once"
+MISSED_ONCE_NOTE = "Missed while Mac slept, ran once"
 # words: draft
 UNRECOGNIZED_SCHEDULE_NOTE = "Couldn’t recognize when to run this rule. Pick a schedule or event below."
 # words: draft

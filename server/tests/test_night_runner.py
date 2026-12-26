@@ -1380,7 +1380,7 @@ async def test_battery_gate_keep_awake_and_voice_and_taint_precision(tmp_path: P
         words.NIGHT_NEEDS_REVIEW,
         words.NIGHT_RESTRICTED_SANDBOX,
         words.night_diff_counts(18, 4),
-        words.night_report_alert(2, 1, 1, stop_reason="Disk space fell to 4.8 GB, floor is 5.0 GB."),
+        words.night_report_alert(2, 1, 1, stop_reason="Free disk space fell to 4.8 GB, minimum is 5.0 GB."),
         words.night_task_stopped("error", "Connection failed."),
         words.night_task_stopped("interrupted", has_uncommitted=True),
     )

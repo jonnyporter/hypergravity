@@ -1861,7 +1861,7 @@ final class ModelTests: XCTestCase {
         )
 
         let now = TimestampFormatter.parse("2026-12-26T00:00:00Z")!
-        XCTAssertEqual(ProjectMergePolicy.trashCountdownText(autoTrashAt: "2026-12-26T17:10:00Z", now: now), "Trash in 18 h")
+        XCTAssertEqual(ProjectMergePolicy.trashCountdownText(autoTrashAt: "2026-12-26T17:10:00Z", now: now), "Moves to Trash in 18 h")
         XCTAssertNil(ProjectMergePolicy.trashCountdownText(autoTrashAt: nil, now: now))
 
         let signedOut = ProjectHost(kind: .gitlab, cli: "glab", signedIn: false)
@@ -2886,9 +2886,9 @@ final class ModelTests: XCTestCase {
 
         let multi = Work(state: .ready, why: "changed", line: "Ok", repos: [WorkRepo(id: "api"), WorkRepo(id: "app"), WorkRepo(id: "web")])
         XCTAssertEqual(MultiRepoHeaderText.multiRepoCount(in: multi), 3)
-        XCTAssertEqual(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: true, repoCount: 3), "harbor, Codex, 3 repositories in copy")
+        XCTAssertEqual(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: true, repoCount: 3), "harbor, Codex, 3 repositories in a copy")
         XCTAssertEqual(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: false, repoCount: 3), "harbor, Codex, 3 repositories")
-        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "Codex", isInCopy: true, repoCount: 3), ", Codex, 3 repositories in copy")
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "Codex", isInCopy: true, repoCount: 3), ", Codex, 3 repositories in a copy")
         XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "Codex", isInCopy: false, repoCount: 1), ", Codex")
     }
 
@@ -2999,7 +2999,7 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(drafts["parent"].title, "Parent PR")
         XCTAssertEqual(
             drafts.partialBanner(for: partial, in: eligible, names: ["sub": "sub", "parent": "parent"]),
-            "Opened for sub #1. parent stopped: auth expired."
+            "Opened for sub #1. Stopped at parent: auth expired."
         )
     }
 
@@ -3017,7 +3017,7 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(plan.request().repos.map(\.repoID), ["sub", "parent"])
 
         let partial = PushAllResponse(pushed: ["sub": "main"], refused: ["parent": "protected"])
-        XCTAssertEqual(plan.partialBanner(for: partial), "Pushed sub. parent stopped: protected.")
+        XCTAssertEqual(plan.partialBanner(for: partial), "Pushed sub. Stopped at parent: protected.")
     }
 
     func testMultiRepoActionRoutingOpensConfirmSheets() {
@@ -3118,14 +3118,14 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(result?.opened["api"]?.number, 42)
         XCTAssertEqual(refreshCount, 1)
         XCTAssertEqual(model.prEligibleRepos.map(\.id), ["app"])
-        XCTAssertEqual(model.pullRequestBanner, "Opened for api #42. app stopped: not signed in to GitHub.")
+        XCTAssertEqual(model.pullRequestBanner, "Opened for api #42. Stopped at app: not signed in to GitHub.")
         XCTAssertEqual(model.pullRequestDrafts["app"].title, "Fix retries")
         XCTAssertTrue(model.pullRequestDrafts.canOpen(for: model.prEligibleRepos))
 
         await helper.setPushResponse(PushAllResponse(pushed: ["api": "main", "app": "main"], refused: [:]))
         _ = await model.pushAll()
         XCTAssertEqual(refreshCount, 2)
-        XCTAssertEqual(model.pushNotice, "Pushed 2 repositories.")
+        XCTAssertEqual(model.pushNotice, "Pushed 2 repositories")
     }
 
     func testMultiRepoMergeBlockedWhenChangesNotLoaded() async {
@@ -3272,7 +3272,7 @@ final class ModelTests: XCTestCase {
         XCTAssertTrue(editor.canSave)
 
         editor.rows[0].included = false
-        XCTAssertEqual(editor.validationError, "sub needs parent included.")
+        XCTAssertEqual(editor.validationError, "sub can’t be included without parent.")
         XCTAssertFalse(editor.canSave)
 
         editor.rows[1].readOnly = true
@@ -3312,7 +3312,7 @@ final class ModelTests: XCTestCase {
         await helper.setCommitResponse(MultiRepoCommitResponse(commits: ["api": "abc"], failed: ["app": "secret found"]))
         let allOK = await model.commitAll(sessionTitle: "Fix retries")
         XCTAssertFalse(allOK)
-        XCTAssertEqual(model.commitBanner, "Committed api. app stopped: secret found.")
+        XCTAssertEqual(model.commitBanner, "Committed api. Stopped at app: secret found.")
         XCTAssertEqual(model.commitMessages["api"], "")
         XCTAssertEqual(model.commitMessages["app"], "Fix retries")
     }
@@ -4066,7 +4066,7 @@ final class ModelTests: XCTestCase {
             next: .step(Work.Step(.switch, "Use Codex", agentID: "codex")),
             also: [
                 .step(Work.Step(.wait, "Resume at 4:00 PM")),
-                .step(Work.Step(.cleanSwitch, "Clean hand-over", agentID: "codex")),
+                .step(Work.Step(.cleanSwitch, "Clean handover", agentID: "codex")),
             ]
         )
         let filtered = FoldedPlanEntries.filteredRow(row, workersSupported: false)

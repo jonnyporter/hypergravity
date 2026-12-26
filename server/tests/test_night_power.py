@@ -88,7 +88,7 @@ def test_disk_floors_multi_path_minimum_and_truncation() -> None:
     assert night_status.can_start is False
     assert night_status.max_parallel == 0
     assert night_status.disk_free_gb == 3.5
-    assert night_status.reason == "Disk space fell to 3.5 GB, floor is 5.0 GB."
+    assert night_status.reason == "Free disk space fell to 3.5 GB, minimum is 5.0 GB."
 
     rules_status = _probe(disk_reader=lambda _: 3.5, disk_floor_gb=RULES_DISK_FLOOR_GB)
     assert rules_status.can_start is True
@@ -113,13 +113,13 @@ def test_disk_floors_multi_path_minimum_and_truncation() -> None:
     assert multi.disk_low_path == "/work/b"
     assert multi.disk_free_gb == 4.2
     assert multi.disk_readings == {"/data": 12.0, "/work/a": 4.8, "/work/b": 4.2, "/work/c": 9.0}
-    assert multi.reason == "Disk space fell to 4.2 GB, floor is 5.0 GB."
+    assert multi.reason == "Free disk space fell to 4.2 GB, minimum is 5.0 GB."
 
     # Values just under the floor never display as meeting it.
     under = _probe(disk_reader=lambda _: 4.96)
     assert under.can_start is False
     assert under.disk_free_gb == 4.9
-    assert under.reason == "Disk space fell to 4.9 GB, floor is 5.0 GB."
+    assert under.reason == "Free disk space fell to 4.9 GB, minimum is 5.0 GB."
 
     exact = _probe(disk_reader=lambda _: 5.0)
     assert exact.can_start is True
@@ -133,25 +133,25 @@ def test_disk_floors_multi_path_minimum_and_truncation() -> None:
     )
     assert data_low.can_start is False
     assert data_low.disk_low_path == "/data"
-    assert data_low.reason == "Disk space fell to 4.8 GB, floor is 5.0 GB."
+    assert data_low.reason == "Free disk space fell to 4.8 GB, minimum is 5.0 GB."
 
     # Readings a single byte or sub-nanogigabyte below the floor display strictly below it.
     tiny_under = _probe(disk_reader=lambda _: 5.0 - 5e-10, disk_floor_gb=5.0)
     assert tiny_under.can_start is False
     assert tiny_under.disk_free_gb == 4.9
-    assert tiny_under.reason == "Disk space fell to 4.9 GB, floor is 5.0 GB."
+    assert tiny_under.reason == "Free disk space fell to 4.9 GB, minimum is 5.0 GB."
 
     # Non-tenth floors keep their decimals instead of rounding onto the displayed free space.
     floor_96 = _probe(disk_reader=lambda _: 4.95, disk_floor_gb=4.96)
     assert floor_96.can_start is False
     assert floor_96.disk_free_gb == 4.9
-    assert floor_96.reason == "Disk space fell to 4.9 GB, floor is 4.96 GB."
+    assert floor_96.reason == "Free disk space fell to 4.9 GB, minimum is 4.96 GB."
     assert "floor 4.96 GB" in floor_96.summary
 
     floor_91 = _probe(disk_reader=lambda _: 4.90, disk_floor_gb=4.91)
     assert floor_91.can_start is False
     assert floor_91.disk_free_gb == 4.9
-    assert floor_91.reason == "Disk space fell to 4.9 GB, floor is 4.91 GB."
+    assert floor_91.reason == "Free disk space fell to 4.9 GB, minimum is 4.91 GB."
     assert "floor 4.91 GB" in floor_91.summary
 
 
@@ -176,9 +176,9 @@ def test_mixed_readable_and_unreadable_disks() -> None:
     assert low_and_offline.can_start is False
     assert low_and_offline.disk_free_gb == 4.2
     assert low_and_offline.disk_low_path == "/data"
-    assert low_and_offline.reason == "Disk space fell to 4.2 GB, floor is 5.0 GB."
+    assert low_and_offline.reason == "Free disk space fell to 4.2 GB, minimum is 5.0 GB."
     assert low_and_offline.reasons == [
-        "Disk space fell to 4.2 GB, floor is 5.0 GB.",
+        "Free disk space fell to 4.2 GB, minimum is 5.0 GB.",
         words.NIGHT_DISK_UNREADABLE,
     ]
 
@@ -484,7 +484,7 @@ def test_memory_thresholds_pressure_and_local_pause(monkeypatch: pytest.MonkeyPa
     assert low_local.can_start is False
     assert low_local.can_start_local is False
     assert low_local.max_parallel == 0
-    assert low_local.reason == "Low memory, waiting before starting next task."
+    assert low_local.reason == "Low memory, waiting to start the next task."
 
     unreadable = _probe(memory_reader=lambda: {"memory_available_gb": True})
     assert unreadable.can_start is True
@@ -571,9 +571,9 @@ def test_combined_reasons_and_default_wiring(
     )
     assert combined.can_start is False
     assert combined.max_parallel == 0
-    assert combined.reason == "Disk space fell to 4.8 GB, floor is 5.0 GB."
+    assert combined.reason == "Free disk space fell to 4.8 GB, minimum is 5.0 GB."
     assert combined.reasons == [
-        "Disk space fell to 4.8 GB, floor is 5.0 GB.",
+        "Free disk space fell to 4.8 GB, minimum is 5.0 GB.",
         "Mac unplugged, battery at 72%.",
         "Mac too warm, waiting to cool down.",
     ]

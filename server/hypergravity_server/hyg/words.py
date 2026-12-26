@@ -420,10 +420,10 @@ DOC_PAGE_ONLY_DOCUMENT = "Use --rows A:B for tables instead of --page."
 DOC_ROWS_ONLY_TABLE = "Use --page N for documents instead of --rows."
 
 # words: draft
-UPDATE_FOR_DOCS = "Update Hypergravity on your Mac for previews."
+UPDATE_FOR_DOCS = "Update Hypergravity on your Mac to see previews."
 
 # words: draft
-DOC_SHEET_EMPTY = "This sheet is empty."
+DOC_SHEET_EMPTY = "This sheet is empty"
 
 # words: draft
 DOC_SECRET_REFUSED = "Secret and .env files can’t be read with hyg doc. Use hyg env instead."
@@ -804,7 +804,7 @@ def search_filtered_capped(limit: int) -> str:
 HELP_DECISIONS = "hyg decisions          review waiting decisions, --json for scripts"
 
 # Empty queue message in `hyg decisions`.
-DECISIONS_EMPTY = "Nothing waiting for you."  # words: draft
+DECISIONS_EMPTY = "Nothing waiting for you"  # words: draft
 
 # Label above the command, change excerpt, or question text in `hyg decisions`.
 DECISIONS_PROOF = "Proof"  # words: draft
@@ -1006,12 +1006,12 @@ HELP_WITH_MOVING_IN = """\
 UPDATE_FOR_IMPORTS = "Update Hypergravity on your Mac to import past conversations."  # words: draft
 
 # Status line while `hyg import --scan` scans local tool histories.
-IMPORT_SCANNING = "Scanning Claude Code, Codex, Pi, and T3 Code"  # words: draft
+IMPORT_SCANNING = "Scanning this Mac"  # words: draft
 
 # Empty states and hints for `hyg import`.
 IMPORT_NOTHING_SCANNED = "Nothing scanned yet. Hypergravity only looks in other tools when you ask."  # words: draft
 IMPORT_SCAN_HINT = "Scan with: hyg import --scan"  # words: draft
-IMPORT_NO_MATCH = "No matching conversations."  # words: draft
+IMPORT_NO_MATCH = "No matching conversations"  # words: draft
 IMPORT_NONE_FOUND = "No conversations found in scanned tools."  # words: draft
 
 # Resume mode labels shown under each conversation row in `hyg import`.
@@ -1081,7 +1081,7 @@ Preview
 PREVIEW_UPDATE_MAC = "Update Hypergravity on your Mac to use Preview and Proof."  # words: draft
 
 # Shown by `hyg preview` when no project server port is running.
-PREVIEW_EMPTY = "No running app found for this project."  # words: draft
+PREVIEW_EMPTY = "No running app found for this project"  # words: draft
 
 # Section headings and labels for `hyg preview`.
 PREVIEW_URL = "URL"  # words: draft
@@ -1101,9 +1101,9 @@ def preview_ports(ports: list[int]) -> str:
 
 # Status lines and labels for `hyg proof`.
 PROOF_CURRENT = "Proof is current."  # words: draft
-PROOF_STALE = "Out of date after edits."  # words: draft
+PROOF_STALE = "Out of date after edits"  # words: draft
 PROOF_UNKNOWN = "Could not confirm proof freshness."  # words: draft
-PROOF_MISSING = "No proof captured yet."  # words: draft
+PROOF_MISSING = "No proof captured yet"  # words: draft
 PROOF_SIGN_IN_WARN = "Captured while signed in. Keep private."  # words: draft
 PROOF_TREE = "Tree"  # words: draft
 PROOF_BEFORE_TREE = "Before"  # words: draft
@@ -1178,7 +1178,7 @@ RULES_WAITING = "Waiting for you"  # words: draft
 RULES_SUGGESTIONS = "Suggestions"  # words: draft
 RULES_ACTIVE = "Active"  # words: draft
 RULES_PAUSED = "Paused"  # words: draft
-RULES_HISTORY_EMPTY = "No runs yet."  # words: draft
+RULES_HISTORY_EMPTY = "No runs yet"  # words: draft
 RULES_NO_HELD_STEPS = "No held or uncertain steps waiting for this rule."  # words: draft
 RULES_RESUMED_ALL = "Resumed all rules."  # words: draft
 RULES_WOULD_HAVE_RUN = "Would have run"  # words: draft
@@ -1316,13 +1316,13 @@ ACTIONS_FROM_T3 = "From t3.json"
 # words: draft
 ACTIONS_SUGGESTED = "Suggested"
 # words: draft
-ACTIONS_EMPTY = "No actions configured. Add t3.json or use suggestions."
+ACTIONS_EMPTY = "No actions yet. Add t3.json or use suggestions."
 # words: draft
 ACTIONS_USAGE = "Use hyg actions [--json] or hyg actions run NAME [--session ID] [--json]."
 # words: draft
 ACTIONS_RUN_USAGE = "Name the action to run: hyg actions run NAME."
 # words: draft
-ACTIONS_TRUST_NOTE = "Runs this exact command in the project folder. Changes to t3.json ask again."
+ACTIONS_TRUST_NOTE = "Runs this exact command in the project folder. Asks again if t3.json changes."
 # words: draft
 ACTIONS_TRUST_NEEDS_TERMINAL = "Run hyg actions run in a terminal to approve this action."
 # words: draft
@@ -1374,11 +1374,11 @@ def setup_failed(why: str | None) -> str:
 
 # `hyg space` messages.
 # words: draft
-SPACE_EMPTY = "No extra copies on disk."
+SPACE_EMPTY = "No extra copies on disk"
 # words: draft
 SPACE_NOTHING_TO_CLEAR = "No package or build caches to clear."
 # words: draft
-SPACE_CLEAR_NOTE = "Removes only reinstallable package and build folders. Uncommitted work stays untouched."
+SPACE_CLEAR_NOTE = "Removes only reinstallable package and build folders. Uncommitted changes stay untouched."
 
 
 # Headline for `hyg space`.
@@ -1439,11 +1439,11 @@ GO_CLEAN_EXTRA_ARGS = "Use hyg go --clean -a AGENT without extra message or mode
 # Labels and messages for `hyg workers`.
 WORKERS_NONE = "No agents found."  # words: draft
 WORKERS_NO_RECORD = "No finished sessions yet"  # words: draft
-WORKERS_NO_COST = "Does not report cost"  # words: draft
+WORKERS_NO_COST = "Doesn’t report cost"  # words: draft
 WORKERS_PACING_AHEAD = "Running ahead of pace"  # words: draft
 WORKERS_PACING_ROOM = "Room for long work"  # words: draft
 WORKERS_PACING_TIGHT = "Usage pace is tight"  # words: draft
-WORKERS_AUTO_HANDOVER = "Auto hand-over when limit is reached"  # words: draft
+WORKERS_AUTO_HANDOVER = "Hand over automatically when a limit is reached"  # words: draft
 WORKERS_SUGGEST_LOCAL = "Suggest a model on this Mac when a limit is low"  # words: draft
 WORKERS_DAYS_INVALID = "Use a whole number of days from 1 to 365."  # words: draft
 WORKERS_FLAGS_WITH_HANDOVER = "Use --hand-over by itself, without --project or --days."  # words: draft

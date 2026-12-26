@@ -413,7 +413,7 @@ def said_nothing(check: str) -> Part:
 # words: draft
 def tests_bent(checks: int, paths: list[str]) -> Line:
     if checks == 1:
-        return f"Stopped: 1 check removed in {files_named(paths)}"
+        return f"Stopped: 1 check changed in {files_named(paths)}"
     return f"Stopped: {checks} checks changed in {files_named(paths)}"
 
 
@@ -459,7 +459,7 @@ def goes_on_at(at: str) -> Line:
 # --------------------------------------------------------------- stop guards
 
 # Shown when a guard stops a run on a folder that has no undo snapshot.
-GUARD_NO_SNAPSHOT: Sentence = "No undo snapshot for this folder. Check changed files before continuing."  # words: draft
+GUARD_NO_SNAPSHOT: Sentence = "No checkpoint for this folder. Check changed files before continuing."  # words: draft
 
 
 # Stopped after repeating the same error. `at` comes from `at_a_time`, or is empty.
@@ -2202,7 +2202,7 @@ def advice_plenty(plan_name: str) -> Line:
 
 
 # Quiet button beside `Use Codex` for starting fresh with agreed goal and progress.
-CLEAN_HANDOVER: Button = "Clean hand-over"  # words: draft
+CLEAN_HANDOVER: Button = "Clean handover"  # words: draft
 
 
 # Shown while switching a session to another agent.
@@ -2343,7 +2343,7 @@ def loads_skill(skill: str | None) -> Line:
 # Session taint banner naming the external source that triggered extra approval checks.
 # words: draft
 def read_outside_text(source: str) -> Sentence:
-    return f"Read outside text from {source}. New commands and sends ask first, even in Auto."
+    return f"Read outside text from {source}. Commands and sends ask first, even in Auto."
 
 
 # Note shown on external agents after taint.
@@ -2356,7 +2356,7 @@ RESET_CARE: Button = "Reset care"
 
 # Confirmation heading for clearing session taint.
 # words: draft
-RESET_CARE_QUESTION: Question = "Reset care for this session?"
+RESET_CARE_QUESTION: Question = "Restore session mode?"
 
 # Confirmation detail for clearing session taint.
 # words: draft
@@ -2372,7 +2372,7 @@ WEB_READ_ONLY: Sentence = "Web access isn’t allowed in Ask or Plan mode."
 
 # Shown when connected to an older Mac helper without Tools routes.
 # words: draft
-UPDATE_FOR_TOOLS: Sentence = "Update Hypergravity on your Mac to manage web, tool servers, and skills."
+UPDATE_FOR_TOOLS: Sentence = "Update Hypergravity on your Mac to manage web access, MCP servers, and skills."
 
 
 # Error line when one MCP server fails to start while others remain usable.
@@ -2392,7 +2392,7 @@ EXTERNAL_TAINT_BOUNDARY: Sentence = (
 
 # `t3.json` exists and cannot be parsed as a valid object with a `scripts` list.
 # words: draft
-BAD_T3_JSON: Sentence = "t3.json couldn’t be read. Fix it before adding an action."
+BAD_T3_JSON: Sentence = "Couldn’t read t3.json. Fix it before adding an action."
 
 # `t3.json` already contains the maximum of 50 scripts.
 # words: draft
@@ -2450,7 +2450,7 @@ NIGHT_THERMAL_SERIOUS: Sentence = "Mac is warm, running 1 task at a time."
 NIGHT_THERMAL_UNKNOWN: Sentence = "Can’t read Mac heat level, running 1 task at a time."
 
 # words: draft
-NIGHT_LOW_MEMORY: Sentence = "Low memory, waiting before starting next task."
+NIGHT_LOW_MEMORY: Sentence = "Low memory, waiting to start the next task."
 
 # words: draft
 NIGHT_LOW_MEMORY_LOCAL_PAUSED: Sentence = (
@@ -2504,8 +2504,8 @@ def _night_floor_gb(value: float) -> str:
 # words: draft
 def night_disk_low(free_gb: float, floor_gb: float) -> Sentence:
     return (
-        f"Disk space fell to {_night_gb(free_gb)} GB, "
-        f"floor is {_night_floor_gb(floor_gb)} GB."
+        f"Free disk space fell to {_night_gb(free_gb)} GB, "
+        f"minimum is {_night_floor_gb(floor_gb)} GB."
     )
 
 
@@ -2572,7 +2572,7 @@ NIGHT_FIT_FREE: Part = "Free on this Mac"
 NIGHT_FIT_UNKNOWN: Part = "Fits, limit unknown"
 
 # words: draft
-NIGHT_WAIT_LIMIT: Part = "Waits, limit tight"
+NIGHT_WAIT_LIMIT: Part = "Waiting, near limit"
 
 # words: draft
 NIGHT_WAIT_NO_AGENT: Part = "No agent available before morning"
@@ -2594,7 +2594,7 @@ def night_wait_time(morning_label: str) -> Part:
 
 
 # words: draft
-NIGHT_RESUMED_AFTER_RESTART: Sentence = "Resumed after restart, kept saved changes in copy."
+NIGHT_RESUMED_AFTER_RESTART: Sentence = "Resumed after restart, kept saved changes in a copy."
 
 # words: draft
 NIGHT_NO_CHANGES: Part = "Answered, no file changes"
@@ -2872,11 +2872,11 @@ def group_clash_with(title: str, files: list[str]) -> Sentence:
 
 # A document or table file could not be read or parsed.
 # words: draft
-DOC_UNREADABLE: Sentence = "Couldn’t open this file. It stayed unchanged on disk."
+DOC_UNREADABLE: Sentence = "Couldn’t open this file. It wasn’t changed on disk."
 
 # An archive uses a format that Hypergravity does not list, such as .7z or .rar.
 # words: draft
-ARCHIVE_UNSUPPORTED: Sentence = "Can’t list this archive format. Open it on your Mac."
+ARCHIVE_UNSUPPORTED: Sentence = "Can’t read this archive format. Open it on your Mac."
 
 # An archive could not be parsed because it is damaged or uses an unsupported method.
 # words: draft
@@ -3219,10 +3219,6 @@ def _fit_sentence(text: str, limit: int = 160) -> str:
     if len(cleaned) + 1 <= limit:
         return cleaned + "."
     return _trim_sentence_words(cleaned, limit - 1) + "."
-
-
-def _cap_sentence_name(name: str) -> str:
-    return (name[0].upper() + name[1:]) if name else "Repository"
 
 
 def _short_repo_name(name: str, room: int) -> str:
@@ -3612,7 +3608,7 @@ def multi_not_landed(branch: str | None, repo_name: str, reason: str) -> Line:
 # words: draft
 def multi_commit_partial(committed_names: list[str], failed_name: str, detail: str) -> Sentence:
     committed = _repo_list(committed_names, 40)
-    prefix = f"Committed {committed}. {_cap_sentence_name(failed_name)} stopped"
+    prefix = f"Committed {committed}. Stopped at {failed_name}"
     cleaned = clean_said(detail).rstrip(".…")
     if not cleaned:
         return _fit_sentence(prefix)
@@ -3625,7 +3621,7 @@ def multi_commit_partial(committed_names: list[str], failed_name: str, detail: s
 # Error after opening one pull request when a sibling failed.
 # words: draft
 def multi_pr_partial(opened_label: str, failed_name: str, detail: str) -> Sentence:
-    prefix = f"Opened {opened_label}. {_cap_sentence_name(failed_name)} failed"
+    prefix = f"Opened {opened_label}. Stopped at {failed_name}"
     cleaned = clean_said(detail).rstrip(".…")
     if not cleaned:
         return _fit_sentence(prefix)
@@ -3675,16 +3671,16 @@ def multi_overflow_row(unchanged_count: int) -> Part:
 DECISION_REVIEW: Button = "Review"
 
 # words: draft
-DECISION_MUST_READ_AT_STAKE: Sentence = "At stake. Open to review before allowing."
+DECISION_MUST_READ_AT_STAKE: Sentence = "High-risk action. Open to review before allowing."
 
 # words: draft
-DECISION_MUST_READ_DIFF: Sentence = "Open the full changes before allowing."
+DECISION_MUST_READ_DIFF: Sentence = "Open to review file changes before allowing."
 
 # words: draft
-DECISION_MUST_READ_SECRET: Sentence = "Enter hidden values in the private .env prompt."
+DECISION_MUST_READ_SECRET: Sentence = "Enter secret values in the private .env prompt."
 
 # words: draft
-DECISION_MUST_READ_LOST: Sentence = "Inspect the missing lines in main before deciding."
+DECISION_MUST_READ_LOST: Sentence = "Review lines missing from main before deciding."
 
 # words: draft
 DECISION_MUST_READ_QUESTION_MISSING: Sentence = "Open this session to view the updated question."
@@ -3733,7 +3729,7 @@ IMPORT_SCAN_RUNNING: Sentence = "A scan is already running. Wait for it to finis
 
 # Couldn't read or parse keybindings.json on disk; defaults remain active.
 # words: draft
-KEYBINDINGS_LOAD_FAILED: Sentence = "Couldn’t load keybindings.json. Previous shortcuts stay active."
+KEYBINDINGS_LOAD_FAILED: Sentence = "Couldn’t load keybindings.json. Previous shortcuts still work."
 
 # Keybindings schema version or structure is invalid.
 # words: draft
@@ -4243,7 +4239,7 @@ GUEST_PAIRING_ROTATED: Sentence = "Pairing keys changed while creating this gues
 # A message with images, audio, pins, or attachments exceeds the 12 MB frame cap.
 # words: draft
 MESSAGE_TOO_LARGE: Sentence = (
-    "This message exceeds the 12 MB limit. Remove an image or shorten the clip."
+    "This message is over the 12 MB limit. Remove an image or shorten the clip."
 )
 
 # A message could not be serialized because of invalid characters or values.
@@ -4255,7 +4251,7 @@ MESSAGE_INVALID: Sentence = (
 # An audio clip exceeds the 4 MB raw byte limit.
 # words: draft
 AUDIO_CLIP_TOO_LARGE: Sentence = (
-    "This audio clip exceeds the 4 MB limit. Shorten the clip and try again."
+    "This audio clip is over the 4 MB limit. Shorten it and try again."
 )
 
 # An audio clip exceeds the 5 minute duration limit.
@@ -4267,7 +4263,7 @@ AUDIO_CLIP_TOO_LONG: Sentence = (
 # The active model or agent driver does not accept audio input.
 # words: draft
 AUDIO_UNSUPPORTED: Sentence = (
-    "This model can’t listen to audio. Choose another model or dictate instead."
+    "This model doesn’t support audio. Choose another model or dictate instead."
 )
 
 # The uploaded audio clip could not be parsed or is empty.

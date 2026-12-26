@@ -573,7 +573,7 @@ def _slice_table(
             lines.append(f"{idx}\t" + "\t".join(row))
     elif total_rows == 0 and not headers:
         lines.append("")
-        lines.append("This sheet is empty.")
+        lines.append("This sheet is empty")
 
     text, truncated = _truncate_text("\n".join(lines), max_chars)
     return DocumentSlice(

@@ -1218,7 +1218,7 @@ struct PlacesPhoneStateTests {
 
     @Test func buildsSubtitlesFactsWorkerSelectionMoveTargetsAndOfflineFlag() {
         #expect(PlacesScreenState.computerSubtitle(for: studio) == "Qwen3 32B loaded, Codex ready")
-        #expect(PlacesScreenState.computerSubtitle(for: buildBox) == "Helper 2.0.0, Codex missing")
+        #expect(PlacesScreenState.computerSubtitle(for: buildBox) == "Hypergravity 2.0.0, Codex missing")
 
         #expect(PlacesScreenState.showsOfflinePlaces(hasIssue: true, isConnected: false, cachedPlaces: [studio]))
         #expect(!PlacesScreenState.showsOfflinePlaces(hasIssue: true, isConnected: false, cachedPlaces: []))

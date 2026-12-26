@@ -70,8 +70,8 @@ _DEFAULT_AGENT_NAMES: dict[str, str] = {
 }
 
 _GUARD_LABELS: dict[str, tuple[str, str]] = {
-    "removed": ("removed test", "removed tests"),
-    "test_removed": ("removed test", "removed tests"),
+    "removed": ("test removal", "test removals"),
+    "test_removed": ("test removal", "test removals"),
     "check_removed": ("removed check", "removed checks"),
     "check_weakened": ("weakened check", "weakened checks"),
     "skipped": ("skipped test", "skipped tests"),

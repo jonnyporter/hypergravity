@@ -321,7 +321,7 @@ struct MergeQueueTests {
 
         #expect(Copy.MergeQueue.mergeAll(1) == "Merge into main")
         #expect(Copy.MergeQueue.mergeAll(3) == "Merge all 3")
-        #expect(Copy.MergeQueue.trashIn(hours: 18) == "Trash in 18 h")
+        #expect(Copy.MergeQueue.trashIn(hours: 18) == "Moves to Trash in 18 h")
         #expect(Copy.MergeQueue.haltedLost(1) == "Merge queue stopped because 1 line is missing from main.")
         #expect(Copy.MergeQueue.haltedLost(3) == "Merge queue stopped because 3 lines are missing from main.")
         #expect(Copy.Hook.runs("pre-commit", "npm run lint") == "Hook pre-commit runs `npm run lint`")

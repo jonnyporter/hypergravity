@@ -327,7 +327,7 @@ struct MultiRepoTests {
         #expect(!malformedCommit.allSucceeded)
         let drafts = RepoCommitMessages()
         #expect(drafts.partialCommitBanner(for: malformedCommit, in: [RepoChanges(id: "api"), RepoChanges(id: "app")])
-            == "Committed api. app stopped: failed.")
+            == "Committed api. Stopped at app: failed.")
 
         let malformedPushPayload: [String: Any] = [
             "pushed": ["api": "main", "drop": 1] as [String: Any],
@@ -569,7 +569,7 @@ struct MultiRepoTests {
             failed: ["web": "billing.env may contain secrets"]
         )
         let banner = drafts.partialCommitBanner(for: partial, in: all)
-        #expect(banner == "Committed ui. web stopped: billing.env may contain secrets.")
+        #expect(banner == "Committed ui. Stopped at web: billing.env may contain secrets.")
         drafts.apply(partial)
         #expect(drafts["ui"] == "")
         #expect(drafts["web"] == "Custom web message")
@@ -678,7 +678,7 @@ struct MultiRepoTests {
         let facts = WorkFact.all(multiOpen)
         #expect(facts.first?.words == .lines(added: 64, removed: 11))
         #expect(facts.contains { $0.id == "checks" && $0.words == .text("28 passed") })
-        #expect(facts.last?.words == .text("not in main (3)"))
+        #expect(facts.last?.words == .text("3 not in main"))
         let multiOpenWords = MainWords(multiOpen)
         #expect(multiOpenWords.notes.first == Copy.Main.openNote(commits: 2, files: 1, "main"))
         let multiSteps = multiOpenWords.steps.map(\.step)

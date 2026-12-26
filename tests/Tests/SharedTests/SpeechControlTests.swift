@@ -647,8 +647,8 @@ struct SpeakingCopyTests {
         #expect(Copy.Decisions.summary(3, seconds: 55) == "3 decisions, about a minute")
         #expect(Copy.Decisions.summary(5, seconds: 180) == "5 decisions, about 3 minutes")
         #expect(Copy.Decisions.index(1, of: 3) == "1 of 3")
-        #expect(Copy.PhoneLocal.copyBanner(1) == "1 iPhone conversation ready to copy to your Mac.")
-        #expect(Copy.PhoneLocal.copyBanner(2) == "2 iPhone conversations ready to copy to your Mac.")
+        #expect(Copy.PhoneLocal.copyBanner(1) == "1 iPhone conversation ready to copy to your Mac")
+        #expect(Copy.PhoneLocal.copyBanner(2) == "2 iPhone conversations ready to copy to your Mac")
         #expect(Copy.PhoneLocal.copying(2) == "Copying 2 conversations")
         #expect(
             Copy.Decisions.voiceReadBack(action: "Merge", title: "Rate limits", effect: "into main")

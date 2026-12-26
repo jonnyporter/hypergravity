@@ -183,13 +183,13 @@ struct ToolsWorkTests {
             "outside_read": ["https://docs.rs/tokio", "", "  ", 42, NSNull(), "github.com/org/repo#12"],
         ])
         #expect(tainted.outsideRead == ["https://docs.rs/tokio", "github.com/org/repo#12"])
-        #expect(ToolsText.outsideReadNotice(for: tainted) == "Read outside text from docs.rs and 1 more. New commands and sends ask first, even in Auto.")
+        #expect(ToolsText.outsideReadNotice(for: tainted) == "Read outside text from docs.rs and 1 more. Commands and sends ask first, even in Auto.")
         #expect(try JSONDecoder().decode(Work.self, from: JSONEncoder().encode(tainted)) == tainted)
 
         let duplicateHost = try Made.work("needs_you", "approval", "Waiting", [
             "outside_read": ["https://docs.rs/tokio", "https://DOCS.RS/serde"],
         ])
-        #expect(ToolsText.outsideReadNotice(for: duplicateHost) == "Read outside text from docs.rs. New commands and sends ask first, even in Auto.")
+        #expect(ToolsText.outsideReadNotice(for: duplicateHost) == "Read outside text from docs.rs. Commands and sends ask first, even in Auto.")
     }
 
     // MARK: - Filtering, sorting, and capping at 8
@@ -268,7 +268,7 @@ struct ToolsWorkTests {
         let empty = ToolsOverview.make(snapshot: ToolsSnapshot(), device: .mac)
         #expect(empty.serversState == .empty)
         #expect(empty.skillsState == .empty)
-        #expect(empty.serversEmptyLine == "No MCP servers added yet.")
+        #expect(empty.serversEmptyLine == "No MCP servers added yet")
         #expect(empty.primaryAction == .addServer(isFilled: true, isRemoteOnly: false))
         #expect(empty.showsAddFolder)
         #expect(empty.showsSearch)

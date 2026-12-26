@@ -30,7 +30,7 @@ _TOOLS_USAGE = "Use hyg tools, hyg tools servers [list|add|stop|remove|retry], o
 _ADD_NEEDS_TERMINAL = "Run hyg tools servers add in a terminal."  # words: draft
 _REMOVE_NEEDS_TERMINAL = "Needs confirmation in a terminal."
 _NOTHING_CHANGED = "Nothing changed."
-_NO_SERVERS = "No MCP servers added yet."  # words: draft
+_NO_SERVERS = "No MCP servers added yet"  # words: draft
 _NO_SKILLS = "No skills found. Add a folder or place a SKILL.md in a project."  # words: draft
 _STDIO_WARNING = (  # words: draft
     "This command runs on your Mac with your account. "

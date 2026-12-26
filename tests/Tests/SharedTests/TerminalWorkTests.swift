@@ -935,7 +935,7 @@ struct TerminalWorkTests {
 
         let one = ProjectSpace(copyCount: 1, totalBytes: 2_800_000_000)
         #expect(one.summaryLine == "1 copy uses 2.8 GB")
-        #expect(ProjectSpace().summaryLine == "No extra copies on disk.")
+        #expect(ProjectSpace().summaryLine == "No extra copies on disk")
         #expect(ProjectSpace.formatDecimalSize(50_000_000) == "50 MB")
         #expect(ProjectSpace.formatDecimalSize(0) == "0 GB")
 

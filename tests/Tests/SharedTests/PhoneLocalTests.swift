@@ -782,7 +782,7 @@ struct AppleModelAndViewStateTests {
             ready.copyBanner
                 == .ready(
                     count: 2,
-                    message: "2 iPhone conversations ready to copy to your Mac.",
+                    message: "2 iPhone conversations ready to copy to your Mac",
                     buttonTitle: "Copy to Mac"
                 )
         )
@@ -867,7 +867,7 @@ struct AppleModelAndViewStateTests {
             localUnsyncedState.copyBanner
                 == .ready(
                     count: 1,
-                    message: "1 iPhone conversation ready to copy to your Mac.",
+                    message: "1 iPhone conversation ready to copy to your Mac",
                     buttonTitle: "Copy to Mac"
                 )
         )

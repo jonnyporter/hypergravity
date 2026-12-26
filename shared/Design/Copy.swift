@@ -3044,7 +3044,7 @@ enum Copy {
             "Merge queue stopped because \(CountWords.lines(lines)) \(lines == 1 ? "is" : "are") missing from \(branch)."
         }
         // words: draft
-        static func trashIn(hours: Int) -> String { "Trash in \(CountWords.number(hours)) h" }
+        static func trashIn(hours: Int) -> String { "Moves to Trash in \(CountWords.number(hours)) h" }
         // words: draft
         static func trashedAfterDay(branch: String = "main") -> String {
             "Moved copy to Trash after 1 day in \(branch)"
@@ -3062,7 +3062,7 @@ enum Copy {
         // words: draft
         static let changeOnMac = "Change on your Mac."
         // words: draft
-        static let cancelling = "Cancelling"
+        static let cancelling = "Canceling"
         // words: draft
         static let autoTrashOff = "Off"
         // words: draft
@@ -3086,7 +3086,7 @@ enum Copy {
         static let readyOutsideQueue = "Ready outside queue"
         // words: draft
         static func inMainTrashNote(_ branch: String = "main") -> String {
-            "In \(branch), copies move to Trash after 1 day"
+            "In \(branch), copies move to Trash after 1 day."
         }
         // words: draft
         static let autoTrashNever = "Never"
@@ -3119,11 +3119,11 @@ enum Copy {
         // words: draft
         static let pullRequestsHeading = "Pull requests"
         // words: draft
-        static let issuesSearch = "Search issues…"
+        static let issuesSearch = "Search issues"
         // words: draft
         static let targetBranch = "Target branch"
         // words: draft
-        static let remoteCreated = "Repository published."
+        static let remoteCreated = "Repository published"
         // words: draft
         static func issuePrompt(number: Int, title: String) -> String {
             "Work on issue #\(number): \(title)"
@@ -3140,7 +3140,7 @@ enum Copy {
         // words: draft
         static let changed = "This hook changed since you allowed it."
         // words: draft
-        static let missingHash = "This hook approval is missing its file hash, so it wasn’t allowed."
+        static let missingHash = "This hook wasn’t allowed because its approval has no file hash. Review and trust it again."
         // words: draft
         static let show = "Show hook"
         // words: draft
@@ -3161,7 +3161,7 @@ enum Copy {
         // words: draft
         static let wakeToggle = "Wake agent on failures"
         // words: draft
-        static let wakeNote = "Edits and checks locally. Never pushes or replies alone."
+        static let wakeNote = "Edits and checks locally. Never pushes or replies on its own."
         // words: draft
         static let merge = "Merge pull request"
         // words: draft
@@ -3250,7 +3250,7 @@ enum Copy {
         // words: draft
         static let confirmNote = "This runs on the remote host right away."
         // words: draft
-        static let noDetails = "Pull request actions aren’t available on this Mac version."
+        static let noDetails = "Update Hypergravity on your Mac to use pull request actions."
         // words: draft
         static let noPullRequest = "No pull request"
         // words: draft
@@ -3267,7 +3267,7 @@ enum Copy {
         static let commentsHeading = "Comments"
         // words: draft
         static func commentsUnresolved(_ count: Int) -> String {
-            "Comments (\(CountWords.number(count)) unresolved)"
+            "Comments, \(CountWords.number(count)) unresolved"
         }
         // words: draft
         static let noComments = "No comments"
@@ -3287,7 +3287,7 @@ enum Copy {
         // words: draft
         static let startSession = "Start session"
         // words: draft
-        static let taintedNote = "Read outside content, asks before commands or sending."
+        static let taintedNote = "This session read outside text. Commands and sends ask first."
         // words: draft
         static let searchPrompt = "Search issues"
         // words: draft
@@ -3348,7 +3348,7 @@ enum Copy {
         static let searchLabel = "Search servers and skills"
         // words: draft
         /// Where: shown when search matches no servers or skills. Longest: 36.
-        static let noMatch = "No matching servers or skills."
+        static let noMatch = "No matching servers or skills"
         // words: draft
         /// Where: filled primary button on Tools. Longest: 16.
         static let addServer = "Add server"
@@ -3363,9 +3363,9 @@ enum Copy {
         static let webTitle = "Web search and reading"
         // words: draft
         /// Where: explanation below the Web switch on Mac and iPhone. Longest: 120.
-        static let webNote = "Off until turned on. Models on this Mac send only your search words or exact URL. Ask mode stays read-only."
+        static let webNote = "Off until turned on. Models on this Mac send only your search words or exact URLs. Ask mode stays read-only."
         // words: draft
-        static let webNotePhone = "Off until turned on. Only search words or exact URL leave your Mac."
+        static let webNotePhone = "Off until turned on. Only search words or exact URLs leave your Mac."
         // words: draft
         /// Where: Web provider and domain configuration rows. Longest: 24 each.
         static let provider = "Provider"
@@ -3374,13 +3374,13 @@ enum Copy {
         // words: draft
         static let providerCustom = "Custom"
         // words: draft
-        static let providerChange = "change"
+        static let providerChange = "Change"
         // words: draft
         static let allowedDomains = "Allowed domains"
         // words: draft
         static let allowedDomainsEmpty = "None yet"
         // words: draft
-        static let allowedDomainsEdit = "edit"
+        static let allowedDomainsEdit = "Edit"
         // words: draft
         static let blockedDomains = "Blocked domains"
         // words: draft
@@ -3391,7 +3391,7 @@ enum Copy {
         /// Where: MCP servers section heading and empty state. Longest: 36.
         static let serversHeading = "MCP servers"
         // words: draft
-        static let serversEmpty = "No MCP servers added yet."
+        static let serversEmpty = "No MCP servers added yet"
         // words: draft
         /// Where: trailing summary counts beside MCP servers heading. Longest: 24 each.
         static func serversActive(_ count: Int) -> String { "\(CountWords.number(count)) active" }
@@ -3430,7 +3430,7 @@ enum Copy {
         // words: draft
         /// Where: notice on a server exposing more than 64 tools. Longest: 90.
         static func tooManyTools(_ count: Int) -> String {
-            "This server lists \(CountWords.number(count)) tools. Choose up to 64 to keep conversation length small."
+            "This server lists \(CountWords.number(count)) tools. Choose up to 64 to save conversation length."
         }
         // words: draft
         /// Where: agent coverage line on server detail. Longest: 30.
@@ -3460,7 +3460,7 @@ enum Copy {
         // words: draft
         static let trustAllow = "Allow"
         // words: draft
-        static let trustBlocked = "Blocked"
+        static let trustBlocked = "Block"
 
         // words: draft
         /// Where: confirmation before removing an MCP server. Longest: 100.
@@ -3498,7 +3498,7 @@ enum Copy {
         // words: draft
         static let skillUnseenWarning = "This skill contains invisible characters. Review before enabling."
         // words: draft
-        static let skillShadowed = "Hidden by project skill of the same name."
+        static let skillShadowed = "Hidden by a project skill with the same name."
 
         // words: draft
         /// Where: scanning state and phone-only boundary note. Longest: 40 each.
@@ -3518,18 +3518,18 @@ enum Copy {
         /// Where: session taint banner and external-agent note. Longest: 110.
         static func outsideReadNotice(_ first: String, moreCount: Int = 0) -> String {
             if moreCount <= 0 {
-                return "Read outside text from \(first). New commands and sends ask first, even in Auto."
+                return "Read outside text from \(first). Commands and sends ask first, even in Auto."
             }
-            return "Read outside text from \(first) and \(CountWords.number(moreCount)) more. New commands and sends ask first, even in Auto."
+            return "Read outside text from \(first) and \(CountWords.number(moreCount)) more. Commands and sends ask first, even in Auto."
         }
         // words: draft
         static let outsideReadExternalNote = "Commands already started by this agent may finish."
 
         // words: draft
         /// Where: Reset care button and confirmation on a tainted session.
-        static let resetCare = "Reset care"
+        static let resetCare = "Restore mode"
         // words: draft
-        static let resetCareTitle = "Reset care for this session?"
+        static let resetCareTitle = "Restore session mode?"
         // words: draft
         static let resetCareNote = "Commands and sends follow your session mode again."
 
@@ -3537,7 +3537,7 @@ enum Copy {
         /// Where: errors for disabled web access, older helpers, and failed servers.
         static let webDisabled = "Web access is turned off. Turn it on under This Mac, Tools."
         // words: draft
-        static let updateMac = "Update Hypergravity on your Mac to manage web, tool servers, and skills."
+        static let updateMac = "Update Hypergravity on your Mac to manage web access, MCP servers, and skills."
         // words: draft
         static func serverFailed(_ name: String) -> String { "\(name) couldn’t start. Other servers still work." }
 
@@ -3577,7 +3577,7 @@ enum Copy {
         // words: draft
         static let authHeader = "Header key"
         // words: draft
-        static let authEnv = "Env key"
+        static let authEnv = "Environment key"
         // words: draft
         static let serverHeaderName = "Header name"
         // words: draft
@@ -3597,7 +3597,7 @@ enum Copy {
         // words: draft
         static let serverTimeout = "Timeout (seconds)"
         // words: draft
-        static let customURL = "Search endpoint"
+        static let customURL = "Search address"
         // words: draft
         static let customURLPlaceholder = "https://search.example.com/query"
         // words: draft
@@ -3611,7 +3611,7 @@ enum Copy {
         // words: draft
         static let clearKey = "Clear key"
         // words: draft
-        static let secretHeading = "Authentication"
+        static let secretHeading = "Sign-in"
         // words: draft
         static let secretSaved = "Saved"
         // words: draft
@@ -3627,7 +3627,7 @@ enum Copy {
         // words: draft
         static let toolsListHeading = "Tools"
         // words: draft
-        static let noToolsYet = "No tools reported yet."
+        static let noToolsYet = "No tools reported yet"
         // words: draft
         static let scriptsHeading = "Scripts"
         // words: draft
@@ -3653,7 +3653,7 @@ enum Copy {
         // words: draft
         static let missingSkill = "This skill is no longer available."
         // words: draft
-        static let invalidURL = "Enter an https address, or a loopback http address on this Mac."
+        static let invalidURL = "Enter an HTTPS address, or an HTTP address on localhost."
         // words: draft
         static let nameRequired = "Enter a name."
         // words: draft
@@ -3694,13 +3694,13 @@ enum Copy {
         // words: draft
         static let noUsageRecorded = "No usage recorded in the last 7 days"
         // words: draft
-        static let noCostReported = "Does not report cost"
+        static let noCostReported = "Doesn’t report cost"
         // words: draft
         static let checkingStatus = "Checking status"
         // words: draft
         static let loadingUsage = "Loading usage"
         // words: draft
-        static let autoHandOver = "Auto hand-over when limit is reached"
+        static let autoHandOver = "Hand over automatically when a limit is reached"
         // words: draft
         static let suggestLocal = "Suggest a model on this Mac when a limit is low"
         // words: draft
@@ -3708,9 +3708,9 @@ enum Copy {
         // words: draft
         static let stopGuards = "Stop guards"
         // words: draft
-        static let noSnapshotNote = "No undo snapshot for this folder. Check changed files before continuing."
+        static let noSnapshotNote = "No checkpoint for this folder. Check changed files before continuing."
         // words: draft
-        static let cleanHandOver = "Clean hand-over"
+        static let cleanHandOver = "Clean handover"
         // words: draft
         static let startRace = "Start race"
         // words: draft
@@ -3802,11 +3802,11 @@ enum Copy {
         // words: draft
         static let removeLoserConfirm = "Remove copy"
         // words: draft
-        static let racesUnavailable = "Races aren’t available with this Mac version."
+        static let racesUnavailable = "Update Hypergravity on your Mac to use races."
         // words: draft
-        static let groupsUnavailable = "Split plans aren’t available with this Mac version."
+        static let groupsUnavailable = "Update Hypergravity on your Mac to use split plans."
         // words: draft
-        static let runsUnavailable = "Session history isn’t available with this Mac version."
+        static let runsUnavailable = "Update Hypergravity on your Mac to see session history."
         // words: draft
         static let updateMacForWorkers = "Update Hypergravity on your Mac to see pacing, records, and usage."
         // words: draft
@@ -3828,7 +3828,7 @@ enum Copy {
         // words: draft
         static let racePromptPlaceholder = "Describe the task for both agents"
         // words: draft
-        static let raceNeedTwoAgents = "Choose two ready agents to compare."
+        static let raceNeedTwoAgents = "Choose 2 ready agents to compare."
         // words: draft
         static let racePromptRequired = "Enter a task before starting."
         // words: draft
@@ -3877,7 +3877,7 @@ enum Copy {
             case "ready": return "Ready"
             case "needs_you": return "Needs you"
             case "failed": return "Failed"
-            case "blocked": return "Blocked"
+            case "blocked": return "Needs you"
             case "done": return "Done"
             case "merged": return "Merged" // words: draft
             case "landed": return "In main"
@@ -3912,7 +3912,7 @@ enum Copy {
         // words: draft
         static let listeningWithDictionary = "Listening, project dictionary active"
         // words: draft
-        static let listeningForAnswer = "Listening for answer"
+        static let listeningForAnswer = "Listening for your answer"
         // words: draft
         static let confirming = "Confirming"
         // words: draft
@@ -3931,17 +3931,17 @@ enum Copy {
         static let audioClipNote = "Audio clip, leaves this device when sent"
         // words: draft
         /// Where: error lines for audio size, duration, frame cap, and model support. Longest: 80 each.
-        static let audioTooLarge = "This audio clip exceeds the 4 MB limit. Shorten the clip and try again."
+        static let audioTooLarge = "This audio clip is over the 4 MB limit. Shorten it and try again."
         // words: draft
-        static let audioTooLong = "Audio clips can be at most 5 minutes long. Shorten the clip and try again."
+        static let audioTooLong = "This audio clip is over 5 minutes. Shorten it and try again."
         // words: draft
-        static let messageTooLarge = "This message exceeds the 12 MB limit. Remove an image or shorten the clip."
+        static let messageTooLarge = "This message is over the 12 MB limit. Remove an image or shorten the clip."
         // words: draft
-        static let audioUnsupported = "This model can’t listen to audio. Choose another model or dictate instead."
+        static let audioUnsupported = "This model doesn’t support audio. Choose another model or dictate instead."
         // words: draft
         /// Where: error line when a dictation language pack is not installed locally. Longest: 80.
         static func missingLanguage(_ language: String) -> String {
-            "Speech recognition isn’t installed for \(language) on this device."
+            "Speech recognition for \(language) isn’t installed."
         }
         // words: draft
         /// Where: recovery buttons beside dictation errors. Longest: 20 each.
@@ -3953,7 +3953,7 @@ enum Copy {
         static let undoCleanup = "Undo cleanup"
         // words: draft
         /// Where: pre-prompt note before microphone permission request. Longest: 90.
-        static let micPermissionNote = "Microphone access stays on this device unless you record an audio clip to send."
+        static let micPermissionNote = "Microphone audio stays on this device unless you record a clip to send."
         // words: draft
         /// Where: errors when permissions or speech engines are unavailable. Longest: 70 each.
         static let micDenied = "Microphone access is off in Settings. Turn it on to speak."
@@ -4042,7 +4042,7 @@ enum Copy {
         // words: draft
         static let phoneNotPaired = "That phone isn’t paired anymore."
         // words: draft
-        static let couldNotTurnOff = "Couldn’t turn off terminal access for this phone."
+        static let couldNotTurnOff = "Couldn’t turn off terminal access for this phone. Try again."
         // words: draft
         static let notConnected = "Not connected"
         // words: draft
@@ -4057,7 +4057,7 @@ enum Copy {
         // words: draft
         static let suggested = "Suggested"
         // words: draft
-        static let empty = "No actions configured. Add t3.json or use suggestions."
+        static let empty = "No actions yet. Add t3.json or use suggestions."
         // words: draft
         static let run = "Run"
         // words: draft
@@ -4075,9 +4075,9 @@ enum Copy {
         // words: draft
         static func trustAsk(_ name: String) -> String { "Allow “\(name)” to run on your Mac?" }
         // words: draft
-        static let trustNote = "Runs this exact command in the project folder. Changes to t3.json ask again."
+        static let trustNote = "Runs this exact command in the project folder. Asks again if t3.json changes."
         // words: draft
-        static let trustRun = "Trust and run"
+        static let trustRun = "Allow and run"
         // words: draft
         static let needsApproval = "Needs approval"
         // words: draft
@@ -4093,7 +4093,7 @@ enum Copy {
         // words: draft
         static let searchPlaceholder = "Search actions"
         // words: draft
-        static let noMatches = "No matching actions."
+        static let noMatches = "No matching actions"
         // words: draft
         static func running(_ age: String) -> String { "running \(age)" }
         // words: draft
@@ -4128,7 +4128,7 @@ enum Copy {
         // words: draft
         static let notConnected = "Hypergravity isn’t connected right now."
         // words: draft
-        static let badT3JSON = "t3.json couldn’t be read. Fix it before adding an action."
+        static let badT3JSON = "Couldn’t read t3.json. Fix it before adding an action."
         // words: draft
         static let cancel = "Cancel"
     }
@@ -4168,9 +4168,9 @@ enum Copy {
             count == 1 ? "Clear \(size) from 1 copy?" : "Clear \(size) from \(CountWords.number(count)) copies?"
         }
         // words: draft
-        static let clearNote = "Removes only reinstallable package and build folders. Uncommitted work stays untouched."
+        static let clearNote = "Removes only reinstallable package and build folders. Uncommitted changes stay untouched."
         // words: draft
-        static let empty = "No extra copies on disk."
+        static let empty = "No extra copies on disk"
         // words: draft
         static func andMore(_ count: Int) -> String { "and \(CountWords.number(count)) more" }
         // words: draft
@@ -4215,35 +4215,35 @@ enum Copy {
         // words: draft
         static let checkingComputer = "Checking computer"
         // words: draft
-        static let helperMissing = "Helper missing"
+        static let helperMissing = "Hypergravity not installed"
         // words: draft
         static let offline = "Offline"
         // words: draft
-        static let needsRemoval = "Removal pending"
+        static let needsRemoval = "Needs removal"
         // words: draft
-        static let installHelper = "Install helper"
+        static let installHelper = "Install Hypergravity"
         // words: draft
-        static let removeHelper = "Remove helper"
+        static let removeHelper = "Remove Hypergravity"
         // words: draft
         static let checkAgain = "Check again"
         // words: draft
         static let forgetPlace = "Forget place"
         // words: draft
-        static let sshTrustNote = "Uses your own SSH config, agent, and host keys. Hypergravity never reads key files."
+        static let sshTrustNote = "Uses your SSH config, SSH agent, and host keys. Hypergravity never reads key files."
         // words: draft
-        static func installConfirmTitle(_ name: String) -> String { "Install Hypergravity helper on \(name)?" }
+        static func installConfirmTitle(_ name: String) -> String { "Install Hypergravity on \(name)?" }
         // words: draft
         static let installConfirmNote = "Uses about 45 MB at ~/.hypergravity/remote. Opens no network ports."
         // words: draft
-        static func removeConfirmTitle(_ name: String) -> String { "Remove Hypergravity helper from \(name)?" }
+        static func removeConfirmTitle(_ name: String) -> String { "Remove Hypergravity from \(name)?" }
         // words: draft
         static let removeConfirmNote = "Sessions stay on your Mac."
         // words: draft
         static func missingAgent(agent: String, place: String) -> String {
-            "\(agent) isn’t installed on \(place). Install it there or pick another agent."
+            "\(agent) isn’t installed on \(place). Install it there or choose another agent."
         }
         // words: draft
-        static let rightsLookOnly = "Look only"
+        static let rightsLookOnly = "View only"
         // words: draft
         static let rightsLookOnlyNote = "View sessions and changes."
         // words: draft
@@ -4277,14 +4277,14 @@ enum Copy {
         // words: draft
         static func moveBlockedSecrets(_ paths: [String]) -> String {
             let list = paths.joined(separator: ", ")
-            guard !list.isEmpty else { return "Tracked secret files block moving." }
-            return "Tracked secret files block moving: \(list)."
+            guard !list.isEmpty else { return "Can’t move because Git tracks secret files." }
+            return "Can’t move because Git tracks secret files: \(list)."
         }
         // words: draft
         static func moveMissingEnv(keys: [String], place: String) -> String {
             let list = keys.joined(separator: ", ")
             guard !list.isEmpty else { return "Missing environment keys on \(place). Add them there before running." }
-            return "Missing on \(place): \(list). Add them there before running."
+            return "Missing environment keys on \(place): \(list). Add them there before running."
         }
         // words: draft
         static let moveDropped = "Connection dropped during move."
@@ -4341,7 +4341,7 @@ enum Copy {
         // words: draft
         static let placeSearch = "Search places or models"
         // words: draft
-        static let placeNoMatch = "No matching places or models."
+        static let placeNoMatch = "No matching places or models"
         // words: draft
         static func remoteModelLabel(model: String, place: String) -> String { "\(model), \(place)" }
         // words: draft
@@ -4412,9 +4412,9 @@ enum Copy {
         // words: draft
         static let moveWorkingNote = "Wait for the current run to finish before moving."
         // words: draft
-        static let moveNoTargets = "No ready computers available to move to."
+        static let moveNoTargets = "No ready computers to move to"
         // words: draft
-        static let moveNoProjectMatch = "No matching project found on this computer yet."
+        static let moveNoProjectMatch = "No matching project on this computer yet"
         // words: draft
         static let moveNoRemote = "No Git remote"
         // words: draft
@@ -4432,11 +4432,11 @@ enum Copy {
         // words: draft
         static let rightsLoadFailed = "Couldn’t check rights for this device."
         // words: draft
-        static let placesManageOnMac = "Add SSH computers, install helpers, or remove places on your Mac."
+        static let placesManageOnMac = "Add SSH computers, install Hypergravity, or remove places on your Mac."
         // words: draft
         static let cachedPlacesNote = "Showing last known computers while your Mac is unreachable."
         // words: draft
-        static let preflightHeading = "Preflight"
+        static let preflightHeading = "System"
         // words: draft
         static let modelsHeading = "Models"
         // words: draft
@@ -4444,27 +4444,27 @@ enum Copy {
         // words: draft
         static let projectsHeading = "Matching projects"
         // words: draft
-        static let noModelsReported = "No models reported."
+        static let noModelsReported = "No models reported"
         // words: draft
         static let modelLoaded = "loaded"
         // words: draft
         static let modelNotLoaded = "not loaded"
         // words: draft
-        static let helperPrefix = "Helper"
+        static let helperPrefix = "Hypergravity"
         // words: draft
         static let platformLabel = "Platform"
         // words: draft
         static let hostLabel = "SSH host"
         // words: draft
-        static let helperLabel = "Helper"
+        static let helperLabel = "Hypergravity"
         // words: draft
         static let pythonVersionLabel = "Python"
         // words: draft
         static let gitVersionLabel = "Git"
         // words: draft
-        static let diskFreeLabel = "Free disk"
+        static let diskFreeLabel = "Free disk space"
         // words: draft
-        static let engineLabel = "Local engine"
+        static let engineLabel = "Model runner"
         // words: draft
         static let enginePresent = "Available"
         // words: draft
@@ -4472,11 +4472,11 @@ enum Copy {
         // words: draft
         static let missingLabel = "Missing"
         // words: draft
-        static let acceptFailed = "Couldn’t accept this suggestion. It stayed pending."
+        static let acceptFailed = "Couldn’t accept this suggestion. It’s still waiting for review."
         // words: draft
-        static let dismissFailed = "Couldn’t dismiss this suggestion. It stayed pending."
+        static let dismissFailed = "Couldn’t dismiss this suggestion. It’s still waiting for review."
         // words: draft
-        static let revokeFailed = "Couldn’t revoke this guest link. It stayed active."
+        static let revokeFailed = "Couldn’t revoke this guest link. It still works."
         // words: draft
         static let moveFailed = "Couldn’t move this session. It stayed on this Mac."
         // words: draft
@@ -4536,7 +4536,7 @@ enum Copy {
         // words: draft
         static let searchPlaceholder = "Search rules"
         // words: draft
-        static let noMatch = "No matching rules."
+        static let noMatch = "No matching rules"
         // words: draft
         static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
         // words: draft
@@ -4546,7 +4546,7 @@ enum Copy {
         // words: draft
         static let suggestionsSection = "Suggestions"
         // words: draft
-        static let activeSection = "Active"
+        static let activeSection = "On"
         // words: draft
         static let pausedSection = "Paused"
         // words: draft
@@ -4554,11 +4554,11 @@ enum Copy {
         // words: draft
         static let partWhen = "When"
         // words: draft
-        static let partWhere = "Where"
+        static let partWhere = "Project"
         // words: draft
-        static let partWho = "Who"
+        static let partWho = "Agent"
         // words: draft
-        static let partMayDo = "May do"
+        static let partMayDo = "Permissions"
         // words: draft
         static let partStopWhen = "Stop when"
         // words: draft
@@ -4584,7 +4584,7 @@ enum Copy {
         // words: draft
         static let history = "History"
         // words: draft
-        static let noHistory = "No runs yet."
+        static let noHistory = "No runs yet"
         // words: draft
         static let allow = "Allow"
         // words: draft
@@ -4608,7 +4608,7 @@ enum Copy {
         // words: draft
         static let notNow = "Not now"
         // words: draft
-        static let neverForThis = "Never for this"
+        static let neverForThis = "Never suggest this"
         // words: draft
         static let addRule = "Add rule"
         // words: draft
@@ -4618,7 +4618,7 @@ enum Copy {
         // words: draft
         static let missedSkipped = "Skipped while Mac slept"
         // words: draft
-        static let missedOnce = "Missed time while asleep, ran once"
+        static let missedOnce = "Missed while Mac slept, ran once"
         // words: draft
         static let failedThree = "Failed 3 times, stopped."
         // words: draft
@@ -4686,7 +4686,7 @@ enum Copy {
         // words: draft
         static let githubEventInvalidError = "Choose at least one GitHub event."
         // words: draft
-        static let intervalInvalidError = "Polling interval must be between 60 and 3,600 seconds."
+        static let intervalInvalidError = "Check interval must be between 60 and 3,600 seconds."
         // words: draft
         static let webhookFormatInvalidError = "Choose a supported web message format."
         // words: draft
@@ -4706,7 +4706,7 @@ enum Copy {
         // words: draft
         static let stepKindError = "Each step needs a supported type, effect, and run rule."
         // words: draft
-        static let stepContentError = "Fill in the required command, question, or gated action for each step."
+        static let stepContentError = "Fill in the required command, question, or approval action for each step."
         // words: draft
         static let stepTimingError = "Step retries and timeout must be valid."
         // words: draft
@@ -4820,11 +4820,11 @@ enum Copy {
         // words: draft
         static let payloadMissingError = "Approval hash is missing, so nothing was allowed."
         // words: draft
-        static let macNotReachable = "Mac isn’t reachable. Showing last known rules."
+        static let macNotReachable = "Your Mac isn’t reachable. Showing last known rules."
         // words: draft
         static let previewFallbackNote = "Couldn’t read that sentence automatically. Set the parts below."
         // words: draft
-        static let emptyHistorySteps = "No step details recorded."
+        static let emptyHistorySteps = "No step details recorded"
         // words: draft
         static let commaSeparatedHint = "Separate entries with commas"
         // words: draft
@@ -4858,7 +4858,7 @@ enum Copy {
         static let screenTitle = "On this iPhone"
         // words: draft
         /// Where: empty state when no standalone conversations exist yet. Longest: 48.
-        static let empty = "No conversations on this iPhone yet."
+        static let empty = "No conversations on this iPhone yet"
         // words: draft
         /// Where: backend picker row and transcript label. Longest: 32.
         static let appleModelName = "Apple’s model on this iPhone"
@@ -4894,7 +4894,7 @@ enum Copy {
         static let keyMissing = "Key missing"
         // words: draft
         /// Where: URL validation error in the keyed address form. Longest: 70.
-        static let addressURLError = "Enter an https address without a key or query in the URL."
+        static let addressURLError = "Enter an HTTPS address without a key or query."
         // words: draft
         static let urlError = addressURLError
         // words: draft
@@ -4921,7 +4921,7 @@ enum Copy {
             case 404:
                 return "This address didn’t match an API route. Check the path and try again."
             case 429:
-                return "This address asked to slow down. Wait a moment and try again."
+                return "Too many requests to this address. Wait a moment and try again."
             default:
                 return "This address returned error \(code). Try again later."
             }
@@ -4938,8 +4938,8 @@ enum Copy {
         // words: draft
         static func copyToMacBanner(_ count: Int) -> String {
             count == 1
-                ? "1 iPhone conversation ready to copy to your Mac."
-                : "\(CountWords.number(count)) iPhone conversations ready to copy to your Mac."
+                ? "1 iPhone conversation ready to copy to your Mac"
+                : "\(CountWords.number(count)) iPhone conversations ready to copy to your Mac"
         }
         // words: draft
         static func copying(_ count: Int) -> String {
@@ -4954,7 +4954,7 @@ enum Copy {
         /// Where: shown when POST /api/sessions/import-phone returns 404. Longest: 80.
         static let olderMacCopyError = "Update Hypergravity on your Mac to copy iPhone conversations there."
         // words: draft
-        static let waitingForUpdatedMac = "Waiting for updated Mac"
+        static let waitingForUpdatedMac = "Waiting for Mac app update"
         // words: draft
         static let deletedOnMac = "Deleted on your Mac"
         // words: draft
@@ -4984,9 +4984,9 @@ enum Copy {
         static let heading = title
         // words: draft
         /// Where: empty Decisions queue state. Longest: 30.
-        static let empty = "Nothing waiting for you."
+        static let empty = "Nothing waiting for you"
         // words: draft
-        static let checking = "Checking waiting decisions"
+        static let checking = "Checking for decisions"
         // words: draft
         /// Where: summary line with decision count and rough time. Longest: 40.
         static func summary(_ count: Int, seconds: Int) -> String {
@@ -5029,13 +5029,13 @@ enum Copy {
         // words: draft
         static let openSession = "Open session"
         // words: draft
-        static let voiceAnswer = "Voice answer"
+        static let voiceAnswer = "Answer by voice"
         // words: draft
         /// Where: must-read reason when approval is at stake. Longest: 60.
-        static let mustReadAtStake = "At stake. Open to review before allowing."
+        static let mustReadAtStake = "High-risk action. Open to review before allowing."
         // words: draft
         /// Where: must-read reason when approval includes file changes. Longest: 60.
-        static let mustReadChanges = "Open the full changes before allowing."
+        static let mustReadChanges = "Open to review file changes before allowing."
         // words: draft
         static let mustReadDiff = mustReadChanges
         // words: draft
@@ -5043,13 +5043,13 @@ enum Copy {
         static let mustReadFull = "Open to read the full command before allowing."
         // words: draft
         /// Where: must-read reason when a secret value is requested. Longest: 60.
-        static let mustReadSecret = "Enter hidden values in the private .env prompt."
+        static let mustReadSecret = "Enter secret values in the private .env prompt."
         // words: draft
         /// Where: must-read reason when lines are missing from the target branch. Longest: 60.
-        static let mustReadLost = "Inspect the missing lines in main before deciding."
+        static let mustReadLost = "Review lines missing from main before deciding."
         // words: draft
         static func mustReadLost(branch: String = "main") -> String {
-            "Inspect the missing lines in \(branch) before deciding."
+            "Review lines missing from \(branch) before deciding."
         }
         // words: draft
         /// Where: must-read reason for a held rule step that needs review. Longest: 60.
@@ -5094,7 +5094,7 @@ enum Copy {
         }
         // words: draft
         static func inCopy(_ place: String, count: Int) -> String {
-            "\(place), \(repositories(count)) in copy"
+            "\(place), \(repositories(count)) in a copy"
         }
         // words: draft
         static func plainHeader(_ place: String, count: Int) -> String {
@@ -5140,15 +5140,15 @@ enum Copy {
         static func commitPartial(committed: [String], failedName: String, detail: String) -> String {
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
             let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
-            let reason = trimmed.isEmpty ? "failed." : "\(trimmed)\(suffix)"
+            let reason = trimmed.isEmpty ? "commit failed." : "\(trimmed)\(suffix)"
             if committed.isEmpty {
-                return "Not committed. \(failedName) stopped: \(reason)"
+                return "Nothing committed. Stopped at \(failedName): \(reason)"
             }
-            return "Committed \(committed.joined(separator: ", ")). \(failedName) stopped: \(reason)"
+            return "Committed \(committed.joined(separator: ", ")). Stopped at \(failedName): \(reason)"
         }
         // words: draft
         static func notInCount(_ branch: String, count: Int) -> String {
-            count >= 2 ? "not in \(branch) (\(CountWords.number(count)))" : "not in \(branch)"
+            count >= 2 ? "\(CountWords.number(count)) not in \(branch)" : "not in \(branch)"
         }
         // words: draft
         static func allInMain(_ lines: Int, branch: String, repos: Int) -> String {
@@ -5188,7 +5188,7 @@ enum Copy {
         // words: draft
         static let undoMergeSafeTitle = "Revert merged repositories?"
         // words: draft
-        static let undoMergeNote = "Restores every repository to where it stood before this merge if nothing moved."
+        static let undoMergeNote = "Restores every repository to its state before this merge if nothing moved."
         // words: draft
         static let undoMergeSafeNote = "Reverts only repositories that haven’t moved or changed since this merge."
         // words: draft
@@ -5244,7 +5244,7 @@ enum Copy {
         // words: draft
         static let saving = "Saving"
         // words: draft
-        static let savedRepositories = "Repositories saved."
+        static let savedRepositories = "Repositories saved"
         // words: draft
         static func mergeInto(_ branch: String) -> String { "Merge into \(branch)" }
         // words: draft
@@ -5258,21 +5258,21 @@ enum Copy {
         static func pushPartial(pushed: [String], refusedName: String, detail: String) -> String {
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
             let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
-            let reason = trimmed.isEmpty ? "refused." : "\(trimmed)\(suffix)"
+            let reason = trimmed.isEmpty ? "push refused." : "\(trimmed)\(suffix)"
             if pushed.isEmpty {
-                return "Not pushed. \(refusedName) stopped: \(reason)"
+                return "Nothing pushed. Stopped at \(refusedName): \(reason)"
             }
-            return "Pushed \(pushed.joined(separator: ", ")). \(refusedName) stopped: \(reason)"
+            return "Pushed \(pushed.joined(separator: ", ")). Stopped at \(refusedName): \(reason)"
         }
         // words: draft
         static func pullRequestsPartial(opened: [String], failedName: String, detail: String) -> String {
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
             let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
-            let reason = trimmed.isEmpty ? "failed." : "\(trimmed)\(suffix)"
+            let reason = trimmed.isEmpty ? "couldn’t open pull request." : "\(trimmed)\(suffix)"
             if opened.isEmpty {
-                return "No pull requests opened. \(failedName) stopped: \(reason)"
+                return "No pull requests opened. Stopped at \(failedName): \(reason)"
             }
-            return "Opened for \(opened.joined(separator: ", ")). \(failedName) stopped: \(reason)"
+            return "Opened for \(opened.joined(separator: ", ")). Stopped at \(failedName): \(reason)"
         }
         // words: draft
         static func pullRequestTitle(_ name: String) -> String { "Pull request title for \(name)" }
@@ -5285,7 +5285,7 @@ enum Copy {
             "Open \(CountWords.number(count, "pull request", "pull requests"))?"
         }
         // words: draft
-        static let openPullRequestsNote = "Opens one pull request per eligible repository and links siblings together."
+        static let openPullRequestsNote = "Opens one pull request per eligible repository and links them together."
         // words: draft
         static func openPullRequestsButton(_ count: Int) -> String { "Open \(CountWords.number(count))" }
         // words: draft
@@ -5306,7 +5306,7 @@ enum Copy {
         }
         // words: draft
         static func submoduleNeedsParent(_ name: String, parent: String) -> String {
-            "\(name) needs \(parent) included."
+            "\(name) can’t be included without \(parent)."
         }
         // words: draft
         static func blankPullRequestTitle(_ name: String) -> String {
@@ -5314,7 +5314,7 @@ enum Copy {
         }
         // words: draft
         static func mergeMissingMessages(_ names: [String]) -> String {
-            "Enter commit messages for \(names.joined(separator: ", ")) before merging."
+            "Enter a commit message for \(names.joined(separator: ", ")) before merging."
         }
         // words: draft
         static func stateInMain(_ branch: String) -> String { "In \(branch)" }
@@ -5332,14 +5332,14 @@ enum Copy {
         static func undoSkipped(reverted: [String], skippedName: String, detail: String) -> String {
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
             let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
-            let reason = trimmed.isEmpty ? "skipped." : "\(trimmed)\(suffix)"
+            let reason = trimmed.isEmpty ? "couldn’t revert." : "\(trimmed)\(suffix)"
             if reverted.isEmpty {
-                return "Nothing reverted. \(skippedName) stopped: \(reason)"
+                return "Nothing reverted. Stopped at \(skippedName): \(reason)"
             }
-            return "Reverted \(reverted.joined(separator: ", ")). \(skippedName) stopped: \(reason)"
+            return "Reverted \(reverted.joined(separator: ", ")). Stopped at \(skippedName): \(reason)"
         }
         // words: draft
-        static let undoDone = "Merge undone."
+        static let undoDone = "Merge undone"
         // words: draft
         static let noRemoteShort = "No remote"
         // words: draft
@@ -5351,7 +5351,7 @@ enum Copy {
         // words: draft
         static let sideBySide = "Side by side"
         // words: draft
-        static func pushedAll(_ count: Int) -> String { "Pushed \(repositories(count))." }
+        static func pushedAll(_ count: Int) -> String { "Pushed \(repositories(count))" }
         // words: draft
         static let undoMissingLandingID = "Couldn’t find the merge to undo."
         // words: draft
@@ -5420,7 +5420,7 @@ enum Copy {
             "Rows \(CountWords.number(start)) to \(CountWords.number(end)) of \(CountWords.number(total))"
         }
         // words: draft
-        static let emptySheet = "This sheet is empty."
+        static let emptySheet = "This sheet is empty"
         // words: draft
         static let editAsText = "Edit as text"
         // words: draft
@@ -5431,13 +5431,13 @@ enum Copy {
             return "\(CountWords.number(shown)) of \(CountWords.number(total)) \(unit)"
         }
         // words: draft
-        static let emptyArchive = "This archive is empty."
+        static let emptyArchive = "This archive is empty"
         // words: draft
         static let unsafeEntry = "Skipped, unsafe path"
         // words: draft
         static let entryTooLarge = "Entry is too large to preview safely."
         // words: draft
-        static let unsupportedArchive = "Can’t list this archive format. Open it on your Mac."
+        static let unsupportedArchive = "Can’t read this archive format. Open it on your Mac."
         // words: draft
         static let openingDocument = "Opening document"
         // words: draft
@@ -5461,7 +5461,7 @@ enum Copy {
         // words: draft
         static let passwordProtectedPDF = "This PDF is password-protected."
         // words: draft
-        static let couldNotOpenFile = "Couldn’t open this file. It stayed unchanged on disk."
+        static let couldNotOpenFile = "Couldn’t open this file. It wasn’t changed on disk."
         // words: draft
         static let lostConnection = "Lost connection to Mac"
         // words: draft
@@ -5479,7 +5479,7 @@ enum Copy {
         // words: draft
         static func moreDiffLines(_ count: Int) -> String { CountWords.more(count) }
         // words: draft
-        static let remoteImageNotLoaded = "Remote image not loaded."
+        static let remoteImageNotLoaded = "Remote image not loaded"
         // words: draft
         static let openImageInBrowser = "Open image in browser"
         // words: draft
@@ -5503,7 +5503,7 @@ enum Copy {
         // words: draft
         static let appendDraft = "Append"
         // words: draft
-        static func toolConfirm(app: String, tool: String) -> String { "\(app) app wants to run \(tool)" }
+        static func toolConfirm(app: String, tool: String) -> String { "\(app) is waiting to run \(tool)" }
         // words: draft
         static let waitingForApproval = "Waiting for approval"
         // words: draft
@@ -5535,11 +5535,11 @@ enum Copy {
         // words: draft
         static let captureTextUnavailable = "No readable text found."
         // words: draft
-        static let captureShortcutHint = "⌘⇧-click when armed, Esc cancels"
+        static let captureShortcutHint = "⌘⇧-click in capture mode, Esc cancels"
         // words: draft
         static func windowChip(app: String, size: String) -> String { "Window: \(app), text \(size)" }
         // words: draft
-        static let updateMacForPreviews = "Update Hypergravity on your Mac for previews."
+        static let updateMacForPreviews = "Update Hypergravity on your Mac to see previews."
         // words: draft
         static func readingDoc(_ name: String) -> String { "Reading \(name)" }
         // words: draft
@@ -5572,10 +5572,10 @@ enum Copy {
         // words: draft
         static let replaceDraftTitle = "Replace your unsent draft?"
         // words: draft
-        static let replaceDraftNote = "Your current draft stays unchanged unless you replace or append it."
+        static let replaceDraftNote = "Your draft won’t change unless you replace it or append to it."
         // words: draft
         static func morePreviews(_ count: Int) -> String {
-            CountWords.number(count, "more preview not shown.", "more previews not shown.")
+            CountWords.number(count, "more preview not shown", "more previews not shown")
         }
         // words: draft
         static func queuedWindows(_ count: Int) -> String {
@@ -5584,7 +5584,7 @@ enum Copy {
         // words: draft
         static let showPreview = "Show preview"
         // words: draft
-        static let previewNotShown = "Preview not shown."
+        static let previewNotShown = "Preview not shown"
     }
 
     // MARK: - Moving in: imports, keyboard, and trackers
@@ -5625,21 +5625,21 @@ enum Copy {
         /// Where: empty and search-miss lines on the import sheet. Longest: 80.
         static let importEmpty = "Nothing scanned yet. Hypergravity only looks in other tools when you ask."
         // words: draft
-        static let importNoMatch = "No matching conversations."
+        static let importNoMatch = "No matching conversations"
         // words: draft
         /// Where: scan and clear controls on Mac. Longest: 20.
         static let importScan = "Scan this Mac"
         // words: draft
         static let importScanAgain = "Scan again"
         // words: draft
-        static let importScanning = "Scanning Claude Code, Codex, Pi, and T3 Code"
+        static let importScanning = "Scanning this Mac"
         // words: draft
         static let importCancel = "Cancel"
         // words: draft
         static let importShowMore = "Show more"
         // words: draft
         /// Where: resume-mode labels in import rows. Longest: 40.
-        static let importNativeResume = "Native resume"
+        static let importNativeResume = "Resumes directly"
         // words: draft
         static let importSummaryResume = "Starts with summary and file link"
         // words: draft
@@ -5650,11 +5650,11 @@ enum Copy {
         /// Where: group and row counts. Longest: 20.
         static func importItemCount(_ count: Int) -> String { CountWords.number(count, "item", "items") }
         // words: draft
-        static func importMessageCount(_ count: Int) -> String { CountWords.number(count, "msg", "msgs") }
+        static func importMessageCount(_ count: Int) -> String { CountWords.number(count, "message", "messages") }
         // words: draft
         /// Where: footer summary for the selected conversation. Longest: 120.
         static func importSelected(title: String, messages: Int, source: String) -> String {
-            "Selected: \(title) (\(importMessageCount(messages)), \(source))"
+            "Selected: \(title), \(importMessageCount(messages)), \(source)"
         }
         // words: draft
         /// Where: footer resume explanation lines. Longest: 120.
@@ -5664,7 +5664,7 @@ enum Copy {
         // words: draft
         static let importFooterCopy = "Opens a copy with a redacted summary and file link."
         // words: draft
-        static let importFooterSummary = "Starts a new session with a redacted summary and link to the original file."
+        static let importFooterSummary = "Starts a new session with a redacted summary and a link to the original file."
         // words: draft
         static let importFooterCodexNote = "Earlier turns stay in Codex until your next reply."
         // words: draft
@@ -5675,21 +5675,21 @@ enum Copy {
         // words: draft
         static let importStartWithSummary = "Start with summary"
         // words: draft
-        static let importClearIndex = "Clear index"
+        static let importClearIndex = "Clear list"
         // words: draft
         /// Where: confirmation before clearing the cached import index. Longest: 120.
-        static let importClearTitle = "Clear imported conversation list?"
+        static let importClearTitle = "Clear scanned conversation list?"
         // words: draft
-        static let importClearNote = "Removes cached entries from Hypergravity only. Original tool files and existing sessions stay unchanged."
+        static let importClearNote = "Removes the scanned list from Hypergravity only. Files in other tools and existing sessions aren’t changed."
         // words: draft
         /// Where: source and availability error lines. Longest: 110.
-        static let importT3CodeError = "Couldn’t read T3 Code’s local store on this Mac. Other tools were still scanned."
+        static let importT3CodeError = "Couldn’t read T3 Code’s data on this Mac. Other tools were still scanned."
         // words: draft
         static func importSourceError(_ source: String) -> String {
             "Couldn’t read \(source) on this Mac. Other tools were still scanned."
         }
         // words: draft
-        static let importFileMissing = "The original conversation file is no longer on this Mac. Start with the cached summary instead."
+        static let importFileMissing = "The original conversation file is no longer on this Mac. Start with the saved summary instead."
         // words: draft
         static let importUpdateMac = "Update Hypergravity on your Mac to import past conversations."
         // words: draft
@@ -5722,7 +5722,7 @@ enum Copy {
         /// Where: confirmation before resetting all key bindings. Longest: 100.
         static let keyboardResetTitle = "Reset all shortcuts to defaults?"
         // words: draft
-        static let keyboardResetNote = "Clears custom bindings in keybindings.json. You can export a copy first."
+        static let keyboardResetNote = "Clears custom shortcuts in keybindings.json. You can export a backup first."
         // words: draft
         /// Where: shortcut scope labels. Longest: 20.
         static let keyboardScopeEverywhere = "Everywhere"
@@ -5752,7 +5752,7 @@ enum Copy {
         // words: draft
         static let keyboardModifierError = "Add Command, Option, or Control so this doesn’t block typing."
         // words: draft
-        static let keyboardLoadError = "Couldn’t load keybindings.json. Previous shortcuts stay active."
+        static let keyboardLoadError = "Couldn’t load keybindings.json. Previous shortcuts still work."
         // words: draft
         static let keyboardUpdateMac = "Update Hypergravity on your Mac to manage shortcuts."
 
@@ -5760,7 +5760,7 @@ enum Copy {
         /// Where: Trackers settings heading, empty state, and actions. Longest: 32.
         static let trackersTitle = "Trackers"
         // words: draft
-        static let trackersEmpty = "No trackers connected."
+        static let trackersEmpty = "No trackers connected"
         // words: draft
         static let trackersChecking = "Checking sign-in status"
         // words: draft
@@ -5786,7 +5786,7 @@ enum Copy {
         static let trackersBitbucketNoIssues = "Issues aren’t enabled on this Bitbucket repository."
         // words: draft
         /// Where: tracker authentication note and states. Longest: 120.
-        static let trackersAuthNote = "Signs in with the maker’s tool, OAuth, or a scoped key saved in Keychain. Hypergravity never sees your password."
+        static let trackersAuthNote = "Signs in with the tracker’s CLI, OAuth, or a scoped key saved in Keychain. Hypergravity never sees your password."
         // words: draft
         static let trackersKeySaved = "Key saved in Keychain"
         // words: draft
@@ -5798,7 +5798,7 @@ enum Copy {
         // words: draft
         static let trackersWaitingSignIn = "Waiting for sign-in"
         // words: draft
-        static let trackersError = "Sign-in problem"
+        static let trackersError = "Sign-in failed"
         // words: draft
         static let trackersUnavailable = "Unavailable"
         // words: draft
@@ -5822,7 +5822,7 @@ enum Copy {
         // words: draft
         static let trackersServerURLPlaceholder = "https://tracker.example.com"
         // words: draft
-        static let trackersURLError = "Enter an https address without a key or query in the URL."
+        static let trackersURLError = "Enter an HTTPS address without a key or query."
         // words: draft
         static let trackersKeyRequired = "Enter a key to save."
         // words: draft
@@ -5836,9 +5836,9 @@ enum Copy {
         // words: draft
         static let trackersOpenSignInPage = "Open sign-in page"
         // words: draft
-        static let trackersProjectBindingHeading = "Project binding"
+        static let trackersProjectBindingHeading = "Project trackers"
         // words: draft
-        static let trackersNoProjects = "No projects yet. Open a folder in Hypergravity to bind a tracker."
+        static let trackersNoProjects = "No projects yet. Open a folder in Hypergravity to choose a tracker."
         // words: draft
         static let trackersGitHostLabel = "Git host"
         // words: draft
@@ -5852,9 +5852,9 @@ enum Copy {
         // words: draft
         static let trackersProjectKeyPlaceholder = "LIN, PAY, or org/project"
         // words: draft
-        static let trackersBindingSaved = "Project tracker saved."
+        static let trackersBindingSaved = "Project tracker saved"
         // words: draft
-        static let trackersBindingCleared = "Project tracker cleared."
+        static let trackersBindingCleared = "Project tracker cleared"
         // words: draft
         static let trackersChangeOriginTitle = "Change tracker address?"
         // words: draft
@@ -5862,9 +5862,9 @@ enum Copy {
         // words: draft
         static let trackersPRURLField = "Pull request address"
         // words: draft
-        static let trackersPRURLPlaceholder = "https://github.com/org/repo/pull/42"
+        static let trackersPRURLPlaceholder = "https://github.com/org/project/pull/42"
         // words: draft
-        static let trackersPRURLError = "Enter an https pull request address without a password."
+        static let trackersPRURLError = "Enter an HTTPS pull request address without a password."
         // words: draft
         static let trackersChooseIssueError = "Choose an issue to link."
         // words: draft
@@ -5875,7 +5875,7 @@ enum Copy {
         static let trackersLinkPRConfirmButton = "Link pull request"
         // words: draft
         static func trackersLinkPRDone(_ issueKey: String) -> String {
-            "Linked pull request to \(issueKey)."
+            "Linked pull request to \(issueKey)"
         }
         // words: draft
         static let trackersLinkPRFailed = "Couldn’t link pull request to this issue."
@@ -5895,25 +5895,25 @@ enum Copy {
         static let importLoading = "Loading conversations"
         // words: draft
         /// Where: ImportScreen error when loading fails. Longest: 80.
-        static let importLoadFailed = "Couldn’t load past conversations. Original tool files stayed unchanged."
+        static let importLoadFailed = "Couldn’t load past conversations. Original files stayed unchanged. Try again."
         // words: draft
         /// Where: ImportScreen error when continuing fails. Longest: 60.
         static let importContinueFailed = "Couldn’t continue this conversation. Try again."
         // words: draft
         /// Where: ImportScreen error when original file is gone and no summary exists. Longest: 90.
-        static let importMissingFileNoSummary = "The original file was removed and no summary is cached. Original tool files stayed unchanged."
+        static let importMissingFileNoSummary = "Original file is missing and there’s no saved summary. Other files stayed unchanged."
         // words: draft
         /// Where: ImportScreen note when Mac is unreachable and cached rows are shown. Longest: 80.
         static let importOfflineCached = "Showing cached conversations while your Mac is unreachable."
         // words: draft
         /// Where: ImportScreen Mac-only row title for scan and clear actions. Longest: 32.
-        static let importScanClearTitle = "Scan again or clear index"
+        static let importScanClearTitle = "Scan again or clear list"
         // words: draft
         /// Where: TrackersScreen error when loading fails. Longest: 80.
-        static let trackersLoadFailed = "Couldn’t load trackers. Try again when your Mac answers."
+        static let trackersLoadFailed = "Couldn’t load trackers. Try again when your Mac is reachable."
         // words: draft
         /// Where: TrackersScreen when a filter excludes existing adapters. Longest: 32.
-        static let trackersNoMatch = "No matching trackers."
+        static let trackersNoMatch = "No matching trackers"
         // words: draft
         /// Where: TrackersScreen note when Mac is unreachable and cached rows are shown. Longest: 80.
         static let trackersOfflineCached = "Showing cached tracker status while your Mac is unreachable."
@@ -5937,7 +5937,7 @@ enum Copy {
         static func trackersRowProblem(_ name: String) -> String { "\(name) needs sign-in" }
         // words: draft
         /// Where: ConnectionScreen heading above Colors, Trackers, Past conversations, and Support. Longest: 20.
-        static let preferencesHeading = "Preferences"
+        static let preferencesHeading = "Settings"
     }
 
     // MARK: - Preview and proof
@@ -5994,7 +5994,7 @@ enum Copy {
         // words: draft
         static let noMatches = "No matches"
         // words: draft
-        static let empty = "No running app found for this project."
+        static let empty = "No running app found for this project"
         // words: draft
         static let looking = "Looking for a running app"
         // words: draft
@@ -6050,27 +6050,27 @@ enum Copy {
         // words: draft
         static let confirmSignIn = "Sign in"
         // words: draft
-        static let signInOriginLabel = "Site origin"
+        static let signInOriginLabel = "Site address"
         // words: draft
         static let signInActiveHeading = "Signed-in sites"
         // words: draft
-        static let signInNoActive = "No active sign-ins for this project."
+        static let signInNoActive = "No signed-in sites for this project"
         // words: draft
         static let signInInvalidOrigin = "Enter an exact https:// address or a running port on this Mac."
         // words: draft
         static let signInMacAppMissing = "Restart Hypergravity to connect Preview sign-in and proof controls."
         // words: draft
-        static let signInBlocked = "Couldn’t clear the sign-in flag because Preview data is still present."
+        static let signInBlocked = "Couldn’t clear sign-in because Preview data is still stored. Try again."
         // words: draft
         static let recording = "Recording"
         // words: draft
-        static let recordingLimit = "Recording reached the 60-second limit."
+        static let recordingLimit = "Recording stopped at the 60-second limit."
         // words: draft
-        static let recordingTooLarge = "Recording reached the 20 MB limit and stopped."
+        static let recordingTooLarge = "Recording stopped at the 20 MB limit."
         // words: draft
-        static let recordingFailed = "Couldn’t record preview."
+        static let recordingFailed = "Couldn’t record the preview. Try again."
         // words: draft
-        static let captureFailed = "Couldn’t capture preview."
+        static let captureFailed = "Couldn’t capture the preview. Try again."
         // words: draft
         static let findPlaceholder = "Find on page"
         // words: draft
@@ -6084,11 +6084,11 @@ enum Copy {
         // words: draft
         static let networkTitle = "Network"
         // words: draft
-        static let helperUnavailable = "Helper isn’t reachable. Showing last frame."
+        static let helperUnavailable = "Hypergravity on your Mac isn’t reachable. Showing last frame."
         // words: draft
         static let connectionRefused = "Couldn’t reach this address. Check that the app is running."
         // words: draft
-        static let openPreviewForProof = "Open a running app in Preview to capture a picture."
+        static let openPreviewForProof = "Open a running app in Preview to capture proof."
         // words: draft
         static let sizeLabel = "Preview size"
         // words: draft
@@ -6116,7 +6116,7 @@ enum Copy {
         // words: draft
         static let saveBefore = "Save before"
         // words: draft
-        static let stale = "Out of date after edits."
+        static let stale = "Out of date after edits"
         // words: draft
         static let captureAgain = "Capture again"
         // words: draft
@@ -6126,13 +6126,13 @@ enum Copy {
         // words: draft
         static let sliderLabel = "Compare before and after"
         // words: draft
-        static let empty = "No proof captured yet."
+        static let empty = "No proof captured yet"
         // words: draft
-        static let emptyNote = "Save a before picture, then capture after your changes to compare them here."
+        static let emptyNote = "Save a before image, then capture after your changes to compare them here."
         // words: draft
         static let loading = "Loading proof"
         // words: draft
-        static let loadFailed = "Couldn’t load this proof."
+        static let loadFailed = "Couldn’t load this proof. Try again."
         // words: draft
         static let recording = "Recording"
         // words: draft
@@ -7786,7 +7786,7 @@ extension Copy {
         // words: draft
         static let planHeading = "Plan before starting"
         // words: draft
-        static let notTouchedNote = "Will not touch: main merges, pushes, PR comments, .env, non-Git folders."
+        static let notTouchedNote = "Won’t merge into main, push, comment on PRs, or touch .env or non-Git folders."
         // words: draft
         static let addedToTonight = "Added to tonight"
         // words: draft
@@ -7796,13 +7796,13 @@ extension Copy {
         // words: draft
         static let olderHelper = "Update Hypergravity on your Mac to use Night shift and Week."
         // words: draft
-        static let resumedAfterRestart = "Resumed after restart, kept saved changes in copy."
+        static let resumedAfterRestart = "Resumed after restart, kept saved changes in a copy."
         // words: draft
-        static let couldNotSave = "Couldn’t update Night shift. Your queue stayed unchanged."
+        static let couldNotSave = "Couldn’t update Night shift. Your queue stayed unchanged. Try again."
         // words: draft
         static let morningTimeInvalid = "Choose a morning time between 4:00 AM and 11:00 AM."
         // words: draft
-        static let diskFloorInvalid = "Choose a disk space floor between 1 GB and 100 GB."
+        static let diskFloorInvalid = "Choose a minimum free disk space between 1 GB and 100 GB."
         // words: draft
         static let planStale = "Tonight’s plan changed before starting. Review the updated plan."
         // words: draft
@@ -7810,7 +7810,7 @@ extension Copy {
         // words: draft
         static func fitsLeft(_ percent: Int) -> String { "Fits, \(CountWords.number(percent))% left" }
         // words: draft
-        static let waitsLimitTight = "Waits, limit tight"
+        static let waitsLimitTight = "Waiting, near limit"
         // words: draft
         static let startNight = "Start night"
         // words: draft
@@ -7850,7 +7850,7 @@ extension Copy {
             "Start \(CountWords.number(count, "task", "tasks")) tonight?"
         }
         // words: draft
-        static let startConfirmNote = "Runs in separate copies. Never merges, pushes, or sends."
+        static let startConfirmNote = "Each task runs in its own copy. Never merges, pushes, or sends."
         // words: draft
         static func tonightSummary(tasks: Int, target: String?) -> String {
             guard tasks > 0 else { return emptyQueue }
@@ -7913,7 +7913,7 @@ extension Copy {
         }
         // words: draft
         static func agentCost(name: String, tasks: Int, usd: String) -> String {
-            "\(name), \(CountWords.number(tasks, "task", "tasks")), about \(usd) est."
+            "\(name), \(CountWords.number(tasks, "task", "tasks")), about \(usd)"
         }
         // words: draft
         static func totalTime(_ duration: String) -> String { "Total time \(duration)" }
@@ -7925,7 +7925,7 @@ extension Copy {
         static func pluggedInStoppedAt(_ time: String) -> String { "Plugged in, stopped at \(time)" }
         // words: draft
         static func diskLow(free: Double, floor: Double) -> String {
-            "Disk space fell to \(formatGB(free, floor: floor)) GB, floor is \(formatFloorGB(floor)) GB."
+            "Free disk space fell to \(formatGB(free, floor: floor)) GB, minimum is \(formatFloorGB(floor)) GB."
         }
         // words: draft
         static func onBattery(percent: Int?) -> String {
@@ -7935,7 +7935,7 @@ extension Copy {
         // words: draft
         static let tooWarm = "Mac too warm, waiting to cool down."
         // words: draft
-        static let lowMemory = "Low memory, waiting before starting next task."
+        static let lowMemory = "Low memory, waiting to start the next task."
     }
 
     enum Week {
@@ -8003,7 +8003,7 @@ extension Copy {
                 parts.append(check)
             }
             if removedTests > 0 {
-                parts.append("\(CountWords.number(removedTests, "removed test", "removed tests")) stopped")
+                parts.append("\(CountWords.number(removedTests, "test removal", "test removals")) stopped")
             }
             return parts.joined(separator: ", ")
         }

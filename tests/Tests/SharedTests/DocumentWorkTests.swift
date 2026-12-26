@@ -709,7 +709,7 @@ struct DocumentWorkTests {
         #expect(Copy.Docs.pageOf(current: 1, total: 1) == "Page 1 of 1")
         #expect(Copy.Docs.download("84 MB") == "Download 84 MB")
         #expect(Copy.Docs.openLinkTitle("example.com") == "Open example.com in your browser?")
-        #expect(Copy.Docs.toolConfirm(app: "Linear", tool: "list_issues") == "Linear app wants to run list_issues")
+        #expect(Copy.Docs.toolConfirm(app: "Linear", tool: "list_issues") == "Linear is waiting to run list_issues")
         #expect(Copy.Docs.windowChip(app: "Safari", size: "4.2 KB") == "Window: Safari, text 4.2 KB")
         #expect(Copy.Docs.readingDoc("pricing.xlsx") == "Reading pricing.xlsx")
         #expect(Copy.Docs.writingDoc("report.docx") == "Writing report.docx")
