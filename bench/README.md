@@ -93,3 +93,20 @@ PYTHONPATH=<folder with mlx>/lib/python3.13/site-packages \
 
 - For each chosen layer it writes `layer-NN.safetensors` with `queries`, `keys`, and `values` as the model has them plus `answers` recomputed with 32-bit softmax, and prints the largest row relative difference against what the engine gave back.
 - It writes `facts.json` and prints a table over 256 sampled rows per layer: the share of 64-, 256-, and 1,024-key tiles needed for 99 %, 99.9 %, and 99.99 % of the weight (mean, worst tenth, and key-head group at 99.9 %), the weight on the first 64 tokens, the last 4,096, and the rest, and the share of 256-key tiles left out safely (< 0.001 weight) using 16, 32, or 64 rotated key directions or a tile middle and radius.
+
+## Reading the project ahead (`ahead.py`)
+
+`ahead.py` runs the same Hypergravity agent on eight `starlette` tasks twice: `today` (usual helper) and `known` (with the whole project text from `project_text.base_of` added to `instructions.of_project` by `ahead_helper.py` via `AHEAD_TEXT`).
+
+```sh
+cd server
+.venv/bin/python -B ../bench/ahead.py "<part of model folder>" \
+    --package "$(.venv/bin/python -c 'import pathlib, starlette; print(pathlib.Path(starlette.__file__).parent)')" \
+    --out ../ahead-out --ways today,known --most 80000 --python "$PWD/.venv/bin/python"
+```
+
+- All five planted faults in `ahead_tasks.py` are written into `<out>/project/starlette` before the Git commit and before `project_text.base_of` runs, so the advance text contains them too.
+- The helper runs on a port of its own with its own home, settings, database, kept-conversations folder and `python3` wrapper under `<out>`.
+- For `known`, it warms up once with `"Say OK."` so the project prefix is read and kept on disk, and notes when an earlier run's kept state is reused.
+- Across tasks, it alternates which way runs first (`today` first on every second task, `known` first on the others). Each run gets a fresh copy at the same workspace path, mode `auto`, effort `low`, and five minutes, then runs `check_<name>.py` anew on a separate copy with `--python`.
+- Finished `(way, task)` lines in `<out>/results.jsonl` are skipped on later runs, so a trial can be split with `--tasks a,b` or `--ways today` and continued. At the end it prints a Markdown table with both ways beside each other, sums, and counts right.
