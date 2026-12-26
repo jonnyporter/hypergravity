@@ -41,12 +41,12 @@ struct LoginTrouble: View {
     }
 }
 
-/// On the first screen, until it is turned on or put away.
+/// On the first screen, only when a phone is paired, until it is turned on or put away.
 struct ReachHint: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if !app.login.isOn, !app.preferences.hidesReachHint {
+        if !app.phones.isEmpty, !app.login.isOn, !app.preferences.hidesReachHint {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 16) {
                     Text("Your phone can reach this Mac only while Hypergravity is open.")

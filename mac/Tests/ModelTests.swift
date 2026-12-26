@@ -150,11 +150,395 @@ final class ModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: name) }
         let first = Preferences(defaults: defaults)
         XCTAssertFalse(first.isWelcomed || first.knowsMenuBar || first.hidesReachHint)
+        // Launch and old-phone pairing no longer wait for `isWelcomed`.
+        XCTAssertEqual(
+            LaunchPolicy.launchAction(isLoginLaunch: false, showsMenuBarItem: true, hasWindows: false),
+            .openMain
+        )
+        XCTAssertTrue(LaunchPolicy.shouldOfferPairingForOldPhone(hasShownNewCode: first.hasShownNewCode))
         first.isWelcomed = true
         first.knowsMenuBar = true
         first.hidesReachHint = true
         let second = Preferences(defaults: defaults)
         XCTAssertTrue(second.isWelcomed && second.knowsMenuBar && second.hidesReachHint)
+    }
+
+    func testLaunchPolicyOpensMainAndOffersOldPhoneWithoutWelcome() {
+        XCTAssertEqual(
+            LaunchPolicy.launchAction(isLoginLaunch: false, showsMenuBarItem: true, hasWindows: false),
+            .openMain
+        )
+        XCTAssertEqual(
+            LaunchPolicy.launchAction(isLoginLaunch: false, showsMenuBarItem: false, hasWindows: false),
+            .openMain
+        )
+        XCTAssertEqual(
+            LaunchPolicy.launchAction(isLoginLaunch: true, showsMenuBarItem: true, hasWindows: false),
+            .stayInMenuBar
+        )
+        XCTAssertEqual(
+            LaunchPolicy.launchAction(isLoginLaunch: true, showsMenuBarItem: false, hasWindows: false),
+            .openMain
+        )
+        XCTAssertEqual(
+            LaunchPolicy.launchAction(isLoginLaunch: false, showsMenuBarItem: true, hasWindows: true),
+            .none
+        )
+        XCTAssertTrue(LaunchPolicy.shouldOfferPairingForOldPhone(hasShownNewCode: false))
+        XCTAssertFalse(LaunchPolicy.shouldOfferPairingForOldPhone(hasShownNewCode: true))
+    }
+
+    // MARK: - First start
+
+    private func makeApp() throws -> (AppModel, UserDefaults, String) {
+        let name = "hypergravity.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let keeper = LoginItem.Keeper(read: { .off }, add: {}, remove: {}, openSettings: {})
+        let app = AppModel(preferences: Preferences(defaults: defaults), login: LoginItem(keeper: keeper))
+        return (app, defaults, name)
+    }
+
+    private func localModel(_ id: String, state: ModelState, fits: Bool = true, line: String? = nil) -> ModelInfo {
+        ModelInfo(id: id, displayName: id, fitsInMemory: fits, state: state, line: line)
+    }
+
+    func testAppModelMergeFoldersAndWorkerEligibility() {
+        let sessions = [
+            session("old", updated: "2026-01-01T10:00:00Z"),
+            session("new", updated: "2026-01-02T10:00:00Z"),
+        ]
+        let suggested = (0..<210).map { SuggestedFolder(path: "/Users/sam/Developer/proj-\($0)") }
+        let merged = AppModel.mergeFolders(
+            recent: ["/Users/sam/Developer/recent"],
+            sessions: sessions,
+            suggested: suggested
+        )
+        XCTAssertEqual(merged.count, FirstStartState.maxFolders)
+        XCTAssertEqual(merged.first, "/Users/sam/Developer/recent")
+        XCTAssertEqual(merged[1], "/Users/someone/work/field-notes")
+        XCTAssertEqual(Set(merged).count, merged.count)
+
+        let ready = localModel("qwen-ready", state: .ready)
+        let loaded = localModel("qwen-loaded", state: .loaded)
+        let downloading = localModel("qwen-dl", state: .downloading)
+        let incomplete = localModel("qwen-inc", state: .incomplete)
+        let driveMissing = localModel("qwen-drive", state: .driveMissing)
+        let tooLarge = localModel("qwen-big", state: .ready, fits: false)
+        let claudeReady = AgentInfo(id: "claude", name: "Claude Code", state: .ready)
+        let claudeSignedOut = AgentInfo(id: "claude", name: "Claude Code", state: .signedOut)
+
+        XCTAssertTrue(AppModel.isWorkerStartable(Worker(agentID: "claude", modelID: Worker.anyModel), models: []))
+        XCTAssertTrue(AppModel.isWorkerStartable(claudeReady.worker, models: [], agents: [claudeReady]))
+        XCTAssertFalse(AppModel.isWorkerStartable(claudeReady.worker, models: [], agents: [claudeSignedOut]))
+        XCTAssertFalse(AppModel.isWorkerStartable(Worker(agentID: "codex", modelID: Worker.anyModel), models: [], agents: [claudeReady]))
+        XCTAssertTrue(AppModel.isWorkerStartable(Worker(modelID: "qwen-ready"), models: [ready]))
+        XCTAssertTrue(AppModel.isWorkerStartable(Worker(modelID: "qwen-loaded"), models: [loaded]))
+        XCTAssertFalse(AppModel.isWorkerStartable(Worker(modelID: "qwen-gone"), models: [ready], modelsLoaded: true))
+        XCTAssertTrue(AppModel.isWorkerStartable(Worker(modelID: "qwen-gone"), models: [ready], modelsLoaded: false))
+        XCTAssertFalse(AppModel.isWorkerStartable(Worker(modelID: "download:d1"), models: [ready], modelsLoaded: false))
+        XCTAssertFalse(AppModel.isWorkerStartable(Worker(modelID: "qwen-dl"), models: [downloading]))
+        XCTAssertFalse(AppModel.isWorkerStartable(Worker(modelID: "qwen-inc"), models: [incomplete]))
+        XCTAssertFalse(AppModel.isWorkerStartable(Worker(modelID: "qwen-drive"), models: [driveMissing]))
+        XCTAssertFalse(AppModel.isWorkerStartable(Worker(modelID: "qwen-big"), models: [tooLarge]))
+    }
+
+    func testAppModelChooseSuggestedWorkerFollowsFirstStartPriority() {
+        let ready = localModel("qwen-ready", state: .ready)
+        let defaultReady = localModel("qwen-default", state: .ready)
+        let loaded = localModel("qwen-loaded", state: .loaded)
+        let downloading = localModel("qwen-dl", state: .downloading)
+        let placeholder = localModel("download:d9", state: .ready)
+        let driveMissing = localModel("qwen-drive", state: .driveMissing)
+        let ineligible = [downloading, placeholder, driveMissing]
+
+        let claude = AgentInfo(id: "claude", name: "Claude Code", state: .ready)
+        let codex = AgentInfo(id: "codex", name: "Codex", state: .ready)
+        let antigravity = AgentInfo(id: "antigravity", name: "Antigravity", state: .ready)
+        let signedOutClaude = AgentInfo(id: "claude", name: "Claude Code", state: .signedOut)
+
+        var lastDownload = session("s1", updated: "2026-12-25T10:00:00Z")
+        lastDownload.worker = Worker(modelID: "qwen-dl")
+        XCTAssertEqual(
+            AppModel.chooseSuggestedWorker(
+                sessions: [lastDownload],
+                agents: [antigravity, codex, claude],
+                models: ineligible + [loaded, ready]
+            ),
+            Worker(modelID: "qwen-loaded")
+        )
+        XCTAssertEqual(
+            AppModel.chooseSuggestedWorker(
+                sessions: [],
+                agents: [antigravity, codex, claude],
+                models: ineligible + [ready]
+            ),
+            claude.worker
+        )
+        XCTAssertEqual(
+            AppModel.chooseSuggestedWorker(
+                sessions: [],
+                agents: [signedOutClaude],
+                models: ineligible + [ready, defaultReady],
+                defaultModelID: "qwen-default"
+            ),
+            Worker(modelID: "qwen-default")
+        )
+        XCTAssertNil(
+            AppModel.chooseSuggestedWorker(
+                sessions: [],
+                agents: [signedOutClaude],
+                models: ineligible
+            )
+        )
+    }
+
+    func testWindowModelStartEligibilityAndQueuedStartLifecycle() throws {
+        let (app, defaults, name) = try makeApp()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let window = WindowModel()
+
+        XCTAssertEqual(app.firstStartLayout, .loading)
+
+        let running = ModelDownload(id: "d1", repo: "org/qwen-9b", variant: "4bit", displayName: "Qwen3.5 9B", state: .running)
+        let paused = ModelDownload(id: "d1", repo: "org/qwen-9b", variant: "4bit", displayName: "Qwen3.5 9B", state: .paused)
+        let failed = ModelDownload(id: "d1", repo: "org/qwen-9b", variant: "4bit", displayName: "Qwen3.5 9B", state: .failed)
+        let donePlaceholder = ModelDownload(
+            id: "d1", repo: "org/qwen-9b", variant: "4bit", displayName: "Qwen3.5 9B", state: .done, modelID: "download:d1"
+        )
+        let doneArrived = ModelDownload(
+            id: "d1", repo: "org/qwen-9b", variant: "4bit", displayName: "Qwen3.5 9B", state: .done, modelID: "qwen-9b"
+        )
+        let helper = ModelDownload(id: "h1", repo: "org/helper", displayName: "Helper", state: .running, helperOf: "m1")
+        let claude = Worker(agentID: "claude", modelID: Worker.anyModel)
+        let claudeReady = AgentInfo(id: "claude", name: "Claude Code", state: .ready)
+        let claudeSignedOut = AgentInfo(id: "claude", name: "Claude Code", state: .signedOut)
+        let readyModel = localModel("qwen-9b", state: .ready)
+
+        // Cannot send with an empty draft or no eligible worker or download.
+        XCTAssertFalse(window.canSendFromStart(suggestedWorker: nil, selectedDownload: nil, models: [], isConnected: true))
+        window.new.text = "Use sk_test_1234567890abcdefghij"
+        window.new.folder = "/Users/sam/Developer/harbor-api"
+        window.new.worker = Worker(modelID: "download:d1")
+        window.new.pictures = ["data:image/jpeg;base64,abc"]
+        window.new.ownCopy = true
+        window.new.sandbox = .readOnly
+        window.new.effort = .high
+        window.new.contextLength = 32_768
+        window.new.approvesAll = true
+        window.new.mode = .auto
+
+        XCTAssertFalse(window.autoConfirmedForStart)
+        XCTAssertTrue(window.canSendFromStart(suggestedWorker: nil, selectedDownload: running, models: [], isConnected: true))
+        XCTAssertTrue(window.canSendFromStart(suggestedWorker: nil, selectedDownload: paused, models: [], isConnected: true))
+        XCTAssertFalse(window.canSendFromStart(suggestedWorker: nil, selectedDownload: failed, models: [], isConnected: true))
+        XCTAssertFalse(window.canSendFromStart(suggestedWorker: nil, selectedDownload: helper, models: [], isConnected: true))
+        XCTAssertTrue(window.canSendFromStart(suggestedWorker: claude, selectedDownload: nil, models: [], agents: [claudeReady], isConnected: true))
+        XCTAssertFalse(window.canSendFromStart(suggestedWorker: claude, selectedDownload: nil, models: [], agents: [claudeSignedOut], isConnected: true))
+        XCTAssertFalse(window.canSendFromStart(suggestedWorker: Worker(modelID: "missing"), selectedDownload: nil, models: [readyModel], isConnected: true))
+
+        // Key check runs before Auto confirmation.
+        XCTAssertEqual(window.armQueuedStart(download: running, app: app), .needsKeyReview)
+        XCTAssertNil(window.queuedStart)
+        XCTAssertNil(window.ask)
+
+        window.keys.leave(window.new.text)
+        XCTAssertEqual(window.armQueuedStart(download: running, app: app), .needsAutoConfirmation)
+        XCTAssertEqual(window.ask, .auto(nil))
+        XCTAssertNil(window.queuedStart)
+
+        // Editing text while Auto sheet is open does not confirm, and Cancel clears the pending ID.
+        window.new.text += "!"
+        XCTAssertFalse(window.autoConfirmedForStart)
+        window.ask = nil
+        XCTAssertNil(window.takePendingAutoDownloadID(ifConfirmed: true))
+        window.new.text = "Use sk_test_1234567890abcdefghij"
+        window.keys.leave(window.new.text)
+
+        // Re-assigning `.auto` while the sheet is open (as AskView does) confirms even without a mode change.
+        XCTAssertEqual(window.armQueuedStart(download: running, app: app), .needsAutoConfirmation)
+        window.new.mode = .auto
+        XCTAssertTrue(window.autoConfirmedForStart)
+        XCTAssertEqual(window.takePendingAutoDownloadID(ifConfirmed: true), "d1")
+        XCTAssertNil(window.takePendingAutoDownloadID(ifConfirmed: true))
+        window.ask = nil
+
+        guard case let .armed(armed) = window.armQueuedStart(download: running, app: app) else {
+            XCTFail("Expected QueuedStart to arm after key review and Auto confirmation")
+            return
+        }
+        XCTAssertEqual(armed.downloadID, "d1")
+        XCTAssertEqual(armed.draft.pictures, ["data:image/jpeg;base64,abc"])
+        XCTAssertTrue(armed.draft.ownCopy)
+        XCTAssertEqual(armed.draft.sandbox, .readOnly)
+        XCTAssertEqual(armed.draft.effort, .high)
+        XCTAssertEqual(armed.draft.contextLength, 32_768)
+        XCTAssertTrue(armed.draft.approvesAll)
+        XCTAssertFalse(window.canSendFromStart(suggestedWorker: nil, selectedDownload: running, models: [], isConnected: true))
+
+        // Direct Return send while queuedStart is armed does nothing and sets no error.
+        window.send(now: false, app)
+        XCTAssertNotNil(window.queuedStart)
+        XCTAssertNil(app.problem)
+
+        // Pause updates status without clearing the armed start.
+        window.advanceQueuedStart(downloads: [paused], models: [], app: app)
+        XCTAssertEqual(window.queuedStart?.isPaused, true)
+
+        // Done with synthetic download ID or absent download before first fetch keeps waiting.
+        window.advanceQueuedStart(
+            downloads: [donePlaceholder],
+            models: [localModel("download:d1", state: .ready)],
+            app: app
+        )
+        XCTAssertNotNil(window.queuedStart)
+        window.advanceQueuedStart(downloads: [], models: [], hasLoadedDownloads: false, app: app)
+        XCTAssertNotNil(window.queuedStart)
+        XCTAssertFalse(window.isStarting)
+
+        // Vanished download after downloads loaded cancels, clears placeholder, and keeps full draft.
+        window.advanceQueuedStart(downloads: [], models: [], hasLoadedDownloads: true, app: app)
+        XCTAssertNil(window.queuedStart)
+        XCTAssertNil(window.new.worker)
+        XCTAssertEqual(window.new.text, "Use sk_test_1234567890abcdefghij")
+        XCTAssertEqual(window.new.pictures, ["data:image/jpeg;base64,abc"])
+        XCTAssertEqual(window.new.folder, "/Users/sam/Developer/harbor-api")
+        XCTAssertEqual(window.new.mode, .auto)
+        XCTAssertTrue(window.new.ownCopy)
+        XCTAssertEqual(window.new.sandbox, .readOnly)
+        XCTAssertEqual(window.new.effort, .high)
+        XCTAssertEqual(window.new.contextLength, 32_768)
+        XCTAssertTrue(window.new.approvesAll)
+        XCTAssertEqual(app.problem, "Session not started because Qwen3.5 9B didn’t finish downloading.")
+
+        // Failed download also cancels and keeps draft intact.
+        window.new.worker = Worker(modelID: "download:d1")
+        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        window.advanceQueuedStart(downloads: [failed], models: [], app: app)
+        XCTAssertNil(window.queuedStart)
+        XCTAssertNil(window.new.worker)
+        XCTAssertEqual(app.problem, "Session not started because Qwen3.5 9B didn’t finish downloading.")
+
+        // Failure while starting preserves edits typed in flight and only replaces the placeholder worker.
+        var editedDraft = window.new
+        editedDraft.worker = Worker(modelID: "download:d1")
+        editedDraft.text = "Edited while starting"
+        WindowModel.applyQueuedStartFailure(
+            to: &editedDraft,
+            placeholderWorker: Worker(modelID: "download:d1"),
+            arrivedWorker: Worker(modelID: "qwen-9b")
+        )
+        XCTAssertEqual(editedDraft.text, "Edited while starting")
+        XCTAssertEqual(editedDraft.worker, Worker(modelID: "qwen-9b"))
+        editedDraft.worker = claude
+        WindowModel.applyQueuedStartFailure(
+            to: &editedDraft,
+            placeholderWorker: Worker(modelID: "download:d1"),
+            arrivedWorker: Worker(modelID: "qwen-9b")
+        )
+        XCTAssertEqual(editedDraft.worker, claude)
+
+        // Selected download placeholder resolves vanished, cancelled, and arrived states.
+        XCTAssertEqual(
+            WindowModel.resolveSelectedDownloadWorker(
+                worker: Worker(modelID: "download:d1"),
+                downloads: [],
+                cancelledDownloadIDs: [],
+                models: [],
+                hasLoadedDownloads: false,
+                fallbackName: "Qwen3.5 9B"
+            ),
+            .keep
+        )
+        XCTAssertEqual(
+            WindowModel.resolveSelectedDownloadWorker(
+                worker: Worker(modelID: "download:d1"),
+                downloads: [],
+                cancelledDownloadIDs: [],
+                models: [],
+                hasLoadedDownloads: true,
+                fallbackName: "Qwen3.5 9B"
+            ),
+            .clear(reason: "Session not started because Qwen3.5 9B didn’t finish downloading.")
+        )
+        XCTAssertEqual(
+            WindowModel.resolveSelectedDownloadWorker(
+                worker: Worker(modelID: "download:d1"),
+                downloads: [doneArrived],
+                cancelledDownloadIDs: [],
+                models: [readyModel],
+                hasLoadedDownloads: true,
+                fallbackName: "Qwen3.5 9B"
+            ),
+            .promote(Worker(modelID: "qwen-9b"))
+        )
+        let linkedReady = ModelInfo(id: "qwen-9b", displayName: "Qwen3.5 9B", state: .ready, downloadID: "d1")
+        XCTAssertEqual(
+            WindowModel.resolveSelectedDownloadWorker(
+                worker: Worker(modelID: "download:d1"),
+                downloads: [],
+                cancelledDownloadIDs: [],
+                models: [linkedReady],
+                hasLoadedDownloads: true,
+                fallbackName: "Qwen3.5 9B"
+            ),
+            .promote(Worker(modelID: "qwen-9b"))
+        )
+
+        // Editing text, folder, or worker disarms while keeping edits intact.
+        window.new.worker = Worker(modelID: "download:d1")
+        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        XCTAssertNotNil(window.queuedStart)
+        window.new.text += " now"
+        window.disarmQueuedStartIfNeeded(fallbackFolder: nil)
+        XCTAssertNil(window.queuedStart)
+        XCTAssertTrue(window.new.text.hasSuffix(" now"))
+
+        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        window.new.worker = claude
+        window.disarmQueuedStartIfNeeded(fallbackFolder: nil)
+        XCTAssertNil(window.queuedStart)
+        XCTAssertEqual(window.new.worker, claude)
+
+        window.new.worker = Worker(modelID: "download:d1")
+        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        window.new.folder = "/Users/sam/Developer/other"
+        window.disarmQueuedStartIfNeeded(fallbackFolder: nil)
+        XCTAssertNil(window.queuedStart)
+        XCTAssertEqual(window.new.folder, "/Users/sam/Developer/other")
+
+        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        window.cancelQueuedStart()
+        XCTAssertNil(window.queuedStart)
+        XCTAssertEqual(window.new.folder, "/Users/sam/Developer/other")
+    }
+
+    func testQueuedStartReleasesModelsWorkWatchOnCancel() async throws {
+        let running = ModelDownload(id: "d1", repo: "org/qwen-9b", displayName: "Qwen3.5 9B", state: .running)
+        let helper = FakeModelsHelper(downloads: [running])
+        let work = ModelsWork(helper, pollInterval: .milliseconds(20))
+        work.take(running)
+
+        let window = WindowModel()
+        window.queuedStart = QueuedStart(
+            downloadID: "d1",
+            repo: "org/qwen-9b",
+            modelName: "Qwen3.5 9B",
+            draft: QueuedStart.Draft(folder: "/Users/sam/Developer/harbor-api", text: "Fix checks")
+        )
+        window.syncQueuedStartWatch(with: work)
+        for _ in 0..<50 {
+            if await helper.downloadPolls >= 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let pollsWhileWatching = await helper.downloadPolls
+        XCTAssertGreaterThanOrEqual(pollsWhileWatching, 2)
+
+        window.cancelQueuedStart()
+        try await Task.sleep(for: .milliseconds(50))
+        let settled = await helper.downloadPolls
+        try await Task.sleep(for: .milliseconds(100))
+        let pollsAfterCancel = await helper.downloadPolls
+        XCTAssertEqual(pollsAfterCancel, settled)
     }
 
     // MARK: - News
@@ -406,4 +790,36 @@ final class ModelTests: XCTestCase {
         awake.update(false)
         XCTAssertFalse(awake.isHeld)
     }
+}
+
+private actor FakeModelsHelper: ModelsHelper {
+    var downloads: [ModelDownload]
+    private(set) var downloadPolls = 0
+
+    init(downloads: [ModelDownload]) {
+        self.downloads = downloads
+    }
+
+    func fetchModelList(again: Bool) async throws -> ModelsResponse { ModelsResponse() }
+    func loadModel(modelID: String, contextLength: Int) async throws -> LoadModelResponse {
+        LoadModelResponse(status: "loaded", modelID: modelID, contextLength: contextLength)
+    }
+    func fetchModelLoading() async throws -> LoadingModel? { nil }
+    func cancelModelLoad() async throws -> Bool { true }
+    func unloadModels() async throws -> UnloadModelResponse { UnloadModelResponse(status: "unloaded") }
+    func trashModel(modelID: String, confirmed: Bool) async throws -> TrashAnswer { .inTrash }
+    func revealModel(modelID: String) async throws {}
+    func fetchModelSettings() async throws -> ModelSettings { ModelSettings() }
+    func changeModelSettings(_ change: ModelSettingsChange) async throws -> ModelSettings { ModelSettings() }
+    func addModelPlace(path: String) async throws {}
+    func forgetModelPlace(path: String) async throws {}
+    func fetchSuggestedModels() async throws -> ModelOffersResponse { ModelOffersResponse() }
+    func searchModels(query: String) async throws -> ModelOffersResponse { ModelOffersResponse() }
+    func startDownload(repo: String, variant: String?) async throws -> ModelDownload { downloads[0] }
+    func downloadHelper(modelID: String) async throws -> ModelDownload { downloads[0] }
+    func fetchDownloads() async throws -> [ModelDownload] {
+        downloadPolls += 1
+        return downloads
+    }
+    func changeDownload(id: String, action: DownloadAction) async throws -> ModelDownload { downloads[0] }
 }

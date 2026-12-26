@@ -119,6 +119,7 @@ final class Desk: NSObject {
         isOffering = false
     }
 
+    /// No longer called at launch; kept for `MainMenu` and `Driver` until `WelcomeView` is retired.
     func openWelcome() {
         openFixed(.welcome, "Welcome", WelcomeView { [weak self] pairs in
             guard let self else { return }
@@ -219,6 +220,8 @@ extension Desk: NSWindowDelegate {
 
     func windowWillClose(_ note: Notification) {
         guard let shown = shown(note) else { return }
+        // Releases any ModelsWork watch held for a queued start in this window.
+        shown.model?.cancelQueuedStart()
         windows.removeAll { $0 === shown }
         if shown.model != nil, current === shown.model { current = windows.last { $0.model != nil }?.model }
         // Ends what the views had under way.

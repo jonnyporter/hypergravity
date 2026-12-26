@@ -44,6 +44,16 @@ final class AppModel {
     private(set) var loading: ModelLoading?
     /// The sessions have been read at least once.
     private(set) var hasSessions = false
+    /// The first status, models, and agents check finished so `StartView` avoids an empty-Mac flash.
+    private(set) var hasOverview = false
+    /// Recent folders offered by `GET /api/workspaces/suggested` (or local fallback on older helpers).
+    private(set) var suggestedFolders: [SuggestedFolder] = []
+    private(set) var isLookingForFolders = false
+    private(set) var hasSuggestedFolders = false
+    /// Error from `GET /api/models/suggested` when built-in engines return 409.
+    private(set) var suggestedModelsError: Error?
+    /// Tracks whether `GET /api/models/downloads` succeeded at least once for first-start cleanup.
+    private(set) var hasLoadedDownloads = false
     /// The helper answers.
     private(set) var isConnected = false
     /// It is one from before the Mac app, so some things have to be done in Terminal.
@@ -201,6 +211,8 @@ final class AppModel {
         isOldHelper = false
         modelSettingsUnsupported = false
         needsModelSettingsRefresh = true
+        suggestedModelsError = nil
+        hasLoadedDownloads = false
         overviewAt = nil
     }
 
@@ -397,6 +409,7 @@ final class AppModel {
             overviewAt = nil
         }
         if let new = try? await agents { take(new) }
+        if !hasOverview { hasOverview = true }
         guard !isOldHelper else { return }
         async let settings = client.fetchHelperSettings()
         async let phones = client.fetchPhones()
@@ -541,25 +554,189 @@ final class AppModel {
     }
 
     /// Who works in a new session, until someone chooses.
-    var suggestedWorker: Worker? { Worker.suggested(sessions: sessions, agents: agents, local: suggestedModel) }
-
-    /// The model on this Mac for a new session: the loaded one, the one used last, the first
-    /// that fits.
-    private var suggestedModel: String? {
-        let known = Set(models.map(\.id))
-        let candidates = [loadedModel?.id, groups.all.first { $0.worker.isLocal }?.modelID, settings?.defaultModel].compactMap { $0 }
-        return candidates.first(where: known.contains)
-            ?? (models.first(where: \.fitsInMemory) ?? models.first)?.id
+    var suggestedWorker: Worker? {
+        Self.chooseSuggestedWorker(
+            sessions: sessions,
+            agents: agents,
+            models: models,
+            defaultModelID: settings?.defaultModel
+        )
     }
 
-    /// Folders to choose from: the last used first, then those of earlier sessions.
+    static func chooseSuggestedWorker(
+        sessions: [SessionSummary],
+        agents: [AgentInfo],
+        models: [ModelInfo],
+        defaultModelID: String? = nil
+    ) -> Worker? {
+        FirstStartState.suggestedWorker(
+            sessions: sessions,
+            agents: agents,
+            models: models,
+            defaultModelID: defaultModelID
+        )
+    }
+
+    var readySummary: MacReadySummary {
+        MacReadySummary(agents: agents, models: models)
+    }
+
+    var firstStartLayout: FirstStartState.Layout {
+        FirstStartState.layout(
+            hasLoaded: hasSessions && hasOverview,
+            sessions: sessions,
+            agents: agents,
+            models: models
+        )
+    }
+
+    /// True when a worker can start a session now (a ready agent or an eligible loaded/ready local
+    /// model present in `models`).
+    static func isWorkerStartable(
+        _ worker: Worker,
+        models: [ModelInfo],
+        agents: [AgentInfo]? = nil,
+        modelsLoaded: Bool = true
+    ) -> Bool {
+        guard worker.isLocal else {
+            guard let agents else { return true }
+            return agents.contains { $0.id == worker.agentID && $0.state == .ready }
+        }
+        guard FirstStartState.isEligibleModelID(worker.modelID) else { return false }
+        guard let match = models.first(where: { $0.id == worker.modelID }) else {
+            return !modelsLoaded
+        }
+        return FirstStartState.isEligibleLocalModel(match)
+    }
+
+    /// Folders to choose from: the last used first, then earlier sessions, then suggested folders.
     var folders: [String] {
+        Self.mergeFolders(
+            recent: preferences.recentFolders,
+            sessions: sessions,
+            suggested: suggestedFolders
+        )
+    }
+
+    static func mergeFolders(
+        recent: [String],
+        sessions: [SessionSummary],
+        suggested: [SuggestedFolder],
+        limit: Int = FirstStartState.maxFolders
+    ) -> [String] {
+        guard limit > 0 else { return [] }
         var seen = Set<String>()
-        let all = preferences.recentFolders + sessions.sorted { $0.updatedAt > $1.updatedAt }.map { $0.copyOf ?? $0.workspacePath }
-        return all.filter { seen.insert($0).inserted }
+        let sessionRoots = sessions.sorted { $0.updatedAt > $1.updatedAt }.map { $0.copyOf ?? $0.workspacePath }
+        let all = recent + sessionRoots + suggested.map(\.path)
+        var result: [String] = []
+        result.reserveCapacity(min(all.count, limit))
+        for path in all {
+            guard !path.isEmpty, seen.insert(path).inserted else { continue }
+            result.append(path)
+            if result.count >= limit { break }
+        }
+        return result
+    }
+
+    private var localFolderPaths: [String] {
+        Self.mergeFolders(recent: preferences.recentFolders, sessions: sessions, suggested: [])
     }
 
     var suggestedFolder: String? { folders.first }
+
+    /// Loads suggested folders for first start and `FolderChoice`, retrying briefly while the
+    /// helper reports `looking: true` and clearing the flag when retries end or cancel.
+    func loadSuggestedFolders(maxAttempts: Int = 5, retryDelay: Duration = .milliseconds(400)) async {
+        guard let client, isConnected else { return }
+        let attempts = max(1, maxAttempts)
+        let fallback = localFolderPaths
+        isLookingForFolders = true
+        defer { isLookingForFolders = false }
+        for attempt in 0..<attempts {
+            guard !Task.isCancelled else { return }
+            do {
+                let result = try await client.loadSuggestedFolders(fallbackPaths: fallback, useQuickPaths: false)
+                if result.folders != suggestedFolders { suggestedFolders = result.folders }
+                hasSuggestedFolders = true
+                if !result.looking { return }
+            } catch {
+                guard !error.isCancellation else { return }
+                if suggestedFolders.isEmpty {
+                    suggestedFolders = FirstStartState.fallbackFolders(from: fallback)
+                }
+                hasSuggestedFolders = true
+                return
+            }
+            if attempt + 1 < attempts {
+                try? await Task.sleep(for: retryDelay)
+            }
+        }
+    }
+
+    /// Refreshes downloads and returns the server's list when the fetch succeeds, so first-start
+    /// tracking can distinguish vanished downloads from failed requests without changing `ModelsWork`.
+    func fetchDownloadsForStart() async -> [ModelDownload]? {
+        guard let client, isConnected else { return nil }
+        await modelsWork?.refreshDownloads()
+        do {
+            let fresh = try await client.fetchDownloads().filter { $0.state != .cancelled }
+            hasLoadedDownloads = true
+            return fresh
+        } catch {
+            guard !error.isCancellation else { return nil }
+            return nil
+        }
+    }
+
+    /// Loads three tailored starter sentences for `folder`, falling back deterministically.
+    func loadFolderStarters(for folder: SuggestedFolder) async -> FolderStartersResponse {
+        guard let client, isConnected else {
+            return FirstStartState.fallbackStarters(
+                for: folder.path,
+                kind: folder.kind,
+                openFiles: folder.openFiles
+            )
+        }
+        do {
+            return try await client.loadFolderStarters(
+                for: folder.path,
+                kind: folder.kind,
+                openFiles: folder.openFiles
+            ).response
+        } catch {
+            return FirstStartState.fallbackStarters(
+                for: folder.path,
+                kind: folder.kind,
+                openFiles: folder.openFiles
+            )
+        }
+    }
+
+    /// Fetches suggested models for first start, capturing 409 engine-missing responses that
+    /// `ModelsWork.loadSuggested()` skips when no built-in engine is reported.
+    func loadSuggestedModels() async {
+        guard let client, isConnected else { return }
+        if let work = modelsWork, work.supportsLocalModels {
+            suggestedModelsError = nil
+            await work.loadSuggested()
+            return
+        }
+        do {
+            _ = try await client.fetchSuggestedModels()
+            suggestedModelsError = nil
+            await modelsWork?.loadSuggested()
+        } catch {
+            guard !error.isCancellation else { return }
+            if SuggestedModelRow.isLocalEngineUnavailable(error) {
+                suggestedModelsError = error
+            } else if let work = modelsWork {
+                suggestedModelsError = nil
+                await work.loadSuggested()
+            } else {
+                suggestedModelsError = error
+            }
+        }
+    }
 
     /// Which sessions work on something, for the question before quitting.
     var busySessions: [SessionSummary] { sessions.filter { $0.isActive || $0.isWaiting } }
@@ -642,8 +819,14 @@ final class AppModel {
             problem = "Choose a folder first."
             return nil
         }
-        guard let worker = new.worker ?? suggestedWorker else {
-            problem = "No model is available yet."
+        guard let worker = new.worker ?? suggestedWorker,
+              Self.isWorkerStartable(
+                  worker,
+                  models: models,
+                  agents: agents,
+                  modelsLoaded: modelsWork?.hasLoaded ?? true
+              ) else {
+            problem = Copy.FirstStart.noWorkerToStart
             return nil
         }
         do {

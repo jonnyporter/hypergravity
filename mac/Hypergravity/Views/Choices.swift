@@ -57,15 +57,27 @@ struct FolderChoice: View {
         ChoiceButton(choice: .folder, title: title, short: folder.map(PathWords.name), label: "Folder") { close in
             VStack(alignment: .leading, spacing: 8) {
                 MacLabel("Folder on this Mac")
-                VStack(spacing: 0) {
-                    ForEach(app.folders.prefix(6), id: \.self) { path in
-                        MacChoiceRow(title: PathWords.name(path), note: PathWords.short(path), isOn: path == folder) {
-                            onChoose(path)
-                            close()
+                let folders = Array(app.folders.prefix(FirstStartState.maxFolders))
+                if !folders.isEmpty {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(folders, id: \.self) { path in
+                                MacChoiceRow(
+                                    title: PathWords.name(path),
+                                    note: PathWords.short(path),
+                                    isOn: path == folder,
+                                    hasRule: path != folders.first
+                                ) {
+                                    onChoose(path)
+                                    close()
+                                }
+                            }
                         }
                     }
+                    .frame(maxHeight: 280)
+                    .scrollBounceBehavior(.basedOnSize)
+                    Rule()
                 }
-                Rule()
                 Button("Choose another folder") {
                     close()
                     FolderPanel.choose(from: folder, onChoose)

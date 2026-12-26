@@ -2231,6 +2231,9 @@ enum Copy {
         // words: draft
         /// Where: PairView ready-to-work row note when nothing is ready. Longest: 60.
         static let pairNotReadyNote = "Sign in or get a model on your Mac."
+        // words: draft
+        /// Where: StartView error line when Start is triggered with no ready agent or model. Longest: 60.
+        static let noWorkerToStart = "Sign in to an agent or download a model first."
     }
 
     // MARK: - Agreed goal and review

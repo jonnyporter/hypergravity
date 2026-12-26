@@ -110,11 +110,27 @@ final class WindowModel {
     var showsSidebar = true
     var isSearching = false
     var ask: Ask?
-    var new = NewSession()
+    var new = NewSession() {
+        didSet {
+            if new.mode != .auto {
+                autoConfirmedForStart = false
+            } else if case .auto(nil) = ask, oldValue.mode != .auto || oldValue == new {
+                // `AskView` assigns `window?.new.mode = .auto` even when `mode` is already `.auto`.
+                autoConfirmedForStart = true
+            }
+        }
+    }
+    var queuedStart: QueuedStart?
+    private(set) var autoConfirmedForStart = false
+    /// Remembers the download that requested Auto confirmation so dismissal can finish arming.
+    @ObservationIgnored private var pendingAutoDownloadID: String?
+    /// Keeps the selected download's display name for vanished-download messages.
+    @ObservationIgnored var lastSelectedDownloadName: String?
     var isStarting = false
     var isFullScreen = false
     /// Raised to put the cursor into the message box.
     private(set) var focusRequest = 0
+    @ObservationIgnored private weak var watchedModelsWork: ModelsWork?
 
     /// A window for one session has no list.
     let isSingle: Bool
@@ -283,6 +299,285 @@ final class WindowModel {
     }
 
     var hasSide: Bool { sessionID != nil && (side != nil || openApproval != nil) }
+
+    // MARK: - First start and queued start
+
+    func selectedDownload(in app: AppModel) -> ModelDownload? {
+        guard let worker = new.worker, worker.isLocal,
+              worker.modelID.hasPrefix("download:") else {
+            return nil
+        }
+        let id = String(worker.modelID.dropFirst("download:".count))
+        guard !id.isEmpty else { return nil }
+        return app.modelsWork?.download(id: id)
+    }
+
+    func makeQueuedDraft(fallbackFolder: String?) -> QueuedStart.Draft? {
+        guard let folder = new.folder ?? fallbackFolder,
+              !folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return QueuedStart.Draft(
+            folder: folder,
+            mode: new.mode,
+            text: new.text,
+            pictures: new.pictures,
+            ownCopy: new.ownCopy,
+            sandbox: new.sandbox,
+            effort: new.effort,
+            contextLength: new.contextLength,
+            approvesAll: new.approvesAll
+        )
+    }
+
+    func canSendFromStart(
+        suggestedWorker: Worker?,
+        selectedDownload: ModelDownload?,
+        models: [ModelInfo],
+        agents: [AgentInfo]? = nil,
+        modelsLoaded: Bool = true,
+        isConnected: Bool
+    ) -> Bool {
+        guard new.isReady, isConnected, !isStarting, queuedStart == nil else { return false }
+        if let selectedDownload {
+            return selectedDownload.helperOf?.isEmpty != false
+                && selectedDownload.state != .failed
+                && selectedDownload.state != .cancelled
+        }
+        guard let worker = new.worker ?? suggestedWorker else { return false }
+        return AppModel.isWorkerStartable(
+            worker,
+            models: models,
+            agents: agents,
+            modelsLoaded: modelsLoaded
+        )
+    }
+
+    func canSendFromStart(app: AppModel) -> Bool {
+        canSendFromStart(
+            suggestedWorker: app.suggestedWorker,
+            selectedDownload: selectedDownload(in: app),
+            models: app.models,
+            agents: app.agents,
+            modelsLoaded: app.modelsWork?.hasLoaded ?? true,
+            isConnected: app.isConnected
+        )
+    }
+
+    func markAutoConfirmedForStart() {
+        autoConfirmedForStart = true
+    }
+
+    func resetAutoConfirmedForStart() {
+        autoConfirmedForStart = false
+    }
+
+    func takePendingAutoDownloadID(ifConfirmed: Bool) -> String? {
+        defer { pendingAutoDownloadID = nil }
+        if ifConfirmed && !autoConfirmedForStart { return nil }
+        return pendingAutoDownloadID
+    }
+
+    func clearPendingAutoDownload() {
+        pendingAutoDownloadID = nil
+    }
+
+    func resetNew(_ app: AppModel) {
+        var next = NewSession()
+        next.mode = app.preferences.lastMode
+        new = next
+        autoConfirmedForStart = false
+        pendingAutoDownloadID = nil
+        lastSelectedDownloadName = nil
+    }
+
+    @discardableResult
+    func armQueuedStart(
+        download: ModelDownload,
+        app: AppModel,
+        autoConfirmed: Bool? = nil
+    ) -> QueuedStart.ArmResult {
+        if let existing = queuedStart {
+            return .armed(existing)
+        }
+        guard let draft = makeQueuedDraft(fallbackFolder: app.suggestedFolder) else {
+            return .emptyDraft
+        }
+        let result = QueuedStart.arm(
+            download: download,
+            draft: draft,
+            keys: keys,
+            autoConfirmed: autoConfirmed ?? autoConfirmedForStart
+        )
+        switch result {
+        case let .armed(queued):
+            app.problem = nil
+            pendingAutoDownloadID = nil
+            lastSelectedDownloadName = download.displayName
+            queuedStart = queued
+            syncQueuedStartWatch(with: app.modelsWork)
+        case .needsAutoConfirmation:
+            pendingAutoDownloadID = download.id
+            ask = .auto(nil)
+        case .needsKeyReview, .emptyDraft, .unavailableDownload:
+            pendingAutoDownloadID = nil
+        }
+        return result
+    }
+
+    func disarmQueuedStartIfNeeded(fallbackFolder: String?) {
+        guard let queued = queuedStart else { return }
+        let currentDraft = makeQueuedDraft(fallbackFolder: fallbackFolder)
+        if currentDraft == nil || queued.shouldDisarm(draft: currentDraft!, selectedWorker: new.worker) {
+            queuedStart = nil
+            releaseQueuedStartWatchIfDone()
+        }
+    }
+
+    func cancelQueuedStart() {
+        queuedStart = nil
+        pendingAutoDownloadID = nil
+        releaseQueuedStartWatchIfDone()
+    }
+
+    /// Updates only the worker when a queued start fails to launch so edits typed while
+    /// `startSession` was in flight are preserved.
+    static func applyQueuedStartFailure(
+        to current: inout NewSession,
+        placeholderWorker: Worker,
+        arrivedWorker: Worker
+    ) {
+        if current.worker == placeholderWorker {
+            current.worker = arrivedWorker
+        }
+    }
+
+    enum SelectedDownloadUpdate: Equatable, Sendable {
+        case keep
+        case promote(Worker)
+        case clear(reason: String)
+    }
+
+    /// Resolves a selected `"download:<id>"` placeholder against refreshed downloads and models.
+    static func resolveSelectedDownloadWorker(
+        worker: Worker?,
+        downloads: [ModelDownload],
+        cancelledDownloadIDs: Set<String>,
+        models: [ModelInfo],
+        hasLoadedDownloads: Bool,
+        fallbackName: String?
+    ) -> SelectedDownloadUpdate {
+        guard let worker, worker.isLocal, worker.modelID.hasPrefix("download:") else {
+            return .keep
+        }
+        let dlID = String(worker.modelID.dropFirst("download:".count))
+        guard !dlID.isEmpty else { return .keep }
+
+        if let download = downloads.first(where: { $0.id == dlID }) {
+            if download.state == .cancelled {
+                return .clear(reason: Copy.FirstStart.notStartedDownloadFailed(download.displayName))
+            }
+            if download.state == .done,
+               let arrivedID = download.modelID?.trimmingCharacters(in: .whitespacesAndNewlines),
+               FirstStartState.isEligibleModelID(arrivedID),
+               models.contains(where: { $0.id == arrivedID && FirstStartState.isEligibleLocalModel($0) }) {
+                return .promote(Worker(modelID: arrivedID))
+            }
+            return .keep
+        }
+
+        if let arrived = models.first(where: { $0.downloadID == dlID && FirstStartState.isEligibleLocalModel($0) }) {
+            return .promote(Worker(modelID: arrived.id))
+        }
+        if cancelledDownloadIDs.contains(dlID) || hasLoadedDownloads {
+            let trimmedFallback = fallbackName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let listedName = models.first(where: { $0.downloadID == dlID || $0.id == "download:\(dlID)" })?.displayName
+            let name = (trimmedFallback?.isEmpty == false ? trimmedFallback : nil) ?? listedName ?? "the model"
+            return .clear(reason: Copy.FirstStart.notStartedDownloadFailed(name))
+        }
+        return .keep
+    }
+
+    func advanceQueuedStart(
+        downloads: [ModelDownload],
+        cancelledDownloadIDs: Set<String> = [],
+        models: [ModelInfo],
+        hasLoadedDownloads: Bool = false,
+        hasLoadedModels: Bool = false,
+        app: AppModel
+    ) {
+        guard var queued = queuedStart, !isStarting else { return }
+        let nextStatus = queued.update(
+            downloads: downloads,
+            cancelledDownloadIDs: cancelledDownloadIDs,
+            models: models,
+            hasLoadedDownloads: hasLoadedDownloads,
+            hasLoadedModels: hasLoadedModels
+        )
+        switch nextStatus {
+        case .waiting, .paused:
+            if queuedStart != queued { queuedStart = queued }
+            syncQueuedStartWatch(with: app.modelsWork)
+        case let .cancelled(reason):
+            queuedStart = nil
+            releaseQueuedStartWatchIfDone()
+            if new.worker?.isLocal == true, new.worker?.modelID == "download:\(queued.downloadID)" {
+                new.worker = nil
+                lastSelectedDownloadName = nil
+            }
+            app.problem = reason
+        case .readyToStart:
+            guard let worker = queued.startWorker else { return }
+            let draft = queued.draft
+            let placeholderWorker = Worker(modelID: "download:\(queued.downloadID)")
+            let request = NewSession(
+                text: draft.text,
+                pictures: draft.pictures,
+                folder: draft.folder,
+                worker: worker,
+                ownCopy: draft.ownCopy,
+                mode: draft.mode,
+                effort: draft.effort,
+                sandbox: draft.sandbox,
+                contextLength: draft.contextLength,
+                approvesAll: draft.approvesAll
+            )
+            queuedStart = nil
+            releaseQueuedStartWatchIfDone()
+            isStarting = true
+            Task {
+                defer { isStarting = false }
+                guard let id = await app.startSession(request) else {
+                    Self.applyQueuedStartFailure(
+                        to: &new,
+                        placeholderWorker: placeholderWorker,
+                        arrivedWorker: worker
+                    )
+                    return
+                }
+                resetNew(app)
+                show(id)
+            }
+        }
+    }
+
+    func syncQueuedStartWatch(with work: ModelsWork?) {
+        if queuedStart?.shouldKeepWatchingModels == true, let work {
+            if watchedModelsWork !== work {
+                watchedModelsWork?.leave()
+                work.watch()
+                watchedModelsWork = work
+            }
+        } else {
+            releaseQueuedStartWatchIfDone()
+        }
+    }
+
+    private func releaseQueuedStartWatchIfDone() {
+        guard let previous = watchedModelsWork else { return }
+        previous.leave()
+        watchedModelsWork = nil
+    }
 }
 
 /// How the parts of a window share its width.

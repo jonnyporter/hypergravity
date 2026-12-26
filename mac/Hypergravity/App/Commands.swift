@@ -28,7 +28,7 @@ extension Desk {
         case .approve, .reject: return standing?.approval != nil
         case .send, .steerNow:
             guard let current else { return false }
-            return current.place == .start ? current.new.isReady : conversation?.hasDraft == true
+            return current.place == .start ? current.canSendFromStart(app: app) : conversation?.hasDraft == true
         }
     }
 
@@ -149,7 +149,14 @@ extension WindowModel {
     func send(now: Bool, _ app: AppModel) {
         switch place {
         // A key belongs into a file and not into a conversation, so a message with one waits.
-        case .start: if keys.maySend(new.text) { start(app) }
+        // While a download is selected, `armQueuedStart` owns the key and Auto checks in order.
+        case .start:
+            guard queuedStart == nil else { return }
+            if let download = selectedDownload(in: app) {
+                start(app, download: download)
+            } else if keys.maySend(new.text) {
+                start(app)
+            }
         case .mac: break
         case let .session(id):
             guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft else { return }
@@ -161,8 +168,29 @@ extension WindowModel {
         }
     }
 
-    private func start(_ app: AppModel) {
-        guard new.isReady, !isStarting else { return }
+    private func start(_ app: AppModel, download: ModelDownload? = nil) {
+        guard new.isReady, !isStarting, queuedStart == nil else { return }
+        if let download {
+            if new.folder == nil, app.suggestedFolder == nil {
+                FolderPanel.choose { [weak self] folder in
+                    self?.new.folder = folder
+                    self?.start(app, download: download)
+                }
+                return
+            }
+            _ = armQueuedStart(download: download, app: app)
+            return
+        }
+        guard let worker = new.worker ?? app.suggestedWorker,
+              AppModel.isWorkerStartable(
+                  worker,
+                  models: app.models,
+                  agents: app.agents,
+                  modelsLoaded: app.modelsWork?.hasLoaded ?? true
+              ) else {
+            app.problem = Copy.FirstStart.noWorkerToStart
+            return
+        }
         if new.folder == nil, app.suggestedFolder == nil {
             // The very first one: it needs to know where to work.
             FolderPanel.choose { [weak self] folder in
@@ -175,9 +203,7 @@ extension WindowModel {
         Task {
             defer { isStarting = false }
             guard let id = await app.startSession(new) else { return }
-            var next = NewSession()
-            next.mode = app.preferences.lastMode
-            new = next
+            resetNew(app)
             show(id)
         }
     }

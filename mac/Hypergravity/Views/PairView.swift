@@ -40,6 +40,10 @@ struct PairView: View {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
+        .task(id: app.isConnected) {
+            guard app.isConnected else { return }
+            await app.watchAgents()
+        }
         .sheet(isPresented: $asksForNew) { question }
     }
 
@@ -85,8 +89,9 @@ struct PairView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 12)
                 .padding(.bottom, 18)
-            row(models.title, models.note, isDone: models.isReady)
-            row(phone.title, phone.note, isDone: phone.isReady)
+            let readiness = app.readySummary.pairRow
+            row(readiness.title, readiness.note, isDone: readiness.isReady)
+            row(phone.title, phone.note, isDone: phone.isReady, detail: PermissionHint.macLocalNetwork.text)
             OpenAtStartRow()
             HStack(spacing: 10) {
                 Button(didCopy ? "Copied" : "Copy pairing link") { copy() }
@@ -106,30 +111,23 @@ struct PairView: View {
     // words: draft
     private static let again = "The connection to your iPhone is encrypted now. Update Hypergravity on your iPhone, then scan this code once. Anyone with this code can access this Mac’s sessions, so keep it private."
 
-    private func row(_ title: String, _ note: String, isDone: Bool) -> some View {
+    private func row(_ title: String, _ note: String, isDone: Bool, detail: String? = nil) -> some View {
         HStack(alignment: .top, spacing: 14) {
             ChoiceMark(isOn: isDone, size: 14).padding(.top, 3)
-            MacRowText(title: title, note: note)
+            VStack(alignment: .leading, spacing: 4) {
+                MacRowText(title: title, note: note)
+                if let detail {
+                    Text(detail)
+                        .type(.macNote)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rule() }
         .accessibilityElement(children: .combine)
         .accessibilityValue(isDone ? "Ready" : "Not ready")
-    }
-
-    private var models: (title: String, note: String, isReady: Bool) {
-        let count = app.models.filter(\.fitsInMemory).count
-        switch app.modelServer {
-        case .unknown: return ("Checking for models", "One moment", false)
-        case .noneLoaded where count > 0, .ready where count > 0:
-            return ("This Mac can run models", CountWords.number(count, "model ready", "models ready"), true)
-        case .noneLoaded where !app.models.isEmpty, .ready where !app.models.isEmpty:
-            return ("No model fits this Mac", "Download a smaller model.", false)
-        case .noneLoaded, .ready, .noModels: return ("No models ready", "Download a model in LM Studio.", false)
-        case .notInstalled: return ("LM Studio not installed", "Needed to run models on this Mac. You can still pair your iPhone.", false)
-        case .closed: return ("LM Studio isn’t open", "Open it to run models on this Mac. You can still pair your iPhone.", false)
-        case let .farAway(host): return ("No response from \(host)", "Check that LM Studio is running there.", false)
-        }
     }
 
     private var phone: (title: String, note: String, isReady: Bool) {

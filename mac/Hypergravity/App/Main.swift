@@ -45,16 +45,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Driver.shared.start(desk, quick)
         #else
         // Opened at login it stays in the menu bar, if it has a place there.
-        if isLoginLaunch, desk.app.preferences.showsMenuBarItem {
+        switch LaunchPolicy.launchAction(
+            isLoginLaunch: isLoginLaunch,
+            showsMenuBarItem: desk.app.preferences.showsMenuBarItem,
+            hasWindows: !desk.windows.isEmpty
+        ) {
+        case .stayInMenuBar:
             desk.followDock()
-        } else if desk.windows.isEmpty {
+        case .openMain:
             desk.openMain()
-            if !desk.app.preferences.isWelcomed { desk.openWelcome() }
+        case .none:
+            break
         }
         // Once after the update to version 3, for a phone that has to scan the code again. Its person
         // only has to point it at this Mac.
         desk.app.onOldPhone = { [weak self] in
-            guard let desk = self?.desk, desk.app.preferences.isWelcomed, !desk.app.preferences.hasShownNewCode else { return }
+            guard let desk = self?.desk,
+                  LaunchPolicy.shouldOfferPairingForOldPhone(hasShownNewCode: desk.app.preferences.hasShownNewCode) else { return }
             desk.app.preferences.hasShownNewCode = true
             desk.offerPairing()
         }

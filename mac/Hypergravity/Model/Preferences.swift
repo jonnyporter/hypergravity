@@ -1,6 +1,32 @@
 import AppKit
 import Observation
 
+/// Launch and old-phone pairing decisions, kept outside `AppDelegate` so tests can verify them.
+enum LaunchPolicy {
+    enum LaunchAction: Equatable, Sendable {
+        case stayInMenuBar
+        case openMain
+        case none
+    }
+
+    static func launchAction(
+        isLoginLaunch: Bool,
+        showsMenuBarItem: Bool,
+        hasWindows: Bool
+    ) -> LaunchAction {
+        if isLoginLaunch, showsMenuBarItem {
+            return .stayInMenuBar
+        }
+        return hasWindows ? .none : .openMain
+    }
+
+    /// Offers a new code once after updating to version 3 when an older phone checks in,
+    /// without gating on the retired welcome launch window.
+    static func shouldOfferPairingForOldPhone(hasShownNewCode: Bool) -> Bool {
+        !hasShownNewCode
+    }
+}
+
 /// What the person chose for this app on this Mac. Nothing here concerns the phone.
 @MainActor
 @Observable

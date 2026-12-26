@@ -1,72 +1,747 @@
 import SwiftUI
 
-/// Nothing is chosen: the black hole and one message box that starts a session.
+/// Nothing is chosen: the black hole, inline first-start setup when needed, starters, and one
+/// message box that starts a session or queues it until a downloading model is ready.
 struct StartView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @State private var starters: [FolderStarter] = FirstStartState.fallbackStarters(for: "").starters
+    @State private var isLoadingStarters = false
+    @State private var hasChosenMode = false
 
     var body: some View {
         @Bindable var window = window
-        let folder = window.new.folder ?? app.suggestedFolder
+        let selectedFolder = window.new.folder ?? app.suggestedFolder
+        let selectedDownload = window.selectedDownload(in: app)
         let worker = window.new.worker ?? app.suggestedWorker
+        let layout = app.firstStartLayout
+        let notice = HelperNotice(app.supervisor.state)
+        let canSend = window.canSendFromStart(app: app)
+
         VStack(spacing: 0) {
             TopBar(hasRule: false) { Spacer() }
-            GeometryReader { proxy in
-                let size = min(620, max(160, min(proxy.size.height, proxy.size.width)))
-                Group {
-                    if app.isConnected || app.status != nil {
-                        BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple)
-                    } else {
-                        QuietHole(size: size * 0.6)
-                    }
+            if let notice {
+                GeometryReader { proxy in
+                    let size = min(620, max(160, min(proxy.size.height, proxy.size.width)))
+                    QuietHole(size: size * 0.6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            VStack(alignment: .leading, spacing: 14) {
-                if let notice = HelperNotice(app.supervisor.state) {
-                    NoticeView(notice: notice)
-                } else {
-                    ReachHint()
-                    if worker?.isLocal ?? true { ModelNotice() }
-                    if let problem = app.problem {
-                        ProblemLine(text: problem) { app.problem = nil }
-                    } else if let news = app.news {
-                        ProblemLine(text: news, isProblem: false) { app.news = nil }
-                    }
-                    if let folder, let files = app.files {
-                        KeyNotice(text: $window.new.text, keys: window.keys, env: files.env(.project(folder))) { window.send(now: false, app) }
-                    }
-                    MessageBox(
-                        prompt: "What should the agent do?",
-                        text: $window.new.text,
-                        pictures: $window.new.pictures,
-                        folder: folder,
-                        seesPictures: worker?.seesPictures(models: app.models) ?? true,
-                        focusRequest: window.focusRequest,
-                        onSend: { window.send(now: false, app) }
-                    ) {
-                        ModeChoice(mode: window.new.mode, approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
-                            if mode == .auto { window.ask = .auto(nil) } else { window.new.mode = mode }
+                NoticeView(notice: notice)
+                    .frame(maxWidth: 720)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 24)
+            } else if layout == .loading {
+                GeometryReader { proxy in
+                    let size = min(420, max(160, min(proxy.size.height, proxy.size.width)))
+                    QuietHole(size: size * 0.6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: layout == .fullSetup ? 22 : 16) {
+                        hole(for: layout)
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, layout == .fullSetup ? 0 : 8)
+                        if layout == .fullSetup {
+                            whoSection(worker: worker)
+                            whereSection(selectedFolder: selectedFolder)
                         }
-                        WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) { window.new.worker = $0 }
-                        FolderChoice(folder: folder, ownCopy: $window.new.ownCopy) { window.new.folder = $0 }
-                    } actions: {
-                        Button(window.isStarting ? "Starting" : "Start") { window.send(now: false, app) }
-                            .buttonStyle(.macPill())
-                            .disabled(!window.new.isReady || window.isStarting || !app.isConnected)
+                        if !starters.isEmpty {
+                            startersSection
+                        }
                     }
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 4)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+
+                footer(
+                    selectedFolder: selectedFolder,
+                    selectedDownload: selectedDownload,
+                    worker: worker,
+                    canSend: canSend
+                )
             }
-            .looksForKeys(in: window.new.text, window.keys)
-            .frame(maxWidth: 720)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if let work = app.modelsWork {
+                StartModelsWatcher(work: work) { fresh in
+                    advanceQueuedStartIfPossible(downloads: fresh, hasLoadedDownloads: true)
+                    syncSelectedDownloadWorker(downloads: fresh, hasLoadedDownloads: true)
+                }
+                .id(ObjectIdentifier(work))
+            }
+        }
         .onAppear {
             if window.new.text.isEmpty { window.new.mode = app.preferences.lastMode }
+            window.syncQueuedStartWatch(with: app.modelsWork)
+            advanceQueuedStartIfPossible()
+            syncSelectedDownloadWorker()
             window.focus()
         }
+        .task(id: app.isConnected) {
+            guard app.isConnected else { return }
+            await app.loadSuggestedFolders()
+        }
+        .task(id: "\(app.isConnected)|\(layout == .fullSetup)") {
+            guard app.isConnected, layout == .fullSetup else { return }
+            await app.watchAgents()
+        }
+        .task(id: "\(app.isConnected)|\(layout == .fullSetup)|\(app.modelsWork?.hasLoaded == true)") {
+            guard app.isConnected, layout == .fullSetup, app.modelsWork?.hasLoaded == true else { return }
+            await app.loadSuggestedModels()
+        }
+        .task(id: "\(selectedFolder ?? "")|\(app.isConnected)") {
+            await loadStarters(for: selectedFolder)
+        }
+        .onChange(of: window.makeQueuedDraft(fallbackFolder: selectedFolder)) { _, _ in
+            window.disarmQueuedStartIfNeeded(fallbackFolder: selectedFolder)
+        }
+        .onChange(of: window.new.worker) { _, _ in
+            window.disarmQueuedStartIfNeeded(fallbackFolder: selectedFolder)
+        }
+        .onChange(of: window.ask) { old, next in
+            if case .auto(nil) = old, next == nil {
+                if let dlID = window.takePendingAutoDownloadID(ifConfirmed: true),
+                   let download = app.modelsWork?.download(id: dlID),
+                   window.queuedStart == nil {
+                    _ = window.armQueuedStart(download: download, app: app)
+                } else {
+                    window.clearPendingAutoDownload()
+                }
+            }
+        }
+        .onChange(of: app.modelsWork?.downloads) { _, _ in
+            advanceQueuedStartIfPossible()
+            syncSelectedDownloadWorker()
+        }
+        .onChange(of: app.modelsWork?.cancelledDownloadIDs) { _, _ in
+            advanceQueuedStartIfPossible()
+            syncSelectedDownloadWorker()
+        }
+        .onChange(of: app.modelsWork?.rows) { _, _ in
+            app.syncModelsFromWork()
+            advanceQueuedStartIfPossible()
+            syncSelectedDownloadWorker()
+        }
+    }
+
+    // MARK: - Top hole
+
+    @ViewBuilder
+    private func hole(for layout: FirstStartState.Layout) -> some View {
+        let size: CGFloat = layout == .fullSetup ? 120 : 280
+        if app.isConnected || app.status != nil {
+            BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple)
+        } else {
+            QuietHole(size: size * 0.6)
+        }
+    }
+
+    // MARK: - Who
+
+    private var canGetModel: Bool {
+        !(app.modelsWork?.hasLoaded == true && app.modelsWork?.supportsLocalModels == false)
+    }
+
+    private var downloadingRows: [ModelInfo] {
+        (app.modelsWork?.rows ?? []).filter { $0.state == .downloading }
+    }
+
+    private var eligibleModels: [ModelInfo] {
+        (app.modelsWork?.rows ?? app.models).filter(FirstStartState.isEligibleLocalModel)
+    }
+
+    private var showsSuggestedModelRow: Bool {
+        eligibleModels.isEmpty
+            && downloadingRows.isEmpty
+            && !(app.modelsWork?.settings?.runWith == .lmstudio && app.suggestedModelsError != nil)
+    }
+
+    @ViewBuilder
+    private func whoSection(worker: Worker?) -> some View {
+        let downloads = downloadingRows
+        let readyModels = eligibleModels
+        VStack(alignment: .leading, spacing: 0) {
+            MacLabel(Copy.FirstStart.whoHeading).padding(.bottom, 8)
+            ForEach(app.agents) { agent in
+                agentRow(agent, isSelected: isAgentSelected(agent, worker: worker))
+            }
+            ForEach(downloads) { model in
+                downloadingRow(model)
+            }
+            ForEach(readyModels) { model in
+                eligibleModelRow(model, isSelected: worker?.isLocal == true && worker?.modelID == model.id)
+            }
+            if showsSuggestedModelRow {
+                suggestedModelRow
+            }
+            Rule()
+        }
+    }
+
+    private func isAgentSelected(_ agent: AgentInfo, worker: Worker?) -> Bool {
+        agent.state == .ready && worker?.isLocal == false && worker?.agentID == agent.id
+    }
+
+    @ViewBuilder
+    private func agentRow(_ agent: AgentInfo, isSelected: Bool) -> some View {
+        Group {
+            if agent.state == .ready {
+                Button {
+                    window.new.worker = agent.worker
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        ChoiceMark(isOn: isSelected, size: 14).padding(.top, 3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(agent.name)
+                                .type(isSelected ? .macRowStrong : .macRow)
+                                .foregroundStyle(HG.ink)
+                            if let standing = agent.standing {
+                                Text(standing)
+                                    .type(.macNote)
+                                    .foregroundStyle(HG.muted)
+                            }
+                            ForEach(agent.usage, id: \.name) { usage in
+                                Text(usage.words())
+                                    .type(.macNote)
+                                    .foregroundStyle(HG.muted)
+                            }
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 46)
+                }
+                .buttonStyle(.row)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            } else if agent.state == .checking {
+                HStack(alignment: .top, spacing: 12) {
+                    ChoiceMark(isOn: false, size: 14).padding(.top, 3)
+                    MacRowText(title: agent.name, note: Copy.Agents.checking)
+                }
+                .padding(.vertical, 10)
+                .frame(minHeight: 46)
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    ChoiceMark(isOn: false, size: 14).padding(.top, 3)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(agent.name).type(.macRow).foregroundStyle(HG.ink)
+                        AgentSetup(
+                            agent: agent,
+                            isFilled: false,
+                            signIn: { await app.signIn(to: agent.id) },
+                            stop: { await app.stopSigningIn(to: agent.id) },
+                            lookAgain: { await app.lookForAgents() }
+                        )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.vertical, 10)
+            }
+        }
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    private func downloadID(for model: ModelInfo) -> String? {
+        if let id = model.downloadID, !id.isEmpty { return id }
+        guard model.id.hasPrefix("download:") else { return nil }
+        let suffix = String(model.id.dropFirst("download:".count))
+        return suffix.isEmpty ? nil : suffix
+    }
+
+    private func downloadingRow(_ model: ModelInfo) -> some View {
+        let dlID = downloadID(for: model)
+        let download = app.modelsWork?.download(for: model)
+        let isSelectable = dlID != nil && download?.state != .failed && download?.state != .cancelled
+        let isSelected = isSelectable
+            && window.new.worker?.isLocal == true
+            && dlID.map { window.new.worker?.modelID == "download:\($0)" } == true
+        let offers = app.modelsWork?.offers(for: model) ?? []
+        return HStack(alignment: .center, spacing: 12) {
+            ChoiceMark(isOn: isSelected, size: 14)
+            ModelListRow(
+                model: model,
+                download: download,
+                offers: offers,
+                disabledOffers: Set(offers.filter { app.modelsWork?.canRun($0) == false }),
+                problem: app.modelsWork?.problem(for: model),
+                hasRule: false,
+                onOpen: {
+                    if isSelectable, let dlID {
+                        window.lastSelectedDownloadName = download?.displayName ?? model.displayName
+                        window.new.worker = Worker(modelID: "download:\(dlID)")
+                    }
+                },
+                onOffer: { offer in
+                    Task { await app.performModelOffer(offer) }
+                },
+                onDismissProblem: {
+                    app.modelsWork?.dismissProblem(for: model.id)
+                }
+            )
+        }
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    private func eligibleModelRow(_ model: ModelInfo, isSelected: Bool) -> some View {
+        MacChoiceRow(
+            title: model.displayName,
+            note: model.loaded ? Copy.Models.loaded : model.fitText,
+            isOn: isSelected,
+            trailing: model.sizeText
+        ) {
+            window.new.worker = Worker(modelID: model.id)
+        }
+    }
+
+    @ViewBuilder
+    private var suggestedModelRow: some View {
+        let work = app.modelsWork
+        let isWaiting = (work?.hasLoaded != true || work?.isLoadingSuggested == true)
+            && (work?.suggested.isEmpty ?? true)
+            && app.suggestedModelsError == nil
+        Group {
+            if isWaiting {
+                HStack(alignment: .top, spacing: 12) {
+                    ChoiceMark(isOn: false, size: 14).padding(.top, 3)
+                    MacRowText(title: Copy.Models.looking)
+                }
+                .padding(.vertical, 10)
+                .frame(minHeight: 46)
+            } else {
+                let row = SuggestedModelRow.make(
+                    offers: work?.suggested ?? [],
+                    line: work?.suggestedLine,
+                    error: app.suggestedModelsError,
+                    device: .mac
+                )
+                switch row {
+                case let .offer(_, name, subtitle, _, action):
+                    let problem = offerProblem(for: action)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ChoiceMark(isOn: false, size: 14).padding(.top, 3)
+                            if typeSize.isAccessibilitySize {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    MacRowText(title: name, note: subtitle, noteLines: nil)
+                                    suggestedActions(action: action, modelName: name)
+                                }
+                            } else {
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(alignment: .center, spacing: 12) {
+                                        MacRowText(title: name, note: subtitle, noteLines: nil)
+                                        suggestedActions(action: action, modelName: name)
+                                    }
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        MacRowText(title: name, note: subtitle, noteLines: nil)
+                                        suggestedActions(action: action, modelName: name)
+                                    }
+                                }
+                            }
+                        }
+                        if let problem, !problem.isEmpty {
+                            ProblemLine(text: problem) { dismissOfferProblem(for: action) }
+                                .padding(.leading, 26)
+                        }
+                    }
+                    .padding(.vertical, 10)
+                case let .unavailable(line):
+                    HStack(alignment: .top, spacing: 12) {
+                        ChoiceMark(isOn: false, size: 14).padding(.top, 3)
+                        if typeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(line)
+                                    .type(.macRow)
+                                    .foregroundStyle(HG.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if canGetModel { moreModelsButton }
+                            }
+                        } else {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(line)
+                                    .type(.macRow)
+                                    .foregroundStyle(HG.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if canGetModel { moreModelsButton }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 10)
+                }
+            }
+        }
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    @ViewBuilder
+    private func suggestedActions(action: OfferAction?, modelName: String) -> some View {
+        HStack(spacing: 12) {
+            if canGetModel { moreModelsButton }
+            if let action {
+                Button(action.title) { performOfferAction(action) }
+                    .buttonStyle(.macPill(isFilled: false))
+                    .disabled(isStartingOffer(action))
+                    .fixedSize()
+                    .accessibilityLabel("\(action.title) \(modelName)")
+            }
+        }
+        .fixedSize()
+    }
+
+    private var moreModelsButton: some View {
+        Button(Copy.FirstStart.moreModels) { window.showMac(.getModel) }
+            .buttonStyle(.macQuiet(HG.accentText))
+            .fixedSize()
+    }
+
+    private func isStartingOffer(_ action: OfferAction) -> Bool {
+        guard case let .get(repo, variant) = action, let work = app.modelsWork else { return false }
+        return work.startingOffers.contains(ModelsWork.offerKey(repo: repo, variant: variant))
+    }
+
+    private func offerProblem(for action: OfferAction?) -> String? {
+        guard case let .get(repo, variant) = action else { return nil }
+        return app.modelsWork?.problem(forOffer: repo, variant: variant)
+    }
+
+    private func dismissOfferProblem(for action: OfferAction?) {
+        guard case let .get(repo, variant) = action else { return }
+        app.modelsWork?.dismissOfferProblem(for: repo, variant: variant)
+    }
+
+    private func performOfferAction(_ action: OfferAction) {
+        switch action {
+        case let .openPage(url):
+            Outside.open(url)
+        case let .get(repo, variant):
+            Task {
+                if let started = await app.downloadModel(repo: repo, variant: variant) {
+                    window.lastSelectedDownloadName = started.displayName
+                    window.new.worker = Worker(modelID: "download:\(started.id)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Where
+
+    private func displayedFolders(selected: String?) -> [SuggestedFolder] {
+        var list = FirstStartState.topFolders(app.suggestedFolders, limit: FirstStartState.visibleFolderCount)
+        if let selected, !list.contains(where: { $0.path == selected }) {
+            let entry = app.suggestedFolders.first { $0.path == selected }
+                ?? SuggestedFolder(path: selected, source: .recent)
+            list = [entry] + Array(list.prefix(FirstStartState.visibleFolderCount - 1))
+        }
+        return list
+    }
+
+    @ViewBuilder
+    private func whereSection(selectedFolder: String?) -> some View {
+        let folders = displayedFolders(selected: selectedFolder)
+        VStack(alignment: .leading, spacing: 0) {
+            MacLabel(Copy.FirstStart.whereHeading).padding(.bottom, 8)
+            if app.isLookingForFolders && folders.isEmpty {
+                HStack(spacing: 12) {
+                    ChoiceMark(isOn: false, size: 14)
+                    Text(Copy.FirstStart.lookingForFolders)
+                        .type(.macRow)
+                        .foregroundStyle(HG.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.vertical, 10)
+                .frame(minHeight: 42)
+                .overlay(alignment: .top) { Rule() }
+            }
+            ForEach(folders) { entry in
+                MacChoiceRow(
+                    title: entry.name,
+                    note: FirstStartState.folderSubtitle(for: entry),
+                    isOn: entry.path == selectedFolder
+                ) {
+                    window.new.folder = entry.path
+                }
+            }
+            MacChoiceRow(
+                title: Copy.FirstStart.chooseFolder,
+                note: PermissionHint.macFolders.text,
+                isOn: false
+            ) {
+                FolderPanel.choose(from: selectedFolder) { chosen in
+                    window.new.folder = chosen
+                }
+            }
+            if app.isLookingForFolders && !folders.isEmpty {
+                Text(Copy.FirstStart.lookingForFolders)
+                    .type(.macNote)
+                    .foregroundStyle(HG.dim)
+                    .padding(.vertical, 6)
+            }
+            Rule()
+        }
+    }
+
+    // MARK: - Starters
+
+    private var startersSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MacLabel(Copy.FirstStart.startersHeading).padding(.bottom, 4)
+            ForEach(starters) { starter in
+                Button {
+                    window.new.text = starter.prompt
+                    if !hasChosenMode { window.new.mode = starter.mode }
+                    window.focus()
+                } label: {
+                    Text(starter.label)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.macQuiet(HG.muted, .macRow, height: 34))
+                .overlay(alignment: .top) { Rule() }
+            }
+            Rule()
+        }
+        .opacity(isLoadingStarters ? 0.5 : 1)
+    }
+
+    // MARK: - Footer and MessageBox
+
+    private func footer(
+        selectedFolder: String?,
+        selectedDownload: ModelDownload?,
+        worker: Worker?,
+        canSend: Bool
+    ) -> some View {
+        @Bindable var window = window
+        let buttonTitle: String = {
+            if window.isStarting { return "Starting" }
+            if selectedDownload != nil { return Copy.FirstStart.startWhenReady }
+            return "Start"
+        }()
+        let showsModelNotice = (worker?.isLocal ?? true)
+            && app.usesLMStudio
+            && (app.suggestedModelsError == nil || app.modelsWork?.settings?.runWith == .lmstudio)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            ReachHint()
+            if showsModelNotice { ModelNotice() }
+            if let problem = app.problem {
+                ProblemLine(text: problem) { app.problem = nil }
+            } else if let news = app.news {
+                ProblemLine(text: news, isProblem: false) { app.news = nil }
+            }
+            if let queued = window.queuedStart {
+                let rowID = app.modelsWork?.rows.first { $0.downloadID == queued.downloadID }?.id
+                    ?? "download:\(queued.downloadID)"
+                QueuedStartBanner(
+                    queued: queued,
+                    problem: app.modelsWork?.problem(for: rowID),
+                    onResume: {
+                        Task { await app.performModelOffer(.resumeDownload(id: queued.downloadID, rowID: rowID)) }
+                    },
+                    onCancel: {
+                        window.cancelQueuedStart()
+                    },
+                    onDismissProblem: {
+                        app.modelsWork?.dismissProblem(for: rowID)
+                    }
+                )
+            }
+            if let selectedFolder, let files = app.files {
+                KeyNotice(text: $window.new.text, keys: window.keys, env: files.env(.project(selectedFolder))) {
+                    window.send(now: false, app)
+                }
+            }
+            MessageBox(
+                prompt: Copy.FirstStart.prompt,
+                text: $window.new.text,
+                pictures: $window.new.pictures,
+                folder: selectedFolder,
+                seesPictures: selectedDownload != nil ? true : (worker?.seesPictures(models: app.models) ?? true),
+                focusRequest: window.focusRequest,
+                onSend: { window.send(now: false, app) }
+            ) {
+                ModeChoice(mode: window.new.mode, approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
+                    hasChosenMode = true
+                    if mode == .auto {
+                        window.ask = .auto(nil)
+                    } else {
+                        window.new.mode = mode
+                    }
+                }
+                WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) {
+                    window.new.worker = $0
+                }
+                FolderChoice(folder: selectedFolder, ownCopy: $window.new.ownCopy) {
+                    window.new.folder = $0
+                }
+            } actions: {
+                Button(buttonTitle) { window.send(now: false, app) }
+                    .buttonStyle(.macPill())
+                    .disabled(!canSend)
+            }
+        }
+        .looksForKeys(in: window.new.text, window.keys)
+        .frame(maxWidth: 720)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 24)
+        .onChange(of: window.isStarting) { wasStarting, isNowStarting in
+            if wasStarting && !isNowStarting && window.new.text.isEmpty {
+                hasChosenMode = false
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func loadStarters(for path: String?) async {
+        guard let path, !path.isEmpty else {
+            starters = FirstStartState.fallbackStarters(for: "").starters
+            isLoadingStarters = false
+            return
+        }
+        let entry = app.suggestedFolders.first { $0.path == path } ?? SuggestedFolder(path: path, source: .recent)
+        isLoadingStarters = true
+        let response = await app.loadFolderStarters(for: entry)
+        guard !Task.isCancelled else { return }
+        starters = response.starters
+        isLoadingStarters = false
+    }
+
+    private func advanceQueuedStartIfPossible(
+        downloads: [ModelDownload]? = nil,
+        hasLoadedDownloads: Bool? = nil
+    ) {
+        guard let work = app.modelsWork else { return }
+        window.advanceQueuedStart(
+            downloads: downloads ?? work.downloads,
+            cancelledDownloadIDs: work.cancelledDownloadIDs,
+            models: work.rows,
+            hasLoadedDownloads: hasLoadedDownloads ?? app.hasLoadedDownloads,
+            hasLoadedModels: work.hasLoaded,
+            app: app
+        )
+    }
+
+    /// Promotes a selected downloading placeholder to the real model ID once it arrives as ready
+    /// or clears it if the download was cancelled or vanished while no queued start is armed.
+    private func syncSelectedDownloadWorker(
+        downloads: [ModelDownload]? = nil,
+        hasLoadedDownloads: Bool? = nil
+    ) {
+        guard window.queuedStart == nil, let work = app.modelsWork else { return }
+        switch WindowModel.resolveSelectedDownloadWorker(
+            worker: window.new.worker,
+            downloads: downloads ?? work.downloads,
+            cancelledDownloadIDs: work.cancelledDownloadIDs,
+            models: work.rows,
+            hasLoadedDownloads: hasLoadedDownloads ?? app.hasLoadedDownloads,
+            fallbackName: window.lastSelectedDownloadName
+        ) {
+        case .keep:
+            break
+        case let .promote(worker):
+            window.lastSelectedDownloadName = nil
+            window.new.worker = worker
+        case let .clear(reason):
+            window.lastSelectedDownloadName = nil
+            window.new.worker = nil
+            app.problem = reason
+        }
+    }
+}
+
+/// Balances `watch()` and `leave()` for one `ModelsWork` lifetime while `StartView` is open.
+private struct StartModelsWatcher: View {
+    @Environment(AppModel.self) private var app
+    let work: ModelsWork
+    let onDownloadsLoaded: ([ModelDownload]) -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear {
+                work.watch()
+            }
+            .task(id: app.isConnected) {
+                guard app.isConnected else { return }
+                if let fresh = await app.fetchDownloadsForStart() {
+                    onDownloadsLoaded(fresh)
+                }
+            }
+            .onDisappear {
+                work.leave()
+            }
+    }
+}
+
+private struct QueuedStartBanner: View {
+    let queued: QueuedStart
+    var problem: String?
+    let onResume: () -> Void
+    let onCancel: () -> Void
+    var onDismissProblem: () -> Void = {}
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    statusText
+                    controls
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        statusText
+                        controls
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        statusText
+                        controls
+                    }
+                }
+            }
+            if let problem, !problem.isEmpty {
+                ProblemLine(text: problem, onClose: onDismissProblem)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var statusText: some View {
+        Text(queued.statusLine)
+            .type(.macRow)
+            .foregroundStyle(HG.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            if queued.isPaused {
+                Button(Copy.Models.resume, action: onResume)
+                    .buttonStyle(.macPill(isFilled: false, height: 28))
+                    .fixedSize()
+            }
+            Button(Copy.Models.cancel, action: onCancel)
+                .buttonStyle(.macQuiet(HG.muted, .macRow, height: 28))
+                .fixedSize()
+        }
+        .fixedSize()
     }
 }
 
